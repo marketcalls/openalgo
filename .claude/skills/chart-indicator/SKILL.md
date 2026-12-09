@@ -41,23 +41,76 @@ errors, and exits 1 otherwise. If validation fails, fix the draft and re-run.
 Do not install a failing indicator, and do not weaken the validator to get a
 pass. Report warnings to the user rather than silently accepting them.
 
-**Never run `npm install` for this.** The full frontend tree is 560 MB across
-521 packages; the validator needs two ES modules totalling 368 KB. It finds them
-itself, in this order: `frontend/node_modules/openalgo-charts` if a React
-developer already has it, then its own `.cache/`, then it fetches just that one
-package at the version pinned in `frontend/package.json`. `openalgo-charts` has
-zero dependencies, so that is one small download, about a second, cached after.
+**Never run `npm install` for this.** The full frontend dependency tree is
+hundreds of megabytes; the validator needs two ES modules from one package. It
+finds them itself, in this order: `frontend/node_modules/openalgo-charts` if a
+React developer already has it, then its own `.cache/v<pin>/`, then it fetches
+just that one package at the version pinned in `frontend/package.json`.
+`openalgo-charts` has zero dependencies, so that is one small download, cached
+after.
 
 If the fetch fails (no network, npm unavailable), say so and offer the choice:
 fix connectivity, or install without the pre-flight check and rely on the
-chart's own validation, which reports the same structural problems as toasts
-when the indicator loads. Do not silently skip validation.
+chart's own load-time check, which catches only a subset. The loader
+(`descriptorErrors` and `guardCalc` in
+`frontend/src/lib/trading/customIndicators.ts`) checks the descriptor's shape
+(id, name, placement, `calc`, each input's key, type and default, each plot's
+key and type, duplicate plot keys) and the column presence and length of the
+first non-empty `calc` result, and reports those as toasts. It does not check
+plot types against the registry, select defaults, fills and their colour keys,
+markers, levels, range, draws, background, barColors, alerts, `calcTail`
+agreement or a cleared input, so a fault there draws wrongly or not at all with
+nothing said. Tell the user that risk. Do not silently skip validation.
 
 ## Recent changes worth knowing
 
 The descriptor contract has only gained optional fields since this skill was
 written, so an existing indicator keeps working on the pinned build. What
 changed, newest first:
+
+- **2.7.5: nothing for an indicator author.** Three fixes to host
+  surfaces; nothing a descriptor declares changed, and the registry stays
+  at 113 built-ins and the index at 439 names. The indicator tier is byte
+  for byte 2.7.4's, so every built-in computes what it did. A fit now
+  returns to the `timeScale.rightOffset` its host configured instead of
+  the built-in four bars (no chart in OpenAlgo sets one, so every chart
+  here opens and resets as before); the widget's own right-click menu
+  gains a Reset view row; and the widget's centred dialogs move by their
+  title bar. The last is the one a trader meets: on the Historify and
+  strategy charts, an indicator's settings form can be slid off the plot
+  it edits. `/trading` draws its own forms, which stay where they open.
+
+- **2.7.4: one more built-in, so one more reserved id.** Pivot Points
+  Standard (`pivot-points`, exported as `PIVOT_POINTS`) takes the registry
+  from 112 to 113 and the index from 438 to 439 names. A custom module
+  registered under `pivot-points` now replaces it (pitfall 13). It draws the
+  pivot and up to five support and resistance pairs as step lines (`p`,
+  `s1` to `s5`, `r1` to `r5`) from the finished period before the one on
+  screen, in six level sets (`kind`: `traditional`, `fibonacci`, `woodie`,
+  `classic`, `demark`, `camarilla`) over a `frame` of `daily`, `weekly`,
+  `monthly`, `quarterly`, `yearly` or `auto`. Like CPR it never reads the
+  forming period, so a live tick moves no level, and it prints nothing
+  through the first two loaded periods. Call its `calc` rather than porting
+  six sets of formulas. Nothing a descriptor declares changed. The
+  release's other additions are host surfaces, not descriptor ones: rows a
+  host adds to the widget's right-click menu, a full screen button, study
+  placement from the widget's own menu, a regular or extended hours switch
+  and a list of thirty timezones.
+
+- **2.7.3: one refusal to know about, three built-ins re-derived.** A
+  correctness release; nothing a descriptor declares changed and the registry
+  stays at 112 and the index at 438 names. A study timeframe the chart's bars
+  do not divide into (5m on a 3m chart) is refused with an
+  `IndicatorInputError` instead of folded into buckets of the wrong length,
+  for a built-in and for a study of your own wrapped in `withTimeframe`
+  (pitfall 24); a day or longer still takes any intraday bar. CPR prints no
+  levels from a partly loaded first period, KAMA steps over a missing value
+  and HalfTrend seeds from the first complete bar, so a study measured
+  against one of those re-derives its expectations. Renko on a decimal box,
+  point and figure reversals and Kagi thickness change where they were
+  wrong, so a study on those elements (`ctx.transformed`) can see different
+  ones. Fills paint only the bars in view, which is faster and draws the
+  same.
 
 - **2.7.2: nothing for a descriptor to change.** Elliott wave counts leave
   their origin unlabelled and number their waves from the second anchor,
@@ -98,9 +151,12 @@ changed, newest first:
 
 - **2.6.7: independent confirmed study history.** `/trading` and Historify
   attach `createTimeframeProvider`, so built-in higher-timeframe studies fetch
-  their own warmup, including daily EMA 200 on a five-minute chart. Custom
-  requested descriptors can declare `historyBars`; consume snapshot availability
-  rather than assuming the last source candle is closed. A live-only provider
+  their own warmup, including daily EMA 200 on a five-minute chart.
+  `withTimeframe(descriptor, { historyBars })` declares how many confirmed
+  higher-timeframe bars a wrapped study needs; a `createRequestedIndicator`
+  descriptor asks for warmup through `warmupBars` in the request its
+  `request()` returns. Consume snapshot availability rather than assuming the
+  last source candle is closed. A live-only provider
   is not a historical replay snapshot. Hosts derive custom intervals through
   `withTimeframes` using real source capabilities and exchange sessions. Shared
   favorites are UI preferences, not proof that a broker supplies an interval.
@@ -285,9 +341,9 @@ changed, newest first:
   descriptor fields remain compatible. Calculate from the supplied bars so a
   replayed study cannot reveal later history.
 - **2.4.0: the constructs a ported study most often could not express.** Every
-  item is optional and needs openalgo-charts 2.4.0 or later installed; the
-  validator checks against the installed build, so read
-  `node -p "require('./frontend/node_modules/openalgo-charts/package.json').version"`
+  item is optional and needs openalgo-charts 2.4.0 or later; the validator
+  checks against the version pinned in `frontend/package.json`, so read it with
+  `node -p "require('./frontend/package.json').dependencies['openalgo-charts']"`
   before using any of them, and do not use them on an older pin.
   `securitySeries(bars, interval, opts)` folds the chart's bars to a higher
   timeframe, one value per bar, with the three readings named (as it stood at
@@ -308,9 +364,13 @@ changed, newest first:
   `ctx.requestBars` on the attach context for another instrument's bars,
   which `/trading` serves from the terminal's own cached feed: the same broker
   session and the same bar cache the chart uses, so a benchmark costs no
-  second transport and no credential reaches a chart setting. Omit `exchange`
-  to mean the chart's own. It rejects on a host that registers no provider,
-  and a study should publish that as unsupported rather than invent a value.
+  second transport and no credential reaches a chart setting. Always pass
+  `exchange`: the provider `/trading` registers (`createTimeframeProvider`)
+  sends an omitted exchange as an empty one, not the chart's, so read the
+  chart's own from `ctx.dataContext?.()?.exchange` in `attach` when the
+  benchmark is on the same venue. It rejects on a host that registers no
+  provider, and a study should publish that as unsupported rather than invent
+  a value.
 - **2.3.0: charts can be arithmetic over several instruments.**
   `openalgo-charts/transform` gains `parseExpression` and `evaluateExpression`,
   so `/trading` can chart `NIFTY/RELIANCE`, `2*CE25000 - CE25200` or any
@@ -322,8 +382,9 @@ changed, newest first:
   asked for close-only. Volume studies read zero there, which is honest rather
   than broken.
 - **2.2.1: inputs can carry help text, and a plot can label its own axis.**
-  Every `IndicatorInput` variant now takes an optional `tooltip`, which the
-  settings dialog renders as a small focusable `?` beside the label. Put the
+  Every `IndicatorInput` variant now takes an optional `tooltip`. On `/trading`
+  it appears as a line of help text under the input's row (the packaged
+  widget's dialog shows it as a small focusable `?` beside the label). Put the
   explanation there rather than in a parenthetical that stretches the row.
   `IndicatorPlot` now takes an optional `priceFormat`, the same `PriceFormat`
   union `addSeries` uses, with a new `percent` variant: it suffixes the value
@@ -407,7 +468,7 @@ changed, newest first:
    resets per day or per session.
 2. **Before writing a formula, check `reference/cookbook.md`.** Every
    author-facing call is demonstrated there, and the first section is the one
-   that saves the most work: the 112 built-ins are descriptors, so
+   that saves the most work: the 113 built-ins are descriptors, so
    `getIndicator('macd').calc(bars, settings, {})` gives you MACD's own columns
    rather than a reimplementation that can drift from the chart's.
 3. **Load the context you need.** `reference/contract.md` for the descriptor
@@ -416,31 +477,34 @@ changed, newest first:
    `reference/pitfalls.md` before writing anything; most first drafts fail on
    something in it.
 4. **Pick the closest example** in `examples/` and work from it:
-   - `simple_zscore.js` — one pane, one plot, rolling window, levels, range
-   - `ema_cross_signals.js` (2.5.4) — `crossesAbove`, `crossesBelow`,
+   - `simple_zscore.js`: one pane, one plot, rolling window, levels, range
+   - `ema_cross_signals.js` (2.5.4): `crossesAbove`, `crossesBelow`,
      `crosses`, `rising` and `falling` turning two averages into filtered
      Buy and Sell markers
-   - `intermediate_keltner_squeeze.js` — several plots, `fills`, `colorBy`, a
+   - `intermediate_keltner_squeeze.js`: several plots, `fills`, `colorBy`, a
      second price scale, a boolean that hides part of the drawing
-   - `shaded_trend_zone.js` — shading between two series, where the ribbon
+   - `shaded_trend_zone.js`: shading between two series, where the ribbon
      flips sides and recolours with the trend
-   - `complex_session_vwap.js` — per-session state, `markers` with a signal
+   - `complex_session_vwap.js`: per-session state, `markers` with a signal
      latch, `table`, `calcTail`, zone-aware day boundaries
-   - `regime_shading.js` — `background()`, `barColors()`, declared `alerts`
+   - `regime_shading.js`: `background()`, `barColors()`, declared `alerts`
      and a data-derived `levels(ctx)`
-   - `zones_with_draws.js` — `draws()` with all four kinds, driven by
+   - `zones_with_draws.js`: `draws()` with all four kinds, driven by
      `pivotHigh` / `pivotLow`. The pattern behind structure studies
-   - `heikin_ashi_candles.js` — a plot fed by four columns via `ohlc`
-   - `session_range_modern.js` — `parseSessionSpec`, `inSessionAt` and the calc
+   - `heikin_ashi_candles.js`: a plot fed by four columns via `ohlc`
+   - `session_range_modern.js`: `parseSessionSpec`, `inSessionAt` and the calc
      context, replacing a hand-rolled session parser
-   - `tier2_external_data.js` — `createTier2Indicator` and the manual `attach`
+   - `tier2_external_data.js`: `createTier2Indicator` and the manual `attach`
      lifecycle, for data the chart does not have
-   - `higher_timeframe_bands.js` (2.4.0) — `securitySeries` with two of its
+   - `dashboard_table.js`: a table-only study built from built-ins'
+     `getIndicator(id).calc` columns and `compactVolume`, with a hidden
+     placeholder plot
+   - `higher_timeframe_bands.js` (2.4.0): `securitySeries` with two of its
      three readings, a study in its own pane whose bands and fill carry
      `overlay: true` onto the candles, an `interval` input, a marker pinned to
      the pane edge, an alert message built from the firing bar, and
      `IndicatorInputError` for an input the user can fix
-   - `displaced_cloud_zones.js` (2.4.0) — `plot.offset` for a cloud painted
+   - `displaced_cloud_zones.js` (2.4.0): `plot.offset` for a cloud painted
      ahead of its data, `colorParts` for a wick coloured apart from its body, a
      `draws()` zone with a hover `tooltip`, a `time` input, and a table that
      sizes its own type. Read it for the difference between a plot, which
@@ -524,11 +588,14 @@ onto existing bars, or drop it and record the gap.
 `validate.mjs` is a pre-flight check, and it is the one that can refuse to
 install. The chart validates again at load time, in the browser, where the
 library already is: it checks the descriptor before it reaches the catalogue,
-and wraps `calc` so its first result is measured against the bars. Anything
-wrong surfaces as a toast naming the file.
+and wraps `calc` so its first result is measured against the bars. What it
+finds surfaces as a toast naming the file.
 
-That second layer is why a trader with no Node.js at all still gets told what is
-wrong instead of an indicator that quietly draws nothing.
+That second layer is why a trader with no Node.js at all still gets told about
+a malformed descriptor or a short column instead of an indicator that quietly
+draws nothing. It is a subset of the pre-flight check, though: the hooks
+(markers, fills, levels, draws, background, barColors, alerts, tables) and
+`calcTail` are only exercised by `validate.mjs`.
 
 ## What the file has to look like
 
@@ -596,9 +663,12 @@ Full list in `reference/pitfalls.md`. These four account for most failures:
    comparison against it as false. In
    JavaScript `5 > null` is **true**. Guard with `x != null` or signals fire
    through the warmup gap.
-4. **Marker anchoring.** `aboveBar` / `belowBar` anchor to *this indicator's own
-   plot line*, not to the candle. To place a label relative to a bar, use
-   `position: 'atPrice'` with an explicit price.
+4. **Marker anchoring.** By default `aboveBar` / `belowBar` anchor to *this
+   indicator's own first plot line*, not to the candle. For buy and sell marks
+   on an overlay, declare `markerAnchor: 'price'` on the descriptor so they
+   measure against the candles (above the high, below the low); from a study
+   in its own pane, put `overlay: true` on the marker. Use
+   `position: 'atPrice'` only when you want an explicit price.
 
 ## Do not
 
@@ -634,9 +704,9 @@ Full list in `reference/pitfalls.md`. These four account for most failures:
 
 | Path | |
 | --- | --- |
-| `strategies/indicators/*.js` | installed indicators, gitignored, never pushed |
+| `strategies/indicators/*.js` | installed indicators, gitignored and never pushed, except the shipped `open_range_breakout.js` reference, which is tracked; `--install` refuses a file of that name |
 | `.claude/skills/chart-indicator/validate.mjs` | the gate |
-| `.claude/skills/chart-indicator/examples/` | twelve validated worked examples |
+| `.claude/skills/chart-indicator/examples/` | the validated worked examples listed in Workflow step 4 |
 | `.claude/skills/chart-indicator/reference/` | contract, API surface, pitfalls, cookbook |
 | `.claude/skills/chart-indicator/coverage.mjs` | fails if an API or capability is documented but never demonstrated |
 | `.claude/skills/chart-indicator/generate-api-index.mjs` | regenerates the export index in `reference/api.md`; `--check` fails when it is stale |

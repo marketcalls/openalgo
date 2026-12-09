@@ -1,9 +1,12 @@
-"""The groups of order events a trader can route to each alert channel.
+"""The groups of events a trader can route to each alert channel.
 
 The /alerts page shows one row per group and one column per channel. A group
 is the smallest thing a trader decides about: "tell me on Slack when a GTT
 fires" is a sensible choice, "tell me about gtt.modified but not gtt.placed"
 is not one anybody makes.
+
+Bot reports are the one group that is not about an order: what a bot did
+on a routine, a watch or a check-back with nobody watching.
 
 Only events that report something that happened are here. Failures and
 validation errors (``order.failed``, ``analyzer.error`` and the like) have
@@ -15,10 +18,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from events.agent_events import BOT_REPORT_TOPIC
+
+BOT_REPORTS = "bot_reports"
+
 
 @dataclass(frozen=True)
 class AlertCategory:
-    """One group of order events, as the /alerts page shows it.
+    """One group of events, as the /alerts page shows it.
 
     Attributes:
         id: Stable identifier stored with each channel's settings.
@@ -75,15 +82,22 @@ CATEGORIES: tuple[AlertCategory, ...] = (
         description="GTT orders placed, modified, cancelled, triggered or expired.",
         topics=("gtt.placed", "gtt.modified", "gtt.cancelled", "gtt.triggered", "gtt.expired"),
     ),
+    AlertCategory(
+        id=BOT_REPORTS,
+        label="Bot reports",
+        description="What a bot found on a routine, a watch or a check-back, "
+        "a run that waits on your approval, and one that could not start.",
+        topics=(BOT_REPORT_TOPIC,),
+    ),
 )
 
 #: Every group id, in the order the page shows them.
 CATEGORY_IDS: tuple[str, ...] = tuple(category.id for category in CATEGORIES)
 
-#: Which group an order topic belongs to. A topic missing here raises no alert.
+#: Which group a topic belongs to. A topic missing here raises no alert.
 CATEGORY_BY_TOPIC: dict[str, str] = {
     topic: category.id for category in CATEGORIES for topic in category.topics
 }
 
-#: The order topics that raise an alert, for the subscriber to register.
+#: The topics that raise an alert, for the subscriber to register.
 ALERT_TOPICS: tuple[str, ...] = tuple(CATEGORY_BY_TOPIC)

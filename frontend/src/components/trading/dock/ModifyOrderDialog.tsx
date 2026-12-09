@@ -5,7 +5,7 @@
  * takes the whole order and those are the parts that make it the same one.
  */
 
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -46,16 +46,21 @@ export function ModifyOrderDialog({ order, onOpenChange, onSubmit }: Props) {
   const [values, setValues] = useState<ModifyValues>({ quantity: 0, price: 0, trigger_price: 0 })
   const [busy, setBusy] = useState(false)
 
-  // Prefilled from the row each time a different order is opened.
-  useEffect(() => {
-    if (!order) return
-    setValues({
-      quantity: order.quantity,
-      price: order.price,
-      trigger_price: order.trigger_price,
-    })
-    setBusy(false)
-  }, [order])
+  // Prefilled from the row each time a different order is opened. Done while
+  // rendering, when the order differs from the last render's, so the dialog
+  // never opens on the previous order's numbers for a frame.
+  const [prefilledFor, setPrefilledFor] = useState<DockOrder | null>(null)
+  if (order !== prefilledFor) {
+    setPrefilledFor(order)
+    if (order) {
+      setValues({
+        quantity: order.quantity,
+        price: order.price,
+        trigger_price: order.trigger_price,
+      })
+      setBusy(false)
+    }
+  }
 
   const withPrice = order ? sendsPrice(order.pricetype) : false
   const withTrigger = order ? sendsTrigger(order.pricetype) : false

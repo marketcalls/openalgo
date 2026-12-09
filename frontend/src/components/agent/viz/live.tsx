@@ -452,16 +452,20 @@ export function useLiveSlot(wanted: boolean): { granted: boolean; take: () => vo
   const id = useId()
   const [granted, setGranted] = useState(false)
 
+  // The verdict is cleared when the slot is given back rather than in a
+  // render that follows `wanted` turning off, and a card that no longer
+  // wants a slot never reads as holding one.
   useEffect(() => {
-    if (!wanted) {
+    if (!wanted) return
+    const release = BUDGET.claim(id, setGranted)
+    return () => {
+      release()
       setGranted(false)
-      return
     }
-    return BUDGET.claim(id, setGranted)
   }, [id, wanted])
 
   const take = useCallback(() => BUDGET.promote(id), [id])
-  return { granted, take }
+  return { granted: wanted && granted, take }
 }
 
 /**

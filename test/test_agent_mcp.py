@@ -2,10 +2,11 @@
 
 No test here touches the network. The client takes its transport as an
 argument, so every test drives a scripted server through it; the toolkit tests
-install such a client into the module registry. Production ships with no
-server registered, so every test here runs against two stand-in servers the
-``_registered`` fixture puts in the registry. The opt-in live check against
-whatever is registered is ``scripts/mcp_live_check.py``.
+install such a client into the module registry. Every test here runs against
+two stand-in servers the ``_registered`` fixture puts in the registry in place
+of the connector modules and rows (``test/test_agent_mcp_connectors.py`` covers
+those). The opt-in live check against whatever is enabled is
+``scripts/mcp_live_check.py``.
 
 What is pinned, and why:
 
@@ -29,6 +30,7 @@ from typing import Any
 
 import httpx
 import pytest
+from agent_connector_fakes import connector
 
 from services.agent import prompts
 from services.agent.mcp import client as mcp_client
@@ -39,12 +41,20 @@ from services.agent.mcp.client import (
     McpProtocolError,
     McpTimedOut,
     McpToolError,
+    McpUnanswered,
     McpUnreachable,
     _Reply,
     parse_sse,
 )
 from services.agent.mcp.prompt import MCP_SECTION_KEY, mcp_prompt_section
-from services.agent.mcp.registry import McpServerSpec, registered_servers, server_by_key
+from services.agent.mcp.registry import (
+    CUSTOM_CALL_DEADLINE_S,
+    LIST_DEADLINE_S,
+    Connector,
+    McpServerSpec,
+    registered_servers,
+    server_by_key,
+)
 from services.agent.tools import (
     CAPABILITY_MCP,
     SURFACE_CHART,
@@ -122,12 +132,25 @@ class FakeServer:
         }
         self.sse = False
 
-    # The transport: post(url, headers, body, timeout) -> _Reply
     def __call__(
-        self, url: str, headers: Mapping[str, str], body: bytes, timeout: httpx.Timeout
+        self,
+        url: str,
+        headers: Mapping[str, str],
+        body: bytes,
+        timeout: httpx.Timeout,
+        *,
+        budget_s: float | None = None,
     ) -> _Reply:
         payload = json.loads(body.decode("utf-8"))
-        self.requests.append({"url": url, "headers": dict(headers), "payload": payload})
+        self.requests.append(
+            {
+                "url": url,
+                "headers": dict(headers),
+                "payload": payload,
+                "timeout": timeout,
+                "budget_s": budget_s,
+            }
+        )
         method = payload.get("method")
         handler = self.handlers.get(method)
         if handler is not None:
@@ -177,6 +200,37 @@ class FakeServer:
         return _Reply(400, {}, "unknown method")
 
 
+class SlowServer(FakeServer):
+    """A scripted server whose answer to each method takes ``delays[method]`` seconds of ``clock``.
+
+    An answer slower than the attempt's read timeout or budget is cut there, as
+    httpx cuts it: the clock moves by that much and ``ReadTimeout`` is raised.
+    """
+
+    def __init__(self, clock: FakeClock, delays: Mapping[str, float]) -> None:
+        super().__init__()
+        self.clock = clock
+        self.delays = dict(delays)
+
+    def __call__(
+        self,
+        url: str,
+        headers: Mapping[str, str],
+        body: bytes,
+        timeout: httpx.Timeout,
+        *,
+        budget_s: float | None = None,
+    ) -> _Reply:
+        reply = super().__call__(url, headers, body, timeout, budget_s=budget_s)
+        delay = self.delays.get(json.loads(body.decode("utf-8")).get("method"), 0.0)
+        limit = min(float(timeout.read or 0), float("inf") if budget_s is None else budget_s)
+        if delay > limit:
+            self.clock.advance(limit)
+            raise httpx.ReadTimeout("no answer in time")
+        self.clock.advance(delay)
+        return reply
+
+
 def make_spec(**overrides: Any) -> McpServerSpec:
     """A spec for tests, with a registered key so the toolkit offers it."""
     values: dict[str, Any] = {
@@ -192,8 +246,7 @@ def make_spec(**overrides: Any) -> McpServerSpec:
     return McpServerSpec(**values)
 
 
-#: Two stand-in servers. Production registers none (the NSE servers were removed
-#: because they kept timing out), so the framework is exercised against these.
+#: Two stand-in servers, so the framework is exercised without the network.
 DEMO_SERVERS: tuple[McpServerSpec, ...] = (
     McpServerSpec(
         key="demo_eod",
@@ -214,10 +267,30 @@ DEMO_SERVERS: tuple[McpServerSpec, ...] = (
 )
 
 
+#: Every stand-in tool runs without approval, as a module's ``read`` tools do.
+DEMO_READ_TOOLS = frozenset(tool["name"] for tool in TOOLS)
+
+REAL_LOAD = registry_module._load_connectors
+
+
+def demo_connectors() -> tuple[Connector, ...]:
+    return tuple(
+        Connector(spec=spec, source="builtin", read_tools=DEMO_READ_TOOLS) for spec in DEMO_SERVERS
+    )
+
+
+def register(monkeypatch, connectors: tuple[Connector, ...]) -> None:
+    """Make the registry answer with ``connectors`` until the test ends."""
+    monkeypatch.setattr(registry_module, "_load_connectors", lambda: (connectors, True))
+    registry_module.invalidate()
+
+
 @pytest.fixture(autouse=True)
 def _registered(monkeypatch):
     """Register the stand-in servers for the length of one test."""
-    monkeypatch.setattr(registry_module, "MCP_SERVERS", DEMO_SERVERS)
+    register(monkeypatch, demo_connectors())
+    yield
+    registry_module.invalidate()
 
 
 @pytest.fixture(autouse=True)
@@ -445,6 +518,194 @@ class TestRetry:
         assert server.methods().count("tools/list") == 1
 
 
+class TestToolCalls:
+    """A tool call is not idempotent, and a slow tool is not a server that is down."""
+
+    def test_a_tool_call_whose_answer_timed_out_is_sent_once(self):
+        server = FakeServer()
+        server.handlers["tools/call"] = flaky([httpx.ReadTimeout("slow")], server.default)
+        client = McpClient(make_spec(), post=server)
+
+        with pytest.raises(McpUnanswered) as caught:
+            client.call_tool("get_market_mood", {})
+
+        assert server.methods().count("tools/call") == 1
+        assert caught.value.may_have_run is True
+        assert "may still be running" in str(caught.value)
+        assert_trader_safe(str(caught.value))
+
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            httpx.RemoteProtocolError("dropped"),
+            httpx.ReadError("reset"),
+            httpx.WriteError("broken pipe"),
+            _Reply(502, {}, "Bad Gateway"),
+            _Reply(504, {}, "Gateway Timeout"),
+        ],
+    )
+    def test_a_tool_call_that_may_have_reached_the_server_is_never_sent_again(self, failure):
+        server = FakeServer()
+        server.handlers["tools/call"] = flaky([failure], server.default)
+        client = McpClient(make_spec(), post=server)
+
+        with pytest.raises(McpUnreachable) as caught:
+            client.call_tool("get_market_mood", {})
+
+        assert server.methods().count("tools/call") == 1
+        assert caught.value.may_have_run is True
+        assert "may have run it" in str(caught.value)
+        assert_trader_safe(str(caught.value))
+
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            httpx.ConnectError("refused"),
+            httpx.ConnectTimeout("no route"),
+            httpx.PoolTimeout("no free connection"),
+        ],
+    )
+    def test_a_tool_call_that_never_left_is_sent_again(self, failure):
+        server = FakeServer()
+        server.handlers["tools/call"] = flaky([failure], server.default)
+        client = McpClient(make_spec(), post=server)
+
+        assert client.call_tool("get_market_mood", {}).text
+
+        assert server.methods().count("tools/call") == 2
+
+    def test_a_tool_answering_after_100_seconds_is_waited_for(self):
+        clock = FakeClock()
+        server = SlowServer(clock, {"tools/call": 100.0})
+        spec = make_spec(call_deadline_s=CUSTOM_CALL_DEADLINE_S)
+        client = McpClient(spec, post=server, clock=clock)
+
+        assert client.call_tool("get_market_mood", {}).text
+
+        assert server.methods().count("tools/call") == 1
+        call = next(r for r in server.requests if r["payload"]["method"] == "tools/call")
+        assert call["timeout"].read >= 100.0 and call["budget_s"] >= 100.0
+        assert call["timeout"].connect == spec.connect_timeout_s
+
+    def test_a_tool_slower_than_its_deadline_is_given_up_at_the_deadline_once(self):
+        clock = FakeClock()
+        server = SlowServer(clock, {"tools/call": 500.0})
+        client = McpClient(
+            make_spec(call_deadline_s=CUSTOM_CALL_DEADLINE_S), post=server, clock=clock
+        )
+        started = clock()
+
+        with pytest.raises(McpUnanswered):
+            client.call_tool("get_market_mood", {})
+
+        assert clock() - started <= CUSTOM_CALL_DEADLINE_S
+        assert server.methods().count("tools/call") == 1
+
+    def test_a_listing_still_gives_up_at_the_read_timeout(self):
+        clock = FakeClock()
+        server = SlowServer(clock, {"tools/list": 30.0})
+        spec = make_spec(call_deadline_s=CUSTOM_CALL_DEADLINE_S, max_retries=3)
+        client = McpClient(spec, post=server, clock=clock)
+        started = clock()
+
+        with pytest.raises(McpTimedOut):
+            client.list_tools()
+
+        assert clock() - started <= LIST_DEADLINE_S
+        listings = [r for r in server.requests if r["payload"]["method"] == "tools/list"]
+        assert len(listings) == 2
+        assert all(r["timeout"].read <= spec.read_timeout_s for r in listings)
+
+    def test_a_session_start_before_a_tool_call_still_gives_up_at_the_read_timeout(self):
+        clock = FakeClock()
+        server = SlowServer(clock, {"initialize": 30.0})
+        client = McpClient(
+            make_spec(call_deadline_s=CUSTOM_CALL_DEADLINE_S, max_retries=3),
+            post=server,
+            clock=clock,
+        )
+        started = clock()
+
+        with pytest.raises(McpTimedOut):
+            client.call_tool("get_market_mood", {})
+
+        assert clock() - started <= LIST_DEADLINE_S
+        assert "tools/call" not in server.methods()
+
+    def test_a_tool_call_without_an_answer_never_pauses_the_server(self):
+        clock = FakeClock()
+        server = FakeServer()
+        server.handlers["tools/call"] = flaky(
+            [httpx.ReadTimeout("slow") for _ in range(3)], server.default
+        )
+        client = McpClient(make_spec(breaker_threshold=1), post=server, clock=clock)
+
+        for _ in range(3):
+            with pytest.raises(McpUnanswered) as caught:
+                client.call_tool("get_market_mood", {})
+            assert "paused" not in str(caught.value)
+
+        assert server.methods().count("tools/call") == 3
+        assert client.breaker_snapshot() == {"failures": 0, "open": False, "retry_after_s": 0.0}
+        assert client.status() == ("available", None)
+
+    @pytest.mark.parametrize(
+        "failure", [httpx.ConnectError("refused"), _Reply(502, {}, "Bad Gateway")]
+    )
+    def test_a_failed_connection_or_a_5xx_on_a_tool_call_still_counts(self, failure):
+        clock = FakeClock()
+        server = FakeServer()
+        server.handlers["tools/call"] = flaky([failure, failure], server.default)
+        client = McpClient(make_spec(breaker_threshold=1), post=server, clock=clock)
+
+        with pytest.raises(McpUnreachable):
+            client.call_tool("get_market_mood", {})
+        with pytest.raises(McpCircuitOpen):
+            client.call_tool("get_market_mood", {})
+
+    def test_a_listing_that_timed_out_still_pauses_the_server(self):
+        clock = FakeClock()
+        server = FakeServer()
+        server.handlers["tools/list"] = flaky(
+            [httpx.ReadTimeout("slow"), httpx.ReadTimeout("slow")], server.default
+        )
+        client = McpClient(make_spec(), post=server, clock=clock)
+
+        with pytest.raises(McpTimedOut):
+            client.list_tools()
+
+        assert client.breaker_snapshot()["open"] is True
+
+    def test_a_trial_call_without_an_answer_leaves_the_next_call_to_test_the_server(self):
+        clock = FakeClock()
+        server = FakeServer()
+        server.handlers["tools/list"] = flaky(
+            [httpx.ReadTimeout("slow"), httpx.ReadTimeout("slow")], server.default
+        )
+        server.handlers["tools/call"] = flaky([httpx.ReadTimeout("slow")], server.default)
+        client = McpClient(make_spec(breaker_threshold=1), post=server, clock=clock)
+        with pytest.raises(McpTimedOut):
+            client.list_tools()
+        clock.advance(61.0)
+
+        with pytest.raises(McpUnanswered):
+            client.call_tool("get_market_mood", {})
+
+        assert client.call_tool("get_market_mood", {}).text
+        assert client.breaker_snapshot()["open"] is False
+
+
+def test_nothing_outside_the_client_cuts_a_tool_call_on_a_connector_you_add_short():
+    from services.agent import turn_watch
+    from services.agent.engines import bridge_host, claude, codex
+
+    longest = LIST_DEADLINE_S + CUSTOM_CALL_DEADLINE_S
+    assert longest < bridge_host.LONGEST_CALL_S
+    assert bridge_host.can_ask_trader(claude.MCP_CALL_TIMEOUT_S)
+    assert bridge_host.can_ask_trader(codex.MCP_CALL_TIMEOUT_S)
+    assert longest < turn_watch.TOOL_SILENT_LIMIT_SECONDS
+
+
 class TestTheHubWait:
     """Which side a timed-out hub wait is blamed on depends on whether it sent."""
 
@@ -460,7 +721,7 @@ class TestTheHubWait:
         sent: list[int] = []
 
         class StillWaiting:
-            def post(self, *_args, **_kwargs):
+            def stream(self, *_args, **_kwargs):
                 sent.append(1)
                 raise _StopBeforeNetwork()
 
@@ -722,6 +983,24 @@ class TestRegistry:
 # ---------------------------------------------------------------------------
 
 
+def stocks(count: int) -> list[dict[str, Any]]:
+    """Records shaped like NSE's cm_get_equity_stocks answer, every third at its high."""
+    return [
+        {
+            "type": "CM",
+            "symbol": f"SYM{index:04d}",
+            "series": "EQ",
+            "lastTradedPrice": 100.0 + index,
+            "fiftyTwoWeekHigh": 100.0 + index + (0 if index % 3 == 0 else 7.5),
+            "fiftyTwoWeekLow": 50.0,
+            "perChange": round((index % 11) - 5.5, 2),
+            "volume": 1000 + index,
+            "latestTimestamp": "2026-12-04 16:00:28",
+        }
+        for index in range(count)
+    ]
+
+
 def install(server: FakeServer, key: str = "demo_eod") -> McpClient:
     """Put a client on a fake server into the shared registry for ``key``."""
     spec = server_by_key(key)
@@ -879,19 +1158,20 @@ class TestToolkit:
             kit.call_mcp_tool("demo_eod", "get_market_mood", None, 99)
 
     def test_a_long_json_answer_is_paged_by_rows_and_each_page_stays_parsed(self):
-        """Three months of candles must not arrive as one escaped string cut mid-row."""
+        """Two years of candles must not arrive as one escaped string cut mid-row."""
         from services.agent.tools.base import MAX_JSON_CHARS
 
         candles = [
             {
-                "date": f"2026-{m:02d}-{d:02d}",
+                "date": f"{y}-{m:02d}-{d:02d}",
                 "open": 900.5,
                 "high": 912.0,
                 "low": 895.25,
                 "close": 908.75,
                 "volume": 12345678,
             }
-            for m in range(4, 10)
+            for y in (2025, 2026)
+            for m in range(1, 13)
             for d in range(1, 29)
         ]
         answer = {"symbol": "SBIN", "next_end_date": "2026-06-30", "data": candles}
@@ -906,14 +1186,117 @@ class TestToolkit:
         assert first["content"]["next_end_date"] == "2026-06-30"
         assert first["rows"].startswith("rows 1-") and first["rows"].endswith("in data")
 
-        seen = list(first["content"]["data"])
+        def records(body: dict[str, Any]) -> list[dict[str, Any]]:
+            table = body["content"]["data"]
+            return [dict(zip(table["columns"], row, strict=True)) for row in table["rows"]]
+
+        seen = records(first)
         for page in range(2, first["pages"] + 1):
             text = kit.call_mcp_tool("demo_eod", "get_stock_history", {"symbol": "SBIN"}, page)
             assert len(text) < MAX_JSON_CHARS + 300
             body = unwrap(text)
             assert "truncated" not in body
-            seen.extend(body["content"]["data"])
+            seen.extend(records(body))
         assert seen == candles
+
+    def test_a_list_of_records_goes_as_a_table_in_fewer_pages(self):
+        """NSE's 500-stock list was 20 pages as records; a table names each key once."""
+        answer = {"segment": "CM", "stocks": stocks(500)}
+        server = FakeServer()
+        server.call_result = {"content": [{"type": "text", "text": json.dumps(answer)}]}
+        install(server)
+
+        body = unwrap(toolkit().call_mcp_tool("demo_eod", "get_market_mood"))
+
+        table = body["content"]["stocks"]
+        assert table["columns"] == list(answer["stocks"][0])
+        assert len(table["rows"][0]) == len(table["columns"])
+        as_records = -(-len(json.dumps(answer, separators=(",", ":"))) // 9000)
+        assert body["pages"] * 2 < as_records
+        assert "columns and rows" in body["note"]
+        assert "sql" in body["note"] and 'SELECT "symbol", "lastTradedPrice"' in body["note"]
+
+    def test_records_that_share_few_keys_stay_records(self):
+        mixed = [{f"key_{index}": index, "symbol": "SBIN" * 40} for index in range(400)]
+        server = FakeServer()
+        server.call_result = {"content": [{"type": "text", "text": json.dumps({"data": mixed})}]}
+        install(server)
+
+        body = unwrap(toolkit().call_mcp_tool("demo_eod", "get_market_mood"))
+
+        assert isinstance(body["content"]["data"], list)
+        assert "sql" not in body["note"]
+
+    def test_a_query_reads_every_row_and_reuses_the_answer(self):
+        answer = {"segment": "CM", "stocks": stocks(500)}
+        server = FakeServer()
+        server.call_result = {"content": [{"type": "text", "text": json.dumps(answer)}]}
+        install(server)
+        kit = toolkit()
+
+        kit.call_mcp_tool("demo_eod", "get_market_mood")
+        calls = server.methods().count("tools/call")
+        text = kit.call_mcp_tool(
+            "demo_eod",
+            "get_market_mood",
+            None,
+            1,
+            "SELECT symbol FROM result WHERE lastTradedPrice >= fiftyTwoWeekHigh ORDER BY symbol",
+        )
+
+        assert server.methods().count("tools/call") == calls
+        assert 'trust="third-party"' in text
+        body = unwrap(text)
+        expected = sorted(
+            row["symbol"]
+            for row in answer["stocks"]
+            if row["lastTradedPrice"] >= row["fiftyTwoWeekHigh"]
+        )
+        assert body["columns"] == ["symbol"]
+        assert [row[0] for row in body["rows"]] == expected
+        assert body["query"] == "over 500 rows of stocks"
+
+    def test_a_first_query_calls_the_server_once(self):
+        server = FakeServer()
+        server.call_result = {
+            "content": [{"type": "text", "text": json.dumps({"stocks": stocks(40)})}]
+        }
+        install(server)
+
+        body = unwrap(
+            toolkit().call_mcp_tool(
+                "demo_eod", "get_market_mood", None, 1, "SELECT count(*) AS n FROM result"
+            )
+        )
+
+        assert server.methods().count("tools/call") == 1
+        assert body["rows"] == [[40]]
+
+    def test_a_query_that_cannot_run_is_a_correction_naming_the_columns(self):
+        from agno.exceptions import RetryAgentRun
+
+        server = FakeServer()
+        server.call_result = {
+            "content": [{"type": "text", "text": json.dumps({"stocks": stocks(10)})}]
+        }
+        install(server)
+        kit = toolkit()
+
+        with pytest.raises(RetryAgentRun) as caught:
+            kit.call_mcp_tool("demo_eod", "get_market_mood", None, 1, "SELECT price FROM result")
+        assert "symbol VARCHAR" in str(caught.value)
+        with pytest.raises(RetryAgentRun):
+            kit.call_mcp_tool("demo_eod", "get_market_mood", None, 1, "DELETE FROM result")
+        with pytest.raises(RetryAgentRun):
+            kit.call_mcp_tool("demo_eod", "get_market_mood", None, 2, "SELECT 1")
+
+    def test_a_query_over_text_is_a_correction(self):
+        from agno.exceptions import RetryAgentRun
+
+        install(FakeServer())
+        with pytest.raises(RetryAgentRun) as caught:
+            toolkit().call_mcp_tool("demo_eod", "get_market_mood", None, 1, "SELECT 1")
+        assert "not a list of records" in str(caught.value)
 
     def test_an_outage_is_reported_in_plain_words_not_raised(self):
         server = FakeServer()
@@ -924,6 +1307,20 @@ class TestToolkit:
 
         body = unwrap(text)
         assert body["ok"] is False and body["error"] == "unavailable"
+        assert_trader_safe(body["message"])
+
+    def test_a_call_without_an_answer_tells_the_model_not_to_call_it_again(self):
+        server = FakeServer()
+        server.handlers["tools/call"] = flaky([httpx.ReadTimeout("slow")], server.default)
+        install(server)
+
+        body = unwrap(toolkit().call_mcp_tool("demo_eod", "get_market_mood"))
+
+        assert body["ok"] is False and body["error"] == "no_answer"
+        assert "may still be running" in body["message"]
+        assert body["next_step"].startswith("Do not call this tool again")
+        assert "paused" not in json.dumps(body)
+        assert "unavailable" not in json.dumps(body)
         assert_trader_safe(body["message"])
 
     def test_a_tool_error_keeps_the_server_words_inside_the_wrapper(self):
@@ -1085,6 +1482,28 @@ class TestThePrompt:
             f"{builder.DEFAULT_MAX_PROMPT_CHARS} budget"
         )
 
+    @pytest.mark.parametrize("approvals", [True, False])
+    def test_a_run_that_cannot_ask_for_approval_is_told_not_to_call_such_tools(
+        self, monkeypatch, approvals
+    ):
+        from services.agent.mcp import prompt
+
+        desk = connector("custom_desk", asks_approval=True, title="Desk")
+        monkeypatch.setattr(
+            prompt, "connectors_for_surface", lambda _surface, _allowed=None: (desk,)
+        )
+
+        body = mcp_prompt_section(SURFACE_CHAT, approvals=approvals).body
+
+        assert ("request_mcp_action" in body) is approvals
+        assert ("cannot be asked for in this conversation" in body) is (not approvals)
+
+    def test_a_server_is_called_only_for_what_its_line_names(self):
+        body = mcp_prompt_section(SURFACE_CHAT).body
+
+        assert "A server holds only what its line names" in body
+        assert "do not call it or list its tools to look" in body
+
     def test_the_prompt_text_has_no_dashes_a_trader_would_not_type(self):
         body = mcp_prompt_section(SURFACE_CHAT).render()
         assert "—" not in body and "–" not in body
@@ -1229,16 +1648,30 @@ class TestTheBuiltAgentOffersTheToolkit:
         assert "mcp" not in self._kits(monkeypatch, mcp_on=True, asked=False)
 
 
-class TestNothingRegistered:
-    """What ships today: no server, so nothing reaches the model or the trader."""
+class TestNothingEnabled:
+    """With no connector enabled, nothing reaches the model or the prompt."""
 
-    def test_production_registers_no_server(self, monkeypatch):
-        monkeypatch.undo()
-        assert registry_module.MCP_SERVERS == ()
-        assert registered_servers() == ()
+    def test_nse_ships_built_in_and_on_before_any_row_is_written(self, monkeypatch):
+        from services.agent.mcp import store
+
+        monkeypatch.setattr(store, "read_rows", lambda: [])
+        found, readable = REAL_LOAD()
+        assert readable is True
+        nse = {item.key: item for item in found if item.source == "builtin"}
+        assert set(nse) == {"nse_bhavcopy", "nse_cm_market"}
+        assert all(item.enabled for item in nse.values())
+        assert all(item.source != "module" or not item.enabled for item in found)
 
     def test_no_prompt_section_without_a_server(self, monkeypatch):
-        monkeypatch.setattr(registry_module, "MCP_SERVERS", ())
+        register(monkeypatch, ())
+        assert mcp_prompt_section(SURFACE_CHAT) is None
+
+    def test_a_disabled_connector_is_not_registered(self, monkeypatch):
+        register(
+            monkeypatch,
+            tuple(Connector(spec=spec, source="builtin", enabled=False) for spec in DEMO_SERVERS),
+        )
+        assert registered_servers() == ()
         assert mcp_prompt_section(SURFACE_CHAT) is None
 
     @requires_agno
@@ -1248,7 +1681,7 @@ class TestNothingRegistered:
         from services.agent import builder
 
         captured = _stub_build(monkeypatch, mcp_on=True)
-        monkeypatch.setattr(registry_module, "MCP_SERVERS", ())
+        register(monkeypatch, ())
         builder.build_agent(ToolContext(api_key="k", surface="chat", mcp_enabled=True), model_id=1)
         kits = captured["tools"](run_context=SimpleNamespace(session_state={}))
         assert "mcp" not in [kit.name for kit in kits]

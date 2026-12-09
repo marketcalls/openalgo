@@ -33,8 +33,8 @@ const CACHE_ROOT = join(import.meta.dirname, '.cache')
 /**
  * Find the charting library, without making anyone run `npm install`.
  *
- * The full frontend tree is 560 MB across 521 packages; this script needs two
- * ES modules totalling 368 KB. OpenAlgo users are traders, not React
+ * The full frontend dependency tree is hundreds of megabytes; this script needs
+ * two ES modules from one package. OpenAlgo users are traders, not React
  * developers, and the whole point of runtime-loaded indicators is that they
  * never need a build. So: use the dev copy if it happens to be there, else a
  * small local cache, else fetch the single package. `openalgo-charts` has zero
@@ -325,13 +325,46 @@ function checkMarkers(descriptor, out, bars, ctxLabel) {
       err(`${where}: position 'atPrice' needs a finite numeric price.`, `${k}|price`)
       return
     }
-    if (m.position !== 'atPrice' && descriptor.placement === 'onchart') {
+    // `markerAnchor: 'price'` (2.4.6) and a marker's own `overlay` or `plot`
+    // target choose what aboveBar and belowBar measure against, so only a mark
+    // left on the default anchor is suspect.
+    const anchoredToPlot =
+      (m.position === 'aboveBar' || m.position === 'belowBar') &&
+      descriptor.markerAnchor !== 'price' &&
+      m.overlay !== true &&
+      m.plot === undefined
+    if (anchoredToPlot && descriptor.placement === 'onchart') {
       warn(
         `${where}: position '${m.position}' on an 'onchart' indicator anchors to this ` +
-          `indicator's own plot line, NOT to the candle. Use 'atPrice' with an explicit ` +
-          `price to place a label relative to the bar's high or low.`,
+          `indicator's own first plot line, NOT to the candle. Declare ` +
+          `markerAnchor: 'price' on the descriptor to measure against the candles, ` +
+          `or use 'atPrice' with an explicit price.`,
         `${k}|anchor`
       )
+    }
+  }
+}
+
+/**
+ * A table cell is a `TableCell` object, never a bare string: the library's
+ * ChartTable reads `cell.text` and throws on a row of plain strings, so the
+ * table cannot draw.
+ */
+function checkTableRows(id, hook, rows) {
+  for (const row of rows) {
+    if (!Array.isArray(row)) {
+      err(`${id}: every ${hook} row must be an array of cells.`, `${id}|${hook}|row`)
+      return
+    }
+    for (const cell of row) {
+      if (!isPlainObject(cell) || typeof cell.text !== 'string') {
+        err(
+          `${id}: every ${hook} cell must be an object with a string text, such as ` +
+            `{ text: 'VWAP' }, got ${JSON.stringify(cell)}. A bare string cannot draw.`,
+          `${id}|${hook}|cell`
+        )
+        return
+      }
     }
   }
 }
@@ -360,8 +393,10 @@ async function main() {
       `Could not get hold of openalgo-charts: ${e.message}\n\n` +
         `The chart itself needs nothing installed. This pre-flight check does,\n` +
         `and it could not fetch the package. Either connect to the network once,\n` +
-        `or skip validation and rely on the chart's own checks, which report the\n` +
-        `same problems as toasts when the indicator loads.`
+        `or skip validation and rely on the chart's own load-time checks, which\n` +
+        `cover only the descriptor's shape and the first calc result's columns.\n` +
+        `Markers, fills, levels, draws, background, barColors, alerts, tables and\n` +
+        `calcTail go unchecked until they misdraw.`
     )
     process.exit(2)
   }
@@ -500,6 +535,13 @@ function validateDescriptor(d, { builtinIds, chartTypes, core }) {
     if (input.type === 'source' && !SOURCES.has(input.default)) {
       err(`${id}: source input '${input.key}' default '${input.default}' is not a price source.`)
     }
+    if (input.type === 'source' && input.default === 'volume' && input.options === undefined) {
+      warn(
+        `${id}: source input '${input.key}' defaults to 'volume', which /trading's dialog does ` +
+          `not offer (it lists the seven price sources), so the dropdown shows no match and ` +
+          `volume cannot be picked again. Use a select with explicit options instead.`
+      )
+    }
     if (input.type === 'color' && typeof input.default !== 'string') {
       err(`${id}: color input '${input.key}' needs a string default like '#4f8cff'.`)
     }
@@ -557,14 +599,21 @@ function validateDescriptor(d, { builtinIds, chartTypes, core }) {
     }
   }
 
-  /* fills reference real plots, and real colour inputs */
+  /* fills reference real plots or calc columns, and real colour inputs */
+  // From 2.5.4 a fill may name an unplotted column calc returns. Those keys are
+  // checked against the calc output in the run below.
+  const fillColumns = new Set()
   for (const fill of d.fills ?? []) {
     if (!Array.isArray(fill?.between) || fill.between.length !== 2) {
-      err(`${id}: every fill needs 'between: [plotKeyA, plotKeyB]'.`)
+      err(`${id}: every fill needs 'between: [keyA, keyB]'.`)
       continue
     }
     for (const key of fill.between) {
-      if (!plotKeys.has(key)) err(`${id}: fill references plot '${key}', which does not exist.`)
+      if (typeof key !== 'string' || key === '') {
+        err(`${id}: every fill 'between' entry must be a plot key or a calc column name.`)
+      } else if (!plotKeys.has(key)) {
+        fillColumns.add(key)
+      }
     }
     // A fill takes its colour from an INPUT key, not from a plot's style, so a
     // typo here leaves the ribbon on the library default with nothing to say so.
@@ -676,10 +725,11 @@ function validateDescriptor(d, { builtinIds, chartTypes, core }) {
         err(`${id}: calc must return an object of columns, got ${typeof values} on ${ctx}.`, `${id}|calc-shape`)
         continue
       }
-      // Columns nothing plots are still read: by `table`, `markers`,
-      // `background`, `barColors` and `alerts`, none of which the plot checks
-      // below can see. A key holding `undefined` is the signature of a built-in
-      // read under the wrong plot key, which draws nothing and says nothing.
+      // Columns nothing plots are still read: by `table`, `tables`, `markers`,
+      // `levels`, `background`, `barColors`, `alerts` and fills, none of which
+      // the plot checks below can see. A key holding `undefined` is the
+      // signature of a built-in read under the wrong plot key, which draws
+      // nothing and says nothing.
       if (isPlainObject(values)) {
         for (const [key, col] of Object.entries(values)) {
           if (col === undefined || col === null) {
@@ -697,6 +747,15 @@ function validateDescriptor(d, { builtinIds, chartTypes, core }) {
               `${id}|${key}|len`
             )
           }
+        }
+      }
+
+      for (const key of fillColumns) {
+        if (!(key in values)) {
+          err(
+            `${id}: fill references '${key}', which is neither a plot nor a column calc returns.`,
+            `${id}|${key}|fill-column`
+          )
         }
       }
 
@@ -721,7 +780,15 @@ function validateDescriptor(d, { builtinIds, chartTypes, core }) {
       }
       if (typeof d.levels === 'function') {
         try {
-          const levels = d.levels(variant.settings)
+          // The runtime hands levels an IndicatorLevelContext: the settings
+          // spread flat, plus settings, bars and values, so a level derived
+          // from the data is computed here too.
+          const levels = d.levels({
+            ...variant.settings,
+            settings: variant.settings,
+            bars: fixture.bars,
+            values: watched,
+          })
           if (!Array.isArray(levels)) err(`${id}: levels must return an array.`)
           else {
             for (const l of levels) {
@@ -808,11 +875,32 @@ function validateDescriptor(d, { builtinIds, chartTypes, core }) {
       if (typeof d.table === 'function') {
         try {
           const t = d.table({ bars: fixture.bars, values: watched, settings: variant.settings })
-          if (t !== null && t !== undefined && !Array.isArray(t.rows)) {
-            err(`${id}: table must return null or { rows: [...] }.`)
+          if (t !== null && t !== undefined) {
+            if (!Array.isArray(t.rows)) err(`${id}: table must return null or { rows: [...] }.`)
+            else checkTableRows(id, 'table', t.rows)
           }
         } catch (e) {
           err(`${id}: table threw on ${ctx}: ${e.message}`)
+        }
+      }
+      if (typeof d.tables === 'function') {
+        try {
+          const grids = d.tables({ bars: fixture.bars, values: watched, settings: variant.settings })
+          if (grids !== null && grids !== undefined) {
+            if (!Array.isArray(grids)) {
+              err(`${id}: tables must return null or an array of { id, rows }.`)
+            } else {
+              for (const g of grids) {
+                if (!isPlainObject(g) || typeof g.id !== 'string' || g.id === '' || !Array.isArray(g.rows)) {
+                  err(`${id}: every grid tables returns needs a non-empty id and rows: [...].`)
+                  break
+                }
+                checkTableRows(id, `tables '${g.id}'`, g.rows)
+              }
+            }
+          }
+        } catch (e) {
+          err(`${id}: tables threw on ${ctx}: ${e.message}`)
         }
       }
 
@@ -821,7 +909,7 @@ function validateDescriptor(d, { builtinIds, chartTypes, core }) {
       for (const key of missedReads) {
         err(
           `${id}: a hook read column '${key}', which calc never returned. ` +
-            `markers, table, background, barColors and alerts all read columns ` +
+            `markers, levels, table, tables, background, barColors and alerts all read columns ` +
             `no plot declares, so nothing else catches this.`,
           `${id}|${key}|phantom`
         )
@@ -873,6 +961,21 @@ function validateDescriptor(d, { builtinIds, chartTypes, core }) {
   note(`${id} (${d.name}): ${d.plots.length} plot(s), ${d.inputs.length} input(s), placement '${d.placement}'`)
 }
 
+/** The `.js` files the folder's .gitignore keeps tracked (its `!name.js` lines). */
+function shippedIndicators() {
+  try {
+    return new Set(
+      readFileSync(join(INSTALL_DIR, '.gitignore'), 'utf8')
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line.startsWith('!') && line.endsWith('.js'))
+        .map((line) => line.slice(1))
+    )
+  } catch {
+    return new Set()
+  }
+}
+
 function report(install, candidate, registered = []) {
   const name = basename(candidate)
   console.log(`\nValidating ${name}\n${'-'.repeat(60)}`)
@@ -893,6 +996,13 @@ function report(install, candidate, registered = []) {
   }
 
   console.log(`PASSED: ${registered.length} indicator(s), ${warnings.length} warning(s).`)
+  if (install && shippedIndicators().has(name)) {
+    console.log(
+      `Not installed: strategies/indicators/${name} is the reference indicator that ships ` +
+        `with OpenAlgo and is tracked in git. Rename your file and install it again.`
+    )
+    process.exit(1)
+  }
   if (install) {
     mkdirSync(INSTALL_DIR, { recursive: true })
     const dest = join(INSTALL_DIR, name)

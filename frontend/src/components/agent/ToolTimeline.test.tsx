@@ -1,0 +1,109 @@
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+import type { ToolCall } from '@/api/agent'
+import { ToolTimeline } from './ToolTimeline'
+
+const page = (id: string, n: number): ToolCall => ({
+  id,
+  name: 'call_mcp_tool',
+  args: { server: 'nse_cm_market', tool: 'cm_get_equity_stocks', arguments: {}, page: n },
+  ok: true,
+  result: `page ${n}`,
+  duration: 0.4,
+})
+
+function openStep(name: RegExp) {
+  const step = screen.getByLabelText(name)
+  fireEvent.click(step)
+  return step.closest('[data-testid="tool-step"]') as HTMLElement
+}
+
+describe('ToolTimeline', () => {
+  it('folds steps that succeeded in a row into one pill, and builds no step until it opens', () => {
+    render(
+      <ToolTimeline
+        tools={[
+          page('a', 1),
+          page('b', 2),
+          page('c', 3),
+          { id: 'd', name: 'get_quotes', ok: true },
+        ]}
+      />
+    )
+    const pill = screen.getByRole('button', {
+      name: '4 steps · Cm get equity stocks ×3, Get quotes',
+    })
+    expect(screen.queryAllByTestId('tool-step')).toHaveLength(0)
+
+    fireEvent.click(pill)
+    expect(pill).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getAllByTestId('tool-step')).toHaveLength(4)
+  })
+
+  it('keeps a failed step out of the pill, where it can be seen', () => {
+    render(
+      <ToolTimeline
+        tools={[
+          page('a', 1),
+          page('b', 2),
+          { id: 'c', name: 'place_order', args: { symbol: 'SBIN' }, ok: false, result: 'Rejected' },
+        ]}
+      />
+    )
+    expect(screen.getByRole('button', { name: /^2 steps · / })).toBeInTheDocument()
+    expect(screen.getByLabelText('Place order · Failed · Tool details')).toBeInTheDocument()
+  })
+
+  it('shows a call that has not finished as running while the turn streams, and as no result after', () => {
+    const tools: ToolCall[] = [{ id: 'a', name: 'get_positions', args: {} }]
+    const { rerender } = render(<ToolTimeline tools={tools} live />)
+    expect(screen.getByLabelText('Get positions · Running · Tool details')).toBeInTheDocument()
+
+    rerender(<ToolTimeline tools={tools} live={false} />)
+    expect(screen.getByLabelText('Get positions · No result · Tool details')).toBeInTheDocument()
+  })
+
+  it('opens a step to its status, tool, input and result', () => {
+    render(<ToolTimeline tools={[page('a', 4)]} />)
+    expect(screen.queryByText('Input')).not.toBeInTheDocument()
+
+    const step = within(openStep(/^Cm get equity stocks · Completed/))
+    expect(step.getByText('Completed in 400 ms')).toBeInTheDocument()
+    expect(step.getByText('nse_cm_market · cm_get_equity_stocks')).toBeInTheDocument()
+    expect(step.getByText(/"page": 4/)).toBeInTheDocument()
+    expect(step.getByText('page 4')).toBeInTheDocument()
+  })
+
+  it('draws a list of records as a table', () => {
+    const result = {
+      data: [
+        { symbol: 'SBIN', ltp: 812.5 },
+        { symbol: 'TCS', ltp: 3920 },
+      ],
+    }
+    render(<ToolTimeline tools={[{ id: 'a', name: 'get_quotes', ok: true, result }]} />)
+    const step = within(openStep(/^Get quotes/))
+    expect(step.getByRole('columnheader', { name: 'symbol' })).toBeInTheDocument()
+    expect(step.getByRole('cell', { name: 'TCS' })).toBeInTheDocument()
+  })
+
+  it('caps a long result', () => {
+    render(
+      <ToolTimeline
+        tools={[{ id: 'a', name: 'get_history', ok: true, result: 'x'.repeat(25_000) }]}
+      />
+    )
+    const step = within(openStep(/^Get history/))
+    expect(step.getByText('Showing the first 20,000 of 25,000 characters.')).toBeInTheDocument()
+  })
+
+  it('renders a result carrying markup as text', () => {
+    const result = '<img src=x onerror="alert(1)"><b>bold</b>'
+    const { container } = render(
+      <ToolTimeline tools={[{ id: 'a', name: 'web_fetch', ok: true, result }]} />
+    )
+    within(openStep(/^Open a web page/)).getByText(result)
+    expect(container.querySelector('img')).toBeNull()
+    expect(container.querySelector('b')).toBeNull()
+  })
+})

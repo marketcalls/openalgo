@@ -208,10 +208,9 @@ _BRANDS: Mapping[str, tuple[str, str]] = MappingProxyType(
 # every provider it covers.
 _KEYLESS_PROVIDERS: frozenset[str] = frozenset(
     {
-        # A ChatGPT plan, reached through an OAuth device flow rather than a
-        # pasteable key. See services/agent/chatgpt_oauth.py: the credential is a
-        # refresh token this module never shows and the operator never types, so
-        # a key field on the provider card asks for something that cannot exist.
+        # A ChatGPT plan signs in with ChatGPT rather than taking a pasteable
+        # key: the credential is a refresh token the operator never types, so a
+        # key field on the provider card asks for something that cannot exist.
         "chatgpt",
         "custom",
         "custom_openai",
@@ -557,6 +556,19 @@ def get_model_meta(model_name: str, provider: str | None = None) -> ModelInfo | 
     return _model_info(name, owner, key, entry)
 
 
+def input_window(model: str | None) -> int | None:
+    """The model's input window from the catalogue, or None when it does not know it."""
+    if not model:
+        return None
+    try:
+        meta = get_model_meta(model)
+    except Exception:
+        logger.exception(f"Could not read the context window of {model}")
+        return None
+    window = meta.max_input_tokens if meta is not None else None
+    return window if isinstance(window, int) and window > 0 else None
+
+
 def estimate_cost(
     model_name: str,
     input_tokens: int,
@@ -719,10 +731,8 @@ def _build() -> None:
         _providers = ()
         return
 
-    # Before anything is read: LiteLLM's registry omits several models the
-    # ChatGPT subscription actually serves, and an unregistered one is routed
-    # to the wrong endpoint rather than merely going unlisted. See
-    # services/agent/chatgpt_models.py.
+    # Before anything is read, so the fallback list of ChatGPT plan models
+    # carries the ones LiteLLM's registry omits.
     chatgpt_models.register(litellm)
     chatgpt_models.quieten_usage_warning()
 

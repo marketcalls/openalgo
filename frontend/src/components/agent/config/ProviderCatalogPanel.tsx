@@ -230,7 +230,8 @@ export function ProviderCatalogPanel() {
     staleTime: 30_000,
   })
 
-  const catalog = providers.data?.data ?? []
+  // Memoised so the empty fallback keeps one identity while the list loads.
+  const catalog = useMemo(() => providers.data?.data ?? [], [providers.data])
   const registeredModels = registered.data ?? []
   const catalogAvailable = providers.data?.available !== false
 
@@ -260,15 +261,13 @@ export function ProviderCatalogPanel() {
 
   return (
     <section aria-labelledby="agent-provider-catalog-heading" className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 id="agent-provider-catalog-heading" className="text-base font-semibold">
-            Providers
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            Read from LiteLLM itself, so upgrading the package brings new providers and models with
-            it. Pick a provider to see its models, their context window, their price and whether
-            they can call tools.
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <h3 id="agent-provider-catalog-heading" className="text-sm font-medium">
+            Add a model
+          </h3>
+          <p className="text-xs text-muted-foreground">
+            Pick a provider, paste its key once, and tick the models you want.
           </p>
         </div>
         <div className="flex gap-2">
@@ -465,7 +464,8 @@ function ProviderDetail({ provider, registered, onBack, onAdd }: ProviderDetailP
     staleTime: 10 * 60_000,
   })
 
-  const all = models.data?.data ?? []
+  // Memoised so the empty fallback keeps one identity while the list loads.
+  const all = useMemo(() => models.data?.data ?? [], [models.data])
 
   const owned = useMemo(
     () =>
@@ -526,9 +526,9 @@ function ProviderDetail({ provider, registered, onBack, onAdd }: ProviderDetailP
           <AlertDescription>
             Most of these models also exist under OpenAI with the same name and a per-token price.
             The two are told apart by the prefix, so a model added from here is stored as{' '}
-            <span className="font-mono">chatgpt/</span> and the suggested display name says so.
-            Connect the plan in the ChatGPT subscription panel above before adding one; without a
-            sign-in these models cannot run.
+            <span className="font-mono">chatgpt/</span> and the suggested display name says so. Sign
+            in to the plan in the ChatGPT plan section above before adding one; without a sign-in
+            these models cannot run.
           </AlertDescription>
         </Alert>
       ) : null}

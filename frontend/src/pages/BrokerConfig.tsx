@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, ArrowLeft, Loader2, RotateCcw, Save, Trash2 } from 'lucide-react'
-import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react'
+import { type FormEvent, useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import {
   BrokerConfigError,
@@ -94,7 +94,11 @@ export default function BrokerConfig() {
   const [searchParams, setSearchParams] = useSearchParams()
   const [selected, setSelected] = useState(() => searchParams.get('broker') ?? '')
   const selectedRef = useRef(selected)
-  selectedRef.current = selected
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    selectedRef.current = selected
+  })
   const [drafts, setDrafts] = useState<Drafts>({})
   // The redirect URL input, prefilled with the URL in use.
   const [redirectDraft, setRedirectDraft] = useState('')
@@ -132,20 +136,24 @@ export default function BrokerConfig() {
   }, [list.data, selected])
 
   // A different broker starts with empty drafts: nothing typed for one
-  // broker is ever saved under another.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset only when the broker changes.
-  useEffect(() => {
+  // broker is ever saved under another. Done while rendering, so one broker's
+  // drafts are never drawn under another's name for a frame.
+  const [draftsFor, setDraftsFor] = useState(selected)
+  if (draftsFor !== selected) {
+    setDraftsFor(selected)
     setDrafts({})
     setMessage(null)
     setError(null)
-  }, [selected])
+  }
 
   // The redirect URL input shows the URL in use for this broker, again
-  // after a save changes it.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: follow the broker and its saved URL.
-  useEffect(() => {
-    setRedirectDraft(broker?.redirect_url ?? '')
-  }, [selected, broker?.redirect_url])
+  // after a save changes it. Null until the first render has filled it.
+  const savedRedirect = broker?.redirect_url ?? ''
+  const [redirectFor, setRedirectFor] = useState<{ selected: string; url: string } | null>(null)
+  if (redirectFor?.selected !== selected || redirectFor.url !== savedRedirect) {
+    setRedirectFor({ selected, url: savedRedirect })
+    setRedirectDraft(savedRedirect)
+  }
 
   const chooseBroker = (id: string) => {
     setSelected(id)

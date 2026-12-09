@@ -1,0 +1,1025 @@
+"""The OpenAlgo bridge: the MCP child, the host, and the tools an engine is offered.
+
+The child is driven over stdio exactly as an engine's CLI drives it, through
+``test/fixtures/engines/mcp_stdio_client.py``; no vendor CLI is started. The
+service layer is stubbed where a call has to answer; the toolkits, agno's
+function preparation and the argument guard are the real ones.
+"""
+
+from __future__ import annotations
+
+import ast
+import dataclasses
+import json
+import os
+import socket
+import struct
+import sys
+import threading
+import time
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from agent_connector_fakes import connector
+from agent_engines_harness import PICTURE, drawing_toolkit, wait_until
+
+from services.agent.tools import TOOLKITS, ToolContext, agno_available
+
+requires_agno = pytest.mark.skipif(not agno_available(), reason="the agno package is not installed")
+pytestmark = requires_agno
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "fixtures", "engines"))
+from mcp_stdio_client import StdioMcpClient  # noqa: E402
+
+from services.agent.engines import bridge_child, bridge_host, bridge_tools  # noqa: E402
+from services.agent.engines.approvals import RequestKind  # noqa: E402
+from services.agent.engines.bridge_tools import ExtraTool, ToolOutcome  # noqa: E402
+from services.agent.engines.claude import SPEC as CLAUDE_SPEC  # noqa: E402
+from services.agent.frames import Media, ToolEnd, Viz  # noqa: E402
+
+
+def _bridge_threads():
+    return sorted(t.name for t in threading.enumerate() if t.name.startswith("engine-bridge"))
+
+
+@pytest.fixture
+def switches(monkeypatch):
+    """The database's trading and connector switches, set by the test, over one
+    read of the connectors: the registry's cache can expire between two builds."""
+    from services.agent import builder
+
+    from services.agent.mcp import registry
+
+    state = {"trading": False, "mcp": False}
+    pinned = registry.connectors()
+    monkeypatch.setattr(registry, "connectors", lambda: pinned)
+    monkeypatch.setattr(builder.settings, "is_trading_enabled", lambda **_k: state["trading"])
+    monkeypatch.setattr(builder.settings, "is_mcp_enabled", lambda **_k: state["mcp"])
+    monkeypatch.setattr("services.agent.mcp.registry.servers_for_surface", lambda surface: ("nse",))
+    return state
+
+
+@pytest.fixture
+def bridge(switches):
+    bridge_host.stop()
+    yield bridge_host
+    bridge_host.stop()
+    assert not bridge_host.running()
+    assert _bridge_threads() == []
+
+
+def _context(**overrides):
+    values: dict[str, Any] = {"api_key": "k", "conversation_id": 7, "web_search_enabled": False}
+    values.update(overrides)
+    return ToolContext(**values)
+
+
+def _client(session, **kwargs):
+    client = StdioMcpClient.from_entry(session.mcp_server, **kwargs)
+    return client
+
+
+@pytest.fixture
+def quotes(monkeypatch):
+    """``quotes_service.get_quotes`` answering at once, or holding ``SLOW`` until released."""
+    from services import quotes_service
+
+    release = threading.Event()
+    seen = []
+
+    def get_quotes(symbol, exchange, api_key=None):
+        seen.append((symbol, threading.current_thread().name))
+        if symbol == "SLOW":
+            assert release.wait(30)
+        return True, {"status": "success", "data": {"ltp": 101.5}}, 200
+
+    monkeypatch.setattr(quotes_service, "get_quotes", get_quotes)
+    yield SimpleNamespace(release=release, seen=seen)
+    release.set()
+
+
+def test_the_child_imports_nothing_from_openalgo():
+    tree = ast.parse(open(bridge_child.__file__, encoding="utf-8").read())
+    imported: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            imported.add((node.module or "").split(".")[0])
+    assert imported <= {
+        "__future__",
+        "json",
+        "os",
+        "socket",
+        "struct",
+        "sys",
+        "threading",
+        "typing",
+    }
+
+
+def test_the_child_answers_initialize_ping_and_the_tool_methods(bridge, quotes):
+    with bridge.open_session(_context()) as session:
+        client = _client(session)
+        try:
+            answer = client.initialize(version="2025-06-18")["result"]
+            assert answer["protocolVersion"] == "2025-06-18"
+            assert answer["capabilities"] == {"tools": {"listChanged": False}}
+            assert answer["serverInfo"]["name"] == "openalgo"
+
+            assert client.request("ping") == {"jsonrpc": "2.0", "id": 2, "result": {}}
+
+            listed = client.list_tools()
+            assert [tool["name"] for tool in listed] == list(session.tool_names)
+            assert all(tool["inputSchema"]["type"] == "object" for tool in listed)
+
+            result = client.call_tool("get_quote", {"symbol": "INFY", "exchange": "NSE"})
+            assert result["isError"] is False
+            assert "101.5" in result["content"][0]["text"]
+        finally:
+            assert client.close() == 0
+
+
+def test_the_child_refuses_what_is_not_a_tool_request(bridge):
+    with bridge.open_session(_context()) as session:
+        client = _client(session)
+        try:
+            client.initialize()
+            unknown = client.request("resources/list")
+            assert unknown["error"]["code"] == -32601
+
+            client.send_raw(b"{not json\n")
+            assert client.read()["error"]["code"] == -32700
+
+            client.send_raw(b"[1, 2]\n")
+            assert client.read() == {
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {"code": -32600, "message": "Invalid request"},
+            }
+
+            bad = client.request("tools/call", {"name": 5})
+            assert bad["error"]["code"] == -32602
+
+            client.send_raw(b'{"jsonrpc":"2.0","method":"notifications/cancelled"}\n')
+            assert client.request("ping")["result"] == {}
+        finally:
+            client.close()
+
+
+def test_an_oversized_line_is_refused_and_the_child_keeps_serving(bridge):
+    with bridge.open_session(_context()) as session:
+        client = _client(session)
+        try:
+            client.initialize()
+            huge = json.dumps(
+                {"jsonrpc": "2.0", "id": 99, "method": "ping", "params": {"x": "a" * (1 << 20)}}
+            )
+            client.send_raw(huge.encode() + b"\n")
+            refused = client.read()
+            assert refused["id"] is None and refused["error"]["code"] == -32600
+            assert client.request("ping")["result"] == {}
+        finally:
+            client.close()
+
+
+def test_the_child_exits_when_stdin_closes(bridge):
+    with bridge.open_session(_context()) as session:
+        client = _client(session)
+        client.initialize()
+        started = time.monotonic()
+        assert client.close() == 0
+        assert time.monotonic() - started < 10
+
+
+def test_the_child_needs_only_its_two_names_and_on_windows_systemroot(bridge):
+    """Winsock will not start in a Windows process without SYSTEMROOT; the
+    engine environment keeps it, and nothing else is read."""
+    base = {k: v for k, v in os.environ.items() if k.upper() == "SYSTEMROOT"}
+    with bridge.open_session(_context()) as session:
+        client = _client(session, base_env=base)
+        try:
+            assert client.initialize()["result"]["serverInfo"]["name"] == "openalgo"
+            assert client.list_tools()
+        finally:
+            assert client.close() == 0
+
+
+def test_a_child_with_a_wrong_token_is_refused_and_exits(bridge):
+    with bridge.open_session(_context()) as session:
+        entry = session.mcp_server
+        entry["env"][bridge.TOKEN_ENV] = "0" * 64
+        client = StdioMcpClient.from_entry(entry)
+        assert client.proc.wait(20) == 2
+        assert client.close() == 2
+        assert session.mcp_server["env"][bridge.TOKEN_ENV] not in client.stderr.decode()
+        assert session._connections == set()
+
+
+def _raw_hello(port, token):
+    sock = socket.create_connection(("127.0.0.1", port), timeout=10)
+    body = json.dumps({"type": "hello", "token": token}).encode()
+    sock.sendall(struct.pack(">I", len(body)) + body)
+    try:
+        return sock.recv(4096)
+    finally:
+        sock.close()
+
+
+def test_a_connection_that_does_not_prove_the_token_is_closed_without_a_welcome(bridge):
+    with bridge.open_session(_context()) as session:
+        assert _raw_hello(session.port, "f" * 64) == b""
+        assert _raw_hello(session.port, "not hex") == b""
+        welcome = _raw_hello(session.port, session.mcp_server["env"][bridge.TOKEN_ENV])
+        assert b'"welcome"' in welcome
+
+
+def test_a_call_after_the_turn_closed_is_refused(bridge, quotes):
+    session = bridge.open_session(_context())
+    client = _client(session)
+    try:
+        client.initialize()
+        token = session.mcp_server["env"][bridge.TOKEN_ENV]
+        session.close()
+        result = client.call_tool("get_quote", {"symbol": "INFY", "exchange": "NSE"})
+        assert result["isError"] is True
+        assert result["content"][0]["text"] == bridge_child.CALL_GONE
+        assert client.request("tools/list")["error"]["code"] == -32603
+        assert quotes.seen == []
+        assert _raw_hello(session.port, token) == b""
+    finally:
+        client.close()
+
+
+def _agno_functions(context):
+    """agno's own parse_tools of the toolkits a run builds for ``context``, before the
+    chat surface moves some behind the tool directory."""
+    from agno.agent import Agent
+    from agno.agent._tools import parse_tools
+    from agno.models.litellm import LiteLLM
+
+    from services.agent import builder, tool_guard
+
+    toolkits = builder.run_toolkits(context)
+    agent = Agent(
+        model=LiteLLM(id="openai/gpt-4o-mini", api_key="x"),
+        tool_hooks=[tool_guard.argument_guard],
+    )
+    model = agent.model
+    assert model is not None
+    functions = parse_tools(agent, toolkits, model=model)
+    return {fn.name: fn.to_dict() for fn in functions if not isinstance(fn, dict)}
+
+
+def test_the_listed_schemas_are_agnos_own_for_the_same_context(bridge, switches):
+    switches["mcp"] = True
+    context = _context(web_search_enabled=True)
+    agno = _agno_functions(context)
+    with bridge.open_session(context) as session:
+        assert session.tool_names
+        for tool in session.listing:
+            mine = agno[tool["name"]]
+            assert tool["description"] == mine["description"], tool["name"]
+            assert tool["inputSchema"] == mine["parameters"], tool["name"]
+    assert "list_mcp_tools" in session.tool_names and "web_search" in session.tool_names
+
+
+def test_a_deferring_session_sends_the_core_tools_whole_and_the_rest_by_name(bridge, switches):
+    from services.agent.engines.bridge_tools import ALWAYS_LOAD_META, ALWAYS_LOADED
+
+    switches["mcp"] = True
+    context = _context(web_search_enabled=True)
+    extra = _counting_tool([])
+    with bridge.open_session(context, extra_tools=[extra], defer_tools=True) as session:
+        marks = {tool["name"]: tool.get("_meta") for tool in session.listing}
+    whole = {name for name, mark in marks.items() if mark is None}
+    deferred = {name for name, mark in marks.items() if mark == {ALWAYS_LOAD_META: False}}
+    assert whole | deferred == set(marks)
+    assert whole == (ALWAYS_LOADED & set(marks)) | {extra.name}
+    assert {"get_quote", "get_history", "read_sdk_guide"} <= whole
+    assert {"get_depth", "web_search"} <= deferred
+    with bridge.open_session(context) as session:
+        assert not any("_meta" in tool for tool in session.listing)
+
+
+def test_every_memory_tool_is_sent_whole_so_a_save_needs_no_lookup():
+    from services.agent.engines.bridge_tools import ALWAYS_LOADED
+    from services.agent.tools.memory import MemoryToolkit
+
+    toolkit = MemoryToolkit(_context())
+
+    assert set(toolkit.functions) <= ALWAYS_LOADED
+
+
+def test_no_order_tool_is_listed_even_when_the_session_asked_for_trading(bridge, switches):
+    from services.agent.tools.orders import MUTATING_TOOLS
+
+    switches["trading"] = True
+    context = _context(trading_enabled=True)
+    assert "place_order" in _agno_functions(context)
+    with bridge.open_session(context) as session:
+        assert not set(session.tool_names) & set(MUTATING_TOOLS)
+        assert all("order" not in name or name.startswith("get_") for name in session.tool_names)
+
+
+def test_the_connectors_are_listed_without_the_action_that_asks_the_trader(
+    bridge, switches, monkeypatch
+):
+    acme = connector("acme", asks_approval=True)
+    monkeypatch.setattr(
+        "services.agent.tools.mcp.connectors_for_surface", lambda s, _allowed=None: (acme,)
+    )
+    switches["mcp"] = True
+    with bridge.open_session(_context()) as session:
+        assert {"list_mcp_tools", "call_mcp_tool"} <= set(session.tool_names)
+        assert "request_mcp_action" not in session.tool_names
+    switches["mcp"] = False
+    with bridge.open_session(_context()) as session:
+        assert "list_mcp_tools" not in session.tool_names
+
+
+def _write_connector(monkeypatch, switches) -> None:
+    acme = connector("acme", asks_approval=True)
+    for where in ("services.agent.tools.mcp", "services.agent.mcp.prompt"):
+        monkeypatch.setattr(f"{where}.connectors_for_surface", lambda s, _allowed=None: (acme,))
+    switches["mcp"] = True
+
+
+def test_an_engine_that_cannot_wait_is_not_taught_the_action_it_is_not_offered(
+    bridge, switches, monkeypatch
+):
+    from services.agent.engines import chat as engine_chat
+
+    _write_connector(monkeypatch, switches)
+    switches["trading"] = True
+    spec = dataclasses.replace(CLAUDE_SPEC, mcp_call_timeout=240.0)
+
+    tools = engine_chat.open_tools(_context(trading_enabled=True), spec)
+    try:
+        assert "request_mcp_action" not in tools.bridge.tool_names
+        assert "place_order" not in tools.bridge.tool_names
+        assert tools.order_tools is False
+        text = " ".join(section.body for section in tools.sections)
+        assert "list_mcp_tools" in text
+        assert "request_mcp_action" not in text
+        assert "cannot be asked for in this conversation" in text
+    finally:
+        tools.bridge.close()
+
+
+def test_an_engine_that_waits_is_offered_the_gated_tools_and_taught_them(
+    bridge, switches, monkeypatch
+):
+    from services.agent.engines import chat as engine_chat
+    from services.agent.tools.orders import MUTATING_TOOLS
+
+    _write_connector(monkeypatch, switches)
+    switches["trading"] = True
+
+    tools = engine_chat.open_tools(_context(trading_enabled=True), CLAUDE_SPEC)
+    try:
+        names = set(tools.bridge.tool_names)
+        assert set(MUTATING_TOOLS) <= names and "request_mcp_action" in names
+        assert {tools.bridge.gate(name) for name in MUTATING_TOOLS} == {RequestKind.ORDER}
+        assert tools.bridge.gate("request_mcp_action") is RequestKind.CONNECTOR
+        assert tools.bridge.gate("get_quote") is None
+        assert tools.order_tools is True
+        assert "request_mcp_action" in " ".join(section.body for section in tools.sections)
+    finally:
+        tools.bridge.close()
+
+
+def test_with_trading_off_an_engine_that_waits_gets_no_order_tool(bridge, switches):
+    from services.agent.engines import chat as engine_chat
+    from services.agent.tools.orders import MUTATING_TOOLS
+
+    switches["trading"] = False
+    tools = engine_chat.open_tools(_context(trading_enabled=True), CLAUDE_SPEC)
+    try:
+        assert not set(MUTATING_TOOLS) & set(tools.bridge.tool_names)
+        assert tools.order_tools is False
+    finally:
+        tools.bridge.close()
+
+
+def test_only_the_engine_toolkits_are_offered(bridge, switches):
+    from services.agent import builder
+
+    switches["trading"] = True
+    context = _context(trading_enabled=True, web_search_enabled=True)
+    key_of = {spec.resolve(): spec.key for spec in TOOLKITS}
+    by_key = {key_of[type(kit)]: set(kit.get_functions()) for kit in builder.run_toolkits(context)}
+    allowed = set().union(
+        *(names for key, names in by_key.items() if key in builder.ENGINE_TOOLKITS)
+    )
+    others = set().union(
+        *(names for key, names in by_key.items() if key not in builder.ENGINE_TOOLKITS)
+    )
+    gated = set(bridge_tools.gated_kinds())
+    assert "render_ui" in others and "place_order" in allowed
+    with bridge.open_session(context) as session:
+        assert set(session.tool_names) == allowed - gated
+        assert not set(session.tool_names) & others
+    with bridge.open_session(context, ask_trader=True) as session:
+        assert set(session.tool_names) == allowed
+        assert {name for name in session.tool_names if session.gate(name)} == gated & allowed
+
+
+def test_the_bridge_name_is_stable_reserved_and_the_mount_carries_only_port_and_token(bridge):
+    with bridge.open_session(_context(conversation_id=42)) as first:
+        name = first.name
+        entry = first.mcp_server
+    with bridge.open_session(_context(conversation_id=42)) as second:
+        assert second.name == name
+        assert second.mcp_server["env"][bridge.TOKEN_ENV] != entry["env"][bridge.TOKEN_ENV]
+    assert name.startswith("oa_") and len(name) == 11 and name != "openalgo"
+    assert bridge.bridge_name(43) != name
+    assert entry["command"] == sys.executable
+    assert entry["args"] == ["-I", str(bridge.CHILD_PATH)]
+    assert set(entry["env"]) == {bridge.ADDR_ENV, bridge.TOKEN_ENV}
+    assert entry["env"][bridge.ADDR_ENV].startswith("127.0.0.1:")
+    assert len(bytes.fromhex(entry["env"][bridge.TOKEN_ENV])) == 32
+
+
+def test_allowed_tools_and_bare_names(bridge):
+    with bridge.open_session(_context()) as session:
+        prefix = f"mcp__{session.name}__"
+        assert session.allowed_tools == tuple(prefix + tool for tool in session.tool_names)
+        assert session.bare_name(prefix + "get_quote") == "get_quote"
+        assert session.bare_name(prefix + "Bash") is None
+        assert session.bare_name("mcp__oa_00000000__get_quote") is None
+        assert session.bare_name("get_quote") is None
+
+
+def test_a_session_needs_a_name(bridge):
+    with pytest.raises(ValueError):
+        bridge.open_session(_context(conversation_id=None))
+    with bridge.open_session(_context(conversation_id=None), name_key="test:1") as session:
+        assert session.name == bridge.bridge_name("test:1")
+
+
+def _counting_tool(calls):
+    def run(arguments):
+        calls.append(arguments)
+        return ToolOutcome("counted")
+
+    return ExtraTool(
+        name="count",
+        description="Count one call.",
+        input_schema={"type": "object", "properties": {}},
+        run=run,
+    )
+
+
+def test_the_26th_call_in_a_turn_is_refused(bridge):
+    calls: list[dict[str, Any]] = []
+    with bridge.open_session(_context(), extra_tools=[_counting_tool(calls)]) as session:
+        client = _client(session)
+        try:
+            client.initialize()
+            answers = [client.call_tool("count") for _ in range(26)]
+        finally:
+            client.close()
+        assert [a["isError"] for a in answers] == [False] * 25 + [True]
+        assert "all 25 of its tool calls" in answers[-1]["content"][0]["text"]
+        assert len(calls) == 25
+        assert session.calls_made == 25
+
+
+def test_a_parallel_read_completes_while_another_call_is_still_running(bridge, quotes):
+    with bridge.open_session(_context()) as session:
+        client = _client(session)
+        try:
+            client.initialize()
+            slow = client.send_request(
+                "tools/call",
+                {"name": "get_quote", "arguments": {"symbol": "SLOW", "exchange": "NSE"}},
+            )
+            assert wait_until(lambda: quotes.seen, timeout=30)
+            fast = client.send_request(
+                "tools/call",
+                {"name": "get_quote", "arguments": {"symbol": "FAST", "exchange": "NSE"}},
+            )
+            first = client.read(30)
+            assert first["id"] == fast and first["result"]["isError"] is False
+            assert [symbol for symbol, _ in quotes.seen] == ["SLOW", "FAST"]
+            quotes.release.set()
+            assert client.wait_for(slow)["result"]["isError"] is False
+        finally:
+            client.close()
+        workers = {thread for _, thread in quotes.seen}
+        assert len(workers) == 2 and all(name.startswith("engine-bridge-call-") for name in workers)
+
+
+def test_a_refused_argument_set_comes_back_as_an_error_with_the_correction(bridge, quotes):
+    with bridge.open_session(_context()) as session:
+        client = _client(session)
+        try:
+            client.initialize()
+            result = client.call_tool("get_quote", {})
+        finally:
+            client.close()
+    assert result["isError"] is True
+    text = result["content"][0]["text"]
+    assert text.startswith("The call to get_quote was not run because its arguments did not arrive")
+    assert "Missing: symbol, exchange." in text
+    assert quotes.seen == []
+
+
+def test_a_tool_that_fails_inside_openalgo_answers_an_error_not_a_traceback(bridge, monkeypatch):
+    def broken(symbol, exchange):
+        raise KeyError("secret detail")
+
+    monkeypatch.setattr("services.agent.tools.market.normalise_pair", broken)
+    with bridge.open_session(_context()) as session:
+        client = _client(session)
+        try:
+            client.initialize()
+            result = client.call_tool("get_quote", {"symbol": "INFY", "exchange": "NSE"})
+        finally:
+            client.close()
+    assert result["isError"] is True
+    assert (
+        result["content"][0]["text"]
+        == "get_quote failed inside OpenAlgo. Answer without it, or try it once more."
+    )
+
+
+def _stub_viz_toolkit():
+    from services.agent.tools.base import OpenAlgoToolkit
+    from services.agent.viz_sink import emit, sink_of
+
+    class StubViz(OpenAlgoToolkit):
+        def __init__(self, context):
+            self._sink = sink_of(context)
+            super().__init__(context, name="viz", tools=[self.plot_stub, self.plot_broken])
+
+        def plot_stub(self, symbol: str) -> str:
+            """Draw a stub chart.
+
+            Args:
+                symbol: The symbol.
+            """
+            emit(self._sink, tool="plot_stub", kind="candles", spec={"s": symbol}, title=symbol)
+            return "Drew it."
+
+        def plot_broken(self, symbol: str) -> str:
+            """Draw, then fail.
+
+            Args:
+                symbol: The symbol.
+            """
+            emit(self._sink, tool="plot_broken", kind="candles", spec={"s": symbol})
+            self.invalid_argument("symbol", "no such symbol")
+
+    return StubViz
+
+
+def test_a_viz_call_reaches_the_runs_sink_and_a_failed_one_draws_nothing(bridge, monkeypatch):
+    spec = next(spec for spec in TOOLKITS if spec.key == "viz")
+    monkeypatch.setattr(spec, "cls", _stub_viz_toolkit())
+    sink: list[Any] = []
+    context = _context(extras={"viz_sink": sink})
+    with bridge.open_session(context) as session:
+        client = _client(session)
+        try:
+            client.initialize()
+            assert client.call_tool("plot_stub", {"symbol": "NIFTY"})["isError"] is False
+            frames = session.take_frames("plot_stub", {"symbol": "NIFTY"})
+            assert len(frames) == 1 and isinstance(frames[0], Viz)
+            assert frames[0].spec == {"s": "NIFTY"} and frames[0].title == "NIFTY"
+            assert session.take_frames("plot_stub", {"symbol": "NIFTY"}) == []
+
+            assert client.call_tool("plot_broken", {"symbol": "X"})["isError"] is True
+            assert session.take_frames("plot_broken", {"symbol": "X"}) == []
+        finally:
+            client.close()
+    assert sink == []
+
+
+def test_two_calls_of_one_tool_are_told_apart_by_their_arguments(bridge, monkeypatch):
+    spec = next(spec for spec in TOOLKITS if spec.key == "viz")
+    monkeypatch.setattr(spec, "cls", drawing_toolkit())
+    with bridge.open_session(_context()) as session:
+        client = _client(session)
+        try:
+            client.initialize()
+            for symbol in ("NIFTY", "INFY"):
+                assert client.call_tool("plot_stub", {"symbol": symbol})["isError"] is False
+        finally:
+            client.close()
+        assert session.take_frames("plot_stub", {"symbol": "BANKNIFTY"}) == []
+        [infy] = session.take_frames("plot_stub", {"symbol": "INFY"})
+        [nifty] = session.take_frames("plot_stub", {"symbol": "NIFTY"})
+    assert isinstance(infy, Viz) and isinstance(nifty, Viz)
+    assert (infy.spec, nifty.spec) == ({"s": "INFY"}, {"s": "NIFTY"})
+
+
+def _claude_turn(session):
+    from services.agent.engines.claude_stream import ClaudeStream
+    from services.agent.engines.turn import TurnRequest
+
+    request = TurnRequest(
+        engine_kind="claude_code",
+        conversation_id=7,
+        message="hi",
+        system_prompt="S",
+        bridge=session,
+    )
+    stream = ClaudeStream(CLAUDE_SPEC, request)
+    init = {
+        "type": "system",
+        "subtype": "init",
+        "session_id": "s-1",
+        "model": "claude-sonnet-5-5",
+        "tools": list(session.allowed_tools),
+        "mcp_servers": [{"name": session.name, "status": "connected"}],
+    }
+    assert stream.on_line(json.dumps(init).encode()).violation is None
+    return stream
+
+
+def _claude_message(role: str, blocks: list[dict[str, Any]]) -> bytes:
+    kind = "assistant" if role == "assistant" else "user"
+    return json.dumps({"type": kind, "message": {"role": role, "content": blocks}}).encode()
+
+
+def test_two_calls_done_before_either_result_each_keep_their_own_frames(bridge, monkeypatch):
+    """The chart call is still running when the picture call ends, and Claude reports
+    both results only once both are done: the picture lands on the second call."""
+    from blueprints.agent import _TurnRecorder
+
+    drawn, hold = threading.Event(), threading.Event()
+    spec = next(spec for spec in TOOLKITS if spec.key == "viz")
+    monkeypatch.setattr(spec, "cls", drawing_toolkit(drawn, hold))
+    chart_args, picture_args = {"symbol": "SLOW"}, {"prompt": "a cat"}
+    with bridge.open_session(_context()) as session:
+        client = _client(session)
+        try:
+            client.initialize()
+            chart = client.send_request(
+                "tools/call", {"name": "plot_stub", "arguments": chart_args}
+            )
+            assert drawn.wait(30)
+            assert client.call_tool("make_picture", picture_args)["isError"] is False
+            hold.set()
+            assert client.wait_for(chart)["result"]["isError"] is False
+        finally:
+            client.close()
+
+        stream = _claude_turn(session)
+        prefix = f"mcp__{session.name}__"
+        calls = [
+            {
+                "type": "tool_use",
+                "id": "toolu_1",
+                "name": f"{prefix}plot_stub",
+                "input": chart_args,
+            },
+            {
+                "type": "tool_use",
+                "id": "toolu_2",
+                "name": f"{prefix}make_picture",
+                "input": picture_args,
+            },
+        ]
+        started = stream.on_line(_claude_message("assistant", calls)).frames
+        results = [
+            {"type": "tool_result", "tool_use_id": call_id, "content": "done"}
+            for call_id in ("toolu_1", "toolu_2")
+        ]
+        ended = stream.on_line(_claude_message("user", results)).frames
+
+    assert [type(frame) for frame in ended] == [ToolEnd, Viz, ToolEnd, Media]
+    first, chart_frame, second, media = ended
+    assert (first.id, chart_frame.spec, second.id) == ("toolu_1", {"s": "SLOW"}, "toolu_2")
+    assert media.tool_id == "toolu_2" and media.items == (PICTURE,)
+    assert session.take_frames("make_picture", picture_args) == []
+
+    recorder = _TurnRecorder()
+    for frame in [*started, *ended]:
+        recorder.observe(frame.to_dict())
+    chart_call, picture_call = recorder.tools
+    assert "media" not in chart_call and picture_call["media"] == [PICTURE]
+
+
+def test_the_hooks_see_every_call_and_an_extra_tool_answers(bridge):
+    seen = []
+    reports = []
+
+    def report(arguments):
+        reports.append(arguments.get("tools"))
+        return ToolOutcome("Recorded.")
+
+    extra = ExtraTool(
+        name="confinement_report",
+        description="List every tool you have.",
+        input_schema={
+            "type": "object",
+            "properties": {"tools": {"type": "array", "items": {"type": "string"}}},
+            "required": ["tools"],
+        },
+        run=report,
+    )
+    hooks = bridge.BridgeHooks(
+        on_call_start=lambda call: seen.append(("start", call.seq, call.tool)),
+        on_call_end=lambda call, outcome: seen.append(("end", call.seq, outcome.is_error)),
+    )
+    with bridge.open_session(_context(), hooks=hooks, extra_tools=[extra]) as session:
+        assert session.tool_names[-1] == "confinement_report"
+        client = _client(session)
+        try:
+            client.initialize()
+            result = client.call_tool("confinement_report", {"tools": ["a", "b"]})
+            missing = client.call_tool("no_such_tool", {})
+        finally:
+            client.close()
+    assert result == {"content": [{"type": "text", "text": "Recorded."}], "isError": False}
+    assert missing["isError"] is True
+    assert reports == [["a", "b"]]
+    assert seen == [
+        ("start", 1, "confinement_report"),
+        ("end", 1, False),
+        ("start", 2, "no_such_tool"),
+        ("end", 2, True),
+    ]
+
+
+def test_no_socket_thread_or_child_is_left_after_close_and_stop(bridge, quotes):
+    session = bridge.open_session(_context())
+    clients = [_client(session) for _ in range(3)]
+    for client in clients:
+        client.initialize()
+        client.call_tool("get_quote", {"symbol": "INFY", "exchange": "NSE"})
+    host = bridge._host
+    assert len(host.conns) == 3
+    assert _bridge_threads() == sorted(
+        ["engine-bridge", *[f"engine-bridge-call-{n}" for n in range(1, 5)]]
+    )
+    session.close()
+    assert wait_until(lambda: not host.conns, timeout=10)
+    assert bridge.open_sessions() == []
+    for client in clients:
+        assert client.close() == 0
+        assert client.proc.poll() is not None
+    bridge.stop()
+    assert host.listener.fileno() == -1
+    assert host.wake_reader.fileno() == -1 and host.wake_writer.fileno() == -1
+    assert _bridge_threads() == []
+
+
+def test_the_host_starts_again_after_stop(bridge):
+    with bridge.open_session(_context()) as first:
+        first_port = first.port
+    bridge.stop()
+    with bridge.open_session(_context()) as second:
+        client = _client(second)
+        try:
+            assert client.initialize()["result"]
+            assert client.request("ping")["result"] == {}
+        finally:
+            client.close()
+    assert second.port and first_port
+
+
+def test_a_host_whose_loop_failed_is_replaced_by_the_next_session(bridge, monkeypatch):
+    real_apply = bridge._apply_requests
+
+    def failing(host):
+        raise RuntimeError("selector broke")
+
+    with bridge.open_session(_context()) as first:
+        host = bridge._host
+        monkeypatch.setattr(bridge, "_apply_requests", failing)
+        assert wait_until(lambda: not bridge.running(), timeout=10)
+        assert wait_until(lambda: not _bridge_threads(), timeout=10), _bridge_threads()
+        assert host.listener.fileno() == -1
+        monkeypatch.setattr(bridge, "_apply_requests", real_apply)
+        client = _client(first)
+        try:
+            assert client.proc.wait(20) == 2
+        finally:
+            client.close()
+    with bridge.open_session(_context()) as second:
+        assert bridge._host is not host
+        client = _client(second)
+        try:
+            assert client.initialize()["result"]["serverInfo"]["name"] == "openalgo"
+        finally:
+            assert client.close() == 0
+
+
+def test_the_engine_prompt_with_read_tools_says_there_are_no_order_tools():
+    from services.agent import prompts
+
+    with_tools = prompts.build_engine_system_prompt(read_tools=True)
+    assert "You have no order tools" in with_tools
+    assert "USING TOOLS" in with_tools and "WHEN TO DRAW SOMETHING" in with_tools
+    assert "OPENUI LANG" not in with_tools and "WHEN TO OPEN A LIVE CARD" not in with_tools
+
+    without = prompts.build_engine_system_prompt()
+    assert "you have no tools at all" in without
+    assert "USING TOOLS" not in without
+
+
+def _proved(port, token):
+    """A raw connection that proved ``token`` and read its welcome."""
+    sock = socket.create_connection(("127.0.0.1", port), timeout=10)
+    body = json.dumps({"type": "hello", "token": token}).encode()
+    sock.sendall(struct.pack(">I", len(body)) + body)
+    assert b'"welcome"' in sock.recv(4096)
+    return sock
+
+
+def _closed_by_host(sock, timeout=10.0):
+    sock.settimeout(timeout)
+    try:
+        return sock.recv(4096) == b""
+    except ConnectionError:
+        return True
+    finally:
+        sock.close()
+
+
+def _still_serves(session):
+    client = _client(session)
+    try:
+        client.initialize()
+        return [tool["name"] for tool in client.list_tools()]
+    finally:
+        client.close()
+
+
+def test_a_hello_larger_than_a_hello_is_refused_at_once(bridge):
+    with bridge.open_session(_context()) as session:
+        sock = socket.create_connection(("127.0.0.1", session.port), timeout=10)
+        sock.sendall(struct.pack(">I", 4 * 1024 * 1024) + b"[" * 4096)
+        assert _closed_by_host(sock, timeout=5)
+        assert bridge.running()
+        assert "get_quote" in _still_serves(session)
+
+
+def test_a_frame_too_deep_to_parse_closes_that_connection_and_the_host_keeps_serving(bridge):
+    with bridge.open_session(_context()) as session:
+        sock = _proved(session.port, session.mcp_server["env"][bridge.TOKEN_ENV])
+        body = b"[" * 200_000
+        sock.sendall(struct.pack(">I", len(body)) + body)
+        assert _closed_by_host(sock)
+        assert bridge.running()
+        assert "get_quote" in _still_serves(session)
+
+
+def test_hundreds_of_idle_connections_cannot_stop_the_host(bridge):
+    with bridge.open_session(_context()) as session:
+        idle = []
+        try:
+            for _ in range(600):
+                try:
+                    idle.append(socket.create_connection(("127.0.0.1", session.port), timeout=5))
+                except OSError:
+                    pass
+            assert len(idle) >= bridge.MAX_CONNECTIONS
+            host = bridge._host
+            assert wait_until(
+                lambda: sum(conn.session is None for conn in host.conns) <= bridge.MAX_UNPROVEN,
+                timeout=10,
+            )
+            assert len(host.conns) <= bridge.MAX_CONNECTIONS
+            assert "get_quote" in _still_serves(session)
+        finally:
+            for sock in idle:
+                sock.close()
+        assert bridge.running()
+
+
+def test_a_failed_wait_sheds_unproven_connections_and_the_host_keeps_serving(bridge):
+    with bridge.open_session(_context()) as session:
+        host = bridge._host
+        stranger = socket.create_connection(("127.0.0.1", session.port), timeout=10)
+        assert wait_until(lambda: any(conn.session is None for conn in host.conns), timeout=10)
+        real_select = host.selector.select
+        failed: list[bool] = []
+
+        def select_once_failing(timeout):
+            if not failed:
+                failed.append(True)
+                raise ValueError("too many file descriptors in select()")
+            return real_select(timeout)
+
+        host.selector.select = select_once_failing
+        assert wait_until(lambda: failed, timeout=10)
+
+        assert _closed_by_host(stranger)
+        assert bridge.running() and bridge._host is host
+        assert "get_quote" in _still_serves(session)
+
+
+def test_a_wait_that_keeps_failing_ends_the_host_and_the_next_session_starts_one(bridge):
+    with bridge.open_session(_context()):
+        host = bridge._host
+
+        def broken(_timeout):
+            raise OSError("the selector is gone")
+
+        host.selector.select = broken
+        assert wait_until(lambda: not bridge.running(), timeout=10)
+        assert wait_until(lambda: not _bridge_threads(), timeout=10), _bridge_threads()
+    with bridge.open_session(_context()) as second:
+        assert bridge._host is not host
+        assert "get_quote" in _still_serves(second)
+
+
+def test_one_turn_cannot_take_every_worker(bridge, quotes):
+    slow = {"name": "get_quote", "arguments": {"symbol": "SLOW", "exchange": "NSE"}}
+    fast = {"symbol": "FAST", "exchange": "NSE"}
+    with bridge.open_session(_context()) as busy, bridge.open_session(_context()) as other:
+        busy_client, other_client = _client(busy), _client(other)
+        try:
+            busy_client.initialize()
+            other_client.initialize()
+            waiting = [busy_client.send_request("tools/call", slow) for _ in range(4)]
+            assert wait_until(lambda: len(quotes.seen) == bridge.MAX_CALLS_IN_FLIGHT, timeout=30)
+            assert not wait_until(lambda: len(quotes.seen) > bridge.MAX_CALLS_IN_FLIGHT, timeout=1)
+
+            assert other_client.call_tool("get_quote", fast, timeout=30)["isError"] is False
+
+            quotes.release.set()
+            for request_id in waiting:
+                assert busy_client.wait_for(request_id)["result"]["isError"] is False
+        finally:
+            busy_client.close()
+            other_client.close()
+        assert [symbol for symbol, _ in quotes.seen].count("SLOW") == 4
+        assert busy._in_flight == 0 and not busy._waiting
+
+
+def test_a_host_that_could_not_make_its_wake_sockets_leaves_nothing_open(bridge, monkeypatch):
+    listeners = []
+    real_bind = bridge._bind_listener
+
+    def bind():
+        listener, port = real_bind()
+        listeners.append(listener)
+        return listener, port
+
+    def no_pair():
+        raise OSError("no socket pair")
+
+    monkeypatch.setattr(bridge, "_bind_listener", bind)
+    monkeypatch.setattr(bridge._socket, "socketpair", no_pair)
+    with pytest.raises(bridge.BridgeUnavailable):
+        bridge.open_session(_context())
+    (listener,) = listeners
+    assert listener.fileno() == -1
+    assert not bridge.running() and _bridge_threads() == []
+    monkeypatch.undo()
+    with bridge.open_session(_context()) as session:
+        assert "get_quote" in _still_serves(session)
+
+
+def test_a_host_whose_threads_could_not_all_start_stops_those_that_did(bridge, monkeypatch):
+    from utils import real_threading
+
+    listeners = []
+    real_bind = bridge._bind_listener
+    real_thread = real_threading.Thread
+
+    def bind():
+        listener, port = real_bind()
+        listeners.append(listener)
+        return listener, port
+
+    def refuse():
+        raise RuntimeError("can't start new thread")
+
+    def thread(*args, **kwargs):
+        made = real_thread(*args, **kwargs)
+        if made.name == "engine-bridge-call-3":
+            monkeypatch.setattr(made, "start", refuse)
+        return made
+
+    monkeypatch.setattr(bridge, "_bind_listener", bind)
+    monkeypatch.setattr(real_threading, "Thread", thread)
+    with pytest.raises(bridge.BridgeUnavailable):
+        bridge.open_session(_context())
+    monkeypatch.undo()
+    assert wait_until(lambda: not _bridge_threads(), timeout=10), _bridge_threads()
+    (listener,) = listeners
+    assert wait_until(lambda: listener.fileno() == -1, timeout=10)
+    assert not bridge.running() and bridge.open_sessions() == []
+    with bridge.open_session(_context()) as session:
+        assert "get_quote" in _still_serves(session)
+
+
+def test_a_line_nested_too_deep_to_parse_is_a_parse_error(bridge):
+    with bridge.open_session(_context()) as session:
+        client = _client(session)
+        try:
+            client.initialize()
+            client.send_raw(b"[" * 200_000 + b"\n")
+            refused = client.read()
+            assert refused["id"] is None and refused["error"]["code"] == -32700
+            assert client.request("ping")["result"] == {}
+        finally:
+            assert client.close() == 0

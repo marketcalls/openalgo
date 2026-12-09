@@ -597,7 +597,7 @@ server {
 
     # OPENALGO_WEBHOOK_LOG_GUARD: URL credentials never enter nginx access logs.
     set \$openalgo_loggable 1;
-    if (\$uri ~ ^/(strategy|flow|chartink)/webhook/) {
+    if (\$uri ~ ^/(strategy|flow|chartink|agent)/webhook/) {
         set \$openalgo_loggable 0;
     }
     access_log /var/log/nginx/${DOMAIN}_access.log combined if=\$openalgo_loggable;
@@ -653,7 +653,7 @@ server {
 
     # OPENALGO_WEBHOOK_LOG_GUARD: suppress URL-secret routes before redirect logs.
     set \$openalgo_loggable 1;
-    if (\$uri ~ ^/(strategy|flow|chartink)/webhook/) {
+    if (\$uri ~ ^/(strategy|flow|chartink|agent)/webhook/) {
         set \$openalgo_loggable 0;
     }
     access_log /var/log/nginx/${DOMAIN}_access.log combined if=\$openalgo_loggable;
@@ -687,7 +687,7 @@ server {
 
     # OPENALGO_WEBHOOK_LOG_GUARD: URL credentials never enter nginx access logs.
     set \$openalgo_loggable 1;
-    if (\$uri ~ ^/(strategy|flow|chartink)/webhook/) {
+    if (\$uri ~ ^/(strategy|flow|chartink|agent)/webhook/) {
         set \$openalgo_loggable 0;
     }
     

@@ -118,4 +118,35 @@ describe('SymbolHeader selectors', () => {
     rerender(<SymbolHeader {...props} connectionStatus="live" />)
     expect(screen.getByText('Live')).toBeInTheDocument()
   })
+
+  it('writes spot, futures, basis and lot size with Indian grouping', () => {
+    render(
+      <SymbolHeader
+        exchanges={[{ value: 'BFO', label: 'BFO' }]}
+        selectedExchange="BFO"
+        onExchangeChange={vi.fn()}
+        underlyings={['SENSEX']}
+        selectedUnderlying="SENSEX"
+        onUnderlyingChange={vi.fn()}
+        underlyingOpen={false}
+        onUnderlyingOpenChange={vi.fn()}
+        expiries={['13AUG26']}
+        selectedExpiry="13AUG26"
+        onExpiryChange={vi.fn()}
+        spotPrice={81_234.5}
+        futuresPrice={82_520}
+        lotSize={1250}
+        atmIv={12.5}
+        daysToExpiry={2}
+        onRefresh={vi.fn()}
+        isRefreshing={false}
+        connectionStatus="live"
+      />
+    )
+    const metrics = screen.getByTestId('symbol-metrics')
+    expect(metrics).toHaveTextContent('81,234.50')
+    expect(metrics).toHaveTextContent('82,520.00')
+    expect(metrics).toHaveTextContent('+1,285.50')
+    expect(metrics).toHaveTextContent('1,250')
+  })
 })

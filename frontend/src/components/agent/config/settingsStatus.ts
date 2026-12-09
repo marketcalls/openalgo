@@ -1,0 +1,233 @@
+import type {
+  AgentModel,
+  ChannelListing,
+  ChatGptStatus,
+  VoiceConfig,
+  WebSearchConfig,
+} from '@/api/agent'
+import type { EngineSnapshot } from '@/api/agentEngines'
+import { CHAT_ENGINES, isEngineModel } from '@/lib/agent/engines'
+import type { ChatGptPanelState } from './chatGptSignIn'
+import { engineRowState } from './engineRowState'
+
+/** A row's one line: a few plain words, with a dot when it is ready or needs the trader. */
+export interface RowStatus {
+  tone: 'ready' | 'attention' | null
+  text: string
+}
+
+/** What a row's button says: Manage once it works, Set up while it does not. */
+export type RowAction = 'Set up' | 'Manage'
+
+function withAccount(text: string, account: string | null | undefined): string {
+  return account ? `${text} · ${account}` : text
+}
+
+/** An engine's line, and whether it belongs among the providers set up on this machine. */
+export function engineStatus(engine: EngineSnapshot): {
+  status: RowStatus
+  action: RowAction
+  featured: boolean
+} {
+  const state = engineRowState(engine)
+  const chats = CHAT_ENGINES.has(engine.kind)
+  const featured = state !== 'unavailable' && state !== 'not_installed'
+  const setUp = (status: RowStatus) => ({ status, action: 'Set up' as const, featured })
+  const manage = (status: RowStatus) => ({ status, action: 'Manage' as const, featured })
+  switch (state) {
+    case 'loading':
+      return manage({ tone: null, text: 'Checking' })
+    case 'unavailable':
+      return manage({ tone: null, text: 'Not available here' })
+    case 'not_installed':
+      return setUp({ tone: null, text: 'Not installed' })
+    case 'error':
+      return setUp({
+        tone: 'attention',
+        text: engine.needs_update ? 'Needs an update' : 'Needs attention',
+      })
+    case 'signed_out':
+      return setUp({ tone: 'attention', text: 'Not signed in' })
+    case 'cannot_confine':
+      return manage({ tone: 'attention', text: 'Kept off for chats' })
+    case 'untested':
+      if (!chats) return manage({ tone: null, text: withAccount('Signed in', engine.account) })
+      return setUp({ tone: 'attention', text: 'Run the safety test' })
+    case 'ready':
+      if (engine.changed_since_test) {
+        return setUp({ tone: 'attention', text: 'Changed since its safety test' })
+      }
+      if (!engine.enabled) return manage({ tone: null, text: 'Off for chats' })
+      return manage({ tone: 'ready', text: withAccount('Ready', engine.account) })
+  }
+}
+
+export function chatGptStatus(
+  state: ChatGptPanelState,
+  status: ChatGptStatus | undefined
+): { status: RowStatus; action: RowAction } {
+  switch (state) {
+    case 'signed_in':
+      return {
+        status: { tone: 'ready', text: withAccount('Signed in', status?.email) },
+        action: 'Manage',
+      }
+    case 'waiting':
+      return { status: { tone: null, text: 'Signing in…' }, action: 'Set up' }
+    case 'loading':
+      return { status: { tone: null, text: 'Checking' }, action: 'Set up' }
+    case 'unavailable':
+      return { status: { tone: 'attention', text: 'Could not be checked' }, action: 'Set up' }
+    default:
+      return { status: { tone: null, text: 'Not signed in' }, action: 'Set up' }
+  }
+}
+
+export function modelsStatus(models: AgentModel[] | undefined): {
+  status: RowStatus
+  action: RowAction
+} {
+  if (!models) return { status: { tone: null, text: 'Checking' }, action: 'Manage' }
+  if (models.length === 0) return { status: { tone: null, text: 'None yet' }, action: 'Set up' }
+  const count = models.length === 1 ? '1 model' : `${models.length} models`
+  const fallback = models.find((model) => model.is_default)
+  return {
+    status: {
+      tone: models.some((model) => model.enabled) ? 'ready' : null,
+      text: fallback ? `${count} · ${fallback.display_name} by default` : count,
+    },
+    action: 'Manage',
+  }
+}
+
+/** The Telegram chat app's line: the account it is paired with, or what pairing needs. */
+export function telegramStatus(listing: ChannelListing | undefined, failed: boolean): RowStatus {
+  if (failed) return { tone: 'attention', text: 'Could not read the chat apps' }
+  if (!listing) return { tone: null, text: 'Checking' }
+  const paired = listing.channels.find((channel) => channel.kind === 'telegram')
+  if (paired) return { tone: 'ready', text: `Paired · ${paired.label}` }
+  if (!listing.telegram.running)
+    return { tone: 'attention', text: "Not paired · Start OpenAlgo's Telegram bot first" }
+  return { tone: null, text: 'Not paired' }
+}
+
+/** The WhatsApp chat app's line: whether it is on, or what turning it on needs. */
+export function whatsappStatus(listing: ChannelListing | undefined, failed: boolean): RowStatus {
+  if (failed) return { tone: 'attention', text: 'Could not read the chat apps' }
+  if (!listing) return { tone: null, text: 'Checking' }
+  const { linked, yours, running } = listing.whatsapp
+  const paired = listing.channels.find((channel) => channel.kind === 'whatsapp')
+  if (paired && yours) {
+    return running
+      ? { tone: 'ready', text: `On · ${paired.label}` }
+      : { tone: 'attention', text: "On · OpenAlgo's WhatsApp bot is stopped" }
+  }
+  if (!linked) return { tone: null, text: 'Off · Link WhatsApp first' }
+  if (!yours) return { tone: null, text: 'Off · Linked by another user' }
+  return { tone: null, text: 'Off' }
+}
+
+/** `analyzeMode` is null while the platform's mode is unknown. */
+export function tradingStatus(enabled: boolean, analyzeMode: boolean | null): RowStatus {
+  if (!enabled) return { tone: null, text: 'Off' }
+  if (analyzeMode === false)
+    return { tone: 'attention', text: 'On · Live: approved orders reach your broker' }
+  if (analyzeMode === true)
+    return { tone: 'ready', text: 'On · Analyzer mode: orders stay in the sandbox' }
+  return { tone: 'ready', text: 'On' }
+}
+
+export function voiceStatus(config: VoiceConfig | undefined): {
+  status: RowStatus
+  action: RowAction
+} {
+  if (!config) return { status: { tone: null, text: 'Checking' }, action: 'Set up' }
+  if (!config.voice_enabled) return { status: { tone: null, text: 'Off' }, action: 'Set up' }
+  if (!config.key.has_value) {
+    return { status: { tone: 'attention', text: 'Needs an OpenAI key' }, action: 'Set up' }
+  }
+  return { status: { tone: 'ready', text: 'On' }, action: 'Manage' }
+}
+
+const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
+
+/**
+ * The monthly spend limit's line.
+ *
+ * @param limit - The stored limit in dollars; zero is no limit.
+ * @param spent - This month's metered spend, or undefined before it is read.
+ */
+export function spendStatus(limit: number, spent: number | undefined): RowStatus {
+  if (limit <= 0) {
+    return {
+      tone: null,
+      text: spent === undefined ? 'Off' : `Off. ${usd.format(spent)} spent this month`,
+    }
+  }
+  if (spent === undefined) return { tone: null, text: `${usd.format(limit)} a month` }
+  return {
+    tone: spent >= limit ? 'attention' : 'ready',
+    text: `${usd.format(spent)} of ${usd.format(limit)} this month`,
+  }
+}
+
+/** The models that can answer for an engine: switched on, and not an engine themselves. */
+export function backupChoices(models: AgentModel[] | undefined): AgentModel[] {
+  return (models ?? []).filter((model) => model.enabled && !isEngineModel(model))
+}
+
+/** `chosen` is the stored row id; 0 is off. */
+export function backupStatus(chosen: number, models: AgentModel[] | undefined): RowStatus {
+  if (chosen === 0) return { tone: null, text: 'Off' }
+  if (!models) return { tone: null, text: 'Checking' }
+  const model = backupChoices(models).find((row) => row.id === chosen)
+  return model
+    ? { tone: 'ready', text: model.display_name }
+    : { tone: 'attention', text: 'Its model is gone or switched off' }
+}
+
+export function webSearchStatus(config: WebSearchConfig | undefined): RowStatus {
+  if (!config) return { tone: null, text: 'Checking' }
+  const provider = config.providers.find((entry) => entry.id === config.provider)
+  const name = provider?.label ?? config.provider
+  return { tone: 'ready', text: config.fetch_ready ? `${name} · Reads whole pages` : name }
+}
+
+/**
+ * What the saved configuration does when the agent opens a page.
+ *
+ * With no key and the direct read off, an install is told plainly that pages
+ * cannot be read, and what to do about it. Without this the agent just reports
+ * it, and the operator learns it from a chat answer.
+ */
+export function fetchRoutingState(config: WebSearchConfig): { text: string; warn: boolean } {
+  const label = (id: string) => config.providers.find((entry) => entry.id === id)?.label ?? id
+  const keyed = config.providers.filter((entry) => entry.fetch && entry.ready)
+  if (keyed.length === 0) {
+    return config.fetch_direct
+      ? {
+          text:
+            'Pages are read from this server. A page that needs a browser to show its text ' +
+            'reads better with a Firecrawl or TinyFish key, which is then tried first.',
+          warn: false,
+        }
+      : {
+          text:
+            'The agent cannot open pages: there is no Firecrawl or TinyFish key and reading from ' +
+            'this server is off. Until one is set it can search but only read the short extracts.',
+          warn: true,
+        }
+  }
+  const chosen = config.providers.find((entry) => entry.id === config.fetch_provider)
+  const first = chosen?.ready ? chosen.id : (keyed[0]?.id ?? '')
+  const fallback = config.fetch_direct ? ', then from this server if that fails' : ''
+  if (chosen && !chosen.ready) {
+    return {
+      text:
+        `${chosen.label} is chosen for opening pages but has no key, so ` +
+        `${label(first)} is used instead${fallback}.`,
+      warn: false,
+    }
+  }
+  return { text: `Pages are opened with ${label(first)}${fallback}.`, warn: false }
+}

@@ -1,4 +1,4 @@
-"""Order alerts to Telegram, through the existing Telegram alert service.
+"""Order alerts and bot reports to Telegram, through the existing Telegram alert service.
 
 Telegram's own rules are unchanged and still decided by
 ``services/telegram_alert_service.py``: alerts go only while the bot is
@@ -54,7 +54,11 @@ class TelegramChannel(AlertChannel):
         from services.telegram_alert_service import telegram_alert_service
 
         telegram_alert_service.send_order_alert(
-            alert.api_type, alert.request_data, alert.response_data, alert.api_key
+            alert.api_type,
+            alert.request_data,
+            alert.response_data,
+            alert.api_key,
+            username=alert.username or None,
         )
 
     def send_test(self) -> DeliveryResult:

@@ -61,6 +61,8 @@ export function InstrumentSearch({
         const response = await fetch(`/search/api/search?${params}`, {
           credentials: 'include',
         })
+        // A failed search shows no hits, as a network failure does.
+        if (!response.ok) throw new Error('search failed')
         const data = await response.json()
         if (ticket !== latestSearch.current) return
         const hits: SearchHit[] = (data.results || []).filter((r: SearchHit) =>
@@ -85,6 +87,7 @@ export function InstrumentSearch({
     }
     const timer = setTimeout(() => search(query.trim()), 300)
     return () => clearTimeout(timer)
+    // react-doctor-disable-next-line react-doctor/prefer-use-effect-event -- search changes only when the exchange does, and searching again for the new exchange is what the effect is for
   }, [query, search])
 
   useEffect(() => {

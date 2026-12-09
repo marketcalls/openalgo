@@ -1,0 +1,390 @@
+# Partly ported from OpenMausBot (shared/device-sign-in.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
+"""The EngineSpec contract: everything OpenAlgo knows about one coding-agent CLI.
+
+An engine is one :class:`EngineSpec` plus hooks. A quirk is a hook on the spec,
+never a branch in discovery, the runners or the ACP core. The per-engine modules
+(``claude.py``, ``codex.py``, ``acp/<engine>.py``) each define one ``SPEC``;
+:func:`all_specs` and :func:`get_spec` are the registry, in engines.md order.
+
+This module holds data only. It imports nothing that starts a process, so the
+routes, discovery and the device login can all read a spec cheaply.
+
+Platform keys used throughout: ``"win32"``, ``"darwin"`` and ``"linux"``, as
+``sys.platform`` spells them, with ``"posix"`` standing for both of the last two.
+"""
+
+from __future__ import annotations
+
+import importlib
+import re
+import sys
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Literal
+from urllib.parse import parse_qsl, urlsplit
+
+if TYPE_CHECKING:
+    from services.agent.engines.procs import ProbeOutput
+    from services.agent.engines.status import SignInStatus
+
+#: Every engine kind this release defines, in engines.md section 1 order.
+ENGINE_KINDS: tuple[str, ...] = ("claude_code", "codex", "grok")
+
+_SPEC_MODULES: Mapping[str, str] = {
+    "claude_code": "services.agent.engines.claude",
+    "codex": "services.agent.engines.codex",
+    "grok": "services.agent.engines.acp.grok",
+}
+
+PROTOCOLS = ("claude_stream", "codex_app_server", "acp")
+SIGN_IN_KINDS = ("terminal", "device", "acp_browser", "pasted_code", "none")
+BRIDGE_MOUNTS = (
+    "claude_mcp_config",
+    "codex_overrides",
+    "acp_stdio",
+    "copilot_launch_file",
+    "cline_settings_file",
+)
+
+#: Why OpenAlgo starts a child. Each gets its environment from ``procs.child_env``.
+PURPOSES = ("version", "status", "acp_probe", "models", "login", "logout", "path_probe", "turn")
+
+Platform = Literal["win32", "darwin", "linux"]
+
+
+def current_platform() -> Platform:
+    """This process's platform key: ``win32``, ``darwin`` or ``linux``."""
+    if sys.platform == "win32":
+        return "win32"
+    if sys.platform == "darwin":
+        return "darwin"
+    return "linux"
+
+
+def _platform_keys(platform: str) -> tuple[str, ...]:
+    return (platform,) if platform == "win32" else (platform, "posix")
+
+
+@dataclass(frozen=True)
+class InstallStep:
+    """The vendor's own install command on one platform, as copyable text.
+
+    ``method`` says how the server form is built: ``npm`` installs ``package``
+    per user under ``<home>/.local``; ``script`` pipes ``script_url`` into
+    ``shell``. OpenAlgo never runs either.
+    """
+
+    method: Literal["npm", "script"]
+    text: str
+    package: str | None = None
+    script_url: str | None = None
+    shell: str = "bash"
+
+
+def npm(package: str) -> InstallStep:
+    """An ``npm install -g`` step for ``package``."""
+    return InstallStep(method="npm", text=f"npm install -g {package}", package=package)
+
+
+def script(url: str, shell: str = "bash") -> InstallStep:
+    """A ``curl -fsSL <url> | <shell>`` step: the vendor's install script."""
+    return InstallStep(
+        method="script", text=f"curl -fsSL {url} | {shell}", script_url=url, shell=shell
+    )
+
+
+@dataclass(frozen=True)
+class Install:
+    """How a person installs and updates the CLI themselves.
+
+    ``steps`` is keyed by platform (``posix`` covers macOS and Linux). A platform
+    with no step reads ``unavailable`` instead. ``update_args`` is the CLI's own
+    update subcommand where it has one; otherwise the update is the install step
+    again at the latest release.
+    """
+
+    steps: Mapping[str, InstallStep]
+    docs_url: str
+    unavailable: str | None = None
+    update_args: tuple[str, ...] | None = None
+
+    def step_for(self, platform: str) -> InstallStep | None:
+        for key in _platform_keys(platform):
+            if key in self.steps:
+                return self.steps[key]
+        return None
+
+
+_DNS_HOST = re.compile(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*")
+
+
+@dataclass(frozen=True)
+class LinkRule:
+    """Which sign-in links a device or link login may show.
+
+    A link is https, has no login, port, fragment, backslash or percent sign,
+    names a plain DNS host on one of ``hosts`` (exactly) or ``host_suffixes``
+    (the domain or a subdomain of it), has a path in ``paths`` when that is
+    set, and carries no query key outside ``query_keys``, each at most once.
+
+    Security invariant: a browser reads a backslash as a path separator and
+    decodes a percent-encoded host, while ``urlsplit`` does neither, so either
+    character would let a link that opens another site pass as a subdomain.
+    """
+
+    hosts: tuple[str, ...] = ()
+    host_suffixes: tuple[str, ...] = ()
+    paths: tuple[str, ...] | None = None
+    query_keys: tuple[str, ...] = ()
+
+    def accept(self, url: str) -> str | None:
+        """Return ``url`` when it passes every rule above, else None."""
+        if not isinstance(url, str) or len(url) > 2048:
+            return None
+        if not re.fullmatch(r"https://[^\s#\\%]+", url):
+            return None
+        try:
+            parts = urlsplit(url)
+            port = parts.port
+        except ValueError:
+            return None
+        if parts.username or parts.password or port is not None or parts.fragment:
+            return None
+        host = (parts.hostname or "").lower()
+        if parts.netloc.lower() != host or not _DNS_HOST.fullmatch(host):
+            return None
+        on_host = host in self.hosts or any(
+            host == suffix or host.endswith("." + suffix) for suffix in self.host_suffixes
+        )
+        if not on_host:
+            return None
+        if self.paths is not None and parts.path not in self.paths:
+            return None
+        keys = [key for key, _ in parse_qsl(parts.query, keep_blank_values=True)]
+        if len(keys) != len(set(keys)) or any(key not in self.query_keys for key in keys):
+            return None
+        return url
+
+
+@dataclass(frozen=True)
+class SignIn:
+    """How a person signs this CLI in, and what OpenAlgo may start for it.
+
+    ``kind`` is one of :data:`SIGN_IN_KINDS`. ``terminal_args`` is the command
+    the panel shows (after the resolved CLI path). For ``device``,
+    ``login_args`` is the vendor's own device login that OpenAlgo may start;
+    the link it prints must pass ``link`` and the code must match
+    ``code_pattern`` before either is shown. ``logout_args`` is the CLI's own
+    sign-out, or None when the panel only shows a command. ``account_label``
+    names the account in sentences ("ChatGPT", "Claude", "Grok").
+    """
+
+    kind: str
+    terminal_args: tuple[str, ...]
+    account_label: str
+    login_args: tuple[str, ...] | None = None
+    logout_args: tuple[str, ...] | None = None
+    link: LinkRule | None = None
+    code_pattern: re.Pattern[str] | None = None
+
+    @property
+    def started_by_openalgo(self) -> bool:
+        return self.kind == "device" and self.login_args is not None
+
+    def accept_link(self, url: str, code: str | None = None) -> str | None:
+        """The link when the rule passes and any ``user_code`` it carries is ``code``."""
+        if self.link is None:
+            return None
+        accepted = self.link.accept(url)
+        if accepted is None:
+            return None
+        carried = dict(parse_qsl(urlsplit(accepted).query, keep_blank_values=True)).get("user_code")
+        if carried is not None and carried != code:
+            return None
+        return accepted
+
+    def accept_code(self, code: str) -> bool:
+        return bool(
+            self.code_pattern is not None
+            and isinstance(code, str)
+            and self.code_pattern.fullmatch(code)
+        )
+
+
+@dataclass(frozen=True)
+class StatusCheck:
+    """A status command and its parser.
+
+    ``confirm_signed_out`` is how many signed-out answers in a row count as
+    signed out (Grok refreshes its token inside the first call, so it needs 2).
+    """
+
+    args: tuple[str, ...]
+    parse: Callable[[ProbeOutput], SignInStatus]
+    confirm_signed_out: int = 1
+
+
+@dataclass(frozen=True)
+class Confinement:
+    """How the engine's built-in tools are held off. Filled in by its batch.
+
+    ``confinable`` stays False until the engine's spike against the real CLI
+    shows the lever holds; the Test is what enables an engine, never this flag.
+    ``vendor_internal_tools`` are the program's own tools it reports whatever
+    its configuration says, each reaching nothing outside the turn under the
+    lever, named as its model reports them; the Test accepts them.
+    ``loads_personal_instructions`` is True when the engine still reads the
+    operator's own instruction files (such as ``~/.claude/CLAUDE.md``) into a
+    turn; Agent settings says so. ``scripts/engine_smoke.py`` checks it.
+
+    ``web_tools`` are the engine's own web search and page reading tools,
+    named as its stream and its model report them. A turn whose chat allows
+    the web offers them beside the bridge, and the launch check, the tripwire
+    and the Test accept them. Security invariant: such a turn's program runs
+    behind :mod:`services.agent.engines.egress`, so they reach only public
+    addresses; the Test's loopback canary must stay unreached with them on.
+    Every engine declares its own; an engine without any has no web.
+
+    ``lookup_tools`` are the engine's own tool lookup, named as its stream
+    reports it: with one, the bridge sends its core tools whole and the rest
+    by name, and the model loads a schema when it needs that tool. A turn with
+    the bridge offers it, the launch check, the tripwire and the Test accept
+    it, and its calls are never shown as steps. Security invariant: it loads
+    only the turn's own deferred tools. Claude Code 2.1.337's ToolSearch,
+    asked for ``select:Bash`` with every built-in off, finds nothing.
+    """
+
+    lever: str = ""
+    confinable: bool = False
+    vendor_internal_tools: tuple[str, ...] = ()
+    loads_personal_instructions: bool = False
+    web_tools: tuple[str, ...] = ()
+    lookup_tools: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class EngineModel:
+    """One model an engine can run: ``id`` is what its CLI takes, ``label`` its plain-text name."""
+
+    id: str
+    label: str
+
+
+@dataclass(frozen=True)
+class ModelList:
+    """Where an engine's models come from.
+
+    With ``live_args`` the CLI itself is asked: those arguments start it to
+    answer the model listing of its protocol (Codex's app-server answers
+    ``model/list``). Without them, ``listed`` is OpenAlgo's own list, kept for
+    a CLI that has no way to list its models; the account's plan still decides
+    which of them it can use.
+    """
+
+    listed: tuple[EngineModel, ...] = ()
+    live_args: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.listed and self.live_args:
+            raise ValueError("A ModelList takes listed or live_args, not both.")
+
+
+@dataclass(frozen=True)
+class EngineSpec:
+    """One coding-agent CLI. See ``docs/design/57-agent-engines/README.md``."""
+
+    kind: str
+    title: str
+    protocol: str
+    cli_names: tuple[str, ...]
+    known_folders: Mapping[str, tuple[str, ...]]
+    version_pattern: re.Pattern[str]
+    min_version: str | None
+    install: Install
+    sign_in: SignIn
+    status: StatusCheck | None
+    home_env: str | None = None
+    keep_out_env: tuple[str, ...] = ()
+    project_markers: tuple[str, ...] = ()
+    user_config_dirs: tuple[str, ...] = ()
+    node_floor: str | None = None
+    env_switches: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+    launch: object | None = None
+    bridge_mount: str | None = None
+    confinement: Confinement = field(default_factory=Confinement)
+    models: ModelList = field(default_factory=ModelList)
+    mcp_call_timeout: float | None = None
+    hooks: Mapping[str, Callable[..., object]] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if self.protocol not in PROTOCOLS:
+            raise ValueError(f"unknown protocol {self.protocol!r} for {self.kind}")
+        if self.sign_in.kind not in SIGN_IN_KINDS:
+            raise ValueError(f"unknown sign-in kind {self.sign_in.kind!r} for {self.kind}")
+        if self.bridge_mount is not None and self.bridge_mount not in BRIDGE_MOUNTS:
+            raise ValueError(f"unknown bridge mount {self.bridge_mount!r} for {self.kind}")
+        if "version" not in self.version_pattern.groupindex:
+            raise ValueError(f"{self.kind}'s version pattern needs a 'version' group")
+        if self.home_env and self.home_env in self.keep_out_env:
+            raise ValueError(f"{self.kind} passes {self.home_env} through and also keeps it out")
+
+    def folders_for(self, platform: str) -> tuple[str, ...]:
+        """Folder templates for ``platform``: ``~``, ``%APPDATA%`` and ``%LOCALAPPDATA%`` expand."""
+        out: list[str] = []
+        for key in _platform_keys(platform):
+            out.extend(self.known_folders.get(key, ()))
+        return tuple(out)
+
+    def env_switches_for(self, purpose: str) -> dict[str, str]:
+        """The spec's own variables for one child purpose.
+
+        ``"*"`` applies to every purpose. A status probe, an ACP probe and a
+        model listing get exactly what a turn gets, so the answer matches the
+        turn.
+        """
+        if purpose not in PURPOSES:
+            raise ValueError(f"unknown child purpose {purpose!r}")
+        lookup = "turn" if purpose in ("status", "acp_probe", "models") else purpose
+        merged = dict(self.env_switches.get("*", {}))
+        merged.update(self.env_switches.get(lookup, {}))
+        return merged
+
+    def version_from(self, text: str) -> str | None:
+        """The version in a ``--version`` answer, or None when another program answered."""
+        match = self.version_pattern.search(text or "")
+        return match.group("version") if match else None
+
+
+class UnknownEngine(KeyError):
+    """Raised by :func:`get_spec` for a kind this release does not define."""
+
+
+def get_spec(kind: str) -> EngineSpec:
+    """The spec for ``kind``. Raises :class:`UnknownEngine` for anything else."""
+    module = _SPEC_MODULES.get(kind)
+    if module is None:
+        raise UnknownEngine(kind)
+    return importlib.import_module(module).SPEC
+
+
+def all_specs() -> tuple[EngineSpec, ...]:
+    """Every spec, in engines.md order."""
+    return tuple(get_spec(kind) for kind in ENGINE_KINDS)
+
+
+def version_triple(value: str | None) -> tuple[int, int, int] | None:
+    """The first ``major.minor.patch`` in ``value``, as integers."""
+    match = re.search(r"(\d+)\.(\d+)\.(\d+)", value or "")
+    if not match:
+        return None
+    return (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+
+
+def at_least(version: str | None, floor: str | None) -> bool | None:
+    """True or False against ``floor``; None when either cannot be read."""
+    if floor is None:
+        return True
+    have, need = version_triple(version), version_triple(floor)
+    if have is None or need is None:
+        return None
+    return have >= need

@@ -22,7 +22,9 @@
  *   `<img>` tags. An image URL is an exfiltration channel: a model steered by
  *   injected content embeds a secret in a URL and the browser fetches it to
  *   the attacker's host without anybody clicking anything. This module feeds
- *   tool output back into the context, so it is exposed to exactly that.
+ *   tool output back into the context, so it is exposed to exactly that. The
+ *   images and videos a connector made are shown by `MediaItems` instead, from
+ *   this server only, and never from an address in the model's text.
  *
  * Streaming, and why the fence matters
  * ------------------------------------
@@ -47,22 +49,37 @@
  * of an open fence is clamped to it, so a chart that landed while a code block
  * was still being written appears just before that block rather than splitting
  * it in half and leaving markdown to parse two unterminated fences.
+ *
+ * An engine's approval card is placed the same way, because the engine keeps
+ * writing in the same turn once the call is decided.
  */
 
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, Clock, Eye, type LucideIcon, Repeat2 } from 'lucide-react'
 import { type ComponentProps, Fragment, memo, useCallback, useMemo, useState } from 'react'
 import Markdown, { type Components, type ExtraProps } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import type { ConfirmRequirement } from '@/api/agent'
+import type { ConfirmRequirement, MessageOrigin } from '@/api/agent'
+import { isMcpActionRequirement } from '@/api/agentMcp'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import type { AgentEngineRequest } from '@/lib/agent/engineRequests'
+import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
+import { turnMedia } from '@/lib/agent/media'
+import { openingParts } from '@/lib/agent/openings'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { cn } from '@/lib/utils'
+import { MissingDetails, RequestedCall } from './ApprovalParts'
 import { AttachmentChip } from './AttachmentChip'
+import { BotAvatar } from './BotAvatar'
 import { CodeArtifact } from './CodeArtifact'
+import { CompactionDivider, EngineCompactionNote } from './CompactionNote'
+import { EngineRequestCard } from './EngineRequestCard'
+import { McpActionRequest } from './McpActionRequest'
+import { MediaItems } from './MediaItems'
 import { MessageActions } from './MessageActions'
 import { MessageEditor } from './MessageEditor'
+import { QuestionCard } from './QuestionCard'
 import { ToolTimeline } from './ToolTimeline'
 import { UsageBadge } from './UsageBadge'
 import { VizBlock } from './viz/VizBlock'
@@ -87,6 +104,12 @@ function CodeRenderer({ className, children }: ComponentProps<'code'> & ExtraPro
     )
   }
   return <CodeArtifact code={text.replace(/\n$/, '')} language={language} />
+}
+
+const OPENING_ICONS: Record<MessageOrigin, LucideIcon> = {
+  check_back: Clock,
+  routine: Repeat2,
+  watch: Eye,
 }
 
 const MARKDOWN_COMPONENTS: Components = {
@@ -213,19 +236,45 @@ export function splitAtOpenFence(text: string): FenceSplit {
 }
 
 // ---------------------------------------------------------------------------
-// Interleaving the visualizations with the prose
+// Interleaving the visualizations and approval cards with the prose
 // ---------------------------------------------------------------------------
 
-/** One prose run and the visualization that follows it, if any. */
-interface TurnPart {
+interface TurnBlock {
   key: string
+  at: number
+  viz: AgentVizItem | null
+  request: AgentEngineRequest | null
+}
+
+/** One prose run and the block that follows it, if any. */
+interface TurnPart extends Omit<TurnBlock, 'at'> {
   /** Finished markdown. Empty when two blocks arrived with nothing between. */
   text: string
-  viz: AgentVizItem | null
+}
+
+function blocksInArrivalOrder(
+  viz: readonly AgentVizItem[],
+  requests: readonly AgentEngineRequest[]
+): TurnBlock[] {
+  const blocks: TurnBlock[] = []
+  let next = 0
+  const takeRequestsBefore = (vizCount: number) => {
+    while (next < requests.length && requests[next].vizBefore <= vizCount) {
+      const request = requests[next]
+      blocks.push({ key: `request-${next}`, at: request.at, viz: null, request })
+      next += 1
+    }
+  }
+  viz.forEach((item, index) => {
+    takeRequestsBefore(index)
+    blocks.push({ key: `viz-${index}`, at: item.at, viz: item, request: null })
+  })
+  takeRequestsBefore(Number.POSITIVE_INFINITY)
+  return blocks
 }
 
 /**
- * Cut the finished prose at each visualization's anchor.
+ * Cut the finished prose at each block's anchor.
  *
  * The anchors are non-decreasing because prose only grows, but they are read
  * off the wire, so each one is clamped forward to the previous cut and back to
@@ -234,24 +283,35 @@ interface TurnPart {
  *
  * @param prose - The finished markdown, before any unterminated fence.
  * @param viz - The turn's visualizations, in arrival order.
+ * @param requests - The turn's engine requests, in arrival order.
  * @returns The parts, in render order. Each prose run keeps a stable key, so
  *   a flush that appended one token re-parses the tail and nothing else.
  */
-export function splitByViz(prose: string, viz: readonly AgentVizItem[]): TurnPart[] {
-  if (viz.length === 0) {
-    return prose ? [{ key: 'prose-0', text: prose, viz: null }] : []
+export function splitTurn(
+  prose: string,
+  viz: readonly AgentVizItem[],
+  requests: readonly AgentEngineRequest[] = []
+): TurnPart[] {
+  const blocks = blocksInArrivalOrder(viz, requests)
+  if (blocks.length === 0) {
+    return prose ? [{ key: 'prose-0', text: prose, viz: null, request: null }] : []
   }
 
   const parts: TurnPart[] = []
   let cursor = 0
-  viz.forEach((item, index) => {
-    const at = Math.min(Math.max(item.at, cursor), prose.length)
-    parts.push({ key: `viz-${index}`, text: prose.slice(cursor, at), viz: item })
+  for (const block of blocks) {
+    const at = Math.min(Math.max(block.at, cursor), prose.length)
+    parts.push({
+      key: block.key,
+      text: prose.slice(cursor, at),
+      viz: block.viz,
+      request: block.request,
+    })
     cursor = at
-  })
+  }
 
   const tail = prose.slice(cursor)
-  if (tail) parts.push({ key: 'prose-tail', text: tail, viz: null })
+  if (tail) parts.push({ key: 'prose-tail', text: tail, viz: null, request: null })
   return parts
 }
 
@@ -259,15 +319,30 @@ export function splitByViz(prose: string, viz: readonly AgentVizItem[]): TurnPar
 // Turn parts
 // ---------------------------------------------------------------------------
 
-function ThinkingIndicator() {
+interface MascotLook {
+  color: string | null
+  faceColor: 'white' | 'black' | null
+  shape: string | null
+}
+
+/**
+ * The bot's mascot while its turn has shown nothing yet, saying it is thinking,
+ * and while a tool runs, beside the tool's own step.
+ */
+function TurnPresence({ look, working }: { look: MascotLook; working: boolean }) {
   return (
-    <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground">
-      <span className="flex gap-1" aria-hidden>
-        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-muted-foreground/70 [animation-delay:0ms]" />
-        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-muted-foreground/70 [animation-delay:200ms]" />
-        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-muted-foreground/70 [animation-delay:400ms]" />
-      </span>
-      <span>Thinking</span>
+    <div
+      className="mascot-in flex items-center gap-2 py-1 text-xs text-muted-foreground"
+      data-testid="turn-presence"
+    >
+      <BotAvatar
+        color={look.color}
+        faceColor={look.faceColor}
+        shape={look.shape}
+        size={28}
+        state={working ? 'working' : 'thinking'}
+      />
+      {working ? null : <span>Thinking</span>}
     </div>
   )
 }
@@ -311,6 +386,7 @@ function Notices({ notices }: { notices: AgentMessage['notices'] }) {
   return (
     <div className="space-y-1.5">
       {notices.map((notice, index) => (
+        // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- notices are only ever appended (useAgentStream adds to the end), so a position never changes item, and the paragraph holds no state
         <p
           key={`${notice.level}-${index}-${notice.message.slice(0, 24)}`}
           className={cn(
@@ -351,11 +427,6 @@ function PendingConfirm({
     [onConfirm, pending.requirements]
   )
 
-  // A call missing a required argument would be approved as an order with no
-  // symbol or quantity, and refused by the tool only after the approval. The
-  // server names what is missing from the tool's own signature, so a tool that
-  // takes no arguments at all (cancel every order, close every position) is
-  // not mistaken for one whose details were lost.
   const missing = pending.requirements.flatMap(
     (requirement: ConfirmRequirement) => requirement.missing ?? []
   )
@@ -367,24 +438,22 @@ function PendingConfirm({
         This turn is waiting for your approval.
       </p>
       <ul className="space-y-1">
-        {pending.requirements.map((requirement: ConfirmRequirement) => (
-          <li
-            key={requirement.id || requirement.tool_call_id}
-            className="rounded-md border border-amber-500/40 bg-background/60 p-2 dark:border-amber-600/40"
-          >
-            <p className="text-xs font-medium text-foreground">{requirement.tool_name}</p>
-            <pre className="mt-1 max-h-40 overflow-auto font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words text-muted-foreground">
-              {JSON.stringify(requirement.args ?? {}, null, 2)}
-            </pre>
-          </li>
-        ))}
+        {pending.requirements.map((requirement: ConfirmRequirement) =>
+          isMcpActionRequirement(requirement) ? (
+            <McpActionRequest
+              key={requirement.id || requirement.tool_call_id}
+              args={requirement.args ?? {}}
+            />
+          ) : (
+            <RequestedCall
+              key={requirement.id || requirement.tool_call_id}
+              tool={requirement.tool_name}
+              args={requirement.args ?? {}}
+            />
+          )
+        )}
       </ul>
-      {incomplete && (
-        <p className="text-xs text-amber-900 dark:text-amber-200">
-          Some details did not arrive ({missing.join(', ')}), so this cannot be approved. Reject it
-          and ask again.
-        </p>
-      )}
+      <MissingDetails missing={missing} />
       <div className="flex gap-2">
         <Button type="button" size="sm" onClick={() => decide(true)} disabled={incomplete}>
           Approve
@@ -412,8 +481,20 @@ export interface MessageProps {
   onEdit?: (messageId: string, text: string) => void
   /** Ask the last question again. Offered on a turn that failed. */
   onRetry?: () => void
+  /**
+   * Answer this turn's questions with the trader's next message. Offered only
+   * on the newest message, so a card nothing has been said after.
+   */
+  onAnswer?: (text: string) => void
   /** True while any turn is streaming. Editing mid-run would race the answer. */
   busy?: boolean
+  /** Whether the turn's tokens and cost show under it: the `show_usage` agent setting. */
+  showUsage?: boolean
+  /** The colour of the bot answering, for its mascot while the turn runs. */
+  mascotColor?: string | null
+  /** The face ink and body of the bot answering, for the same mascot. */
+  mascotFace?: 'white' | 'black' | null
+  mascotShape?: string | null
   className?: string
 }
 
@@ -427,7 +508,12 @@ export const Message = memo(function Message({
   onConfirm,
   onEdit,
   onRetry,
+  onAnswer,
   busy = false,
+  showUsage = false,
+  mascotColor = BUILTIN_COLOR,
+  mascotFace = null,
+  mascotShape = null,
   className,
 }: MessageProps) {
   const [editing, setEditing] = useState(false)
@@ -436,9 +522,45 @@ export const Message = memo(function Message({
     [message.role, message.content]
   )
   const parts = useMemo(
-    () => splitByViz(split?.closed ?? '', message.viz),
-    [split?.closed, message.viz]
+    () => splitTurn(split?.closed ?? '', message.viz, message.engineRequests),
+    [split?.closed, message.viz, message.engineRequests]
   )
+  const media = useMemo(() => turnMedia(message.tools), [message.tools])
+
+  if (message.role === 'compaction') {
+    return (
+      <CompactionDivider
+        id={message.id}
+        summary={message.compaction?.summary ?? message.content}
+        by={message.compaction?.by}
+        className={className}
+      />
+    )
+  }
+
+  if (message.role === 'user' && message.origin) {
+    const Icon = OPENING_ICONS[message.origin]
+    const { line, detail } = openingParts(message.origin, message.content)
+    return (
+      <div
+        className={cn('px-4 text-xs text-muted-foreground', className)}
+        data-message-id={message.id}
+      >
+        <div className="flex items-start justify-center gap-1.5">
+          <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+          <span className="min-w-0 break-words">{line}</span>
+        </div>
+        {detail ? (
+          <details className="mx-auto mt-1 max-w-[85%]">
+            <summary className="cursor-pointer text-center">What started it</summary>
+            <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted/60 p-2 font-mono text-[11px]">
+              {detail}
+            </pre>
+          </details>
+        ) : null}
+      </div>
+    )
+  }
 
   if (message.role === 'user') {
     if (editing && onEdit) {
@@ -492,29 +614,58 @@ export const Message = memo(function Message({
   }
 
   const empty =
-    !message.content && !message.reasoning && message.tools.length === 0 && message.viz.length === 0
+    !message.content &&
+    !message.reasoning &&
+    message.tools.length === 0 &&
+    message.viz.length === 0 &&
+    message.engineRequests.length === 0 &&
+    message.questions.length === 0
+  const working = message.tools.some((tool) => tool.ok === undefined)
+  const presence = message.streaming && (empty || working)
 
   return (
     <div className={cn('group space-y-3', className)} data-message-id={message.id}>
+      {message.compaction?.by === 'engine' && <EngineCompactionNote />}
       {message.reasoning && <Reasoning text={message.reasoning} />}
-      {message.tools.length > 0 && <ToolTimeline tools={message.tools} />}
+      {message.tools.length > 0 && <ToolTimeline tools={message.tools} live={message.streaming} />}
       {/* Fragments, not wrappers: the turn's `space-y-3` spaces DOM children,
           so a div per part would move every gap one level down. */}
       {parts.map((part) => (
         <Fragment key={part.key}>
           {part.text ? <Prose text={part.text} /> : null}
           {part.viz ? <VizBlock item={part.viz} streaming={message.streaming} /> : null}
+          {part.request ? <EngineRequestCard item={part.request} live={message.streaming} /> : null}
         </Fragment>
       ))}
       {split?.hasOpenFence && (
         <CodeArtifact code={split.openCode} language={split.openLanguage} streaming />
       )}
-      {message.streaming && empty && <ThinkingIndicator />}
+      <MediaItems items={media} />
+      {presence && (
+        <TurnPresence
+          look={{ color: mascotColor, faceColor: mascotFace, shape: mascotShape }}
+          working={working}
+        />
+      )}
       <Notices notices={message.notices} />
+      {message.questions.map((set) => (
+        <QuestionCard key={set.id} set={set} onAnswer={onAnswer} />
+      ))}
       {message.pending && onConfirm && (
         <PendingConfirm pending={message.pending} onConfirm={onConfirm} />
       )}
-      {message.usage && <UsageBadge usage={message.usage} />}
+      {message.quickModel && (
+        <p className="text-xs text-muted-foreground" data-testid="quick-model-note">
+          Answered by the quick model, {message.quickModel}
+        </p>
+      )}
+      {message.backup && (
+        <p className="text-xs text-muted-foreground" data-testid="backup-model-note">
+          {message.backup.reason} {message.backup.model}, your backup model, answered instead. It
+          cannot place orders.
+        </p>
+      )}
+      {showUsage && message.usage && <UsageBadge usage={message.usage} />}
       {/* Actions last, so they sit under the answer rather than over it. Not
           offered mid-stream: copying half an answer is rarely what was meant. */}
       {!message.streaming && (

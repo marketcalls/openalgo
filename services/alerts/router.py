@@ -1,9 +1,9 @@
-"""Turning order events into alerts, and alerts into deliveries.
+"""Turning order events and bot reports into alerts, and alerts into deliveries.
 
 Both steps are run by ``subscribers/alert_subscriber.py`` on the event bus:
 
-1. ``alert_for`` reads an order event and, if it belongs to an alert group,
-   returns the ``AlertRaisedEvent`` to publish.
+1. ``alert_for`` reads an order event or a bot report and, if it belongs to
+   an alert group, returns the ``AlertRaisedEvent`` to publish.
 2. ``receivers`` names the channels that group is routed to, switched on, so
    the alert is published only when somebody wants it and handed only to
    those channels.
@@ -13,17 +13,36 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
+from events.agent_events import BotReportEvent
 from events.alert_events import AlertRaisedEvent
 from events.base import OrderEvent
 from services.alerts.categories import CATEGORY_BY_TOPIC
 from services.alerts.channels.base import AlertChannel
+from services.alerts.formatting import BOT_REPORT
 from services.alerts.settings import settings_for
+from utils.event_bus import Event
 
 
-def alert_for(event: OrderEvent) -> AlertRaisedEvent | None:
-    """The alert an order event raises, or None when it raises none."""
+def alert_for(event: Event) -> AlertRaisedEvent | None:
+    """The alert an order event or a bot report raises, or None when it raises none."""
     category = CATEGORY_BY_TOPIC.get(event.topic)
     if category is None:
+        return None
+    if isinstance(event, BotReportEvent):
+        return AlertRaisedEvent(
+            api_type=BOT_REPORT,
+            request_data={
+                "bot": event.bot,
+                "kind": event.kind,
+                "origin": event.origin,
+                "subject": event.subject,
+                "text": event.text,
+            },
+            category=category,
+            source_topic=event.topic,
+            username=event.username,
+        )
+    if not isinstance(event, OrderEvent):
         return None
     return AlertRaisedEvent(
         mode=event.mode,

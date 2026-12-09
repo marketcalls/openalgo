@@ -137,11 +137,14 @@ def test_a_split_leg_carries_the_sentence():
 
 
 def test_an_options_order_refused_while_resolving_is_a_429(monkeypatch):
+    import services.order_router_service as router
     import services.place_options_order_service as module
+    from database.order_mode import OrderMode
 
     def refuse(*_args, **_kwargs):
         raise BrokerBusyError()
 
+    monkeypatch.setattr(router, "order_mode_for_api_key", lambda _api_key: OrderMode.AUTO)
     monkeypatch.setattr(module, "get_option_symbol", refuse)
     options = {
         "apikey": "k",

@@ -1,0 +1,568 @@
+"""A chat app message answered by the trader's bot: the part every app shares.
+
+A message from a paired account goes to the chat its pairing points at, or to
+a new chat under the pairing's bot, titled from the words. The words are the
+trader's own, stored as if typed on the page. The bridge follows the turn to
+its end, says it is working meanwhile, and hands the app what the trader
+should read: the answer, any questions the bot asked, each call that waits
+on their approval, offered with Approve and Deny buttons, and the images and
+videos the bot's connectors made, sent after the answer from the copies kept
+on this server (:mod:`services.agent.media_store`).
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+from flask import Flask
+
+from database import agent_db
+from database.agent_db import ChannelAccount
+from services.agent import bots, channel_approvals, live_turns, media_store
+from services.agent.channel_approvals import Waiting
+from services.agent.engines import approvals as engine_approvals
+from services.agent.tools.mcp import MCP_ACTION_TOOL
+from services.agent.unattended import (
+    ChannelResume,
+    ChannelResumeStarter,
+    ChannelTurnStarter,
+    FollowedTurn,
+)
+from utils.db_sessions import session_cleanup
+from utils.logging import get_logger
+from utils.runtime import spawn_background
+
+logger = get_logger(__name__)
+
+TITLE_CHARS = 80
+WORKING_EVERY_SECONDS = 4.0
+ARGS_CHARS = 1500
+#: Most images, videos or audio clips one answer sends to a chat app.
+MAX_MEDIA_SENT = 4
+
+BUSY = "Your bot is still answering. Wait for its answer, or send /stop to stop it."
+NOT_CONNECTED = "OpenAlgo is still starting. Send it again in a moment."
+NO_ANSWER = "The bot ended without an answer."
+FAILED = "OpenAlgo could not answer this message. Try again in a moment."
+ASKS = "Your bot asks to:\n{what}\n\nApprove it?"
+LACKS = (
+    "Your bot asks to:\n{what}\n\nIt lacks {missing}, so it cannot be approved. "
+    "Deny it, or answer it in the chat in OpenAlgo."
+)
+TOO_LONG = (
+    "Your bot asks to:\n{what}\n\nIt is too long to show here in full, so it cannot be "
+    "approved here. Deny it, or answer it in the chat in OpenAlgo."
+)
+MORE_MEDIA = "More images or videos from this answer are in the chat in OpenAlgo."
+MEDIA_NOT_SENT = (
+    "Some images or videos from this answer could not be sent here. "
+    "They are in the chat in OpenAlgo."
+)
+APPROVED = "Approved. Your bot goes on."
+DENIED = "Denied. Your bot is told."
+ENDED = "That request has ended, or was answered already."
+
+
+class Messenger(Protocol):
+    """How the bridge talks back to the app the message came from."""
+
+    def say(self, text: str) -> None:
+        """Send ``text`` to the trader."""
+
+    def working(self) -> None:
+        """Show the trader the bot is working, for the next few seconds."""
+
+    def ask(self, text: str, token: str, can_approve: bool) -> None:
+        """Send all of ``text``, in parts when it is long, then Deny, and Approve when
+        ``can_approve``, both carrying ``token``.
+
+        SECURITY: Approve approves every call ``text`` names, so no part of it is cut.
+        """
+
+    def show(self, media: media_store.Stored) -> bool:
+        """Send one kept image, video or audio clip with its description; whether it went."""
+
+
+@dataclass(frozen=True)
+class Turn:
+    """Whose turn the bridge follows, and where."""
+
+    user_id: str
+    conversation_id: int
+    trading: bool
+
+
+@dataclass
+class Reading:
+    """What a turn's frames say, gathered as they come."""
+
+    text: list[str] = field(default_factory=list)
+    questions: list[str] = field(default_factory=list)
+    media: list[str] = field(default_factory=list)
+    error: str | None = None
+    told: bool = False
+
+    def flush(self, messenger: Messenger) -> None:
+        """Send the words so far, so what comes next reads after them."""
+        said = "".join(self.text).strip()
+        self.text.clear()
+        if said:
+            messenger.say(said)
+        self.told = True
+
+    def answer(self) -> str | None:
+        """What is left to send at the turn's end: None when it was all sent already."""
+        parts = ["".join(self.text).strip(), *self.questions]
+        if self.error:
+            parts.append(self.error)
+        said = "\n\n".join(part for part in parts if part)
+        return said or (None if self.told or self.media else NO_ANSWER)
+
+
+@dataclass
+class _Connection:
+    app: Flask | None = None
+    start: ChannelTurnStarter | None = None
+    resume: ChannelResumeStarter | None = None
+
+
+_connection = _Connection()
+
+
+def connect(app: Flask, start_turn: ChannelTurnStarter, resume: ChannelResumeStarter) -> None:
+    """Let chat apps start and resume turns. Called once, when the app starts."""
+    _connection.app = app
+    _connection.start = start_turn
+    _connection.resume = resume
+
+
+def frames_of(chunks: Iterable[str]) -> Iterator[dict[str, Any]]:
+    """The frames of a turn's ``data:`` chunks; comment lines and anything unreadable are skipped."""
+    for chunk in chunks:
+        if not chunk.startswith("data: "):
+            continue
+        try:
+            frame = json.loads(chunk[len("data: ") :])
+        except ValueError:
+            continue
+        if isinstance(frame, dict):
+            yield frame
+
+
+def pieces(text: str, limit: int) -> list[str]:
+    """``text`` cut into messages of at most ``limit`` characters, at line breaks where it can."""
+    rest = text.strip()
+    out: list[str] = []
+    while len(rest) > limit:
+        cut = rest.rfind("\n", 0, limit)
+        cut = cut if cut > limit // 2 else limit
+        out.append(rest[:cut].rstrip())
+        rest = rest[cut:].lstrip("\n")
+    if rest:
+        out.append(rest)
+    return out
+
+
+def question_lines(frame: dict[str, Any]) -> str:
+    """The questions the bot asked, with their options numbered, to answer in a reply."""
+    lines: list[str] = []
+    for asked in frame.get("questions") or ():
+        lines.append(str(asked.get("question") or "").strip())
+        for number, option in enumerate(asked.get("options") or (), start=1):
+            lines.append(f"{number}. {option.get('label', '')}")
+    return "\n".join(line for line in lines if line)
+
+
+@dataclass(frozen=True)
+class Shown:
+    """What a waiting call says to the trader, and whether that is all of it."""
+
+    text: str
+    whole: bool = True
+
+
+def _shown_args(args: Any) -> Shown:
+    text = json.dumps(args, ensure_ascii=False, default=str)
+    if len(text) <= ARGS_CHARS:
+        return Shown(text)
+    return Shown(f"{text[:ARGS_CHARS]}...", whole=False)
+
+
+def _call_line(tool: str, args: dict[str, Any]) -> Shown:
+    if tool == MCP_ACTION_TOOL:
+        shown = _shown_args(args)
+        return Shown(f"Send this to a connector: {shown.text}", shown.whole)
+    return Shown(engine_approvals.order_summary(tool, args))
+
+
+@dataclass(frozen=True)
+class Offer:
+    """A call held for buttons, what it lacks, and whether all of it could be shown."""
+
+    waiting: Waiting
+    missing: list[str]
+    whole: bool
+
+    def text(self) -> str:
+        if self.missing:
+            return LACKS.format(what=self.waiting.text, missing=", ".join(self.missing))
+        if not self.whole:
+            return TOO_LONG.format(what=self.waiting.text)
+        return ASKS.format(what=self.waiting.text)
+
+
+def offer_of(frame: dict[str, Any], turn: Turn) -> Offer:
+    """A ``confirm`` or ``engine_request`` frame as a call held for buttons.
+
+    SECURITY: a call is approved here only when every argument it sends was
+    shown, so an argument past :data:`ARGS_CHARS` is approved in OpenAlgo only.
+    """
+    run_id = str(frame.get("run_id") or "")
+    if frame.get("type") == "engine_request":
+        shown = Shown(
+            str(frame.get("summary") or engine_approvals.order_summary(str(frame.get("tool")), {}))
+        )
+        if frame.get("kind") == "connector":
+            args = _shown_args(frame.get("args") or {})
+            shown = Shown(f"{shown.text}\n{args.text}", args.whole)
+        if frame.get("paper"):
+            shown = Shown(f"{shown.text} (paper)", shown.whole)
+        missing = [str(name) for name in frame.get("missing") or ()]
+        return Offer(
+            Waiting(
+                turn.user_id,
+                turn.conversation_id,
+                run_id,
+                shown.text,
+                not missing and shown.whole,
+                turn.trading,
+                request_id=str(frame.get("request_id") or ""),
+            ),
+            missing,
+            shown.whole,
+        )
+    asked = [item for item in frame.get("requirements") or () if isinstance(item, dict)]
+    missing = [str(name) for item in asked for name in item.get("missing") or ()]
+    lines = [_call_line(str(item.get("tool_name") or ""), item.get("args") or {}) for item in asked]
+    whole = all(line.whole for line in lines)
+    calls = tuple(
+        (str(item.get("tool_call_id") or item.get("id") or ""), str(item.get("tool_name") or ""))
+        for item in asked
+    )
+    return Offer(
+        Waiting(
+            turn.user_id,
+            turn.conversation_id,
+            run_id,
+            "\n".join(line.text for line in lines) or "Run a call.",
+            bool(calls) and not missing and whole,
+            turn.trading,
+            session_id=str(frame.get("session_id") or ""),
+            calls=calls,
+        ),
+        missing,
+        whole,
+    )
+
+
+def offer(frame: dict[str, Any], turn: Turn, messenger: Messenger) -> None:
+    """Hold a waiting call and send it to the trader with its buttons."""
+    held = offer_of(frame, turn)
+    token = channel_approvals.hold(held.waiting)
+    messenger.ask(held.text(), token, held.waiting.can_approve)
+
+
+def read(frames: Iterable[dict[str, Any]], messenger: Messenger, turn: Turn) -> Reading:
+    """Gather a turn's frames to its end, offering each call that waits on the trader at once."""
+    reading = Reading()
+    for frame in frames:
+        kind = frame.get("type")
+        if kind == "token":
+            reading.text.append(str(frame.get("delta") or ""))
+        elif kind == "question":
+            reading.questions.append(question_lines(frame))
+        elif kind in ("confirm", "engine_request"):
+            reading.flush(messenger)
+            offer(frame, turn, messenger)
+        elif kind == "media":
+            reading.media.extend(ready_media(frame))
+        elif kind == "error":
+            reading.error = str(frame.get("message") or FAILED)
+        elif kind == "done":
+            break
+    return reading
+
+
+def ready_media(frame: dict[str, Any]) -> list[str]:
+    """The ids of a ``media`` frame's items that were kept and can be sent."""
+    items = frame.get("items")
+    if not isinstance(items, (list, tuple)):
+        return []
+    return [
+        str(item["id"])
+        for item in items
+        if isinstance(item, dict)
+        and item.get("state") == media_store.READY
+        and isinstance(item.get("id"), str)
+    ]
+
+
+def send_media(media_ids: list[str], messenger: Messenger, turn: Turn) -> None:
+    """Send the kept media of a turn after its words, at most :data:`MAX_MEDIA_SENT`.
+
+    Each item is read back from the turn's own chat, so an id from a frame
+    reaches only a file that chat kept.
+    """
+    unique = list(dict.fromkeys(media_ids))
+    failed = False
+    for media_id in unique[:MAX_MEDIA_SENT]:
+        kept = media_store.stored(turn.conversation_id, media_id)
+        try:
+            sent = kept is not None and messenger.show(kept)
+        except Exception:
+            logger.exception("Could not send a connector's media to a chat app")
+            sent = False
+        failed = failed or not sent
+    if failed:
+        messenger.say(MEDIA_NOT_SENT)
+    if len(unique) > MAX_MEDIA_SENT:
+        messenger.say(MORE_MEDIA)
+
+
+def chat_for(link: dict[str, Any], words: str) -> int:
+    """The chat a paired account's message goes to: the one it points at, else a new one.
+
+    Raises:
+        RuntimeError: A new chat could not be opened.
+    """
+    user_id = str(link["user_id"])
+    pointed = link.get("conversation_id")
+    if pointed is not None:
+        row = agent_db.get_conversation(int(pointed), user_id)
+        if row is not None and row.bot_id == link.get("bot_id"):
+            return int(pointed)
+    created, failure = agent_db.create_conversation(
+        user_id, title=" ".join(words.split())[:TITLE_CHARS], bot_id=link.get("bot_id")
+    )
+    if created is None:
+        raise RuntimeError(failure or "Could not open a chat")
+    agent_db.point_channel(user_id, str(link["kind"]), link.get("bot_id"), int(created["id"]))
+    return int(created["id"])
+
+
+def _keep_working(messenger: Messenger, stop: threading.Event) -> None:
+    while not stop.is_set():
+        try:
+            messenger.working()
+        except Exception:
+            logger.exception("Could not show the bot working")
+        stop.wait(WORKING_EVERY_SECONDS)
+
+
+def follow(followed: FollowedTurn, messenger: Messenger, turn: Turn) -> None:
+    """Follow a started turn to its end, then send what the trader should read."""
+    if followed.frames is None:
+        messenger.say(BUSY if followed.start.busy else followed.start.reason or FAILED)
+        return
+    stop = threading.Event()
+    spawn_background(lambda: _keep_working(messenger, stop), "AgentChatWorking")
+    try:
+        reading = read(frames_of(followed.frames), messenger, turn)
+    except Exception:
+        logger.exception("Could not follow a turn from a chat app")
+        reading = Reading(error=FAILED)
+    finally:
+        stop.set()
+        close = getattr(followed.frames, "close", None)
+        if close is not None:
+            close()
+    said = reading.answer()
+    if said is not None:
+        messenger.say(said)
+    if reading.media:
+        send_media(reading.media, messenger, turn)
+
+
+_pointing = threading.Lock()
+
+
+def _turn_of(account: ChannelAccount, words: str) -> Turn | None:
+    """The paired account's turn; None when it is not paired.
+
+    One message at a time reads the pairing and opens its chat, so messages
+    sent at once all go to the one chat the first of them opened.
+    """
+    with _pointing:
+        link = agent_db.channel_link(account.kind, account.external_id, account.chat_id)
+        if link is None:
+            return None
+        return Turn(str(link["user_id"]), chat_for(link, words), bool(link.get("trading")))
+
+
+_starting: set[int] = set()
+_starting_guard = threading.Lock()
+
+
+@contextmanager
+def _starting_in(conversation_id: int) -> Iterator[bool]:
+    """Whether this message may start the chat's turn: False while another is starting one.
+
+    The claim lasts until the turn is registered as live, so a message sent
+    while another is still starting is told the bot is busy instead of
+    starting a second turn in the same chat.
+    """
+    with _starting_guard:
+        mine = conversation_id not in _starting
+        if mine:
+            _starting.add(conversation_id)
+    try:
+        yield mine
+    finally:
+        if mine:
+            with _starting_guard:
+                _starting.discard(conversation_id)
+
+
+def answer(account: ChannelAccount, words: str, messenger: Messenger) -> None:
+    """Answer one message from ``account``; a message from an account not paired is ignored.
+
+    Never raises: what went wrong is told to the trader.
+    """
+    start = _connection.start
+    if start is None:
+        messenger.say(NOT_CONNECTED)
+        return
+    try:
+        turn = _turn_of(account, words)
+        if turn is None:
+            return
+        with _starting_in(turn.conversation_id) as mine:
+            followed = (
+                start(turn.user_id, turn.conversation_id, words, turn.trading)
+                if mine and not live_turns.busy(turn.conversation_id, turn.user_id)
+                else None
+            )
+        if followed is None:
+            messenger.say(BUSY)
+            return
+    except Exception:
+        logger.exception("Could not start a turn from %s", account.kind)
+        messenger.say(FAILED)
+        return
+    follow(followed, messenger, turn)
+
+
+def run_in_app(work: Any, name: str) -> None:
+    """Run ``work`` off the caller's thread, inside the web app; nothing runs before it connects."""
+    app = _connection.app
+
+    def run() -> None:
+        if app is None:
+            return
+        with app.app_context(), session_cleanup():
+            work()
+
+    spawn_background(run, name)
+
+
+def take(account: ChannelAccount, words: str, messenger: Messenger) -> None:
+    """Answer a message off the app's own thread, inside the web app."""
+    if _connection.app is None:
+        messenger.say(NOT_CONNECTED)
+        return
+    run_in_app(lambda: answer(account, words, messenger), f"AgentChat-{account.kind}")
+
+
+def decide(link: dict[str, Any], token: str, approve: bool, messenger: Messenger) -> str:
+    """Answer the call a pressed button names: what to show in place of its buttons.
+
+    An engine request is answered at once, and the turn already followed goes
+    on. A paused API run is resumed, and followed to its answer.
+    """
+    waiting = channel_approvals.take(token, str(link["user_id"]))
+    if waiting is None or (approve and not waiting.can_approve):
+        return ENDED
+    if waiting.request_id:
+        try:
+            engine_approvals.answer(
+                waiting.run_id, waiting.request_id, user_id=waiting.user_id, allow=approve
+            )
+        except (engine_approvals.UnknownRequest, engine_approvals.AlreadyAnswered):
+            return ENDED
+        return APPROVED if approve else DENIED
+    return _resume(waiting, approve, messenger)
+
+
+def _resume(waiting: Waiting, approve: bool, messenger: Messenger) -> str:
+    resume, app = _connection.resume, _connection.app
+    if resume is None or app is None:
+        return NOT_CONNECTED
+    turn = Turn(waiting.user_id, waiting.conversation_id, waiting.trading)
+    with app.app_context():
+        followed = resume(
+            turn.user_id,
+            turn.conversation_id,
+            ChannelResume(waiting.run_id, waiting.session_id, waiting.calls, approve),
+            turn.trading,
+        )
+    if followed.frames is None:
+        return followed.start.reason or FAILED
+    run_in_app(lambda: follow(followed, messenger, turn), "AgentChatResume")
+    return APPROVED if approve else DENIED
+
+
+def new_chat(link: dict[str, Any]) -> str:
+    """Make the pairing's next message open a new chat with its bot; the bot's name."""
+    agent_db.point_channel(str(link["user_id"]), str(link["kind"]), link.get("bot_id"), None)
+    return _name_of(link.get("bot_id"), str(link["user_id"]))
+
+
+def stop_turn(link: dict[str, Any]) -> bool:
+    """Stop the turn running in the pairing's chat: whether one was running."""
+    pointed = link.get("conversation_id")
+    user_id = str(link["user_id"])
+    if pointed is None or not live_turns.busy(int(pointed), user_id):
+        return False
+    live_turns.stop(int(pointed), user_id)
+    return True
+
+
+@dataclass(frozen=True)
+class BotChoice:
+    """A bot the trader can talk to from the app: its id (None for the built-in) and name."""
+
+    bot_id: int | None
+    name: str
+
+
+def bot_choices(user_id: str) -> list[BotChoice]:
+    """The bots the trader can switch to, the built-in one first; archived ones are left out."""
+    own = [
+        BotChoice(int(row["id"]), str(row["name"]))
+        for row in agent_db.list_bots(user_id)
+        if not row.get("archived")
+    ]
+    return [BotChoice(None, bots.builtin_name()), *own]
+
+
+def switch_bot(link: dict[str, Any], bot_id: int | None) -> str | None:
+    """Point the pairing at a new chat with ``bot_id``: its name, or None when it is not theirs."""
+    user_id = str(link["user_id"])
+    chosen = next((bot for bot in bot_choices(user_id) if bot.bot_id == bot_id), None)
+    if chosen is None:
+        return None
+    agent_db.point_channel(user_id, str(link["kind"]), bot_id, None)
+    return chosen.name
+
+
+def _name_of(bot_id: int | None, user_id: str) -> str:
+    try:
+        found = bots.by_id(bot_id, user_id)
+    except bots.BotUnreadable:
+        found = None
+    return found.name if found is not None else bots.builtin_name()

@@ -101,17 +101,16 @@ export default function OIProfile() {
     )
   }, [defaultToolsFnoExchange, toolsFnoExchanges])
 
-  // Fetch supported intervals on mount
-  // biome-ignore lint/correctness/useExhaustiveDependencies: intervals are fetched once on mount; selectedInterval is only read to validate the initial default, not to re-trigger the fetch
+  // Fetch supported intervals on mount. The selection is checked against them
+  // as it stands when they arrive, not as it was at mount.
   useEffect(() => {
     const fetchIntervals = async () => {
       try {
         const response = await oiProfileApi.getIntervals()
         if (response.status === 'success' && response.data?.intervals.length) {
-          setIntervals(response.data.intervals)
-          if (!response.data.intervals.includes(selectedInterval)) {
-            setSelectedInterval(response.data.intervals[0])
-          }
+          const offered = response.data.intervals
+          setIntervals(offered)
+          setSelectedInterval((current) => (offered.includes(current) ? current : offered[0]))
         }
       } catch {
         // Keep defaults
@@ -121,8 +120,9 @@ export default function OIProfile() {
   }, [])
 
   // Fetch underlyings when exchange changes
+  const exchangeDefaults = defaultUnderlyings[selectedExchange]
   useEffect(() => {
-    const defaults = defaultUnderlyings[selectedExchange] || []
+    const defaults = exchangeDefaults || []
     setUnderlyings(defaults)
     setSelectedUnderlying(defaults[0] || '')
     setExpiries([])
@@ -148,7 +148,7 @@ export default function OIProfile() {
     return () => {
       cancelled = true
     }
-  }, [selectedExchange, defaultUnderlyings[selectedExchange]])
+  }, [selectedExchange, exchangeDefaults])
 
   // Fetch expiries when underlying changes
   useEffect(() => {

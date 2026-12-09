@@ -362,7 +362,9 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
   }
 
   /* ── derived ──────────────────────────────────────────────────────────── */
-  const rows = chain?.chain ?? []
+  // Memoised so an empty chain is one array, not a new one each render that
+  // would recompute every figure below.
+  const rows = useMemo(() => chain?.chain ?? [], [chain])
 
   /** The widest OI on screen, so the bars are scaled to what is visible. */
   const peakOi = useMemo(

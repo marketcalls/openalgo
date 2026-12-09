@@ -87,6 +87,7 @@ class SamcoWebSocket:
 
         # Connection state
         self.ws = None
+        self._ws_lock = threading.Lock()
         self.ws_thread = None
         self.running = False
         self.connected = False
@@ -221,7 +222,7 @@ class SamcoWebSocket:
         # Disable trace in production to avoid verbose logging
         websocket.enableTrace(False)
 
-        self.ws = websocket.WebSocketApp(
+        ws = websocket.WebSocketApp(
             self.WS_URL,
             header=headers,
             on_open=self._on_open,
@@ -229,6 +230,8 @@ class SamcoWebSocket:
             on_error=self._on_error,
             on_close=self._on_close,
         )
+        with self._ws_lock:
+            self.ws = ws
 
         self.ws_thread = threading.Thread(target=self._run_websocket, daemon=True)
         self.ws_thread.start()
@@ -291,14 +294,23 @@ class SamcoWebSocket:
         self._stop_subscription_flusher()
 
     def _close_websocket(self) -> None:
-        """Close WebSocket connection and release socket fd"""
-        if self.ws:
-            try:
-                self.ws.close()
-            except Exception as e:
-                self.logger.error(f"Error closing WebSocket: {e}")
-            finally:
-                self.ws = None
+        """Close WebSocket connection and release socket fd.
+
+        Closing a dead socket can take seconds, long enough for the adapter to
+        reconnect and install a new socket in self.ws, so only the socket that
+        was closed is released.
+        """
+        ws = self.ws
+        if not ws:
+            return
+        try:
+            ws.close()
+        except Exception as e:
+            self.logger.error(f"Error closing WebSocket: {e}")
+        finally:
+            with self._ws_lock:
+                if self.ws is ws:
+                    self.ws = None
 
     def _wait_for_thread_completion(self) -> None:
         """Wait for WebSocket thread to complete and release reference"""
@@ -868,12 +880,13 @@ class SamcoWebSocket:
     def _check_connection_health(self) -> bool:
         """Check connection health based on last message timestamp"""
         with self._heartbeat_lock:
-            if self._last_message_time:
-                time_since_message = time.time() - self._last_message_time
-                if time_since_message > self.HEARTBEAT_TIMEOUT:
-                    self.logger.error("Connection timeout - no messages received")
-                    self._close_websocket()
-                    return False
+            last_message_time = self._last_message_time
+        # Closed outside the lock: a reconnect's _on_open waits on it, and the
+        # close can take seconds.
+        if last_message_time and time.time() - last_message_time > self.HEARTBEAT_TIMEOUT:
+            self.logger.error("Connection timeout - no messages received")
+            self._close_websocket()
+            return False
         return True
 
     # Subscription Management

@@ -8,9 +8,10 @@ Responses-to-chat bridge dropped them. Every call in the batch reached agno as
 got data once it gave up and asked one instrument at a time.
 
 The event sequences below are the ones captured from the backend. Each test
-drives LiteLLM's real stream iterator, so the first one fails on an unpatched
-LiteLLM and the duplication test fails the day LiteLLM starts emitting the
-``done`` arguments itself, which is the signal to delete the patch.
+drives LiteLLM's real stream iterator. LiteLLM 1.112 recovers every call it saw
+announced, so on it the missed-announcement test is the one that fails
+unpatched, and it fails with doubled arguments the day LiteLLM recovers that
+call too, which is the signal to delete the patch.
 """
 
 import json

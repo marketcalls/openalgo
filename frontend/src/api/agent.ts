@@ -27,8 +27,24 @@ import { webClient } from './client'
 // Vocabularies
 // =============================================================================
 
-/** The five provider kinds `ag_provider_model.provider_kind` accepts. */
-export type ProviderKind = 'openai' | 'anthropic' | 'ollama' | 'openai_compatible' | 'litellm'
+/**
+ * The provider kinds `ag_provider_model.provider_kind` accepts.
+ *
+ * `engine` is a row made by "Add as model" in Agent settings, never by the
+ * model routes: it runs on a CLI engine signed in on the machine running
+ * OpenAlgo, and its `model_name` is `<engine kind>/<model id>` or
+ * `<engine kind>/default`.
+ */
+export type ProviderKind =
+  | 'openai'
+  | 'anthropic'
+  | 'ollama'
+  | 'openai_compatible'
+  | 'litellm'
+  | 'engine'
+
+/** The kinds `POST /agent/api/models` accepts: every kind but `engine`. */
+export type ApiProviderKind = Exclude<ProviderKind, 'engine'>
 
 /** Reasoning effort, per model and optionally per run. */
 export type ReasoningEffort = 'off' | 'low' | 'medium' | 'high'
@@ -44,13 +60,20 @@ export type AgentSurface = 'chat' | 'chart' | 'voice'
 export type ApiKeyScope = 'provider' | 'model'
 
 /** A message role as `ag_message.role` records it. */
-export type MessageRole = 'user' | 'assistant' | 'system' | 'tool'
+export type MessageRole = 'user' | 'assistant' | 'system' | 'tool' | 'compaction'
 
 /** Severity of a notice frame shown beside the conversation. */
 export type NoticeLevel = 'info' | 'warning' | 'error'
 
 /** Which layer failed, so the client can suggest the right fix. */
-export type ErrorKind = 'config' | 'input' | 'provider' | 'tool' | 'internal'
+export type ErrorKind =
+  | 'config'
+  | 'input'
+  | 'provider'
+  | 'tool'
+  | 'internal'
+  | 'limit'
+  | 'signed_out'
 
 /** What a paused tool call is waiting for. */
 export type RequirementKind = 'confirmation' | 'user_input' | 'external_execution'
@@ -90,7 +113,7 @@ export interface CatalogProvider {
   /** An icon slug the frontend resolves to its own asset, or an empty string. */
   icon: string
   /** The suggested provider_kind for models of this provider. Advisory. */
-  provider_kind: ProviderKind
+  provider_kind: ApiProviderKind
   needs_key: boolean
   needs_base_url: boolean
   /** How many of this provider's models are conversational. */
@@ -164,6 +187,8 @@ export interface AgentModel {
   supports_reasoning: boolean
   default_reasoning_effort: ReasoningEffort
   supports_vision: boolean
+  /** Whether the model reads a PDF, as LiteLLM says; absent on an engine row. */
+  supports_pdf?: boolean
   tools_unreliable: boolean
   /** Naive UTC ISO string, or null when the model has never been tested. */
   last_tested_at: string | null
@@ -183,7 +208,7 @@ export interface AgentModel {
 }
 
 export interface CreateModelPayload {
-  provider_kind: ProviderKind
+  provider_kind: ApiProviderKind
   model_name: string
   /** Defaults to model_name on the server when blank. */
   display_name?: string
@@ -263,6 +288,19 @@ export interface AgentSettings {
   kill_switch_file: string
   /** External data (MCP) switch. On by default: the servers are read-only. */
   mcp_enabled: boolean
+  /** A short message with nothing to act on goes to the provider's quick model. Off by default. */
+  quick_model: boolean
+  /**
+   * The model row that answers an engine chat while its engine has reached its
+   * usage limit or is signed out. 0 is off, the default; never an engine row.
+   */
+  backup_model_id: number
+  /** Decimal string in US dollars. '0.00' is no limit, the default. */
+  monthly_spend_limit_usd: string
+  /** A model reads finished chats for lasting facts the trader stated. Off by default. */
+  memory_notice: boolean
+  /** Chats show each answer's tokens and cost, and the conversation's total. Off by default. */
+  show_usage: boolean
 }
 
 /**
@@ -274,11 +312,28 @@ export interface AgentSettings {
  * a string; send an empty string to clear `system_prompt`.
  */
 export type AgentSettingsUpdate = Partial<
-  Omit<AgentSettings, 'max_order_value' | 'max_price_deviation_pct' | 'max_funds_utilization_pct'>
+  Omit<
+    AgentSettings,
+    | 'max_order_value'
+    | 'max_price_deviation_pct'
+    | 'max_funds_utilization_pct'
+    | 'monthly_spend_limit_usd'
+  >
 > & {
   max_order_value?: string | number
   max_price_deviation_pct?: string | number
   max_funds_utilization_pct?: string | number
+  monthly_spend_limit_usd?: string | number
+}
+
+/** This IST calendar month of the usage ledger, from `GET /agent/api/usage`. */
+export interface AgentUsageMonth {
+  /** `YYYY-MM`. */
+  month: string
+  /** What API models billed per token cost this month, in US dollars. */
+  spent_usd: number
+  /** Metered answers on a model with no published price, missing from `spent_usd`. */
+  unpriced: number
 }
 
 export interface AgentSettingsResponse {
@@ -300,8 +355,11 @@ export interface AgentSettingsResponse {
 // every other agent credential.
 // =============================================================================
 
-/** The three providers `ag_setting.websearch_provider` accepts. */
-export type WebSearchProviderId = 'duckduckgo' | 'tavily' | 'perplexity'
+/** The providers `ag_setting.websearch_provider` accepts. */
+export type WebSearchProviderId = 'duckduckgo' | 'tavily' | 'perplexity' | 'firecrawl' | 'tinyfish'
+
+/** The providers that can also read a whole page, for `web_fetch`. */
+export type WebFetchProviderId = 'firecrawl' | 'tinyfish'
 
 /**
  * What a provider gives back, and why that decides which tool it answers.
@@ -313,7 +371,7 @@ export type WebSearchProviderId = 'duckduckgo' | 'tavily' | 'perplexity'
  */
 export type WebSearchResultKind = 'links' | 'answer'
 
-/** The two web search tools the agent exposes. */
+/** The web tools a provider answers. Reading a page is `web_fetch`, see `fetch`. */
 export type WebSearchTool = 'web_search' | 'web_research'
 
 /**
@@ -333,6 +391,8 @@ export interface WebSearchProvider {
   tool: WebSearchTool
   /** One sentence an operator can choose on. */
   description: string
+  /** True when the same key also answers `web_fetch`, which reads a whole page. */
+  fetch: boolean
   has_api_key: boolean
   /** Display safe, never the value: `...abcd sha256:0123456789ab`. */
   api_key_fingerprint: string | null
@@ -362,6 +422,18 @@ export interface WebSearchUsage {
 export interface WebSearchConfig {
   /** Which provider answers web_search. Perplexity leaves it on DuckDuckGo. */
   provider: WebSearchProviderId
+  /** Which keyed provider web_fetch tries first. */
+  fetch_provider: WebFetchProviderId
+  /** Whether web_fetch reads a page from this server when no keyed provider does. On by default. */
+  fetch_direct: boolean
+  /** True when web_fetch can run: a Firecrawl or TinyFish key is stored, or `fetch_direct` is on. */
+  fetch_ready: boolean
+  /**
+   * Where company fundamentals are looked for first, best first. A search for
+   * fundamentals tries these in order and only then the open web. Empty means
+   * the preference is off.
+   */
+  preferred_sources: string[]
   /** The model web_research runs. */
   perplexity_model: string
   /** How many searches one turn may make. */
@@ -375,6 +447,9 @@ export interface WebSearchConfig {
 /** What each configurable field reverts to. */
 export interface WebSearchDefaults {
   provider: WebSearchProviderId
+  fetch_provider: WebFetchProviderId
+  fetch_direct: boolean
+  preferred_sources: string[]
   perplexity_model: string
   max_calls_per_turn: number
   daily_cap: number
@@ -515,28 +590,43 @@ export interface VoiceTestResult {
 }
 
 // =============================================================================
-// The ChatGPT subscription
+// The ChatGPT plan: Sign in with ChatGPT
 //
-// LiteLLM exposes a ChatGPT Plus or Pro plan as its own provider, `chatgpt`,
-// separate from `openai`. The same ten models, a different billing path: an
-// `openai/` model bills API credits against a key you paste, a `chatgpt/` model
-// bills the plan and is authorised through an OAuth device flow instead.
+// Wire contract for the routes under `/agent/api/chatgpt`. The backend matches
+// these types. Every route is session authenticated and CSRF checked, answers
+// `{status: 'success', data}` on success and `{status: 'error', message}` on
+// failure, where `message` is a sentence written for the trader. The client
+// also accepts a flat payload, as the routes before this contract sent.
 //
-// There is therefore no key to type and none to show. What the operator is
-// given is what an API key row gives them, a fingerprint, and what they do is a
-// device-code sign-in: press Connect, read a short code, enter it at OpenAI's
-// own page, and this screen notices when it is approved.
+// | Call                     | Route                                   | Body                  | Answer                         |
+// | ------------------------ | --------------------------------------- | --------------------- | ------------------------------ |
+// | getChatGptStatus         | GET    /agent/api/chatgpt/status        |                       | `data`: ChatGptStatus          |
+// | startChatGptLogin        | POST   /agent/api/chatgpt/login         | `{}`                  | top level: ChatGptLoginStart   |
+// | cancelChatGptLogin       | POST   /agent/api/chatgpt/cancel        | `{}`                  | `data`: ChatGptLogin           |
+// | createChatGptImportCode  | POST   /agent/api/chatgpt/import-code   | `{}`                  | `data`: ChatGptImportCode      |
+// | disconnectChatGpt        | DELETE /agent/api/chatgpt/session       | `{forget_account}`    | top level: ChatGptDisconnect   |
+// | (download link)          | GET    /agent/api/chatgpt/sign-in-tool  |                       | the tool, as a file            |
 //
-// The credential is a refresh token. It is encrypted in `ag_secret`, it is
-// never returned by any route, and none of the types below has a field for it.
+// The login answer also carries `data`, the login snapshot without the
+// authorization URL, which is the shape a status poll repeats.
+//
+// `POST /chatgpt/login` answers 403 with a sentence when the request did not
+// come straight from the machine running OpenAlgo (a loopback peer with no
+// forwarding header). The panel then offers the transferred sign-in.
+//
+// Security invariants of this contract:
+//
+// - No field carries a token, an authorization code, a PKCE verifier or the
+//   transferred credential record.
+// - `authorization_url` carries the flow's state and nonce, so it travels only
+//   in the reply to the start, to the operator who started it. Status never
+//   repeats it.
+// - The import code travels only in the reply that creates it. The browser
+//   keeps it and the authorization URL in memory, never in storage, and never
+//   logs either.
 // =============================================================================
 
-/**
- * The states one sign-in moves through. `pending` is the only non-terminal one.
- *
- * Mirrors the `LOGIN_*` constants in `services/agent/chatgpt_oauth.py`. Poll
- * while the state is `pending` and stop on anything else.
- */
+/** One direct sign-in's states. `pending` is the only live one. */
 export type ChatGptLoginState =
   | 'idle'
   | 'pending'
@@ -545,60 +635,64 @@ export type ChatGptLoginState =
   | 'failed'
   | 'cancelled'
 
-/**
- * A snapshot of the one sign-in the server will run at a time.
- *
- * `user_code` is shown to the authenticated operator and is deliberately never
- * logged: a device code is a standing phishing target, so it belongs on the
- * screen of the person who asked for it and nowhere else.
- */
+/** The direct sign-in the server runs, at most one at a time. */
 export interface ChatGptLogin {
   state: ChatGptLoginState
-  /** The code to type at `verification_url`. Empty outside a pending sign-in. */
-  user_code: string
-  /** OpenAI's own device page. Opened in a new tab, never framed. */
-  verification_url: string
-  /** Unix seconds the device code was issued. */
-  started_at: number | null
-  /** Unix seconds the device code stops being accepted, about 15 minutes on. */
+  flow_id: string | null
+  /** Unix seconds the sign-in stops waiting for OpenAI's answer. */
   expires_at: number | null
-  /** Why a terminal state is what it is. Empty while pending. */
+  /** A trader-facing sentence for a terminal state; empty otherwise. */
   message: string
 }
 
-/**
- * Whether a plan is connected, and what is in flight.
- *
- * There is no token on this type because there is none in the response.
- * `api_key` is declared as `never` for the same reason it is on AgentModel: an
- * attempt to put a credential on this object fails to compile.
- */
+/** The reply to the start of a direct sign-in. */
+export interface ChatGptLoginStart {
+  /** OpenAI's authorize page, opened in a new tab. */
+  authorization_url: string
+  flow_id: string
+  /** Unix seconds the sign-in stops waiting. */
+  expires_at: number | null
+}
+
+/** A single-use code that lets the local sign-in tool upload to this server. */
+export interface ChatGptImportCode {
+  code: string
+  /** Unix seconds the code stops being accepted, ten minutes after it was made. */
+  expires_at: number
+}
+
+/** What disconnecting did. */
+export interface ChatGptDisconnect {
+  /** True only when OpenAI confirmed it withdrew the access. */
+  revoked: boolean
+  /** The server's sentence about what happened. */
+  message: string
+}
+
+/** Whether a ChatGPT plan is signed in, and what a sign-in is doing. */
 export interface ChatGptStatus {
+  /** A sign-in with plan usage allowed is stored. */
   authorised: boolean
-  /**
-   * Display safe, never the value: `...abcd sha256:0123456789ab`, exactly the
-   * form an API key row shows. Taken over the refresh token, so it survives an
-   * access-token refresh and stays the identifier seen at sign-in.
-   */
+  /** The ChatGPT account's email, from the verified ID token. */
+  email: string | null
+  /** Display safe, never the value: `...abcd sha256:0123456789ab`. */
   fingerprint: string
-  /** The OpenAI account the plan belongs to, when the record names one. */
-  account_id: string | null
-  /** Unix seconds the access token expires. Null when the record has none. */
-  expiry: number | null
-  /** True once the credential is in `ag_secret` rather than only on disk. */
-  stored_in_database: boolean
-  /** Where LiteLLM's own auth file lives. Shown so a stale one is findable. */
-  token_dir: string
+  /** The granted scopes include `chatgpt.tokens.use.direct`. */
+  plan_usage_allowed: boolean
+  /** The sign-in was made with the local tool and uploaded, so OpenAI cannot yet revoke it. */
+  transferred: boolean
+  /**
+   * A ChatGPT account is saved, with or without a sign-in. Another account is
+   * refused until it is removed with `disconnectChatGpt({ forgetAccount: true })`.
+   */
+  account_saved: boolean
+  /** This request may start the direct sign-in: a loopback peer with no forwarding header. */
+  direct_sign_in: boolean
+  /** An earlier sign-in from before Sign in with ChatGPT was removed and no new one is stored. */
+  old_sign_in_removed: boolean
   login: ChatGptLogin
   /** Never present. Declared so nothing can assign a token onto this object. */
   api_key?: never
-}
-
-/** What cancelling reports: the snapshot, and whether a poll was really stopped. */
-export interface ChatGptCancelResult {
-  data: ChatGptLogin
-  /** False when nothing was running, which is a success rather than an error. */
-  stopped: boolean
 }
 
 // =============================================================================
@@ -612,8 +706,94 @@ export interface Conversation {
   surface: AgentSurface
   /** Agno's own session id, needed to resume a paused run. */
   agno_session_id: string | null
+  /**
+   * The engine this conversation is pinned to (`ag_engine_session`), or null
+   * when no engine turn has run in it. A pinned conversation refuses every
+   * other model, and a conversation with API-model turns refuses every engine.
+   */
+  engine_kind: string | null
+  /** The bot it belongs to, or null for the built-in bot. */
+  bot_id: number | null
+  /** Its own model, or null when it follows its bot's. */
+  model_id: number | null
+  /**
+   * Whether an answer is still being written in it, on the server, whether or
+   * not a page is following it. Set by the list and the detail routes; a
+   * detail that says so has the question stored and not the answer yet.
+   */
+  running?: boolean
   created_at: string
   updated_at: string
+}
+
+/**
+ * A bot: its own instructions, model and tool scope.
+ *
+ * A bot only narrows what a chat would get. Null `toolkits` or `connectors`
+ * means every one; `may_trade` is ANDed with the chat's trading switch and the
+ * operator's, and is the only control of the order tools.
+ */
+export interface Bot {
+  id: number
+  name: string
+  description: string | null
+  instructions: string | null
+  color: string | null
+  /** The ink of the mascot's face; null cuts the face out of the body. */
+  face_color: 'white' | 'black' | null
+  /** The mascot's body, one of the server's `BODY_SHAPES`; null is the candle. */
+  shape: string | null
+  /** Null runs on the default model. */
+  model_id: number | null
+  /** Null uses the model row's own. */
+  reasoning_effort: ReasoningEffort | null
+  toolkits: string[] | null
+  connectors: string[] | null
+  may_trade: boolean
+  /**
+   * Its orders and account reads go to the sandbox whatever the platform's
+   * mode. Off by default.
+   */
+  paper: boolean
+  /** Out of the sidebar and unable to answer until restored; its chats are kept. */
+  archived: boolean
+  position: number
+  created_at: string
+  updated_at: string
+}
+
+/** The fields a bot is created or changed with. */
+export type BotValues = Partial<
+  Pick<
+    Bot,
+    | 'name'
+    | 'description'
+    | 'instructions'
+    | 'color'
+    | 'face_color'
+    | 'shape'
+    | 'model_id'
+    | 'reasoning_effort'
+    | 'toolkits'
+    | 'connectors'
+    | 'may_trade'
+    | 'paper'
+    | 'archived'
+    | 'position'
+  >
+>
+
+/** A toolkit a bot can be given. */
+export interface BotToolkit {
+  key: string
+  description: string
+}
+
+export interface BotListing {
+  bots: Bot[]
+  /** The built-in bot every chat without a bot belongs to. It has no row. */
+  builtin: { id: null; name: string }
+  toolkits: BotToolkit[]
 }
 
 /**
@@ -624,6 +804,26 @@ export interface Conversation {
  * outcome fields are therefore optional: their absence means the call is still
  * open, not that it succeeded.
  */
+/**
+ * One image, video or audio clip a connector's answer carried, kept on this
+ * OpenAlgo server. `url` is a path on this server, never the media's own host,
+ * and reaches a page only through `readMedia` in `lib/agent/media.ts`.
+ */
+export interface AgentMedia {
+  id: string
+  kind: 'image' | 'video' | 'audio'
+  mime: string
+  /** The prompt the call sent, or what made it: the image's alt text. */
+  alt: string
+  /** `too_large` when it went over the size limit and nothing was kept. */
+  state: 'ready' | 'too_large'
+  /** `/agent/api/media/<chat>/<id>`, or empty when too large. */
+  url: string
+  bytes: number
+  /** The limit it went over, when too large. */
+  limit_bytes?: number
+}
+
 export interface ToolCall {
   id: string
   name: string
@@ -634,21 +834,26 @@ export interface ToolCall {
   result?: unknown
   /** Wall clock seconds, or null when the call was not measured. */
   duration?: number | null
+  /** The images and videos the call's answer carried, when it was a connector's. */
+  media?: AgentMedia[]
 }
 
 /**
- * Which of two places a turn was billed to.
+ * Which of three places a turn was billed to.
  *
  * `metered` is a per-token price against a provider key. `subscription` is a
- * ChatGPT Plus or Pro plan, which has no per-token price at all: the turn is
- * covered by a monthly fee that was paid whether or not it happened.
+ * ChatGPT plan, which has no per-token price at all: the turn is
+ * covered by a monthly fee that was paid whether or not it happened. `engine`
+ * is a CLI engine's turn, billed to whatever account that CLI is signed in to
+ * on the machine running OpenAlgo; OpenAlgo has no price for it, so its
+ * `cost_usd` is null.
  *
  * The distinction is not cosmetic. Eight of the ten `chatgpt/` models share a
  * bare name with an `openai/` model, so two rows in the registry can both read
  * GPT-5.4 and bill to different places. This field is what tells them apart
  * after the fact, on the turn itself.
  */
-export type UsageBilling = 'subscription' | 'metered'
+export type UsageBilling = 'subscription' | 'metered' | 'engine'
 
 /**
  * What a turn consumed, in tokens and money.
@@ -683,7 +888,21 @@ export interface Usage {
    * this field existed has none, and an older row must still render.
    */
   billing?: UsageBilling
+  /**
+   * Tokens the turn's last model call read and wrote: how much of the model's
+   * context the conversation fills. Absent on a row stored before it existed,
+   * and null when no call reported any.
+   */
+  context_tokens?: number | null
+  /** The model's input window, or null when the catalog does not know it. */
+  context_window?: number | null
 }
+
+/**
+ * Who condensed earlier turns: OpenAlgo's own summary after a turn (`auto`) or
+ * on Compact now (`manual`), or an engine condensing its own session.
+ */
+export type CompactionBy = 'auto' | 'manual' | 'engine'
 
 /** One pending decision on a paused run. */
 export interface ConfirmRequirement {
@@ -709,6 +928,58 @@ export interface ConfirmDecision {
   approved: boolean
   /** The tool name, recorded on the audit row. */
   tool?: string
+}
+
+/** What an engine's parked call would do: place, change or cancel an order, or write to a connector. */
+export type EngineRequestKind = 'order' | 'connector'
+
+export type EngineRequestDecision = 'allow' | 'deny'
+
+/**
+ * Who decided a parked engine call: the trader (`user`), a scheduled routine the
+ * trader lets trade on its own (`routine`), the server's time limit (`timeout`),
+ * the page closing (`disconnect`) or the reply ending first (`turn_end`).
+ */
+export type EngineRequestSource = 'user' | 'routine' | 'timeout' | 'disconnect' | 'turn_end'
+
+/**
+ * An engine's tool call, parked until the trader answers it, as the
+ * `engine_request` frame and its stored notice carry it.
+ */
+export interface EngineRequest {
+  run_id: string
+  request_id: string
+  kind: EngineRequestKind
+  /** The bare tool name, such as `place_order` or `request_mcp_action`. */
+  tool: string
+  /** The connector key for a connector call; null for an order. */
+  server: string | null
+  /**
+   * Redacted by the server for display. A connector call's are
+   * `{server, tool, arguments}` exactly as they will be sent.
+   */
+  args: Record<string, unknown>
+  /** One plain sentence written by the server, such as "Buy 1 SBIN on NSE at market (MIS)." */
+  summary: string
+  /** Required arguments the call does not carry. Approve is refused while any are named. */
+  missing: string[]
+  /** When the server stops waiting and declines, in epoch seconds. */
+  expires_at: number
+  /** The order goes to the sandbox because the chat's bot trades on paper. */
+  paper: boolean
+}
+
+/** How a parked engine call was decided, as `engine_request_resolved` and its stored notice carry it. */
+export interface EngineRequestResolution {
+  run_id: string
+  request_id: string
+  decision: EngineRequestDecision
+  source: EngineRequestSource
+}
+
+export interface EngineRequestAnswer {
+  status: string
+  decision: EngineRequestDecision
 }
 
 /**
@@ -749,6 +1020,19 @@ export type MessageNotice =
   | { type: 'ui'; content: string }
   | { type: 'viz'; kind: string; spec: Record<string, unknown>; title: string; source: string }
   | ({ type: 'usage' } & Usage)
+  | ({ type: 'engine_request' } & EngineRequest)
+  | ({ type: 'engine_request_resolved' } & EngineRequestResolution)
+  | {
+      type: 'compaction'
+      by: CompactionBy
+      /** On a `compaction` row: the first message the summary kept word for word. */
+      first_kept_message_id?: number
+      /** On a `compaction` row: how many messages the summary stands for. */
+      folded_messages?: number
+    }
+  | { type: 'quick_model'; model: string }
+  | { type: 'backup_model'; model: string; reason: string }
+  | { type: 'question'; id: string; questions: unknown[] }
 
 export interface ChatMessage {
   id: number
@@ -757,8 +1041,13 @@ export interface ChatMessage {
   content: string
   tools: ToolCall[]
   notices: MessageNotice[]
+  /** Set on a `user` row the server wrote, such as a check-back's opening; null for the trader's words. */
+  origin?: MessageOrigin | null
   created_at: string
 }
+
+/** Who wrote a user row the trader did not type: a check-back's, a routine's or a watch's opening. */
+export type MessageOrigin = 'check_back' | 'routine' | 'watch'
 
 export interface ConversationDetail {
   conversation: Conversation
@@ -903,6 +1192,12 @@ export async function getSettings(): Promise<AgentSettingsResponse> {
   return { data: response.data.data, defaults: response.data.defaults }
 }
 
+/** What the agent has spent this month, for the monthly limit's meter. */
+export async function getUsage(): Promise<AgentUsageMonth> {
+  const response = await webClient.get<{ data: AgentUsageMonth }>(`${AGENT_API_BASE}/usage`)
+  return response.data.data
+}
+
 /**
  * Persist a partial settings update and return the full settings after it.
  */
@@ -912,59 +1207,6 @@ export async function updateSettings(values: AgentSettingsUpdate): Promise<Agent
     values
   )
   return response.data.data
-}
-
-// -----------------------------------------------------------------------------
-// External data (MCP)
-//
-// The switch itself is `mcp_enabled` on AgentSettings and is written through
-// updateSettings. These two calls add the registered servers and a real
-// connection test, which the settings payload cannot carry.
-// -----------------------------------------------------------------------------
-
-/** One registered external data server, read from the server registry. */
-export interface McpServer {
-  key: string
-  title: string
-  description: string
-  url: string
-}
-
-export interface McpServersResponse {
-  enabled: boolean
-  servers: McpServer[]
-}
-
-/** The outcome of one connection test. A failure is `ok: false`, not an HTTP error. */
-export interface McpServerCheck {
-  key: string
-  title: string
-  ok: boolean
-  latency_ms: number
-  tool_count: number
-  /** A sentence written for the operator. */
-  message: string
-  server_name: string
-}
-
-export async function getMcpServers(): Promise<McpServersResponse> {
-  const response = await webClient.get<McpServersResponse>(`${AGENT_API_BASE}/mcp`)
-  return response.data
-}
-
-/**
- * Test the connection to every registered server, or to one.
- *
- * Each test starts a fresh session and lists the server's tools. A server that
- * is down answers `ok: false` with the reason, so the operator can tell an
- * outage on the provider's side from a problem on this instance.
- */
-export async function testMcpServers(server?: string): Promise<McpServerCheck[]> {
-  const response = await webClient.post<{ results: McpServerCheck[] }>(
-    `${AGENT_API_BASE}/mcp/test`,
-    server ? { server } : {}
-  )
-  return response.data.results
 }
 
 /**
@@ -1065,9 +1307,8 @@ const VOICE_BASE = `${AGENT_API_BASE}/voice`
 /**
  * Read a voice payload that may travel flat or under `data`.
  *
- * The same defence chatGptPayload takes, for the same reason: the agent routes
- * are not uniform about the envelope, and these ones are being written
- * alongside this file. Unwrapping whichever arrived beats a hardcoded guess
+ * The agent routes are not uniform about the envelope, and these ones are
+ * being written alongside this file. Unwrapping whichever arrived beats a hardcoded guess
  * that turns into a blank panel if it is wrong.
  *
  * @param body - The parsed response body.
@@ -1156,83 +1397,126 @@ export async function testVoice(): Promise<VoiceTestResult> {
 }
 
 // -----------------------------------------------------------------------------
-// The ChatGPT subscription
+// The ChatGPT plan
 // -----------------------------------------------------------------------------
 
 const CHATGPT_BASE = `${AGENT_API_BASE}/chatgpt`
 
-/**
- * Read a payload that may travel flat or under `data`.
- *
- * The agent routes are not uniform about this: `status` and the model test are
- * flat, everything else sits under `data`. These four routes are being written
- * alongside this file, so rather than hardcode a guess that turns into a blank
- * panel if it is wrong, unwrap whichever arrived.
- *
- * @param body - The parsed response body.
- * @param probe - A field the payload itself is known to carry.
- * @returns The payload.
- */
-function chatGptPayload<T>(body: unknown, probe: keyof T & string): T {
-  const envelope = body as { data?: unknown } | null | undefined
-  const nested = envelope?.data
-  if (nested && typeof nested === 'object' && probe in (nested as object)) return nested as T
-  return body as T
+/** The local sign-in tool, served by this OpenAlgo server for a remote or Docker install. */
+export const CHATGPT_SIGN_IN_TOOL_URL = `${CHATGPT_BASE}/sign-in-tool`
+
+/** The file name the tool downloads as, and the name the shown command runs. */
+export const CHATGPT_SIGN_IN_TOOL_FILE = 'chatgpt_sign_in.py'
+
+function chatGptPayload(body: unknown): Record<string, unknown> {
+  const envelope = (body ?? {}) as { data?: unknown }
+  const nested = envelope.data
+  if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+    return nested as Record<string, unknown>
+  }
+  return envelope as Record<string, unknown>
+}
+
+function text(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+function unixSeconds(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+const LOGIN_STATES: readonly ChatGptLoginState[] = [
+  'idle',
+  'pending',
+  'authorised',
+  'expired',
+  'failed',
+  'cancelled',
+]
+
+function readLogin(value: unknown): ChatGptLogin {
+  const raw = (value ?? {}) as Record<string, unknown>
+  const state = LOGIN_STATES.find((known) => known === raw.state) ?? 'idle'
+  return {
+    state,
+    flow_id: text(raw.flow_id) || null,
+    expires_at: unixSeconds(raw.expires_at),
+    message: text(raw.message),
+  }
 }
 
 /**
- * Whether a ChatGPT plan is connected, and what a sign-in is doing.
- *
- * Cheap enough to poll, and the panel does exactly that while a sign-in is
- * pending. It carries a fingerprint and never a token.
+ * The status, copied field by field, so a field the contract does not name
+ * never reaches the cache or the screen.
  */
 export async function getChatGptStatus(): Promise<ChatGptStatus> {
   const response = await webClient.get(`${CHATGPT_BASE}/status`)
-  const status = chatGptPayload<ChatGptStatus>(response.data, 'authorised')
-  // The service layer names this `access_token_expires_at`; the route reports
-  // `expiry`. Read whichever is present so the expiry line is not silently
-  // blank if the two names ever drift apart again.
-  const raw = status as ChatGptStatus & { access_token_expires_at?: number | null }
-  return { ...status, expiry: raw.expiry ?? raw.access_token_expires_at ?? null }
+  const raw = chatGptPayload(response.data)
+  const authorised = raw.authorised === true
+  return {
+    authorised,
+    email: text(raw.email) || null,
+    fingerprint: text(raw.fingerprint),
+    plan_usage_allowed:
+      typeof raw.plan_usage_allowed === 'boolean' ? raw.plan_usage_allowed : authorised,
+    transferred: raw.transferred === true,
+    account_saved: raw.account_saved === true,
+    direct_sign_in: raw.direct_sign_in === true,
+    old_sign_in_removed: raw.old_sign_in_removed === true,
+    login: readLogin(raw.login),
+  }
 }
 
 /**
- * Start a device-flow sign-in, and answer as soon as the code is issued.
- *
- * The poll that waits for the operator to approve it runs on a real OS thread
- * server side, so this returns in milliseconds with a code to display rather
- * than holding the request open for up to fifteen minutes.
- *
- * @param force - Start again even though a plan is already connected, which is
- *   how an operator moves this instance to a different ChatGPT account.
+ * The route answers the three fields at the top level, beside a `data` login
+ * snapshot that deliberately leaves the authorization URL out.
  */
-export async function startChatGptLogin(force = false): Promise<ChatGptLogin> {
-  const response = await webClient.post(`${CHATGPT_BASE}/login`, { force })
-  return chatGptPayload<ChatGptLogin>(response.data, 'state')
+export async function startChatGptLogin(): Promise<ChatGptLoginStart> {
+  const response = await webClient.post(`${CHATGPT_BASE}/login`, {})
+  const top = (response.data ?? {}) as Record<string, unknown>
+  const nested = chatGptPayload(response.data)
+  return {
+    authorization_url: text(top.authorization_url) || text(nested.authorization_url),
+    flow_id: text(top.flow_id) || text(nested.flow_id),
+    expires_at: unixSeconds(top.expires_at) ?? unixSeconds(nested.expires_at),
+  }
 }
 
-/**
- * Stop a sign-in that is still waiting for its code to be approved.
- *
- * `stopped` is false when nothing was running, which is a success: the operator
- * asked for it to be stopped and it is stopped.
- */
-export async function cancelChatGptLogin(): Promise<ChatGptCancelResult> {
-  const response = await webClient.post<ChatGptCancelResult>(`${CHATGPT_BASE}/cancel`, {})
-  return response.data
+export async function cancelChatGptLogin(): Promise<ChatGptLogin> {
+  const response = await webClient.post(`${CHATGPT_BASE}/cancel`, {})
+  return readLogin(chatGptPayload(response.data))
 }
 
-/**
- * Disconnect the plan: forget the stored credential and the cached token file.
- *
- * Idempotent, and `removed` is false when there was nothing to remove. Any
- * `chatgpt/` model stays registered and stops working until a plan is connected
- * again, which is the honest outcome: the row is operator intent and this call
- * only revokes the credential behind it.
- */
-export async function removeChatGptSession(): Promise<boolean> {
-  const response = await webClient.delete<{ removed?: boolean }>(`${CHATGPT_BASE}/session`)
-  return response.data?.removed === true
+export async function createChatGptImportCode(): Promise<ChatGptImportCode> {
+  const response = await webClient.post(`${CHATGPT_BASE}/import-code`, {})
+  const raw = chatGptPayload(response.data)
+  const code = text(raw.code).trim()
+  const expiresAt = unixSeconds(raw.expires_at)
+  if (!code || expiresAt === null) {
+    throw new Error('OpenAlgo did not return an import code. Try again.')
+  }
+  return { code, expires_at: expiresAt }
+}
+
+export interface DisconnectChatGptOptions {
+  /** Also remove the saved account and its registration, so another account can sign in. */
+  forgetAccount?: boolean
+}
+
+/** Unconfirmed reads as not revoked, so the trader is told to remove the access themselves. */
+export async function disconnectChatGpt(
+  options: DisconnectChatGptOptions = {}
+): Promise<ChatGptDisconnect> {
+  const response = await webClient.delete(`${CHATGPT_BASE}/session`, {
+    data: { forget_account: options.forgetAccount === true },
+  })
+  const raw = chatGptPayload(response.data)
+  return { revoked: raw.revoked === true, message: text(raw.message).trim() }
+}
+
+/** The server refused to start the direct sign-in because this browser is not on its machine. */
+export function isDirectSignInRefused(error: unknown): boolean {
+  return (error as { response?: { status?: unknown } } | null)?.response?.status === 403
 }
 
 export interface ListConversationsParams {
@@ -1240,6 +1524,8 @@ export interface ListConversationsParams {
   surface?: AgentSurface | readonly AgentSurface[]
   /** Clamped server side to between 1 and 200. Defaults to 100. */
   limit?: number
+  /** One bot's chats: its id, or `builtin`. Absent lists every bot's. */
+  bot_id?: number | 'builtin'
 }
 
 /**
@@ -1283,14 +1569,63 @@ export async function createConversation(
  * A conversation belonging to somebody else answers 404, not 403, so a rejected
  * id says nothing about whether the row exists.
  */
-export async function getConversation(id: number): Promise<ConversationDetail> {
+/**
+ * One conversation and its newest messages.
+ *
+ * @param through - An older message to reach back to, as a search result
+ *   opens the chat on it.
+ */
+export async function getConversation(id: number, through?: number): Promise<ConversationDetail> {
   const response = await webClient.get<{ data: Conversation; messages: ChatMessage[] }>(
-    `${AGENT_API_BASE}/conversations/${id}`
+    `${AGENT_API_BASE}/conversations/${id}`,
+    through === undefined ? undefined : { params: { through } }
   )
   return {
     conversation: response.data.data,
     messages: response.data.messages ?? [],
   }
+}
+
+/** A question or answer in a past chat that contains the text searched for. */
+export interface MessageHit {
+  conversation_id: number
+  message_id: number
+  role: 'user' | 'assistant'
+  created_at: string
+  /** A line of the message around the match. */
+  snippet: string
+  /** Where the match is in `snippet`; a length of 0 marks none. */
+  match_start: number
+  match_length: number
+  title: string | null
+  bot_id: number | null
+  surface: AgentSurface
+}
+
+/** The fewest characters a search looks for; the server finds nothing for fewer. */
+export const SEARCH_MIN_CHARS = 2
+
+export interface SearchMessagesParams {
+  q: string
+  surface?: AgentSurface | readonly AgentSurface[]
+  /** Clamped server side to between 1 and 100. Defaults to 40. */
+  limit?: number
+}
+
+/** Questions and answers in the signed-in user's chats that contain `q`, newest first. */
+export async function searchMessages(
+  params: SearchMessagesParams,
+  signal?: AbortSignal
+): Promise<MessageHit[]> {
+  const query = {
+    ...params,
+    ...(Array.isArray(params.surface) ? { surface: params.surface.join(',') } : {}),
+  }
+  const response = await webClient.get<{ data: MessageHit[] }>(
+    `${AGENT_API_BASE}/conversations/search`,
+    { params: query, signal }
+  )
+  return response.data.data ?? []
 }
 
 export interface TruncateResult {
@@ -1322,12 +1657,741 @@ export async function truncateConversation(
 }
 
 /**
+ * Condense the conversation's earlier turns into a summary now.
+ *
+ * The chat's model writes it, so this waits for one model call. The latest
+ * exchange stays word for word, and the whole transcript stays on screen.
+ *
+ * @returns The stored `compaction` row.
+ */
+export async function compactConversation(
+  conversationId: number,
+  modelId: number | string | null
+): Promise<ChatMessage> {
+  const response = await webClient.post<{ data: ChatMessage }>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/compact`,
+    modelId == null ? {} : { model_id: modelId }
+  )
+  return response.data.data
+}
+
+/**
  * Delete a conversation and its messages. Its audit rows stay: they are a trade
  * record and they outlive the conversation the trade was typed into.
  */
 export async function deleteConversation(id: number): Promise<AgentAck> {
   const response = await webClient.delete<AgentAck>(`${AGENT_API_BASE}/conversations/${id}`)
   return response.data
+}
+
+/**
+ * A question typed while its chat was answering. The server sends the oldest
+ * one as the chat's next turn when the answer ends, whether or not a page is
+ * open, on the model the chat has then.
+ */
+export interface QueuedMessage {
+  id: number
+  conversation_id: number
+  content: string
+  created_at: string
+}
+
+/** What a waiting question carries: its text and the turn's switches, never files. */
+export interface QueueMessagePayload {
+  message: string
+  /** Only false is sent; absent means on. */
+  web_search?: false
+  trading_enabled?: boolean
+  reasoning_effort?: ReasoningEffort | null
+}
+
+/** The questions waiting in a chat, oldest first. */
+export async function listQueued(conversationId: number): Promise<QueuedMessage[]> {
+  const response = await webClient.get<{ data: QueuedMessage[] }>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/queue`
+  )
+  return response.data.data ?? []
+}
+
+/**
+ * Leave a question to be sent when the chat's answer ends.
+ *
+ * `started` is true when nothing was running any more, so the server sent it
+ * at once. Refused with 409 when ten are already waiting.
+ */
+export async function queueMessage(
+  conversationId: number,
+  payload: QueueMessagePayload
+): Promise<{ data: QueuedMessage; started: boolean }> {
+  const response = await webClient.post<{ data: QueuedMessage; started?: boolean }>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/queue`,
+    payload
+  )
+  return { data: response.data.data, started: Boolean(response.data.started) }
+}
+
+export interface SteerResult {
+  /** False leaves it waiting: no answer runs, or it cannot take a message now. */
+  steered: boolean
+  /** The answer had ended, so the server sent the oldest waiting question as the next turn. */
+  started: boolean
+  data: QueuedMessage[]
+}
+
+/** Send a waiting question into the engine answer running now. */
+export async function steerQueued(conversationId: number, queuedId: number): Promise<SteerResult> {
+  const response = await webClient.post<Partial<SteerResult>>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/queue/${queuedId}/steer`
+  )
+  return {
+    steered: Boolean(response.data.steered),
+    started: Boolean(response.data.started),
+    data: response.data.data ?? [],
+  }
+}
+
+/** Remove a waiting question. 404 when it was sent in the meantime. */
+/** A time the bot set to come back to a chat: one waiting, or one that failed. */
+export interface CheckBack {
+  id: number
+  conversation_id: number
+  note: string
+  /** UTC ISO. */
+  due_at: string
+  status: 'pending' | 'starting' | 'failed'
+  /** Why a failed one failed. */
+  outcome: string | null
+  created_at: string
+}
+
+export interface Watch {
+  id: number
+  conversation_id: number
+  symbol: string
+  exchange: string
+  /** Set on an order watch, which its order's update ends rather than a price. */
+  orderid: string | null
+  /** A price watch is met at or past `level`; an order watch has `order` and level 0. */
+  condition: 'above' | 'below' | 'order'
+  level: number
+  note: string
+  status: 'watching' | 'expired'
+  /** The price when it was set; null when it could not be read then. */
+  set_price: number | null
+  last_price: number | null
+  /** UTC ISO. */
+  expires_at: string
+  created_at: string
+}
+
+/** One line of the trader's inbox: a turn nobody watched, and how it went. */
+export interface InboxLine {
+  id: number
+  bot_id: number | null
+  /** Null for a routine run whose chat was removed when it could not start. */
+  conversation_id: number | null
+  /** `approval`: the turn waits on the trader in its chat; `failed`: it could not start. */
+  kind: 'result' | 'approval' | 'failed'
+  origin: MessageOrigin
+  /** The turn's opening, without its marker. */
+  subject: string
+  /** What the bot answered, cut short, or why it could not start. */
+  text: string
+  created_at: string
+  read_at: string | null
+  /** An OpenAlgo page the line points to, such as a connector that needs a sign-in; else null. */
+  link?: string | null
+}
+
+export interface InboxView {
+  /** The newest lines, newest first. */
+  rows: InboxLine[]
+  /** How many of all the lines are unread. */
+  unread: number
+  /** Every chat with an unread line, listed or not. */
+  unread_chats: number[]
+}
+
+/** Which lines to mark read: one, a chat's, or with neither, all. */
+export interface InboxReadTarget {
+  id?: number
+  conversation_id?: number
+}
+
+export async function getInbox(): Promise<InboxView> {
+  const response = await webClient.get<{ data: InboxView }>(`${AGENT_API_BASE}/inbox`)
+  return response.data.data
+}
+
+export async function markInboxRead(target: InboxReadTarget): Promise<void> {
+  await webClient.post(`${AGENT_API_BASE}/inbox/read`, target)
+}
+
+export async function clearInboxLine(id: number): Promise<void> {
+  await webClient.delete(`${AGENT_API_BASE}/inbox/${id}`)
+}
+
+/** A chat app the trader talks to their bots from, once paired. */
+export interface ChatChannel {
+  kind: 'telegram' | 'whatsapp'
+  /** How the app names the account, such as `@trader` or `+919876543210`. */
+  label: string
+  bot_id: number | null
+  conversation_id: number | null
+  /** Whether turns started from the app may use the order tools. Off until turned on. */
+  trading: boolean
+  created_at: string
+}
+
+export interface ChannelListing {
+  channels: ChatChannel[]
+  /** Whether OpenAlgo's Telegram bot is running, so a code can be sent to it. */
+  telegram: { running: boolean; bot_username: string | null }
+  /**
+   * Whether WhatsApp is linked to OpenAlgo, whether by this trader (only they
+   * can turn it on), and whether its bot is connected to receive messages.
+   */
+  whatsapp: { linked: boolean; yours: boolean; running: boolean }
+}
+
+/** A one-time code that pairs the trader's account in a chat app. */
+export interface PairingCode {
+  code: string
+  expires_at: string
+  bot_username: string | null
+}
+
+export async function listChannels(): Promise<ChannelListing> {
+  const response = await webClient.get<{ data: ChannelListing }>(`${AGENT_API_BASE}/channels`)
+  return response.data.data
+}
+
+export async function makePairingCode(kind: ChatChannel['kind']): Promise<PairingCode> {
+  const response = await webClient.post<{ data: PairingCode }>(
+    `${AGENT_API_BASE}/channels/${kind}/code`
+  )
+  return response.data.data
+}
+
+/** Turn on a chat app that needs no code: WhatsApp, linked to OpenAlgo by this trader. */
+export async function turnOnChannel(kind: 'whatsapp'): Promise<ChatChannel> {
+  const response = await webClient.post<{ data: ChatChannel }>(`${AGENT_API_BASE}/channels/${kind}`)
+  return response.data.data
+}
+
+export async function setChannelTrading(
+  kind: ChatChannel['kind'],
+  trading: boolean
+): Promise<void> {
+  await webClient.patch(`${AGENT_API_BASE}/channels/${kind}`, { trading })
+}
+
+export async function unpairChannel(kind: ChatChannel['kind']): Promise<void> {
+  await webClient.delete(`${AGENT_API_BASE}/channels/${kind}`)
+}
+
+export async function listWatches(conversationId: number): Promise<Watch[]> {
+  const response = await webClient.get<{ data: Watch[] }>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/watches`
+  )
+  return response.data.data ?? []
+}
+
+/** Stop a watch, or clear one that ended unmet. */
+export async function cancelWatch(conversationId: number, watchId: number): Promise<void> {
+  await webClient.delete(`${AGENT_API_BASE}/conversations/${conversationId}/watches/${watchId}`)
+}
+
+export async function listCheckBacks(conversationId: number): Promise<CheckBack[]> {
+  const response = await webClient.get<{ data: CheckBack[] }>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/check-backs`
+  )
+  return response.data.data ?? []
+}
+
+/** Cancel a waiting check-back, or clear a failed one. */
+export async function cancelCheckBack(conversationId: number, checkBackId: number): Promise<void> {
+  await webClient.delete(
+    `${AGENT_API_BASE}/conversations/${conversationId}/check-backs/${checkBackId}`
+  )
+}
+
+export type RoutineKind = 'once' | 'daily' | 'interval'
+
+/** What starts a routine; set when it is made. */
+export type RoutineTrigger = 'schedule' | 'webhook' | 'event'
+
+/** The things in OpenAlgo an event routine can wait for. */
+export type RoutineEventName =
+  | 'order_placed'
+  | 'order_filled'
+  | 'order_rejected'
+  | 'order_cancelled'
+  | 'position_closed'
+
+export interface RoutineEvent {
+  on: RoutineEventName
+  /** Only this symbol; empty for every symbol. */
+  symbol: string
+}
+
+export interface RoutineSchedule {
+  kind: RoutineKind
+  /** IST: `YYYY-MM-DD HH:MM` for once, `HH:MM` otherwise. */
+  at: string
+  /** ISO weekday digits, `1` Monday to `7` Sunday. */
+  days: string
+  every_minutes: number | null
+  until: string | null
+  trading_days: boolean
+}
+
+export interface RoutineOptions {
+  web_search: boolean
+  trading_enabled: boolean
+  /** A scheduled routine's runs place, change and cancel orders without the trader's approval. */
+  may_trade?: boolean
+}
+
+/** `waiting`: a call's or an event's run the clock has yet to start. */
+export type RoutineRunStatus = 'waiting' | 'starting' | 'started' | 'failed' | 'missed' | 'skipped'
+
+/** What brought a run: its schedule, Run now, a webhook call or an event. */
+export type RoutineRunSource = 'schedule' | 'manual' | 'webhook' | 'event'
+
+export interface RoutineRun {
+  id: number
+  routine_id: number
+  /** UTC ISO: the scheduled time, or when the call or event came. */
+  scheduled_for: string
+  status: RoutineRunStatus
+  manual: boolean
+  source: RoutineRunSource
+  /** The run's chat, once it started. */
+  conversation_id: number | null
+  /** Why a run failed, was missed or was skipped. */
+  outcome: string | null
+  created_at: string
+}
+
+export interface Routine {
+  id: number
+  bot_id: number | null
+  name: string
+  task: string
+  trigger: RoutineTrigger
+  /** Null unless the trigger is `schedule`. */
+  schedule: RoutineSchedule | null
+  /** Null unless the trigger is `event`. */
+  event: RoutineEvent | null
+  /** Whether a webhook routine has an address; the address itself is never listed. */
+  has_address: boolean
+  /** A webhook routine's address, only in the answer that made or replaced it. */
+  address?: string
+  enabled: boolean
+  options: RoutineOptions
+  /** Runs in a row that could not start. */
+  failures: number
+  /** The trigger in words. */
+  described: string
+  /** UTC ISO of the next run; null when paused or finished. */
+  next_at: string | null
+  last_run: RoutineRun | null
+  created_at: string
+  updated_at: string
+}
+
+export interface RoutineValues {
+  name?: string
+  task?: string
+  trigger?: RoutineTrigger
+  schedule?: Partial<RoutineSchedule>
+  event?: RoutineEvent
+  enabled?: boolean
+  options?: RoutineOptions
+}
+
+/** A bot named in a routine route: its id, or `builtin`. */
+export type RoutineBotRef = number | 'builtin'
+
+export async function listRoutines(bot: RoutineBotRef): Promise<Routine[]> {
+  const response = await webClient.get<{ data: Routine[] }>(
+    `${AGENT_API_BASE}/bots/${bot}/routines`
+  )
+  return response.data.data ?? []
+}
+
+export async function createRoutine(bot: RoutineBotRef, values: RoutineValues): Promise<Routine> {
+  const response = await webClient.post<{ data: Routine }>(
+    `${AGENT_API_BASE}/bots/${bot}/routines`,
+    values
+  )
+  return response.data.data
+}
+
+export async function updateRoutine(id: number, values: RoutineValues): Promise<Routine> {
+  const response = await webClient.patch<{ data: Routine }>(
+    `${AGENT_API_BASE}/routines/${id}`,
+    values
+  )
+  return response.data.data
+}
+
+export async function deleteRoutine(id: number): Promise<void> {
+  await webClient.delete(`${AGENT_API_BASE}/routines/${id}`)
+}
+
+/** Give a webhook routine a new address, shown this once; the old one stops at once. */
+export async function replaceRoutineAddress(id: number): Promise<string> {
+  const response = await webClient.post<{ data: { address: string } }>(
+    `${AGENT_API_BASE}/routines/${id}/address`
+  )
+  return response.data.data.address
+}
+
+/** Start a run now, outside the schedule: the run, with its chat. */
+export async function runRoutine(id: number): Promise<RoutineRun> {
+  const response = await webClient.post<{ data: RoutineRun }>(
+    `${AGENT_API_BASE}/routines/${id}/run`
+  )
+  return response.data.data
+}
+
+export async function deleteQueued(
+  conversationId: number,
+  queuedId: number
+): Promise<QueuedMessage[]> {
+  const response = await webClient.delete<{ data: QueuedMessage[] }>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/queue/${queuedId}`
+  )
+  return response.data.data ?? []
+}
+
+/**
+ * Move a chat to another model, or back to its bot's with null.
+ *
+ * Refused with 409 when the move would leave the engine, or the API models,
+ * the chat already runs on.
+ */
+export async function setConversationModel(
+  id: number,
+  modelId: number | null
+): Promise<Conversation> {
+  const response = await webClient.put<{ data: Conversation }>(
+    `${AGENT_API_BASE}/conversations/${id}/model`,
+    { model_id: modelId }
+  )
+  return response.data.data
+}
+
+/** The user's bots, the built-in bot, and the toolkits a bot can be given. */
+export async function listBots(): Promise<BotListing> {
+  const response = await webClient.get<{
+    data: Bot[]
+    builtin: BotListing['builtin']
+    toolkits: BotToolkit[]
+  }>(`${AGENT_API_BASE}/bots`)
+  return {
+    bots: response.data.data ?? [],
+    builtin: response.data.builtin,
+    toolkits: response.data.toolkits ?? [],
+  }
+}
+
+export async function createBot(values: BotValues): Promise<Bot> {
+  const response = await webClient.post<{ data: Bot }>(`${AGENT_API_BASE}/bots`, values)
+  return response.data.data
+}
+
+/** Change the fields `values` names; the rest stay. */
+export async function updateBot(id: number, values: BotValues): Promise<Bot> {
+  const response = await webClient.patch<{ data: Bot }>(`${AGENT_API_BASE}/bots/${id}`, values)
+  return response.data.data
+}
+
+/** Delete a bot. Its chats stay, under the built-in bot. */
+export async function deleteBot(id: number): Promise<AgentAck> {
+  const response = await webClient.delete<AgentAck>(`${AGENT_API_BASE}/bots/${id}`)
+  return response.data
+}
+
+/** A bot's id, or `builtin` for the built-in bot, in a memory route. */
+export type MemoryOwner = number | 'builtin'
+
+/** A bot's file, as the server names it for download. */
+export interface BotFile {
+  fileName: string
+  text: string
+}
+
+/**
+ * A bot's definition as a file: its name, look, job, instructions, tools and
+ * skills, and its notes only when `withMemory`. Never its model, connectors,
+ * trading or chats.
+ */
+export async function exportBot(owner: MemoryOwner, withMemory: boolean): Promise<BotFile> {
+  const response = await webClient.get<string>(`${AGENT_API_BASE}/bots/${owner}/export`, {
+    params: withMemory ? { memory: '1' } : {},
+    responseType: 'text',
+  })
+  const named = /filename="([^"]+)"/.exec(String(response.headers['content-disposition'] ?? ''))
+  return { fileName: named?.[1] ?? 'bot.openalgo-bot.json', text: response.data }
+}
+
+/** What importing a bot file would store, checked by the server. */
+export interface BotFilePreview {
+  name: string
+  description: string | null
+  instructions: string | null
+  color: string | null
+  face_color: Bot['face_color']
+  shape: string | null
+  /** Null is every tool; a toolkit this install lacks is already dropped. */
+  toolkits: string[] | null
+  skills: string[]
+  memory_lines: number
+}
+
+const BOT_FILE_HEADERS = { 'Content-Type': 'application/json' }
+
+/** Check a bot file without storing anything. */
+export async function checkBotFile(file: Blob): Promise<BotFilePreview> {
+  const response = await webClient.post<{ data: BotFilePreview }>(
+    `${AGENT_API_BASE}/bots/import/check`,
+    file,
+    { headers: BOT_FILE_HEADERS }
+  )
+  return response.data.data
+}
+
+/** Add the bot in a file, with its skills and notes. It arrives with trading off. */
+export async function importBot(file: Blob): Promise<Bot> {
+  const response = await webClient.post<{ data: Bot }>(`${AGENT_API_BASE}/bots/import`, file, {
+    headers: BOT_FILE_HEADERS,
+  })
+  return response.data.data
+}
+
+/** A bot's memory: the notes every chat turn of that bot reads, as stored. */
+export interface BotMemory {
+  notes: string
+  /** Named in a write, so a write made from an older copy is refused with 409. */
+  revision: number
+  lines: number
+  bytes: number
+  /** Entries moved out of the notes to make room. Only a search of its memory reads them. */
+  archived: number
+  /** What the trader asked the bot to forget. A search of past chats leaves these out. */
+  forgotten: string[]
+  max_lines: number
+  max_bytes: number
+}
+
+/**
+ * One field of a bot as the trader changed it, or as the bot did when the trader asked.
+ * Values have secrets masked.
+ */
+export interface BotChange {
+  id: number
+  at: string
+  actor: 'person' | 'bot'
+  field: string
+  summary: string
+  /** The whole earlier instructions; one line for any other field. */
+  before: string
+  after: string
+  /** Whether `before` is the exact earlier instructions, so the editor can put them back. */
+  restorable: boolean
+}
+
+/** The bot's latest 50 changes, newest edit first. */
+export async function getBotChanges(botId: number): Promise<BotChange[]> {
+  const response = await webClient.get<{ data: BotChange[] }>(
+    `${AGENT_API_BASE}/bots/${botId}/changes`
+  )
+  return response.data.data
+}
+
+/** A skill a bot learned: the trader's rules for one kind of task. */
+export interface LearnedSkill {
+  name: string
+  description: string
+  body: string
+  /** Its write count, named when the trader deletes it. */
+  revision: number
+}
+
+/** One write to a bot's skills. Only the latest can be undone. */
+export interface BotSkillChange {
+  id: number
+  at: string
+  actor: 'bot' | 'person' | 'undo'
+  conversation_id: number | null
+  name: string
+  summary: string
+}
+
+export async function getBotSkills(owner: MemoryOwner): Promise<LearnedSkill[]> {
+  const response = await webClient.get<{ data: LearnedSkill[] }>(
+    `${AGENT_API_BASE}/bots/${owner}/skills`
+  )
+  return response.data.data
+}
+
+/** Delete a skill at the revision the trader saw. Returns the skills left. */
+export async function deleteBotSkill(
+  owner: MemoryOwner,
+  name: string,
+  revision: number
+): Promise<LearnedSkill[]> {
+  const response = await webClient.delete<{ data: LearnedSkill[] }>(
+    `${AGENT_API_BASE}/bots/${owner}/skills/${encodeURIComponent(name)}`,
+    { data: { revision } }
+  )
+  return response.data.data
+}
+
+export async function getBotSkillChanges(owner: MemoryOwner): Promise<BotSkillChange[]> {
+  const response = await webClient.get<{ data: BotSkillChange[] }>(
+    `${AGENT_API_BASE}/bots/${owner}/skills/changes`
+  )
+  return response.data.data
+}
+
+/** Take back the bot's latest skill write. Returns the skills as they now are. */
+export async function undoBotSkillChange(
+  owner: MemoryOwner,
+  changeId: number
+): Promise<LearnedSkill[]> {
+  const response = await webClient.post<{ data: LearnedSkill[] }>(
+    `${AGENT_API_BASE}/bots/${owner}/skills/changes/${changeId}/undo`,
+    {}
+  )
+  return response.data.data
+}
+
+/** One write to a bot's memory. Only the latest can be undone. */
+export interface BotMemoryChange {
+  id: number
+  at: string
+  actor: 'bot' | 'person' | 'undo'
+  conversation_id: number | null
+  summary: string
+  /** The memory's revision once this write was stored. */
+  revision: number
+}
+
+/**
+ * How a call in a bot's journal ended: it ran and succeeded or failed, the risk
+ * guard refused it, or the trader answered its approval.
+ */
+export type JournalOutcome = 'done' | 'failed' | 'blocked' | 'approved' | 'declined'
+
+/** A tool call that changes something, such as an order, or the trader's answer to one. */
+export interface JournalCall {
+  /** The audit row's id. */
+  id: number
+  at: string
+  tool: string
+  /** Its arguments on one line, order fields first. */
+  line: string
+  outcome: JournalOutcome
+  /** Whether it ran against the sandbox; null on an approval and on older calls. */
+  paper: boolean | null
+  order_ids: string[]
+  /** Null when its chat was deleted. */
+  conversation_id: number | null
+  chat: string | null
+  chat_deleted: boolean
+}
+
+export interface JournalReply {
+  /** The message's id. */
+  id: number
+  at: string
+  conversation_id: number
+  chat: string | null
+  /** The answer on one line, cut to 240 characters. */
+  text: string
+  tools: string[]
+}
+
+/** A day's model calls of one kind and billing, added up. */
+export interface JournalSpend {
+  kind: 'turn' | 'compaction' | 'memory'
+  billing: UsageBilling
+  calls: number
+  /** Calls with no price, whose cost is not in `cost_usd`. */
+  unpriced: number
+  input_tokens: number
+  output_tokens: number
+  cost_usd: number
+}
+
+/** One IST day of what a bot did; `next` is null on today. */
+export interface BotJournal {
+  day: string
+  previous: string
+  next: string | null
+  calls: JournalCall[]
+  more_calls: boolean
+  replies: JournalReply[]
+  more_replies: boolean
+  spend: JournalSpend[]
+}
+
+/** A bot's journal for `day` (`YYYY-MM-DD`, IST), or today's when null. */
+export async function getBotJournal(owner: MemoryOwner, day: string | null): Promise<BotJournal> {
+  const response = await webClient.get<{ data: BotJournal }>(
+    `${AGENT_API_BASE}/bots/${owner}/journal`,
+    { params: day ? { day } : {} }
+  )
+  return response.data.data
+}
+
+export async function getBotMemory(owner: MemoryOwner): Promise<BotMemory> {
+  const response = await webClient.get<{ data: BotMemory }>(
+    `${AGENT_API_BASE}/bots/${owner}/memory`
+  )
+  return response.data.data
+}
+
+/** Replace the notes with the trader's text; 409 when they changed since `revision`. */
+/**
+ * Store a bot's notes as the trader wrote them. `forgotten`, when given, is the
+ * forgotten list with some phrases dropped; the server refuses any it does not hold.
+ */
+export async function saveBotMemory(
+  owner: MemoryOwner,
+  notes: string,
+  revision: number,
+  forgotten?: string[]
+): Promise<BotMemory> {
+  const response = await webClient.put<{ data: BotMemory }>(
+    `${AGENT_API_BASE}/bots/${owner}/memory`,
+    forgotten === undefined ? { notes, revision } : { notes, revision, forgotten }
+  )
+  return response.data.data
+}
+
+export async function getBotMemoryChanges(owner: MemoryOwner): Promise<BotMemoryChange[]> {
+  const response = await webClient.get<{ data: BotMemoryChange[] }>(
+    `${AGENT_API_BASE}/bots/${owner}/memory/changes`
+  )
+  return response.data.data
+}
+
+/** Put the memory back as it was before its latest change. */
+export async function undoBotMemoryChange(
+  owner: MemoryOwner,
+  changeId: number,
+  revision: number
+): Promise<BotMemory> {
+  const response = await webClient.post<{ data: BotMemory }>(
+    `${AGENT_API_BASE}/bots/${owner}/memory/changes/${changeId}/undo`,
+    { revision }
+  )
+  return response.data.data
 }
 
 /**
@@ -1342,6 +2406,27 @@ export async function cancelRun(runId: string): Promise<CancelRunResult> {
     `${AGENT_API_BASE}/chat/${encodeURIComponent(runId)}/cancel`
   )
   return response.data
+}
+
+/**
+ * Answer an engine's parked call. No stream opens: the turn's own stream,
+ * still running, carries the outcome back as `engine_request_resolved`.
+ */
+export async function answerEngineRequest(
+  runId: string,
+  requestId: string,
+  decision: EngineRequestDecision,
+  note?: string
+): Promise<EngineRequestAnswer> {
+  const response = await webClient.post<EngineRequestAnswer>(
+    `${AGENT_API_BASE}/chat/${encodeURIComponent(runId)}/requests/${encodeURIComponent(requestId)}`,
+    note ? { decision, note } : { decision }
+  )
+  return response.data
+}
+
+export function isAlreadyAnswered(error: unknown): boolean {
+  return (error as { response?: { status?: unknown } } | null)?.response?.status === 409
 }
 
 /**
@@ -1380,13 +2465,14 @@ export const agentQueryKeys = {
   models: () => [...agentQueryKeys.all, 'models'] as const,
   model: (id: number) => [...agentQueryKeys.models(), id] as const,
   settings: () => [...agentQueryKeys.all, 'settings'] as const,
+  usage: () => [...agentQueryKeys.all, 'usage'] as const,
   // One key for the whole web search config. Every mutation here (provider,
   // tunables, a stored key, a passing test that updates a key's last use)
   // answers with the same refreshed object, so one cache entry stays correct
   // and a second key would only be a second thing to invalidate.
   websearch: () => [...agentQueryKeys.all, 'websearch'] as const,
-  // The registered external data servers. Static per release; the switch
-  // itself lives on the settings key above.
+  // The connectors listing. The switch itself lives on the settings key
+  // above.
   mcp: () => [...agentQueryKeys.all, 'mcp'] as const,
   // One key for the whole voice configuration, for the same reason: every
   // mutation (a tunable, the stored key, its removal) answers with the same
@@ -1399,7 +2485,25 @@ export const agentQueryKeys = {
   chatgpt: () => [...agentQueryKeys.all, 'chatgpt'] as const,
   conversations: (params: ListConversationsParams = {}) =>
     [...agentQueryKeys.all, 'conversations', params] as const,
+  bots: () => [...agentQueryKeys.all, 'bots'] as const,
+  botMemory: (owner: MemoryOwner) => [...agentQueryKeys.bots(), 'memory', owner] as const,
+  botChanges: (botId: number) => [...agentQueryKeys.bots(), 'changes', botId] as const,
+  botMemoryChanges: (owner: MemoryOwner) =>
+    [...agentQueryKeys.botMemory(owner), 'changes'] as const,
+  botSkills: (owner: MemoryOwner) => [...agentQueryKeys.bots(), 'skills', owner] as const,
+  botSkillChanges: (owner: MemoryOwner) => [...agentQueryKeys.botSkills(owner), 'changes'] as const,
+  botJournal: (owner: MemoryOwner, day: string | null) =>
+    [...agentQueryKeys.bots(), 'journal', owner, day ?? 'today'] as const,
+  search: (params: SearchMessagesParams) => [...agentQueryKeys.all, 'search', params] as const,
   conversation: (id: number) => [...agentQueryKeys.all, 'conversations', id] as const,
+  queue: (conversationId: number) => [...agentQueryKeys.all, 'queue', conversationId] as const,
+  checkBacks: (conversationId: number) =>
+    [...agentQueryKeys.all, 'check-backs', conversationId] as const,
+  watches: (conversationId: number) => [...agentQueryKeys.all, 'watches', conversationId] as const,
+  inbox: () => [...agentQueryKeys.all, 'inbox'] as const,
+  channels: () => [...agentQueryKeys.all, 'channels'] as const,
+  routines: () => [...agentQueryKeys.all, 'routines'] as const,
+  botRoutines: (bot: RoutineBotRef) => [...agentQueryKeys.routines(), bot] as const,
 }
 
 /**

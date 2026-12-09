@@ -7,7 +7,7 @@ import {
   Sparkles,
   TrendingUp,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { apiClient } from '@/api/client'
 import { oiProfileApi } from '@/api/oi-profile'
@@ -222,7 +222,11 @@ export default function StrategyBuilder() {
     [selectedExchange, selectedUnderlying, selectedExpiry]
   )
   const requestIdentityRef = useRef(requestIdentity)
-  requestIdentityRef.current = requestIdentity
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    requestIdentityRef.current = requestIdentity
+  })
 
   const liveEnabled =
     !isHydrating &&
@@ -759,15 +763,7 @@ export default function StrategyBuilder() {
   // live chain object refreshes while reading one coherent request snapshot at
   // invocation time. Otherwise every WebSocket tick looks like a new manual
   // selection and re-fetches/clears the contract currently shown.
-  const legResolverStateRef = useRef({
-    apiKey,
-    selectedUnderlying,
-    selectedExchange,
-    futureExpiries,
-    activeChain,
-    supplementalChains,
-  })
-  legResolverStateRef.current = {
+  const legResolverState = {
     apiKey,
     selectedUnderlying,
     selectedExchange,
@@ -775,6 +771,10 @@ export default function StrategyBuilder() {
     activeChain,
     supplementalChains,
   }
+  const legResolverStateRef = useRef(legResolverState)
+  useInsertionEffect(() => {
+    legResolverStateRef.current = legResolverState
+  })
 
   // Common strike step — try to detect from chain spacing
   const strikeStep = useMemo(() => {
@@ -914,6 +914,7 @@ export default function StrategyBuilder() {
   // replace metadata only when the canonical listing confirms that contract.
   // The generation plus selection key prevents a late response from a prior
   // identity from making a newly-selected strategy executable.
+  // react-doctor-disable-next-line react-doctor/no-set-state-after-await-in-effect -- a late reply is dropped by the generation check, which moves when the chain identity does, and lands only on a leg whose selection still matches; cancelling on each re-run would drop replies for legs already marked attempted and leave them unvalidated
   useEffect(() => {
     if (!activeChain) return
     const identityKey = chainIdentity(
@@ -1268,6 +1269,7 @@ export default function StrategyBuilder() {
         // Network failures shouldn't permanently disable — just clear for now.
         if (isCurrent()) setMarginRequired(null)
       } finally {
+        // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally -- this is the finally; it is skipped only for a superseded request, whose newer run owns the flag and clears it itself
         if (isCurrent()) setIsMarginLoading(false)
       }
     }, 400)

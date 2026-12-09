@@ -93,6 +93,10 @@ export default function BrokerSelect() {
   const [pageError, setPageError] = useState<string | null>(null)
   // A login waiting for the trader to confirm ending the live session.
   const [pendingLogin, setPendingLogin] = useState<{ from: string; to: string } | null>(null)
+  // The broker whose Open Dashboard the server refused: its session ended or
+  // could not be checked, so its card offers a new sign-in even while the
+  // list still marks it active.
+  const [reloginBroker, setReloginBroker] = useState<string | null>(null)
 
   const list = useQuery({
     queryKey: ['broker-list'],
@@ -129,12 +133,21 @@ export default function BrokerSelect() {
   const nameOf = (id: string) => brokers.find((b) => b.id === id)?.name ?? id
 
   // A card error for a broker that is not listed shows at the top instead.
-  useEffect(() => {
-    if (cardError && list.data && !list.data.brokers.some((b) => b.id === cardError.broker)) {
-      setPageError(cardError.message)
-      setCardError(null)
-    }
-  }, [cardError, list.data])
+  // Moved while rendering, so the reason is never missing from the page for a
+  // frame; clearing the card error ends it.
+  if (cardError && list.data && !list.data.brokers.some((b) => b.id === cardError.broker)) {
+    setPageError(cardError.message)
+    setCardError(null)
+  }
+  // Once the list no longer marks that broker active, its card offers the
+  // sign-in on its own; a later session on it must open the dashboard again.
+  if (
+    reloginBroker &&
+    list.data &&
+    !list.data.brokers.some((b) => b.id === reloginBroker && b.active)
+  ) {
+    setReloginBroker(null)
+  }
 
   // Ask the server to start the sign-in; it answers with where it begins.
   const startSignIn = async (broker: BrokerEntry) => {
@@ -145,7 +158,7 @@ export default function BrokerSelect() {
     // about the old session's capabilities still in flight must never be
     // applied after it.
     useBrokerStore.getState().clearCapabilities()
-    const started = await startBrokerLogin(broker.id)
+    const started = await startBrokerLogin(broker.id, reloginBroker === broker.id)
     if (started.error !== undefined) {
       setCardError({ broker: broker.id, message: started.error })
       setStarting(null)
@@ -155,6 +168,7 @@ export default function BrokerSelect() {
       void useBrokerStore.getState().fetchCapabilities()
       return
     }
+    setReloginBroker(null)
     window.location.href = started.url
   }
 
@@ -195,6 +209,7 @@ export default function BrokerSelect() {
     const refusal = await resumeBrokerSession()
     if (refusal) {
       setCardError({ broker: broker.id, message: refusal })
+      setReloginBroker(broker.id)
       setStarting(null)
       await refresh()
       return
@@ -306,7 +321,7 @@ export default function BrokerSelect() {
                       <AlertDescription>{error}</AlertDescription>
                     </Alert>
                   )}
-                  {broker.active ? (
+                  {broker.active && reloginBroker !== broker.id ? (
                     <Button
                       className="w-full"
                       onClick={() => openDashboard(broker)}

@@ -1,57 +1,19 @@
-/**
- * Connect a ChatGPT Plus or Pro plan, so the agent can run on it.
- *
- * LiteLLM exposes the subscription as its own provider, `chatgpt`, separate
- * from `openai`. The same ten models, a different bill:
- *
- * ```
- * openai/gpt-5.4     an API key you paste  -> OpenAI API credits
- * chatgpt/gpt-5.4    an OAuth sign-in      -> your Plus or Pro plan
- * ```
- *
- * So there is no key field on this panel, and there never can be: the
- * credential is a refresh token issued by a device-code sign-in. The operator
- * presses Connect, reads a short code, types it at OpenAI's own page, and this
- * panel notices when it is approved. What they see afterwards is what an API
- * key row shows them, a fingerprint. **A token is never rendered here**, not
- * masked and not partial, and no type in this file has a field for one.
- *
- * Four states, and each one has a different next action:
- *
- * | state | what the operator sees |
- * | --- | --- |
- * | disconnected | what a plan buys them, and one Connect |
- * | connecting | the code, the link, the deadline, and Cancel |
- * | connected | the fingerprint, the account, the expiry, and Disconnect |
- * | failed or expired | what went wrong, and one retry |
- *
- * Three things about it are not obvious:
- *
- * - **The deadline is shown because it is real.** A device code is accepted for
- *   about fifteen minutes and then stops working. A panel that showed the code
- *   without the clock would leave an operator retyping a dead code and
- *   concluding the feature is broken.
- * - **The poll runs only while a sign-in is pending.** `start_login` answers in
- *   milliseconds and the wait happens on a real OS thread server side, so this
- *   screen polls a cheap status route rather than holding a request open for a
- *   quarter of an hour. It stops the moment the state is anything but pending.
- * - **Disconnect leaves the registered models alone.** A `chatgpt/` row is
- *   operator intent; this call only revokes the credential behind it. Deleting
- *   the row on their behalf would throw away a configuration they may want back
- *   the moment they sign in again, so the confirmation says so instead.
- */
-
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertCircle, ExternalLink, Loader2 } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import {
-  agentErrorMessage,
   agentQueryKeys,
-  cancelChatGptLogin,
+  CHATGPT_SIGN_IN_TOOL_FILE,
+  CHATGPT_SIGN_IN_TOOL_URL,
+  type ChatGptDisconnect,
+  type ChatGptImportCode,
   type ChatGptLogin,
   type ChatGptStatus,
+  cancelChatGptLogin,
+  createChatGptImportCode,
+  type DisconnectChatGptOptions,
+  disconnectChatGpt,
   getChatGptStatus,
-  removeChatGptSession,
+  isDirectSignInRefused,
   startChatGptLogin,
 } from '@/api/agent'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -65,496 +27,769 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
+import { cn } from '@/lib/utils'
+import { CopyButton } from './CopyButton'
+import {
+  type ChatGptPanelState,
+  chatGptAuthorizeLink,
+  chatGptPanelState,
+  isPlainHttpRemote,
+  loginOutcome,
+  serverSentence,
+  signInToolCommand,
+} from './chatGptSignIn'
+import { formatCountdown } from './deviceSignIn'
+import { useSecondsLeft } from './useSecondsLeft'
 
-/** How often the status route is re-read while a sign-in is waiting. */
-const POLL_MS = 2000
+/** Where OpenAI's UI guidelines send "Manage usage" (developers.openai.com/siwc/ui-ux-guidelines, read 4 Dec 2026). */
+const CHATGPT_USAGE_URL = 'https://chatgpt.com/settings/usage'
 
-/** How often the deadline on screen is recomputed while one is showing. */
-const TICK_MS = 1000
+const DIRECT_REFUSED =
+  'This browser is not on the machine running OpenAlgo, so the sign-in cannot start here. Use the sign-in tool on your own computer instead.'
 
-/** How long the copy control shows its confirmation, in milliseconds. */
-const COPIED_MS = 1500
+const SETTINGS_SENTENCE =
+  "OpenAI has not confirmed that OpenAlgo's access was withdrawn, so remove OpenAlgo's access in your ChatGPT Settings as well."
 
-/**
- * Every state this panel can be in, and it is in exactly one of them.
- *
- * Derived rather than stored, so the screen cannot disagree with the server:
- * there is one source of truth, `GET /agent/api/chatgpt/status`, and this is a
- * pure reading of it. Exported because the state machine is the part worth
- * pinning in a test, separately from how any of it is drawn.
- */
-export type ChatGptPanelState =
-  | 'loading'
-  | 'unavailable'
-  | 'disconnected'
-  | 'connecting'
-  | 'connected'
-  | 'failed'
-  | 'expired'
-
-export interface ChatGptPanelInput {
-  status: ChatGptStatus | undefined
-  isError: boolean
+function Countdown({ expiresAt, expired }: { expiresAt: number | null; expired: string }) {
+  const remaining = useSecondsLeft(expiresAt)
+  if (remaining === null) return null
+  return (
+    <p className="text-xs tabular-nums text-muted-foreground">
+      {remaining > 0 ? `Expires in ${formatCountdown(remaining)}` : expired}
+    </p>
+  )
 }
 
-/**
- * Which state the panel is in.
- *
- * The order of the tests is the whole design:
- *
- * 1. **A pending sign-in wins over everything**, including an existing
- *    authorisation. An operator moving this instance to a different ChatGPT
- *    account is still connected to the old one while they do it, and the code
- *    on screen is the only thing they can act on.
- * 2. **Then authorisation**, because a plan that works is the answer to the
- *    question the panel exists to ask, whatever a previous sign-in ended as.
- * 3. **Then the terminal failure states**, which are the only remaining reason
- *    to say more than "not connected".
- *
- * @param input - The status query's data and whether it failed outright.
- * @returns The single state to render.
- */
-export function chatGptPanelState({ status, isError }: ChatGptPanelInput): ChatGptPanelState {
-  if (!status) return isError ? 'unavailable' : 'loading'
-  if (status.login.state === 'pending') return 'connecting'
-  if (status.authorised) return 'connected'
-  if (status.login.state === 'failed') return 'failed'
-  if (status.login.state === 'expired') return 'expired'
-  return 'disconnected'
+function Outcome({ login }: { login: ChatGptLogin }) {
+  const sentence = loginOutcome(login)
+  if (!sentence) return null
+  return (
+    <output
+      className={cn(
+        'block rounded-md border px-3 py-2 text-sm',
+        login.state === 'failed'
+          ? 'border-destructive/50 text-destructive'
+          : 'border-border text-muted-foreground'
+      )}
+    >
+      {sentence}
+    </output>
+  )
 }
 
-/**
- * How long a pending device code has left, in whole seconds.
- *
- * @param login - The login snapshot.
- * @param now - Milliseconds since the epoch, passed in so the caller owns the
- *   clock and a test does not have to fake a global one.
- * @returns Seconds remaining, floored at zero, or null when the snapshot names
- *   no deadline. Null renders as nothing rather than as "expires in 0:00",
- *   which would be a countdown to a moment nobody promised.
- */
-export function secondsRemaining(login: ChatGptLogin, now: number): number | null {
-  if (typeof login.expires_at !== 'number' || !Number.isFinite(login.expires_at)) return null
-  return Math.max(0, Math.round((login.expires_at * 1000 - now) / 1000))
+function DirectSignIn({
+  starting,
+  busy,
+  onStart,
+}: {
+  starting: boolean
+  busy: boolean
+  onStart: () => void
+}) {
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-muted-foreground">
+        Continue with ChatGPT opens OpenAI's own sign-in page in a new tab. Sign in with the account
+        your ChatGPT plan belongs to and allow plan usage. Your password stays with OpenAI, and
+        OpenAlgo keeps only the sign-in OpenAI hands back, encrypted in this instance's database.
+      </p>
+      <Button type="button" disabled={busy} onClick={onStart}>
+        {starting ? 'Opening the sign-in page' : 'Continue with ChatGPT'}
+      </Button>
+    </div>
+  )
 }
 
-/**
- * A countdown as minutes and seconds.
- *
- * @param seconds - Whole seconds remaining.
- * @returns `m:ss`.
- */
-function formatCountdown(seconds: number): string {
-  const whole = Math.floor(seconds)
-  const minutes = Math.floor(whole / 60)
-  return `${minutes}:${String(whole % 60).padStart(2, '0')}`
+function Waiting({
+  login,
+  link,
+  cancelling,
+  onCancel,
+}: {
+  login: ChatGptLogin
+  link: string | null
+  cancelling: boolean
+  onCancel: () => void
+}) {
+  return (
+    <div className="space-y-3 rounded-lg border border-border bg-muted/40 p-4">
+      <p className="text-sm font-medium">Waiting for you to finish signing in</p>
+      {link ? (
+        <p className="text-sm">
+          OpenAI's sign-in page opened in a new tab. Sign in there with the account your ChatGPT
+          plan belongs to, and allow plan usage. If no tab opened,{' '}
+          <a
+            href={link}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-medium underline underline-offset-4"
+          >
+            open OpenAI's sign-in page
+          </a>
+          .
+        </p>
+      ) : (
+        <p className="text-sm">
+          A ChatGPT sign-in is already waiting, started from another tab or window. Finish it there,
+          or cancel it and start again.
+        </p>
+      )}
+      <p className="text-sm text-muted-foreground">
+        Come back here when you are done. This section notices on its own within a few seconds.
+      </p>
+      <Countdown
+        key={login.expires_at ?? 'none'}
+        expiresAt={login.expires_at}
+        expired="This sign-in has expired. Cancel it and start again."
+      />
+      <Button type="button" size="sm" variant="outline" disabled={cancelling} onClick={onCancel}>
+        {cancelling ? 'Cancelling' : 'Cancel sign-in'}
+      </Button>
+    </div>
+  )
 }
 
-/**
- * A unix timestamp as something an operator can read.
- *
- * @param unixSeconds - Seconds since the epoch, or null.
- * @returns A local date and time, or an empty string when there is none.
- */
-function formatMoment(unixSeconds: number | null): string {
-  if (typeof unixSeconds !== 'number' || !Number.isFinite(unixSeconds)) return ''
-  const at = new Date(unixSeconds * 1000)
-  return Number.isFinite(at.getTime()) ? at.toLocaleString() : ''
+function CommandLine({ command }: { command: string }) {
+  return (
+    <div className="mt-2 flex flex-wrap items-start gap-2">
+      <code className="block min-w-0 flex-1 rounded-md border border-border bg-muted px-3 py-2 font-mono text-xs break-all">
+        {command}
+      </code>
+      <CopyButton text={command} label="Copy command" />
+    </div>
+  )
 }
 
-/**
- * Put text on the clipboard, with a fallback for an insecure origin.
- *
- * `navigator.clipboard` is undefined on plain http, which a self-hosted
- * OpenAlgo reached over a LAN address is, so the textarea path is not legacy
- * support: it is the path most installs actually take. The same helper the
- * message actions use, kept local because the eight characters it moves here
- * are a device code and nothing else in this file should reach a clipboard.
- *
- * @param text - What to copy.
- * @returns Whether it landed.
- */
-async function copyText(text: string): Promise<boolean> {
-  if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text)
-      return true
-    } catch {
-      // Fall through. A permissions policy can reject it even on https.
-    }
+function ImportCodeCard({
+  code,
+  issuing,
+  onIssue,
+}: {
+  code: ChatGptImportCode
+  issuing: boolean
+  onIssue: () => void
+}) {
+  const remaining = useSecondsLeft(code.expires_at)
+  if (remaining === null || remaining <= 0) {
+    return (
+      <div className="mt-2 space-y-2 rounded-lg border border-border bg-muted/40 p-3">
+        <p className="text-sm text-muted-foreground">This code has expired. Get a new code.</p>
+        <Button type="button" size="sm" variant="outline" disabled={issuing} onClick={onIssue}>
+          {issuing ? 'Getting a code' : 'Get a new code'}
+        </Button>
+      </div>
+    )
   }
-  const area = document.createElement('textarea')
-  area.value = text
-  area.setAttribute('readonly', '')
-  area.style.position = 'fixed'
-  area.style.opacity = '0'
-  document.body.appendChild(area)
-  area.select()
-  try {
-    return document.execCommand('copy')
-  } catch {
-    return false
-  } finally {
-    document.body.removeChild(area)
+  return (
+    <div className="mt-2 space-y-2 rounded-lg border border-border bg-muted/40 p-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="font-mono text-2xl font-semibold tracking-wider break-all select-all">
+          {code.code}
+        </span>
+        <CopyButton text={code.code} label="Copy code" />
+      </div>
+      <p className="text-xs tabular-nums text-muted-foreground">
+        Expires in {formatCountdown(remaining)}
+      </p>
+      <p className="text-xs text-muted-foreground">
+        Enter this code only in the sign-in tool on your own computer. If anything else asks you for
+        it, get a new code.
+      </p>
+    </div>
+  )
+}
+
+function TransferSignIn({
+  refusal,
+  importCode,
+  issuing,
+  onIssue,
+}: {
+  refusal: string | null
+  importCode: ChatGptImportCode | null
+  issuing: boolean
+  onIssue: () => void
+}) {
+  const origin = window.location.origin
+  return (
+    <div className="space-y-4">
+      <div className="space-y-2 text-sm">
+        <p className="font-medium">Sign in on your own computer</p>
+        {refusal ? <p>{refusal}</p> : null}
+        <p className="text-muted-foreground">
+          This browser is not on the machine running OpenAlgo, as on a remote server or a Docker
+          install. OpenAI's sign-in page can only hand a sign-in back to the computer the browser
+          runs on, so it cannot reach this server directly.
+        </p>
+        <p className="text-muted-foreground">
+          Instead, run OpenAlgo's sign-in tool on your own computer. It opens OpenAI's sign-in page
+          there, then sends the sign-in to this server with a one-time import code from this page.
+          This server checks the sign-in with OpenAI before it keeps it.
+        </p>
+      </div>
+
+      {isPlainHttpRemote(origin) ? (
+        <Alert variant="warning">
+          <AlertDescription>
+            This page is open over plain http, so a sign-in sent to this address would cross the
+            network unencrypted. The sign-in tool sends it only to an https address or to OpenAlgo
+            on the same computer. Open OpenAlgo over https, then come back to this page.
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      <ol className="list-decimal space-y-4 pl-5 text-sm">
+        <li>
+          <a
+            href={CHATGPT_SIGN_IN_TOOL_URL}
+            download={CHATGPT_SIGN_IN_TOOL_FILE}
+            className="font-medium underline underline-offset-4"
+          >
+            Download the sign-in tool
+          </a>{' '}
+          from this server. It is one file, {CHATGPT_SIGN_IN_TOOL_FILE}, and needs Python 3 on your
+          computer.
+        </li>
+        <li>
+          Get an import code. It works once, for ten minutes.
+          {importCode ? (
+            <ImportCodeCard
+              key={importCode.expires_at}
+              code={importCode}
+              issuing={issuing}
+              onIssue={onIssue}
+            />
+          ) : (
+            <div className="mt-2">
+              <Button type="button" size="sm" disabled={issuing} onClick={onIssue}>
+                {issuing ? 'Getting a code' : 'Get an import code'}
+              </Button>
+            </div>
+          )}
+        </li>
+        <li>
+          On your computer, open a terminal in the folder you saved the tool to and run:
+          <CommandLine command={signInToolCommand(origin)} />
+          <p className="mt-2 text-muted-foreground">
+            On Windows, type py in place of python3. The tool opens OpenAI's sign-in page in your
+            browser. Sign in with the account your ChatGPT plan belongs to and allow plan usage,
+            then enter the import code when the tool asks for it.
+          </p>
+        </li>
+        <li>
+          Come back here. This section notices on its own within a few seconds once the sign-in
+          arrives.
+        </li>
+      </ol>
+    </div>
+  )
+}
+
+function Welcome({ onDismiss }: { onDismiss: () => void }) {
+  return (
+    <div className="space-y-2 rounded-lg border border-border bg-muted/40 p-4">
+      <p className="text-sm font-medium">You're using your ChatGPT plan</p>
+      <p className="text-sm text-muted-foreground">
+        Eligible usage in OpenAlgo's agent uses your ChatGPT plan. Manage usage in your ChatGPT
+        settings.
+      </p>
+      <Button type="button" size="sm" variant="outline" onClick={onDismiss}>
+        Got it
+      </Button>
+    </div>
+  )
+}
+
+function SignedIn({
+  status,
+  welcome,
+  onDismissWelcome,
+  disconnecting,
+  busy,
+  onDisconnect,
+}: {
+  status: ChatGptStatus
+  welcome: boolean
+  onDismissWelcome: () => void
+  disconnecting: boolean
+  busy: boolean
+  onDisconnect: () => void
+}) {
+  return (
+    <div className="space-y-4">
+      {welcome ? <Welcome onDismiss={onDismissWelcome} /> : null}
+      <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
+        <div className="min-w-0">
+          <dt className="text-xs text-muted-foreground">Signed in as</dt>
+          <dd className="break-all">{status.email ?? 'ChatGPT did not report an email'}</dd>
+        </div>
+        <div className="min-w-0">
+          <dt className="text-xs text-muted-foreground">ChatGPT plan</dt>
+          <dd>{status.plan_usage_allowed ? 'Plan usage allowed' : 'Plan usage not allowed'}</dd>
+        </div>
+        {status.fingerprint ? (
+          <div className="min-w-0">
+            <dt className="text-xs text-muted-foreground">Credential</dt>
+            <dd className="font-mono text-xs break-all">{status.fingerprint}</dd>
+          </div>
+        ) : null}
+        <div className="min-w-0">
+          <dt className="text-xs text-muted-foreground">Signed in from</dt>
+          <dd>
+            {status.transferred
+              ? 'Your own computer, with the sign-in tool'
+              : 'The machine running OpenAlgo'}
+          </dd>
+        </div>
+      </dl>
+      {status.plan_usage_allowed ? null : (
+        <p className="text-sm text-destructive">
+          This sign-in does not allow plan usage, so chatgpt/ models cannot run on it. Disconnect,
+          then sign in again and allow plan usage on OpenAI's page.
+        </p>
+      )}
+      <p className="text-sm text-muted-foreground">
+        Turns on a <span className="font-mono">chatgpt/</span> model use your ChatGPT plan and carry
+        no per-token price here. The same model under <span className="font-mono">openai/</span>{' '}
+        still spends API credits.
+      </p>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onDisconnect}>
+          {disconnecting ? 'Disconnecting' : 'Disconnect'}
+        </Button>
+        <a
+          href={CHATGPT_USAGE_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-sm underline underline-offset-4"
+        >
+          Manage usage
+        </a>
+      </div>
+    </div>
+  )
+}
+
+/** The server's sentence already says what to do in ChatGPT Settings, so the panel's own is only its fallback. */
+function DisconnectOutcome({ result }: { result: ChatGptDisconnect }) {
+  const fallback = result.revoked
+    ? "Disconnected. OpenAI withdrew OpenAlgo's access to your ChatGPT plan."
+    : 'Disconnected. OpenAlgo deleted its copy of your ChatGPT sign-in.'
+  return (
+    <output className="block space-y-1 rounded-md border border-border px-3 py-2 text-sm text-muted-foreground">
+      <span className="block">{result.message || fallback}</span>
+      {result.message || result.revoked ? null : <span className="block">{SETTINGS_SENTENCE}</span>}
+    </output>
+  )
+}
+
+function SavedAccount({
+  email,
+  removing,
+  busy,
+  onRemove,
+}: {
+  email: string | null
+  removing: boolean
+  busy: boolean
+  onRemove: () => void
+}) {
+  return (
+    <div className="space-y-2 rounded-lg border border-border p-4">
+      <p className="text-sm font-medium">Saved ChatGPT account</p>
+      <p className="text-sm break-words text-muted-foreground">
+        {`OpenAlgo keeps the ChatGPT account it was last signed in to${email ? ` (${email})` : ''}. `}
+        The next sign-in has to use that same account. To sign in with a different ChatGPT account,
+        remove the saved account first.
+      </p>
+      <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onRemove}>
+        {removing ? 'Removing the saved account' : 'Remove saved ChatGPT account'}
+      </Button>
+    </div>
+  )
+}
+
+function DisconnectDialog({
+  open,
+  transferred,
+  onClose,
+  onConfirm,
+}: {
+  open: boolean
+  transferred: boolean
+  onClose: () => void
+  onConfirm: () => void
+}) {
+  return (
+    <AlertDialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose()
+      }}
+    >
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Disconnect your ChatGPT plan</AlertDialogTitle>
+          <AlertDialogDescription>
+            {transferred
+              ? "OpenAlgo deletes its copy of your ChatGPT sign-in. OpenAI cannot yet withdraw a sign-in that was transferred from your own computer, so remove OpenAlgo's access in your ChatGPT Settings as well."
+              : "OpenAlgo deletes its copy of your ChatGPT sign-in and asks OpenAI to withdraw OpenAlgo's access."}{' '}
+            Any model you registered under chatgpt/ stays in the list and stops working until you
+            sign in again.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Keep it connected</AlertDialogCancel>
+          <AlertDialogAction onClick={onConfirm}>Disconnect</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+}
+
+function Notices({
+  state,
+  status,
+  disconnected,
+}: {
+  state: ChatGptPanelState
+  status: ChatGptStatus | undefined
+  disconnected: ChatGptDisconnect | null
+}) {
+  const signedOut = state === 'signed_out' || state === 'transfer'
+  return (
+    <>
+      {status?.old_sign_in_removed && !status.authorised ? (
+        <Alert variant="warning">
+          <AlertDescription>
+            Your earlier ChatGPT sign-in was removed when OpenAlgo moved to OpenAI's own Sign in
+            with ChatGPT. Sign in again below to keep using your chatgpt/ models.
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      {signedOut && status && !disconnected ? <Outcome login={status.login} /> : null}
+      {disconnected && state !== 'signed_in' ? <DisconnectOutcome result={disconnected} /> : null}
+    </>
+  )
+}
+
+function Loading() {
+  return (
+    <div className="space-y-2" aria-busy="true">
+      <span className="sr-only">Checking whether a ChatGPT plan is signed in</span>
+      <Skeleton className="h-4 w-64" />
+      <Skeleton className="h-9 w-40" />
+    </div>
+  )
+}
+
+function Unavailable({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+  return (
+    <Alert variant="warning">
+      <AlertDescription className="space-y-2">
+        <p>
+          {serverSentence(error) ?? 'OpenAlgo could not read whether a ChatGPT plan is signed in.'}
+        </p>
+        <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+          Try again
+        </Button>
+      </AlertDescription>
+    </Alert>
+  )
+}
+
+interface PanelBodyProps {
+  state: ChatGptPanelState
+  status: ChatGptStatus | undefined
+  statusError: unknown
+  onRetry: () => void
+  authorizeLink: string | null
+  directRefusal: string | null
+  importCode: ChatGptImportCode | null
+  welcome: boolean
+  onDismissWelcome: () => void
+  busy: boolean
+  starting: boolean
+  cancelling: boolean
+  issuing: boolean
+  disconnecting: boolean
+  removingAccount: boolean
+  onStart: () => void
+  onCancel: () => void
+  onIssue: () => void
+  onDisconnect: () => void
+  onRemoveAccount: () => void
+}
+
+function SignedOut({
+  status,
+  removing,
+  busy,
+  onRemove,
+  children,
+}: {
+  status: ChatGptStatus | undefined
+  removing: boolean
+  busy: boolean
+  onRemove: () => void
+  children: ReactNode
+}) {
+  return (
+    <div className="space-y-4">
+      {children}
+      {status?.account_saved ? (
+        <SavedAccount email={status.email} removing={removing} busy={busy} onRemove={onRemove} />
+      ) : null}
+    </div>
+  )
+}
+
+function PanelBody(props: PanelBodyProps) {
+  const { state, status } = props
+  switch (state) {
+    case 'loading':
+      return <Loading />
+    case 'unavailable':
+      return <Unavailable error={props.statusError} onRetry={props.onRetry} />
+    case 'signed_out':
+      return (
+        <SignedOut
+          status={status}
+          removing={props.removingAccount}
+          busy={props.busy}
+          onRemove={props.onRemoveAccount}
+        >
+          <DirectSignIn starting={props.starting} busy={props.busy} onStart={props.onStart} />
+        </SignedOut>
+      )
+    case 'transfer':
+      return (
+        <SignedOut
+          status={status}
+          removing={props.removingAccount}
+          busy={props.busy}
+          onRemove={props.onRemoveAccount}
+        >
+          <TransferSignIn
+            refusal={props.directRefusal}
+            importCode={props.importCode}
+            issuing={props.issuing}
+            onIssue={props.onIssue}
+          />
+        </SignedOut>
+      )
+    case 'waiting':
+      return status ? (
+        <Waiting
+          login={status.login}
+          link={props.authorizeLink}
+          cancelling={props.cancelling}
+          onCancel={props.onCancel}
+        />
+      ) : null
+    case 'signed_in':
+      return status ? (
+        <SignedIn
+          status={status}
+          welcome={props.welcome}
+          onDismissWelcome={props.onDismissWelcome}
+          disconnecting={props.disconnecting}
+          busy={props.busy}
+          onDisconnect={props.onDisconnect}
+        />
+      ) : null
   }
 }
 
 export function ChatGptSubscriptionPanel() {
   const queryClient = useQueryClient()
+  const statusKey = agentQueryKeys.chatgpt()
+  const [authorizeLink, setAuthorizeLink] = useState<string | null>(null)
+  const [directRefusal, setDirectRefusal] = useState<string | null>(null)
+  const [importCode, setImportCode] = useState<ChatGptImportCode | null>(null)
+  const [disconnected, setDisconnected] = useState<ChatGptDisconnect | null>(null)
+  const [welcome, setWelcome] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false)
-  const [copied, setCopied] = useState(false)
-  const [now, setNow] = useState(() => Date.now())
 
   const query = useQuery({
-    queryKey: agentQueryKeys.chatgpt(),
-    queryFn: getChatGptStatus,
-    // A 404 while the route is still being written is a permanent answer, not a
-    // flaky one, so retrying it four times only delays the message.
+    queryKey: statusKey,
+    queryFn: async () => {
+      const previous = queryClient.getQueryData<ChatGptStatus>(statusKey)
+      const next = await getChatGptStatus()
+      if (previous && previous.authorised !== next.authorised) {
+        void queryClient.invalidateQueries({ queryKey: agentQueryKeys.models() })
+        void queryClient.invalidateQueries({ queryKey: agentQueryKeys.status() })
+      }
+      return next
+    },
     retry: false,
     staleTime: 15_000,
-    // Only while a code is outstanding. Everything else here changes because
-    // the operator pressed something, which refreshes the cache itself.
-    refetchInterval: (entry) => (entry.state.data?.login.state === 'pending' ? POLL_MS : false),
-    // **In the background too, and that is the whole point.** The panel tells
-    // the operator to open OpenAI's page in another tab, so this one is hidden
-    // for the entire wait, and a poll that pauses on a hidden tab is a poll
-    // that never runs during the only period it is needed. Found in a browser:
-    // with this left at its default the code sat there approved and the panel
-    // went on counting down until the tab was focused again.
-    refetchIntervalInBackground: true,
   })
 
   const status = query.data
-  const state = chatGptPanelState({ status, isError: query.isError })
-  const connecting = state === 'connecting'
-  // Stable across renders, unlike the query object it came off, so the callback
-  // below is not rebuilt on every tick of the countdown.
-  const { refetch } = query
+  const state = chatGptPanelState({
+    status,
+    isError: query.isError,
+    directRefused: directRefusal !== null,
+  })
 
-  // The clock ticks only while there is a deadline on screen. An interval that
-  // ran on a connected panel would re-render it once a second forever for
-  // nothing.
-  useEffect(() => {
-    if (!connecting) return
-    const timer = window.setInterval(() => setNow(Date.now()), TICK_MS)
-    return () => window.clearInterval(timer)
-  }, [connecting])
+  const authorised = status?.authorised
+  const [seenAuthorised, setSeenAuthorised] = useState(authorised)
+  if (!Object.is(authorised, seenAuthorised)) {
+    setSeenAuthorised(authorised)
+    setWelcome(seenAuthorised === false && authorised === true)
+    if (authorised === true) {
+      setImportCode(null)
+      setAuthorizeLink(null)
+    }
+  }
 
-  // The confirmation is a moment, not a state. Left latched the button reads
-  // "Copied" for the rest of the sign-in, so a second copy after a failed paste
-  // gives no feedback at all.
-  useEffect(() => {
-    if (!copied) return
-    const timer = window.setTimeout(() => setCopied(false), COPIED_MS)
-    return () => window.clearTimeout(timer)
-  }, [copied])
+  const loginState = status?.login.state
+  const [seenLoginState, setSeenLoginState] = useState(loginState)
+  if (!Object.is(loginState, seenLoginState)) {
+    setSeenLoginState(loginState)
+    if (loginState !== 'pending') setAuthorizeLink(null)
+  }
 
-  /** Write a fresh login snapshot into the cached status, keeping the rest. */
-  const applyLogin = useCallback(
-    (login: ChatGptLogin): void => {
-      queryClient.setQueryData<ChatGptStatus>(agentQueryKeys.chatgpt(), (previous) =>
-        previous ? { ...previous, login } : previous
-      )
-      // The snapshot says what the sign-in is doing; only the status route says
-      // whether the plan is authorised, so a terminal state is confirmed rather
-      // than assumed.
-      if (login.state !== 'pending') void refetch()
+  const refreshStatus = () => queryClient.invalidateQueries({ queryKey: statusKey })
+
+  const writeLogin = (login: ChatGptLogin) =>
+    queryClient.setQueryData<ChatGptStatus>(statusKey, (previous) =>
+      previous ? { ...previous, login } : previous
+    )
+
+  const cancel = useMutation({
+    mutationFn: cancelChatGptLogin,
+    onSuccess: (login) => {
+      setAuthorizeLink(null)
+      writeLogin(login)
+      void refreshStatus()
     },
-    [queryClient, refetch]
-  )
+    onError: (cause) =>
+      setActionError(serverSentence(cause) ?? 'The sign-in could not be cancelled. Try again.'),
+  })
 
-  const connect = useMutation({
-    mutationFn: (force: boolean) => startChatGptLogin(force),
+  const start = useMutation({
+    mutationFn: startChatGptLogin,
     onMutate: () => {
       setActionError(null)
-      setCopied(false)
-      setNow(Date.now())
+      setDisconnected(null)
+      setWelcome(false)
     },
-    onSuccess: applyLogin,
-    onError: (error) => {
-      setActionError(agentErrorMessage(error, 'The sign-in could not be started.'))
+    onSuccess: (started) => {
+      const link = chatGptAuthorizeLink(started.authorization_url)
+      if (!link) {
+        setActionError(
+          'OpenAlgo did not get a valid OpenAI sign-in page back, so nothing was opened. Try again.'
+        )
+        cancel.mutate()
+        return
+      }
+      setAuthorizeLink(link)
+      window.open(link, '_blank', 'noopener,noreferrer')
+      writeLogin({
+        state: 'pending',
+        flow_id: started.flow_id || null,
+        expires_at: started.expires_at,
+        message: '',
+      })
+      void refreshStatus()
+    },
+    onError: (cause) => {
+      if (isDirectSignInRefused(cause)) {
+        setDirectRefusal(serverSentence(cause) ?? DIRECT_REFUSED)
+        return
+      }
+      setActionError(serverSentence(cause) ?? 'The ChatGPT sign-in could not be started.')
     },
   })
 
-  const cancel = useMutation({
-    mutationFn: () => cancelChatGptLogin(),
-    onSuccess: (result) => {
+  const issueCode = useMutation({
+    mutationFn: createChatGptImportCode,
+    onMutate: () => {
       setActionError(null)
-      applyLogin(result.data)
+      setDisconnected(null)
+      setImportCode(null)
     },
-    onError: (error) => {
-      setActionError(agentErrorMessage(error, 'The sign-in could not be cancelled.'))
+    onSuccess: (code) => {
+      setImportCode(code)
+      void refreshStatus()
     },
+    onError: (cause) =>
+      setActionError(serverSentence(cause) ?? 'OpenAlgo could not make an import code. Try again.'),
   })
 
   const disconnect = useMutation({
-    mutationFn: () => removeChatGptSession(),
-    onSuccess: () => {
-      setActionError(null)
-      void queryClient.invalidateQueries({ queryKey: agentQueryKeys.chatgpt() })
-      // A plan model that can no longer run changes what the picker should say
-      // about the rows that depend on it.
+    mutationFn: (options: DisconnectChatGptOptions) => disconnectChatGpt(options),
+    onMutate: () => setActionError(null),
+    onSuccess: (result) => {
+      setDisconnected(result)
+      void refreshStatus()
       void queryClient.invalidateQueries({ queryKey: agentQueryKeys.models() })
       void queryClient.invalidateQueries({ queryKey: agentQueryKeys.status() })
     },
-    onError: (error) => {
-      setActionError(agentErrorMessage(error, 'The plan could not be disconnected.'))
-    },
+    onError: (cause, options) =>
+      setActionError(
+        serverSentence(cause) ??
+          (options.forgetAccount
+            ? 'The saved ChatGPT account could not be removed. Try again.'
+            : 'The ChatGPT plan could not be disconnected.')
+      ),
   })
 
-  const login = status?.login
-  const remaining = login ? secondsRemaining(login, now) : null
-  const busy = connect.isPending || cancel.isPending || disconnect.isPending
+  const removingAccount = disconnect.isPending && disconnect.variables?.forgetAccount === true
+  const busy = start.isPending || cancel.isPending || issueCode.isPending || disconnect.isPending
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex flex-wrap items-center gap-2">
-          ChatGPT subscription
-          {state === 'connected' ? <Badge variant="secondary">Connected</Badge> : null}
-        </CardTitle>
-        <CardDescription>
-          A ChatGPT Plus or Pro plan is a second billing path, not a second key. A model registered
-          under <span className="font-mono">chatgpt/</span> runs on your plan; the same model under{' '}
-          <span className="font-mono">openai/</span> spends API credits. Sign in once here and the{' '}
-          <span className="font-mono">chatgpt/</span> models become available in the catalog below.
-        </CardDescription>
-      </CardHeader>
+    <div className="space-y-4">
+      <p className="text-sm text-muted-foreground">
+        Models added under <span className="font-mono">chatgpt/</span> run on your ChatGPT plan's
+        usage. The same model under <span className="font-mono">openai/</span> spends API credits
+        from a key instead.
+      </p>
+      <Notices state={state} status={status} disconnected={disconnected} />
+      <PanelBody
+        state={state}
+        status={status}
+        statusError={query.error}
+        onRetry={() => {
+          void query.refetch()
+        }}
+        authorizeLink={authorizeLink}
+        directRefusal={directRefusal}
+        importCode={importCode}
+        welcome={welcome}
+        onDismissWelcome={() => setWelcome(false)}
+        busy={busy}
+        starting={start.isPending}
+        cancelling={cancel.isPending}
+        issuing={issueCode.isPending}
+        disconnecting={disconnect.isPending && !removingAccount}
+        removingAccount={removingAccount}
+        onStart={() => start.mutate()}
+        onCancel={() => cancel.mutate()}
+        onIssue={() => issueCode.mutate()}
+        onDisconnect={() => setConfirmingDisconnect(true)}
+        onRemoveAccount={() => disconnect.mutate({ forgetAccount: true })}
+      />
+      {actionError ? (
+        <Alert variant="destructive">
+          <AlertDescription>{actionError}</AlertDescription>
+        </Alert>
+      ) : null}
 
-      <CardContent className="space-y-4">
-        {state === 'loading' ? (
-          <div className="space-y-2" aria-busy="true">
-            <span className="sr-only">Checking whether a ChatGPT plan is connected</span>
-            <Skeleton className="h-4 w-64" />
-            <Skeleton className="h-9 w-40" />
-          </div>
-        ) : null}
-
-        {state === 'unavailable' ? (
-          <Alert variant="warning">
-            <AlertCircle className="h-4 w-4" aria-hidden />
-            <AlertDescription className="space-y-2">
-              <p>
-                This server cannot answer for a ChatGPT plan yet.{' '}
-                {agentErrorMessage(query.error, 'The status request failed.')}
-              </p>
-              <p>
-                The subscription needs a LiteLLM new enough to carry its ChatGPT provider.
-                Everything else on this page still works, and a model with an API key is unaffected.
-              </p>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  void refetch()
-                }}
-              >
-                Try again
-              </Button>
-            </AlertDescription>
-          </Alert>
-        ) : null}
-
-        {state === 'disconnected' ? (
-          <div className="space-y-3">
-            <p className="text-sm text-muted-foreground">
-              No plan is connected, so the <span className="font-mono">chatgpt/</span> models cannot
-              run. Connecting opens OpenAI's own sign-in page and stores nothing but the credential
-              it hands back, encrypted in this instance's database.
-            </p>
-            <Button type="button" disabled={busy} onClick={() => connect.mutate(false)}>
-              {connect.isPending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null}
-              Connect ChatGPT plan
-            </Button>
-          </div>
-        ) : null}
-
-        {state === 'failed' || state === 'expired' ? (
-          <div className="space-y-3">
-            <Alert variant={state === 'expired' ? 'warning' : 'destructive'}>
-              <AlertCircle className="h-4 w-4" aria-hidden />
-              <AlertDescription>
-                {state === 'expired'
-                  ? 'The code was not entered in time, so it stopped being accepted. Nothing is broken: start again and a new code is issued.'
-                  : login?.message?.trim() || 'The sign-in did not complete.'}
-              </AlertDescription>
-            </Alert>
-            <Button type="button" disabled={busy} onClick={() => connect.mutate(false)}>
-              {connect.isPending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null}
-              Try connecting again
-            </Button>
-          </div>
-        ) : null}
-
-        {connecting && login ? (
-          <div className="space-y-4">
-            <div className="rounded-lg border border-border bg-muted/40 p-4">
-              <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-                Your code
-              </p>
-              <p className="mt-2 font-mono text-3xl leading-tight font-semibold break-all select-all">
-                {login.user_code || 'waiting'}
-              </p>
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={!login.user_code}
-                  onClick={() => {
-                    void copyText(login.user_code).then((ok) => setCopied(ok))
-                  }}
-                >
-                  {copied ? 'Copied' : 'Copy code'}
-                </Button>
-                {login.verification_url ? (
-                  <Button asChild size="sm">
-                    <a href={login.verification_url} target="_blank" rel="noreferrer noopener">
-                      Open the sign-in page
-                      <ExternalLink className="h-4 w-4" aria-hidden />
-                    </a>
-                  </Button>
-                ) : null}
-                {remaining === null ? null : (
-                  <span className="text-xs tabular-nums text-muted-foreground">
-                    {remaining > 0
-                      ? `Expires in ${formatCountdown(remaining)}`
-                      : 'This code has expired. Cancel and start again.'}
-                  </span>
-                )}
-              </div>
-            </div>
-
-            <ol className="list-decimal space-y-1 pl-5 text-sm text-muted-foreground">
-              <li>Open the sign-in page. It opens in a new tab, on OpenAI's own site.</li>
-              <li>Sign in with the account your ChatGPT plan belongs to.</li>
-              <li>Enter the code above when it asks for one.</li>
-              <li>Come back here. This panel notices on its own within a couple of seconds.</li>
-            </ol>
-
-            <p className="text-xs text-muted-foreground">
-              A code is good for about fifteen minutes. Nobody but you should ever be asked for it:
-              if anything else asks you to enter this code, cancel instead.
-            </p>
-
-            <Button type="button" variant="outline" disabled={busy} onClick={() => cancel.mutate()}>
-              {cancel.isPending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null}
-              Cancel sign-in
-            </Button>
-          </div>
-        ) : null}
-
-        {state === 'connected' && status ? (
-          <div className="space-y-4">
-            <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
-              <div className="min-w-0">
-                <dt className="text-xs text-muted-foreground">Credential</dt>
-                <dd className="truncate font-mono text-xs" title={status.fingerprint}>
-                  {status.fingerprint}
-                </dd>
-              </div>
-              {status.account_id ? (
-                <div className="min-w-0">
-                  <dt className="text-xs text-muted-foreground">Account</dt>
-                  <dd className="truncate font-mono text-xs" title={status.account_id}>
-                    {status.account_id}
-                  </dd>
-                </div>
-              ) : null}
-              {status.expiry === null ? null : (
-                <div className="min-w-0">
-                  <dt className="text-xs text-muted-foreground">Access token expires</dt>
-                  <dd className="text-xs">
-                    {formatMoment(status.expiry)}. It is refreshed on its own.
-                  </dd>
-                </div>
-              )}
-              <div className="min-w-0">
-                <dt className="text-xs text-muted-foreground">Stored</dt>
-                {/* The path is its own element with `break-all`, and that is not
-                    cosmetic: a Windows path is one unbroken token, so left in
-                    the sentence it sets the column's min-content width and the
-                    whole grid overhangs the card on a narrow screen. Measured
-                    at a 310px card: the row ran 59px past its own border. */}
-                <dd className="text-xs">
-                  {status.stored_in_database
-                    ? 'Encrypted in this instance database, and cached for LiteLLM in '
-                    : 'On disk only, in '}
-                  <span className="font-mono break-all">{status.token_dir}</span>
-                </dd>
-              </div>
-            </dl>
-
-            <p className="text-sm text-muted-foreground">
-              Turns on a <span className="font-mono">chatgpt/</span> model are covered by this plan
-              and carry no per-token price. The same model under{' '}
-              <span className="font-mono">openai/</span> still bills your API credits.
-            </p>
-
-            <div className="flex flex-wrap gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                disabled={busy}
-                onClick={() => connect.mutate(true)}
-              >
-                {connect.isPending ? (
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-                ) : null}
-                Sign in again
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                disabled={busy}
-                onClick={() => setConfirmingDisconnect(true)}
-              >
-                Disconnect
-              </Button>
-            </div>
-          </div>
-        ) : null}
-
-        {actionError ? (
-          <Alert variant="destructive">
-            <AlertCircle className="h-4 w-4" aria-hidden />
-            <AlertDescription>{actionError}</AlertDescription>
-          </Alert>
-        ) : null}
-      </CardContent>
-
-      <AlertDialog
+      <DisconnectDialog
         open={confirmingDisconnect}
-        onOpenChange={(open) => !open && setConfirmingDisconnect(false)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Disconnect the ChatGPT plan</AlertDialogTitle>
-            <AlertDialogDescription>
-              The stored credential is deleted and cannot be read back, so reconnecting means
-              signing in again. Any model you registered under chatgpt/ stays in the registry and
-              stops working until then, which is why they are not removed for you.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep it connected</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                setConfirmingDisconnect(false)
-                disconnect.mutate()
-              }}
-            >
-              Disconnect
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </Card>
+        transferred={status?.transferred === true}
+        onClose={() => setConfirmingDisconnect(false)}
+        onConfirm={() => {
+          setConfirmingDisconnect(false)
+          disconnect.mutate({})
+        }}
+      />
+    </div>
   )
 }

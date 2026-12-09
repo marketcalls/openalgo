@@ -107,6 +107,8 @@ When analyzer mode is **enabled**:
 - Always verify the mode before running automated strategies
 - Analyzer mode is an application-wide setting for this single-user deployment. The API key authenticates the request; it does not create a separate per-key mode.
 - Use [AnalyzerStatus](./analyzerstatus.md) to check current mode
+- In **Semi-Auto** order mode this endpoint is refused with `403` and "Analyzer mode cannot be switched through the API while Semi-Auto mode is on. Switch it yourself from the top bar in OpenAlgo." Under SEBI's Research Analyst rules that switch is the client's decision, taken in the UI.
+- When OpenAlgo cannot read the order mode, the request is refused with `503` and "OpenAlgo could not read whether this account needs your approval for orders, so analyzer mode was not changed. Try again in a moment."
 
 ## Use Cases
 

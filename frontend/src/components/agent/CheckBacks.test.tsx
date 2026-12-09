@@ -1,0 +1,115 @@
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+import type { CheckBack } from '@/api/agent'
+import { createAgentMessage } from '@/lib/agent/useAgentStream'
+import { CheckBacks } from './CheckBacks'
+import { Message } from './Message'
+
+function checkBack(id: number, values: Partial<CheckBack> = {}): CheckBack {
+  return {
+    id,
+    conversation_id: 7,
+    note: 'Has NIFTY held 24000?',
+    due_at: '2026-12-07T05:00:00+00:00',
+    status: 'pending',
+    outcome: null,
+    created_at: '2026-12-07T04:30:00+00:00',
+    ...values,
+  }
+}
+
+describe('CheckBacks', () => {
+  it('says when the bot comes back and what for, and cancels one', async () => {
+    const onCancel = vi.fn()
+    render(<CheckBacks items={[checkBack(1)]} error={null} botName="Desk" onCancel={onCancel} />)
+
+    expect(screen.getByRole('region', { name: 'Check-backs' })).toHaveTextContent(
+      'Desk comes back at Mon 7 Dec, 10:30 IST: Has NIFTY held 24000?'
+    )
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Cancel the check-back: Has NIFTY held 24000?' })
+    )
+
+    expect(onCancel).toHaveBeenCalledWith(checkBack(1))
+  })
+
+  it('shows why one did not come back, with a way to clear it', async () => {
+    const onCancel = vi.fn()
+    const missed = checkBack(2, { status: 'failed', outcome: 'Missed: OpenAlgo was not running.' })
+    render(<CheckBacks items={[missed]} error={null} botName="Desk" onCancel={onCancel} />)
+
+    expect(screen.getByText('Missed: OpenAlgo was not running.')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss: Has NIFTY held 24000?' }))
+
+    expect(onCancel).toHaveBeenCalledWith(missed)
+  })
+
+  it('says why one could not start yet while it is still tried again', () => {
+    render(
+      <CheckBacks
+        items={[checkBack(4, { outcome: 'No API key' })]}
+        error={null}
+        botName="Desk"
+        onCancel={vi.fn()}
+      />
+    )
+
+    expect(screen.getByText('Could not start yet, trying again: No API key')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Cancel the check-back: Has NIFTY held 24000?' })
+    ).toBeInTheDocument()
+  })
+
+  it('offers nothing to press on one starting now', () => {
+    render(
+      <CheckBacks
+        items={[checkBack(3, { status: 'starting' })]}
+        error={null}
+        botName="Desk"
+        onCancel={vi.fn()}
+      />
+    )
+
+    expect(screen.getByText(/Desk comes back now/)).toBeInTheDocument()
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('takes no room when there are none', () => {
+    const { container } = render(
+      <CheckBacks items={[]} error={null} botName="Desk" onCancel={vi.fn()} />
+    )
+
+    expect(container).toBeEmptyDOMElement()
+  })
+})
+
+describe('an opening the server wrote, in the thread', () => {
+  it("shows a check-back's as a quiet line, not words in the trader's name", () => {
+    const opening = createAgentMessage(
+      'user',
+      '[Check back] Check-back set for 10:30 IST on Mon 7 Dec: Has NIFTY held 24000?',
+      { origin: 'check_back' }
+    )
+    render(<Message message={opening} onEdit={vi.fn()} />)
+
+    expect(
+      screen.getByText('Check-back set for 10:30 IST on Mon 7 Dec: Has NIFTY held 24000?')
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it("shows a routine's opening as a quiet line, never as the trader's words", () => {
+    const opening = createAgentMessage(
+      'user',
+      '[Routine] Open check, the run for 09:20 IST on Mon 7 Dec. Task: Check my positions',
+      { origin: 'routine' }
+    )
+    render(<Message message={opening} onEdit={vi.fn()} />)
+
+    expect(
+      screen.getByText('Open check, the run for 09:20 IST on Mon 7 Dec. Task: Check my positions')
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+})

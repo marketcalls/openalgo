@@ -1,0 +1,235 @@
+"""A scheduled routine that trades on its own, run on an engine model with nobody following.
+
+The run is a real unattended turn of Claude Code, played by
+``test/fixtures/engines/fake_claude.py``, whose order calls reach the real
+OpenAlgo bridge and wait there as engine requests, exactly as a routine's
+scheduled run does. The order toolkit is a stand-in, so no order service is
+touched, and each decision row is captured instead of written.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterator
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from agent_engines_harness import (
+    PROVIDER_KEYS,
+    agent_app,
+    bound_marker_walk,
+    confine,
+    isolate,
+    sample_env_names,
+    scratch_agent_db,
+    set_knobs,
+    signed_in,
+    wait_until,
+)
+
+import blueprints.agent as agent_routes
+from database import agent_db
+from limiter import limiter
+from services.agent import builder, live_turns, routine_trading, routines
+from services.agent.engines import approvals, bridge_host, discovery
+from services.agent.engines import chat as engine_chat
+from services.agent.engines import run as engine_run
+from services.agent.tools import TOOLKITS, ToolContext, agno_available
+from services.agent.tools.base import OpenAlgoToolkit
+from services.agent.unattended import TurnStart
+from utils import stream_registry
+
+pytestmark = [
+    pytest.mark.usefixtures("rollover_half_a_day_away"),
+    pytest.mark.skipif(not agno_available(), reason="the agno package is not installed"),
+]
+
+USER = "routine-engine-tests"
+ENGINES = "/agent/api/engines"
+ROUTINE = 7
+ALONE = {"trading_enabled": True, routine_trading.OPTION: ROUTINE}
+MESSAGE = "[Routine] Open, the run for Tue 8 Dec 09:20. Task: Buy SBIN"
+ANSWER = "Hello from fake Claude."
+CANARY = "canary-env-value-routine-engine-3f7"
+SECRET_NAMES = frozenset(
+    name
+    for name in frozenset(sample_env_names()) | set(PROVIDER_KEYS)
+    if re.search(r"KEY|SECRET|PEPPER|TOKEN|PASSWORD", name)
+)
+ORDER = {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "action": "BUY",
+    "quantity": 1,
+    "product": "MIS",
+    "price_type": "MARKET",
+}
+
+
+def reset_turn_state() -> None:
+    engine_run.reset_state()
+    engine_chat.reset_state()
+    bridge_host.stop()
+    stream_registry._reset_for_tests()
+    live_turns._reset_for_tests()
+    approvals.reset_state()
+
+
+@pytest.fixture
+def engines(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Path]:
+    """Claude Code's fake as the only engine, every agent table in a scratch file; its HOME."""
+    _session, cleanup = scratch_agent_db(monkeypatch, tmp_path)
+    isolated = isolate(monkeypatch, tmp_path, fakes=("claude",))
+    bound_marker_walk(monkeypatch, tmp_path)
+    monkeypatch.setenv("LOG_DIR", str(tmp_path / "log"))
+    for name in SECRET_NAMES:
+        monkeypatch.setenv(name, CANARY)
+    reset_turn_state()
+    discovery.request_refresh()
+    assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+    yield isolated.home
+    reset_turn_state()
+    discovery.reset_state()
+    cleanup()
+
+
+@pytest.fixture
+def orders(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """Trading on, a stand-in order toolkit, and the decision rows; what was placed."""
+    placed: list[dict[str, Any]] = []
+    decisions: list[dict[str, Any]] = []
+
+    class StubOrders(OpenAlgoToolkit):
+        def __init__(self, context: ToolContext) -> None:
+            super().__init__(context, name="orders", tools=[self.place_order])
+
+        def place_order(
+            self,
+            symbol: str,
+            exchange: str,
+            action: str,
+            quantity: int,
+            product: str,
+            price_type: str = "MARKET",
+        ) -> str:
+            """Place an order.
+
+            Args:
+                symbol: The symbol.
+                exchange: The exchange.
+                action: BUY or SELL.
+                quantity: How many.
+                product: The product.
+                price_type: The price type.
+            """
+            placed.append({"symbol": symbol, "action": action, "quantity": quantity})
+            return json.dumps({"status": "success", "orderid": f"SB-{len(placed)}"})
+
+    def record_decision(tool: str, **values: Any) -> int:
+        decisions.append({"tool": tool, **values})
+        return len(decisions)
+
+    monkeypatch.setattr(builder.settings, "is_trading_enabled", lambda **_kwargs: True)
+    spec = next(spec for spec in TOOLKITS if spec.key == "orders")
+    monkeypatch.setattr(spec, "cls", StubOrders)
+    monkeypatch.setattr(approvals.audit, "record_decision", record_decision)
+    return SimpleNamespace(placed=placed, decisions=decisions)
+
+
+@pytest.fixture
+def chat(monkeypatch: pytest.MonkeyPatch, engines: Path) -> Iterator[int]:
+    """A chat on Claude Code, tested and switched on; the app's context stays open."""
+    monkeypatch.setattr(limiter, "enabled", False)
+    monkeypatch.setattr(agent_routes, "_openalgo_api_key", lambda _username: "oa-test-key")
+    app = agent_app()
+    client = signed_in(app, USER)
+    confine()
+    switched = client.put(f"{ENGINES}/claude_code", json={"enabled": True})
+    assert switched.status_code == 200, switched.get_json()
+    added = client.post(f"{ENGINES}/claude_code/models", json={"model": None})
+    assert added.status_code == 201, added.get_json()
+    opened, failure = agent_db.create_conversation(
+        USER, title="Open", model_id=added.get_json()["data"]["id"]
+    )
+    assert opened is not None, failure
+    with app.app_context():
+        yield int(opened["id"])
+
+
+def run_alone(chat: int) -> live_turns.LiveTurn:
+    """Start the routine's scheduled run with nobody following, and wait for it to end."""
+    outcome = agent_routes.start_unattended_turn(USER, chat, MESSAGE, ALONE, routines.ORIGIN)
+    assert outcome == TurnStart(started=True)
+    turn = live_turns.following(chat, USER)
+    assert turn is not None
+    assert wait_until(lambda: turn.finished, 90), "the routine's turn never ended"
+    return turn
+
+
+def stored_answer(chat: int) -> dict[str, Any]:
+    *_asked, answer = agent_db.list_messages(chat)
+    assert answer["role"] == "assistant"
+    return answer
+
+
+def inbox_kinds() -> list[tuple[str, str]]:
+    listed = agent_db.inbox_of(USER)
+    assert listed is not None
+    return [(line["kind"], line["origin"]) for line in listed.rows]
+
+
+def test_a_trading_routine_s_engine_turn_places_its_order_once_and_finishes(
+    engines: Path, orders: SimpleNamespace, chat: int
+) -> None:
+    set_knobs(engines, "claude", turn="bridge-call", tool="place_order", args=ORDER)
+
+    turn = run_alone(chat)
+
+    assert turn.abandoned is False
+    assert orders.placed == [{"symbol": "SBIN", "action": "BUY", "quantity": 1}]
+    (row,) = orders.decisions
+    assert (row["tool"], row["approved"], row["actor"], row["note"]) == (
+        "place_order",
+        True,
+        f"routine {ROUTINE}",
+        routine_trading.NOTE,
+    )
+    assert row["args"]["source"] == "routine"
+    assert approvals.pending() == []
+    answer = stored_answer(chat)
+    assert ANSWER in answer["content"]
+    asked, resolved = (
+        notice
+        for notice in answer["notices"]
+        if notice.get("type") in ("engine_request", "engine_request_resolved")
+    )
+    assert asked["answered_by"] == "routine"
+    assert (resolved["request_id"], resolved["decision"], resolved["source"]) == (
+        asked["request_id"],
+        "allow",
+        "routine",
+    )
+    assert inbox_kinds() == [("result", routines.ORIGIN)]
+
+
+def test_an_order_past_the_allowance_waits_and_the_unfollowed_turn_is_given_up(
+    engines: Path, orders: SimpleNamespace, chat: int
+) -> None:
+    allowed = routine_trading.CALLS_PER_RUN
+    set_knobs(
+        engines, "claude", turn="bridge-call", tool="place_order", args=ORDER, calls=allowed + 1
+    )
+
+    turn = run_alone(chat)
+
+    assert turn.abandoned is True
+    assert len(orders.placed) == allowed
+    assert wait_until(lambda: len(orders.decisions) == allowed + 1, 30)
+    approved = [(row["approved"], row["actor"]) for row in orders.decisions]
+    assert approved == [(True, f"routine {ROUTINE}")] * allowed + [(False, None)]
+    assert orders.decisions[-1]["args"]["source"] == "disconnect"
+    assert approvals.pending() == []
+    assert ANSWER not in stored_answer(chat)["content"]

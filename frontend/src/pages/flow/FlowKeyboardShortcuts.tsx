@@ -99,7 +99,7 @@ export default function FlowKeyboardShortcuts() {
             <div className="rounded-lg border border-border">
               {section.shortcuts.map((shortcut, index) => (
                 <div
-                  key={shortcut.description}
+                  key={`${shortcut.keys.join('+')} ${shortcut.description}`}
                   className={`flex items-center justify-between px-4 py-3 ${
                     index !== section.shortcuts.length - 1 ? 'border-b border-border' : ''
                   }`}

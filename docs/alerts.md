@@ -1,12 +1,12 @@
 # Alerts
 
-OpenAlgo can tell you what your orders did on Telegram, WhatsApp, Slack and
-Discord. The **Alerts** page (`/alerts`, in the profile menu) shows every
+OpenAlgo can tell you what your orders and your agent bots did on Telegram,
+WhatsApp, Slack and Discord. The **Alerts** page (`/alerts`, in the profile menu) shows every
 channel in one place:
 
 - a card per channel with how it stands, an on/off switch, a test button and a
   link to the channel's own setup page;
-- a grid choosing which orders each channel hears about.
+- a grid choosing which events each channel hears about.
 
 ## Event groups
 
@@ -18,6 +18,7 @@ channel in one place:
 | Positions closed | One position, or every open position |
 | Basket, split and options orders | Orders sent together, with how many went through |
 | GTT orders | GTT orders placed, modified, cancelled, triggered or expired |
+| Bot reports | What an agent bot found on a routine, a watch or a check-back, a run that waits on your approval, and one that could not start |
 
 An order that fails on its own is never sent as an alert, on any channel: a
 script retrying a bad order would otherwise fill every chat with rejections.
@@ -30,6 +31,15 @@ title and the time; WhatsApp, Slack and Discord show the details.)
 
 Alerts in analyze (sandbox) mode are sent too, marked
 `ANALYZE MODE - No Real Order`.
+
+A bot report is the same news as the line it leaves in the Agent's inbox: the
+bot's name, whether it came from a routine, a watch or a check-back, what it
+was asked, and its answer (up to 600 characters) or why it could not start. It
+has no mode banner, as it is not an order. Telegram sends it to the trader's
+own linked account, and WhatsApp to the paired device when the trader is its
+owner. A channel whose groups were saved before Bot reports existed (a Slack
+or Discord webhook included) keeps them: tick Bot reports on `/alerts` to add
+it.
 
 ## Channels
 

@@ -26,6 +26,11 @@ class ModifyGTTOrder(Resource):
         """Modify an active GTT — replaces trigger prices, legs, and condition."""
         try:
             data = request.json or {}
+            if not isinstance(data, dict):
+                return make_response(
+                    jsonify({"status": "error", "message": "Send the request as a JSON object."}),
+                    400,
+                )
 
             try:
                 order_data = modify_gtt_schema.load(data)

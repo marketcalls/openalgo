@@ -106,6 +106,39 @@ walked as instructions.
 A custom indicator can do more because it is unrestricted. That is its purpose
 and its price.
 
+## Studies on a phone or TV
+
+When a phone or TV app is signed in to your OpenAlgo with Charts allowed, the
+OpenScript studies on your `/trading` charts appear on its chart too. The app
+reads your sources from this folder, by a fingerprint of their contents, each
+time it opens, and downloads a source again only after you save a change to it.
+
+- **The source is what is sent.** The compiled program beside it is not. The
+  app compiles each source itself with the same compiler version the web uses,
+  so a study computes the same values on the phone as on `/trading`.
+- **A study that does not compile there is left out**, with "could not be
+  compiled", or "needs a newer app" when the script uses a newer version of the
+  language than the app knows. The rest of the chart still loads.
+- **Nothing runs on the server for it, and nothing trades.** A strategy on the
+  phone's chart shows what Run on chart shows on the web: its plots and the
+  fills of its backtest. Deploying and starting a strategy stays on
+  `/trading`, and a device never starts, stops or changes a run.
+- **No new permission.** A study is a program the engine walks, not code the
+  page runs, so it does not change how the phone's chart treats one-tap trading
+  or links, the way a custom indicator does.
+- **The same limits as custom indicators.** At most 64 OpenScript files, each
+  up to 256 kB (the size a script can be saved at anyway), and 4 MB together
+  with your custom indicators, which are counted first; scripts are taken in
+  name order. A file that holds one of your saved keys or tokens (your API
+  key, a broker token, a bot token, a webhook address and the rest the custom
+  indicators guide lists), or a link to another file, is not sent, and the app
+  is told why. Never write one into a script, not even in a comment.
+- **The same rule for settings.** A study setting whose name looks like a key
+  or a password (`token`, `secret`, `webhook` and the rest) is not sent, and
+  the study runs on the phone with that input's default. See
+  [On a phone or TV](custom-indicators.md#on-a-phone-or-tv) in the custom
+  indicators guide.
+
 ## What is stored, and how a runner reads it
 
 This section is the contract. Anything on the server that comes to run an
@@ -322,7 +355,7 @@ Unknown settings fields are refused. There is no `mode`, destination or `force_l
 
 The platform-wide analyzer setting decides the destination of each order. Live mode can send real broker orders; Analyze uses the sandbox. The runner does not pass `force_live`. Rehearse in Analyze and reconcile positions before changing mode.
 
-The runner remembers the destination of accepted orders. If it detects a destination change while holding a position, it stops and records what must be checked manually. If it was flat, it can follow the new destination. This safeguard does not move or close the old position, and a response can already have arrived from the changed destination when the difference is detected. Check both books and the broker terminal.
+The runner remembers the destination of accepted orders. Before it sends an order while holding a position, and before Stop sends its closing order, it reads the platform's current setting. If the destination has changed while it holds a position, it sends nothing: a strategy's order stops the run and records what must be checked manually, and Stop's close is refused with the run left running. If it was flat, it can follow the new destination. This safeguard does not move or close the old position, and the setting can change between that read and the order, so a response can still arrive from the changed destination; the run then stops, and a close is not reported as done. Check both books and the broker terminal.
 
 Broker switching is refused while relevant live automation, including Live OpenScript runs, is still running. See [Broker Connection](userguide/06-broker-connection/README.md). Pausing or logging out is not an instruction to close a position.
 

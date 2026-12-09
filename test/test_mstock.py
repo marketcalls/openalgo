@@ -7,15 +7,16 @@ from openalgo import api as OAClient
 # Load environment variables from .env file
 load_dotenv()
 
+API_KEY = os.environ.get("OPENALGO_API_KEY", "")
 
+
+@unittest.skipUnless(API_KEY, "OPENALGO_API_KEY is required for the live mstock tests")
 class TestMstockBroker(unittest.TestCase):
     def setUp(self):
         """Set up for the test case."""
         # The test assumes that the OpenAlgo server is running and
         # the user is already logged into the mstock broker.
-        self.api_key = os.getenv(
-            "OPENALGO_API_KEY", "3bb8d260915ff680a7258108c0483b9eb7675ced31309a36f5846366943ee9fa"
-        )
+        self.api_key = API_KEY
         self.client = OAClient(api_key=self.api_key, host="http://127.0.0.1:5000")
 
     def test_place_order(self):

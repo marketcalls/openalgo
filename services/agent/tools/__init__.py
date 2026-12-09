@@ -52,7 +52,7 @@ carries no new way to get the check wrong.
 from __future__ import annotations
 
 import importlib
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field, fields
 from typing import TYPE_CHECKING, Any
 
@@ -176,10 +176,22 @@ class ToolContext:
             operator's ``mcp_enabled`` setting.
         analyzer_mode: True when the platform analyzer toggle is on. Carried for
             the risk guard and for prompt wording; it never selects toolkits.
+        paper: True when this run's bot trades on paper. Every tool then runs
+            inside ``settings_db.paper_trading``, so its orders and account
+            reads go to the sandbox whatever the platform's mode.
         session_state: The agno session state mapping this context was derived
             from. Kept so a tool can read a value the context does not model.
         extras: Free-form extras for a surface that needs more, such as the
             chart panel's current symbol and interval.
+        toolkits: The toolkit keys this run's bot may use, None for every one.
+        connectors: The MCP connector keys this run's bot may reach, None for
+            every enabled one.
+        bot_id: The id of the bot this run is, None for the built-in bot.
+            Whose memory a memory write changes.
+        bot_setup: True when this run's bot is setting itself up, the one time
+            it may write its own standing instructions.
+        turn_origin: Who started this turn when the trader did not:
+            ``check_back`` or ``routine``. None for a turn the trader asked for.
     """
 
     api_key: str
@@ -192,8 +204,14 @@ class ToolContext:
     web_search_enabled: bool = True
     mcp_enabled: bool = True
     analyzer_mode: bool = False
+    paper: bool = False
     session_state: dict[str, Any] = field(default_factory=dict)
     extras: dict[str, Any] = field(default_factory=dict)
+    toolkits: frozenset[str] | None = None
+    connectors: frozenset[str] | None = None
+    bot_id: int | None = None
+    bot_setup: bool = False
+    turn_origin: str | None = None
 
     def __post_init__(self) -> None:
         """Normalise the surface and reject a context with no API key."""
@@ -204,6 +222,7 @@ class ToolContext:
         self.web_search_enabled = bool(self.web_search_enabled)
         self.mcp_enabled = bool(self.mcp_enabled)
         self.analyzer_mode = bool(self.analyzer_mode)
+        self.paper = bool(self.paper)
 
     @classmethod
     def from_session_state(cls, session_state: Mapping[str, Any], **overrides: Any) -> ToolContext:
@@ -412,7 +431,7 @@ TOOLKITS: list[ToolkitSpec] = [
         surfaces=ALL_SURFACES,
         order=25,
         description=(
-            "Compute any of the 127 openalgo.ta indicators over real candles, several in "
+            "Compute any of the 128 openalgo.ta indicators over real candles, several in "
             "one call, or screen a list of instruments for one condition."
         ),
     ),
@@ -507,6 +526,17 @@ TOOLKITS: list[ToolkitSpec] = [
         ),
     ),
     ToolkitSpec(
+        key="ask",
+        module="services.agent.tools.ask",
+        attr="AskToolkit",
+        surfaces=CHAT_ONLY,
+        order=48,
+        description=(
+            "Ask the trader questions with their likely answers as buttons. The turn ends "
+            "with the questions and their answer is their next message."
+        ),
+    ),
+    ToolkitSpec(
         key="orders",
         module="services.agent.tools.orders",
         attr="OrdersToolkit",
@@ -532,6 +562,15 @@ TOOLKITS: list[ToolkitSpec] = [
         surfaces=CHAT_ONLY,
         order=60,
         description="Write a generated Python strategy to strategies/scripts/. Never starts it.",
+    ),
+    ToolkitSpec(
+        key="sdk_guide",
+        module="services.agent.tools.sdk_guide",
+        attr="SdkGuideToolkit",
+        # Not voice, which speaks no code and is not taught the SDK.
+        surfaces=frozenset({SURFACE_CHAT, SURFACE_CHART}),
+        order=57,
+        description="Read the guide to writing Python against OpenAlgo with the SDK.",
     ),
     ToolkitSpec(
         key="skills",
@@ -565,6 +604,41 @@ TOOLKITS: list[ToolkitSpec] = [
         surfaces=CHAT_ONLY,
         order=70,
         description="Validate Flow workflow JSON, and import a valid one as an inactive workflow.",
+    ),
+    ToolkitSpec(
+        key="memory",
+        module="services.agent.tools.memory",
+        attr="MemoryToolkit",
+        surfaces=CHAT_ONLY,
+        order=75,
+        description=(
+            "Remember what the trader asks it to keep across chats, forget it on request, "
+            "and change its own name when asked."
+        ),
+    ),
+    ToolkitSpec(
+        key="check_back",
+        module="services.agent.tools.check_back",
+        attr="CheckBackToolkit",
+        surfaces=CHAT_ONLY,
+        order=76,
+        description="Come back to a chat at a set time to check on something.",
+    ),
+    ToolkitSpec(
+        key="routines",
+        module="services.agent.tools.routines",
+        attr="RoutinesToolkit",
+        surfaces=CHAT_ONLY,
+        order=77,
+        description="Do a task on a schedule, each run in a new chat.",
+    ),
+    ToolkitSpec(
+        key="watch",
+        module="services.agent.tools.watch",
+        attr="WatchToolkit",
+        surfaces=CHAT_ONLY,
+        order=78,
+        description="Watch a price and come back to a chat when it gets there.",
     ),
     ToolkitSpec(
         key="websearch",
@@ -692,7 +766,7 @@ def registered_specs() -> tuple[ToolkitSpec, ...]:
     return tuple(TOOLKITS)
 
 
-def select_specs(context: Any) -> list[ToolkitSpec]:
+def select_specs(context: Any, *, only: Collection[str] | None = None) -> list[ToolkitSpec]:
     """Return the specs a run should build, filtered and ordered.
 
     Nothing is imported here, so this is the cheap call for a status endpoint or
@@ -700,6 +774,7 @@ def select_specs(context: Any) -> list[ToolkitSpec]:
 
     Args:
         context: The run's :class:`ToolContext`, or anything shaped like it.
+        only: When given, the spec keys a run may be offered at most.
 
     Returns:
         Matching specs sorted by ``order`` then ``key``.
@@ -710,7 +785,14 @@ def select_specs(context: Any) -> list[ToolkitSpec]:
             "Agent tool registry asked for unknown surface %r; no toolkit selected", surface
         )
         return []
-    selected = [spec for spec in TOOLKITS if spec.matches(context)]
+    allowed = getattr(context, "toolkits", None)
+    selected = [
+        spec
+        for spec in TOOLKITS
+        if spec.matches(context)
+        and (only is None or spec.key in only)
+        and (allowed is None or spec.key in allowed)
+    ]
     selected.sort(key=lambda spec: (spec.order, spec.key))
     return selected
 
@@ -748,7 +830,7 @@ def _require_agno() -> type:
     return Toolkit
 
 
-def build_toolkits(context: Any) -> list[Toolkit]:
+def build_toolkits(context: Any, *, only: Collection[str] | None = None) -> list[Toolkit]:
     """Build the toolkits a run may use.
 
     Called on every run by the callable factory ``builder.py`` hands to agno, so
@@ -763,6 +845,7 @@ def build_toolkits(context: Any) -> list[Toolkit]:
         context: The run's :class:`ToolContext`, or anything shaped like it.
             Must carry ``api_key``, ``surface`` and every capability in
             :data:`CAPABILITIES`.
+        only: When given, the spec keys that may be built at most.
 
     Returns:
         Toolkit instances, ordered by their spec's ``order`` then ``key``.
@@ -773,7 +856,7 @@ def build_toolkits(context: Any) -> list[Toolkit]:
     toolkit_base = _require_agno()
     toolkits: list[Toolkit] = []
 
-    for spec in select_specs(context):
+    for spec in select_specs(context, only=only):
         try:
             cls = spec.resolve()
         except Exception:

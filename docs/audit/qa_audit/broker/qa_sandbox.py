@@ -17,9 +17,17 @@ Two classes of check run here, for different reasons:
     hit the live broker identically in either mode. They are therefore run
     once, here, and deliberately not repeated in the live script.
 
+  * /trading (checklist 5.1, TR-*) and /historify (checklist 5.2, HF-*) are
+    audited through /api/v1/history: source=api is what the chart draws,
+    source=db is what Historify stored. TR-04 predicts the derived intervals
+    (2m, 45m, 3h, 4h) the chart will refuse with "Unknown source candle
+    boundaries". Historify downloads need the signed-in page, so HF-* audit
+    what is already stored and SKIP samples that have not been downloaded.
+
 Usage:
     uv run python docs/audit/qa_audit/broker/qa_sandbox.py
     OPENALGO_API_KEY=... OPENALGO_HOST=http://127.0.0.1:5000 [QA_WS=1] [QA_HEAVY=1]
+    [QA_HISTORIFY="RELIANCE:NSE,NIFTY:NSE_INDEX"]   extra symbols already in Historify
 """
 
 from __future__ import annotations
@@ -66,7 +74,7 @@ from qa_common import (  # noqa: E402
     write_report,
 )
 
-API_KEY = os.getenv("OPENALGO_API_KEY", "945bd843b8683f584321f6cf1fc55b664975321281ee536ee68aa9e36147eef6")
+API_KEY = os.getenv("OPENALGO_API_KEY", "")
 HOST = os.getenv("OPENALGO_HOST", "http://127.0.0.1:5000")
 HEAVY = os.getenv("QA_HEAVY", "") == "1"   # 500-symbol multiquotes, WS keepalive
 NO_WS = os.getenv("QA_WS", "1") == "0"   # websocket runs by default; QA_WS=0 disables
@@ -168,23 +176,78 @@ def sec_master(run: Runner) -> None:
     def index_norm():
         """MC-07 - the headline index of each exchange must be present under
         its own exchange. Keyed per exchange: BANKNIFTY is NSE_INDEX, SENSEX
-        is BSE_INDEX. Checking one flat list against both is meaningless."""
+        is BSE_INDEX. Checking one flat list against both is meaningless.
+
+        Two outcomes are kept apart, because only one is OpenAlgo's to fix:
+          * FAIL - the broker lists the index but the master stores it under
+            a non-canonical name ('NIFTY NEXT 50') or leaves it on the cash
+            exchange instead of the *_INDEX one. That is a normalisation bug.
+          * WARN - the broker's own scrip master does not list the index at
+            all (TradeSmart's NSE file carries only NIFTY, BANKNIFTY,
+            FINNIFTY and INDIAVIX). Nothing to normalise; it is recorded by
+            name, and flagged where the index has derivatives but no spot row
+            (option chain and Greeks need the spot quote).
+        """
         headline = {
             "NSE_INDEX": ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50", "INDIAVIX"],
             "BSE_INDEX": ["SENSEX", "BANKEX", "SENSEX50"],
             "MCX_INDEX": ["MCXBULLDEX", "MCXCOMDEX"],
         }
-        missing = []
+        # Broker display names an index is known to arrive under, compared
+        # after normalise() (case, spaces and punctuation folded).
+        aliases = {
+            "NIFTY": ["NIFTY 50", "NIFTY INDEX"],
+            "BANKNIFTY": ["NIFTY BANK"],
+            "FINNIFTY": ["NIFTY FIN SERVICE", "NIFTY FINANCIAL SERVICES", "NIFTY FIN SERVICES"],
+            "MIDCPNIFTY": ["NIFTY MID SELECT", "NIFTY MIDCAP SELECT"],
+            "NIFTYNXT50": ["NIFTY NEXT 50"],
+            "INDIAVIX": ["INDIA VIX"],
+            "SENSEX": ["BSE SENSEX", "S&P BSE SENSEX"],
+            "BANKEX": ["BSE BANKEX", "S&P BSE BANKEX"],
+            "SENSEX50": ["SENSEX 50", "SNSX50", "BSE SENSEX 50", "S&P BSE SENSEX 50"],
+            "MCXBULLDEX": ["BULLDEX", "MCX BULLDEX"],
+            "MCXCOMDEX": ["COMDEX", "MCX COMDEX"],
+        }
+        parent = {"NSE_INDEX": "NSE", "BSE_INDEX": "BSE", "MCX_INDEX": "MCX"}
+        deriv = {"NSE_INDEX": ("NFO",), "BSE_INDEX": ("BFO",), "MCX_INDEX": ("MCX",)}
+        misnamed, absent = [], []
         with run.db() as c:
             for ex, syms in headline.items():
                 if ex not in ex_list:
                     continue
                 have = {r[0] for r in c.execute(
                     "select symbol from symtoken where exchange=?", (ex,))}
-                missing += [f"{s}@{ex}" for s in syms if s not in have]
-        if missing:
-            run.note_quirk("Missing headline index symbols", ", ".join(missing))
-            raise AssertionError(f"missing index symbols: {missing}")
+                # symbol/brsymbol/name on the index exchange; symbol/brsymbol
+                # on the cash exchange (an index row never moved off it)
+                seen = {}
+                for s, b, n in c.execute(
+                        "select symbol, brsymbol, name from symtoken where exchange=?", (ex,)):
+                    for v in (s, b, n):
+                        seen.setdefault(normalise(v), f"{s}@{ex}")
+                for s, b in c.execute(
+                        "select symbol, brsymbol from symtoken where exchange=? "
+                        "and instrumenttype in ('EQ','INDEX','')", (parent[ex],)):
+                    for v in (s, b):
+                        seen.setdefault(normalise(v), f"{s}@{parent[ex]}")
+                for s in syms:
+                    if s in have:
+                        continue
+                    hit = next((seen[normalise(a)] for a in aliases.get(s, [])
+                                if normalise(a) in seen), None)
+                    if hit:
+                        misnamed.append(f"{s}@{ex} stored as {hit}")
+                        continue
+                    q = ",".join("?" * len(deriv[ex]))
+                    n_der = c.execute(
+                        f"select count(*) from symtoken where name=? and exchange in ({q}) "
+                        "and instrumenttype in ('FUT','CE','PE')", (s, *deriv[ex])).fetchone()[0]
+                    absent.append(f"{s}@{ex}"
+                                  + (f" ({n_der} derivative rows, no spot)" if n_der else ""))
+        if absent:
+            run.note_quirk("Headline index not in the broker's scrip master", ", ".join(absent))
+        need(not misnamed, f"index present under a non-canonical name or exchange: {misnamed}")
+        if absent:
+            raise Warn(f"broker's scrip master does not list: {absent}")
 
     run.check("MC-07", index_norm, endpoint="symtoken", expected="headline index per exchange")
 
@@ -414,11 +477,21 @@ def sec_master(run: Runner) -> None:
                         "limit 3", (ex, it)):
                         if not rx.match(s):
                             bad.append(f"{s}@{ex} ({it})")
-                for (s,) in c.execute(
-                    "select symbol from symtoken where exchange=? and instrumenttype in ('EQ','') "
-                    "limit 3", (ex,)):
-                    if re.search(r"\d{2}[A-Z]{3}\d{2}", s):
-                        bad.append(f"{s}@{ex} (EQ carries an expiry block)")
+                # A cash row is wrong only when it is really a derivative typed
+                # EQ: it carries an expiry, or its symbol is a full FUT/CE/PE
+                # shape. A date-like run inside the symbol is not enough -
+                # exchange debt scrip IDs carry one legitimately (BSE group F
+                # 0360OAM27, G-secs GS23DEC43, NSE N*/Y*/GS series).
+                for s, exp in c.execute(
+                    "select symbol, expiry from symtoken where exchange=? "
+                    "and instrumenttype in ('EQ','') "
+                    "and ((expiry is not null and expiry != '') "
+                    "or symbol like '%FUT' or symbol like '%CE' or symbol like '%PE')",
+                    (ex,)):
+                    if exp:
+                        bad.append(f"{s}@{ex} (EQ carries an expiry {exp})")
+                    elif any(rx.match(s) for rx in pat.values()):
+                        bad.append(f"{s}@{ex} (EQ symbol has a derivative shape)")
         need(not bad, f"symbols not in OpenAlgo format: {bad[:6]}")
 
     run.check("MC-06", mc_symbol_construction, endpoint="symtoken",
@@ -731,7 +804,7 @@ def sec_symbols(run: Runner) -> None:
     run.section("3. Symbol services")
     m = run.matrix
 
-    def sym_lookup(slot, itype=None):
+    def sym_lookup(slot, itype=None, index=False):
         if slot not in m:
             raise Skip(f"{slot} unresolved")
         s, ex = m[slot]
@@ -739,7 +812,14 @@ def sec_symbols(run: Runner) -> None:
         need_keys(d, ["symbol", "brsymbol", "exchange", "brexchange", "token",
                       "lotsize", "tick_size"], f"symbol {s}")
         need(d["symbol"] == s, f"echoed symbol {d['symbol']} != {s}")
-        need_nonzero(d["tick_size"], f"{s}.tick_size")
+        if index:
+            # Index spot rows are quote-only and never ordered, so a 0 or null
+            # tick is what brokers send (Kite included) and is correct - the
+            # same exemption MC-11 makes. What SYM-04 asserts is that the row
+            # resolves on, and echoes, the index exchange.
+            need(d["exchange"] == ex, f"{s}: exchange echoed {d['exchange']!r}, expected {ex}")
+        else:
+            need_nonzero(d["tick_size"], f"{s}.tick_size")
         if itype:
             need(d.get("instrumenttype") == itype, f"{s}: instrumenttype {d.get('instrumenttype')}")
         return d
@@ -747,7 +827,10 @@ def sec_symbols(run: Runner) -> None:
     run.check("SYM-01", lambda: sym_lookup("EQ_LIQUID"), endpoint="symbol", expected="full field set")
     run.check("SYM-03", lambda: sym_lookup("OPT_DECIMAL_STRIKE"),
               endpoint="symbol", expected="decimal strike preserved")
-    run.check("SYM-04", lambda: sym_lookup("IDX_NSE"), endpoint="symbol", expected="index resolves")
+    for cid, slot in (("SYM-04.NSE", "IDX_NSE"), ("SYM-04.BSE", "IDX_BSE")):
+        run.check(cid, lambda s=slot: sym_lookup(s, index=True), endpoint="symbol",
+                  symbol=str(m.get(slot, "")),
+                  expected="index resolves, exchange echoed as the index exchange")
     run.check("SYM-05", lambda: sym_lookup("EQ_SPECIAL"), endpoint="symbol",
               expected="special char intact")
     run.check("SYM-06", lambda: run.expect_error(
@@ -1552,6 +1635,552 @@ def sec_history(run: Runner) -> None:
 
 
 # ==========================================================================
+# 5.1 /trading chart terminal and 5.2 /historify
+#
+# Both are read-only. /trading draws whatever /api/v1/history returns, and
+# Historify stores the same broker history in DuckDB, so both are audited
+# through the history API: /trading with source=api, Historify with
+# source=db. The visual pass (each interval drawn, live price moving) is the
+# browser's job; these checks find the data that makes a chart refuse.
+# ==========================================================================
+
+#: The /trading timeframe menu's presets (TimeframeMenu.tsx); Q and Y are a
+#: quarter and a year. The menu offers the ones the broker serves natively
+#: (/api/v1/intervals) or the chart can build from a native source; the chart
+#: refuses a built series ("Unknown source candle boundaries") when one source
+#: bar lies outside the calendar's session for its day.
+TRADING_INTERVALS = ("1s", "5s", "10s", "15s", "30s", "45s",
+                     "1m", "2m", "3m", "5m", "10m", "15m", "30m", "45m",
+                     "1h", "2h", "3h", "4h", "D", "W", "M", "Q", "Y")
+
+#: Built from D (or a native M): drawn from the daily candles TR-03 checks.
+_CALENDAR_INTERVALS = ("W", "M", "Q", "Y")
+
+#: Calendars that trade every day, so no weekend rule applies.
+_ALWAYS_OPEN = {"CRYPTO"}
+
+#: Calendar exchange for an exchange's session. Index pseudo-exchanges follow
+#: their cash exchange; GLOBAL_INDEX has no Indian session and is not checked.
+_CALENDAR_EXCHANGE = {"NSE_INDEX": "NSE", "BSE_INDEX": "BSE", "MCX_INDEX": "MCX"}
+
+#: One sample per exchange, from the run's symbol matrix.
+#: The matrix slots that sample each exchange (resolve_matrix in qa_common.py).
+#: An exchange with none of these, or none resolved, falls back to its nearest
+#: future or any listed symbol from the master contract, and is recorded as
+#: untested when the master contract has nothing either.
+_CHART_SLOTS = {
+    "NSE": ("EQ_LIQUID",), "BSE": ("EQ_BSE",),
+    "NSE_INDEX": ("IDX_NSE",), "BSE_INDEX": ("IDX_BSE",), "MCX_INDEX": ("IDX_MCX",),
+    "GLOBAL_INDEX": ("IDX_GLOBAL",),
+    "NFO": ("FUT_NFO", "OPT_ATM_CE_NFO"), "BFO": ("FUT_BFO", "OPT_ATM_CE_BFO"),
+    "CDS": ("FUT_CDS",), "BCD": ("FUT_BCD",), "MCX": ("FUT_MCX",), "NCO": ("FUT_NCO",),
+}
+
+
+def _interval_seconds(iv: str) -> int | None:
+    """Seconds in an intraday interval token; None for D, W, M and the like."""
+    mt = re.fullmatch(r"(\d+)([smh])", iv)
+    if not mt:
+        return None
+    return int(mt.group(1)) * {"s": 1, "m": 60, "h": 3600}[mt.group(2)]
+
+
+def _chart_lookback_days(iv: str) -> int:
+    """frontend/src/lib/trading/intervals.ts lookbackDays, for the chart's own range."""
+    mt = re.fullmatch(r"(\d+)([smh])", iv)
+    if mt:
+        n, unit = int(mt.group(1)), mt.group(2)
+        if unit == "s":
+            return 2
+        if unit == "m":
+            return 7 if n <= 1 else 30 if n <= 5 else 60 if n <= 15 else 120
+        return 180
+    months = {"Q": 3, "Y": 12}.get(iv)
+    if months:
+        return min(30 * 365, max(10 * 365, months * 31 * 40))
+    return {"D": 3 * 365, "W": 5 * 365, "M": 10 * 365}.get(iv, 30)
+
+
+def _native_intervals(run: Runner) -> list[str]:
+    d = run.env.get("intervals")
+    if not d:
+        d = run.ok(run.client.intervals(), "intervals")["data"]
+        run.env["intervals"] = d
+    return [iv for bucket in ("seconds", "minutes", "hours", "days", "weeks", "months")
+            for iv in (d.get(bucket) or [])]
+
+
+def _derived_sources(native: list[str]) -> dict[str, tuple[str, int]]:
+    """Derived intraday interval -> (native source, days of source fetched).
+
+    The source is the largest native intraday interval that divides the
+    target, which is how the chart builds it (2m from 1m, 45m from 15m, 4h
+    from 2h). Daily-derived ones (W, M, Q, Y) come from D and are covered
+    by the candle checks on D.
+    """
+    out = {}
+    nat = sorted((s, iv) for iv in native if (s := _interval_seconds(iv)))
+    for iv in TRADING_INTERVALS:
+        tgt = _interval_seconds(iv)
+        if iv in native or not tgt:
+            continue
+        src = [n for s, n in nat if tgt % s == 0]
+        if src:
+            out[iv] = (src[-1], _chart_lookback_days(iv))
+    return out
+
+
+def _session_for(run: Runner, exchange: str, day: date) -> tuple[datetime, datetime] | None:
+    """(open, close) of the market calendar's session on `day`, special sessions first.
+
+    None when the exchange is closed that day. Read from the same tables the
+    chart's calendar comes from (market_timings, market_holidays and
+    market_holiday_exchanges), cached per run.
+    """
+    cal = _CALENDAR_EXCHANGE.get(exchange, exchange)
+    cache = run.env.setdefault("_session_cache", {})
+    key = (cal, day)
+    if key in cache:
+        return cache[key]
+    with run.db() as c:
+        row = c.execute(
+            "select x.is_open, x.start_time, x.end_time from market_holidays h "
+            "join market_holiday_exchanges x on x.holiday_id = h.id "
+            "where h.holiday_date = ? and x.exchange_code = ?",
+            (day.isoformat(), cal)).fetchone()
+        regular = c.execute(
+            "select start_offset, end_offset from market_timings where exchange_code = ?",
+            (cal,)).fetchone()
+    if row:
+        sess = None if not row[0] or not row[1] else (
+            datetime.fromtimestamp(row[1] / 1000, IST), datetime.fromtimestamp(row[2] / 1000, IST))
+    elif not regular or (day.weekday() >= 5 and cal not in _ALWAYS_OPEN):
+        sess = None
+    else:
+        mid = datetime(day.year, day.month, day.day, tzinfo=IST)
+        sess = (mid + timedelta(milliseconds=regular[0]), mid + timedelta(milliseconds=regular[1]))
+    cache[key] = sess
+    return sess
+
+
+def _bars(run: Runner, sym: str, ex: str, iv: str, days: int, source: str = "api") -> list[dict]:
+    """Raw history rows (epoch timestamps), cached per run; [] when there are none.
+
+    A refusal with a message is raised, so a check never reads an error as an
+    empty series.
+    """
+    cache = run.env.setdefault("_bars_cache", {})
+    key = (sym, ex, iv, days, source)
+    if key in cache:
+        return cache[key]
+    end = date.today()
+    r = post("history", {"symbol": sym, "exchange": ex, "interval": iv,
+                         "start_date": str(end - timedelta(days=days)),
+                         "end_date": str(end), "source": source})
+    if r.get("status") != "success":
+        msg = str(r.get("message") or r)[:200]
+        if source == "db" and "no data found" in msg.lower():
+            cache[key] = []
+            return []
+        raise AssertionError(f"{sym}@{ex} {iv} {days}d source={source}: {msg}")
+    raw = r.get("data") or []
+    # The chart needs ascending, unique timestamps. Record the first step back
+    # in the order the API sent, before sorting a copy for the range checks.
+    back = next((i for i in range(1, len(raw))
+                 if raw[i]["timestamp"] < raw[i - 1]["timestamp"]), None)
+    if back is not None:
+        t = datetime.fromtimestamp(raw[back]["timestamp"], IST)
+        run.env.setdefault("_order_faults", {})[key] = (
+            f"{t:%d-%b-%y %H:%M} out of order (row {back} is older than row {back - 1})")
+    rows = sorted(raw, key=lambda x: x["timestamp"])
+    cache[key] = rows
+    return rows
+
+
+def _order_fault(run: Runner, sym: str, ex: str, iv: str, days: int,
+                 source: str = "api") -> list[str]:
+    """The ordering fault _bars recorded for this read, if the API sent bars out of order."""
+    fault = run.env.get("_order_faults", {}).get((sym, ex, iv, days, source))
+    return [fault] if fault else []
+
+
+def _candle_faults(rows: list[dict]) -> list[str]:
+    """What makes the chart refuse a series as 'History contains an invalid candle'."""
+    faults, seen = [], set()
+    for x in rows:
+        t = datetime.fromtimestamp(x["timestamp"], IST)
+        try:
+            o, h, lo, c = (float(x[k]) for k in ("open", "high", "low", "close"))
+            v = float(x.get("volume") or 0)
+        except (TypeError, ValueError):
+            faults.append(f"{t:%d-%b-%y %H:%M} non-numeric OHLC {x}")
+            continue
+        if x["timestamp"] in seen:
+            faults.append(f"{t:%d-%b-%y %H:%M} duplicate timestamp")
+        seen.add(x["timestamp"])
+        if min(o, h, lo, c) <= 0:
+            faults.append(f"{t:%d-%b-%y %H:%M} zero price O{o} H{h} L{lo} C{c}")
+        elif not (lo <= min(o, c) and max(o, c) <= h):
+            faults.append(f"{t:%d-%b-%y %H:%M} wick excludes body O{o} H{h} L{lo} C{c}")
+        if v < 0:
+            faults.append(f"{t:%d-%b-%y %H:%M} negative volume {v}")
+    return faults
+
+
+def _session_faults(run: Runner, ex: str, rows: list[dict], iv: str) -> tuple[list[str], list[str]]:
+    """(bars outside the calendar session, bars off the session's interval grid)."""
+    outside, off_grid = [], []
+    step = _interval_seconds(iv)
+    for x in rows:
+        t = datetime.fromtimestamp(x["timestamp"], IST)
+        sess = _session_for(run, ex, t.date())
+        label = f"{t:%d-%b-%y %H:%M:%S} O{x['open']} C{x['close']} V{x.get('volume')}"
+        if sess is None or t < sess[0] or t >= sess[1]:
+            outside.append(label)
+        elif step and (t - sess[0]).total_seconds() % step:
+            off_grid.append(label)
+    return outside, off_grid
+
+
+def _master_sample(run: Runner, ex: str) -> str | None:
+    """A sample for an exchange no matrix slot covers: its nearest future, else any symbol."""
+    today = datetime.now(IST).date()
+    with run.db() as c:
+        futs = c.execute("select symbol, expiry from symtoken where exchange = ? "
+                         "and instrumenttype like 'FUT%'", (ex,)).fetchall()
+        live = []
+        for sym, exp in futs:
+            try:
+                d = datetime.strptime(exp or "", "%d-%b-%y").date()
+            except ValueError:
+                continue
+            if d >= today:
+                live.append((d, sym))
+        if live:
+            return min(live)[1]
+        row = c.execute("select symbol from symtoken where exchange = ? "
+                        "and (expiry is null or expiry = '') order by symbol limit 1",
+                        (ex,)).fetchone()
+    return row[0] if row else None
+
+
+def _chart_samples(run: Runner) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """(slot, symbol, exchange) per supported exchange, and the exchanges left untested."""
+    samples, untested = [], []
+    for ex in run.env["exchanges"]:
+        found = [(slot, *run.matrix[slot]) for slot in _CHART_SLOTS.get(ex, ())
+                 if run.matrix.get(slot)]
+        if not found:
+            sym = _master_sample(run, ex)
+            found = [("MASTER", sym, ex)] if sym else []
+        if found:
+            samples += found
+        else:
+            untested.append(ex)
+    return samples, untested
+
+
+def sec_trading(run: Runner) -> None:
+    """5.1 /trading - every interval the chart offers loads for one symbol per exchange."""
+    run.section("5.1 /trading chart terminal")
+
+    def page_served():
+        r = httpx.get(f"{HOST}/trading", timeout=30, follow_redirects=False)
+        need(r.status_code in (200, 302), f"/trading answered HTTP {r.status_code}")
+
+    run.check("TR-01", page_served, endpoint="/trading",
+              expected="route registered (React shell or sign-in redirect), never a 404")
+
+    native: list[str] = []
+    derived: dict[str, tuple[str, int]] = {}
+
+    def interval_split():
+        nonlocal native, derived
+        native = _native_intervals(run)
+        need(native, "broker reports no intervals - the chart has nothing to draw")
+        derived = _derived_sources(native)
+        # Seconds are offered only by a broker that serves some natively.
+        missing = [iv for iv in TRADING_INTERVALS
+                   if iv not in native and iv not in derived
+                   and iv not in _CALENDAR_INTERVALS and not iv.endswith("s")]
+        run.note_limit("/trading native intervals", ", ".join(native))
+        run.note_limit("/trading derived intervals",
+                       ", ".join(f"{k}<-{s} ({d}d)" for k, (s, d) in derived.items()) or "none")
+        need(not missing, f"no native source can build {missing}: those dropdown entries "
+                          f"cannot load")
+        need("D" in native, "no daily interval: W, M, Q and Y cannot be built")
+
+    run.check("TR-02", interval_split, endpoint="intervals",
+              expected="every dropdown interval is native or buildable from a native one")
+
+    samples, untested = _chart_samples(run)
+    for ex in untested:
+        run.record(f"TR-03.{ex}", SKIP, f"untested: no matrix slot and no {ex} symbol in "
+                                        f"the master contract", endpoint="history", exchange=ex)
+    if not samples:
+        run.blocked("TR-03", "no exchange could be sampled", endpoint="history")
+        return
+
+    for _slot, sym, ex in samples:
+        def candles(sym=sym, ex=ex):
+            """TR-03 - each native interval over the chart's own range has drawable candles."""
+            if not native:
+                raise Skip("TR-02 did not resolve the native intervals")
+            faults, empty = [], []
+            for iv in native:
+                days = _chart_lookback_days(iv)
+                rows = _bars(run, sym, ex, iv, days)
+                faults += [f"{iv} {f}" for f in _order_fault(run, sym, ex, iv, days)]
+                if not rows:
+                    empty.append(iv)
+                    continue
+                faults += [f"{iv} {f}" for f in _candle_faults(rows)]
+            need(not faults, f"{len(faults)} candle(s) the chart rejects as invalid, "
+                             f"first: {faults[:3]}")
+            if empty:
+                raise Warn(f"no bars on {empty} - the chart shows 'No data' there "
+                           f"(correct only if the contract has not traded)")
+
+        run.check(f"TR-03.{ex}", candles, endpoint="history", exchange=ex, symbol=sym,
+                  expected="every native interval: sorted, unique, low<=open,close<=high, no zero")
+
+        def boundaries(sym=sym, ex=ex):
+            """TR-04 - no source bar of a derived interval lies outside the session.
+
+            One such bar anywhere in the source range fails the derived chart
+            with 'Unknown source candle boundaries'. Special sessions count:
+            the Muhurat session runs only the hours the calendar gives it.
+            """
+            if not derived:
+                raise Skip("the broker serves every intraday interval natively")
+            fails = {}
+            for iv, (src, days) in derived.items():
+                rows = _bars(run, sym, ex, src, days)
+                outside, _ = _session_faults(run, ex, rows, src)
+                if outside:
+                    fails[iv] = (src, outside)
+            if fails:
+                worst = next(iter(fails.values()))
+                raise AssertionError(
+                    f"/trading cannot load {sorted(fails)}: {len(worst[1])} {worst[0]} bar(s) "
+                    f"outside the calendar session, first {worst[1][0]}, last {worst[1][-1]}")
+
+        run.check(f"TR-04.{ex}", boundaries, endpoint="history", exchange=ex, symbol=sym,
+                  expected="every derived interval (2m, 45m, 3h, 4h...) has in-session sources")
+
+        def grid(sym=sym, ex=ex):
+            """TR-05 - native intraday bars sit in the session; 1m and 5m on its grid (HS-23).
+
+            The grid is asserted on 1m and 5m only, as HS-23 words it. A native
+            3m, 10m or 15m bar aligned to the broker's own clock is drawn as it
+            comes, so on a special session (Muhurat opens at 14:20) it is not a
+            defect; a bar outside the session is, on every interval.
+            """
+            outside_all, off_all = [], []
+            for iv in native:
+                if not _interval_seconds(iv):
+                    continue
+                rows = _bars(run, sym, ex, iv, _chart_lookback_days(iv))
+                outside, off = _session_faults(run, ex, rows, iv)
+                outside_all += [f"{iv} {b}" for b in outside[:2]]
+                if iv in ("1m", "5m"):
+                    off_all += [f"{iv} {b}" for b in off[:2]]
+            need(not outside_all, f"bars outside the calendar session: {outside_all[:4]}")
+            need(not off_all, f"bars off the session-open grid: {off_all[:4]}")
+
+        run.check(f"TR-05.{ex}", grid, endpoint="history", exchange=ex, symbol=sym,
+                  expected="no pre-open or after-close bar; bars start on the open's grid")
+
+        def today_candle(sym=sym, ex=ex):
+            """TR-06 - the newest daily candle agrees with the live quote and is drawable."""
+            rows = _bars(run, sym, ex, "D", 30)
+            if not rows:
+                raise Warn("no daily bars in 30 days")
+            last = rows[-1]
+            faults = _candle_faults([last])
+            need(not faults, f"newest daily candle is not drawable: {faults[:1]}")
+            q = run.ok(run.client.quotes(symbol=sym, exchange=ex), "quotes")["data"]
+            ltp = as_num(q.get("ltp"), "ltp")
+            day = datetime.fromtimestamp(last["timestamp"], IST).date()
+            if day == datetime.now(IST).date() and ltp > 0:
+                need(abs(float(last["close"]) - ltp) <= max(0.02 * ltp, 1e-9),
+                     f"today's daily close {last['close']} is far from ltp {ltp}")
+
+        run.check(f"TR-06.{ex}", today_candle, endpoint="history+quotes", exchange=ex, symbol=sym,
+                  expected="newest D candle drawable, today's close near ltp")
+
+
+def sec_historify(run: Runner) -> None:
+    """5.2 /historify - what Historify stored is drawable, in-session and matches the broker.
+
+    Downloads are started from the signed-in /historify page; the API key
+    cannot start one. So this audits what is already stored, per sample that
+    has been downloaded, and records a SKIP naming the symbols that have not.
+    Add symbols with QA_HISTORIFY="SYMBOL:EXCHANGE,...".
+    """
+    run.section("5.2 /historify")
+
+    def page_served():
+        r = httpx.get(f"{HOST}/historify", timeout=30, follow_redirects=False)
+        need(r.status_code in (200, 302), f"/historify answered HTTP {r.status_code}")
+
+    run.check("HF-01", page_served, endpoint="/historify",
+              expected="route registered (React shell or sign-in redirect), never a 404")
+
+    def refused(payload: dict, where: str, want: tuple[int, ...]) -> None:
+        r = httpx.post(f"{HOST}/api/v1/history", json={"apikey": API_KEY, **payload}, timeout=60)
+        need(r.status_code in want, f"{where}: HTTP {r.status_code}, expected {want}")
+        try:
+            body = r.json()
+        except ValueError:
+            body = None
+        run.expect_error(body, where)
+
+    window = {"start_date": str(date.today() - timedelta(days=5)), "end_date": str(date.today())}
+    run.check("HF-02", lambda: refused(
+        {"symbol": "QA_NO_SUCH_SYMBOL", "exchange": "NSE", "interval": "D", "source": "db",
+         **window}, "db unknown symbol", (400, 404)),
+              endpoint="history source=db", expected="clean 400 or 404 error, never a 500")
+
+    run.check("HF-03", lambda: refused(
+        {"symbol": "RELIANCE", "exchange": "NSE", "interval": "D", "source": "warehouse",
+         **window}, "bad source", (400,)),
+              endpoint="history", expected="clean 400 naming api/db")
+
+    extra = [tuple(p.split(":", 1)) for p in os.getenv("QA_HISTORIFY", "").split(",") if ":" in p]
+    samples = [(sym, ex) for _, sym, ex in _chart_samples(run)[0]] + \
+              [(s.strip().upper(), e.strip().upper()) for s, e in extra]
+    # Historify keeps whatever range was downloaded, often weeks old, so every
+    # HF check works on the newest stored sessions rather than the last few
+    # calendar days. `span_1m` reaches back to the third newest stored 1m day.
+    stored = []
+    today = datetime.now(IST).date()
+    for sym, ex in dict.fromkeys(samples):
+        rows_1m = _bars(run, sym, ex, "1m", 400, "db")
+        rows_d = _bars(run, sym, ex, "D", 3650, "db")
+        if not rows_1m and not rows_d:
+            continue
+        span_1m = 0
+        if rows_1m:
+            days = sorted({datetime.fromtimestamp(x["timestamp"], IST).date() for x in rows_1m})
+            span_1m = (today - days[-3 if len(days) >= 3 else 0]).days + 1
+        stored.append((sym, ex, span_1m, bool(rows_d)))
+    if not stored:
+        run.record("HF-04", SKIP,
+                   f"none of {len(samples)} samples is in Historify; download them from "
+                   f"/historify (1m and D) or name stored ones in QA_HISTORIFY",
+                   endpoint="history source=db")
+        return
+    run.note_limit("historify samples", ", ".join(f"{s}@{e}" for s, e, *_ in stored))
+
+    for sym, ex, span_1m, has_d in stored:
+        def integrity(sym=sym, ex=ex, has_d=has_d):
+            """HF-04 - all stored 1m and D are drawable; 1m is in-session and on the grid."""
+            faults = []
+            if has_d:
+                faults += [f"D {f}" for f in _candle_faults(_bars(run, sym, ex, "D", 3650, "db"))]
+            rows = _bars(run, sym, ex, "1m", 400, "db")
+            if rows:
+                faults += [f"1m {f}" for f in _candle_faults(rows)]
+                outside, off = _session_faults(run, ex, rows, "1m")
+                faults += [f"1m outside session {b}" for b in outside[:3]]
+                faults += [f"1m off grid {b}" for b in off[:3]]
+            need(not faults, f"{len(faults)} stored fault(s), first: {faults[:3]}")
+
+        run.check(f"HF-04.{ex}", integrity, endpoint="history source=db", exchange=ex, symbol=sym,
+                  expected="no invalid candle, no out-of-session or off-grid 1m bar")
+
+        def parity(sym=sym, ex=ex, span_1m=span_1m, has_d=has_d):
+            """HF-05 - stored bars equal the broker's for the same completed sessions.
+
+            1m is compared over the three newest stored sessions when the
+            broker still serves them (within 60 days); D over the last 60 days.
+            Today is excluded: a bar still forming differs by design. A bar the
+            broker has and Historify lacks is a gap in a downloaded range.
+            """
+            today = datetime.now(IST).date()
+            diffs, gaps, compared, worst = [], [], 0, 0.0
+            for iv, days, has in (("1m", span_1m, 0 < span_1m <= 60), ("D", 60, has_d)):
+                if not has:
+                    continue
+                db_rows = {x["timestamp"]: x for x in _bars(run, sym, ex, iv, days, "db")}
+                if not db_rows:
+                    continue
+                lo, hi = min(db_rows), max(db_rows)
+                for x in _bars(run, sym, ex, iv, days):
+                    ts = x["timestamp"]
+                    if datetime.fromtimestamp(ts, IST).date() >= today or not lo <= ts <= hi:
+                        continue
+                    y = db_rows.get(ts)
+                    if y is None:
+                        gaps.append(f"{iv} {datetime.fromtimestamp(ts, IST):%d-%b %H:%M}")
+                        continue
+                    compared += 1
+                    for k in ("open", "high", "low", "close"):
+                        a, b = float(x[k]), float(y[k])
+                        if abs(a - b) > 1e-6 * max(1.0, abs(a)):
+                            worst = max(worst, abs(a - b) / max(abs(a), 1e-9))
+                            diffs.append(f"{iv} {datetime.fromtimestamp(ts, IST):%d-%b %H:%M} "
+                                         f"{k} broker {x[k]} stored {y[k]}")
+                            break
+            if not compared and not gaps:
+                raise Skip(f"newest stored 1m is {span_1m} days back and no stored D overlaps "
+                           f"the broker's last 60 days - re-download to compare")
+            need(not gaps, f"{len(gaps)} broker bar(s) missing from Historify, first {gaps[:3]}")
+            if diffs and worst < 0.005:
+                # Historify does not record which broker a download came from. Two
+                # brokers' 1m candles routinely differ by a tick or two at the
+                # edges of a minute, so small differences on many bars usually
+                # mean the range was downloaded while another broker was logged in.
+                raise Warn(f"{len(diffs)} of {compared} stored bar(s) differ by at most "
+                           f"{worst:.3%}, first {diffs[:2]} - likely downloaded from another "
+                           f"broker; re-download with this one to compare exactly")
+            need(not diffs, f"{len(diffs)} of {compared} stored bar(s) differ from the broker "
+                            f"(worst {worst:.2%}), first {diffs[:3]}")
+
+        run.check(f"HF-05.{ex}", parity, endpoint="history source=db vs api", exchange=ex,
+                  symbol=sym, expected="same OHLC, no gaps inside the downloaded range")
+
+        def computed(sym=sym, ex=ex, span_1m=span_1m, has_d=has_d):
+            """HF-06 - intervals Historify computes equal the aggregation of what it stored."""
+            checked = []
+            if span_1m:
+                base = _bars(run, sym, ex, "1m", span_1m, "db")
+                for iv in ("5m", "15m", "1h"):
+                    step = _interval_seconds(iv)
+                    rows = _bars(run, sym, ex, iv, span_1m, "db")
+                    need(rows, f"{iv} computed from stored 1m returned nothing")
+                    need(not _candle_faults(rows), f"{iv}: {_candle_faults(rows)[:2]}")
+                    for x in rows[-3:-1]:  # completed buckets only
+                        t = datetime.fromtimestamp(x["timestamp"], IST)
+                        sess = _session_for(run, ex, t.date())
+                        if not sess:
+                            continue
+                        start = x["timestamp"]
+                        part = [b for b in base if start <= b["timestamp"] < start + step]
+                        if not part:
+                            continue
+                        exp = (part[0]["open"], max(b["high"] for b in part),
+                               min(b["low"] for b in part), part[-1]["close"])
+                        got = (x["open"], x["high"], x["low"], x["close"])
+                        need(all(abs(float(a) - float(b)) < 1e-6
+                                 for a, b in zip(exp, got, strict=True)),
+                             f"{iv} {t:%d-%b %H:%M}: stored 1m aggregate {exp} != computed {got}")
+                    checked.append(iv)
+            if has_d:
+                for iv in ("W", "M"):
+                    rows = _bars(run, sym, ex, iv, 730, "db")
+                    need(rows, f"{iv} computed from stored D returned nothing")
+                    need(not _candle_faults(rows), f"{iv}: {_candle_faults(rows)[:2]}")
+                    checked.append(iv)
+            if not checked:
+                raise Skip("neither 1m nor D stored")
+
+        run.check(f"HF-06.{ex}", computed, endpoint="history source=db", exchange=ex, symbol=sym,
+                  expected="5m/15m/1h from 1m and W/M from D are drawable and aggregate exactly")
+
+
+# ==========================================================================
 # 6. options services   (live broker even in analyzer mode)
 # ==========================================================================
 def _ddmmmyy(expiry: str) -> str:
@@ -1936,7 +2565,7 @@ def sec_orders(run: Runner) -> None:
              f"SL-M fired on placement: {st['order_status']!r}")
 
     run.check("OD-05", slm_rests, endpoint="placeorder+orderstatus",
-              expected="SL-M rests as trigger pending")
+              expected="SL-M rests until its trigger (reported as open)")
 
     if "OPT_CHEAP_NFO" in m:
         os_, oe = m["OPT_CHEAP_NFO"]
@@ -2891,35 +3520,30 @@ def sec_orders(run: Runner) -> None:
     def lc_cancel_all_triggers():
         """LC-11 - SL and SL-M resting orders must be cancelled too.
 
-        KNOWN DEFECT, recorded rather than failed at the user's direction.
-        The canonical status is "trigger pending" with a space, written that
-        way in 22 places across sandbox/. services/sandbox_service.py filters
-        cancel-all on "trigger_pending" with an underscore, so the filter
-        never matches and every SL/SL-M order survives. A one-token mismatch;
-        the fix belongs in that filter, not here.
+        Cancel All once filtered on "trigger_pending" with an underscore while
+        the sandbox holds the status as "trigger pending" with a space, so
+        every SL and SL-M order survived it while the call reported success.
+        Fixed in services/sandbox_service.py.
 
-        The risk is worth stating plainly: a caller who runs cancelallorder
-        expecting a flat book still has stop-losses armed.
+        The check follows the orders it placed by id rather than by status:
+        the order book reports an untriggered stop as "open" (as before
+        2.0.1.6, and as Zerodha does), so a filter on "trigger pending" would
+        find nothing whether or not the orders were cancelled.
         """
-        place("SL-M", "BUY", "MIS", "LC-11", 0, round(ltp * 1.25, 2))
-        place("SL", "BUY", "MIS", "LC-11", round(ltp * 0.8, 2), round(ltp * 0.81, 2))
+        oids = [
+            place("SL-M", "BUY", "MIS", "LC-11", 0, round(ltp * 1.25, 2)),
+            place("SL", "BUY", "MIS", "LC-11", round(ltp * 0.8, 2), round(ltp * 0.81, 2)),
+        ]
         time.sleep(1.5)
         run.ok(run.client.cancelallorder(strategy=STRAT), "cancelallorder triggers")
         time.sleep(1.5)
-        left = [o for o in (run.ok(run.client.orderbook(), "orderbook")["data"].get("orders") or [])
-                if o.get("order_status") == "trigger pending"]
-        if left:
-            run.note_quirk(
-                "cancelallorder does not cancel trigger-pending orders",
-                "services/sandbox_service.py filters on 'trigger_pending' (underscore) "
-                "while the status is written 'trigger pending' (space) in 22 places "
-                "across sandbox/, so the filter never matches")
-            raise Warn(f"{len(left)} trigger-pending order(s) survived cancelallorder "
-                       f"{[o['orderid'] for o in left][:3]} - known filter mismatch, "
-                       f"stop-losses remain armed after a cancel-all")
+        left = [oid for oid in oids
+                if status_of(oid)["order_status"] in ("open", "trigger pending")]
+        need(not left, f"{len(left)} stop-loss order(s) still working after "
+                       f"cancelallorder: {left}")
 
     run.check("LC-11", lc_cancel_all_triggers, endpoint="cancelallorder",
-              expected="SL/SL-M included; known filter mismatch recorded")
+              expected="SL and SL-M orders cancelled with the rest")
 
     def lc_cancel_all_empty():
         run.client.cancelallorder(strategy=STRAT)
@@ -3554,9 +4178,46 @@ def sec_books(run: Runner) -> None:
               expected="ltp non-zero and matches /quotes")
 
     def pb_pnl():
+        """PB-05 - pnl arithmetic.
+
+        positionbook.md allows `pnl` to include the day's realized P&L, and
+        brokers (and the sandbox) report it that way: a symbol traded and
+        closed earlier in the day carries that result into the open row. So a
+        row passes when pnl matches either the open position's mark-to-market,
+        (ltp - average_price) x quantity, or the day's P&L for that symbol and
+        product, (sell value - buy value) + quantity x ltp over today's trades.
+        The second form does not depend on how the broker averages, and is
+        only used when today's trades account for the whole open quantity.
+        """
         d = book("positionbook")
         if not d:
             raise Warn("positionbook empty")
+        trades = run.ok(run.client.tradebook(), "tradebook").get("data") or []
+
+        def _pnl_tolerance(v):
+            return max(1.0, abs(v) * 0.02)
+
+        def day_pnl(p, q, lt):
+            rows = [t for t in trades
+                    if t.get("symbol") == p["symbol"] and t.get("exchange") == p.get("exchange")
+                    and t.get("product") == p.get("product")]
+            if not rows:
+                return None
+            net = cash = 0.0
+            for t in rows:
+                tq = as_num(t["quantity"], "trade quantity")
+                val = (as_num(t["trade_value"], "trade_value") if t.get("trade_value") not in (None, "")
+                       else tq * as_num(t["average_price"], "trade average_price"))
+                if str(t.get("action")).upper() == "BUY":
+                    net += tq
+                    cash -= val
+                else:
+                    net -= tq
+                    cash += val
+            if abs(net - q) > 1e-9:
+                return None   # part of the position predates today's trades
+            return cash + q * lt
+
         checked = 0
         for p in d:
             q = as_num(p["quantity"], "quantity")
@@ -3566,8 +4227,14 @@ def sec_books(run: Runner) -> None:
             lt = as_num(p["ltp"], "ltp")
             pnl = as_num(p["pnl"], "pnl")
             exp = (lt - ap) * q
-            need(abs(pnl - exp) <= max(1.0, abs(exp) * 0.02),
-                 f"{p['symbol']}: pnl {pnl} vs (ltp {lt} - avg {ap}) x qty {q} = {exp:.2f}")
+            if abs(pnl - exp) > _pnl_tolerance(exp):
+                day = day_pnl(p, q, lt)
+                need(day is not None and abs(pnl - day) <= _pnl_tolerance(day),
+                     f"{p['symbol']}: pnl {pnl} vs (ltp {lt} - avg {ap}) x qty {q} = {exp:.2f}"
+                     + (f", and vs the day's P&L from today's trades = {day:.2f}"
+                        if day is not None else ""))
+                run.note_limit(f"pnl includes day's realized ({p['symbol']})",
+                               f"pnl {pnl} = day P&L {day:.2f}; open MTM alone {exp:.2f}")
             checked += 1
         if not checked:
             raise Skip("could not open a position to check pnl arithmetic"
@@ -3696,6 +4363,30 @@ def sec_gtt(run: Runner) -> None:
             run.blocked(cid, "EQ_CHEAP unresolved", endpoint="gtt")
         return
     sym, ex = m["EQ_CHEAP"]
+
+    # Does the broker provide GTT at all? The services decide that by whether
+    # broker/<name>/api/gtt_api.py exists, but only in live mode: in analyzer
+    # mode every GTT endpoint is answered by OpenAlgo's sandbox before that
+    # gate is reached, so the endpoint probe below can never see "not
+    # supported" and GT-02..GT-23 would only be testing the sandbox. Check the
+    # broker module itself and stop here when there is none.
+    broker = run.env["broker"]
+    gtt_module = Path(__file__).resolve().parents[4] / "broker" / broker / "api" / "gtt_api.py"
+    if not gtt_module.is_file():
+        reason = (f"GTT is not provided by broker '{broker}' "
+                  f"(no broker/{broker}/api/gtt_api.py)")
+
+        def not_provided():
+            raise Warn(f"{reason}; live GTT calls return 501. In analyzer mode the "
+                       "sandbox still answers them, so GT-02..GT-23 are skipped "
+                       "rather than reported as the broker's")
+
+        run.check("GT-01", not_provided, endpoint="gtt",
+                  expected="broker provides GTT, or the gap is reported")
+        for cid in GT_IDS[1:]:
+            run.record(cid, SKIP, reason, endpoint="gtt")
+        return
+
     ltp = as_num(run.ok(run.client.quotes(symbol=sym, exchange=ex), "q")["data"]["ltp"], "ltp")
 
     probe = run.client.gttorderbook()
@@ -5584,7 +6275,8 @@ def main() -> int:
     for u in run.matrix.get("_unresolved", []):
         print(f"  unresolved: {u}")
 
-    for fn in (sec_master, sec_ticks, sec_symbols, sec_quotes, sec_history, sec_options,
+    for fn in (sec_master, sec_ticks, sec_symbols, sec_quotes, sec_history, sec_trading,
+               sec_historify, sec_options,
                sec_orders, sec_books, sec_gtt, sec_margin, sec_websocket, sec_negative, sec_sandbox_parity, sec_universal):
         try:
             fn(run)

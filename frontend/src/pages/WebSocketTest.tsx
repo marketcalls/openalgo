@@ -23,6 +23,7 @@ import {
   ZapOff,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { fetchCSRFToken } from '@/api/client'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -35,15 +36,10 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
+import { readJsonReply } from '@/lib/jsonReply'
 import { cn, makeFormatCurrency } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { showToast } from '@/utils/toast'
-
-async function fetchCSRFToken(): Promise<string> {
-  const response = await fetch('/auth/csrf-token', { credentials: 'include' })
-  const data = await response.json()
-  return data.csrf_token
-}
 
 interface SearchResult {
   symbol: string
@@ -92,9 +88,13 @@ interface OrderUpdate {
   broker: string
   mode: string
   receivedAt: number
+  /** Assigned on arrival: the row's identity while the list is trimmed. */
+  id: number
 }
 
 interface LogEntry {
+  /** Assigned when logged: the line's identity while the log is trimmed. */
+  id: number
   timestamp: string
   message: string
   type: 'info' | 'success' | 'error' | 'data' | 'warn'
@@ -285,7 +285,7 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
   // UI state
   const [showRawLogs, setShowRawLogs] = useState(false)
   const [logs, setLogs] = useState<LogEntry[]>([])
-  const [rawMessages, setRawMessages] = useState<string[]>([])
+  const [rawMessages, setRawMessages] = useState<Array<{ id: number; text: string }>>([])
 
   // Order updates (account-level stream, no symbols)
   const [ordersSubscribed, setOrdersSubscribed] = useState(false)
@@ -293,15 +293,19 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
   const logContainerRef = useRef<HTMLDivElement>(null)
   const searchInputRef = useRef<HTMLDivElement>(null)
 
-  // Logging
+  // Logging. Each entry gets an id as it is logged, since the lists drop their
+  // oldest entries and an index would then name a different line every time.
+  const entrySeq = useRef(0)
   const logEvent = useCallback((message: string, type: LogEntry['type'] = 'info') => {
     const timestamp = new Date().toLocaleTimeString('en-IN', { hour12: false })
-    setLogs((prev) => [...prev.slice(-199), { timestamp, message, type }])
+    const id = ++entrySeq.current
+    setLogs((prev) => [...prev.slice(-199), { id, timestamp, message, type }])
   }, [])
 
   const logRaw = useCallback((data: string) => {
     const timestamp = new Date().toLocaleTimeString('en-IN', { hour12: false })
-    setRawMessages((prev) => [...prev.slice(-99), `[${timestamp}] ${data}`])
+    const id = ++entrySeq.current
+    setRawMessages((prev) => [...prev.slice(-99), { id, text: `[${timestamp}] ${data}` }])
   }, [])
 
   // CSRF token
@@ -323,7 +327,7 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
         headers: { 'X-CSRFToken': csrfToken },
         credentials: 'include',
       })
-      const configData = await configResponse.json()
+      const configData = await readJsonReply(configResponse)
 
       if (!mountedRef.current) return
       if (configData.status !== 'success') throw new Error('Config fetch failed')
@@ -331,7 +335,9 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
       const wsUrl = configData.websocket_url
       logEvent(`Connecting to ${wsUrl}`, 'info')
 
-      const socket = new WebSocket(wsUrl)
+      // Stored the moment it exists, so the unmount cleanup can always close it.
+      socketRef.current = new WebSocket(wsUrl)
+      const socket = socketRef.current
 
       socket.onopen = async () => {
         logEvent('Connection established', 'success')
@@ -344,7 +350,7 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
             headers: { 'X-CSRFToken': authCsrfToken },
             credentials: 'include',
           })
-          const apiKeyData = await apiKeyResponse.json()
+          const apiKeyData = await readJsonReply(apiKeyResponse)
 
           if (apiKeyData.status === 'success' && apiKeyData.api_key) {
             socket.send(JSON.stringify({ action: 'authenticate', api_key: apiKeyData.api_key }))
@@ -388,8 +394,6 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
           logEvent('Parse error', 'error')
         }
       }
-
-      socketRef.current = socket
     } catch (err) {
       logEvent(`Connection failed: ${err}`, 'error')
       setIsConnecting(false)
@@ -512,6 +516,7 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
             broker: String(data.broker ?? ''),
             mode: String(data.mode ?? ''),
             receivedAt: Date.now(),
+            id: ++entrySeq.current,
           }
           setOrderUpdates((prev) => [update, ...prev].slice(0, 100))
           logEvent(
@@ -651,6 +656,9 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
       if (exchange && exchange !== '_all') params.append('exchange', exchange)
 
       const response = await fetch(`/search/api/search?${params}`, { credentials: 'include' })
+      // A failed search is not an empty one: drop the list rather than
+      // showing it as no matches.
+      if (!response.ok) throw new Error('Search unavailable')
       const data = await response.json()
       setSearchResults((data.results || []).slice(0, 8))
       setShowSearchResults(true)
@@ -916,9 +924,9 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
 
                 {showSearchResults && searchResults.length > 0 && (
                   <div className="absolute z-50 w-full mt-2 rounded-lg border border-border/50 bg-card backdrop-blur-xl shadow-2xl overflow-hidden">
-                    {searchResults.map((result, i) => (
+                    {searchResults.map((result) => (
                       <div
-                        key={i}
+                        key={`${result.exchange}:${result.symbol}`}
                         className="px-4 py-3 border-b border-border/50 last:border-0 hover:bg-cyan-500/5 cursor-pointer transition-colors"
                         onClick={() => addSymbol(result.symbol, result.exchange)}
                       >
@@ -1109,11 +1117,8 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
                     </tr>
                   </thead>
                   <tbody>
-                    {orderUpdates.map((u, i) => (
-                      <tr
-                        key={`${u.orderid}-${u.receivedAt}-${i}`}
-                        className="border-b border-border/30 last:border-0"
-                      >
+                    {orderUpdates.map((u) => (
+                      <tr key={u.id} className="border-b border-border/30 last:border-0">
                         <td className="py-2 pr-3 text-muted-foreground font-mono">
                           {new Date(u.receivedAt).toLocaleTimeString('en-IN', { hour12: false })}
                         </td>
@@ -1332,6 +1337,7 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
                               </div>
                               {symbolData.data.depth.buy.slice(0, depthLevel).map((level, i) => (
                                 <DepthLevel
+                                  // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- the level's place in the book is its identity (best bid, then the next), and the price under it changes on every tick
                                   key={i}
                                   price={level.price}
                                   quantity={level.quantity}
@@ -1349,6 +1355,7 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
                               </div>
                               {symbolData.data.depth.sell.slice(0, depthLevel).map((level, i) => (
                                 <DepthLevel
+                                  // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- the level's place in the book is its identity (best ask, then the next), and the price under it changes on every tick
                                   key={i}
                                   price={level.price}
                                   quantity={level.quantity}
@@ -1420,18 +1427,18 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
                 rawMessages.length === 0 ? (
                   <div className="text-muted-foreground/60">No raw messages...</div>
                 ) : (
-                  rawMessages.map((msg, i) => (
-                    <div key={i} className="text-muted-foreground break-all">
-                      {msg}
+                  rawMessages.map((msg) => (
+                    <div key={msg.id} className="text-muted-foreground break-all">
+                      {msg.text}
                     </div>
                   ))
                 )
               ) : logs.length === 0 ? (
                 <div className="text-muted-foreground/60">Waiting for events...</div>
               ) : (
-                logs.map((log, i) => (
+                logs.map((log) => (
                   <div
-                    key={i}
+                    key={log.id}
                     className={cn(
                       'py-0.5',
                       log.type === 'success' && 'text-emerald-400',

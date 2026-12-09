@@ -101,6 +101,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { REASONING_CHOICES } from '@/lib/agent/reasoning'
 import { isSubscriptionModel, SUBSCRIPTION_BADGE } from '@/lib/agent/subscription'
 
 /** How many columns a detail row has to span. */
@@ -109,13 +110,14 @@ const COLUMN_COUNT = 8
 /** How many placeholder rows the first load shows. */
 const SKELETON_ROWS = 3
 
-/** Brand names for the five kinds `ag_provider_model.provider_kind` accepts. */
+/** Names for the kinds `ag_provider_model.provider_kind` accepts. */
 const PROVIDER_LABELS: Record<ProviderKind, string> = {
   openai: 'OpenAI',
   anthropic: 'Anthropic',
   ollama: 'Ollama',
   openai_compatible: 'OpenAI compatible',
   litellm: 'LiteLLM',
+  engine: 'Engine',
 }
 
 /** The kinds whose model reaches an operator-supplied endpoint. */
@@ -123,8 +125,6 @@ const NEEDS_BASE_URL: ProviderKind[] = ['ollama', 'openai_compatible']
 
 /** The kinds that authenticate with a key. A local Ollama needs none. */
 const NEEDS_KEY: ProviderKind[] = ['openai', 'anthropic', 'openai_compatible', 'litellm']
-
-const REASONING_EFFORTS: ReasoningEffort[] = ['off', 'low', 'medium', 'high']
 
 const MINUTE = 60
 const HOUR = 60 * MINUTE
@@ -198,6 +198,9 @@ function subscriptionFingerprint(status: ChatGptStatus | undefined): string | nu
 /** Why the default radio is or is not available, said in the tooltip. */
 function defaultReason(model: AgentModel): string {
   if (model.is_default) return 'This is the default model'
+  if (model.provider_kind === 'engine') {
+    return 'An engine answers only in the Agent chat, so it cannot be the default model'
+  }
   if (!model.enabled) return 'Enable this model before making it the default'
   if (model.last_test_ok !== true) return 'Test this model before making it the default'
   return `Make ${model.display_name} the default model`
@@ -350,7 +353,7 @@ export function RegisteredModelsTable() {
         <EmptyState
           icon={Cpu}
           title="No models configured yet"
-          description="Pick a provider from the catalog above, paste its key once, and tick the models you want. Everything you add appears here."
+          description="Add one from a provider below. Everything you add appears here."
         />
       </div>
     )
@@ -382,7 +385,8 @@ export function RegisteredModelsTable() {
               const detailOpen = Boolean(openDetails[model.id])
               const storedError = model.last_test_error?.trim() ?? ''
               const hasDetail = Boolean(rowError) || Boolean(fresh) || Boolean(storedError)
-              const canPromote = model.enabled && model.last_test_ok === true
+              const canPromote =
+                model.enabled && model.last_test_ok === true && model.provider_kind !== 'engine'
               const onPlan = isSubscriptionModel(model.model_name)
               const needsKey = !onPlan && NEEDS_KEY.includes(model.provider_kind)
 
@@ -466,9 +470,33 @@ export function RegisteredModelsTable() {
                     <TableCell>
                       <div className="flex flex-wrap gap-1">
                         {model.supports_reasoning && (
-                          <Badge variant="secondary" className="font-normal">
-                            Reasoning {model.default_reasoning_effort}
-                          </Badge>
+                          <Select
+                            value={model.default_reasoning_effort}
+                            disabled={toggling}
+                            onValueChange={(next) =>
+                              patch.mutate({
+                                id: model.id,
+                                payload: { default_reasoning_effort: next as ReasoningEffort },
+                              })
+                            }
+                          >
+                            <SelectTrigger
+                              size="sm"
+                              aria-label={`Reasoning for ${model.display_name}`}
+                              title="How hard this model thinks in a chat whose reasoning is left on Auto"
+                              className="h-6 w-auto gap-1 rounded-full px-2.5 text-xs"
+                            >
+                              <span className="text-muted-foreground">Reasoning</span>
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {REASONING_CHOICES.map((choice) => (
+                                <SelectItem key={choice.value} value={choice.value}>
+                                  {choice.label}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
                         )}
                         {model.supports_vision && (
                           <Badge variant="secondary" className="font-normal">
@@ -586,7 +614,11 @@ export function RegisteredModelsTable() {
                           size="sm"
                           disabled={testing}
                           onClick={() => test.mutate(model.id)}
-                          title={`Send one capped completion to ${providerLabel(model.provider_kind)}`}
+                          title={
+                            model.provider_kind === 'engine'
+                              ? "Run this engine's safety test: one short request on the account it is signed in to, which can take up to about three minutes"
+                              : `Send one capped completion to ${providerLabel(model.provider_kind)}`
+                          }
                         >
                           {testing ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
@@ -675,10 +707,12 @@ export function RegisteredModelsTable() {
         </Table>
       </div>
 
-      <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-        Exactly one model is the default, and it is what a request that names no model resolves to.
-        A model has to be enabled and to have passed a test before it can hold it. Keys are stored
-        encrypted and are never shown again: the fingerprint is enough to tell two keys apart.
+      <p className="mt-2 max-w-4xl text-xs leading-relaxed text-muted-foreground">
+        The default model answers wherever no model is picked. It has to be enabled and to have
+        passed a test, and an engine cannot be the default: with no default, new chats, chat apps
+        and routines run on the model last picked in the Agent chat. Reasoning is how hard a model
+        thinks in a chat whose own reasoning is left on Auto. Keys are stored encrypted and are
+        never shown again: the fingerprint is enough to tell two keys apart.
       </p>
 
       {editing && (
@@ -770,7 +804,9 @@ interface EditModelDialogProps {
  * The provider and the model id are read only, because the server refuses to
  * change either: a different model is a different row, not an edit. Everything
  * else is editable, and the payload carries only what actually changed, so a
- * save is never a blind overwrite of fields the operator did not touch.
+ * save is never a blind overwrite of fields the operator did not touch. An
+ * engine row offers only what the server changes on one: its name, whether it
+ * is on, and its reasoning effort when its engine takes one.
  *
  * The API key field is the subtle part. It starts empty even when a key is
  * configured, because no endpoint in this module ever returns a secret, and it
@@ -794,6 +830,7 @@ function EditModelDialog({ model, open, onOpenChange, onSaved }: EditModelDialog
   const [toolsUnreliable, setToolsUnreliable] = useState(model.tools_unreliable)
   const [error, setError] = useState<string | null>(null)
 
+  const engine = model.provider_kind === 'engine'
   const needsBaseUrl = NEEDS_BASE_URL.includes(model.provider_kind)
   // A plan model is registered as `litellm`, which normally does want a key.
   // This one cannot have one: it runs on the OAuth session from the
@@ -862,7 +899,9 @@ function EditModelDialog({ model, open, onOpenChange, onSaved }: EditModelDialog
         <DialogHeader>
           <DialogTitle>Edit model</DialogTitle>
           <DialogDescription>
-            The provider and the model id cannot change. Register the other model instead.
+            {engine
+              ? 'An engine model can be switched on or off, renamed or given a reasoning effort here. Its engine signs in on its own, in Agent settings.'
+              : 'The provider and the model id cannot change. Register the other model instead.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -938,8 +977,8 @@ function EditModelDialog({ model, open, onOpenChange, onSaved }: EditModelDialog
           {onPlan && (
             <p className="text-xs leading-relaxed text-muted-foreground">
               This model runs on your ChatGPT plan, so it has no API key. Its credential is the
-              sign-in in the ChatGPT subscription panel, and disconnecting there stops this model
-              rather than anything typed here.
+              sign-in in the ChatGPT plan section, and disconnecting there stops this model rather
+              than anything typed here.
             </p>
           )}
 
@@ -973,13 +1012,15 @@ function EditModelDialog({ model, open, onOpenChange, onSaved }: EditModelDialog
               checked={enabled}
               onCheckedChange={setEnabled}
             />
-            <ToggleRow
-              id="edit-model-reasoning"
-              label="Supports reasoning"
-              hint="Lets a turn ask for a thinking effort."
-              checked={supportsReasoning}
-              onCheckedChange={setSupportsReasoning}
-            />
+            {!engine && (
+              <ToggleRow
+                id="edit-model-reasoning"
+                label="Supports reasoning"
+                hint="Lets a turn ask for a thinking effort."
+                checked={supportsReasoning}
+                onCheckedChange={setSupportsReasoning}
+              />
+            )}
             {supportsReasoning && (
               <div className="space-y-1.5 pl-1">
                 <Label htmlFor="edit-model-effort">Default reasoning effort</Label>
@@ -988,29 +1029,33 @@ function EditModelDialog({ model, open, onOpenChange, onSaved }: EditModelDialog
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {REASONING_EFFORTS.map((value) => (
-                      <SelectItem key={value} value={value} className="capitalize">
-                        {value}
+                    {REASONING_CHOICES.map((choice) => (
+                      <SelectItem key={choice.value} value={choice.value}>
+                        {choice.label}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               </div>
             )}
-            <ToggleRow
-              id="edit-model-vision"
-              label="Supports vision"
-              hint="Lets a turn attach an image."
-              checked={supportsVision}
-              onCheckedChange={setSupportsVision}
-            />
-            <ToggleRow
-              id="edit-model-tools"
-              label="Unreliable at tool calling"
-              hint="This agent is entirely tool driven, so mark a model that cannot be trusted with a function call."
-              checked={toolsUnreliable}
-              onCheckedChange={setToolsUnreliable}
-            />
+            {!engine && (
+              <>
+                <ToggleRow
+                  id="edit-model-vision"
+                  label="Supports vision"
+                  hint="Lets a turn attach an image."
+                  checked={supportsVision}
+                  onCheckedChange={setSupportsVision}
+                />
+                <ToggleRow
+                  id="edit-model-tools"
+                  label="Unreliable at tool calling"
+                  hint="This agent is entirely tool driven, so mark a model that cannot be trusted with a function call."
+                  checked={toolsUnreliable}
+                  onCheckedChange={setToolsUnreliable}
+                />
+              </>
+            )}
           </div>
 
           {error && (

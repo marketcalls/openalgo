@@ -67,23 +67,34 @@ if (prev == null || cur == null) continue      // do this first, always
 
 ## 5. Marker positions do not mean what they say
 
-`aboveBar` and `belowBar` resolve against **the series the markers are attached
-to**, which for an indicator is its own plot. On an overlay, both pin the label
-to your line and ignore the candle entirely.
+By default `aboveBar` and `belowBar` resolve against **the series the markers
+are attached to**, which for an indicator is its own first plot. On an overlay,
+both pin the label to your line and ignore the candle entirely.
+
+For buy and sell marks, say which you mean. On an overlay, declare
+`markerAnchor: 'price'` (2.4.6) and they measure against the candles: above the
+high, below the low. From a study in its own pane, where `markerAnchor` is
+ignored, put `overlay: true` on the marker.
 
 ```js
-{ position: 'atPrice', price: bar.low - pad, shape: 'labelUp' }    // relative to the candle
+registerIndicator({ id: 'my-signals', placement: 'onchart', markerAnchor: 'price', /* ... */ })
+{ time, position: 'belowBar', shape: 'labelUp', text: 'Buy', color }                 // under the low
+{ time, position: 'belowBar', shape: 'labelUp', text: 'Buy', color, overlay: true }  // from a pane study
 ```
 
-`atPrice` adds no padding, so bring your own, and scale it to the instrument:
+Keep `atPrice` for a mark at an explicit price. It adds no padding, so bring
+your own, and scale it to the instrument:
 
 ```js
+{ position: 'atPrice', price: bar.low - pad, shape: 'labelUp' }
 const pad = Math.max(meanBarRange * 0.5, Math.abs(lastClose) * 0.0005)
 ```
 
 A fixed number of points looks right on one symbol and wrong on every other.
 
-*Validator: WARNING on `aboveBar`/`belowBar` for an `onchart` indicator.*
+*Validator: WARNING on `aboveBar`/`belowBar` for an `onchart` indicator that
+leaves `markerAnchor` at its default and gives the marker no `overlay` or
+`plot` target.*
 
 Marker text is multi-line since 1.7.1: `\n` splits it into stacked rows. Earlier
 guidance that it was single-line no longer applies.
@@ -224,8 +235,12 @@ never draws.
 ## 13. Reusing a built-in id overrides it
 
 Custom modules register after the built-in tier, so a duplicate id replaces the
-built-in for the whole app. There are 112 of them; `sma`, `rsi`, `macd`,
+built-in for the whole app. There are 113 of them; `sma`, `rsi`, `macd`,
 `supertrend`, `vwap`, `range-analysis` are all taken.
+
+**2.7.4 adds one more reserved id:** `pivot-points`. A custom pivot study
+written under the obvious id now replaces the built-in Pivot Points Standard;
+rename it unless the override is the point.
 
 **2.6.0 adds seven more reserved ids:** `elder-ray`, `schaff-trend-cycle`,
 `high-low-52-week`, `vidya`, `zigzag`, `zlema` and `volatility-squeeze`. A
@@ -445,6 +460,13 @@ inputs and computes with the `rsi` helper shows a Timeframe select that does
 nothing, which is worse than no control. Drop the row, or hand the settings to
 `getIndicator('rsi').calc` so the fold happens; for a study of your own,
 `withTimeframe(descriptor)` adds the row and the fold together.
+
+From 2.7.3 the fold refuses a timeframe the chart's bars do not divide into,
+such as 5m on a 3m chart, with an `IndicatorInputError` naming both: a 3m bar
+opening at 09:18 runs past 09:20, so the buckets would be 6 and 3 minutes
+long while each read as 5. The study shows that as its error status, which
+is right, since the trader can change the setting. A day or longer still
+takes any intraday bar.
 
 The tail does not come along either. Since 2.5.8 a built-in holds `calcTail`
 as a property a spread does not copy, so `{ ...getIndicator('ema'), id: 'x' }`

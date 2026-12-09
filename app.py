@@ -48,7 +48,9 @@ from flask import Flask, session
 from flask_wtf.csrf import CSRFProtect  # Import CSRF protection
 
 from blueprints.admin import admin_bp  # Import the admin blueprint
+from blueprints.agent import CSRF_EXEMPT_VIEWS as AGENT_CSRF_EXEMPT_VIEWS
 from blueprints.agent import agent_bp  # Import the agent blueprint
+from blueprints.agent_media import agent_media_bp  # Connector media in the Agent chat
 from blueprints.alert_channels import alert_channels_bp  # Alert channels (/alerts page)
 from blueprints.alerts import alerts_bp  # Import the chart alert log blueprint
 from blueprints.analyzer import analyzer_bp
@@ -63,6 +65,7 @@ from blueprints.broker_config import broker_config_bp  # Broker Configuration an
 from blueprints.broker_credentials import (
     broker_credentials_bp,  # Import the broker credentials blueprint
 )
+from blueprints.chart_sync import chart_sync_bp  # Web chart setup saved for devices
 from blueprints.chart_test import chart_test_bp  # Standalone chart test page (dev/testing only)
 from blueprints.chartink import chartink_bp  # Import the chartink blueprint
 from blueprints.core import core_bp
@@ -118,7 +121,10 @@ from blueprints.telegram import telegram_bp  # Import the telegram blueprint
 from blueprints.traffic import traffic_bp  # Import the traffic blueprint
 from blueprints.tv_json import tv_json_bp
 from blueprints.vol_surface import vol_surface_bp  # Import the vol surface blueprint
-from blueprints.watchlist import watchlist_bp  # Import the charting watchlist blueprint
+from blueprints.watchlist import (  # The charting watchlist, and its read for devices
+    watchlist_bp,
+    watchlist_device_bp,
+)
 from blueprints.websocket_example import websocket_bp  # Import the websocket example blueprint
 from blueprints.whatsapp import whatsapp_bp  # Import the WhatsApp blueprint
 from cors import init_cors
@@ -132,6 +138,7 @@ from database.apilog_db import init_db as ensure_api_log_tables_exists
 from database.apscheduler_jobstore_db import ensure_jobstore_tables_exist
 from database.auth_db import init_db as ensure_auth_tables_exists
 from database.broker_keys_db import ensure_broker_keys_tables_exists
+from database.chart_sync_db import init_db as ensure_chart_sync_tables_exists
 from database.chartink_db import init_db as ensure_chartink_tables_exists
 from database.flow_db import init_db as ensure_flow_tables_exists
 from database.historify_db import init_database as ensure_historify_tables_exists
@@ -298,6 +305,12 @@ def create_app():
     # Exempt API endpoints from CSRF protection (they use API key authentication)
     csrf.exempt(api_v1_bp)
 
+    # Device sign-in (mobile and TV apps): always registered, on or off by the
+    # admin's switch on Admin, Device sign-in (stored in the database, read when
+    # used), independent of MCP_HTTP_ENABLED. See docs/prd/device-auth.md.
+    from utils.device_auth.startup import init_device_auth
+    init_device_auth(app, csrf, api_v1_bp)
+
     # Initialize security middleware before traffic logging
     init_security_middleware(app)
 
@@ -328,6 +341,7 @@ def create_app():
     app.register_blueprint(websocket_bp)  # Register WebSocket example blueprint
     app.register_blueprint(chart_test_bp)  # Register standalone chart test page (dev/testing only)
     app.register_blueprint(custom_indicators_bp)  # Register user chart indicators blueprint
+    app.register_blueprint(chart_sync_bp)  # Register chart sync (web chart setup for devices)
     app.register_blueprint(openscript_bp)  # Register trader authored OpenScript sources
     app.register_blueprint(openscript_runner_bp)  # Register the OpenScript strategy runner
     app.register_blueprint(pnltracker_bp)  # Register PnL tracker blueprint
@@ -347,6 +361,7 @@ def create_app():
     app.register_blueprint(ivchart_bp)  # Register IV chart blueprint
     app.register_blueprint(scalping_bp)  # Register Scalping terminal blueprint
     app.register_blueprint(watchlist_bp)  # Register charting watchlist blueprint
+    app.register_blueprint(watchlist_device_bp)  # Devices read the watchlists (read:charts)
     app.register_blueprint(alerts_bp)  # Register chart alert log blueprint
     app.register_blueprint(alert_channels_bp)  # Register alert channels (/alerts page)
     app.register_blueprint(oitracker_bp)  # Register OI tracker blueprint
@@ -362,6 +377,7 @@ def create_app():
     app.register_blueprint(arbitrage_bp)  # Register Arbitrage blueprint
     app.register_blueprint(flow_bp)  # Register Flow blueprint
     app.register_blueprint(agent_bp)  # Register Agent blueprint
+    app.register_blueprint(agent_media_bp)  # Connector media in the Agent chat
     app.register_blueprint(broker_credentials_bp)  # Register Broker credentials blueprint
     app.register_blueprint(broker_config_bp)  # Broker Configuration and Select Broker
     app.register_blueprint(system_permissions_bp)  # Register System permissions blueprint
@@ -468,6 +484,12 @@ def create_app():
 
         # Exempt broker callback endpoints from CSRF protection (OAuth callbacks from external providers)
         csrf.exempt(app.view_functions["brlogin.broker_callback"])
+
+        # The ChatGPT sign-in upload comes from a tool on the trader's own
+        # computer with no session or CSRF token; its single-use import code is
+        # the credential.
+        for name in AGENT_CSRF_EXEMPT_VIEWS:
+            csrf.exempt(app.view_functions[name])
 
         # auth.logout is deliberately NOT exempt. It is not "safe" in the CSRF
         # sense: it revokes the broker token, publishes CACHE_INVALIDATE_ALL
@@ -663,7 +685,7 @@ def create_app():
         # white-screening the SPA with "Unexpected token '<'" instead of failing
         # cleanly. React routes without a Flask endpoint still fall through to
         # the shell, which is deliberate.
-        if path.startswith(("/api/", "/flow/api/", "/flow/webhook/")):
+        if path.startswith(("/api/", "/flow/api/", "/flow/webhook/", "/chart-sync/api/")):
             return jsonify({"status": "error", "message": "Not found", "path": path}), 404
 
         if path.startswith(("/assets/", "/static/")) or "." in path.rsplit("/", 1)[-1]:
@@ -803,6 +825,7 @@ def setup_environment(app):
                 ("Watchlist DB", ensure_watchlist_tables_exists),
                 ("Alert Log DB", ensure_alert_log_tables_exists),
                 ("Alert Channels DB", ensure_alert_channel_tables_exists),
+                ("Chart Sync DB", ensure_chart_sync_tables_exists),
                 ("Leverage DB", ensure_leverage_tables_exists),
                 ("Strategy Portfolio DB", ensure_strategy_portfolio_tables_exists),
                 ("Agent DB", ensure_agent_tables_exists),
@@ -982,11 +1005,26 @@ def setup_environment(app):
                 name="WhatsAppAutoStart",
             ).start()
 
+            try:
+                from blueprints.agent import (
+                    start_channel_resume,
+                    start_channel_turn,
+                    start_unattended_turn,
+                )
+                from services.agent import chat_bridge
+                from services.agent import clock as agent_clock
+
+                agent_clock.start(app, start_unattended_turn)
+                chat_bridge.connect(app, start_channel_turn, start_channel_resume)
+            except Exception:
+                logger.exception("Could not start the agent clock")
+
             # Auto-start analyzer mode services (depends on DB being ready)
             try:
+                from database.agent_db import any_paper_bot
                 from database.settings_db import get_analyze_mode
 
-                if get_analyze_mode():
+                if get_analyze_mode() or any_paper_bot():
                     from sandbox.execution_thread import start_execution_engine
                     from sandbox.squareoff_thread import start_squareoff_scheduler
 
@@ -1089,6 +1127,16 @@ def _restore_caches_background():
             from database.cache_restoration import restore_all_caches
 
             cache_result = restore_all_caches()
+
+            # A contract downloaded today before the cutoff, by a run that
+            # stopped before the cutoff: refresh it then, as that run would
+            # have (issue #2533).
+            try:
+                from utils.auth_utils import schedule_cutoff_refresh
+
+                schedule_cutoff_refresh((cache_result.get("symbol_cache") or {}).get("broker"))
+            except Exception:
+                logger.exception("Could not schedule the master contract cutoff refresh")
 
             if cache_result["success"]:
                 symbol_count = cache_result["symbol_cache"].get("symbols_loaded", 0)

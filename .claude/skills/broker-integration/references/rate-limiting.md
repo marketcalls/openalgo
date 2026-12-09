@@ -38,7 +38,8 @@ the lock and you have serialized everything.
 
 **3. Pace below the documented cap.** Every plugin leaves headroom for clock
 jitter and for other modules sharing the same quota: fyers paces at 8/s against
-10/s, flattrade at 38/s and 190/min against 40/s and 200/min.
+10/s, flattrade's data calls at 9/s and 110/min against the 10/s and 120/min
+its servers actually enforce.
 
 ## Strategy A — single global quota (fyers)
 
@@ -79,28 +80,53 @@ order/data/quote columns, this is the shape you need.
 
 ## Strategy C — dual rolling windows, burst-friendly (flattrade)
 
-Flattrade publishes **two simultaneous limits: 40 req/sec AND 200 req/min.**
-A fixed inter-request gap cannot satisfy both without being badly pessimistic.
+Flattrade enforces **two simultaneous limits, per second AND per minute**, and
+separately for orders. A fixed inter-request gap cannot satisfy both without
+being badly pessimistic.
 
 The original implementation used a flat 0.55s gap — the most conservative
 reading of the per-minute cap (~1.8/sec, no bursting). The measured cost, from
 the fix's own notes (issue #1663): **45 history symbols took ~25 seconds
 regardless of worker count**, while the same code path on Shoonya took ~2s.
 
-The fix keeps a `deque` of reserved call timestamps and reserves the earliest
-slot satisfying *both* rolling windows:
+`broker/flattrade/api/rate_limit.py` has a `SlidingWindowLimiter` class:
+a `deque` of reserved call timestamps, reserving the earliest slot that
+satisfies *both* rolling windows, and two module-level instances:
 
 ```python
-FLATTRADE_MAX_PER_SECOND = 38     # against 40
-FLATTRADE_MAX_PER_MINUTE = 190    # against 200
-_reserved_call_times: deque = deque()
+DATA_LIMITER = SlidingWindowLimiter(
+    "data",
+    max_per_second=_env_int("FLATTRADE_MAX_PER_SECOND", 9, ceiling=40),
+    max_per_minute=_env_int("FLATTRADE_MAX_PER_MINUTE", 110, ceiling=200),
+)
+ORDER_LIMITER = SlidingWindowLimiter(
+    "order",
+    max_per_second=_env_int("FLATTRADE_ORDER_MAX_PER_SECOND", 9, ceiling=10),
+    max_per_minute=_env_int("FLATTRADE_ORDER_MAX_PER_MINUTE", 38, ceiling=40),
+    kind="order",
+)
 ```
 
 On each reservation it purges entries older than 60s (they can no longer
 constrain any future slot), then takes the latest of the per-second and
 per-minute constraints. This **permits bursting** up to the per-second cap
-while still honouring the per-minute budget — which is exactly what parallel
+while still honouring the per-minute budget, which is exactly what parallel
 history fetches need.
+
+Three more lessons are in that file:
+
+- **Default to what the broker enforces, not what it publishes.** Flattrade's
+  docs say 40/s and 200/min for data, but a live account was refused at 10/s
+  and 120/min (the rejection text named the limit), the same shape TradeSmart
+  publishes on the same Noren backend. Defaulting to 38/190 made every restart
+  pay a burst of refused quotes. The defaults sit just under the observed
+  limits; the env variables raise them for an account on a higher tier, up to
+  the published ceilings.
+- **Orders get their own window** (10/s and 40/min published, paced at 9/38),
+  so a quote burst cannot starve an order.
+- **Learn from the refusal.** `note_rate_limit_rejection` reads the "exceeds
+  Limit N" text and lowers that limiter's cap for the rest of the process; the
+  clamp only ever ratchets down.
 
 Use this whenever the broker states two windows. Do not collapse them into the
 lower average.
@@ -127,12 +153,31 @@ before concluding the header was undocumented. Copy that habit.
 
 Brokers signal rate limiting inconsistently: a 429, a 200 with an error body,
 or a broker-specific code (Dhan's error 805). An `is_rate_limited(status_code,
-message)` helper that checks both is worth having.
+message)` helper that checks both is worth having, for reads.
+
+**Retry reads only.** Never resend an order write (place, modify, cancel) on a
+429, a broker throttle code, a "try after some time" message or a dropped
+connection: none of them proves the order did not land. Answer once, saying it
+was not confirmed or resent and to check the order book. IIFL's message
+fallback matched its generic EC003 error, so one order could go out four times;
+Definedge and Rupeezy follow the same rule. Cap a server-sent `Retry-After`
+(`utils.broker_backpressure.cap_server_delay`).
+
+## Under gthread the pacer refuses instead of sleeping
+
+Under gthread a sleeping pacer holds one of 64 request threads. Before booking
+a slot, call `utils.broker_backpressure.check_queue_wait(wait, kind)`
+(`"order"` for writes): it raises `BrokerBusyError` when the wait is too long,
+and books nothing. That refusal must reach the caller as busy (429) through
+every generic `except`, never as an empty book, a flat position or zero quotes.
+Under eventlet and on the dev server the pacer sleeps as before. See Step 5b in
+`SKILL.md`.
 
 ## Where the limiter must be applied
 
-Only three plugins have a dedicated `api/rate_limiter.py` (fyers, iiflcapital,
-definedge); dhan and flattrade keep it inline at the top of `api/data.py`.
+Eleven plugins have a dedicated `api/rate_limiter.py` (aliceblue, definedge,
+deltaexchange, fyers, groww, iiflcapital, indmoney, rupeezy, sahi, tradesmart,
+upstox), flattrade has `api/rate_limit.py`, and dhan keeps it inline.
 Either is fine — what matters is that **every** call path goes through it,
 including `api/order_api.py` and `api/funds.py` when the broker uses a single
 global quota. A limiter that only guards `data.py` does not help when order
@@ -145,6 +190,8 @@ calls share the same budget.
 - [ ] Slot reserved inside the lock, sleep outside it
 - [ ] Paced below the documented cap for headroom
 - [ ] Applied to every call path sharing the quota, not just `data.py`
-- [ ] 429 handled reactively with `Retry-After` when present, exponential backoff otherwise
+- [ ] 429 on a read handled reactively with `Retry-After` when present, exponential backoff otherwise
+- [ ] Order writes never retried on a 429, a throttle reply or a dropped connection
+- [ ] Under gthread: `check_queue_wait` before booking a slot; `BrokerBusyError` passes through every handler as busy
 - [ ] Broker-specific rate-limit codes recognised (e.g. an error body returned with HTTP 200)
 - [ ] Verified with a realistic burst — a full option chain, or 45 parallel history fetches — not a single call

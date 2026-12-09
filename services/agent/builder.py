@@ -45,7 +45,7 @@ policy all come from the database.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -53,13 +53,15 @@ from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
 from database import agent_db
+from database.agent_vault import SecretUnreadable, unreadable_sentence
 from database.engine_factory import create_db_engine
-from services.agent import chatgpt_oauth, prompts, settings
+from services.agent import chatgpt_oauth, chatgpt_plan, litellm_model, prompts, settings
 from services.agent import tools as agent_tools
 from services.agent.frames import ErrorKind
 from services.agent.providers import (
     litellm_kwargs,
     litellm_model_id,
+    pdf_capable,
     reasoning_capable,
     validate_provider_config,
     vision_capable,
@@ -79,22 +81,29 @@ __all__ = [
     "AGENT_ID",
     "DEFAULT_NUM_HISTORY_RUNS",
     "DEFAULT_TOOL_CALL_LIMIT",
+    "ENGINE_CHAT_ONLY",
+    "ENGINE_TOOLKITS",
     "AgentBuildError",
     "AgnoNotInstalled",
+    "EngineOnlyInChat",
     "InvalidModelConfig",
     "MissingCredential",
     "ModelDisabled",
     "ModelNotConfigured",
     "ModelNotFound",
     "ResolvedModel",
+    "ToolSwitches",
     "VisionUnsupported",
     "build_agent",
     "build_model",
     "build_session_state",
+    "effective_tool_switches",
     "reset_session_db",
     "resolve_model",
+    "run_toolkits",
     "session_db_path",
     "session_db",
+    "tool_prompt_sections",
     "tool_factory",
 ]
 
@@ -165,6 +174,9 @@ DEFAULT_MAX_PROMPT_CHARS = 40000
 #: The operator's timezone. Indian markets, and every schedule in this platform,
 #: run on IST. This is not configuration, it is what the exchanges do.
 IST = ZoneInfo("Asia/Kolkata")
+
+#: The refusal for an engine model anywhere but a plain Agent chat turn.
+ENGINE_CHAT_ONLY = "Engines answer in the Agent chat, for now."
 
 
 # ---------------------------------------------------------------------------
@@ -241,6 +253,24 @@ class VisionUnsupported(AgentBuildError):
     status = 400
 
 
+class PdfUnsupported(AgentBuildError):
+    """The turn carries a PDF and the resolved model cannot read one; refused as an image is."""
+
+    kind = ErrorKind.INPUT
+    status = 400
+
+
+class EngineOnlyInChat(AgentBuildError):
+    """The resolved model runs on an engine, which answers only an Agent chat turn.
+
+    The chat route sends an engine row's turn to the engine before it builds
+    anything, so this is reached only from another surface or route.
+    """
+
+    kind = ErrorKind.INPUT
+    status = 400
+
+
 class AgnoNotInstalled(AgentBuildError):
     """The optional `agno` dependency is not installed."""
 
@@ -263,7 +293,7 @@ def _require_agno() -> tuple[type, type, type]:
     """Import the agno classes this module builds with.
 
     Returns:
-        The ``Agent``, ``LiteLLM`` and ``SqliteDb`` classes.
+        The ``Agent`` class, :func:`litellm_model.model_class` and ``SqliteDb``.
 
     Raises:
         AgnoNotInstalled: When the package is not installed, carrying the
@@ -272,13 +302,14 @@ def _require_agno() -> tuple[type, type, type]:
     try:
         from agno.agent import Agent
         from agno.db.sqlite import SqliteDb
-        from agno.models.litellm import LiteLLM
+
+        model_cls = litellm_model.model_class()
     except ImportError as exc:
         raise AgnoNotInstalled(
             "The agent module requires the 'agno' package, which is not installed. "
             "Install it with: uv add agno"
         ) from exc
-    return Agent, LiteLLM, SqliteDb
+    return Agent, model_cls, SqliteDb
 
 
 # ---------------------------------------------------------------------------
@@ -311,6 +342,7 @@ class ResolvedModel:
         supports_vision: Resolved against LiteLLM, not the raw column. The
             operator's checkbox only decides for a model LiteLLM has never
             heard of.
+        supports_pdf: Whether LiteLLM says the model reads a PDF file part.
         tools_unreliable: Operator-set flag. A tool-driven agent has to know.
         is_default: Whether this is the ``is_default`` row.
         has_key: Whether a key is stored for this model or its provider.
@@ -330,6 +362,7 @@ class ResolvedModel:
     is_default: bool
     has_key: bool
     secret_name: str | None
+    supports_pdf: bool = False
 
 
 def resolve_model(model_id: int | str | None = None) -> ResolvedModel:
@@ -351,6 +384,7 @@ def resolve_model(model_id: int | str | None = None) -> ResolvedModel:
         ModelNotFound: The named model is not registered.
         ModelDisabled: The named model is registered but switched off.
         ModelNotConfigured: No model was named and no enabled default exists.
+        EngineOnlyInChat: The model runs on an engine.
         MissingCredential: The provider needs a key and none is stored.
         InvalidModelConfig: The row does not describe a usable model.
     """
@@ -376,6 +410,8 @@ def resolve_model(model_id: int | str | None = None) -> ResolvedModel:
             )
 
     kind = str(row.provider_kind or "").strip()
+    if kind == agent_db.ENGINE_PROVIDER_KIND:
+        raise EngineOnlyInChat(ENGINE_CHAT_ONLY)
     model_name = str(row.model_name or "").strip()
     base_url = str(row.base_url or "").strip() or None
     row_id = int(row.id)
@@ -383,7 +419,10 @@ def resolve_model(model_id: int | str | None = None) -> ResolvedModel:
 
     # The key is fetched only to learn whether one exists. The plaintext is not
     # returned to the caller and does not leave this function.
-    api_key, secret_name = agent_db.resolve_api_key(row_id, kind)
+    try:
+        api_key, secret_name = agent_db.resolve_api_key(row_id, kind)
+    except SecretUnreadable:
+        raise MissingCredential(unreadable_sentence(f"The API key for {display_name}")) from None
     has_key = bool(api_key)
     del api_key
 
@@ -397,12 +436,8 @@ def resolve_model(model_id: int | str | None = None) -> ResolvedModel:
 
     litellm_id = litellm_model_id(kind, model_name)
 
-    # A subscription model has no key to validate, so the gate above passes it
-    # and this one has to hold. Without it the run reaches LiteLLM with nothing
-    # to authenticate with, and `Authenticator.get_access_token` falls through to
-    # `_login_device_code`, which prints a code to stdout nobody is reading and
-    # then polls for fifteen minutes on the run thread. `ensure_ready` does no
-    # network work at all, so it is safe here on the green side.
+    # A plan model has no key to validate, so the gate above passes it and this
+    # one refuses before the stream starts. `ensure_ready` does no network work.
     if chatgpt_oauth.is_subscription_model(litellm_id):
         ready, reason = chatgpt_oauth.ensure_ready()
         if not ready:
@@ -420,6 +455,7 @@ def resolve_model(model_id: int | str | None = None) -> ResolvedModel:
         supports_reasoning=reasoning_capable(litellm_id, bool(row.supports_reasoning)),
         default_reasoning_effort=str(row.default_reasoning_effort or "off").strip().lower(),
         supports_vision=vision_capable(litellm_id, bool(row.supports_vision)),
+        supports_pdf=pdf_capable(litellm_id),
         tools_unreliable=bool(row.tools_unreliable),
         is_default=bool(row.is_default),
         has_key=has_key,
@@ -525,8 +561,8 @@ def _register_chatgpt_models() -> None:
     """Teach LiteLLM about the ChatGPT plan models its registry omits.
 
     Idempotent and cheap after the first call. Silent on failure: the
-    supplement is a convenience, and the models LiteLLM does ship are
-    unaffected either way. See `services/agent/chatgpt_models.py`.
+    supplement only adds capability metadata, and the models LiteLLM does ship
+    are unaffected either way.
     """
     try:
         from services.agent import chatgpt_models, litellm_loader
@@ -547,6 +583,54 @@ def _register_chatgpt_models() -> None:
     # arguments only in the closing event, which LiteLLM drops; without this a
     # question naming two instruments fails every call in the batch.
     litellm_tool_args.install()
+
+
+#: Providers whose API takes explicit cache breakpoints for Claude models. A
+#: model on any other provider either caches on its own (OpenAI) or has no cache,
+#: and a ``cache_control`` field sent to one that does not know it can be refused,
+#: so nothing is injected for them.
+_PROMPT_CACHE_PROVIDERS = frozenset({"anthropic", "bedrock", "vertex_ai", "openrouter"})
+
+
+def prompt_cache_points(litellm_id: str) -> list[dict[str, Any]]:
+    """The cache breakpoints to inject for one model, or none.
+
+    Every model call in a turn re-sends the same tool definitions and system
+    prompt (about 47,000 tokens), and a turn that searches and reads a page makes
+    several calls. A cache breakpoint lets the provider read that prefix back at a
+    fraction of the price and time instead of processing it again.
+
+    Anthropic reads its prefix in the order tools, system, messages, and a
+    breakpoint caches everything before it, so three are used:
+
+    * on the tool definitions, about 80 percent of the block and the part that
+      almost never changes, so it stays cached even when the system prompt text
+      moves on (an analyzer mode change moves it);
+    * on the system message, which adds the prompt itself when it is unchanged;
+    * on the last message, so each later call in the turn reuses everything the
+      call before it already sent, the tool results included.
+
+    LiteLLM injects them and enforces the provider's four-breakpoint limit.
+
+    Args:
+        litellm_id: The id LiteLLM is addressed with, such as
+            ``anthropic/claude-haiku-5-5``.
+
+    Returns:
+        The injection points for a Claude model on a provider that takes them,
+        otherwise an empty list.
+    """
+    name = (litellm_id or "").strip().lower()
+    provider = name.split("/", 1)[0]
+    if provider not in _PROMPT_CACHE_PROVIDERS:
+        return []
+    if provider != "anthropic" and "claude" not in name and "anthropic" not in name:
+        return []
+    return [
+        {"location": "tool_config"},
+        {"location": "message", "role": "system"},
+        {"location": "message", "index": -1},
+    ]
 
 
 def build_model(resolved: ResolvedModel, *, reasoning_effort: str | None = None) -> LiteLLM:
@@ -571,22 +655,24 @@ def build_model(resolved: ResolvedModel, *, reasoning_effort: str | None = None)
             construction, which is what a concurrent delete looks like.
         InvalidModelConfig: When the row cannot be turned into model kwargs.
     """
-    # LiteLLM's registry omits several models the ChatGPT subscription serves,
-    # and an unregistered one is not merely unlisted: it is routed to the
-    # chat-completions bridge and comes back as a Cloudflare interstitial. Done
-    # here rather than in `chatgpt_oauth.ensure_ready`, which must stay free of
-    # network work and of importing litellm, and rather than only in
-    # `catalog._build`, which a run resolving a stored row never reaches.
     _register_chatgpt_models()
 
     _agent_cls, litellm_cls, _db_cls = _require_agno()
+
+    if chatgpt_oauth.is_subscription_model(resolved.litellm_id):
+        return _build_plan_model(resolved, reasoning_effort)
 
     # Nothing is decrypted for a provider that stores no key. `ollama` is the
     # case that matters: it needs none, and a decryption that cannot succeed is
     # a plaintext credential brought into a frame for no reason.
     api_key = None
     if resolved.has_key:
-        api_key = agent_db.get_api_key_for_model(resolved.id, resolved.provider_kind)
+        try:
+            api_key = agent_db.get_api_key_for_model(resolved.id, resolved.provider_kind)
+        except SecretUnreadable:
+            raise MissingCredential(
+                unreadable_sentence(f"The API key for {resolved.display_name}")
+            ) from None
         if not api_key:
             raise MissingCredential(
                 f"The API key for {resolved.display_name} could not be read. "
@@ -616,6 +702,10 @@ def build_model(resolved: ResolvedModel, *, reasoning_effort: str | None = None)
     # covers it.
     kwargs.setdefault("request_params", {})["_skip_mcp_handler"] = True
 
+    cache_points = prompt_cache_points(resolved.litellm_id)
+    if cache_points:
+        kwargs.setdefault("request_params", {})["cache_control_injection_points"] = cache_points
+
     kwargs["name"] = resolved.display_name
 
     try:
@@ -636,7 +726,43 @@ def build_model(resolved: ResolvedModel, *, reasoning_effort: str | None = None)
         agent_db.mark_secret_used(resolved.secret_name)
 
     logger.info(
-        "Agent model resolved: %s (%s, reasoning=%s)",
+        "Agent model resolved: %s (%s, reasoning=%s, prompt cache=%s)",
+        resolved.display_name,
+        resolved.litellm_id,
+        effort or "off",
+        "on" if cache_points else "off",
+    )
+    return model
+
+
+def _build_plan_model(resolved: ResolvedModel, reasoning_effort: str | None) -> LiteLLM:
+    """The model for a ChatGPT plan row; no key is decrypted and no token read.
+
+    Args:
+        resolved: A resolved ``chatgpt/`` row.
+        reasoning_effort: Effort the request asked for, if any.
+
+    Returns:
+        A ``chatgpt_plan`` model, an ``agno.models.litellm.LiteLLM``.
+
+    Raises:
+        InvalidModelConfig: When the model cannot be built.
+    """
+    request_params: dict[str, Any] = {"_skip_mcp_handler": True}
+    effort = _reasoning_effort(resolved, reasoning_effort)
+    if effort:
+        request_params["reasoning_effort"] = effort
+    try:
+        model = chatgpt_plan.build_model(
+            resolved.litellm_id, name=resolved.display_name, request_params=request_params
+        )
+    except Exception as exc:
+        logger.error("Agent model %s could not be built: %s", resolved.display_name, str(exc))
+        raise InvalidModelConfig(
+            f"The model {resolved.display_name} could not be built: {exc}"
+        ) from None
+    logger.info(
+        "Agent model resolved: %s (%s on a ChatGPT plan, reasoning=%s)",
         resolved.display_name,
         resolved.litellm_id,
         effort or "off",
@@ -769,23 +895,59 @@ def build_session_state(context: ToolContext, **extra: Any) -> dict[str, Any]:
     Returns:
         A JSON-safe mapping.
     """
+    switches = effective_tool_switches(context)
     state: dict[str, Any] = {
         "surface": context.surface,
-        "trading_enabled": _effective_trading_enabled(context.trading_enabled),
+        "trading_enabled": switches.trading,
         # Per turn, and persisted here because it has to survive into the run
         # the tool factory rebuilds. A resumed run reads it back off the same
         # state, so a turn sent with search off cannot get the search tools
         # handed to it when the operator approves a pending order.
         "web_search_enabled": bool(context.web_search_enabled),
-        # Resolved here, in the request, so the tool factory on the agent's
-        # thread reads a boolean rather than the database.
-        "mcp_enabled": _effective_mcp_enabled(context.mcp_enabled, context.surface),
+        "mcp_enabled": switches.mcp,
         "analyzer_mode": bool(context.analyzer_mode),
+        # Read back by this run's tool factory. agno 3.0.5 resumes a paused run
+        # with an empty state, so a resumed run takes paper from what its
+        # question stored instead.
+        "paper": bool(context.paper),
         "conversation_id": context.conversation_id,
         "user_id": context.user_id,
     }
     state.update(extra)
     return state
+
+
+@dataclass(frozen=True)
+class ToolSwitches:
+    """Whether a run gets the order tools and the MCP connector tools.
+
+    Attributes:
+        trading: The run asked for trading and the operator's setting allows it.
+        mcp: The run asked for the connectors, the operator's switch allows
+            them, and at least one is enabled on the run's surface.
+    """
+
+    trading: bool
+    mcp: bool
+
+
+def effective_tool_switches(context: ToolContext) -> ToolSwitches:
+    """AND what a run asked for with what the database allows, failing closed.
+
+    The one place both the agno tool factory and the engine bridge decide
+    whether a run gets order tools and connector tools: a context carries only
+    what the session asked for, and asking is never enough on its own.
+
+    Args:
+        context: The run's tool context.
+
+    Returns:
+        The :class:`ToolSwitches` for the run.
+    """
+    return ToolSwitches(
+        trading=_effective_trading_enabled(context.trading_enabled),
+        mcp=_effective_mcp_enabled(context.mcp_enabled, context.surface),
+    )
 
 
 def _effective_mcp_enabled(context_flag: Any, surface: str) -> bool:
@@ -806,21 +968,31 @@ def _effective_mcp_enabled(context_flag: Any, surface: str) -> bool:
     """
     from services.agent.mcp.registry import servers_for_surface
 
-    if not bool(context_flag) or not servers_for_surface(surface):
+    if not bool(context_flag):
         return False
     try:
+        if not servers_for_surface(surface):
+            return False
         return bool(settings.is_mcp_enabled(fresh=True))
     except Exception:
-        logger.exception("Could not read the agent MCP setting; withholding the MCP tools")
+        logger.exception("Could not read the MCP connectors or switch; withholding the MCP tools")
         return False
 
 
-def _mcp_section(surface: str, state: Mapping[str, Any]) -> prompts.PromptSection | None:
+def _mcp_section(
+    surface: str,
+    state: Mapping[str, Any],
+    *,
+    approvals: bool = True,
+    connectors: Collection[str] | None = None,
+) -> prompts.PromptSection | None:
     """The MCP prompt section, when this run is offered the MCP toolkit.
 
     Args:
         surface: The run's surface.
         state: The session state just built, which carries ``mcp_enabled``.
+        approvals: The run can ask the operator to approve a call.
+        connectors: The connector keys the run's bot may reach, None for every one.
 
     Returns:
         The section, or None when the toolkit is withheld from this run.
@@ -829,7 +1001,72 @@ def _mcp_section(surface: str, state: Mapping[str, Any]) -> prompts.PromptSectio
         return None
     from services.agent.mcp.prompt import mcp_prompt_section
 
-    return mcp_prompt_section(surface)
+    return mcp_prompt_section(surface, approvals=approvals, connectors=connectors)
+
+
+def tool_prompt_sections(
+    context: ToolContext, *, approvals: bool = True
+) -> list[prompts.PromptSection]:
+    """The connector and web source sections a run with these tools is taught.
+
+    Args:
+        context: The run's tool context, as the session asked.
+        approvals: The run can ask the operator to approve a call; an engine
+            turn cannot yet, so it is not taught ``request_mcp_action``.
+
+    Returns:
+        The sections for the toolkits the run is offered, in prompt order.
+    """
+    return _tool_sections(
+        context.surface,
+        build_session_state(context),
+        approvals=approvals,
+        connectors=context.connectors,
+    )
+
+
+def _tool_sections(
+    surface: str,
+    state: Mapping[str, Any],
+    *,
+    approvals: bool = True,
+    connectors: Collection[str] | None = None,
+) -> list[prompts.PromptSection]:
+    """The MCP section, then the web sources section, each only when its tools are offered.
+
+    A section that cannot be built costs its own text, never the run.
+    """
+    sections: list[prompts.PromptSection] = []
+    try:
+        section = _mcp_section(surface, state, approvals=approvals, connectors=connectors)
+        if section is not None:
+            sections.append(section)
+    except Exception:
+        logger.exception("The agent MCP section could not be built; continuing without it")
+    try:
+        web_section = _web_section(state)
+        if web_section is not None:
+            sections.append(web_section)
+    except Exception:
+        logger.exception("The agent web sources section could not be built; continuing without it")
+    return sections
+
+
+def _web_section(state: Mapping[str, Any]) -> prompts.PromptSection | None:
+    """The web sources section, when this run is offered the web tools.
+
+    Args:
+        state: The session state just built, which carries ``web_search_enabled``.
+
+    Returns:
+        The section, or None when the web tools are withheld or no source is
+        preferred.
+    """
+    if not state.get("web_search_enabled"):
+        return None
+    from services.agent.web_prompt import web_prompt_section
+
+    return web_prompt_section(settings.get_preferred_sources())
 
 
 def _effective_trading_enabled(session_flag: Any) -> bool:
@@ -893,31 +1130,82 @@ def tool_factory(context: ToolContext) -> Callable[..., list[Any]]:
         run_context_id = getattr(run_context, "run_id", None) or context.run_id
         session_id = getattr(run_context, "session_id", None) or context.session_id
 
-        per_run = ToolContext.from_session_state(
+        asked = ToolContext.from_session_state(
             state,
             api_key=context.api_key,
             conversation_id=state.get("conversation_id", context.conversation_id),
             surface=state.get("surface", context.surface),
             user_id=state.get("user_id", context.user_id),
             analyzer_mode=state.get("analyzer_mode", context.analyzer_mode),
-            trading_enabled=_effective_trading_enabled(
-                state.get("trading_enabled", context.trading_enabled)
-            ),
+            paper=bool(state.get("paper", context.paper)),
+            trading_enabled=bool(state.get("trading_enabled", context.trading_enabled)),
             web_search_enabled=bool(state.get("web_search_enabled", context.web_search_enabled)),
-            # The context carries the value build_session_state already ANDed
-            # with the operator's setting (see build_agent), so falling back to
-            # it reads no database here. agno's run state does not carry these
-            # keys: defaulting to False here withheld the MCP tools from every
-            # real run while the toolkit tests, which call the factory
-            # directly, passed.
+            # agno's run state does not carry these keys, so the fallback is
+            # the context build_agent made from the session state, never False:
+            # False would withhold the MCP tools from every real run.
             mcp_enabled=bool(state.get("mcp_enabled", context.mcp_enabled)),
             run_id=run_context_id,
             session_id=session_id,
             extras=context.extras,
+            toolkits=context.toolkits,
+            connectors=context.connectors,
+            bot_id=context.bot_id,
+            bot_setup=context.bot_setup,
         )
-        return agent_tools.build_toolkits(per_run)
+        from services.agent import tool_directory
+
+        return tool_directory.as_sent(asked.surface, run_toolkits(asked))
 
     return build_tools
+
+
+#: The toolkits an engine is offered through the bridge: reads, drawing, the
+#: connectors and, only for a turn that can ask the trader, the order tools.
+ENGINE_TOOLKITS: frozenset[str] = frozenset(
+    {
+        "orders",
+        "market",
+        "account",
+        "symbols",
+        "options",
+        "instrument",
+        "indicators",
+        "viz",
+        "sdk_guide",
+        "websearch",
+        "mcp",
+        "memory",
+    }
+)
+
+
+def run_toolkits(context: ToolContext, *, engine: bool = False, orders: bool = False) -> list[Any]:
+    """Build the toolkits a run may use, once :func:`effective_tool_switches` has decided.
+
+    The one place the agno tool factory and the engine bridge build toolkits.
+    ``context`` carries what the run asked for; the switches AND it with the
+    database. An engine run is held to :data:`ENGINE_TOOLKITS`, and gets the
+    order tools only with ``orders``: its bridge can ask the trader and its CLI
+    waits long enough for the answer.
+
+    Args:
+        context: The run's tool context.
+        engine: Build for the engine bridge rather than an agno run.
+        orders: With ``engine``, offer the order tools while trading is on.
+
+    Returns:
+        The toolkit instances.
+
+    Raises:
+        RuntimeError: agno is not installed.
+    """
+    switches = effective_tool_switches(context)
+    per_run = replace(
+        context,
+        trading_enabled=switches.trading and (orders or not engine),
+        mcp_enabled=switches.mcp,
+    )
+    return agent_tools.build_toolkits(per_run, only=ENGINE_TOOLKITS if engine else None)
 
 
 # ---------------------------------------------------------------------------
@@ -932,12 +1220,11 @@ def build_agent(
     session_id: str | None = None,
     reasoning_effort: str | None = None,
     extra_sections: Iterable[prompts.PromptSection] = (),
-    extra_runtime_lines: Sequence[str] = (),
     require_vision: bool = False,
+    require_pdf: bool = False,
     tool_call_limit: int = DEFAULT_TOOL_CALL_LIMIT,
     num_history_runs: int = DEFAULT_NUM_HISTORY_RUNS,
     max_prompt_chars: int | None = DEFAULT_MAX_PROMPT_CHARS,
-    now: datetime | None = None,
 ) -> Agent:
     """Build the agent for one run.
 
@@ -954,15 +1241,14 @@ def build_agent(
         reasoning_effort: ``off``, ``low``, ``medium`` or ``high`` for this run,
             overriding the row and the platform setting.
         extra_sections: Prompt sections the surface adds or replaces.
-        extra_runtime_lines: Extra bullets for the session section of the
-            prompt, such as the chart's current symbol and interval.
         require_vision: True when the turn carries an image. The build is
             refused, by name, on a model that cannot read one.
+        require_pdf: True when the turn carries a PDF, refused the same way on
+            a model that cannot read one.
         tool_call_limit: Maximum tool calls for the whole run.
         num_history_runs: How many previous runs are replayed into context.
         max_prompt_chars: Budget for the system prompt. The pinned security
             rules are never trimmed.
-        now: Current time for the prompt. Defaults to now in IST.
 
     Returns:
         A configured agno ``Agent``, ready for ``run(stream=True)``.
@@ -985,6 +1271,11 @@ def build_agent(
             f"{resolved.display_name} cannot read images. Remove the image, or "
             "choose a model that supports vision."
         )
+    if require_pdf and not resolved.supports_pdf:
+        raise PdfUnsupported(
+            f"{resolved.display_name} cannot read PDF files. Remove the PDF, or "
+            "choose a model that reads them."
+        )
 
     model = build_model(resolved, reasoning_effort=reasoning_effort)
 
@@ -1004,25 +1295,17 @@ def build_agent(
     except Exception:
         logger.exception("The agent skills section could not be built; continuing without it")
 
-    # The external data servers, taught only to a run that is offered the MCP
-    # toolkit. Generated from the registry; no network work.
-    mcp_sections: list[prompts.PromptSection] = []
-    try:
-        section = _mcp_section(context.surface, state)
-        if section is not None:
-            mcp_sections.append(section)
-    except Exception:
-        logger.exception("The agent MCP section could not be built; continuing without it")
+    tool_sections = _tool_sections(context.surface, state, connectors=context.connectors)
 
     system_prompt = prompts.build_system_prompt(
         surface=context.surface,
         trading_enabled=bool(state["trading_enabled"]),
         analyzer_mode=bool(state["analyzer_mode"]),
-        now=now or datetime.now(IST),
+        paper=bool(state["paper"]),
         override=settings.get_system_prompt_override(),
-        extra_sections=[*skill_sections, *mcp_sections, *extra_sections],
-        extra_runtime_lines=extra_runtime_lines,
+        extra_sections=[*skill_sections, *tool_sections, *extra_sections],
         max_chars=max_prompt_chars,
+        toolkits=context.toolkits,
     )
 
     agent = agent_cls(

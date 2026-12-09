@@ -71,21 +71,26 @@ def get_margin_data(auth_token):
 
         # Process and return the margin data.
         #
-        # "availablecash" is cash only. Collateral is reported as its own field,
-        # so folding it into availablecash double-counts (issue #1582 -- same bug
-        # class fixed for other brokers there, never touched here).
+        # "availablecash" is the cash free for new orders: it drops when an order
+        # blocks margin and comes back when the margin is released
+        # (docs/api/account-services/funds.md, QA check FN-03). It is cash only:
+        # collateral is reported as its own field (#1582, #1955).
         #
-        # Kotak's cash-balance field in /quick/user/limits is "CollateralValue"
-        # -- misleadingly named: it does NOT track pledged collateral. Verified on
-        # a real account before and after pledging two holdings: CollateralValue
-        # stayed on cash (179542.8 both times), "Collateral" carried the
-        # pledged-shares margin (0 -> 222565.5), and "Net" == CollateralValue +
-        # Collateral - MarginUsed (179542.8 + 222565.5 - 0.2 = 402108.1, matching
-        # the Kotak app's "Available margin"). "RmsPayInAmt - RmsPayOutAmt" is
-        # only the current day's fund pay-in/pay-out delta -- 0 unless the account
-        # was funded that same day -- so it is not a cash source either.
-        cash = float(margin_data.get("CollateralValue", 0))
+        # Kotak's "Net" is the Kotak app's "Available" / "Available margin":
+        #   Net = CollateralValue + RmsPayInAmt - RmsPayOutAmt + Collateral - MarginUsed
+        # "CollateralValue" is the cash balance (despite its name it does not
+        # move when holdings are pledged), "RmsPayInAmt" / "RmsPayOutAmt" are
+        # the day's deposits and withdrawals until they settle, and "Collateral"
+        # is the margin from pledged shares. Measured replies:
+        #   pledged account: 179542.8 + 0 - 0 + 222565.5 - 0.2 = 402108.1
+        #   same-day deposit (#2224): 1040 + 300000 - 0 + 0 - 0 = 301040
+        #   margin in use: 141 + 0 - 0 + 0 - 4.756 = 136.244
+        # So Net - Collateral is the cash after the margin in use, with the
+        # day's deposits and withdrawals counted. CollateralValue alone left a
+        # same-day deposit out (#2224, #2424: 74.58 where the app showed over
+        # 10,000) and never dropped with margin.
         collateral = float(margin_data.get("Collateral", 0))
+        cash = float(margin_data.get("Net", 0)) - collateral
 
         processed_margin_data = {
             "availablecash": f"{cash:.2f}",

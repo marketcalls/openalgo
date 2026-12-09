@@ -90,8 +90,11 @@ export default function TrafficDashboard() {
 
   const handleRefresh = async () => {
     setIsRefreshing(true)
-    await fetchData()
-    setIsRefreshing(false)
+    try {
+      await fetchData()
+    } finally {
+      setIsRefreshing(false)
+    }
     showToast.success('Data refreshed', 'monitoring')
   }
 
@@ -244,6 +247,7 @@ export default function TrafficDashboard() {
                       </TableRow>
                     ) : (
                       filteredLogs.map((log, index) => (
+                        // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- the server sends these rows with no id, and a row holds no state: every cell renders from its log line
                         <TableRow key={index}>
                           <TableCell className="text-sm">{log.timestamp}</TableCell>
                           <TableCell>

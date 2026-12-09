@@ -4,6 +4,7 @@ import gzip
 import io
 import json
 import os
+import re
 import shutil
 
 import numpy as np
@@ -82,6 +83,25 @@ def copy_from_dataframe(df):
         db_session.rollback()
 
 
+def replace_symtoken_table(df):
+    """Swap the master contract in one transaction.
+
+    The delete and the insert commit together, so a failed insert rolls back
+    to the previous contract instead of leaving symtoken empty or half-filled.
+    Every row is inserted, as copy_from_dataframe did on the freshly emptied
+    table: the same token can appear on more than one exchange.
+    """
+    records = df.to_dict(orient='records')
+    try:
+        SymToken.query.delete()
+        db_session.bulk_insert_mappings(SymToken, records)
+        db_session.commit()
+        logger.info(f'Replaced symtoken table with {len(records)} records')
+    except Exception:
+        db_session.rollback()
+        raise
+
+
 def download_csv_zerodha_data(output_path):
     """
     Downloads the CSV file from Zerodha using Auth Credentials, saves it to the specified path and convert.
@@ -155,6 +175,45 @@ def reformat_symbol(row):
     return symbol
 
 
+# NSE series in which a company's own units trade outside EQ. Kite keeps the
+# series on the tradingsymbol of these (HFCL-BE, EMBASSY-RR, GOLDSTAR-ST),
+# while OpenAlgo's equity symbol is the bare exchange symbol, as NSE lists it
+# (Symbol HFCL, Series BE). The Sahi plugin strips every non-EQ series the
+# same way, and the Noren plugins strip -BE. brsymbol
+# keeps Kite's tradingsymbol unchanged: every order, quote, history and margin
+# call sends get_br_symbol(), and every book maps back with get_oa_symbol().
+# Not stripped: the debt and government security series (SG, GS, TB, N0 and
+# the like), and -RL, whose bare names exist as rows of their own.
+_NSE_SERIES_SUFFIXES = ('BE', 'BZ', 'RR', 'IV', 'SM', 'ST')
+_NSE_SERIES_RE = re.compile(r'^(.+)-(?:' + '|'.join(_NSE_SERIES_SUFFIXES) + r')$')
+
+
+def strip_nse_series_suffix(df):
+    """Give NSE cash rows traded outside the EQ series their bare symbol.
+
+    Only the OpenAlgo ``symbol`` changes; ``brsymbol`` stays Kite's
+    tradingsymbol. A row keeps its suffix when the bare name is already
+    another row's symbol, or when two suffixed rows would claim the same bare
+    name, so no two NSE rows ever share a symbol.
+    """
+    is_cash = (df['exchange'] == 'NSE') & (df['instrumenttype'] == 'EQ')
+    bases = df.loc[is_cash, 'symbol'].astype(str).str.extract(_NSE_SERIES_RE)[0]
+    suffixed = bases.notna()
+    if not suffixed.any():
+        return df
+
+    taken = set(df.loc[is_cash, 'symbol'])
+    claims = bases[suffixed].value_counts()
+    strip = suffixed & bases.map(lambda b: isinstance(b, str) and b not in taken and claims[b] == 1)
+
+    df.loc[strip[strip].index, 'symbol'] = bases[strip]
+    kept = int(suffixed.sum() - strip.sum())
+    logger.info(
+        f"NSE series suffix removed from {int(strip.sum())} symbols"
+        + (f", kept on {kept} whose bare name is already in use" if kept else "")
+    )
+    return df
+
 
 def process_zerodha_csv(path):
     """
@@ -216,6 +275,7 @@ def process_zerodha_csv(path):
 
     df['brsymbol'] = df['symbol']
     df['symbol'] = df.apply(reformat_symbol, axis=1)
+    df = strip_nse_series_suffix(df)
     df['brexchange'] = df['_kite_exchange']
     df = df.drop(columns=['_kite_exchange'])
 
@@ -433,19 +493,23 @@ def master_contract_download():
         download_csv_zerodha_data(output_path)
         token_df = process_zerodha_csv(output_path)
         delete_zerodha_temp_data(output_path)
-        #token_df['token'] = pd.to_numeric(token_df['token'], errors='coerce').fillna(-1).astype(int)
+        if token_df is None or token_df.empty:
+            raise Exception(
+                'The Zerodha instrument file had no usable rows. '
+                'Your existing symbols were kept; try the download again.'
+            )
 
-        #token_df = token_df.drop_duplicates(subset='symbol', keep='first')
-
-        delete_symtoken_table()  # Consider the implications of this action
-        copy_from_dataframe(token_df)
+        # Delete and insert in one transaction: a failed insert rolls back
+        # to the existing symbols instead of leaving the table empty.
+        replace_symtoken_table(token_df)
 
         return socketio.emit('master_contract_download', {'status': 'success', 'message': 'Successfully Downloaded'})
 
 
     except Exception as e:
         logger.info(f"{str(e)}")
-        return socketio.emit('master_contract_download', {'status': 'error', 'message': str(e)})
+        socketio.emit('master_contract_download', {'status': 'error', 'message': str(e)})
+        raise
 
 
 def search_symbols(symbol, exchange):

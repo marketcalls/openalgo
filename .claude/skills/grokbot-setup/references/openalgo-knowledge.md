@@ -6,8 +6,10 @@ a response field, a limit), open the cited doc and use that.
 
 Sources, read Oct 17, 2026: the repo (`README.md`, `CLAUDE.md`, `docs/`,
 `.sample.env`, `.claude/skills/`), docs.openalgo.in, openalgo.in,
-openalgo.in/charts, openalgo.in/script, and the installed `openalgo` SDK 2.0.5 in
-`/workspace/pyenv`. Grok Bot's working notes in `/workspace/reference/`
+openalgo.in/charts, openalgo.in/script, and the `openalgo` SDK at the version
+pinned in `pyproject.toml` (2.4.1; the SDK facts in sections 7 and 18 were
+checked against that package). Keep `/workspace/pyenv` on the same pin. Grok
+Bot's working notes in `/workspace/reference/`
 (`openalgo-overview.md`, `openalgo-api.md`, `openalgo-symbols.md`,
 `openalgo-indicators.md`, `openalgo-claude-skills.md`) carry longer detail.
 
@@ -53,7 +55,7 @@ openalgo.in/charts, openalgo.in/script, and the installed `openalgo` SDK 2.0.5 i
 | Internal service layer (code edits only) | `docs/prompt/services_documentation.md` |
 | Indicators (`ta`) | `docs/prompt/indicators/`; docs.openalgo.in `/trading-platform/python/indicators` |
 | User guide (setup to integrations, 01-32) | `docs/userguide/README.md` |
-| Design docs 00-56 (incl. 30 upgrade procedure) | `docs/design/` (mirrored at docs.openalgo.in `/developers/design-documentation`) |
+| Design docs (30 is the upgrade procedure) | `docs/design/README.md` indexes them (mirrored at docs.openalgo.in `/developers/design-documentation`) |
 | Upgrade and recovery | `upgrade/README.md`, `docs/design/30-upgrade-procedure/README.md` |
 | Releases and changelog | `docs/releases/`, `docs/CHANGELOG.md` |
 
@@ -64,15 +66,15 @@ installed package disagree, test against the package (section 18).
 
 - Free, open source (AGPL-3.0), self-hosted trading platform: Python Flask
   backend, React 19 frontend. Single user, one broker session per instance.
-- 36 broker plugin folders under `broker/` plus `dhan_sandbox` (37 codes in
-  `VALID_BROKERS`); docs.openalgo.in counts 34 securities brokers, the Dhan
+- 38 broker plugin folders under `broker/` plus `dhan_sandbox` (39 codes in
+  `VALID_BROKERS`, Nov 2026); docs.openalgo.in counted (Oct 2026) 34 securities brokers, the Dhan
   sandbox plugin and Delta Exchange (crypto). Credentials per broker:
   [brokers.md](brokers.md).
 - Several products in one instance, all sharing one broker session and one
   WebSocket feed: Unified API, Python Strategy Host, Flow, Strategy Module and
   RMS, Options and Portfolio tools, Charting Terminal, Scalping Terminal, AI
   Agent; plus the Sandbox engine and Telegram alerts.
-- SDKs: Python (`openalgo`, pinned at 2.0.5 in `pyproject.toml`), and Node.js,
+- SDKs: Python (`openalgo`, pinned at 2.4.1 in `pyproject.toml`), and Node.js,
   Java, Rust, .NET, Go (README); docs site adds R and MATLAB.
 - Requirements (README): Python 3.12+, 2 GB RAM (or 0.5 GB plus 2 GB swap),
   1 GB disk, 1 vCPU. Node only for frontend development; `frontend/dist/` is
@@ -91,7 +93,7 @@ installed package disagree, test against the package (section 18).
 | Request chain | TrafficLogger -> SecurityMiddleware -> CSP -> Flask (CSRF, session) -> API key auth -> service -> broker |
 | Production server | gunicorn, one worker, eventlet by default; gthread opt-in via `OPENALGO_WORKER_CLASS='gthread'` (64 threads) |
 | Dev server | `uv run app.py` (Flask-SocketIO, plain threading); on the box run it under `script` for a TTY |
-| Session expiry | Indian brokers about 3:00 AM IST (`SESSION_EXPIRY_TIME='03:00'`); crypto uses `DISABLE_SESSION_EXPIRY='true'` |
+| Session expiry | Indian brokers about 3:00 AM IST (`SESSION_EXPIRY_TIME='03:00'`); a logged-in crypto broker does not expire, because OpenAlgo reads its type from the plugin (`utils/session.py`); `DISABLE_SESSION_EXPIRY='true'` only forces no expiry for every broker |
 | Secrets | `APP_KEY` (sessions, CSRF), `API_KEY_PEPPER` (password and API key hashing, Fernet KDF input), `FERNET_SALT` (Fernet KDF salt); pepper and salt never change after the account exists |
 | Security stack | Argon2 passwords, Fernet plus PBKDF2 token encryption, TOTP 2FA, rate limits, manual IP ban (security page, route `/logs/security`), CSP/CORS/CSRF, ORM only |
 | Rate limits (`.sample.env`) | `API_RATE_LIMIT` 100/s, `ORDER_RATE_LIMIT` 10/s, `SMART_ORDER_RATE_LIMIT` 10/s, `WEBHOOK_RATE_LIMIT` 100/min, `STRATEGY_RATE_LIMIT` 200/min, login 5/min and 25/hour |
@@ -114,12 +116,12 @@ openalgo-charts and Plotly. Diagram: `docs/architecture-diagram.png`.
 | Options and Portfolio tools | `/tools` | 20 tools (registry `frontend/src/lib/tools.ts`): Option Chain, Greeks, OI Tracker, Max Pain, Vol Surface, GEX, IV Smile, Straddle, Arbitrage, Strategy Builder, Portfolio and SIP Backtesters, Portfolio Analyzer, Sector Rotation and more |
 | Charting Terminal | `/trading` | Built on `openalgo-charts`; line-based chart trading, order dock; up to 7 saved layouts, grids up to 4x2; Scripts, Backtest and Strategies panels for OpenScript; custom JS indicators load at runtime |
 | Scalping Terminal | `/scalping` | Keyboard-driven index options scalping; NRML/MIS only, never CNC; server-side stop, target, trail |
-| AI Agent | `/agent` | Chat over market data, charts, payoffs and `ta` indicators; every order waits for explicit approval; LiteLLM providers, ChatGPT subscription OAuth, or Ollama |
+| AI Agent | `/agent` | Chat over market data, charts, payoffs and `ta` indicators; every order waits for explicit approval; LiteLLM providers, ChatGPT subscription OAuth, Ollama, or one of the operator's own coding-agent CLIs as an engine; MCP connectors (`docs/design/57-agent-engines/`) |
 | Sandbox (API Analyzer) | `/analyzer`, `/sandbox`, `/sandbox/mypnl`, `/logs/sandbox` | 1 Crore sandbox capital, real prices, MARKET/LIMIT/SL/SL-M, margin with leverage, auto square-off, separate `sandbox.db` |
 | Action Center | `/action-center` | Semi-Auto mode queue: review, approve, modify, reject; bulk approve; audit trail in IST |
 | Historify | `/historify` | DuckDB market-data warehouse; SDK `history(..., source='db')` reads it; CSV and Parquet export |
 | Monitors | `/logs/latency`, `/logs/traffic`, `/logs/live`, `/pnl-tracker`, `/health` | Latency, traffic and live logs, P&L tracker, health (thresholds in `.env`) |
-| Settings and tools | `/apikey`, `/broker`, `/logs/security`, `/alerts`, `/telegram`, `/whatsapp`, `/slack`, `/discord`, `/playground`, `/platforms`, `/master-contract`, `/search` | API key, broker connect, security log and IP ban (README calls it `/security`), alerts, API playground, platform guides, master contract status, symbol search |
+| Settings and tools | `/apikey`, `/broker`, `/logs/security`, `/alerts`, `/telegram`, `/whatsapp`, `/slack`, `/discord`, `/playground`, `/platforms`, `/master-contract`, `/search` | API key, broker login (`/broker`) and broker keys (`/broker/config`), security log and IP ban (README calls it `/security`), alerts, API playground, platform guides, master contract status, symbol search |
 
 A new page needs three registrations (CLAUDE.md): route in `App.tsx`,
 `blueprints/react_app.py` view, `frontend/src/config/navigation.ts` entry.
@@ -151,9 +153,9 @@ All under `/api/v1`. JSON body with `apikey` (or `X-API-KEY` header). Responses
 | --- | --- | --- |
 | Orders | `placeorder`, `placesmartorder`, `basketorder`, `splitorder`, `modifyorder`, `cancelorder`, `cancelallorder`, `closeposition` | `strategy, symbol, exchange, action, quantity, pricetype, product, price, trigger_price, disclosed_quantity`; smart adds `position_size` (target net position); split adds `splitsize`; modify needs `orderid` |
 | Options orders | `optionsorder`, `optionsmultiorder` | `underlying` + index exchange, `expiry_date` like `25AUG26`, `offset` ATM/ITMn/OTMn, `option_type`, `strike_int`; multi takes `legs[]` (BUY legs placed first) |
-| GTT | `placegttorder`, `modifygttorder`, `cancelgttorder`, `gttorderbook` | `trigger_type` SINGLE or OCO, `triggerprice_sl`, `triggerprice_tg`, `stoploss`, `target`; CNC/NRML only; Zerodha or Dhan (else 501); modify is a full replacement |
+| GTT | `placegttorder`, `modifygttorder`, `cancelgttorder`, `gttorderbook` | `trigger_type` SINGLE or OCO, `triggerprice_sl`, `triggerprice_tg`, `stoploss`, `target`; CNC/NRML only; live GTT only where the broker ships `broker/<code>/api/gtt_api.py` (Angel One, Dhan, Fyers, IndMoney, Pocketful, Rupeezy, Upstox, Zerodha; any other broker answers 501); Sandbox GTT works for every broker; modify is a full replacement |
 | Order info | `orderstatus`, `openposition` | `orderid`; `symbol, exchange, product` |
-| Account | `funds`, `margin`, `orderbook`, `tradebook`, `positionbook`, `holdings` | `margin` takes `positions[]` |
+| Account | `funds`, `margin`, `charges`, `orderbook`, `tradebook`, `positionbook`, `holdings` | `margin` takes `positions[]`; `charges` estimates one order's charges (`docs/api/account-services/charges.md`) |
 | Market data | `quotes`, `multiquotes`, `depth`, `history`, `intervals`, GET `ticker/<symbol>` | `history`: `symbol, exchange, interval, start_date, end_date` (YYYY-MM-DD) |
 | Symbols | `symbol`, `search`, `expiry`, GET `instruments` | `expiry` needs `instrumenttype` futures or options |
 | Options analytics | `optionsymbol`, `optionchain`, `syntheticfuture`, `optiongreeks`, `multioptiongreeks` | chain: `strike_count`, `with_greeks`; Greeks Black-76 off the forward; multi max 50 symbols |
@@ -161,20 +163,22 @@ All under `/api/v1`. JSON body with `apikey` (or `X-API-KEY` header). Responses
 | Analyzer | `analyzer`, `analyzer/toggle`, `pnl/symbols` | `mode` true/false |
 | Chart prefs | GET/POST `chart` | |
 | Utility | `ping` | returns `pong` and broker; 403 without broker session |
+| Analytics | `portfolio/backtest`, `portfolio/tearsheet`, `portfolio/holdings`, GET `portfolio/benchmarks`; `sip/backtest`, GET `sip/frequencies`; `sectorrotation`, GET `sectorrotation/options` | `docs/api/analytics-services/` (`portfolio.md`, `sip.md`, `sectorrotation.md`) |
 | Strategy module | `strategy/list, status, start, stop, close_all, close_leg, runs, orders, events` | `start` needs `mode` sandbox or live (never defaulted; live 409 unless enabled in UI); `stop_pending` does not mean flat |
-| Messaging | `telegram/*` (config, start, stop, webhook, users, broadcast, notify, stats, preferences), `whatsapp/notify`, `slack/notify`, `discord/notify` | Slack and Discord post to the webhook saved on `/slack` or `/discord`, only while the channel is on at `/alerts`; not in the SDK yet |
+| Messaging | `telegram/*` (config, start, stop, webhook, users, broadcast, notify, stats, preferences), `whatsapp/notify`, `slack/notify`, `discord/notify` | Slack and Discord post to the webhook saved on `/slack` or `/discord`, only while the channel is on at `/alerts`; SDK `client.slack(message)` and `client.discord(message)` |
 
 ## 7. Python SDK quick reference
 
-Install on the box with uv (`uv add openalgo`); the docs say pip. All methods
-are keyword-only. Installed 2.0.5 client methods: placeorder, placesmartorder,
+Install on the box with uv (`uv add openalgo`); the docs say pip. Methods are
+keyword-only except `slack` and `discord`, which take the message first. 2.4.1
+client methods: placeorder, placesmartorder,
 optionsorder, optionsmultiorder, basketorder, splitorder, modifyorder,
 cancelorder, cancelallorder, closeposition, orderstatus, openposition,
 placegttorder, modifygttorder, cancelgttorder, gttorderbook, funds, margin,
-orderbook, tradebook, positionbook, holdings, quotes, multiquotes, depth,
-history, intervals, symbol, search, expiry, instruments, holidays, timings,
+charges, ping, orderbook, tradebook, positionbook, holdings, quotes, multiquotes,
+depth, history, intervals, symbol, search, expiry, instruments, holidays, timings,
 optionsymbol, optionchain, optiongreeks, syntheticfuture, analyzerstatus,
-analyzertoggle, telegram, whatsapp, strategylist, strategystatus,
+analyzertoggle, telegram, whatsapp, slack, discord, strategylist, strategystatus,
 strategystart, strategystop, strategycloseall, strategycloseleg, strategyruns,
 strategyorders, strategyevents, connect, disconnect, subscribe_/unsubscribe_
 ltp, quote, depth, orders, get_ltp, get_quotes, get_depth, get_orders.
@@ -199,7 +203,7 @@ client.analyzerstatus(); client.analyzertoggle(mode=True)          # Sandbox on
 Response notes: `openposition` returns quantity as a signed string;
 `funds`/`positionbook` values are strings; `history` and `instruments` return
 DataFrames; `expiry` returns `25-AUG-26` style dates while inputs use `25AUG26`.
-Missing in 2.0.5: no `ping` and no `multioptiongreeks` method (call REST).
+Missing in 2.4.1: no `multioptiongreeks` method (call REST).
 Strategy webhook class: `from openalgo import Strategy; Strategy(host_url,
 webhook_token='oaws_...')` with `.start(mode)`, `.stop()`, `.long_entry()`,
 `.long_exit()`, `.short_entry()`, `.short_exit()`; check `result`
@@ -227,9 +231,11 @@ Running a script on the box:
 - Order updates: `{"action": "subscribe_orders"}` -> `type: "order_update"`
   with `orderid, symbol, exchange, action, quantity, price, trigger_price,
   pricetype, product, order_status, filled_quantity, pending_quantity,
-  average_price, rejection_reason, mode` (`live` or `analyze`). Push feeds for
-  Zerodha, Dhan, Fyers, Upstox, AliceBlue, Definedge, IndMoney, Angel One,
-  Nubra, Arrow, IIFL Capital, Kotak; Groww is polled (`ORDER_POLL_INTERVAL`).
+  average_price, rejection_reason, mode` (`live` or `analyze`). Pushed for every
+  broker in `_BROKER_FACTORIES` in `services/order_update_service.py` (Groww
+  included, over its NATS feed); 5paisa and Samco are polled every
+  `ORDER_POLL_INTERVAL` seconds; any other broker, HDFC Sky and HDFC Securities
+  among them, gets no order updates.
 - Server pings every 20 s (`WS_PING_INTERVAL`, `WS_PING_TIMEOUT`);
   unauthenticated sockets closed after `WS_AUTH_GRACE_SECONDS` (15). After any
   reconnect the client must authenticate and subscribe again.
@@ -298,7 +304,7 @@ API). Downloaded after each broker login.
 
 ## 11. `openalgo.ta` indicators
 
-`from openalgo import ta`; 127 public names; Rust core, no JIT warm-up. Inputs:
+`from openalgo import ta`; 128 public names; Rust core, no JIT warm-up. Inputs:
 NumPy array, pandas Series or list; output matches the input type; multi-output
 returns a tuple. Full signatures: `/workspace/reference/openalgo-indicators.md`
 and `docs/prompt/indicators/`.
@@ -330,8 +336,8 @@ Gotchas:
   `(pivot, r1, s1, r2, s2, r3, s3)`.
 - `frama(high, low, period)` takes high and low, not close.
 - `supertrend` direction: -1 = uptrend, 1 = downtrend. `psar` returns SAR only.
-- `rvi` is the Relative Vigor Index (OHLC in). Relative Volatility Index is not
-  on `ta`.
+- `rvi` is the Relative Vigor Index (OHLC in). The Relative Volatility Index
+  is `rvi_volatility(data, stdev_period=10, rsi_period=14)`, close in.
 - The 13 signal helpers (crossover, crossunder, cross, highest, lowest, change,
   roc, stdev, rising, falling, exrem, flip, valuewhen) always return NumPy
   arrays: index with `[-1]` or wrap in `pd.Series(x, index=df.index)`.
@@ -368,9 +374,18 @@ Gotchas:
 - `strategy()` options: `capital` 100000, `qty` 1, `qtyType`, `pyramiding` 1,
   `fillOn` nextOpen or close, `slippage`, `commission`, `commissionType`,
   `product` intraday or overnight.
-- The server refuses to deploy scripts that call `exit()` or `order.bracket()`,
-  read `session.*`/`date.*`, size in non-units, use `req.timeframe()` or
-  `req.symbol()`, or draw. `kind="time"` inputs are read as UTC in backtest.
+- The server runner refuses a script that calls `exit()` or `order.bracket()`,
+  sizes orders by money or a share of equity (units and lots are accepted), or
+  reads a session fact the runner does not state. The only one it states is
+  `session.isFirstBar`, and that one too is refused where the market calendar
+  holds no session for the exchange. Calendar calls (`date.*`, `session.isIn`
+  and the rest), written times and `req.timeframe()`/`req.symbol()` reads are
+  served in the instrument's zone (`openscript_host/calendar_reader.py`); a
+  script that needs them is refused only where the server cannot read a clock
+  in that zone. Drawing is not refused. The current list is
+  `_check_readable` and `_begin_ledger` in `openscript_host/openscript_runner.py`;
+  the `openscript` skill explains each. `kind="time"` inputs are read as UTC in
+  backtest.
 
 ```
 version 1
@@ -387,9 +402,10 @@ Use the `openscript` skill to write, validate and install scripts.
 
 ## 13. openalgo-charts and chart indicators
 
-- npm `openalgo-charts` (2.6.6 installed on the box): HTML5 canvas library,
-  zero runtime dependencies, Apache-2.0, IST default timezone. 112 indicators,
-  87 drawing tools, 13 chart types (candles, Heikin Ashi, Renko, Range, Point
+- npm `openalgo-charts` (2.7.5, pinned in `frontend/package.json`; keep the
+  box's npm copy on the same version): HTML5 canvas library, zero runtime
+  dependencies, Apache-2.0, IST default timezone. 113 built-in indicators,
+  90 drawing tools, 13 chart types (candles, Heikin Ashi, Renko, Range, Point
   and Figure, Kagi, Line Break, ...), footprint, volume profile, TPO, bar
   replay, trading on chart (order tickets, position lines, depth ladder).
 - Lazy modules: core, `/indicators`, `/draw`, `/widget` (full terminal via
@@ -398,7 +414,7 @@ Use the `openscript` skill to write, validate and install scripts.
   `{time, open, high, low, close, volume}`, live updates via `subscribeBars`.
 - Custom chart indicators: plain JavaScript descriptors in
   `strategies/indicators/*.js`, loaded at runtime (never bundled, not
-  sandboxed, can override the 112 built-ins). Chart indicator ids are
+  sandboxed, can override the 113 built-ins). Chart indicator ids are
   kebab-case (`supertrend`, `bollinger`, `cpr`, ...) and are a separate set
   from `openalgo.ta` and from OpenScript. Use the `chart-indicator` skill; it
   validates against the real library before installing.
@@ -448,8 +464,9 @@ Use the `openscript` skill to write, validate and install scripts.
   and switch the channel on at `/alerts`, which routes order alerts to every
   channel. Send your own text with `POST /api/v1/slack/notify` or
   `/api/v1/discord/notify`, the Flow `slackAlert` and `discordAlert` nodes,
-  or the MCP tools `send_slack_alert` and `send_discord_alert`. No SDK
-  method yet. Guide: `docs/alerts.md`.
+  or the MCP tools `send_slack_alert` and `send_discord_alert`, or the SDK's
+  `client.slack(message)` and `client.discord(message)`. Guide:
+  `docs/alerts.md`.
 - Other clients: Excel, Google Sheets, N8N, MetaTrader, Node, Go, Java, .NET,
   Rust SDKs; OpenAlgo CLI (Go).
 
@@ -462,6 +479,9 @@ Use the `openscript` skill to write, validate and install scripts.
 | `flow-builder` | Building or editing `/flow` workflow JSON; validates against the real importer |
 | `broker-integration` | Adding or modifying a broker plugin (auth, orders, symbols, streaming) |
 | `fd-audit` | After changes touching DB, WebSockets, threads, subprocesses, files or sockets |
+| `python-strategy` | Writing, porting, backtesting or rehearsing a Python strategy for `/python` |
+| `react-audit` | After any change under `frontend/src` (React Doctor) |
+| `trading-chart-check` | Checking the `/trading` chart terminal for the logged-in broker across its exchanges and intervals |
 | `security-audit` | Monthly or pre-release read-only audit (xlsx report) |
 | `verify` | Before claiming a fix or control works: execute, do not reason |
 | `version-bump` | Platform release (`utils/version.py` + `pyproject.toml`) vs SDK pin (dependency lists); never confuse the two |
@@ -497,13 +517,12 @@ Use the `openscript` skill to write, validate and install scripts.
 | `exrem`/`flip`/`valuewhen` keywords | `primary_signals`, `condition_array`, ... | `primary`, `secondary`, `expr`, `array` | Positional or package names |
 | `obv_smoothed` BB tuple | (upper, middle, lower) | docstring says (obv, upper, lower) | Runtime confirms docs order |
 | Flow indicator node | `median_bands`, `ulcerindex`, `vi` unusable | `ta` versions compute in Python | Avoid them in Flow; fine in Python |
-| `multioptiongreeks`, `ping` | REST endpoints exist | No SDK 2.0.5 method | Call REST |
-| `close_all_positions` | used in userguide 20 examples | not in SDK 2.0.5 (method is `closeposition`) | Use `closeposition(strategy=...)` |
+| `multioptiongreeks` | REST endpoint exists | No SDK 2.4.1 method | Call REST |
+| `close_all_positions` | an MCP tool name (`docs/mcp-tool-reference.md`) | not an SDK method (the SDK has `closeposition`) | Use `closeposition(strategy=...)` |
 | `API_RATE_LIMIT` default | `docs/api/README.md`: 50 per second | `.sample.env`: 100 per second | Read the user's `.env` |
 | NCO symbols | DDMMMYY rule | examples `ALUMINI26MAYFUT` have no day | Confirm with `search`/`symbol` |
 | Crypto perpetual suffix | some comments `BTCUSD.P` | served form `BTCUSDFUT` | Use `...FUT` |
 | `/tools` count | docs site may lag | README, CLAUDE.md 20 | 20 (registry) |
 | Flow node count | docs.openalgo.in 61 | openalgo.in 53 | Use the type list in section 14 |
-| Broker count | README 35 + Delta | docs 34 + Dhan sandbox + Delta; `VALID_BROKERS` 37 codes | Use [brokers.md](brokers.md) |
-| Login type labels | `BrokerSelect.tsx` marks Groww, AliceBlue, Zebu, Shoonya as `totp` | backend flow differs | Follow [brokers.md](brokers.md) |
+| Broker count | README: 39 plugins | docs.openalgo.in 34 + Dhan sandbox + Delta (Oct 2026); `broker/` and `VALID_BROKERS` agree with README | Use [brokers.md](brokers.md) |
 | Placeholder secrets | `.sample.env`: auto-rotated on first run | install scripts rotate too | Set explicitly before `/setup` anyway |

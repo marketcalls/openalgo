@@ -159,9 +159,12 @@ export interface PayoffCardProps {
   title?: string
 }
 
+/** One empty list for every spec without legs, so the memo below can hold. */
+const NO_LEGS: PayoffLeg[] = []
+
 export function PayoffCard({ spec, title }: PayoffCardProps) {
   const parsed = (spec ?? null) as PayoffSpec | null
-  const legs = Array.isArray(parsed?.legs) ? parsed.legs : []
+  const legs = Array.isArray(parsed?.legs) ? parsed.legs : NO_LEGS
   const spot = typeof parsed?.spot === 'number' ? parsed.spot : 0
   const currency = parsed?.currency || ''
 

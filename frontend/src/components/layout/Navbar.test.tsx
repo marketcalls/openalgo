@@ -151,7 +151,7 @@ describe('Navbar More menu', () => {
     ])
   })
 
-  it('takes Tradebook and Trading as well below lg', async () => {
+  it('takes Tradebook, Trading and Agent as well below lg', async () => {
     screenWidth(800)
     renderNavbar('/dashboard')
 
@@ -159,6 +159,7 @@ describe('Navbar More menu', () => {
       'Tradebook',
       'Trading',
       'Homework',
+      'Agent',
       'Platforms',
       'Strategies',
       'Stress Test Lab',

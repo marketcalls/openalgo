@@ -78,6 +78,7 @@ See CLAUDE.md, "Nothing may block or be blocked across the eventlet boundary".
 
 from __future__ import annotations
 
+import functools
 import inspect
 import json
 import math
@@ -92,6 +93,8 @@ from decimal import Decimal, InvalidOperation
 from enum import Enum
 from typing import TYPE_CHECKING, Any, NoReturn
 
+from database.agent_vault import mask
+from database.settings_db import paper_trading
 from utils import real_threading
 from utils.logging import get_logger
 
@@ -554,7 +557,8 @@ def redact_arguments(args: Any) -> Any:
 
     Returns:
         The same structure with every value whose key looks like a credential
-        replaced by a fixed marker. Nested mappings are covered too.
+        replaced by a fixed marker, and every saved agent key masked wherever
+        it appears in text. Nested mappings are covered too.
     """
     if isinstance(args, Mapping):
         return {
@@ -567,6 +571,8 @@ def redact_arguments(args: Any) -> Any:
         }
     if isinstance(args, (list, tuple)):
         return [redact_arguments(item) for item in args]
+    if isinstance(args, str):
+        return mask(args)
     return args
 
 
@@ -782,6 +788,21 @@ def call_on_hub(fn: Callable[..., Any], *args: Any, hub_wait: float, **kwargs: A
     return outcome.get("value")
 
 
+def _on_paper(tool: Callable[..., Any]) -> Callable[..., Any]:
+    """``tool``, run inside ``paper_trading``: its orders and reads go to the sandbox.
+
+    ``functools.wraps`` keeps the name, docstring and signature agno builds the
+    tool's schema from, so a paper bot's model sees the same tools.
+    """
+
+    @functools.wraps(tool)
+    def on_paper(*args: Any, **kwargs: Any) -> Any:
+        with paper_trading():
+            return tool(*args, **kwargs)
+
+    return on_paper
+
+
 class OpenAlgoToolkit(Toolkit):
     """Base class for every agent toolkit.
 
@@ -850,7 +871,8 @@ class OpenAlgoToolkit(Toolkit):
         self.user_id = getattr(context, "user_id", None)
         self.surface: str = getattr(context, "surface", "chat") or "chat"
         self.trading_enabled: bool = bool(getattr(context, "trading_enabled", False))
-        self.analyzer_mode: bool = bool(getattr(context, "analyzer_mode", False))
+        self.paper: bool = bool(getattr(context, "paper", False))
+        self.analyzer_mode: bool = bool(getattr(context, "analyzer_mode", False)) or self.paper
         state = getattr(context, "session_state", None)
         self.session_state: dict[str, Any] = dict(state) if isinstance(state, Mapping) else {}
 
@@ -859,7 +881,7 @@ class OpenAlgoToolkit(Toolkit):
                 f"{type(self).__name__} was built with a context carrying no OpenAlgo api_key"
             )
 
-        tool_list = list(tools or [])
+        tool_list = [_on_paper(tool) if self.paper else tool for tool in tools or []]
         self.declared_tools: list[str] = [self._tool_name(tool) for tool in tool_list]
         confirmations = self._normalise_confirmations(requires_confirmation_tools)
 

@@ -471,6 +471,7 @@ function ListBlock({
         className={`space-y-1.5 pl-5 text-sm text-muted-foreground ${ordered ? 'list-decimal' : 'list-disc'}`}
       >
         {items.map((item, index) => (
+          // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- the items are fixed text from the product definitions, never reordered or edited, and an ordered list's steps are identified by their position
           <li key={index}>{item}</li>
         ))}
       </ListTag>

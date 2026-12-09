@@ -5,6 +5,52 @@ Guidance for Claude Code working in this repository. This file carries what is
 constraints, and conventions. Structure, commands, and config are discoverable —
 read them from the repo.
 
+## Rules at a glance
+
+One line per rule; the section in brackets holds the reason and the detail.
+Read that section before changing the area it covers.
+
+**Money and orders**
+
+1. An order path decides once, under the lock, and never on a global switch. [Invariants]
+2. Risk rules (stops, targets, trailing, combined limits) live in `services/risk/` and are never reimplemented. [Invariants]
+3. Sandbox charges come from `sandbox/charges.py` and land in the fill's own commit. [Invariants]
+4. Broker keys: `.env` first, one broker at a time, read when called. A broker login is started by the server and its answer is checked. [Invariants]
+5. A second device logging in never tears down the shared broker feed. The ZeroMQ bus: SUB binds, PUBs connect. [Invariants]
+6. Fail closed. A value that gates an order, an account or a permission and is missing, loading or unreadable refuses with a reason; a failed read is never a success, an empty list or a zero. [Code quality > Errors]
+
+**Runtime**
+
+7. Every change is correct under eventlet (the default), gthread and the dev server, and behaviour-neutral under eventlet. Use the shared helpers; no `asyncio` in request code. [Runtime Constraints]
+8. Nothing blocks, or is blocked, across the eventlet boundary. [Invariants]
+9. The gthread suite passes on Linux or WSL before every commit and pull request. [Runtime Constraints]
+10. Every session, file, socket, thread and subprocess is created the shared way; run `fd-audit` after touching one. SQLite uses `NullPool`. [Conventions, Invariants]
+
+**Data**
+
+11. Database access goes through the ORM, and every schema change ships an idempotent migration in `upgrade/`. Nothing is deleted before its replacement is complete. [Conventions, Code quality > Errors]
+
+**Code**
+
+12. Always `uv`. Log with `get_logger(__name__)` and `logger.exception()`; never `print` or `traceback`. [Conventions]
+13. Run `uv run python scripts/lint_changed.py` before every commit and again before every push, follow-up and review fixes included: new files are formatted and pass strict Ruff and mypy, changed lines pass the base Ruff rules. [Code quality]
+14. Comments say why, not what. Every new function is typed. Catch the narrowest exception. A fix ships with a test that fails without it. [Code quality]
+15. A request body is a JSON object, and each field has its exact type: never coerced with `bool()`, `int()` or `str()`, and an unknown value is refused, never mapped to a default. [Code quality > Errors]
+16. A change to behaviour updates every description of it (docstrings, messages, prompts, skills, docs, changelog) in the same commit. [Code quality > Definition of done]
+17. One concern per pull request, and a change is done only when the definition of done holds. Every cubic and Codex review comment is answered before the merge. [Code quality > Pull requests]
+
+**What traders see**
+
+18. Every message names the cause and the next action, never a status code or a protocol term. [Conventions]
+19. **Sandbox** and **Live**, never "paper trading"; never "arm" on any screen. [Conventions]
+20. No icons or emoji anywhere, the PR attribution line included. [Conventions]
+21. Nothing is published without its changelog stanza. [Conventions]
+22. A new page needs its three registrations, and an architecture change updates the docs diagrams. [Architecture]
+
+**Evals**
+
+23. The evals in `evals/` prove the platform is production grade. Before a pull request, run the suites of every area it touches; hard gates (security, login, math, containment, order correctness) never fail; a threshold or baseline moves only with a written reason in the same commit; an eval is never weakened to pass. [Evals]
+
 ## Overview
 
 OpenAlgo is a production algorithmic trading platform: Flask backend, React 19
@@ -22,7 +68,8 @@ single broker session and WebSocket feed:
 | Scalping Terminal | `/scalping` | Keyboard-driven options scalping (`blueprints/scalping.py` resolves underlying/expiry/strike; index options only — NRML/MIS, never CNC) |
 
 All surfaces share the Sandbox engine (1 Crore sandbox capital, exchange-aligned
-auto square-off) and support Telegram alerts.
+auto square-off, brokerage and statutory charges on every fill) and support
+Telegram alerts.
 
 Repository: https://github.com/marketcalls/openalgo
 Documentation: https://docs.openalgo.in
@@ -42,13 +89,20 @@ the source file in `docs/` and every reader sees the change.
 
 Detailed procedures live in `.claude/skills/` and load on demand:
 
-- **`fd-audit`** — run after any change touching DB, WebSockets/streaming, threads/executors, subprocesses, files, or sockets
+- **`fd-audit`** — run after any change touching DB, WebSockets/streaming, threads/executors, subprocesses, files, sockets, caches or module-level registries: it checks for leaked descriptors and for unbounded memory growth
+- **`verify`**: before claiming something is fixed or safe, and before trusting a new test: run the pattern rather than read it, and break the fix to watch the test fail.
+- **`security-audit`**: the periodic security audit across backend, frontend, database, cache, routes and dependencies, producing a dated xlsx report; also before a release and after a dependency bump.
+- **`flow-builder`**: building, editing or debugging a Flow workflow (the node graph at `/flow`); the workflow JSON is validated against the real importer before it is handed over.
+- **`react-audit`**: run after any change under `frontend/src`. React Doctor (`npm run doctor` in `frontend/`, version pinned there) finds React code that compiles and passes its tests but misbehaves at runtime, and the `frontend-react-doctor` CI job fails on any error and any Bugs or Security finding. The skill holds the fixes this codebase uses (refs updated in `useInsertionEffect`, server replies through `readJsonReply`) and how to mark a false positive with its reason.
 - **`version-bump`** — releasing the platform, or bumping the pinned `openalgo` SDK (two unrelated version numbers)
 - **`broker-integration`** — adding or modifying a broker plugin
 - **`chart-indicator`** — building a custom indicator for the `/trading` chart. These are plain JavaScript descriptors on `openalgo-charts`, unrelated to the Python `openalgo.ta` indicators used from strategies and scanners.
 - **`openscript`**: writing a study or strategy in OpenScript, the language compiled by `openalgo-script` and run from `strategies/openscript/`. A third unrelated thing called an indicator: not the JavaScript chart descriptors above, and not `openalgo.ta`.
 - **`python-strategy`**: building, backtesting and rehearsing a Python strategy for the `/python` host. Writes one self-contained file to `workspace/execution/<name>/`, validates it against the host's interpreter and the installed SDK, and rehearses it as `/python` runs it with every order held back. Stops, targets and trails come from `services/risk`.
+- **`trading-chart-check`**: validating the `/trading` chart terminal for the logged-in broker across every exchange its plugin supports and every interval its timeframe menu offers: a probe for quotes, depth, live ticks, invalid and out-of-session candles (reporting any exchange it cannot sample as untested), the /trading and /historify audit rows (TR and HF, checklist sections 5.1 and 5.2), then a visual pass in Chrome. It explains "Unknown source candle boundaries", which a single history bar outside the market calendar's session (Muhurat included) causes for every interval the chart builds from that one.
+- **`review-bots`**: before merging any pull request, list the cubic and Codex review threads with `scripts/review_threads.py`, fix the valid findings with a test, answer the rest, resolve each thread, and merge once none is open.
 - **`grokbot-setup`** — understanding and running OpenAlgo inside Grok Bot on its own Linux box (start from its `references/openalgo-knowledge.md`): uv install, `.env` and broker credentials, headless start, manual or automated daily broker login (Indian brokers only), weekly upgrade, and the static IP limit for Live orders
+- **`evals-loop`**: before a release, after a phase of work, or when asked to make the platform more trustworthy. Run `python -m evals`, fix the worst failure in the product with a test (hard gates first, then correctness, then performance), add a case for every real failure, rerun and compare. Live tiers spend real money and run only when asked.
 
 ## Security and Deployment Model
 
@@ -379,6 +433,66 @@ all sit on it.
 
 Full reference: [`docs/prompt/strategy_rms_documentation.md`](docs/prompt/strategy_rms_documentation.md).
 
+### Sandbox charges live in sandbox/charges.py and land in the fill's own commit
+
+Every sandbox fill pays brokerage (the trader's plan, per segment) and
+statutory charges (STT or CTT, exchange, SEBI, stamp duty, GST). The plan and
+the transaction cost report are at `/sandbox/commissions`, the brokerage
+calculator at `/sandbox/calculator`, and `POST /api/v1/charges` prices one
+order. Full reference: [`docs/prd/sandbox-charges.md`](docs/prd/sandbox-charges.md).
+
+- **`sandbox/charges.py` performs no I/O**, by the same rule as
+  `services/risk/`. The fill, the calculator, the report and the API all call
+  it. The frontend never works a charge out: it sends a trade and shows what
+  comes back.
+- **A charge is staged inside the fill's transaction, after the claim.**
+  `_execute_order` claims the order, adds the trade with its charge columns,
+  stages the debit (`FundManager.stage_charges`, a compare-and-set) and commits
+  once. Before the claim, a thread that loses the order would still charge it;
+  in a commit of its own, a fill that then fails would keep the charge.
+- **P&L stays gross.** A charge comes out of the available balance and goes to
+  its own totals. It never touches realized P&L (which must keep agreeing with
+  the position book) or used margin (which margin reconciliation compares with
+  the positions).
+- **A new funds money column needs both upgrade paths.** `_MONEY_COLUMNS` is
+  compared on every balance write, so a database missing one refuses every
+  sandbox order. It has to arrive from the startup hook in
+  `database/sandbox_db.py` and from a script in `upgrade/`.
+- **Statutory rates are code, the brokerage plan is the trader's data.** A rate
+  change edits `SEGMENTS`, moves `STATUTORY_SCHEDULE_AS_OF` and adds the case
+  to `test/sandbox/test_charges.py`: no migration, and trades already made keep
+  what they paid. The plan lives in `sandbox_config`, and a migration only ever
+  inserts a key that is missing.
+- **Crypto is all zeros until the trader enters a fee**, and nothing is added
+  to that fee. A crypto venue prices differently from an Indian exchange, so
+  none of the Indian schedule is applied to it.
+- **One market per broker, decided by the server.** A broker on the Indian
+  exchanges is shown the Indian plan, calculator and report columns; a crypto
+  venue is shown the crypto ones; never both on one page.
+  `blueprints/sandbox._charge_market` reads the logged-in broker's
+  `broker_type`, the settings endpoint sends that market's segments alone, and
+  the estimate endpoint refuses a segment of the other. A page renders what it
+  is sent and keeps no list of markets.
+- **Rounding is a contract note's, and the published figures are the test.**
+  STT and stamp duty go to the nearest rupee, CTT and every other line to the
+  paisa, the exchange charge and its levy are rounded apart and added, and the
+  total is the sum of the lines. A fill is one note; the calculator prices a
+  buy and a sell as one note for the two. `test/sandbox/charges_reference.json`
+  holds 117 trades read from a published brokerage calculator, and
+  `test_charges.py` names the fourteen that differ and why. The first version
+  rounded every line to the paisa per fill and matched 8 of them.
+- **A segment's exchanges are sent as a list, main exchange first.** The rates
+  travel as a JSON object and the server sorts its keys, so a page that reads
+  the codes off the rates opens every calculator card on BSE and BFO. The page
+  tests' fixture sorts its rates the same way for that reason.
+- **No broker is named** in this feature's code, tests, pages or docs. The
+  rates are "the published rates" and the comparison is with "a published
+  brokerage calculator".
+- **The margin and race suites run with charges off**
+  (`prepare_databases()` in `test/test_gthread_sandbox_support.py`), because
+  they assert balances to the paisa. A test that wants charges switches them
+  on, as `test/test_gthread_sandbox_charges.py` does.
+
 ### An order path decides once, under the lock, and never on a global switch
 
 Every place that can send an order for a position somebody already holds is a
@@ -414,6 +528,15 @@ a defect that reversed a real position:
   anything. The run stays open and managed until the trader logs back in to
   its broker, and a login to another broker is refused while it runs
   (`broker_switch.refusal_for_login`).
+
+- **An automated run pins Live or Sandbox when it starts, and an approval
+  keeps the destination its request had.** The agent, OpenScript, Flow and the
+  scalping engine each record the destination when a run or an approval starts
+  and check it before submitting, never after the broker accepted the order.
+- **An order is checked at the size and side it actually sends.** A modify
+  meets the same per-order limits as a new order, and a smart order is checked
+  on the difference between the target and the position read just before it,
+  refused when that position cannot be read.
 
 The same shape applies wherever a stop is finalised: a stop whose exit orders
 were refused must leave the run **open and managed**, because the position is
@@ -541,7 +664,7 @@ User indicators live in `strategies/indicators/*.js` (gitignored, mirroring
 (`frontend/src/lib/trading/customIndicators.ts`).
 
 - **Never bundle them.** `frontend/dist/` is built by CI from what is committed, so a bundled indicator would need committing first and the next `git pull` would erase it. Runtime loading keeps them outside the build: no Node.js, no rebuild, untouched by upgrades.
-- **They register after the built-ins**, so a custom id that collides with one of the 112 built-ins overrides it.
+- **They register after the built-ins**, so a custom id that collides with one of the 113 built-ins overrides it.
 - **They are not sandboxed.** An indicator runs on the app origin with the logged-in session and can reach `/api/v1/`. That matches the trust model of the Python strategy host, which already runs arbitrary user code, but it means an indicator from an untrusted source is as dangerous as any script.
 - Use the **`chart-indicator`** skill to write one. It validates against the real library and refuses to install a file that errors.
 
@@ -821,7 +944,12 @@ only run against an empty table, so an existing installation keeps the old
 schema forever and the change silently never reaches the ~290k live deployments.
 
 - **Idempotent, and safe to re-run.** Check whether the change is already
-  present (`PRAGMA table_info`) and return quietly if so.
+  present with `sqlalchemy.inspect(engine).get_columns(table)` and return
+  quietly if so. `PRAGMA table_info` is SQLite-only, and a database URL such
+  as `SANDBOX_DATABASE_URL` may name PostgreSQL.
+- **A startup migration that fails stops that database being used.** It never
+  logs the error and marks the module initialised, which leaves every later
+  write failing far from the cause.
 - **Support `--status`** to report what would change without changing it.
 - **Never clobber a value the user may have customised.** Guard the update on
   the old value, so an admin who has already set their own is left alone.
@@ -848,10 +976,12 @@ Test it against a *copy of a real database forced back to the old schema*, not
 only a fresh one. A migration that works on an empty database and fails on a
 populated one is the common failure.
 
-**Style.** Python: Ruff (`uv run ruff check . --fix`, `uv run ruff format .`),
-config in `pyproject.toml`; 4 spaces, Google-style docstrings. React/TypeScript:
-Biome (`frontend/biome.json`), functional components with hooks, PascalCase
-component files, TanStack Query for server state.
+**Style.** Python: Ruff, config in `pyproject.toml` (base) and
+`ruff-strict.toml` (new files); 4 spaces, Google-style docstrings. Before every
+commit run `uv run python scripts/lint_changed.py` (see **Code quality**), not a
+whole-tree `ruff --fix` or `ruff format .`, which rewrites files you did not
+touch. React/TypeScript: Biome (`frontend/biome.json`), functional components
+with hooks, PascalCase component files, TanStack Query for server state.
 
 **Commits.** Conventional Commits: `feat:`, `fix:`, `docs:`, `refactor:`, `chore:`.
 
@@ -879,53 +1009,50 @@ including drafts for Discord or Telegram. Use plain text labels. That covers the
 automated attribution line at the end of a PR description too: keep its text and
 link, drop the emoji in front of it.
 
-### The ChatGPT subscription model list is ours to maintain
+### The ChatGPT plan model list: OpenAI's live list first, ours as the fallback
 
-The `chatgpt/` provider authenticates with a ChatGPT Plus or Pro plan by OAuth
-device flow instead of an API key, and it reaches **Codex**, not the ChatGPT web
-app. Everything about the agent's provider catalogue is read live from LiteLLM
-precisely so a package bump brings new models with it. This provider is the one
-exception, and it needs a person.
+A `chatgpt/<slug>` row runs on the trader's ChatGPT plan through OpenAI's
+documented Sign in with ChatGPT (`services/agent/chatgpt_oauth.py`). The plan's
+access token is the bearer for `https://api.openai.com/v1/responses`, and the
+turn goes through LiteLLM as `openai/responses/<slug>`
+(`services/agent/chatgpt_plan.py`). Everything else in the agent's provider
+catalogue is read live from LiteLLM; this provider's model list is read live
+from OpenAI, and the list OpenAlgo keeps itself is only the fallback.
 
-**The symptom, if you do not know this.** LiteLLM's registry lags the backend:
-at 1.106.6 its bundled map carries nineteen `chatgpt/*` entries, newest the
-`gpt-6` and `gpt-6.1` models, while the map it fetches from GitHub at import
-already lists `gpt-6.1-terra` as well. The remote map is usually ahead of the
-bundled one, so check both. A model
-absent from that registry has no `mode`, so LiteLLM routes it through the
-chat-completions bridge instead of `/v1/responses`. The request never reaches
-the API: it lands on a Cloudflare interstitial and returns
-`403 Enable JavaScript and cookies to continue`. That reads like a network
-problem, an account problem or a bot block, and is none of them. Registering the
-entry with `mode: responses` is the entire fix.
+**The live list is the source.** `GET https://api.openai.com/v1/models` with the
+plan's bearer answers `{"models": [{"slug", "display_name", "visibility", ...}]}`.
+`chatgpt_models.live_models()` keeps the entries whose `visibility` is `list`,
+in the server's order, for five minutes per token, so a new sign-in brings a
+new list. The model picker (`/agent/api/catalog/models?provider=chatgpt`) and
+`/agent/api/chatgpt/models` both say which list they show, with
+`source: "live"` or `"fallback"` and a `message` when the live one failed.
 
-**The distinction that makes a candidate testable.** The backend refuses a model
-it does not serve in plain words:
+**The fallback is ours to maintain.** With no sign-in, or when the live list
+fails or answers in another shape, OpenAlgo offers LiteLLM's `chatgpt/*`
+registry entries plus `SUPPLEMENTAL` in `services/agent/chatgpt_models.py`. It
+stays until a real account has proved the live list, and after that it is what
+an install with no sign-in shows.
+
+**Where a model's details come from.** A live slug is the model id; its context
+window and its capabilities (`supports_reasoning`, `supports_vision`) come from
+LiteLLM's `chatgpt/<slug>` entry. A slug with no such entry is offered with
+unknown capabilities, never with the priced `openai/` entry of the same name.
+Routing does not depend on the registry: every plan turn is
+`openai/responses/<slug>` whatever LiteLLM knows.
+
+**Updating the fallback.** After a LiteLLM bump, compare the lists with a real
+account, on the machine running OpenAlgo:
 
 ```
-{"detail":"The 'gpt-5.6' model is not supported when using Codex with a ChatGPT account."}
+uv run python scripts/chatgpt_plan_probe.py --use-my-chatgpt-plan
 ```
 
-So a clean 400 naming the model means **not available**; a 403 HTML page means
-**not registered**, and is your bug, not OpenAI's. Anything else, read it.
-
-**Adding a model.** `services/agent/chatgpt_models.py` holds the supplement,
-registered into LiteLLM by `catalog._build()` and by `builder.build_model()`.
-Both are needed: a run resolving a stored row never touches the catalogue. It is
-deliberately NOT done in `chatgpt_oauth.ensure_ready()`, which runs inside a
-request and must import no LiteLLM and do no network work -- a hook placed there
-was caught by `test_the_gate_does_no_network_work`. To add a name, verify it
-first against a real
-subscription rather than guessing, because the set is not derivable from a
-pattern -- `gpt-5.6` is refused while `gpt-5.6-sol`, `-luna` and `-terra` all
-work:
-
-```python
-litellm.register_model({"chatgpt/<name>": {"litellm_provider": "chatgpt", "mode": "responses"}})
-litellm.responses(model="chatgpt/<name>", input=[{"role": "user", "content": "ok"}], stream=True)
-```
-
-Then add it to `SUPPLEMENTAL` with its context window.
+It prints the live slugs and sends one short request, and nothing secret. A
+slug the live list carries that LiteLLM's `chatgpt/*` entries lack goes into
+`SUPPLEMENTAL` with its context window; a slug LiteLLM now ships comes out.
+Never add a name because it appears upstream: only because a real plan listed
+it and answered. Tests never touch a real account; they run against the
+synthetic issuer in `test/chatgpt_siwc_fakes.py`.
 
 **Three rules for that file.**
 
@@ -938,20 +1065,269 @@ Then add it to `SUPPLEMENTAL` with its context window.
   `"gpt-5.6-sol" in litellm.model_cost` is True because of *OpenAI's* entry. A
   guard written that way skips every model it exists to add. Match on
   `litellm_provider == "chatgpt"`.
-- **Fail quietly.** The supplement is a convenience; a LiteLLM whose registry
-  has a different shape should cost these models, not a working agent.
+- **Fail quietly.** The fallback is a convenience; a LiteLLM whose registry has
+  a different shape should cost these models, not a working agent.
 
-**Availability is per plan, not per provider.** These are the models the backend
-serves; which a given account may use is between the operator and OpenAI. The
-catalogue is advisory, and the model test on the config page is what answers for
-one account. That test **streams**, deliberately: LiteLLM's non-streaming reader
-for this provider raises `Unknown items in responses API response: []` on a
-reply that streams back perfectly (upstream #26179, open; its fix #27562 was
-closed unmerged), and the agent only ever runs `stream=True` anyway.
+**The request rules live in one place.** `chatgpt_plan.enforce` holds every plan
+request to OpenAI's preview limitations: `store` false, `stream` true, the
+system prompt as `instructions` and no system-role item, no
+`previous_response_id`, none of the unsupported fields (`temperature`, `top_p`,
+`max_output_tokens`, `metadata`, `service_tier` and the rest), function tools
+only, and no audio. It runs in the plan's LiteLLM HTTP handler, the last step
+before the bytes leave, and the handler sends the bearer to the Responses
+endpoint only. A field LiteLLM starts sending that the preview rejects comes
+back as `subscription_sharing_unsupported_capability`: add it to
+`UNSUPPORTED_FIELDS`, never work around it at a call site. The model test on
+the config page takes the same path, and it streams because the preview
+answers only streamed requests.
 
-LiteLLM's entries win automatically once it ships a name, so drop that name from
-`SUPPLEMENTAL` in the bump that brings it. At 1.106.6 the map is empty; keep the
-file anyway, since the remote map is already a model ahead of the bundle.
+**Remote and Docker installs sign in elsewhere.** The 127.0.0.1 callback
+reaches the computer running the browser, so `/agent/api/chatgpt/login` refuses
+anything but a loopback peer with no forwarding header. Those installs use
+`scripts/chatgpt_sign_in.py` (standard library only, served from
+`/agent/api/chatgpt/sign-in-tool`) on the trader's own computer. It runs the
+same documented sign-in with its own host id and uploads the record to
+`/agent/api/chatgpt/import` with a single-use import code that lives ten
+minutes and is made behind the admin login. The server verifies the record,
+keeps it with its own host id and renews it from then on.
+
+**Availability is per plan.** The live list is per account; the fallback can
+offer a model this plan cannot use, and the model test answers for one
+account.
+
+## Evals
+
+[`evals/evals.md`](evals/evals.md) defines what production grade means for
+OpenAlgo, the areas and their thresholds, and the loop. Read it before changing
+an area it covers.
+
+**Running.** From the repository root:
+
+- `uv run python -m evals` runs every hermetic suite; `--area <name>` one area's, `--suite <name>` one suite (both repeatable).
+- `--list` lists the suites with their area and tier; `--only <case ids>` and `--issue <n>` narrow a suite to some cases.
+- `--profile ci` checks budgets only; `--profile local` adds the regression limits against the committed baseline.
+- `--compare a.json b.json` sets two scorecards side by side.
+- Reports go to `evals/reports/runs/` and are not committed.
+
+**When a change comes with an eval.**
+
+- A new or changed route is classified in the security suite's route inventory.
+- A new or changed formula gets reference cases in the math suite.
+- A change on an order, websocket, cache or database hot path runs that area's performance suite locally with `--profile local` and stays within its regression threshold.
+- A bug a user reports gets a case in its area, linked to its issue.
+
+**Thresholds** live in `evals/thresholds/<suite>.json`, each with a written reason:
+
+- `gate`: every case passes; a hard gate never carries a known failure for long.
+- `tolerance`: how far a measured value may sit from its reference.
+- `budget`: a ceiling or floor on a measurement.
+- `regression`: the most a measurement may move against the committed baseline.
+- `ratchet`: a count that may only fall, toward its target; raising one takes `--raise-ratchet` and a reason, and an update that would let go of a ratchet or regression measurement takes `--drop-baseline <name>`.
+- `known_failures`: reported without failing; one that starts passing fails the run until it is removed from the list.
+
+CI runs the hermetic suites with `--profile ci` (budgets only, generous enough
+not to flake). Regression against the baseline is checked locally and nightly
+on a fixed machine.
+
+## Code quality
+
+These rules keep the code readable for the next person and safe for the trader
+whose orders run through it. A rule a tool can check is checked by the tool named
+here; the rest are for the author and the reviewer.
+
+### Lint what you change: scripts/lint_changed.py
+
+Run `uv run python scripts/lint_changed.py` before every commit (`--fix` formats
+and fixes new files first), and again right before every push: CI runs it as
+`backend-lint-changed` on the branch as pushed, so a later edit can fail a branch
+an earlier run passed. It blocks the merge.
+
+- **A file the branch adds** is formatted, passes mypy with the `[tool.mypy]`
+  settings in `pyproject.toml`, and passes `ruff-strict.toml` in full:
+  no unused imports, no `print`, no `except Exception` outside a boundary, no
+  function call in an argument default, no commented-out code, a type on every
+  argument and on every public return, at most complexity 12, 12 branches,
+  6 arguments and 60 statements per function, no `setattr` with a constant
+  attribute name (B010: assign the attribute, or use `monkeypatch.setattr` in a
+  test), and no `traceback.print_exc`, `format_exc` or `print_exception`. Files under `test/` may leave arguments
+  and returns unannotated and exceed the argument and statement limits; files
+  under `scripts/` and `upgrade/` may print.
+- **A file the branch modifies** passes the base rules in `pyproject.toml` on the
+  lines it changes, and stays formatted if it was formatted before. A one-line
+  fix is never turned into a reformat of an old file. Formatting an old file is
+  its own commit (`style: format <file>`), never mixed into a behaviour change.
+- **A file in a folder Ruff excludes** (`db/`, `strategies/`), new or modified,
+  is not linted or type-checked; the script lists each one it skips.
+- The whole-tree `ruff check .` and `ruff format --check .` jobs stay advisory
+  while the backlog is worked down (about 1,000 findings and 536 unformatted
+  files on 3 Dec 2026). Bring old files up to the strict set by cleaning them,
+  never by loosening the rules.
+- **Never silence a correctness rule** (`F`, `B`, `BLE`, `TID251`). A boundary
+  catch needs no `# noqa`: Ruff (0.16) does not flag `except Exception:` when
+  the handler calls `logger.exception(...)`. A `# noqa` on any other rule names
+  its code and its reason on the same line:
+  `# noqa: PLR0912 (one branch per broker status code, mirroring the broker's table)`.
+
+### Comments say what the code cannot
+
+Write a comment for: why a non-obvious choice was made; a fact forced from
+outside the code (a broker or exchange API quirk, with the broker and the date it
+was seen); a security invariant or a known open risk; a link to an upstream
+issue; and the Google-style docstring of a public module, class or function.
+
+Do not narrate what the next line does, restate a name, keep history for its own
+sake ("used to", "no longer", pull request or issue numbers: git has them), leave
+commented-out code, or draw banners. A past failure that explains why the code is
+the way it is belongs in the comment once, as the reason. When code needs a
+paragraph to explain a surprise, change the code instead: a better name, a type,
+an extracted function, one shared helper.
+
+### Types
+
+- Every function in a new file is annotated, and the file is type-checked by
+  mypy: a possible `None`, a wrong return type or a call with the wrong
+  arguments fails the commit. Test files under `test/` may leave arguments and
+  returns unannotated (the `test/**` ignores in `ruff-strict.toml` and the
+  `test.*` mypy override). A function changed in an old file is annotated by
+  its author; review checks that, not the tool. Imported old modules are read
+  for their types but their own errors are not reported. `Any` only where data
+  crosses a JSON or broker boundary, narrowed to a dataclass or `TypedDict` as
+  soon as it is parsed. A `# type: ignore` names its error code and the reason.
+- TypeScript is `strict`. No new `any`, `as unknown as` or `@ts-ignore`; a
+  `@ts-expect-error` carries the reason and is only for a library's own type bug.
+
+### Size and shape
+
+- A function does one thing. Past the strict limits, split it.
+- Routes stay thin: validate the request, call a function in `services/`, shape
+  the response. Business rules, broker calls and database writes live in
+  `services/` and `database/`, where they can be tested without Flask.
+- A file past about 1,000 lines is split by responsibility before more is added
+  to it. A new feature gets its own module rather than growing the largest files
+  (`blueprints/agent.py`, `database/agent_db.py`).
+- One definition of each thing. Search `utils/` and the shared helpers under
+  **Runtime Constraints** before writing a helper; a second copy drifts from the
+  first.
+- Names use the trader's terms and this platform's words (see **Conventions**).
+  No `data2`, `tmp`, `helper`, `mgr`, or abbreviations a newcomer must decode.
+
+### Errors
+
+- Catch the narrowest exception you can act on. `except Exception` belongs only
+  at a boundary (a route, a thread or job loop, a broker adapter's outermost
+  call) and always logs with `logger.exception()`.
+- Never swallow an error silently. If ignoring one is right, the comment says
+  why and the code logs it at debug level.
+- Validate input once, at the boundary (route, tool or API schema); the code
+  behind it trusts the validated type. Read a body with
+  `request.get_json(silent=True)` and answer 400 to anything that is not a JSON
+  object before reading a field. A boolean is a JSON `true` or `false`, a
+  quantity a whole number, a price a finite positive number, an exchange or
+  product one of its listed values: never `bool(value)`, `int(value)` or a
+  default for an unknown value.
+- **Fail closed.** When a value that gates an order, an account, a permission
+  or a capability is missing, still loading, `None` or failed to read, refuse
+  or keep the restrictive path and say why. Never substitute a value that looks
+  valid: a zero, a fallback lot size, the built-in bot, "enabled", a guessed
+  window. In TypeScript, server state is loading, error or a value, and `null`
+  is never read as `true` or `false` for a gate.
+- **A failure is never a success.** A broker or service error goes back as an
+  error, including one the broker sends over HTTP 200. A failed read is never an
+  empty list or a zero (`if value is None`, never `value or 0`). A bulk action
+  (cancel all, close all, square-off) reports success only when every read and
+  every order it depends on succeeded, and lists the ones that did not. A page
+  checks a helper's result before showing success or navigating.
+- **Nothing is deleted before its replacement is complete.** Build the new rows
+  first and swap them in one transaction; a master contract download that
+  fails keeps the old symbol table and records the failure.
+- Broker numbers are parsed through one helper that returns `None` for null,
+  blank, `"-"`, NaN and infinity; a field the broker did not send is absent, not
+  zero.
+- Durations use `time.monotonic()`, and a timestamp is a timezone-aware IST
+  `datetime` before it is compared or sorted. A trading date comes from the
+  market calendar, never from server midnight or the weekday alone.
+- What a user reads follows the trader-message rule in **Conventions**.
+
+### Tests
+
+- A bug fix ships with a test that fails without the fix: run it against the old
+  code and watch it fail (the **`verify`** skill, rule 2).
+- A new service function, route or agent tool gets tests for the normal path and
+  for each refusal, and for its boundaries: empty, at the limit, one past it.
+- A test can fail. A fake never returns the end state the test asserts; an
+  `all()` or `every()` runs over a list known to be non-empty; the expected
+  value is written out, never computed by the code under test; a wait is on a
+  condition or an event, never a fixed sleep.
+- New shared mutable state (a registry, a cache, a claim, a reconnect) ships a
+  race test that lands the competing call between the check and the write (see
+  **Runtime Constraints**).
+- Tests never touch a live broker account, a real `.env` or the operator's
+  databases: use fixtures, temporary directories and fakes. A test that needs the
+  network is skipped unless explicitly enabled.
+- A test's name states the behaviour it checks
+  (`test_order_refused_when_market_closed`), not the function it calls.
+
+### Dependencies
+
+Adding a package is a decision, and the pull request says why:
+
+- its licence is compatible with AGPL-3.0 (MIT, BSD, Apache-2.0, ISC, MPL-2.0 and
+  LGPL are; proprietary, unlicensed, SSPL and non-commercial licences are not);
+- it is maintained (a release within the last year) and does not duplicate a
+  package already in `uv.lock` or `frontend/package-lock.json`;
+- it is added with `uv add` (or `npm install` in `frontend/`), and the lock file
+  is committed with it. `pip-audit` in CI stays green.
+
+### Pull requests
+
+- One concern per pull request: a refactor, a dependency bump and a behaviour
+  change go separately.
+- Aim for under about 400 changed lines, not counting tests, lock files and
+  generated files. A larger change is split into steps that each leave main
+  working.
+- The description says what changed, why, how it was verified (the commands and
+  their results), and what is not covered.
+
+### Review bots answer before the merge
+
+cubic (`cubic-dev-ai`) and the ChatGPT Codex connector (`chatgpt-codex-connector`)
+review every pull request, often after CI has started. Green CI is not enough to
+merge:
+
+1. After the last push, and again just before merging, list the open threads:
+   `uv run python scripts/review_threads.py <pr>`.
+2. Check each finding against the code. A valid one is fixed on the branch with a
+   test that fails without the fix; reply on the thread with the commit and
+   resolve it. One that is wrong is answered with the reason (the line that
+   already handles it) and resolved.
+3. Push, wait for CI and the bots again, and repeat until no thread is open.
+   Then merge.
+4. A kind of finding that recurs becomes a rule here or in the skill for its
+   area, as a lint rule or a test where one can catch it.
+
+The **`review-bots`** skill holds the commands and the reply wording.
+
+### Definition of done
+
+A change is done when all of these hold, and not before:
+
+1. `uv run python scripts/lint_changed.py` passes (Ruff and mypy).
+2. The change's tests pass, and the gthread suite passes on Linux or WSL (see
+   **Runtime Constraints**).
+3. If `frontend/` changed: `npm run lint`, `npm run test:run` and `npm run build`
+   pass there, and the **`react-audit`** skill has run.
+4. **`fd-audit`** has run for anything that opens a file descriptor or grows a
+   cache or registry, and **`verify`** backs every claim that something is fixed
+   or safe.
+5. A schema change has its migration, and a change a user can see has its
+   changelog stanza and docs (see **Conventions**).
+6. Every description of the old behaviour is updated in the same commit:
+   docstrings and module contracts, UI hints and error sentences, agent prompts,
+   skills, README, install docs and this file. Search for the old wording.
+   Prose names no counts, file paths or line numbers that will drift; every
+   command a doc or skill gives has been run from a clean checkout.
+7. Every cubic and Codex review thread is answered and resolved (see **Pull
+   requests**).
 
 ## Frontend build
 

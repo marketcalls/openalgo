@@ -50,6 +50,7 @@ import {
   type CSSProperties,
   lazy,
   type ReactNode,
+  type RefObject,
   Suspense,
   useEffect,
   useId,
@@ -58,6 +59,7 @@ import {
   useState,
 } from 'react'
 import { Skeleton } from '@/components/ui/skeleton'
+import { CAPTURE_SCALE, useCardSnapshots } from '@/lib/agent/cardImage'
 import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
 
@@ -522,6 +524,29 @@ function buildConfig(specConfig: PlotlyRecord): PlotlyRecord {
  * is not laid out yet, or an environment with no layout at all. That case
  * falls back to Plotly's own autosize rather than showing a skeleton forever.
  */
+/**
+ * Offer the card's save a picture of this chart from Plotly itself, which
+ * draws a 3D surface that a copy of its WebGL canvas would leave blank.
+ */
+function usePlotSnapshot(ref: RefObject<HTMLDivElement | null>) {
+  const snapshots = useCardSnapshots()
+  useEffect(() => {
+    const host = ref.current
+    if (!snapshots || !host) return
+    return snapshots.register(host, async () => {
+      const graph = host.querySelector<HTMLElement>('.js-plotly-plot')
+      if (!graph) return null
+      const { default: Plotly } = await import('@/lib/plotly-2d')
+      return Plotly.toImage(graph, {
+        format: 'png',
+        width: graph.clientWidth || null,
+        height: graph.clientHeight || null,
+        scale: CAPTURE_SCALE,
+      })
+    })
+  }, [ref, snapshots])
+}
+
 function useMeasuredWidth() {
   const ref = useRef<HTMLDivElement | null>(null)
   const [size, setSize] = useState({ width: 0, measured: false })
@@ -638,6 +663,7 @@ export function PlotlyViz({
   const headingId = useId()
   const theme = useVizTheme()
   const { ref, width, measured } = useMeasuredWidth()
+  usePlotSnapshot(ref)
 
   const parsed = useMemo(() => parseSpec(spec), [spec])
   const heading = title?.trim() ?? ''

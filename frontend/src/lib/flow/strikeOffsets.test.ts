@@ -2,10 +2,9 @@
  * The strike-offset list the editor offers.
  *
  * The list counts out to MAX_STRIKE_OFFSET, matched to the chain window the
- * strike picker beside it uses. The executor accepts further than that -
- * ITM1-ITM50 and OTM1-OTM50 - so the list being narrower than the contract is
- * deliberate, and the part that matters is that a leg already storing a
- * further offset stays visible. The dropdowns used to stop at ITM5 and OTM10
+ * strike picker beside it uses and to the executor's own ITM1-ITM50 and
+ * OTM1-OTM50. A leg storing a value outside the list must still stay visible.
+ * The dropdowns used to stop at ITM5 and OTM10
  * with no such fallback, and one of them offered only six values at all: Radix
  * shows an unmatched value as an empty trigger, and the next thing the author
  * picked silently replaced a strike they never chose.
@@ -31,11 +30,19 @@ describe('the offered offsets', () => {
     /** OPTION_STRIKE_WINDOW in blueprints/flow.py. The two controls are
      * alternatives on the same leg, so offering an offset further out than the
      * strike list can show names a contract the panel cannot confirm. */
-    expect(MAX_STRIKE_OFFSET).toBe(25)
-    expect(values()).toContain('OTM25')
-    expect(values()).toContain('ITM25')
-    expect(values()).not.toContain('OTM26')
-    expect(values()).not.toContain('ITM26')
+    expect(MAX_STRIKE_OFFSET).toBe(50)
+    expect(values()).toContain('OTM50')
+    expect(values()).toContain('ITM50')
+    expect(values()).not.toContain('OTM51')
+    expect(values()).not.toContain('ITM51')
+  })
+
+  it('reaches as far as the executor accepts', () => {
+    /** The last offset OFFSET_PATTERN allows is the last one offered, so no
+     * valid far strike needs typing in by hand. */
+    expect(OFFSET_PATTERN.test('OTM50')).toBe(true)
+    expect(OFFSET_PATTERN.test('OTM51')).toBe(false)
+    expect(values()).toContain('OTM40')
   })
 
   it('offers nothing the executor would reject', () => {
@@ -69,13 +76,6 @@ describe('an offset the list does not carry', () => {
 
     expect(options[0].value).toBe('OTM60')
     expect(options).toHaveLength(STRIKE_OFFSETS.length + 1)
-  })
-
-  it('keeps an offset past the window that the executor still accepts', () => {
-    /** OTM40 is beyond the picker but inside OPTION_OFFSET_PATTERN, so it runs
-     * exactly as stored. Blanking it here would lose a deliberate far strike. */
-    expect(OFFSET_PATTERN.test('OTM40')).toBe(true)
-    expect(strikeOffsetOptions('OTM40')[0].value).toBe('OTM40')
   })
 
   it('is shown as stored, not corrected', () => {

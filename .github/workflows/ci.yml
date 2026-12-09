@@ -25,12 +25,47 @@ jobs:
           enable-cache: true
           python-version: "3.12"
       - run: uv sync --dev
+      # Blocking, unlike the checks below: an undefined name is a NameError
+      # waiting for its code path, and the tree has none.
+      - name: No undefined names
+        run: uv run ruff check . --select F821
       - name: Ruff lint check
         run: uv run ruff check .
         continue-on-error: true  # Pre-existing warnings in broker modules
       - name: Ruff format check
         run: uv run ruff format --check .
         continue-on-error: true  # Pre-existing formatting in broker modules
+
+  # Blocking: new Python files meet ruff-strict.toml in full, and modified files
+  # pass the base rules on the lines they change (scripts/lint_changed.py). The
+  # whole-tree checks above stay advisory until the backlog is cleared.
+  backend-lint-changed:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          python-version: "3.12"
+      - run: uv sync --dev
+      - name: Lint the changed Python files
+        # github.event.before is all zeros when a push creates the branch, and
+        # absent from the clone after a force push.
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            BASE="origin/$BASE_REF"
+          elif [[ ! "$BEFORE" =~ ^0*$ ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            BASE="$BEFORE"
+          else
+            BASE=HEAD~1
+          fi
+          uv run python scripts/lint_changed.py --base "$BASE"
 
   # Backend tests (CI-safe subset - no broker credentials needed)
   # Matrixed across every Python the project supports (pyproject requires-python >=3.12).
@@ -50,6 +85,7 @@ jobs:
       - name: Run CI-safe tests
         run: |
           uv run pytest test/test_log_location.py test/test_navigation_update.py \
+            test/test_lint_changed.py \
             test/test_history_service_source_validation.py \
             test/test_historify_custom_timeframes.py \
             test/test_gthread_historify_writes.py \
@@ -77,8 +113,121 @@ jobs:
             test/test_migrate_muhurat_2026.py \
             test/test_migrate_market_holidays.py \
             test/test_broker_keys.py \
+            test/test_mcp_oauth_duplicate_clients.py \
+            test/test_mcp_oauth_totp_consent.py \
             test/test_broker_callback_logging.py \
+            test/test_dhan_sandbox_reconnect.py \
             test/test_flow_scheduler_resilience.py \
+            test/test_latency_groups.py \
+            test/sandbox/test_charges.py \
+            test/test_migrate_sandbox_charges.py \
+            test/test_sandbox_charges_api.py \
+            test/test_charges_api.py \
+            test/test_agent_engines_discovery.py \
+            test/test_agent_engines_procs.py \
+            test/test_agent_engines_fakes.py \
+            test/test_agent_engines_status.py \
+            test/test_agent_engines_device_login.py \
+            test/test_agent_engines_routes.py \
+            test/test_agent_engines_models.py \
+            test/test_agent_engines_turns.py \
+            test/test_agent_engines_chat.py \
+            test/test_agent_engines_bridge.py \
+            test/test_agent_engines_confinement.py \
+            test/test_agent_engines_approvals.py \
+            test/test_agent_engines_codex.py \
+            test/test_agent_engines_steer.py \
+            test/test_agent_engines_egress.py \
+            test/test_agent_backup_model.py \
+            test/test_gthread_agent_engine_pins.py \
+            test/test_agent_engines_eventlet.py \
+            test/test_migrate_agent_engines.py \
+            test/test_agent_chatgpt_models.py \
+            test/test_agent_chatgpt_oauth.py \
+            test/test_agent_chatgpt_wiring.py \
+            test/test_agent_litellm_tokenizers.py \
+            test/test_eval_trading.py \
+            test/test_evals_framework.py \
+            test/test_chatgpt_sign_in_tool.py \
+            test/test_agent_litellm_import_race.py \
+            test/test_migrate_chatgpt_plan_sign_in.py \
+            test/test_agent_mcp.py \
+            test/test_agent_mcp_query.py \
+            test/test_agent_mcp_connectors.py \
+            test/test_agent_inline_media.py \
+            test/test_agent_mcp_tool_names.py \
+            test/test_agent_connector_modules.py \
+            test/test_migrate_agent_mcp_connectors.py \
+            test/test_attribution_names.py \
+            test/test_agent_vault.py \
+            test/test_agent_compaction.py \
+            test/test_agent_turn_route.py \
+            test/test_agent_bots.py \
+            test/test_agent_paper.py \
+            test/test_agent_live_turns.py \
+            test/test_agent_duplicate_orders.py \
+            test/test_agent_queue.py \
+            test/test_agent_ask_tool.py \
+            test/test_agent_search.py \
+            test/test_agent_memory.py \
+            test/test_agent_memory_search.py \
+            test/test_agent_memory_notice.py \
+            test/test_agent_bot_history.py \
+            test/test_agent_learned_skills.py \
+            test/test_agent_journal.py \
+            test/test_agent_documents.py \
+            test/test_agent_pdf_attachments.py \
+            test/test_agent_turn_watch.py \
+            test/test_agent_usage_ledger.py \
+            test/test_agent_page_reader.py \
+            test/test_agent_spend_cap.py \
+            test/test_agent_prompt_size.py \
+            test/test_agent_tool_directory.py \
+            test/test_agent_chart_surface.py \
+            test/test_agent_combined_premium.py \
+            test/test_agent_composer_backend.py \
+            test/test_agent_error_messages.py \
+            test/test_agent_events.py \
+            test/test_agent_litellm_mcp_gateway.py \
+            test/test_agent_litellm_tool_args.py \
+            test/test_agent_openscript_tool.py \
+            test/test_agent_openui_tool.py \
+            test/test_agent_order_limits.py \
+            test/test_agent_order_tool_arguments.py \
+            test/test_agent_prompt_cache.py \
+            test/test_agent_sdk_guide.py \
+            test/test_agent_show_usage_setting.py \
+            test/test_agent_skills.py \
+            test/test_agent_tool_arguments.py \
+            test/test_agent_tool_guard.py \
+            test/test_agent_viz_tool_arguments.py \
+            test/test_agent_voice.py \
+            test/test_agent_webfetch.py \
+            test/test_agent_websearch_settings.py \
+            test/test_agent_websearch_transport.py \
+            test/test_alerts_api.py \
+            test/test_alerts_flow_mcp.py \
+            test/test_alerts_formatting.py \
+            test/test_alerts_routing.py \
+            test/test_alerts_webhooks.py \
+            test/test_migrate_agent.py \
+            test/test_agent_turn_context.py \
+            test/test_agent_bot_setup.py \
+            test/test_agent_check_backs.py \
+            test/test_agent_routines.py \
+            test/test_agent_watches.py \
+            test/test_agent_bot_file.py \
+            test/test_agent_order_watches.py \
+            test/test_agent_inbox.py \
+            test/test_agent_bot_reports.py \
+            test/test_agent_chat_apps.py \
+            test/test_agent_whatsapp_chat.py \
+            test/test_agent_routine_triggers.py \
+            test/test_agent_routine_trading.py \
+            test/test_agent_routine_trading_engine.py \
+            test/test_apikey_session_identity.py \
+            test/test_identity_from_request_guard.py \
+            test/test_order_mode_fails_closed.py \
             -v --timeout=60
 
   # The web server launcher, booted for real. install/openalgo-gunicorn.sh is
@@ -194,6 +343,7 @@ jobs:
             test/test_eventlet_cross_thread_locks.py \
             test/test_sqlite_lock_cooperative.py \
             test/test_agent_stream_eventlet.py \
+            test/test_agent_engines_eventlet.py \
             test/test_telegram_startup.py \
             test/test_telegram_startup_isolation.py \
             test/test_gthread_deploy_eventlet.py \
@@ -251,13 +401,15 @@ jobs:
         run: .venv/bin/python -m pytest test/test_gthread_*.py -o addopts="" --timeout=120 -rs
 
   # Windows (development installs), macOS and native Linux ARM64 run the
-  # portable runtime, lifecycle, session, shutdown and sandbox money tests.
-  # Shell launcher/systemd/Docker tests stay in the Linux migration job.
-  # The ARM64 cell installs eventlet so the default-worker lifecycle cases run.
+  # portable runtime, lifecycle, session, shutdown and sandbox money tests,
+  # and the agent engine, ChatGPT sign-in and MCP connector tests: finding a
+  # CLI, starting and stopping its processes and writing its files differ on
+  # each. Shell launcher/systemd/Docker tests stay in the Linux migration job.
+  # The ARM64 cell installs eventlet so the default-worker cases run.
   gthread-platforms:
     needs: backend-lint
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -272,6 +424,14 @@ jobs:
       - name: Install the default worker on Linux ARM64
         if: runner.os == 'Linux'
         run: uv pip install "eventlet==0.41.2"
+      # litellm 1.110.1's Windows wheel ships its tiktoken files with CRLF line
+      # endings. tiktoken refuses them on the hash check and downloads fresh
+      # copies on first use, which the agent tests' network guard blocks.
+      - name: Replace litellm's damaged tokenizer files on Windows
+        if: runner.os == 'Windows'
+        run: >-
+          uv run --no-sync python -c "import tiktoken, litellm.litellm_core_utils.default_encoding;
+          [tiktoken.get_encoding(name) for name in ('p50k_base', 'cl100k_base', 'o200k_base')]"
       - name: Portable runtime and concurrency tests
         run: >-
           uv run --no-sync python -m pytest
@@ -290,6 +450,106 @@ jobs:
           test/test_gthread_memory_streaming.py
           test/test_gthread_memory_flow.py
           test/test_broker_keys.py
+          test/test_mcp_oauth_duplicate_clients.py
+          test/test_mcp_oauth_totp_consent.py
+          test/test_gthread_agent_engines.py
+          test/test_gthread_agent_engine_pins.py
+          test/test_gthread_agent_mcp_store.py
+          test/test_agent_engines_discovery.py
+          test/test_agent_engines_procs.py
+          test/test_agent_engines_fakes.py
+          test/test_agent_engines_status.py
+          test/test_agent_engines_device_login.py
+          test/test_agent_engines_routes.py
+          test/test_agent_engines_models.py
+          test/test_agent_engines_turns.py
+          test/test_agent_engines_chat.py
+          test/test_agent_engines_bridge.py
+          test/test_agent_engines_confinement.py
+          test/test_agent_engines_approvals.py
+          test/test_agent_engines_codex.py
+          test/test_agent_engines_steer.py
+          test/test_agent_engines_egress.py
+          test/test_agent_backup_model.py
+          test/test_agent_engines_eventlet.py
+          test/test_migrate_agent_engines.py
+          test/test_agent_chatgpt_models.py
+          test/test_agent_chatgpt_oauth.py
+          test/test_agent_chatgpt_wiring.py
+          test/test_agent_litellm_tokenizers.py
+          test/test_eval_trading.py
+          test/test_evals_framework.py
+          test/test_chatgpt_sign_in_tool.py
+          test/test_migrate_chatgpt_plan_sign_in.py
+          test/test_agent_mcp_connectors.py
+          test/test_agent_inline_media.py
+          test/test_agent_mcp_query.py
+          test/test_agent_mcp_tool_names.py
+          test/test_agent_connector_modules.py
+          test/test_migrate_agent_mcp_connectors.py
+          test/test_agent_vault.py
+          test/test_agent_compaction.py
+          test/test_agent_turn_route.py
+          test/test_agent_tool_directory.py
+          test/test_agent_bots.py
+          test/test_agent_paper.py
+          test/test_agent_ask_tool.py
+          test/test_agent_duplicate_orders.py
+          test/test_agent_search.py
+          test/test_agent_memory.py
+          test/test_agent_memory_search.py
+          test/test_agent_memory_notice.py
+          test/test_agent_bot_history.py
+          test/test_agent_learned_skills.py
+          test/test_agent_journal.py
+          test/test_agent_documents.py
+          test/test_agent_pdf_attachments.py
+          test/test_agent_turn_watch.py
+          test/test_agent_usage_ledger.py
+          test/test_agent_page_reader.py
+          test/test_agent_spend_cap.py
+          test/test_agent_chart_surface.py
+          test/test_agent_combined_premium.py
+          test/test_agent_composer_backend.py
+          test/test_agent_error_messages.py
+          test/test_agent_events.py
+          test/test_agent_litellm_mcp_gateway.py
+          test/test_agent_litellm_tool_args.py
+          test/test_agent_openscript_tool.py
+          test/test_agent_openui_tool.py
+          test/test_agent_order_limits.py
+          test/test_agent_order_tool_arguments.py
+          test/test_agent_prompt_cache.py
+          test/test_agent_sdk_guide.py
+          test/test_agent_show_usage_setting.py
+          test/test_agent_skills.py
+          test/test_agent_tool_arguments.py
+          test/test_agent_tool_guard.py
+          test/test_agent_viz_tool_arguments.py
+          test/test_agent_voice.py
+          test/test_agent_webfetch.py
+          test/test_agent_websearch_settings.py
+          test/test_agent_websearch_transport.py
+          test/test_alerts_api.py
+          test/test_alerts_flow_mcp.py
+          test/test_alerts_formatting.py
+          test/test_alerts_routing.py
+          test/test_alerts_webhooks.py
+          test/test_migrate_agent.py
+          test/test_agent_turn_context.py
+          test/test_agent_bot_setup.py
+          test/test_agent_check_backs.py
+          test/test_agent_routines.py
+          test/test_agent_watches.py
+          test/test_agent_bot_file.py
+          test/test_agent_order_watches.py
+          test/test_agent_inbox.py
+          test/test_agent_bot_reports.py
+          test/test_agent_chat_apps.py
+          test/test_agent_whatsapp_chat.py
+          test/test_agent_routine_triggers.py
+          test/test_agent_routine_trading.py
+          test/test_agent_routine_trading_engine.py
           -o addopts="" --timeout=120 -rs
 
   # Frontend linting
@@ -308,6 +568,32 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - run: npm run lint
+
+  # React patterns that compile and pass the tests but misbehave at runtime: a
+  # ref written during render, an effect that leaves a socket or timer behind, a
+  # failed reply read as a success, a list keyed so rows swap their state. Fails
+  # on any error and on any Bugs or Security warning; the Performance,
+  # Accessibility and Maintainability findings stay advisory
+  # (frontend/doctor.config.json). The version is pinned in the `doctor` script,
+  # so a new release cannot turn this red on a day nothing changed. No score
+  # upload and no dependency lookup: the scan runs entirely on the runner. A
+  # false positive is marked in the code with its reason; see the react-audit
+  # skill.
+  frontend-react-doctor:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          check-latest: true
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run doctor -- --blocking warning --verbose
 
   # The chart-indicator skill documents the openalgo-charts build that /trading
   # actually pins, so a version bump that leaves the skill behind fails here.
@@ -516,7 +802,7 @@ jobs:
   # assembles them into a single Docker Hub manifest list under the
   # canonical tags (:latest, :<sha>).
   docker-build:
-    needs: [backend-lint, backend-test, frontend-build, security-scan, gunicorn-boot, eventlet-fallback, gthread-gates, gthread-migration, gthread-platforms]
+    needs: [backend-lint, backend-lint-changed, backend-test, frontend-build, security-scan, gunicorn-boot, eventlet-fallback, gthread-gates, gthread-migration, gthread-platforms]
     # Skip for fork PRs (secrets not available)
     if: github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'push'
     strategy:

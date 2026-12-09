@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { authClient, webClient } from './client'
+import { authClient, fetchCSRFToken, webClient } from './client'
 
 /**
  * The CSRF interceptors themselves, not a mock of them.
@@ -23,7 +23,9 @@ const CSRF = 'test-csrf-token'
 beforeEach(() => {
   vi.stubGlobal(
     'fetch',
-    vi.fn(async () => ({ json: async () => ({ csrf_token: CSRF }) }) as unknown as Response)
+    vi.fn(
+      async () => ({ ok: true, json: async () => ({ csrf_token: CSRF }) }) as unknown as Response
+    )
   )
 })
 
@@ -69,5 +71,17 @@ describe('the method list matches what the server protects', () => {
     // without it every rename returned 400.
     const headers = await headersFor(webClient, 'patch')
     expect(headers['X-CSRFToken']).toBe(CSRF)
+  })
+})
+
+describe('fetchCSRFToken', () => {
+  it('refuses a failed token reply rather than sending a request without one', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () => ({ ok: false, json: async () => ({ status: 'error' }) }) as unknown as Response
+      )
+    )
+    await expect(fetchCSRFToken()).rejects.toThrow('Refresh the page and try again.')
   })
 })

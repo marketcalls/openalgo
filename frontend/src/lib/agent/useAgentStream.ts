@@ -23,6 +23,9 @@
  * - **Aborting the fetch does not stop the run.** `stop()` aborts locally for
  *   an immediate stop to the UI, and posts the cancel route so the model stops
  *   being billed.
+ * - **A chat answer outlives the page.** The server reads each chat turn to
+ *   its end and stores it, so leaving a chat, or reloading, only stops
+ *   following it. `rejoin()` follows it again, replayed from its first frame.
  *
  * Visualizations fold into **one ordered list**, `AgentMessage.viz`, whatever
  * engine draws them: a `viz` frame appends an item, and `ui` deltas accumulate
@@ -31,11 +34,13 @@
  * a fourth renderer is a `kind` and a branch in `VizBlock`, and nothing here.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useInsertionEffect, useRef, useState } from 'react'
 import {
   type AgentSurface,
+  type CompactionBy,
   type ConfirmRequirement,
   cancelRun,
+  type MessageOrigin,
   type ReasoningEffort,
   type ToolCall,
 } from '@/api/agent'
@@ -46,13 +51,23 @@ import {
   attachmentPayload,
 } from './attachments'
 import {
+  type AgentEngineRequest,
+  readEngineRequest,
+  withPendingEnded,
+  withResolution,
+} from './engineRequests'
+import {
   type AgentChartCommand,
   type AgentFrame,
   type AgentStreamPath,
+  type CompactionFrame,
+  type SteeredFrame,
   type NoticeFrame,
   streamAgentFrames,
   type UsageFrame,
 } from './stream'
+import { mergeMedia, readMedia } from './media'
+import { type AgentQuestionSet, readQuestionSet } from './questions'
 import { type AgentVizItem, OPENUI_VIZ, openUiMarkup, openUiSpec, vizItemFromFrame } from './viz'
 
 /** Fallback cadence where `requestAnimationFrame` is missing, in ms. */
@@ -73,7 +88,21 @@ function cancelFrame(handle: number): void {
 // Shapes
 // ---------------------------------------------------------------------------
 
-export type AgentRole = 'user' | 'assistant'
+/** `compaction` is the divider OpenAlgo's summary of earlier turns renders as. */
+export type AgentRole = 'user' | 'assistant' | 'compaction'
+
+/** The backup model that answered because the chat's engine could not, and why. */
+export interface AgentBackup {
+  model: string
+  reason: string
+}
+
+/** Earlier turns condensed into a summary. */
+export interface AgentCompaction {
+  by: CompactionBy
+  /** OpenAlgo's summary; empty when an engine condensed its own session. */
+  summary: string
+}
 
 /**
  * Usage for one turn, in the wire's own field names.
@@ -127,6 +156,21 @@ export interface AgentMessage {
   usage: AgentUsage | null
   /** Set when this turn paused for approval; null once it is decided. */
   pending: AgentPendingConfirm | null
+  /** Every call an engine parked for the trader in this turn, in arrival order. */
+  engineRequests: AgentEngineRequest[]
+  /**
+   * On a `compaction` message, the summary it shows. On an assistant message,
+   * set when the engine condensed its own session during the turn.
+   */
+  compaction: AgentCompaction | null
+  /** The quick model's name when it answered instead of the model chosen. */
+  quickModel: string | null
+  /** Set when the backup model answered because the chat's engine could not. */
+  backup: AgentBackup | null
+  /** What the model asked the trader with `ask_trader`, in the order it asked. */
+  questions: AgentQuestionSet[]
+  /** Who wrote a user message the trader did not type; null for the trader's own. */
+  origin: MessageOrigin | null
   /** True while the turn is still streaming into this message. */
   streaming: boolean
   runId: string | null
@@ -164,11 +208,128 @@ export function createAgentMessage(
     notices: [],
     usage: null,
     pending: null,
+    engineRequests: [],
+    compaction: null,
+    quickModel: null,
+    backup: null,
+    questions: [],
+    origin: null,
     streaming: false,
     runId: null,
     sessionId: null,
     ...overrides,
   }
+}
+
+/**
+ * The divider for OpenAlgo's summary of earlier turns.
+ *
+ * @param id - The stored `compaction` row.
+ */
+export function compactionMessage(
+  id: number | string,
+  by: CompactionBy,
+  summary: string
+): AgentMessage {
+  return createAgentMessage('compaction', summary, {
+    id: `stored-${id}`,
+    compaction: { by, summary },
+  })
+}
+
+/**
+ * Put a summary's divider before the newest question, where the summary was
+ * written: after the turns it stands for and before the one it was first read
+ * by. A divider already in the thread is left where it is.
+ */
+export function withCompaction(messages: AgentMessage[], divider: AgentMessage): AgentMessage[] {
+  if (messages.some((message) => message.id === divider.id)) return messages
+  let at = messages.length
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index].role === 'user') {
+      at = index
+      break
+    }
+  }
+  return [...messages.slice(0, at), divider, ...messages.slice(at)]
+}
+
+function onCompactionFrame(
+  frame: CompactionFrame,
+  draft: AgentMessage,
+  setMessages: (update: (prev: AgentMessage[]) => AgentMessage[]) => void
+): void {
+  if (frame.message_id === '' || frame.message_id == null) {
+    draft.compaction = { by: frame.by, summary: '' }
+    return
+  }
+  const divider = compactionMessage(frame.message_id, frame.by, frame.summary ?? '')
+  setMessages((prev) => withCompaction(prev, divider))
+}
+
+function storedId(id: number | string | null | undefined): string | null {
+  return id === '' || id == null ? null : `stored-${id}`
+}
+
+/**
+ * Put what a message sent mid-answer split off ahead of the answer streaming
+ * now. A page that rejoined already loaded them as stored rows; those stay as
+ * they are.
+ */
+export function withSteer(
+  messages: AgentMessage[],
+  draftId: string,
+  split: AgentMessage[]
+): AgentMessage[] {
+  const known = new Set(messages.map((message) => message.id))
+  const fresh = split.filter((message) => !known.has(message.id))
+  if (fresh.length === 0) return messages
+  const at = messages.findIndex((message) => message.id === draftId)
+  if (at < 0) return [...messages, ...fresh]
+  return [...messages.slice(0, at), ...fresh, ...messages.slice(at)]
+}
+
+/** The answer so far, closed, or null when it showed nothing. */
+function answerSoFar(draft: AgentMessage, frame: SteeredFrame): AgentMessage | null {
+  const stored = storedId(frame.answer_id)
+  const shown =
+    draft.content.trim() !== '' ||
+    draft.tools.length > 0 ||
+    draft.viz.length > 0 ||
+    draft.questions.length > 0
+  if (!stored && !shown) return null
+  return {
+    ...draft,
+    id: stored ?? createAgentMessage('assistant').id,
+    tools: draft.tools.map((tool) => ({ ...tool })),
+    notices: [...draft.notices],
+    viz: draft.viz.map((item) => ({ ...item })),
+    engineRequests: [...draft.engineRequests],
+    questions: [...draft.questions],
+    usage: null,
+    pending: null,
+    streaming: false,
+  }
+}
+
+function onSteeredFrame(
+  frame: SteeredFrame,
+  draft: AgentMessage,
+  setMessages: (update: (prev: AgentMessage[]) => AgentMessage[]) => void
+): void {
+  const answered = answerSoFar(draft, frame)
+  const stored = storedId(frame.message_id)
+  const question = createAgentMessage('user', frame.content, stored ? { id: stored } : {})
+  const split = answered ? [answered, question] : [question]
+  draft.content = ''
+  draft.reasoning = ''
+  draft.viz = []
+  draft.tools = []
+  draft.notices = []
+  draft.engineRequests = []
+  draft.questions = []
+  draft.compaction = null
+  setMessages((prev) => withSteer(prev, draft.id, split))
 }
 
 export interface UseAgentStreamOptions {
@@ -180,8 +341,10 @@ export interface UseAgentStreamOptions {
    * send open a new conversation in the same round trip.
    */
   conversationId?: number | null
-  /** The model row to run. Omitted means the configured default. */
+  /** The model row to run. Omitted means the chat's own, its bot's, or the default. */
   modelId?: number | null
+  /** The bot a new conversation opens under. Ignored once it has an id. */
+  botId?: number | null
   reasoningEffort?: ReasoningEffort | null
   /**
    * Whether this session is asking for order tools. The backend ANDs this with
@@ -230,6 +393,11 @@ export interface AgentTurnOptions {
    * question withheld.
    */
   webSearch?: boolean
+  /**
+   * The message is a pick on a new bot's setup card: the chat opens marked as
+   * the bot setting itself up. Sent only for a new chat.
+   */
+  setup?: boolean
 }
 
 export interface UseAgentStreamResult {
@@ -241,12 +409,20 @@ export interface UseAgentStreamResult {
   send: (text: string, turn?: AgentTurnOptions) => Promise<void>
   /** Abort locally and cancel the run server side. */
   stop: () => Promise<void>
+  /**
+   * Follow the answer still running in the open conversation, replayed from
+   * its first frame into a new assistant message. Resolves false, adding
+   * nothing, when nothing runs there any more.
+   */
+  rejoin: () => Promise<boolean>
   /** Resume the paused run. Decisions are keyed by requirement or tool call id. */
   confirm: (decisions: Record<string, boolean>, note?: string) => Promise<void>
   /** Drop the conversation and start a new one on the next send. */
   reset: () => void
   /** Switch to another conversation, optionally with its stored messages. */
   setConversation: (id: number | null, messages?: AgentMessage[]) => void
+  /** Add a summary's divider at the end of the thread, once. */
+  appendCompaction: (divider: AgentMessage) => void
 }
 
 // ---------------------------------------------------------------------------
@@ -264,11 +440,15 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
   // Everything the callbacks read goes through a ref, so they stay stable for
   // the lifetime of the hook and a re-render never tears down a live run.
   const optionsRef = useRef(options)
-  optionsRef.current = options
   const messagesRef = useRef(messages)
-  messagesRef.current = messages
   const conversationIdRef = useRef(conversationId)
-  conversationIdRef.current = conversationId
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    optionsRef.current = options
+    messagesRef.current = messages
+    conversationIdRef.current = conversationId
+  })
 
   const runningRef = useRef(false)
   const abortRef = useRef<AbortController | null>(null)
@@ -300,6 +480,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
       // the other way round: the `ui` case assigns a **new** spec object, so
       // the payload that did change carries a new identity anyway.
       viz: draft.viz.map((item) => ({ ...item })),
+      engineRequests: [...draft.engineRequests],
     }
     setMessages((prev) => prev.map((item) => (item.id === snapshot.id ? snapshot : item)))
   }, [])
@@ -342,6 +523,9 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           const storedUser = Number(frame.user_message_id)
           if (Number.isFinite(storedUser) && storedUser > 0) {
             setMessages((prev) => {
+              // A page that rejoined has it stored already, and after a message
+              // sent mid-answer it is no longer the newest question.
+              if (prev.some((item) => item.id === `stored-${storedUser}`)) return prev
               // A plain reverse scan: findLastIndex needs a newer lib target
               // than this project sets, and one loop is not worth moving it.
               let index = -1
@@ -351,7 +535,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
                   break
                 }
               }
-              if (index < 0 || prev[index].id === `stored-${storedUser}`) return prev
+              if (index < 0) return prev
               const next = [...prev]
               next[index] = { ...next[index], id: `stored-${storedUser}` }
               return next
@@ -425,6 +609,16 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           scheduleFlush()
           break
         }
+        case 'media': {
+          // Matched by call id like `tool_end`; a frame for a call this turn
+          // did not make shows nothing, as it is not stored either.
+          const call = draft.tools.find((tool) => tool.id === frame.tool_id)
+          if (call) {
+            call.media = mergeMedia(call.media ?? [], readMedia(frame.items))
+            scheduleFlush()
+          }
+          break
+        }
         case 'chart_command':
           optionsRef.current.onChartCommand?.(frame.commands ?? [])
           break
@@ -439,8 +633,48 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           draft.streaming = false
           scheduleFlush()
           break
+        case 'engine_request':
+          draft.engineRequests = [
+            ...draft.engineRequests,
+            {
+              request: readEngineRequest(frame),
+              outcome: { status: 'pending' },
+              at: draft.content.length,
+              vizBefore: draft.viz.length,
+            },
+          ]
+          scheduleFlush()
+          break
+        case 'engine_request_resolved':
+          draft.engineRequests = withResolution(draft.engineRequests, frame)
+          scheduleFlush()
+          break
         case 'notice':
           draft.notices = [...draft.notices, { level: frame.level, message: frame.message }]
+          scheduleFlush()
+          break
+        case 'compaction':
+          onCompactionFrame(frame, draft, setMessages)
+          scheduleFlush()
+          break
+        case 'quick_model':
+          draft.quickModel = frame.model
+          scheduleFlush()
+          break
+        case 'backup_model':
+          draft.backup = { model: frame.model, reason: frame.reason }
+          scheduleFlush()
+          break
+        case 'question': {
+          const asked = readQuestionSet(frame)
+          if (asked) {
+            draft.questions = [...draft.questions, asked]
+            scheduleFlush()
+          }
+          break
+        }
+        case 'steered':
+          onSteeredFrame(frame, draft, setMessages)
           scheduleFlush()
           break
         case 'usage':
@@ -456,6 +690,14 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
             cost_usd: frame.cost_usd,
             model: frame.model,
             ttft_ms: frame.ttft_ms,
+            // Without it a plan or engine turn reads as unpriced until a reload.
+            ...(frame.billing ? { billing: frame.billing } : {}),
+            ...(typeof frame.context_tokens === 'number'
+              ? {
+                  context_tokens: frame.context_tokens,
+                  context_window: frame.context_window ?? null,
+                }
+              : {}),
           }
           scheduleFlush()
           break
@@ -480,9 +722,17 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
    * @param body - The request body for that route.
    * @param prelude - Messages to append ahead of the assistant one, which is
    *   the user's message on a send and nothing on a resume.
+   * @param dropIfSilent - Take the assistant message out again when the stream
+   *   delivered no frame at all.
+   * @returns Whether the stream delivered any frame.
    */
   const runTurn = useCallback(
-    async (path: AgentStreamPath, body: Record<string, unknown>, prelude: AgentMessage[]) => {
+    async (
+      path: AgentStreamPath,
+      body: Record<string, unknown>,
+      prelude: AgentMessage[],
+      dropIfSilent = false
+    ): Promise<boolean> => {
       const draft = createAgentMessage('assistant', '', { streaming: true })
       draftRef.current = draft
       dirtyRef.current = false
@@ -496,23 +746,37 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
       runningRef.current = true
       setRunning(true)
 
+      let delivered = false
+      const onFrame = (frame: AgentFrame) => {
+        delivered = true
+        handleFrame(frame)
+      }
       try {
-        await streamAgentFrames({ path, body, signal: controller.signal, onFrame: handleFrame })
+        await streamAgentFrames({ path, body, signal: controller.signal, onFrame })
       } catch (cause) {
         // A stream failure arrives as an error frame, so anything thrown here
         // came out of a frame handler and is a client side bug worth showing.
         setError(cause instanceof Error ? cause.message : 'The agent stream failed')
       } finally {
         draft.streaming = false
-        dirtyRef.current = true
-        // Synchronous, not scheduled: an animation frame does not fire in a
-        // background tab, and the tail of the answer must not wait for one.
-        flushNow()
-        draftRef.current = null
-        if (abortRef.current === controller) abortRef.current = null
-        runningRef.current = false
-        setRunning(false)
+        draft.engineRequests = withPendingEnded(draft.engineRequests)
+        // A run discarded for another conversation no longer owns the refs:
+        // the run that conversation started may already be using them.
+        if (draftRef.current === draft) {
+          dirtyRef.current = true
+          // Synchronous, not scheduled: an animation frame does not fire in a
+          // background tab, and the tail of the answer must not wait for one.
+          flushNow()
+          if (dropIfSilent && !delivered) {
+            setMessages((prev) => prev.filter((item) => item.id !== draft.id))
+          }
+          draftRef.current = null
+          abortRef.current = null
+          runningRef.current = false
+          setRunning(false)
+        }
       }
+      return delivered
     },
     [flushNow, handleFrame]
   )
@@ -526,6 +790,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
       const {
         surface: hookSurface = 'chat',
         modelId,
+        botId,
         reasoningEffort,
         tradingEnabled,
         getChartContext,
@@ -541,6 +806,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
         trading_enabled: Boolean(tradingEnabled),
       }
       if (modelId != null) body.model_id = modelId
+      if (botId != null && conversationIdRef.current === null) body.bot_id = botId
       if (reasoningEffort) body.reasoning_effort = reasoningEffort
       if (chartContext) body.chart_context = chartContext
 
@@ -550,6 +816,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
       // backend already had, so a caller that never touches the switch sends
       // the body it always sent.
       if (turn.webSearch === false) body.web_search = false
+      if (turn.setup && conversationIdRef.current === null) body.setup = true
 
       await runTurn('/chat/stream', body, [
         createAgentMessage('user', message, { attachments: files.map(attachmentMeta) }),
@@ -597,18 +864,26 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
     try {
       await cancelRun(runId)
     } catch {
-      // Best effort, and deliberately silent. The server also cancels a run
-      // when the client hangs up, and an error about a turn the operator has
-      // already stopped is noise on top of what they asked for.
+      // Best effort, and deliberately silent: an error about a turn the
+      // operator has already stopped is noise on top of what they asked for.
     }
   }, [])
 
-  /** Forget the live run without touching the server. */
+  const rejoin = useCallback(async () => {
+    const id = conversationIdRef.current
+    if (id === null || runningRef.current) return false
+    setError(null)
+    return runTurn(`/conversations/${id}/live`, { after: 0 }, [], true)
+  }, [runTurn])
+
+  /** Stop following the live run without touching the server. */
   const discardRun = useCallback(() => {
     abortRef.current?.abort()
     abortRef.current = null
     draftRef.current = null
     dirtyRef.current = false
+    runningRef.current = false
+    setRunning(false)
     if (frameHandleRef.current !== null) {
       cancelFrame(frameHandleRef.current)
       frameHandleRef.current = null
@@ -634,9 +909,13 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
     [discardRun]
   )
 
-  // Abort whatever is in flight on unmount. No cancel is posted: the route
-  // cancels the run itself when the client hangs up, and a fetch from a
-  // component that is going away has nowhere to deliver the answer.
+  const appendCompaction = useCallback((divider: AgentMessage) => {
+    setMessages((prev) => (prev.some((item) => item.id === divider.id) ? prev : [...prev, divider]))
+  }, [])
+
+  // Stop following on unmount. No cancel is posted: a chat answer goes on and
+  // is stored for the next visit, and the server stops any other surface's
+  // run once nobody follows it.
   useEffect(
     () => () => {
       abortRef.current?.abort()
@@ -652,8 +931,10 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
     error,
     send,
     stop,
+    rejoin,
     confirm,
     reset,
     setConversation,
+    appendCompaction,
   }
 }
