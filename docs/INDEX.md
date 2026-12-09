@@ -66,6 +66,7 @@ need → drill into the specific file. Don't load everything at once.
 |---|---|
 | First-time contributor setup (devsprint prep) | [devsprint/README.md](devsprint/README.md) |
 | System design (frontend, backend, DB, UI) | [design/README.md](design/README.md) |
+| Visual design: the standard every screen is measured against, the design as it is today, and the gap page by page | [DESIGN.md](../DESIGN.md) · [design/current-design.md](design/current-design.md) · [design/ui-audit.md](design/ui-audit.md) |
 | Product requirements — Flow, Python strategies, Strategy module & RMS, Sandbox, Historify, MCP, event bus, websocket proxy | [prd/README.md](prd/README.md) · [prd/PRD.md](prd/PRD.md) |
 | Device sign-in for the mobile and TV apps (code approval, tokens on `/api/v1` and the WebSocket proxy): design and implementation plan | [prd/device-auth.md](prd/device-auth.md) · [prd/device-auth-plan.md](prd/device-auth-plan.md) · [user guide](userguide/device-sign-in.md) |
 | Chart sync: web `/trading` saves its chart setup to the server, signed-in devices given the Charts permission read it each time the app opens, OpenScript studies served by content hash (custom JavaScript indicators stay on the web in this release); server, web and app designs, the server and web plan and the device read routes; built for OpenAlgo 2.0.3.7, not released yet | [prd/chart-sync.md](prd/chart-sync.md) · [prd/chart-sync-plan.md](prd/chart-sync-plan.md) · [prd/chart-sync-mobile.md](prd/chart-sync-mobile.md) · [device read routes](api/README.md#chart-sync-for-signed-in-devices) |

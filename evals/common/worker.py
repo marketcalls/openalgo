@@ -2,9 +2,12 @@
 
 The runner starts one worker per suite, so a suite's imports, databases and
 module state never meet another's. The worker points every database, log,
-vault and port into the suite's scratch world before it imports the suite,
+vault and port into the suite's scratch world, and closes the network to all
+but loopback unless the suite is a live tier, before it imports the suite,
 hands it the cases the run asked for, calls the suite's ``run(ctx)``, and
-writes its result as JSON with every registered secret scrubbed out.
+writes its result as JSON with every registered secret scrubbed out. Its logs,
+``errors.jsonl`` and any uncaught exception are scrubbed the same way, from
+before the suite is imported, including a secret the suite registers mid-run.
 
 Case filtering is the worker's, not each suite's: a suite with a case file is
 not started when ``--only`` or ``--issue`` leaves none of its cases, and a
@@ -23,9 +26,9 @@ from types import TracebackType
 from typing import Any
 
 from evals.common.context import LIVE_GATE, SuiteContext
-from evals.common.redact import scrub
+from evals.common.redact import scrub, scrub_logs
 from evals.common.results import SuiteResult
-from evals.common.world import scratch_environment
+from evals.common.world import close_network, scratch_environment
 
 
 def _where(trace: TracebackType | None) -> str:
@@ -81,6 +84,13 @@ def _unasked(result: SuiteResult, ctx: SuiteContext) -> list[str]:
     ]
 
 
+def _metrics_across_repetitions(result: SuiteResult) -> list[str]:
+    """Suite metrics in a run that repeated its cases, so made over every repetition at once."""
+    if any(len(runs) > 1 for runs in result.case_repetitions().values()):
+        return sorted({metric.name for metric in result.metrics})
+    return []
+
+
 def run_suite(spec: Mapping[str, Any]) -> tuple[SuiteResult, SuiteContext]:
     """The suite's result, or one carrying the error that stopped it."""
     ctx = _context(spec)
@@ -94,6 +104,9 @@ def run_suite(spec: Mapping[str, Any]) -> tuple[SuiteResult, SuiteContext]:
         reason = f"nothing to run: none of its cases matches {ctx.filter_text}"
         return SuiteResult(ctx.suite, ctx.area, ctx.tier, skipped=reason), ctx
     scratch_environment(ctx.root)
+    if ctx.tier != "live":
+        close_network()
+    scrub_logs(ctx.scrub)
     from utils.logging import get_logger
 
     logger = get_logger("evals.worker")
@@ -112,6 +125,12 @@ def run_suite(spec: Mapping[str, Any]) -> tuple[SuiteResult, SuiteContext]:
         result.error = (
             f"ran {', '.join(unasked)}, which {ctx.filter_text} left out; "
             "run only ctx.cases, or the cases ctx.wants"
+        )
+    across = _metrics_across_repetitions(result)
+    if across:
+        result.error = (
+            f"reported {', '.join(across)} over every repetition at once; a figure made "
+            "from the cases is a Total in SuiteResult.totals, judged for each repetition"
         )
     result.seconds = round(time.monotonic() - started, 2)
     if ctx.only:

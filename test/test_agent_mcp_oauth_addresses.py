@@ -258,12 +258,19 @@ def test_tls_checks_the_name_while_the_checked_address_is_dialled(monkeypatch) -
     }
 
 
-def test_the_connectors_own_host_may_be_any_address(monkeypatch, dialler, echo) -> None:
+def test_the_connectors_own_host_may_be_any_address_but_link_local(
+    monkeypatch, dialler, echo
+) -> None:
     dialler.echo = echo
     harness.resolve_as(monkeypatch, {"mcp.corp.example": ["10.0.0.9"]})
     own = f"http://mcp.corp.example:{echo.port}/mcp"
     answer = oauth_http.post_json(own, {"jsonrpc": "2.0"}, connector_url=own)
     assert answer.status == 200
+    assert dialler.addresses() == ["10.0.0.9"]
+
+    for metadata in ("https://169.254.169.254/mcp", "https://0xa9fea9fe/mcp"):
+        with pytest.raises(NotSent):
+            oauth_http.post_json(metadata, {"jsonrpc": "2.0"}, connector_url=metadata)
     assert dialler.addresses() == ["10.0.0.9"]
 
 

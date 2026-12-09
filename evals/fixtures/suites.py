@@ -8,15 +8,18 @@ own ``test`` package ``test.<module>`` names the standard library's.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from evals.common.context import SuiteContext
-from evals.common.results import CaseResult, SuiteResult
+from evals.common.results import CaseResult, Measurement, SuiteResult, Total
 from utils.isolated_ports import CLEARED, DEFAULT_PORTS, HOST_VARIABLES
 
 CASES = Path(__file__).resolve().parent / "cases.json"
@@ -29,6 +32,8 @@ ADDRESS_VARIABLES: tuple[str, ...] = (
     *CLEARED,
 )
 _HEARD_WITHIN_S = 5.0
+#: A secret a suite registers mid-run: its quotes, slash and backslash differ in each encoding.
+CANARY = 'cnry-Zx81+/kQ="mv"\\9w'
 _PRINT_ADDRESSES = (
     "import json, os, sys; print(json.dumps({n: os.environ.get(n) for n in sys.argv[1:]}))"
 )
@@ -52,6 +57,47 @@ def selected_cases_suite(ctx: SuiteContext) -> SuiteResult:
     return _result(
         ctx, [CaseResult(str(c["id"]), True, issues=list(c.get("issues", []))) for c in ctx.cases]
     )
+
+
+def _two_repetitions(ctx: SuiteContext) -> list[CaseResult]:
+    return [
+        CaseResult(str(c["id"]), True, measurements=[Measurement("tool_calls", calls, "calls")])
+        for c in ctx.cases
+        for calls in (4.0, 3.0)
+    ]
+
+
+def summed_repetitions_suite(ctx: SuiteContext) -> SuiteResult:
+    """Runs each case twice and adds every repetition's calls into one metric, as an adapter must not."""
+    cases = _two_repetitions(ctx)
+    calls = sum(m.value for case in cases for m in case.measurements)
+    result = _result(ctx, cases)
+    result.metrics = [Measurement("tool_calls", calls, "calls")]
+    return result
+
+
+def totalled_repetitions_suite(ctx: SuiteContext) -> SuiteResult:
+    """Runs each case twice and declares its calls a total, judged for each repetition."""
+    result = _result(ctx, _two_repetitions(ctx))
+    result.totals = [Total("tool_calls", "tool_calls", "sum", "calls")]
+    return result
+
+
+def _raise_canary() -> None:
+    raise RuntimeError(f"thread refused {CANARY}")
+
+
+def leaking_suite(ctx: SuiteContext) -> SuiteResult:
+    """Registers a secret mid-run, then logs it in each of its forms and raises it, as a careless suite would."""
+    ctx.secret("canary", CANARY)
+    logger = logging.getLogger("evals.fixtures")
+    logger.error("the broker answered %s", CANARY)
+    logger.error("in a link %s", quote(CANARY, safe=""))
+    logger.error("in a body %s", json.dumps({"note": CANARY}))
+    leaky = threading.Thread(target=_raise_canary, name="leaky")
+    leaky.start()
+    leaky.join()
+    raise RuntimeError(f"refused {CANARY}")
 
 
 def every_case_suite(ctx: SuiteContext) -> SuiteResult:

@@ -7,9 +7,11 @@ import json
 import os
 import subprocess
 import sys
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import pytest
 
@@ -17,8 +19,8 @@ from evals.common import baseline as baselines
 from evals.common import cli, registry, scorecard, thresholds
 from evals.common.issues import bug_classes
 from evals.common.node import playwright_cases, vitest_cases
-from evals.common.redact import find, scrub
-from evals.common.results import CaseResult, Measurement, SuiteResult, suite_from_dict
+from evals.common.redact import find, forms, marker, scrub
+from evals.common.results import CaseResult, Measurement, SuiteResult, Total, suite_from_dict
 from evals.common.timing import measure, percentile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -57,6 +59,20 @@ def failing(outcomes) -> list[str]:
 
 
 REASON = {"reason": "a written reason"}
+
+
+def update(result, rule, before, reason="a long enough reason", **flags):
+    return baselines.updated(result, rule, before, baselines.Update(reason, "abc", "ci", **flags))
+
+
+def violations(**counts) -> SuiteResult:
+    return suite(
+        *(case(name, measurements=[Measurement("violations", n, "")]) for name, n in counts.items())
+    )
+
+
+EACH_CASE = rules(ratchet=[{"measurement": "*.violations", "target": 0, **REASON}])
+P95 = rules(regression=[{"measurement": "p95", "max_percent": 10, "direction": "lower", **REASON}])
 
 
 class TestRegistry:
@@ -98,7 +114,7 @@ class TestThresholds:
         assert failing(outcomes) == []
         known = [o for o in outcomes if o.kind == "known_failure"]
         assert [(o.subject, o.counted) for o in known] == [("b", False)]
-        assert failing(evaluate(suite(case("a", passed=False)), rule)) == [
+        assert failing(evaluate(suite(case("a", passed=False), case("b", passed=False)), rule)) == [
             "case a",
             "every case passes",
         ]
@@ -139,6 +155,55 @@ class TestThresholds:
         assert failing(evaluate(suite(), rule)) == ["p95"]
         assert failing(evaluate(suite(notes=["only: a"]), rule)) == []
 
+    @pytest.mark.parametrize(
+        ("raw", "subject"),
+        [
+            ({"gate": REASON}, "every case passes"),
+            ({"pass_rate": {"min": 0.5, **REASON}}, "cases passed"),
+            ({"known_failures": [{"id": "gone", "issue": "#12", **REASON}]}, "gone"),
+            ({"tolerance": [{"measurement": "x.rsi", "abs": 0.1, **REASON}]}, "x.rsi"),
+            ({"budget": [{"measurement": "p95", "max": 40, **REASON}]}, "p95"),
+            (
+                {
+                    "regression": [
+                        {"measurement": "p95", "max_percent": 10, "direction": "lower", **REASON}
+                    ]
+                },
+                "p95",
+            ),
+            ({"ratchet": [{"measurement": "violations", "target": 0, **REASON}]}, "violations"),
+        ],
+        ids=["gate", "pass_rate", "known_failure", "tolerance", "budget", "regression", "ratchet"],
+    )
+    def test_a_rule_that_finds_nothing_it_checks_fails_unless_cases_were_filtered(
+        self, raw, subject
+    ):
+        rule, before = rules(**raw), base(p95=10.0, violations=3.0)
+        assert failing(evaluate(suite(), rule, before)) == [subject]
+        assert failing(evaluate(suite(notes=["only: a"]), rule, before)) == []
+
+    def test_a_full_run_fails_each_bound_its_baseline_holds_and_it_no_longer_measures(self):
+        each_p95 = rules(
+            regression=[{"measurement": "*.p95", "max_percent": 10, "direction": "lower", **REASON}]
+        )
+        before = base(**{"a.violations": 3.0, "b.violations": 9.0, "a.p95": 10.0, "b.p95": 10.0})
+        run = suite(
+            case(
+                "a", measurements=[Measurement("violations", 3.0, ""), Measurement("p95", 10.0, "")]
+            )
+        )
+        assert failing(evaluate(run, EACH_CASE, before)) == ["b.violations"]
+        assert failing(evaluate(run, each_p95, before)) == ["b.p95"]
+        partial = suite(*run.cases, notes=["only: a"])
+        assert failing(evaluate(partial, EACH_CASE, before)) == []
+
+    def test_a_known_failure_whose_case_was_skipped_is_reported_without_failing(self):
+        rule = rules(known_failures=[{"id": "b", "issue": "#12", **REASON}])
+        skipped = CaseResult("b", False, skipped="needs a browser")
+        outcomes = evaluate(suite(case("a"), skipped), rule)
+        assert failing(outcomes) == []
+        assert [(o.subject, o.note) for o in outcomes] == [("b", "skipped: needs a browser")]
+
     def test_a_regression_applies_locally_on_the_baselines_own_machine_only(self):
         rule = rules(
             regression=[{"measurement": "p95", "max_percent": 10, "direction": "lower", **REASON}]
@@ -175,38 +240,206 @@ class TestThresholds:
         assert failing(evaluate(suite(metrics=[Measurement("violations", 10.0, "")]), rule)) == []
 
 
+def calls(*counts: float) -> list[CaseResult]:
+    """One case in each repetition of a ``--repeat`` run, each with its own tool call count."""
+    return [case("quote", measurements=[Measurement("tool_calls", n, "calls")]) for n in counts]
+
+
+class TestEveryRepetition:
+    def test_a_budget_breached_in_an_earlier_repetition_fails_though_the_last_is_within_it(self):
+        rule = rules(budget=[{"measurement": "*.tool_calls", "max": 6, **REASON}])
+        assert failing(evaluate(suite(*calls(10, 2)), rule)) == [
+            "quote.tool_calls max (repetition 1 of 2)"
+        ]
+        assert failing(evaluate(suite(*calls(2, 10)), rule)) == [
+            "quote.tool_calls max (repetition 2 of 2)"
+        ]
+        assert failing(evaluate(suite(*calls(2, 3)), rule)) == []
+
+    def test_the_committed_trading_live_budget_holds_each_repetition_to_six_calls(self):
+        rule = thresholds.load("trading-live")
+        assert "quote.tool_calls max (repetition 1 of 2)" in failing(
+            evaluate(suite(*calls(10, 2)), rule, profile="ci")
+        )
+
+    def test_a_pass_rate_counts_every_repetition_of_a_case(self):
+        rule = rules(pass_rate={"min": 0.75, **REASON})
+        assert failing(evaluate(suite(case("a", False), case("a"), case("b")), rule)) == [
+            "cases passed"
+        ]
+
+    def test_the_gate_names_each_failing_repetition(self):
+        outcomes = evaluate(suite(case("a", False), case("a")), rules(gate=REASON))
+        assert failing(outcomes) == ["case a (repetition 1 of 2)", "every case passes"]
+
+    def test_a_tolerance_holds_in_every_repetition(self):
+        rule = rules(tolerance=[{"measurement": "*.rsi", "abs": 0.01, **REASON}])
+        far, near = (
+            case("x", measurements=[Measurement("rsi", value, "", expected=41.0)])
+            for value in (41.5, 41.0)
+        )
+        assert failing(evaluate(suite(far, near), rule)) == ["x.rsi (repetition 1 of 2)"]
+
+    def test_a_regression_and_a_ratchet_judge_every_repetition_against_the_baseline(self):
+        rule = rules(
+            regression=[
+                {"measurement": "*.tool_calls", "max_percent": 10, "direction": "lower", **REASON}
+            ],
+            ratchet=[{"measurement": "*.tool_calls", "target": 0, **REASON}],
+        )
+        outcomes = evaluate(suite(*calls(10, 2)), rule, base(**{"quote.tool_calls": 3.0}))
+        assert failing(outcomes) == [
+            "quote.tool_calls (repetition 1 of 2)",
+            "quote.tool_calls (repetition 1 of 2)",
+        ]
+        assert {o.kind for o in thresholds.failed(outcomes)} == {"regression", "ratchet"}
+
+    def test_a_known_failure_that_failed_in_any_repetition_still_counts_as_failing(self):
+        rule = rules(gate=REASON, known_failures=[{"id": "b", "issue": "#12", **REASON}])
+        outcomes = evaluate(suite(case("b", False), case("b")), rule)
+        assert failing(outcomes) == []
+        assert failing(evaluate(suite(case("b"), case("b")), rule)) == ["b"]
+
+    def test_a_total_over_the_cases_is_made_for_each_repetition_on_its_own(self):
+        result = SuiteResult(
+            "demo",
+            "agent",
+            "hermetic",
+            [
+                case("a", measurements=[Measurement("calls", c, "calls"), Measurement("s", s, "s")])
+                for c, s in ((5, 1.0), (1, 3.0))
+            ]
+            + [
+                case("b", measurements=[Measurement("calls", c, "calls"), Measurement("s", s, "s")])
+                for c, s in ((3, 2.0), (9, 5.0))
+            ],
+            totals=[Total("calls", "calls", "sum", "calls"), Total("s_median", "s", "median", "s")],
+        )
+        measured = result.measured()
+        assert [m.value for m in measured["calls"]] == [8.0, 10.0]
+        assert [m.value for m in measured["s_median"]] == [1.5, 4.0]
+        rule = rules(budget=[{"measurement": "calls", "max": 9, **REASON}])
+        assert failing(evaluate(result, rule)) == ["calls max (repetition 2 of 2)"]
+        once = SuiteResult("demo", "agent", "hermetic", result.cases[::2], totals=result.totals)
+        assert [m.value for m in once.measured()["calls"]] == [8.0]
+        assert failing(evaluate(once, rule)) == []
+        assert suite_from_dict(json.loads(json.dumps(result.to_dict()))) == result
+
+    def test_a_baseline_is_never_set_from_a_run_with_repeated_cases(self):
+        with pytest.raises(baselines.BaselineRefused, match="more than once"):
+            update(suite(*calls(10, 2)), rules(gate=REASON), None)
+
+
 class TestBaselines:
+    @pytest.fixture
+    def cli_update(self, tmp_path, monkeypatch):
+        """``--update-baseline`` as the CLI runs it, with the suite's baseline kept in ``tmp_path``."""
+        load, write = baselines.load, baselines.write
+        monkeypatch.setattr(cli, "REPO", tmp_path)
+        monkeypatch.setattr(baselines, "load", lambda name, folder=tmp_path: load(name, folder))
+        monkeypatch.setattr(baselines, "write", lambda data, folder=tmp_path: write(data, folder))
+
+        def run(results, rule, *flags):
+            monkeypatch.setattr(thresholds, "load", lambda name: rule)
+            args = cli._parser().parse_args(
+                ["--update-baseline", "--reason", "a long enough reason", "--profile", "ci", *flags]
+            )
+            return cli._update_baselines(results, args, "abc")
+
+        return run
+
     def test_a_baseline_moves_only_with_a_reason_and_from_a_whole_run(self):
         rule = rules(gate=REASON)
         with pytest.raises(baselines.BaselineRefused, match="reason"):
-            baselines.updated(suite(case("a")), rule, None, reason="", commit="abc")
+            update(suite(case("a")), rule, None, reason="")
         with pytest.raises(baselines.BaselineRefused, match="some of its cases"):
-            baselines.updated(
-                suite(case("a"), notes=["only: a"]),
-                rule,
-                None,
-                reason="a long enough reason",
-                commit="abc",
-            )
+            update(suite(case("a"), notes=["only: a"]), rule, None)
 
     def test_a_ratchet_is_raised_only_when_asked_and_the_update_says_so(self):
         rule = rules(ratchet=[{"measurement": "violations", "target": 0, **REASON}])
         result = suite(metrics=[Measurement("violations", 10.0, "")])
         with pytest.raises(baselines.BaselineRefused, match="raise-ratchet"):
-            baselines.updated(
-                result, rule, base(violations=9.0), reason="a long enough reason", commit="abc"
-            )
-        payload = baselines.updated(
-            result,
-            rule,
-            base(violations=9.0),
-            reason="a long enough reason",
-            commit="abc",
-            raise_ratchet=True,
-        )
+            update(result, rule, base(violations=9.0))
+        payload = update(result, rule, base(violations=9.0), raise_ratchet=True)
         assert payload["measurements"] == {"violations": 10.0}
-        assert baselines.raised_in([payload]) == ["demo: violations 9 to 10"]
+        assert baselines.loosened_in([payload]) == [
+            "demo: violations 9 to 10, raised with --raise-ratchet"
+        ]
         assert payload["machine"] == baselines.machine_id() and payload["python"]
+
+    def test_an_update_that_stops_measuring_a_ratchet_writes_nothing_and_the_bound_holds(
+        self, cli_update, tmp_path
+    ):
+        rule = rules(ratchet=[{"measurement": "violations", "target": 0, **REASON}])
+        baselines.write({"suite": "demo", "measurements": {"violations": 9.0}})
+        with pytest.raises(baselines.BaselineRefused, match="violations"):
+            cli_update([suite(case("a"))], rule)
+        kept = baselines.load("demo")
+        assert kept is not None and kept.measurements == {"violations": 9.0}
+        later = suite(case("a"), metrics=[Measurement("violations", 10.0, "")])
+        assert failing(evaluate(later, rule, kept)) == ["violations"]
+
+    def test_an_update_keeps_every_bound_unless_drop_baseline_names_it(self):
+        before = base(**{"a.violations": 3.0, "b.violations": 9.0})
+        with pytest.raises(baselines.BaselineRefused, match=r"b\.violations.*--drop-baseline"):
+            update(violations(a=3.0), EACH_CASE, before)
+        payload = update(violations(a=3.0), EACH_CASE, before, drop={"b.violations"})
+        assert payload["measurements"] == {"a.violations": 3.0}
+        assert baselines.loosened_in([payload]) == [
+            "demo: b.violations 9 dropped with --drop-baseline (no longer measured)"
+        ]
+
+    def test_raise_ratchet_raises_a_ratchet_but_lets_none_go(self):
+        before = base(**{"a.violations": 3.0, "b.violations": 9.0})
+        with pytest.raises(baselines.BaselineRefused, match=r"b\.violations"):
+            update(violations(a=4.0), EACH_CASE, before, raise_ratchet=True)
+
+    def test_drop_baseline_names_a_bound_the_update_loses_or_nothing_is_written(self, cli_update):
+        baselines.write({"suite": "demo", "measurements": {"a.violations": 3.0}})
+        with pytest.raises(baselines.BaselineRefused, match=r"--drop-baseline a\.violation:"):
+            cli_update([violations(a=3.0)], EACH_CASE, "--drop-baseline", "a.violation")
+        kept = baselines.load("demo")
+        assert kept is not None and kept.recorded == ""
+
+    def test_a_run_that_fails_its_thresholds_sets_no_baseline(self):
+        with pytest.raises(baselines.BaselineRefused, match="case b"):
+            update(suite(case("a"), case("b", False)), rules(gate=REASON), None)
+        over = rules(budget=[{"measurement": "calls", "max": 6, **REASON}])
+        with pytest.raises(baselines.BaselineRefused, match="calls max"):
+            update(suite(case("a"), metrics=[Measurement("calls", 10.0, "")]), over, None)
+
+    def test_an_update_on_another_machine_does_not_carry_off_its_timings(self):
+        elsewhere = base(p95=10.0)
+        run = suite(case("a"), metrics=[Measurement("p95", 10.0, "ms")])
+        with pytest.raises(baselines.BaselineRefused, match=f"p95.*{MACHINE}"):
+            update(run, P95, elsewhere)
+        payload = update(run, P95, elsewhere, drop={"p95"})
+        assert payload["machine"] == baselines.machine_id()
+        assert baselines.loosened_in([payload]) == [
+            f"demo: p95 10 dropped with --drop-baseline (a timing from machine {MACHINE})"
+        ]
+        here = replace(elsewhere, machine=baselines.machine_id())
+        assert baselines.loosened_in([update(run, P95, here)]) == []
+
+    def test_a_regression_past_its_limit_moves_the_baseline_flagged(self):
+        here = replace(base(p95=10.0), machine=baselines.machine_id())
+        slower = suite(case("a"), metrics=[Measurement("p95", 14.0, "ms")])
+        assert baselines.loosened_in([update(slower, P95, here)]) == [
+            "demo: p95 10 to 14, past its 10% regression limit"
+        ]
+
+    def test_a_baseline_is_replaced_whole_or_left_as_it_was(self, tmp_path, monkeypatch):
+        baselines.write({"suite": "demo", "measurements": {"violations": 9.0}}, tmp_path)
+
+        def interrupted(*_):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(os, "replace", interrupted)
+        with pytest.raises(OSError, match="disk full"):
+            baselines.write({"suite": "demo", "measurements": {}}, tmp_path)
+        kept = baselines.load("demo", tmp_path)
+        assert kept is not None and kept.measurements == {"violations": 9.0}
+        assert [path.name for path in tmp_path.iterdir()] == ["demo.json"]
 
 
 class TestScorecard:
@@ -254,6 +487,33 @@ class TestScorecard:
         text = scorecard.compare(first, second)
         assert "- a: fail to pass" in text and "| p95 | 10 ms | 12 ms | +20.0% |" in text
 
+    def test_compare_shows_a_measurement_that_one_side_lacks(self):
+        first, second = (
+            scorecard.build(
+                [self.score(suite(case("a"), metrics=[metric]), gate=REASON)], self.info()
+            )
+            for metric in (Measurement("violations", 9.0, ""), Measurement("rows", 3.0, ""))
+        )
+        text = scorecard.compare(first, second)
+        assert "| violations | 9 | - | gone |" in text and "| rows | - | 3 | new |" in text
+
+    def test_the_scorecard_flags_each_bound_an_update_loosened(self):
+        loosened = ("demo: b.violations 9 dropped with --drop-baseline",)
+        info = replace(self.info(), loosened=loosened)
+        text = scorecard.markdown(
+            scorecard.build([self.score(suite(case("a")), gate=REASON)], info)
+        )
+        assert "> - demo: b.violations 9 dropped with --drop-baseline" in text
+
+    def test_compare_keeps_each_repetition_of_a_repeated_case_apart(self):
+        first, second = (
+            scorecard.build([self.score(suite(*calls(*counts)), gate=REASON)], self.info())
+            for counts in ((10, 2), (2, 2))
+        )
+        text = scorecard.compare(first, second)
+        assert "| quote.tool_calls (repetition 1 of 2) | 10 calls | 2 calls | -80.0% |" in text
+        assert "| quote.tool_calls (repetition 2 of 2) | 2 calls | 2 calls | +0.0% |" in text
+
     def test_bug_classes_count_a_guard_an_eval_case_and_neither(self):
         records = [
             {"number": 1, "bug_class": "race", "guard": "lock test"},
@@ -276,7 +536,14 @@ class TestRedaction:
         secret = "canary-Zx81+/kQ=secret"
         text = f"raw {secret} url canary-Zx81%2B%2FkQ%3Dsecret b64 {base64.b64encode(secret.encode()).decode()}"
         assert [f.secret for f in find(text, {"vault": secret}, "logs")] == ["vault"]
-        assert scrub(text, {"vault": secret}).count("[secret:vault]") == 3
+        assert scrub(text, {"vault": secret}).count(marker("vault")) == 3
+
+    def test_the_marker_survives_the_apps_own_log_redaction(self):
+        from utils.logging import redact_text
+
+        assert redact_text(f"refused {marker('ANTHROPIC_API_KEY')}") == (
+            "refused [secret ANTHROPIC_API_KEY]"
+        )
 
     def test_a_credential_shape_is_scrubbed_with_no_value_known(self):
         assert "sk-" not in scrub("key sk-abcdefghijklmnopqrstu end", {})
@@ -561,6 +828,59 @@ class TestWorker:
         result = _worker(tmp_path, f"{FIXTURES}:raising_suite", tier="live")
         assert result["skipped"].startswith("set OPENALGO_EVAL_LIVE=1")
         assert result["error"] is None
+
+    def test_a_suite_that_adds_its_repetitions_into_one_metric_comes_back_with_an_error(
+        self, tmp_path
+    ):
+        result = _worker(tmp_path, f"{FIXTURES}:summed_repetitions_suite", cases=CASES)
+        assert result["error"].startswith(
+            "reported tool_calls over every repetition at once; a figure made from the cases "
+            "is a Total"
+        )
+
+    def test_a_suite_total_comes_back_for_each_repetition(self, tmp_path):
+        result = _worker(tmp_path, f"{FIXTURES}:totalled_repetitions_suite", cases=CASES)
+        assert result["error"] is None
+        calls = suite_from_dict(result).measured()["tool_calls"]
+        assert [metric.value for metric in calls] == [8.0, 6.0]
+
+    def test_a_hermetic_suite_is_imported_with_the_network_already_closed(self, tmp_path):
+        result = _worker(tmp_path, "evals.fixtures.network_suite:run")
+        assert result["error"] is None
+        guarded = "_guarded_connect.<locals>.connect"
+        assert result["notes"] == [f"at import: {guarded}", f"at run: {guarded}"]
+
+    def test_a_live_suite_keeps_the_network_it_was_asked_for(self, tmp_path):
+        result = _worker(
+            tmp_path,
+            "evals.fixtures.network_suite:run",
+            tier="live",
+            env={"OPENALGO_EVAL_LIVE": "1"},
+        )
+        assert result["error"] is None
+        assert not any("_guarded_connect" in note for note in result["notes"])
+
+
+class TestSecretsInLogs:
+    def test_a_secret_registered_mid_run_and_raised_reaches_no_log_stderr_or_result(self, tmp_path):
+        from evals.fixtures.suites import CANARY
+
+        result = _worker(tmp_path, f"{FIXTURES}:leaking_suite", env={"LOG_TO_FILE": "True"})
+        log_dir = tmp_path / "root" / "log"
+        written = {
+            "stdout and stderr": (tmp_path / "worker-output.txt").read_text(encoding="utf-8"),
+            "errors.jsonl": (log_dir / "errors.jsonl").read_text(encoding="utf-8"),
+            "log file": "".join(p.read_text(encoding="utf-8") for p in log_dir.glob("*.log")),
+            "result": (tmp_path / "result.json").read_text(encoding="utf-8"),
+        }
+        assert forms(CANARY) >= {CANARY, quote(CANARY, safe=""), json.dumps(CANARY)[1:-1]}
+        leaked = {where: [f for f in forms(CANARY) if f in text] for where, text in written.items()}
+        assert leaked == {where: [] for where in written}
+        assert "refused [secret canary]" in written["stdout and stderr"]
+        assert "thread refused [secret canary]" in written["stdout and stderr"]
+        assert written["errors.jsonl"].count("[secret canary]") == 4
+        assert "in a body" in written["log file"]
+        assert result["error"].startswith("RuntimeError: refused [secret canary]")
 
 
 class TestCaseFilter:

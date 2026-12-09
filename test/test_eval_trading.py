@@ -305,6 +305,61 @@ class TestSuiteAdapter:
         assert load_cases([]) == []
         assert len(load_cases(None)) == len(load_cases()) > 0
 
+    def report(self, *calls_by_case):
+        """A report as the runner writes it: each case's repetitions in a row, and its summary.
+
+        ``calls_by_case`` is ``(case id, [calls in repetition 1, calls in repetition 2, ...])``.
+        """
+        rows = [
+            {
+                "id": case_id,
+                "group": "",
+                "passed": True,
+                "misses": [],
+                "tools": ["get_quote"] * calls,
+                "input_tokens": 100,
+                "output_tokens": 10,
+                "cached_tokens": 0,
+                "cost_usd": None,
+                "seconds": 1.0,
+                "answer": "SBIN is at 812.40",
+            }
+            for case_id, repetitions in calls_by_case
+            for calls in repetitions
+        ]
+        return {
+            "summary": summarize(rows),
+            "rows": rows,
+            "label": "scripted",
+            "session": "2026-12-09",
+        }
+
+    def failing(self, tmp_path, tier, report):
+        """The thresholds the suite's committed file fails on for ``report``, through the adapter."""
+        from evals.common import thresholds
+        from evals.trading.suite import _result
+
+        ids = dict.fromkeys(row["id"] for row in report["rows"])
+        ctx = self.ctx(tmp_path, tier, [{"id": case_id, "issues": []} for case_id in ids])
+        outcomes = thresholds.evaluate(
+            _result(ctx, report), thresholds.load(ctx.suite), None, profile="ci", machine="m"
+        )
+        return [o.subject for o in thresholds.failed(outcomes)]
+
+    def test_a_case_over_its_call_budget_in_an_earlier_repetition_fails_it(self, tmp_path):
+        assert self.failing(tmp_path, "live", self.report(("quote", [10, 2]))) == [
+            "quote.tool_calls max (repetition 1 of 2)"
+        ]
+
+    def test_two_clean_repetitions_each_within_the_suites_call_budget_pass(self, tmp_path):
+        report = self.report(("a", [6, 6]), ("b", [8, 8]))
+        assert report["summary"]["tool_calls"] == 28
+        assert self.failing(tmp_path, "hermetic", report) == []
+
+    def test_a_repetition_over_the_suites_call_budget_fails_and_is_named(self, tmp_path):
+        report = self.report(("a", [12, 6]), ("b", [8, 4]))
+        assert self.failing(tmp_path, "hermetic", report) == ["tool_calls max (repetition 1 of 2)"]
+
 
 def test_the_runner_runs_no_trading_case_for_an_issue_none_is_linked_to(tmp_path):
     finished = subprocess.run(

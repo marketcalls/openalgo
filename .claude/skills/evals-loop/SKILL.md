@@ -95,6 +95,9 @@ uv run python -m evals --suite <suite> --update-baseline --reason "<why the numb
   change was intended, with the reason in the same commit.
 - A ratchet only goes down. Raising one takes `--raise-ratchet` and a reason,
   and the scorecard flags it.
+- An update writes nothing while the run fails a threshold. It keeps every
+  ratchet and regression measurement of the old baseline; letting one go
+  takes `--drop-baseline <name>`, and the scorecard flags that too.
 - A threshold changes only with its `reason` field rewritten to say why.
 
 ## 9. Open a pull request per fix

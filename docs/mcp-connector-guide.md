@@ -62,8 +62,8 @@ There are two kinds of connector, and this guide is about the first:
 
 | Kind | Who adds it | Logo | Which tools run without approval |
 | --- | --- | --- | --- |
-| Module | A vendor, through a reviewed pull request | The vendor's own, if supplied | The tools the manifest marks `read` |
-| Custom | The trader, from the connectors page | None (a neutral tile) | Only the tools the trader ticks |
+| Module | A vendor, through a reviewed pull request | The vendor's own, if supplied | The tools the manifest marks `read`, unless the trader sets them to Ask first or Blocked |
+| Custom | The trader, from the connectors page | The icon its server sends, if it is an inline image | The tools the trader sets to Allow on the Permissions tab |
 
 NSE's two public servers ship as the first module, `mcp_connectors/nse/`. Read it
 as a working example.
@@ -120,8 +120,9 @@ connectors page. A slow server costs a trader one deadline, not one per call.
 - Keep arguments small. OpenAlgo refuses a call whose arguments, as JSON,
   exceed 4,000 characters.
 - Return results as `text` content, or as an embedded resource with `text`.
-  JSON text is best: OpenAlgo pages a large JSON array by rows. Images and binary
-  content are ignored. Results are paged at about 7,000 characters of text or
+  JSON text is best: OpenAlgo pages a large JSON array by rows. Other binary
+  content is ignored, and images, videos and audio are shown as described
+  below. Results are paged at about 7,000 characters of text or
   9,000 of JSON, up to 20 pages, and a body over 2,000,000 characters is refused.
   A reply is read as it arrives and abandoned when the call's deadline passes,
   so a `text/event-stream` that sends keep-alive comments or progress events
@@ -129,6 +130,29 @@ connectors page. A slow server costs a trader one deadline, not one per call.
 - Report a failed call with `isError: true` and a sentence a trader can
   understand. Use JSON-RPC error `-32602` for bad arguments, so the model can
   correct itself.
+
+**Images and videos.** A tool that makes media (a chart image, a generated
+picture or clip) has it shown in the trader's chat, under the answer and in the
+call's step. Return it in any of these ways:
+
+- an `image` or `audio` content item with base64 `data` and its `mimeType`;
+- a `resource` with a base64 `blob`, or a `resource_link`, whose `mimeType` is
+  an image or video type and whose `uri` is an https address;
+- an https address in your text or `structuredContent` whose path ends in
+  `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.mp4`, `.webm` or `.mov`.
+
+OpenAlgo fetches each address once, from the trader's own server, and keeps a
+copy there; the trader's browser never contacts your host. The fetch is https
+on port 443 to a public address only, follows at most three redirects, sends
+no cookie, key or header of yours, and refuses compressed bodies. What arrives
+must have an image or video `Content-Type` of the kind named, and its first
+bytes must match it: PNG, JPEG, WebP, GIF, MP4, QuickTime or WebM, and for
+audio blocks MP3, WAV or Ogg. SVG is never shown. An image over 20 MB or a
+video over 100 MB (the trader can change both) is shown as too large, and the
+model gives the link instead. At most eight items per answer are shown. An
+address your answer repeats from the call's own arguments, such as an input
+image, is not fetched. So a media address must be public and signed for long
+enough for one fetch, a few minutes at least.
 
 ---
 
@@ -165,6 +189,14 @@ A complete example for a fictional vendor:
   "schema_version": 1,
   "slug": "exampledata",
   "vendor": "Example Data Ltd",
+  "name": "Example Data",
+  "summary": "End-of-day prices, fundamentals and corporate actions for Indian stocks.",
+  "description": "Example Data publishes end-of-day prices, ten years of fundamentals and every corporate action for NSE and BSE stocks.",
+  "highlights": [
+    { "title": "Fundamentals", "text": "Quarterly results, ratios and shareholding for every listed company." },
+    { "title": "Corporate actions", "text": "Dividends, splits, bonuses and record dates, past and announced." }
+  ],
+  "category": "fundamentals",
   "homepage": "https://www.example.com",
   "support_email": "mcp-support@example.com",
   "terms_url": "https://www.example.com/terms",
@@ -193,8 +225,8 @@ A complete example for a fictional vendor:
       "surfaces": ["chat", "chart", "voice"],
       "limits": { "connect_timeout_s": 3, "read_timeout_s": 8, "call_deadline_s": 12 },
       "tools": [
-        { "name": "get_fundamentals", "access": "read" },
-        { "name": "get_corporate_actions", "access": "read" },
+        { "name": "get_fundamentals", "access": "read", "title": "Company fundamentals" },
+        { "name": "get_corporate_actions", "access": "read", "title": "Corporate actions" },
         { "name": "create_price_alert", "access": "write" },
         { "name": "rebuild_cache", "access": "hidden" }
       ]
@@ -210,6 +242,11 @@ A complete example for a fictional vendor:
 | `schema_version` | yes | Always `1` for this guide. |
 | `slug` | yes | Same as the folder name. |
 | `vendor` | yes | Your legal name, shown to the trader and used in error messages such as "Example Data Ltd did not answer". |
+| `name` | no | The connector's name on its card and page, at most 60 characters. Defaults to `vendor`. |
+| `summary` | no | One line on the connector's card, at most 140 characters. |
+| `description` | no | A paragraph at the top of the connector's page, at most 1200 characters. Plain text. |
+| `highlights` | no | Up to 6 `{ "title", "text" }` pairs shown on the connector's page: a title of at most 60 characters and a sentence of at most 240. |
+| `category` | no | One of `market-data`, `fundamentals`, `news`, `research`, `analytics`, `alerts`, `other`. |
 | `homepage` | yes | Your public site. |
 | `support_email` | yes | An address that answers questions about the connector. |
 | `terms_url` | yes | Your terms of use for this data. |
@@ -217,7 +254,7 @@ A complete example for a fictional vendor:
 | `data_disclaimer` | yes | One sentence shown on the connector row, such as delays or permitted use. |
 | `module_version` | yes | Semantic version of this module. Increase it in every pull request that changes the module. |
 | `default_enabled` | yes | Must be `false`. Vendor modules start switched off. |
-| `logo` | no | `logo.png` or `logo.webp`. Leave it out to show your name on a neutral tile. |
+| `logo` | no | `logo.png` or `logo.webp`, the connector's icon on its card and page. Leave it out to show your name on a neutral tile. |
 | `logo_notice` | with `logo` | One sentence stating that the mark is yours, or licensed to you, and is shown with permission. |
 | `servers` | yes | One to four servers. |
 
@@ -236,7 +273,7 @@ A complete example for a fictional vendor:
 | `auth` | yes | See section 5. |
 | `surfaces` | no | Where the server is offered: `chat`, `chart`, `voice`. Default all three. |
 | `limits` | no | Lower OpenAlgo's defaults if your server is fast (see below). |
-| `tools` | yes | Every tool your server lists, each with its access level (see section 6). |
+| `tools` | yes | Every tool your server lists, each with its access level (see section 6) and, optionally, a `title` of at most 80 characters shown in place of its name on the Permissions tab. |
 
 **Limits.** Each is optional, and none may exceed OpenAlgo's ceiling:
 
@@ -282,9 +319,11 @@ OAuth, issue the trader a long-lived API key for OpenAlgo instead.
 List every tool your server lists, and mark each one:
 
 - `read`: returns data and changes nothing anywhere. It runs without asking the
-  trader.
+  trader, unless the trader sets it to Ask first or Blocked on the connector's
+  Permissions tab.
 - `write`: creates, changes or deletes something on your side, such as a price
-  alert, a saved screen or a note. It always waits for the trader's approval.
+  alert, a saved screen or a note. It always waits for the trader's approval:
+  the trader may set it to Ask first or Blocked, never to Allow.
 - `hidden`: your server lists it, but OpenAlgo must never offer it to a model
   or call it, such as a maintenance or administration tool.
 
@@ -324,12 +363,14 @@ Rules:
 
   A trading action fails validation whatever its access, `hidden` included: a
   server that lists one is not accepted as a module. A custom connector's
-  trading action is never listed, offered, called or tickable.
+  trading action is never offered or called and has no permission control; its
+  Permissions tab names it under "Not available".
 - **Action verbs on your own data are `write`.** A name with a part `place`,
   `modify`, `cancel`, `exit` or `transfer` that is not a trading action fails
   validation unless it is marked `write`, and the pull request explains that
   it acts only on your own data (for example `cancel_alert` or
-  `transfer_watchlist`).
+  `transfer_watchlist`). Such a tool, in a module or a custom connector, may be
+  set to Ask first or Blocked, never to Allow.
 - **Be honest about `read`.** A `read` tool that turns out to change state is a
   reason to remove the module.
 
@@ -539,13 +580,13 @@ paste it, or just your server URL, into **Agent > Connectors > Add connector**.
 A connector added that way:
 
 - fills in the title, URL, header name and description from your manifest;
-- shows your `read` marks as suggestions, but trusts no tool until the trader
-  ticks it;
+- shows your `read` marks as suggestions, but runs no tool without asking
+  until the trader sets it to Allow;
 - sends any other tool only after the trader approves a card showing the exact
   arguments;
 - never offers a trading action (section 6), and once your module is
   released, no tool it marks `hidden` on the same host;
-- shows no logo.
+- shows no logo of yours.
 
 Your logo and your manifest's `read` trust apply only once the module is merged
 and released.

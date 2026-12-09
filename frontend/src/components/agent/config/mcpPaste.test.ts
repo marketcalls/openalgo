@@ -9,6 +9,7 @@ import {
   PASTE_MESSAGES,
   type PastedConnector,
   readMcpPaste,
+  sameConnectorAddress,
   shellCommands,
   slugConnectorKey,
   uniqueConnectorKey,
@@ -418,6 +419,25 @@ describe('anything else', () => {
 })
 
 describe('the pieces', () => {
+  it('reads two addresses as one only where a server cannot tell them apart', () => {
+    const at = 'https://mcp.acme.example/TeamA/mcp?desk=Blue'
+    expect(sameConnectorAddress(at, 'HTTPS://MCP.Acme.Example/TeamA/mcp?desk=Blue')).toBe(true)
+    expect(sameConnectorAddress(at, ' https://mcp.acme.example:443/TeamA/mcp?desk=Blue ')).toBe(
+      true
+    )
+    expect(sameConnectorAddress('http://127.0.0.1:80/mcp', 'http://127.0.0.1/mcp')).toBe(true)
+    expect(sameConnectorAddress('https://mcp.acme.example', 'https://mcp.acme.example/')).toBe(true)
+
+    expect(sameConnectorAddress(at, 'https://mcp.acme.example/teama/mcp?desk=Blue')).toBe(false)
+    expect(sameConnectorAddress(at, 'https://mcp.acme.example/TeamA/mcp?desk=blue')).toBe(false)
+    expect(sameConnectorAddress(at, 'https://mcp.acme.example/TeamA/mcp/?desk=Blue')).toBe(false)
+    expect(sameConnectorAddress(at, 'https://mcp.acme.example:8443/TeamA/mcp?desk=Blue')).toBe(
+      false
+    )
+    expect(sameConnectorAddress('http://127.0.0.1:443/mcp', 'http://127.0.0.1/mcp')).toBe(false)
+    expect(sameConnectorAddress('not an address', 'not an address')).toBe(false)
+  })
+
   it('splits shell words like a POSIX shell', () => {
     expect(shellCommands(`a 'b c' "d \\"e\\"" f\\ g # comment\nh;i && j`)).toEqual([
       ['a', 'b c', 'd "e"', 'f g'],

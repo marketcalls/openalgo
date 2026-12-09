@@ -38,6 +38,8 @@ Knobs, all attributes that may be changed while the server runs:
   tool's description, as a careless server might.
 - ``result_text``: the text a ``tools/call`` returns. Default: a JSON echo of
   the server path, the tool and its arguments.
+- ``result_content`` and ``structured``: the ``content`` list and the
+  ``structuredContent`` a ``tools/call`` returns, in place of ``result_text``.
 - ``refusal_text``: the body of an ``http_500``, ``http_403`` or ``http_401``
   answer.
 
@@ -237,7 +239,7 @@ class _McpHandler(BaseHTTPRequestHandler):
                 "result": {
                     "protocolVersion": params.get("protocolVersion", "2025-06-18"),
                     "capabilities": {"tools": {}},
-                    "serverInfo": {"name": fake.server_name, "version": "1.0"},
+                    "serverInfo": fake.server_info or {"name": fake.server_name, "version": "1.0"},
                 },
             },
             {"Mcp-Session-Id": new_session},
@@ -321,7 +323,10 @@ class _McpHandler(BaseHTTPRequestHandler):
             text = fake.result_text
             if text is None:
                 text = json.dumps({"path": self.path, "tool": name, "arguments": arguments})
-            result = {"content": [{"type": "text", "text": text}]}
+            content = fake.result_content or [{"type": "text", "text": text}]
+            result = {"content": [dict(item) for item in content]}
+            if fake.structured is not None:
+                result["structuredContent"] = fake.structured
         if mode == "late":
             self._late({"jsonrpc": "2.0", "id": request_id, "result": result})
             return
@@ -341,8 +346,11 @@ class FakeMcpServer:
         require_header: ``(name, value)`` every request must carry.
         echo_header: Echo the received header value into a tool description.
         result_text: Text a ``tools/call`` returns.
+        result_content: The ``content`` list a ``tools/call`` returns instead.
+        structured: The ``structuredContent`` a ``tools/call`` returns.
         refusal_text: The body of an ``http_*`` answer.
         server_name: The ``serverInfo.name`` in ``initialize``.
+        server_info: The whole ``serverInfo``, in place of ``server_name``.
     """
 
     def __init__(
@@ -357,8 +365,11 @@ class FakeMcpServer:
         require_header: tuple[str, str] | None = None,
         echo_header: bool = False,
         result_text: str | None = None,
+        result_content: Sequence[Mapping[str, Any]] | None = None,
+        structured: Any = None,
         refusal_text: str = "refused",
         server_name: str = "fake-mcp",
+        server_info: Mapping[str, Any] | None = None,
     ) -> None:
         self.routes = {path: [dict(tool) for tool in tools] for path, tools in routes.items()}
         self.mode = mode
@@ -369,8 +380,11 @@ class FakeMcpServer:
         self.require_header = require_header
         self.echo_header = echo_header
         self.result_text = result_text
+        self.result_content = result_content
+        self.structured = structured
         self.refusal_text = refusal_text
         self.server_name = server_name
+        self.server_info = dict(server_info) if server_info else None
         self.next_calls: list[int | str] = []
         self.requests: list[dict[str, Any]] = []
         self._lock = threading.Lock()

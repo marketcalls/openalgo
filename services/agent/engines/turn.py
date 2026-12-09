@@ -43,8 +43,9 @@ class BridgeMount(Protocol):
         """The bridge tool ``qualified`` names, or None for anything else."""
         ...
 
-    def take_frames(self) -> list[Frame]:
-        """The viz frames finished calls produced, oldest first. Never blocks."""
+    def take_frames(self, tool: str, arguments: object) -> list[Frame]:
+        """The viz, ui and media frames of the finished call of ``tool`` with
+        ``arguments``; every other call's frames stay. Never blocks."""
         ...
 
     def attach(self, run_id: str, engine_kind: str) -> None:
