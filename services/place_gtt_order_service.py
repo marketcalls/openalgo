@@ -256,10 +256,11 @@ def place_gtt_order(
 
     # Semi-auto / Action Center routing (place-side is queueable per Phase 0.3).
     if api_key and not (auth_token and broker):
-        from services.order_router_service import queue_order, should_route_to_pending
+        from services.order_router_service import hold_for_approval
 
-        if should_route_to_pending(api_key, API_TYPE):
-            return queue_order(api_key, original_data, API_TYPE)
+        held = hold_for_approval(api_key, original_data, API_TYPE)
+        if held is not None:
+            return held
 
     # API-based auth
     if api_key and not (auth_token and broker):

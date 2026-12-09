@@ -26,6 +26,50 @@ fix, live in [docs/releases](releases/).
 - **Paytm Money: carry-forward (NRML) orders are refused** with a reason
   instead of being sent without a product. Place them in the Paytm Money app.
 
+### Semi-Auto mode: an order is never sent because the mode could not be read
+
+- **An order mode OpenAlgo cannot read now refuses the order.** In Semi-Auto
+  mode every order from your API key waits in the Action Center for your
+  approval. When OpenAlgo could not read the mode (the database was busy or
+  failed, or the stored mode was missing or neither Auto nor Semi-Auto), it
+  took the account for Auto and sent the order straight to the broker. It now
+  refuses the request with "OpenAlgo could not read whether this account needs
+  your approval for orders, so nothing was sent. Try again in a moment.", HTTP
+  status 503. Nothing reaches the broker and nothing is queued, so sending it
+  again is safe. This covers placing, smart, basket, split, options, multi-leg
+  options and GTT orders, and modify, cancel, cancel all, close position,
+  modify GTT and cancel GTT. In analyzer mode modify, cancel and close still
+  run in the sandbox without reading the mode, as before.
+- **The API can no longer switch analyzer mode in Semi-Auto mode.** The check
+  looked the mode up by the wrong key, never found it, and let the switch
+  through. It now answers 403 with "Analyzer mode cannot be switched through
+  the API while Semi-Auto mode is on. Switch it yourself from the top bar in
+  OpenAlgo." A script or platform that switches analyzer mode through the API
+  on a Semi-Auto account stops working, as Semi-Auto mode always intended.
+- **A scalping stop whose exit is refused this way stays in place** and tries
+  the exit again on the next price that crosses it.
+- **Not changed:** in Semi-Auto mode a scalping stop's exit still waits in the
+  Action Center for your approval, and Strategy Module runs still send their
+  orders without it.
+
+### API Key: Regenerate and the order mode change only your own account
+
+- **The account comes from your sign-in, never from the request.** Regenerate
+  and the Auto and Semi-Auto buttons on the API Key page took the account from
+  the request, so a signed-in browser could name any account: replace its key,
+  make a key for a name with no account, or switch it out of Semi-Auto so its
+  orders skipped the Action Center. OpenAlgo has one account per install, so
+  what this exposed was key rows stored under other names.
+- **A request naming another account is refused and changes nothing.** One
+  naming your own account, as an API Key page opened before the upgrade sends,
+  still works.
+- **A request that is not a JSON object, or an order mode other than exactly
+  `auto` or `semi_auto`, is refused with the reason** instead of failing as a
+  server error.
+- **For scripts that call these pages:** `POST /apikey` takes `{}` and
+  `POST /apikey/mode` takes `{"mode": "auto"}` or `{"mode": "semi_auto"}`,
+  both from a signed-in session with its CSRF token. `user_id` is not needed.
+
 ### Agent: a scheduled routine can trade on its own
 
 - **Turn on "May trade on its own"** for a scheduled routine on its bot's

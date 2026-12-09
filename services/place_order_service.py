@@ -390,10 +390,11 @@ def place_order(
     # Check if order should be routed to Action Center (semi-auto mode)
     # Only check for API-based calls, not internal calls
     if api_key and not (auth_token and broker):
-        from services.order_router_service import queue_order, should_route_to_pending
+        from services.order_router_service import hold_for_approval
 
-        if should_route_to_pending(api_key, "placeorder"):
-            return queue_order(api_key, original_data, "placeorder")
+        held = hold_for_approval(api_key, original_data, "placeorder")
+        if held is not None:
+            return held
 
     # Validate the order data
     is_valid, _, error_message = validate_order_data(order_data)

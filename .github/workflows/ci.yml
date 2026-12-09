@@ -224,6 +224,9 @@ jobs:
             test/test_order_fields.py \
             test/test_broker_order_field_mapping.py \
             test/test_order_refused_unsupported_field.py \
+            test/test_apikey_session_identity.py \
+            test/test_identity_from_request_guard.py \
+            test/test_order_mode_fails_closed.py \
             -v --timeout=60
 
   # The web server launcher, booted for real. install/openalgo-gunicorn.sh is

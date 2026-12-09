@@ -194,29 +194,30 @@ def modify_gtt_order(
         # Semi-auto mode blocks GTT modify (parity with modify_order — stale queued
         # actions against a triggered GTT are unsafe). Analyze mode would be handled
         # here if sandbox was wired.
-        from database.auth_db import get_order_mode, verify_api_key
+        from services.order_router_service import refuse_unless_auto
 
         if not get_analyze_mode():
-            user_id = verify_api_key(api_key)
-            if user_id:
-                order_mode = get_order_mode(user_id)
-                if order_mode == "semi_auto":
-                    error_response = {
-                        "status": "error",
-                        "message": "Modify GTT order is not allowed in Semi-Auto mode. Switch to Auto mode.",
-                    }
-                    logger.warning(f"Modify GTT blocked for user {user_id} (semi-auto mode)")
-                    order_request_data = copy.deepcopy(original_data)
-                    order_request_data.pop("apikey", None)
-                    bus.publish(GTTModifyFailedEvent(
-                        mode="live", api_type=API_TYPE,
-                        symbol=order_data.get("symbol", ""),
-                        trigger_id=order_data.get("trigger_id", ""),
-                        error_message=error_response["message"],
-                        request_data=order_request_data, response_data=error_response,
-                        api_key=api_key,
-                    ))
-                    return False, error_response, 403
+
+            def publish_refusal(error_response: dict[str, Any]) -> None:
+                order_request_data = copy.deepcopy(original_data)
+                order_request_data.pop("apikey", None)
+                bus.publish(GTTModifyFailedEvent(
+                    mode="live", api_type=API_TYPE,
+                    symbol=order_data.get("symbol", ""),
+                    trigger_id=order_data.get("trigger_id", ""),
+                    error_message=error_response["message"],
+                    request_data=order_request_data, response_data=error_response,
+                    api_key=api_key,
+                ))
+
+            refused = refuse_unless_auto(
+                api_key,
+                API_TYPE,
+                "Modify GTT order is not allowed in Semi-Auto mode. Switch to Auto mode.",
+                publish_refusal,
+            )
+            if refused is not None:
+                return refused
 
         order_data["apikey"] = api_key
         AUTH_TOKEN, broker_name = get_auth_token_broker(api_key)
