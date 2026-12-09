@@ -142,8 +142,9 @@ MAX_PAGES = 20
 RESULT_CACHE_TTL_S = 300
 RESULT_CACHE_CHARS = 1_000_000
 
-#: Seconds past the media budget the agent's thread waits for the hub.
-MEDIA_HUB_MARGIN_S = 10.0
+#: Seconds past the media budget the agent's thread waits for the hub: one more
+#: connect and read timeout, since a fetch checks its deadline between reads.
+MEDIA_HUB_MARGIN_S = 30.0
 
 #: Ceiling on the serialised arguments the model may send.
 MAX_ARGUMENT_CHARS = 4000

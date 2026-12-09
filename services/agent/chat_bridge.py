@@ -301,7 +301,7 @@ def read(frames: Iterable[dict[str, Any]], messenger: Messenger, turn: Turn) -> 
 def ready_media(frame: dict[str, Any]) -> list[str]:
     """The ids of a ``media`` frame's items that were kept and can be sent."""
     items = frame.get("items")
-    if not isinstance(items, list):
+    if not isinstance(items, (list, tuple)):
         return []
     return [
         str(item["id"])

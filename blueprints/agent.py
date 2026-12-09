@@ -4654,7 +4654,7 @@ class _TurnRecorder:
         """Put a ``media`` frame's items on the call it names, up to the turn's cap."""
         entry = self._calls.get(str(payload.get("tool_id")))
         items = payload.get("items")
-        if entry is None or not isinstance(items, list):
+        if entry is None or not isinstance(items, (list, tuple)):
             return
         for item in items:
             if not isinstance(item, dict) or self._media >= MAX_STORED_MEDIA:
