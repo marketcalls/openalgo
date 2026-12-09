@@ -57,8 +57,8 @@ again.
 
 A call that **may have reached the broker** without its outcome being known
 comes back with ``status`` of ``unknown``: its write was sent and the reply was
-lost (:func:`utils.httpx_client.order_may_have_been_placed`, or a write the
-dispatch saw go unanswered), or the dispatch raised or outlived its wait. It
+lost (:func:`utils.httpx_client.order_may_have_been_placed`, or a failed call
+in which a write went unanswered), or the dispatch raised or outlived its wait. It
 keeps its claim on the guard, so the identical order sent again inside the
 duplicate window is refused. Only a clean refusal gives the claim back.
 
