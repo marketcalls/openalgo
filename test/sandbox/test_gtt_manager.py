@@ -2077,37 +2077,108 @@ class TestMarginUnderflowGuard:
 
 
 class TestFandOCloseFollowsCAS:
-    """NFO and BFO trade past the cash close under SEBI's Closing Auction Session."""
+    """NFO and BFO trade to 15:45 under SEBI's 7 Dec 2026 market timings."""
 
-    def test_default_timings_close_fo_at_1540(self):
+    def test_default_timings_close_fo_at_1545(self):
         from database.market_calendar_db import DEFAULT_MARKET_TIMINGS
 
-        fo_close = (15 * 3600 + 40 * 60) * 1000
+        fo_close = (15 * 3600 + 45 * 60) * 1000
         cash_close = (15 * 3600 + 30 * 60) * 1000
         for ex in ("NFO", "BFO"):
             assert DEFAULT_MARKET_TIMINGS[ex]["end_offset"] == fo_close, ex
-        # Cash is unchanged: CAS applies to the equity segment, which stops
-        # continuous trading earlier, not later.
+        # Cash continuous trading ends at 15:30 (with closing auction 15:30-15:40).
         for ex in ("NSE", "BSE"):
             assert DEFAULT_MARKET_TIMINGS[ex]["end_offset"] == cash_close, ex
 
     def test_expiry_settlement_matches_the_new_close(self):
-        """Settling at 15:30 would close an expiring contract before it stops
-        trading."""
+        """Expiring stock F&O trades to 15:45 while expiring index series stops at 15:30."""
+        from datetime import date as dt_date
+        from datetime import datetime as dt_datetime
         from datetime import time as dt_time
 
-        from sandbox.position_manager import EXCHANGE_CLOSE_TIMES
+        import pytz
 
-        assert EXCHANGE_CLOSE_TIMES["NFO"] == dt_time(15, 40)
-        assert EXCHANGE_CLOSE_TIMES["BFO"] == dt_time(15, 40)
+        from sandbox.position_manager import EXCHANGE_CLOSE_TIMES, is_contract_expired_now
+
+        assert EXCHANGE_CLOSE_TIMES["NFO"] == dt_time(15, 45)
+        assert EXCHANGE_CLOSE_TIMES["BFO"] == dt_time(15, 45)
+
+        ist = pytz.timezone("Asia/Kolkata")
+        exp = dt_date(2026, 12, 8)
+        at_1535 = ist.localize(dt_datetime(2026, 12, 8, 15, 35))
+        at_1545 = ist.localize(dt_datetime(2026, 12, 8, 15, 45))
+
+        assert is_contract_expired_now(exp, "NFO", now=at_1535, symbol="NIFTY08DEC2624500CE") is True
+        assert is_contract_expired_now(exp, "NFO", now=at_1535, symbol="RELIANCE08DEC261300CE") is False
+        assert is_contract_expired_now(exp, "NFO", now=at_1545, symbol="RELIANCE08DEC261300CE") is True
 
     def test_migration_only_touches_rows_still_on_the_old_close(self):
         """An admin's customised timing must not be reset to a default."""
-        from database.market_calendar_db import CAS_CLOSE_MIGRATION
+        from database.market_calendar_db import (
+            CAS_CLOSE_MIGRATION,
+            MarketTiming,
+            db_session,
+            init_db,
+            migrate_fo_close_for_cas,
+        )
+
+        init_db()
+
+        old_1530 = (15 * 3600 + 30 * 60) * 1000
+        old_1540 = (15 * 3600 + 40 * 60) * 1000
+        new_1545 = (15 * 3600 + 45 * 60) * 1000
 
         for ex, spec in CAS_CLOSE_MIGRATION.items():
-            assert spec["old_end"] == (15 * 3600 + 30 * 60) * 1000, ex
-            assert spec["new_end"] == (15 * 3600 + 40 * 60) * 1000, ex
+            assert set(spec["old_ends"]) == {old_1530, old_1540}, ex
+            assert spec["new_end"] == new_1545, ex
+
+        # Verify actual DB migration: 15:30 and 15:40 move to 15:45; custom stays untouched.
+        nfo = MarketTiming.query.filter_by(exchange_code="NFO").first()
+        bfo = MarketTiming.query.filter_by(exchange_code="BFO").first()
+        nse = MarketTiming.query.filter_by(exchange_code="NSE").first()
+        if nfo is None:
+            nfo = MarketTiming(
+                exchange_code="NFO", start_time="09:15", end_time="15:30",
+                start_offset=33300000, end_offset=old_1530,
+            )
+            db_session.add(nfo)
+        else:
+            nfo.end_time, nfo.end_offset = "15:30", old_1530
+        if bfo is None:
+            bfo = MarketTiming(
+                exchange_code="BFO", start_time="09:15", end_time="15:40",
+                start_offset=33300000, end_offset=old_1540,
+            )
+            db_session.add(bfo)
+        else:
+            bfo.end_time, bfo.end_offset = "15:40", old_1540
+        if nse is None:
+            nse = MarketTiming(
+                exchange_code="NSE", start_time="09:15", end_time="15:25",
+                start_offset=33300000, end_offset=55500000,
+            )
+            db_session.add(nse)
+        else:
+            nse.end_time, nse.end_offset = "15:25", 55500000
+        db_session.commit()
+
+        migrate_fo_close_for_cas()
+        db_session.expire_all()
+
+        assert MarketTiming.query.filter_by(exchange_code="NFO").first().end_offset == new_1545
+        assert MarketTiming.query.filter_by(exchange_code="NFO").first().end_time == "15:45"
+        assert MarketTiming.query.filter_by(exchange_code="BFO").first().end_offset == new_1545
+        assert MarketTiming.query.filter_by(exchange_code="BFO").first().end_time == "15:45"
+
+        # Now customise NFO to 15:50 and verify re-running migration leaves it alone.
+        custom_1550 = (15 * 3600 + 50 * 60) * 1000
+        nfo_row = MarketTiming.query.filter_by(exchange_code="NFO").first()
+        nfo_row.end_time, nfo_row.end_offset = "15:50", custom_1550
+        db_session.commit()
+
+        migrate_fo_close_for_cas()
+        db_session.expire_all()
+        assert MarketTiming.query.filter_by(exchange_code="NFO").first().end_offset == custom_1550
 
 
 class TestFundPrimitivesRejectBadAmounts:

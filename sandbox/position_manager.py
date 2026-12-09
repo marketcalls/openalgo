@@ -11,6 +11,7 @@ Features:
 """
 
 import os
+import re
 import sys
 import time
 from datetime import UTC, datetime, timedelta
@@ -175,13 +176,10 @@ def get_contract_expiry(symbol, exchange):
 # MIS square-off times in sandbox config (15:15 etc.), which are deliberately
 # BEFORE close -- an expiring contract trades right up to the closing bell.
 EXCHANGE_CLOSE_TIMES = {
-    # 15:40, not 15:30: SEBI's Closing Auction Session (effective 2026-08-03)
-    # pauses continuous trading in the cash segment at 15:15 and derives its
-    # close by auction, while the derivatives segment keeps trading to roughly
-    # 15:40. Settling an expiring contract at 15:30 would close it ten minutes
-    # before it actually stops trading.
-    "NFO": dt_time(15, 40),
-    "BFO": dt_time(15, 40),
+    # Under SEBI's circular effective 2026-12-07, NFO/BFO trade to 15:45
+    # (expiring index series stop at 15:30; stock series trade to 15:45).
+    "NFO": dt_time(15, 45),
+    "BFO": dt_time(15, 45),
     "CDS": dt_time(17, 0),
     "BCD": dt_time(17, 0),
     "MCX": dt_time(23, 30),
@@ -253,7 +251,15 @@ def _notify_position_feed_closed(user_id, symbol, exchange):
         logger.debug("Position feed release failed (non-fatal)", exc_info=True)
 
 
-def is_contract_expired_now(expiry_date, exchange, now=None):
+def _extract_underlying_prefix(symbol):
+    """Extract the leading underlying name from an F&O tradingsymbol."""
+    if not symbol:
+        return None
+    match = re.match(r"^([A-Z0-9&-]+?)\d{2}[A-Z]{3}\d{2}", str(symbol).strip().upper())
+    return match.group(1) if match else None
+
+
+def is_contract_expired_now(expiry_date, exchange, now=None, symbol=None):
     """Return True when an F&O contract should be treated as expired right now.
 
     Timing is governed by the ``expiry_settlement_timing`` sandbox config:
@@ -271,6 +277,7 @@ def is_contract_expired_now(expiry_date, exchange, now=None):
         expiry_date: datetime.date of contract expiry (None returns False)
         exchange: Exchange code, used to pick the closing time
         now: Optional aware datetime for testing; defaults to IST now
+        symbol: Optional tradingsymbol (distinguishes index vs stock expiry on NFO/BFO)
     """
     if expiry_date is None:
         return False
@@ -287,7 +294,18 @@ def is_contract_expired_now(expiry_date, exchange, now=None):
     # Expiry day itself: settle from exchange close, if so configured.
     if get_config("expiry_settlement_timing", "expiry_day_close") != "expiry_day_close":
         return False
-    close_time = EXCHANGE_CLOSE_TIMES.get(exchange, DEFAULT_CLOSE_TIME)
+    ex = (exchange or "").strip().upper()
+    if ex in ("NFO", "BFO") and symbol:
+        from services.option_greeks_service import get_exchange_expiry_time
+
+        hour, minute = get_exchange_expiry_time(
+            ex,
+            expiry_date=expiry_date,
+            underlying=_extract_underlying_prefix(symbol),
+        )
+        close_time = dt_time(hour, minute)
+    else:
+        close_time = EXCHANGE_CLOSE_TIMES.get(exchange, DEFAULT_CLOSE_TIME)
     return now.time() >= close_time
 
 
@@ -378,7 +396,9 @@ class PositionManager:
                 continue
 
             # Check if contract has expired (timing per expiry_settlement_timing config)
-            is_expired = is_contract_expired_now(expiry_date, position.exchange)
+            is_expired = is_contract_expired_now(
+                expiry_date, position.exchange, symbol=position.symbol
+            )
 
             # For already closed positions (qty=0), just keep them
             # These are today's closed trades - show them regardless of expiry
@@ -1422,7 +1442,9 @@ def cleanup_expired_contracts():
         for position in all_fo_positions:
             expiry_date = get_contract_expiry(position.symbol, position.exchange)
 
-            if expiry_date and is_contract_expired_now(expiry_date, position.exchange):
+            if expiry_date and is_contract_expired_now(
+                expiry_date, position.exchange, symbol=position.symbol
+            ):
                 expired_positions.append(position)
                 logger.debug(
                     f"Found expired contract: {position.symbol} "
