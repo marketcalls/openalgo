@@ -486,7 +486,7 @@ def specs() -> list[Spec]:
             "The P&L tracker's current MTM for each fill sequence is the cash-flow total: partial exits keep the open part's MTM, flips open the excess.",
             PNL,
             check_pnl_tracker,
-            (*PNL_ISSUES, 975),
+            PNL_ISSUES,
         ),
         Spec(
             "fill-vwap",

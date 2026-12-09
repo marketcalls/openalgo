@@ -902,6 +902,24 @@ nothing changes in the app.
   `--api KIND/MODEL` or `--compare` on two reports. See
   `evals/trading/README.md`.
 
+### Evals: every financial formula checked against an independent reference
+
+A developer can now check OpenAlgo's numbers against references that do not
+come from OpenAlgo's own code. It is for people working on OpenAlgo; nothing
+changes in the app.
+
+- **What is checked**: order prices (tick rounding, the protected market
+  price) and whole lots in every split path, P&L on the same fills across the
+  strategy book, the sandbox, the P&L tracker and the positions page, sandbox
+  charges and margin, Greeks and IV on the server and in the browser, the
+  option analytics, the Strategy Builder templates, indicators, portfolio and
+  SIP figures, and Indian number formatting.
+- **Order prices, lots and P&L are a hard gate.** A formula found wrong today
+  is listed as a known failure with its file and line, to be fixed in its own
+  change.
+- **Run it** with `python -m evals --area math`. See the math section of
+  `evals/evals.md`.
+
 ### Agent: LiteLLM 1.112.2 and newer models; filelock security fixes
 
 LiteLLM moves from 1.110.1 to 1.112.2. Nothing to configure: models you have
