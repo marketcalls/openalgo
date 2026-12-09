@@ -29,11 +29,16 @@ export type CollectedPage = Pick<
  * as source text, so it may use nothing from its module: every helper lives
  * inside it.
  *
+ * Chart internals are marked and left to their library: Plotly's, and the
+ * openalgo-charts widget (`.oac-widget`, 2.7.5), which builds its own DOM and
+ * sets its text in the system UI font, so its layout differs by OS.
+ *
  * It records the running animations, then finishes each finite one and holds
  * each infinite one at its first frame before reading boxes, so a spinner's
  * box does not depend on the moment it was read.
  */
 export function collectPage(options: CollectOptions): CollectedPage {
+  const CHART_SELECTOR = '.js-plotly-plot, canvas, [data-design-chart], .oac-widget'
   const hidden = new Set(options.hiddenFamilies ?? [])
   const ownFamily = (value: string): string =>
     value
@@ -295,7 +300,7 @@ export function collectPage(options: CollectOptions): CollectedPage {
         disabled: interactive && isDisabled(el),
         inlineLink: tag === 'a' && cs.display === 'inline' && parentText.length > 0,
         inToaster: el.closest('[data-sonner-toaster]') !== null,
-        inChart: el.closest('.js-plotly-plot, canvas, [data-design-chart]') !== null,
+        inChart: el.closest(CHART_SELECTOR) !== null,
         scroll: {
           sw: el.scrollWidth,
           cw: el.clientWidth,

@@ -290,7 +290,8 @@ export function addStylesheet(css: string): void {
 /**
  * Installs `window.__designEvalOwners(element)`: the app components that
  * rendered an element, nearest first, read from the React fiber React 19
- * keeps on every DOM node under a `__reactFiber$` key. Only names the app
+ * keeps on every DOM node under a `__reactFiber$` key; DOM a library built
+ * outside React is charged to the nearest element React rendered. Only names the app
  * declares count, so library wrappers are skipped. With a page component
  * above it: up to two components, then the outermost page component, also
  * marked as `page`. Without one: the nearest component alone.
@@ -313,9 +314,15 @@ export function installOwnerLookup(index: { names: string[]; pages: string[] }):
     }
     return read(type)?.replace(/\$\d+$/, '')
   }
+  const fiberOf = (el: Element): Fiber | undefined => {
+    for (let node: Element | null = el; node; node = node.parentElement) {
+      const key = Object.keys(node).find((name) => name.startsWith('__reactFiber$'))
+      if (key) return (node as unknown as Record<string, Fiber | undefined>)[key]
+    }
+    return undefined
+  }
   const owners = (el: Element): string[] => {
-    const key = Object.keys(el).find((name) => name.startsWith('__reactFiber$'))
-    let fiber = key ? (el as unknown as Record<string, Fiber | undefined>)[key] : undefined
+    let fiber = fiberOf(el)
     const chain: string[] = []
     let page = -1
     for (let depth = 0; fiber && depth < 600; depth += 1) {
