@@ -84,7 +84,9 @@ Run it with `uv run python -m evals` from the repository root. Reports go to
 
 The exit code is 1 on a gate miss, a pass rate below its floor, a tolerance
 miss, a budget breach, a regression, a ratchet that rose, or a known failure
-that now passes.
+that now passes. It is 1 too when `--only` or `--issue` leaves no case to run
+in any suite asked for: the run says so and runs nothing, rather than every
+case.
 
 ## Thresholds
 
@@ -107,16 +109,34 @@ Each suite has `evals/thresholds/<suite>.json`. Every entry carries a written
   never rise above its baseline value. A run that measures it lower says so,
   and `--update-baseline` locks the lower value in. It carries a `target`
   (usually 0) and an optional `by` date, and the scorecard shows how far it has
-  to go. Raising one takes `--raise-ratchet` with a reason, and the scorecard
-  flags it. This is how existing code reaches a hard gate without blocking
-  every pull request on the first day.
+  to go. Raising one takes `--raise-ratchet` with a reason, letting one go
+  takes `--drop-baseline <name>`, and the scorecard flags both. This is how
+  existing code reaches a hard gate without blocking every pull request on
+  the first day.
 - **known_failures**: case ids, each with a reason and an issue link. They are
   reported without failing the run, and a known failure that starts passing
-  fails the run until it is removed from the list. A case for an open bug goes
-  here with its issue number until the bug is fixed.
+  fails the run until it is removed from the list, as does one whose case the
+  run no longer has. One whose case was skipped is reported only. A case for
+  an open bug goes here with its issue number until the bug is fixed.
 
 A `measurement` may be a glob (`*.p95`). A suite's own metrics are named as the
 suite names them; a case's are `<case id>.<name>`.
+
+A rule that finds nothing to check fails, whatever its kind: a gate or a pass
+rate with no case run, a known failure whose case is gone, a tolerance,
+budget, regression or ratchet whose measurement the run did not make, or a
+regression or ratchet measurement that the baseline holds and the run no
+longer makes. A run filtered with `--only` or `--issue` is exempt, since it
+left cases out on purpose.
+
+`--repeat N` runs a suite's cases N times; repetition k is the k-th run of
+each case. Every suite is judged on every repetition: a budget, a tolerance, a
+regression or a ratchet fails if any repetition breaks it, a pass rate counts
+each case once per repetition, and a known failure still fails while any
+repetition does. A suite total, such as the tool calls of the whole run, is
+worked out for each repetition and judged on its own, so two clean
+repetitions pass a budget set for one. An outcome for one repetition of
+several names it, as in `tool_calls max (repetition 1 of 2)`.
 
 ## Baselines
 
@@ -124,7 +144,24 @@ suite names them; a case's are `<case id>.<name>`.
 result and every measurement, with the machine (a digest of its name, never
 the name), the Python version, the commit, the date and the reason. A baseline
 moves only with `--update-baseline --reason "<why>"`, in the same commit as the
-change that moved it, and never from a partial run.
+change that moved it, and never from a partial run or one that ran a case more
+than once.
+
+An update never loosens a bound in silence. It checks every suite before it
+writes any file, and writes nothing when one of them:
+
+- fails a threshold when scored against the baseline it would write, such as
+  a failing case, a budget breach or a rule whose measurement it did not make;
+- raises a ratchet without `--raise-ratchet`;
+- would let go of a ratchet or regression measurement of the old baseline that
+  `--drop-baseline <name>` does not name, one for each. A regression timing
+  belongs to the machine that recorded it, so an update on another machine
+  lets go of it too: update on that machine, or name it.
+
+The new file lists under `loosened` each ratchet the update raised, each
+measurement it let go of and each regression it took past its limit, and the
+scorecard flags them. The file is replaced in one step, so a write that fails
+leaves the old one whole.
 
 ## Performance noise
 
@@ -151,7 +188,8 @@ within a run (`evals/common/timing.py`).
    issue.
 5. **Add a case for every real-world failure**: a bug a trader reported, a
    chat that went wrong, an incident. Link its issue in the case's `issues`.
-6. **Rerun and compare**: `python -m evals --compare <before> <after>`.
+6. **Rerun and compare**: `python -m evals --compare <before> <after>`. A
+   measurement that only one of the two runs made shows as `new` or `gone`.
 7. **Update a baseline only with a written reason** in the same commit.
 
 ## Cadence
@@ -185,11 +223,19 @@ have a structural guard, an eval, or neither.
   data, not code.
 - **Secure.** An eval never reaches the network or the operator's data. Each
   suite runs in a scratch world (`evals/common/world.py`): its databases, logs
-  and vault in a temporary folder, a pepper of its own, `.env` unread, and the
-  network closed to everything but loopback. A credential is read from an
+  and vault in a temporary folder, a pepper of its own, `.env` unread, every
+  port and bus address (the ZeroMQ bus, the websocket proxy, the app's own
+  address) on a fresh loopback port of its own, and the network closed to
+  everything but loopback. A run therefore publishes nothing onto, and calls
+  nothing of, an OpenAlgo running on the same computer, and its child
+  processes inherit the same ports. A credential is read from an
   environment variable name with `ctx.credential(name)` and is never logged or
   written. Canaries are generated per run. Every report and evidence file is
-  scrubbed of registered secrets before it is written.
+  scrubbed of registered secrets before it is written, and so is everything
+  the worker logs (the console, the log file and `errors.jsonl`) and every
+  uncaught exception, from before the suite is imported, including a secret
+  the suite registers part way through. A scrubbed secret reads
+  `[secret <name>]`.
 - **Readable.** Small functions whose names say what they check, type hints
   throughout, comments only for what the code cannot say, and a `why` sentence
   on every case and suite.
@@ -201,9 +247,9 @@ have a structural guard, an eval, or neither.
 
 | module | what it gives a suite |
 |---|---|
-| `results.py` | `CaseResult`, `SuiteResult` and `Measurement`: verdicts, measurements with units, evidence, artifacts and issues |
-| `context.py` | `SuiteContext`: the scratch folder, the case filter, options, credentials by name, evidence files |
-| `world.py` | `prepare(root)`: the scratch world and the closed network |
+| `results.py` | `CaseResult`, `SuiteResult`, `Measurement` and `Total`: verdicts, measurements with units, totals over the cases of each repetition, evidence, artifacts and issues |
+| `context.py` | `SuiteContext`: the scratch folder, the cases the run asked for, the case filter, options, credentials by name, evidence files |
+| `world.py` | `prepare(root)`: the scratch world, its own loopback ports and the closed network |
 | `app.py` | `blueprint_app`, `signed_in_client` and `served`: a Flask test client, or real HTTP on a free port |
 | `market.py` | the fixed market: seeded candles, quotes, an account and option chains, with the answer key |
 | `scripted.py` | a scripted OpenAI-compatible model on loopback |
@@ -220,13 +266,22 @@ needs one, rather than writing another.
 ### Adding a suite
 
 1. Make `evals/<suite>/` with `__init__.py`, `suite.json` and the entry point.
-2. Keep its cases in a JSON file there, each with `id`, `why` and, where one
-   exists, `issues`.
-3. Write `evals/thresholds/<suite>.json`.
-4. Add a pytest file that runs `python -m evals --suite <suite> --profile ci`
+2. Keep its cases in a JSON file there, a list with each case's `id`, `why`
+   and, where one exists, `issues`, and name it in `suite.json` as
+   `"cases": "cases.json"`. The worker filters it by `--only` and `--issue`
+   before the suite starts and hands the suite `ctx.cases`, the cases the run
+   asked for; when the filter leaves none, the suite is not started. A suite
+   without a case file filters its own cases with `ctx.wants`. Either way, a
+   result that carries a case the run did not ask for fails the suite.
+3. Put a figure made from the cases, such as their tool calls in all, in
+   `SuiteResult.totals` as a `Total`, never summed into `metrics`: a total is
+   worked out for each repetition of a `--repeat` run, and a suite that
+   reports `metrics` from a repeated run fails.
+4. Write `evals/thresholds/<suite>.json`.
+5. Add a pytest file that runs `python -m evals --suite <suite> --profile ci`
    and a test of its scorers, and add both to the two CI test lists in
    `.github/workflows/ci.yml`.
-5. Fill in its area's table below.
+6. Fill in its area's table below.
 
 ## Area: agent
 

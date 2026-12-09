@@ -663,7 +663,8 @@ class AgInbox(Base):
     (``kind`` ``result``, or ``approval`` when it waits on the trader), and a
     start that failed leaves one too (``failed``). ``conversation_id`` is None
     for a routine run whose chat was removed when it could not start.
-    ``read_at`` is when the trader read it.
+    ``read_at`` is when the trader read it. ``link`` is an OpenAlgo page the
+    line points to, such as a connector that needs a sign-in; null for most.
     """
 
     __tablename__ = "ag_inbox"
@@ -685,6 +686,7 @@ class AgInbox(Base):
         DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
     )
     read_at = Column(DateTime, nullable=True)
+    link = Column(String(200), nullable=True)
 
 
 CHANNEL_KINDS = ("telegram", "whatsapp")
@@ -984,6 +986,17 @@ class AgMcpServer(Base):
     ``config_rev`` moves on every change to the address or a header value, and
     a test counts as current only while ``tested_rev`` equals it, so a test that
     finished after an edit can never switch on the edited connector.
+
+    ``tool_permissions`` maps a tool name to ``allow``, ``ask`` or ``block``
+    for the tools the trader set one by one; a tool not in it takes
+    ``default_permission``, and a null default is ``allow``. Null
+    ``tool_permissions`` is a row from before per-tool permissions, read from
+    the legacy ``trusted_tools`` until the migration converts it: its ticked
+    tools allowed and, for a custom row, the default ``ask``.
+    ``server_info`` is what a custom connector's server said about itself in
+    its last passing test, already cleaned for display. ``auth_method`` is how
+    a custom connector proves who it is (``oauth``, ``header`` or ``none``);
+    null on a row saved before the choice existed.
     """
 
     __tablename__ = "ag_mcp_server"
@@ -1001,6 +1014,10 @@ class AgMcpServer(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     header_names: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     trusted_tools: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    tool_permissions: Mapped[dict[str, str] | None] = mapped_column(JSON, nullable=True)
+    default_permission: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    server_info: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    auth_method: Mapped[str | None] = mapped_column(String(8), nullable=True)
 
     config_rev: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     tested_rev: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -4222,6 +4239,7 @@ class NewInboxLine:
     origin: str
     subject: str
     text: str
+    link: str | None = None
 
 
 def inbox_line_to_dict(row: AgInbox) -> dict:
@@ -4235,6 +4253,7 @@ def inbox_line_to_dict(row: AgInbox) -> dict:
         "text": row.text,
         "created_at": _iso(row.created_at),
         "read_at": _iso(row.read_at),
+        "link": row.link,
     }
 
 
@@ -4253,6 +4272,7 @@ def add_inbox_line(
             origin=line.origin,
             subject=line.subject[:200],
             text=line.text,
+            link=line.link[:200] if line.link else None,
         )
         db_session.add(row)
         db_session.flush()

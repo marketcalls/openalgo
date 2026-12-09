@@ -10,6 +10,8 @@ Live regular, smart, basket, split, options, multi-options and GTT placements us
 
 A queued placement responds with `mode: "semi_auto"` and a `pending_order_id`. That ID identifies an approval record, not a broker order or a completed trade.
 
+When OpenAlgo cannot read whether the account is in Auto or Semi-Auto mode, it never treats it as Auto: the request is refused with "OpenAlgo could not read whether this account needs your approval for orders, so nothing was sent. Try again in a moment." Nothing is sent to the broker and nothing is queued here. See [API Key Management](../09-api-key-management/README.md#order-mode).
+
 ## Review Orders
 
 The page has **Pending**, **Approved**, **Rejected** and **All Orders** tabs. Its cards show pending approvals, buy orders, sell orders, approved orders and rejected orders.
@@ -63,6 +65,7 @@ There is no separate public SDK approval API in the Python client. The page's au
 | Approved but no confirmed order | Expand the record and reconcile broker orders, trades and positions |
 | Order parameters wrong | Reject while pending, then correct the source request |
 | Cannot modify/cancel/close through API | Check Semi-Auto restrictions in that operation's reference |
+| "could not read whether this account needs your approval" | Nothing was sent; send it again in a moment, and check `log/errors.jsonl` if it keeps happening |
 | Updates stopped | Check the connection and Refresh before acting again |
 
 OpenAlgo remains a single-user, one-broker deployment. Action Center does not add multi-account management or automatic quantity/value thresholds for choosing Auto versus Semi-Auto.

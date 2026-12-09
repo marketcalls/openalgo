@@ -86,17 +86,21 @@ import json
 import re
 import time
 from collections.abc import Callable, Mapping
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field, replace
 from typing import Any
 
 import httpx
 
+from services.agent import media_found
+from services.agent.mcp import oauth_http, tool_names
 from services.agent.mcp.registry import (
     Connector,
     McpServerSpec,
     connector_by_key,
     registered_servers,
 )
+from services.agent.mcp.server_info import clean_server_info, tool_title
 from utils import real_threading
 from utils.httpx_client import request_may_have_been_sent
 from utils.logging import get_logger
@@ -106,6 +110,7 @@ logger = get_logger(__name__)
 
 __all__ = [
     "PROTOCOL_VERSION",
+    "McpAddressRefused",
     "McpBusy",
     "McpCircuitOpen",
     "McpClient",
@@ -319,9 +324,23 @@ class McpSignInNeeded(McpBusy):
 
     Nothing was sent, or the server refused the sign-in; either way the server
     is up, so the breaker is left alone.
+
+    Attributes:
+        expired: A sign-in OpenAlgo held stopped working: the trader
+            reconnects. False when the connector was never signed in.
     """
 
     code = "sign_in"
+
+    def __init__(self, message: str, *, expired: bool = False, **kwargs: Any) -> None:
+        super().__init__(message, **kwargs)
+        self.expired = expired
+
+
+class McpAddressRefused(McpBusy):
+    """The connector's address is one OpenAlgo never dials. Nothing was sent."""
+
+    code = "address_refused"
 
 
 class McpConnectorChanged(McpBusy):
@@ -399,6 +418,10 @@ class _ReplyTooLarge(Exception):
     """Internal: the reply passed :data:`MAX_RESPONSE_BYTES` while it arrived."""
 
 
+class _RefusedAddress(Exception):
+    """Internal: the address resolves to one OpenAlgo never dials, so nothing was sent."""
+
+
 class _Retryable(Exception):
     """Internal: a failure worth one more attempt, which a tool call never gets once sent."""
 
@@ -473,6 +496,26 @@ class _Call:
     bearer: str = field(default="", repr=False)
 
 
+def _shared_client_context() -> AbstractContextManager[httpx.Client]:
+    from utils.httpx_client import get_httpx_client
+
+    return nullcontext(get_httpx_client())
+
+
+#: Seconds a saved connector address's check is reused before it is resolved again.
+ADDRESS_CHECK_TTL_S = 60.0
+
+_address_checks: LockedTTLCache = LockedTTLCache(maxsize=256, ttl=ADDRESS_CHECK_TTL_S)
+
+
+def _refused_address(url: str) -> bool:
+    refused = _address_checks.get(url)
+    if refused is None:
+        refused = oauth_http.refuses_connector(url)
+        _address_checks[url] = refused
+    return bool(refused)
+
+
 def _shared_post(
     url: str,
     headers: Mapping[str, str],
@@ -481,7 +524,55 @@ def _shared_post(
     *,
     budget_s: float | None = None,
 ) -> _Reply:
-    """Send one POST on the shared client, from the world that owns it.
+    """Send one POST on the shared client. See :func:`_post_on_hub`.
+
+    Security invariant: an address that resolves to a link-local, multicast or
+    reserved address, or is written as one, is never sent to.
+
+    Known open risk: the pooled client resolves the name again as it connects,
+    and the check's answer is reused for :data:`ADDRESS_CHECK_TTL_S`, so a name
+    that turns link-local after the check (DNS rebinding) can still be dialled
+    here. Addresses not saved yet go through :func:`_checked_post`, which dials
+    the address it checked.
+
+    Raises:
+        _RefusedAddress: Nothing was sent.
+    """
+    if _refused_address(url):
+        raise _RefusedAddress
+    return _post_on_hub(_shared_client_context, url, headers, body, timeout, budget_s=budget_s)
+
+
+def _checked_post(
+    url: str,
+    headers: Mapping[str, str],
+    body: bytes,
+    timeout: httpx.Timeout,
+    *,
+    budget_s: float | None = None,
+) -> _Reply:
+    """Send one POST to an address not saved yet. See :func:`_post_on_hub`.
+
+    Security invariant: an address the trader only typed is reached as a
+    sign-in reaches it (:mod:`oauth_http`): no proxy, no redirect, resolved
+    once and dialled by the checked address, never a link-local, multicast or
+    reserved one.
+    """
+    return _post_on_hub(
+        lambda: oauth_http.connector_client(url), url, headers, body, timeout, budget_s=budget_s
+    )
+
+
+def _post_on_hub(
+    client: Callable[[], AbstractContextManager[httpx.Client]],
+    url: str,
+    headers: Mapping[str, str],
+    body: bytes,
+    timeout: httpx.Timeout,
+    *,
+    budget_s: float | None = None,
+) -> _Reply:
+    """Send one POST from the world that owns the network.
 
     The reply is read as it arrives and abandoned once ``budget_s`` has run
     out: httpx's read timeout covers each chunk, not the whole reply, so a
@@ -489,6 +580,7 @@ def _shared_post(
     would otherwise hold the call, and the agent's thread, as long as it liked.
 
     Args:
+        client: Opens the client to send on, closed after unless shared.
         url: The server endpoint.
         headers: Request headers.
         body: The JSON-RPC message, already encoded as UTF-8.
@@ -515,19 +607,20 @@ def _shared_post(
     started: dict[str, bool] = {}
 
     def send() -> _Reply:
-        from utils.httpx_client import get_httpx_client
-
         started["sent"] = True
         chunks: list[bytes] = []
         size = 0
-        with get_httpx_client().stream(
-            "POST",
-            url,
-            content=body,
-            headers=dict(headers),
-            timeout=timeout,
-            follow_redirects=False,
-        ) as response:
+        with (
+            client() as sender,
+            sender.stream(
+                "POST",
+                url,
+                content=body,
+                headers=dict(headers),
+                timeout=timeout,
+                follow_redirects=False,
+            ) as response,
+        ):
             for chunk in response.iter_bytes():
                 size += len(chunk)
                 if size > MAX_RESPONSE_BYTES:
@@ -634,11 +727,14 @@ class ToolResult:
             named in place, since the model cannot read an image through JSON.
         structured: ``structuredContent`` when the server sent one.
         elapsed_ms: Wall-clock time of the call, re-initialisation included.
+        media: The images, videos and audio the answer carries, found in the
+            answer alone (:func:`services.agent.media_found.in_answer`).
     """
 
     text: str
     structured: Any = None
     elapsed_ms: int = 0
+    media: tuple[media_found.MediaRef, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -653,7 +749,11 @@ class ServerCheck:
         tool_count: Tools offered after the allowlist and denylist.
         message: A sentence for the settings page.
         server_name: The name the server reported, when it answered.
+        server_info: What the server said about itself, cleaned for display
+            (:func:`~.server_info.clean_server_info`).
         tools: The tools offered, as listed, with header values removed.
+        withheld: The tools listed that read as an order or money action,
+            which are never offered or called, as ``{name, title}``.
         code: The failure's :attr:`McpError.code`, empty when it passed.
         status: The HTTP status the server refused with, else 0.
         challenge: The ``WWW-Authenticate`` header of a 401 or 403, else empty.
@@ -666,7 +766,9 @@ class ServerCheck:
     tool_count: int = 0
     message: str = ""
     server_name: str = ""
+    server_info: Mapping[str, str] = field(default_factory=dict, compare=False, repr=False)
     tools: tuple[Mapping[str, Any], ...] = field(default=(), compare=False, repr=False)
+    withheld: tuple[Mapping[str, str], ...] = field(default=(), compare=False, repr=False)
     code: str = ""
     status: int = 0
     challenge: str = field(default="", compare=False, repr=False)
@@ -711,6 +813,7 @@ class _Session:
     session_id: str | None = None
     initialized: bool = False
     server_name: str = ""
+    server_info: Mapping[str, str] = field(default_factory=dict)
 
 
 class McpClient:
@@ -741,6 +844,7 @@ class McpClient:
         self.spec = spec
         self._post: PostFn = post or _shared_post
         self._clock = clock
+        self._withheld: tuple[dict[str, str], ...] = ()
         self._headers = headers
         self._sign_in = sign_in
         self._lock = real_threading.Lock()
@@ -758,11 +862,15 @@ class McpClient:
 
     # -- public ---------------------------------------------------------------
 
-    def list_tools(self, *, refresh: bool = False) -> tuple[dict[str, Any], ...]:
-        """The server's tools, after the spec's allowlist and denylist.
+    def list_tools(
+        self, *, refresh: bool = False, blocked: bool = False
+    ) -> tuple[dict[str, Any], ...]:
+        """The server's tools, after the spec's allowlist, denylist and the trader's blocks.
 
         Args:
             refresh: Bypass the cache and the remembered failure.
+            blocked: Keep the tools the trader blocked, for the settings page
+                that unblocks them. Never for the model.
 
         Returns:
             Each tool as the server described it (``name``, ``description``,
@@ -775,7 +883,7 @@ class McpClient:
         if not refresh:
             cached = self._tools.get("tools")
             if cached is not None:
-                return cached
+                return cached if blocked else self._unblocked(cached)
             remembered = self._tools_failure.get("error")
             if remembered is not None:
                 # A fresh traceback each time: re-raising the stored instance
@@ -798,13 +906,16 @@ class McpClient:
             raise error
 
         tools: list[dict[str, Any]] = []
+        withheld: list[dict[str, str]] = []
         for item in raw:
             if not isinstance(item, Mapping):
                 continue
             name = item.get("name")
             if not isinstance(name, str) or not name or HIDDEN in name:
                 continue
-            if not self.spec.offers(name):
+            if not self.spec.could_offer(name):
+                if tool_names.is_plain_tool_name(name) and tool_names.is_trading_action(name):
+                    withheld.append({"name": name, "title": tool_title(item)})
                 continue
             tools.append(dict(item))
             if len(tools) >= self.spec.max_tools:
@@ -812,7 +923,12 @@ class McpClient:
         snapshot = tuple(tools)
         self._tools.fill("tools", snapshot, generation)
         self._tools_failure.invalidate()
-        return snapshot
+        with self._lock:
+            self._withheld = tuple(withheld[: self.spec.max_tools])
+        return snapshot if blocked else self._unblocked(snapshot)
+
+    def _unblocked(self, tools: tuple[dict[str, Any], ...]) -> tuple[dict[str, Any], ...]:
+        return tuple(tool for tool in tools if self.spec.offers(str(tool.get("name"))))
 
     def call_tool(self, name: str, arguments: Mapping[str, Any]) -> ToolResult:
         """Call one tool.
@@ -846,8 +962,12 @@ class McpClient:
                 server=self.spec.key,
                 text=text,
             )
+        structured = result.get("structuredContent")
         return ToolResult(
-            text=text, structured=result.get("structuredContent"), elapsed_ms=elapsed_ms
+            text=text,
+            structured=structured,
+            elapsed_ms=elapsed_ms,
+            media=media_found.in_answer(result.get("content"), structured, arguments),
         )
 
     def check(self) -> ServerCheck:
@@ -864,7 +984,7 @@ class McpClient:
         with self._lock:
             self._session = _Session()
         try:
-            tools = self.list_tools(refresh=True)
+            tools = self.list_tools(refresh=True, blocked=True)
         except McpError as exc:
             return ServerCheck(
                 key=self.spec.key,
@@ -878,6 +998,8 @@ class McpClient:
             )
         with self._lock:
             server_name = self._session.server_name
+            server_info = self._session.server_info
+            withheld = self._withheld
         return ServerCheck(
             key=self.spec.key,
             title=self.spec.title,
@@ -886,7 +1008,9 @@ class McpClient:
             tool_count=len(tools),
             message=f"{self.spec.title} answered and offers {len(tools)} tools.",
             server_name=server_name,
+            server_info=server_info,
             tools=tools,
+            withheld=withheld,
         )
 
     def breaker_snapshot(self) -> dict[str, Any]:
@@ -1089,7 +1213,7 @@ class McpClient:
                 raise
             outcome = sign_in.refused(call.bearer)
             if outcome == "ended":
-                raise _sign_in_needed(self.spec) from None
+                raise _sign_in_needed(self.spec, expired=True) from None
             if outcome != "refreshed":
                 raise
         with self._lock:
@@ -1100,7 +1224,7 @@ class McpClient:
         except McpProtocolError as exc:
             if retry.bearer and exc.status == 401:
                 sign_in.renewed_refused(retry.bearer)
-                raise _sign_in_needed(self.spec) from None
+                raise _sign_in_needed(self.spec, expired=True) from None
             raise
 
     def _new_call(self, method: str) -> _Call:
@@ -1214,6 +1338,7 @@ class McpClient:
                 session_id=session_id,
                 initialized=True,
                 server_name=str((server_info or {}).get("name") or ""),
+                server_info=clean_server_info(server_info),
             )
         return session_id
 
@@ -1335,12 +1460,17 @@ class McpClient:
             McpTimedOut: The hub wait ran out with the request in flight. Not
                 retried, because that request may still be running on the hub.
             McpBusy: This platform's web server could not take the request.
+            McpAddressRefused: The address is one OpenAlgo never dials.
             McpUnreachable: A 429, which is not retried.
             McpProtocolError: A redirect, which is never followed, or a reply too
                 large to use.
         """
         try:
             reply = self._post(self.spec.url, headers, body, timeout, budget_s=budget_s)
+        except _RefusedAddress:
+            raise McpAddressRefused(
+                oauth_http.ADDRESS_REFUSED, server=self.spec.key, detail="address refused"
+            ) from None
         except _ReplyTooLarge:
             raise self._protocol_error(
                 "sent a reply too large to use", detail=f"over {MAX_RESPONSE_BYTES} bytes"
@@ -1559,13 +1689,18 @@ def _stored_headers(spec: McpServerSpec) -> HeadersFn:
     return read
 
 
-def _sign_in_needed(spec: McpServerSpec) -> McpSignInNeeded:
-    return McpSignInNeeded(
-        f"{spec.title} needs you to sign in. In Agent settings, open Connectors and press "
-        f"Sign in on {spec.title}.",
-        server=spec.key,
-        detail="sign-in needed",
-    )
+def _sign_in_needed(spec: McpServerSpec, *, expired: bool = False) -> McpSignInNeeded:
+    if expired:
+        message = (
+            f"OpenAlgo lost access to {spec.title}: its sign-in stopped working, so nothing "
+            f"was sent. Reconnect {spec.title} on its page in Agent settings, Connectors."
+        )
+    else:
+        message = (
+            f"{spec.title} needs a sign-in before the agent can use it, so nothing was sent. "
+            f"Sign in to {spec.title} on its page in Agent settings, Connectors."
+        )
+    return McpSignInNeeded(message, expired=expired, server=spec.key, detail="sign-in needed")
 
 
 def _oauth_sign_in(spec: McpServerSpec) -> SignIn:
@@ -1575,8 +1710,8 @@ def _oauth_sign_in(spec: McpServerSpec) -> SignIn:
     def token() -> str | None:
         try:
             return oauth.on_hub(oauth.access_token, spec.key, spec.url)
-        except oauth.SignInNeeded:
-            raise _sign_in_needed(spec) from None
+        except oauth.SignInNeeded as exc:
+            raise _sign_in_needed(spec, expired=exc.expired) from None
         except oauth.RenewUnavailable:
             raise McpBusy(
                 f"The sign-in for {spec.title} has expired and its sign-in server did not renew "
@@ -1659,6 +1794,22 @@ def _shared_client(spec: McpServerSpec) -> McpClient:
         return client
 
 
+def trial_client(spec: McpServerSpec, headers: Mapping[str, str] | None = None) -> McpClient:
+    """A client nobody keeps, for a connector not saved yet or about to be saved differently.
+
+    Args:
+        spec: The connector as it would be saved.
+        headers: The header values to send, as the trader typed them.
+    """
+    values = dict(headers or {})
+    return McpClient(
+        spec,
+        headers=(lambda: values) if values else None,
+        sign_in=_oauth_sign_in(spec) if spec.oauth else None,
+        post=_checked_post,
+    )
+
+
 def client_for(connector: Connector) -> McpClient:
     """The shared client for exactly this connector, as a turn's toolkit was built with it.
 
@@ -1698,6 +1849,7 @@ def reset_clients() -> None:
     """Drop every client, and with it every session, breaker and cache. For tests."""
     with _clients_lock:
         _clients.clear()
+    _address_checks.clear()
 
 
 def check_servers(keys: list[str] | tuple[str, ...] | None = None) -> list[dict[str, Any]]:

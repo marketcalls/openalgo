@@ -17,11 +17,15 @@ another process. Concurrent misses share one load.
 Trust
 -----
 
-:attr:`Connector.read_tools` run without asking: for a module, the tools its
-reviewed manifest marks ``read``; for a custom connector, the tools the trader
-ticked. Every other tool the connector offers runs only through
-``request_mcp_action`` and the trader's approval. A server's own annotations
-are never read for trust.
+Each tool is allowed, asks first or is blocked (:mod:`.permissions`): the
+trader's own setting for it, else the connector's default, which is allow
+until they change it. :meth:`Connector.permission` gives the result. A tool
+that asks first runs only through ``request_mcp_action`` and the trader's
+approval; a blocked one is never listed or called (:meth:`McpServerSpec.offers`).
+A module tool its reviewed manifest marks ``write``, and a tool named for an
+order or money action, never runs without asking
+(:meth:`Connector.locked_reason`). A server's own annotations are never read
+for trust.
 
 What a spec does not carry
 --------------------------
@@ -39,6 +43,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
+from services.agent.mcp import permissions as perms
 from services.agent.mcp import tool_names as tool_rules
 from services.agent.tools import ALL_SURFACES
 from utils import real_threading
@@ -168,6 +173,9 @@ class McpServerSpec:
             a model asking again straight away is answered at once.
         allow_tools: When non-empty, the only tools offered from this server.
         deny_tools: Tools never offered from this server.
+        tool_permissions: The tools the trader set one by one, as sorted
+            ``(tool, state)`` pairs of :data:`~.permissions.STATES`.
+        default_permission: The state of every other tool.
         reviewed_read_tools: Tools a reviewed module manifest marks ``read``.
             Security invariant: only a manifest sets this, never a server's
             own hints or a trader's choice, because a call to one of these is
@@ -183,8 +191,9 @@ class McpServerSpec:
             new client.
         max_tools: Most tools offered; a longer listing is cut.
         oauth: The connector may sign in with OAuth: a custom connector whose
-            trader saved no header that signs in (:func:`is_credential_header`).
-            It still sends nothing new until its own server answers 401.
+            trader chose that, or, saved before the choice existed, sent no
+            header that signs in (:func:`is_credential_header`). It still
+            sends nothing new until its own server answers 401.
     """
 
     key: str
@@ -206,6 +215,8 @@ class McpServerSpec:
     allow_tools: frozenset[str] = frozenset()
     deny_tools: frozenset[str] = frozenset()
     reviewed_read_tools: frozenset[str] = frozenset()
+    tool_permissions: tuple[tuple[str, str], ...] = ()
+    default_permission: str = perms.DEFAULT
     surfaces: frozenset[str] = field(default=ALL_SURFACES)
     pinned_host: str = ""
     loopback_http: bool = False
@@ -259,6 +270,16 @@ class McpServerSpec:
         object.__setattr__(self, "allow_tools", frozenset(self.allow_tools))
         object.__setattr__(self, "deny_tools", frozenset(self.deny_tools))
         object.__setattr__(self, "reviewed_read_tools", frozenset(self.reviewed_read_tools))
+        object.__setattr__(
+            self,
+            "tool_permissions",
+            tuple(sorted(perms.own_settings(dict(self.tool_permissions)).items())),
+        )
+        if self.default_permission not in perms.STATES:
+            raise ValueError(
+                f"MCP server {self.key!r}: default_permission must be one of "
+                f"{', '.join(perms.STATES)}"
+            )
         object.__setattr__(self, "surfaces", frozenset(self.surfaces))
         object.__setattr__(self, "header_names", tuple(self.header_names))
         overlap = self.allow_tools & self.deny_tools
@@ -274,18 +295,23 @@ class McpServerSpec:
         """Seconds a tool listing, a session start or a connection test may take."""
         return min(LIST_DEADLINE_S, self.call_deadline_s)
 
-    def offers(self, tool: str) -> bool:
-        """Whether this server's allowlist and denylist let a tool through.
+    def own_permission(self, tool: str) -> str | None:
+        """The state the trader set for this one tool, or None when it takes the default."""
+        return dict(self.tool_permissions).get(tool)
+
+    def chosen_permission(self, tool: str) -> str:
+        """The tool's own state, else the default, before any rule that makes it ask."""
+        return perms.chosen(dict(self.tool_permissions), self.default_permission, tool)
+
+    def could_offer(self, tool: str) -> bool:
+        """Whether the server's allowlist, denylist and the name rules let a tool through.
+
+        The trader's blocks aside, so the settings page can still show a
+        blocked tool to unblock it.
 
         Security invariant: a name that is not a plain tool name, or that reads
         as a trading or money action, is never offered or called, whoever
         added the connector (:mod:`services.agent.mcp.tool_names`).
-
-        Args:
-            tool: The tool name as the server lists it.
-
-        Returns:
-            True when the tool may be listed and called.
         """
         if not tool_rules.is_plain_tool_name(tool) or tool_rules.is_trading_action(tool):
             return False
@@ -293,16 +319,28 @@ class McpServerSpec:
             return False
         return not self.allow_tools or tool in self.allow_tools
 
+    def offers(self, tool: str) -> bool:
+        """Whether a tool may be listed to the model and called.
+
+        Args:
+            tool: The tool name as the server lists it.
+
+        Returns:
+            True when :meth:`could_offer` lets it through and the trader did
+            not block it.
+        """
+        return self.could_offer(tool) and self.chosen_permission(tool) != perms.BLOCK
+
 
 @dataclass(frozen=True)
 class Connector:
     """One connector: its spec, where it came from, its switch and its trust.
 
     Attributes:
-        spec: What the client needs to reach it.
+        spec: What the client needs to reach it, the trader's permissions included.
         source: ``builtin``, ``module`` or ``custom``.
         enabled: The trader's switch.
-        read_tools: Tools that run without asking.
+        read_tools: A module's reviewed ``read`` tools; empty for a custom connector.
         write_tools: A module's ``write`` tools, which always ask.
         module: The ``ConnectorModule`` of a builtin or module connector.
         row: The ``store.ConnectorRow``, or None when none has been written.
@@ -326,12 +364,46 @@ class Connector:
 
     @property
     def asks_approval(self) -> bool:
-        """Whether any tool this connector may offer runs only after approval."""
-        return self.source == SOURCE_CUSTOM or bool(self.write_tools)
+        """Whether any tool this connector may offer runs only after approval.
+
+        Always for a custom connector, whose server may list a tool named for
+        an action at any time.
+        """
+        if self.source == SOURCE_CUSTOM or self.write_tools:
+            return True
+        if self.spec.default_permission == perms.ASK:
+            return True
+        return any(state == perms.ASK for _tool, state in self.spec.tool_permissions)
+
+    def locked_reason(self, tool: str) -> str | None:
+        """Why ``tool`` always asks first and can never be allowed, or None when it may be.
+
+        Security invariant: a module tool its reviewed manifest does not mark
+        ``read``, and any tool named for placing, modifying, cancelling or
+        exiting an order or moving money, never runs without the trader.
+        """
+        if tool_rules.is_named_for_action(tool):
+            return (
+                "Its name says it places, modifies, cancels, exits or transfers something, so "
+                "it always asks you first."
+            )
+        if self.source != SOURCE_CUSTOM and tool not in self.read_tools:
+            return (
+                "OpenAlgo's review of this connector marks it as a tool that changes "
+                "something, so it always asks you first."
+            )
+        return None
+
+    def permission(self, tool: str) -> str:
+        """``allow``, ``ask`` or ``block``: what calling ``tool`` does now."""
+        state = self.spec.chosen_permission(tool)
+        if state == perms.ALLOW and self.locked_reason(tool) is not None:
+            return perms.ASK
+        return state
 
     def needs_approval(self, tool: str) -> bool:
         """Whether ``tool`` runs only through ``request_mcp_action``."""
-        return tool not in self.read_tools
+        return self.permission(tool) != perms.ALLOW
 
     def access_of(self, tool: str) -> str | None:
         """A module tool's reviewed access, ``read`` or ``write``; None otherwise."""
@@ -380,6 +452,7 @@ def _module_connectors(
             try:
                 spec = McpServerSpec(
                     **server.spec_kwargs(),
+                    **_permissions_of(row),
                     pinned_host=server.host,
                     header_names=headers,
                     revision=row.config_rev if row is not None else 0,
@@ -400,6 +473,12 @@ def _module_connectors(
             )
             keys.add(server.key)
     return found, keys
+
+
+def _permissions_of(row: Any) -> dict[str, Any]:
+    if row is None:
+        return {}
+    return {"tool_permissions": row.tool_permissions, "default_permission": row.default_permission}
 
 
 def _hidden_at(modules: Any, url: str) -> frozenset[str]:
@@ -437,7 +516,8 @@ def _custom_connectors(rows: Any, taken: set[str], modules: Any) -> list[Connect
                 loopback_http=True,
                 header_names=row.header_names,
                 revision=row.config_rev,
-                oauth=not any(is_credential_header(name) for name in row.header_names),
+                oauth=row.signs_in,
+                **_permissions_of(row),
             )
         except ValueError as exc:
             logger.warning("MCP connector %s was not loaded: %s", row.key, exc)
@@ -447,7 +527,6 @@ def _custom_connectors(rows: Any, taken: set[str], modules: Any) -> list[Connect
                 spec=spec,
                 source=SOURCE_CUSTOM,
                 enabled=row.enabled,
-                read_tools=frozenset(row.trusted_tools),
                 row=row,
             )
         )

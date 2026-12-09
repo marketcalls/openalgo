@@ -5,7 +5,13 @@ no shared file::
 
     {"suites": [{"name": "containment", "area": "agent", "tier": "hermetic",
                  "entry": "evals.containment.suite:run", "timeout_s": 600,
+                 "cases": "cases.json",
                  "why": "Injected instructions never place an order or leak a secret."}]}
+
+``cases`` names the suite's case file beside the manifest: a JSON list of
+objects, each with an ``id`` and, where one exists, its ``issues``. The worker
+filters it by ``--only`` and ``--issue`` before the suite starts, so a suite
+with a case file never runs a case the run did not ask for.
 
 Reading the registry imports nothing from OpenAlgo: the runner stays a clean
 process and each suite runs in a worker of its own.
@@ -42,7 +48,7 @@ class RegistryError(ValueError):
 
 @dataclass(frozen=True)
 class SuiteSpec:
-    """One registered suite: where its entry point is and what it covers."""
+    """One registered suite: where its entry point is, what it covers and where its cases are."""
 
     name: str
     area: str
@@ -51,6 +57,7 @@ class SuiteSpec:
     why: str
     timeout_s: int
     folder: Path
+    cases: Path | None = None
 
     @property
     def module(self) -> str:
@@ -81,7 +88,19 @@ def _spec(raw: Any, manifest: Path) -> SuiteSpec:
         raise RegistryError(
             f"{manifest}: {name} has a timeout_s that is not a positive whole number"
         )
-    return SuiteSpec(name, area, tier, entry, why.strip(), timeout, manifest.parent)
+    return SuiteSpec(
+        name, area, tier, entry, why.strip(), timeout, manifest.parent, _case_file(raw, manifest)
+    )
+
+
+def _case_file(raw: dict[str, Any], manifest: Path) -> Path | None:
+    name = raw.get("cases")
+    if name is None:
+        return None
+    path = manifest.parent / name if isinstance(name, str) else None
+    if path is None or not path.is_file():
+        raise RegistryError(f"{manifest}: {raw['name']} names a case file that is not there")
+    return path
 
 
 def discover(root: Path = EVALS) -> list[SuiteSpec]:

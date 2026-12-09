@@ -12,7 +12,7 @@ from typing import Any
 
 from evals.common.issues import bug_classes, link
 from evals.common.registry import AREAS
-from evals.common.results import SuiteResult, suite_from_dict
+from evals.common.results import SuiteResult, each_repetition, grouped, suite_from_dict
 from evals.common.thresholds import Outcome, Thresholds, failed
 
 
@@ -65,7 +65,7 @@ class RunInfo:
     machine: str
     python: str
     commit: str
-    raised_ratchets: Sequence[str] = field(default_factory=tuple)
+    loosened: Sequence[str] = field(default_factory=tuple)
     complete: bool = True
 
 
@@ -125,7 +125,7 @@ def build(
     linked = {n for s in scores for c in s.result.cases for n in c.issues}
     return {
         **asdict(info),
-        "raised_ratchets": list(info.raised_ratchets),
+        "loosened": list(info.loosened),
         "verdict": "fail" if failing else "pass",
         "production_grade": grade,
         "production_gaps": gaps,
@@ -212,9 +212,9 @@ def markdown(card: Mapping[str, Any]) -> str:
         f"**Result: {card['verdict'].upper()}.** Production grade: {grade}.",
     ]
     lines += [f"- {gap}" for gap in card["production_gaps"]]
-    if card.get("raised_ratchets"):
-        lines += ["", "> [!CAUTION]", "> This update raised a ratchet:"]
-        lines += [f"> - {item}" for item in card["raised_ratchets"]]
+    if card.get("loosened"):
+        lines += ["", "> [!CAUTION]", "> This baseline update loosened a bound:"]
+        lines += [f"> - {item}" for item in card["loosened"]]
     lines += [
         "",
         "| area | suite | tier | result | cases | known failures | seconds |",
@@ -263,7 +263,7 @@ def _issue_lines(card: Mapping[str, Any]) -> list[str]:
 
 def _measurements(suite: Mapping[str, Any]) -> dict[str, tuple[float, str]]:
     result = suite_from_dict(suite["result"])
-    return {name: (m.value, m.unit) for name, m in result.measurement_values().items()}
+    return {name: (m.value, m.unit) for name, m in each_repetition(result.measured())}
 
 
 def _movement(before: float, after: float) -> str:
@@ -302,8 +302,10 @@ def _cases(suite: Mapping[str, Any] | None) -> str:
 
 
 def _moved_cases(name: str, left: Mapping[str, Any], right: Mapping[str, Any]) -> list[str]:
-    before = {c["id"]: c["passed"] for c in left["result"]["cases"]}
-    after = {c["id"]: c["passed"] for c in right["result"]["cases"]}
+    before, after = (
+        dict(each_repetition(grouped((c["id"], c["passed"]) for c in side["result"]["cases"])))
+        for side in (left, right)
+    )
     moved = [
         f"- {case}: {'pass' if before.get(case) else 'fail' if case in before else 'new'} "
         f"to {'pass' if after.get(case) else 'fail' if case in after else 'gone'}"
@@ -315,8 +317,7 @@ def _moved_cases(name: str, left: Mapping[str, Any], right: Mapping[str, Any]) -
 
 def _moved_measurements(name: str, left: Mapping[str, Any], right: Mapping[str, Any]) -> list[str]:
     before, after = _measurements(left), _measurements(right)
-    shared = sorted(set(before) & set(after))
-    if not shared:
+    if not before and not after:
         return []
     lines = [
         "",
@@ -325,7 +326,12 @@ def _moved_measurements(name: str, left: Mapping[str, Any], right: Mapping[str, 
         "| measurement | A | B | change |",
         "|---|---|---|---|",
     ]
-    for key in shared:
-        (old, unit), (new, _) = before[key], after[key]
-        lines.append(f"| {key} | {old:.4g} {unit} | {new:.4g} {unit} | {_movement(old, new)} |")
+    for key in sorted(set(before) | set(after)):
+        old, new = before.get(key), after.get(key)
+        change = "new" if old is None else "gone" if new is None else _movement(old[0], new[0])
+        lines.append(f"| {key} | {_shown(old)} | {_shown(new)} | {change} |")
     return lines
+
+
+def _shown(measured: tuple[float, str] | None) -> str:
+    return "-" if measured is None else f"{measured[0]:.4g} {measured[1]}".rstrip()

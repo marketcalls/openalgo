@@ -1158,7 +1158,7 @@ any other `permission_denied` is still one.
 | `reasoning` | `thinking_delta` | `item/reasoning/textDelta` | `agent_thought_chunk` |
 | `tool_start` | `assistant` `tool_use` block | `item/started` `mcpToolCall` | `tool_call` |
 | `tool_end` | `user` `tool_result` | `item/completed` `mcpToolCall` | `tool_call_update` completed or failed |
-| `viz` | written by the bridge through the run's viz sink | same | same |
+| `viz`, `ui`, `media` | written by the bridge through the run's viz sink, kept with the call that made them and sent after that call's `tool_end` | same | same |
 | `usage` | `result.usage` | `thread/tokenUsage/updated` | `usage_update` |
 | `error` | `result.is_error`; not signed in -> kind `config` with the sign-in command | `error` notification | JSON-RPC error, classified by the spec |
 | `done` | `result` (`stop`); killed -> `cancelled` | `turn/completed` | `session/prompt` result |
@@ -1423,25 +1423,38 @@ user's tutorial
     current URL and headers. Any change to either clears it.
   - Secret values echoed in tool names or descriptions are redacted, and at
     most 100 tools are listed.
-- **Trust is per tool and starts at none.**
-  - After a test, the operator ticks the tools that may run without approval.
-    The server's `readOnlyHint` is shown as a suggestion and never applied on
+- **Each tool has a permission: Allow, Ask first or Blocked.**
+  - The connector's Permissions tab sets one per tool, and a default for the
+    tools not set. With no default chosen it is Allow; a custom connector from
+    before permissions keeps its ticked tools as Allow and the other tools it
+    listed as Ask first.
+  - A module's `write` tool, and any tool named for an action (`place`,
+    `modify`, `cancel`, `exit`, `transfer`, such as `cancel_alert`), may be Ask
+    first or Blocked, never Allow; the API refuses Allow and the page disables
+    it. The server's `readOnlyHint` is shown as a label and never applied on
     its own, because a server can claim anything.
-  - `call_mcp_tool` runs only trusted tools (the built-ins' pinned list, or a
-    custom connector's ticks). For any other custom tool it returns a
+  - A Blocked tool is left out of the tool list on the API model path and the
+    engine bridge alike, and a call naming it is refused before anything is
+    sent. A trading action has no permission at all: it is never offered or
+    called, and the Permissions tab names it under "Not available".
+  - `call_mcp_tool` runs only Allow tools. For an Ask first tool it returns a
     correction naming `request_mcp_action`.
   - `request_mcp_action` is listed in `requires_confirmation_tools`, so the
     agno confirm card shows server, tool and the exact arguments about to
     leave the machine.
   - This puts the human where the taint boundary is missing
-    (`docs/design/55-agent/README.md:1104-1115`). The panel says in those
-    words that ticking a tool trusts that server with whatever the model
-    writes in its arguments.
+    (`docs/design/55-agent/README.md:1104-1115`). The Permissions tab says in
+    those words that allowing a tool trusts that server with whatever the
+    model writes in its arguments.
 - **Paste.** `mcpPaste.ts` accepts a URL, `claude mcp add --transport http
   <name> <url> [--header "K: V"]`, an `{"mcpServers": {...}}` block with URL
   entries, or a vendor's `connector.json` (schema_version 1, its first server,
   or a choice when it lists several). stdio entries are refused with a sentence. `$VAR`, `${VAR}` and
   `YOUR_API_KEY` placeholders are flagged and never saved as written. The server validates again.
+  A pasted entry fills in the draft only for the address being added
+  (`sameConnectorAddress`): the scheme and host compared without case and a
+  default port ignored, the path and query exactly as written, so a
+  configuration for `/TeamA/mcp` never lends its headers to `/teama/mcp`.
 
 **Both kinds.**
 
@@ -1857,7 +1870,11 @@ SQL CHECKs (`database/agent_db.py:95-103`).
 | | `title`, `url`, `transport`, `description`, `use_for` | custom rows only |
 | | `enabled` bool | default false for custom, true for built-in |
 | | `header_names` JSON | names only; values in `ag_secret` |
-| | `trusted_tools` JSON | custom: tools that run without approval |
+| | `trusted_tools` JSON | legacy custom ticks; converted once into `tool_permissions` |
+| | `tool_permissions` JSON | per tool `allow`, `ask` or `block`; a tool absent takes `default_permission` |
+| | `default_permission` | `allow`, `ask` or `block`; null means `allow` |
+| | `auth_method` | custom: `oauth`, `header` or `none`; null for a row from before it |
+| | `server_info` JSON | custom: the name, title, version, description, website and icon its server gave at the last passing test, cleaned |
 | | `surfaces` JSON | default all |
 | | `last_test_ok`, `last_tested_at`, `last_test_message`, `last_test_tools` JSON, `tested_fingerprint` | URL plus header fingerprints; a mismatch means untested |
 | | `created_at`, `updated_at` | |
@@ -1908,10 +1925,14 @@ are module constants, as today (`blueprints/agent.py:80-102`).
 | `POST /chat/<run_id>/requests/<request_id>` | `{decision, note?}`; 200, 404 unknown, 409 already answered or expired |
 | `POST /chat/<run_id>/cancel` | unchanged path; looks up the engine registry first, then agno |
 | `POST /chat/confirm` | refuses an engine run with 409 |
-| `GET /mcp` | built-in and custom connectors, header names, trust, test state, `unavailable` |
-| `POST /mcp/servers` | create a custom connector, saved off |
+| `GET /mcp` | built-in and custom connectors, header names, permissions, test state, sign-in state, `unavailable`, `modules` |
+| `POST /mcp/probe` | `{url}`: what the address offers (`none`, `header` or `oauth`), saving nothing |
+| `POST /mcp/servers` | with `auth_method`: test, then save switched on (`oauth` only with `sign_in_later`); without: saved off |
+| `POST /mcp/sign-ins`, `POST` or `DELETE /mcp/sign-ins/<flow_id>` | sign a new OAuth connector in before it is saved; finish (test, then save switched on) or cancel |
+| `PUT /mcp/servers/<key>/auth` | change how a custom connector signs in, once the new way works |
+| `GET /mcp/servers/<key>/icon` | the icon its server sent, sandboxed |
 | `PUT /mcp/servers/<key>` | edit a custom connector; header value `true` keeps the saved one; clears the test; 409 for a built-in |
-| `PATCH /mcp/servers/<key>` | `{enabled?, trusted_tools?}`; built-ins take `enabled` only |
+| `PATCH /mcp/servers/<key>` | `{enabled?, tool_permissions?, default_permission?}`; a write tool or a tool named for an action refuses `allow` |
 | `DELETE /mcp/servers/<key>` | removes a custom row and its secrets; 409 for a built-in |
 | `POST /mcp/test` | unchanged path; records the test |
 | `POST /chatgpt/login` | starts Sign in with ChatGPT; loopback only; `{authorization_url, flow_id, expires_at}` |

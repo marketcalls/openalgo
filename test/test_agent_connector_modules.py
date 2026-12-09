@@ -345,6 +345,30 @@ class TestAValidModule:
         with pytest.raises(AttributeError):
             module.slug = "other"  # type: ignore[misc]
 
+    def test_the_page_fields_are_optional_and_the_vendor_names_it_without_them(self, tmp_path):
+        module = validate_module(write_module(tmp_path))
+        assert module.display_name == "Example Data Ltd"
+        assert (module.name, module.summary, module.description) == ("", "", "")
+        assert module.highlights == () and module.category == ""
+        assert {tool.title for tool in module.servers[0].tools} == {""}
+
+    def test_the_page_fields_are_read_as_plain_text(self, tmp_path):
+        data = manifest(
+            name="Example Data",
+            summary="Fundamentals for Indian stocks.",
+            description="Ratios and results.  Updated daily.",
+            highlights=[{"title": "Ten years", "text": "Of quarterly results."}],
+            category="fundamentals",
+        )
+        data["servers"][0]["tools"][0]["title"] = "Fundamentals"
+        module = validate_module(write_module(tmp_path, data))
+        assert module.display_name == "Example Data"
+        assert module.summary == "Fundamentals for Indian stocks."
+        assert module.highlights == (modules.ModuleHighlight("Ten years", "Of quarterly results."),)
+        assert module.category == "fundamentals"
+        (server,) = module.servers
+        assert server.title_of(server.tools[0].name) == "Fundamentals"
+
     def test_its_spec_offers_exactly_the_exposed_tools_and_takes_its_limits(self, tmp_path):
         data = manifest(
             servers=[
@@ -967,6 +991,44 @@ VECTORS: list[tuple[str, Any, str]] = [
         "email address",
     ),
     ("a reserved slug", lambda f, d: d.update(slug="openalgo"), "reserved"),
+    # The connector page's fields
+    ("an unknown top-level field", lambda f, d: d.update(icon="logo.png"), "unknown fields: icon"),
+    ("an empty name", lambda f, d: d.update(name="  "), "name must be non-empty"),
+    ("a long name", lambda f, d: d.update(name="N" * 61), "name is longer than 60"),
+    ("a long summary", lambda f, d: d.update(summary="S" * 141), "summary is longer than 140"),
+    (
+        "a description with a control character",
+        lambda f, d: d.update(description="Prices\x07 here."),
+        "control or direction-override",
+    ),
+    ("a category outside the list", lambda f, d: d.update(category="crypto"), "category must be"),
+    ("highlights that are not a list", lambda f, d: d.update(highlights="fast"), "highlights"),
+    ("no highlight", lambda f, d: d.update(highlights=[]), "at least one highlight"),
+    (
+        "seven highlights",
+        lambda f, d: d.update(highlights=[{"title": "T", "text": "X"}] * 7),
+        "more than 6 highlights",
+    ),
+    (
+        "a highlight with a link",
+        lambda f, d: d.update(highlights=[{"title": "T", "text": "X", "url": "https://x.example"}]),
+        "unknown fields: url",
+    ),
+    (
+        "a highlight with no text",
+        lambda f, d: d.update(highlights=[{"title": "T"}]),
+        "is missing: text",
+    ),
+    (
+        "a tool title that is too long",
+        lambda f, d: d["servers"][0]["tools"][0].update(title="T" * 81),
+        "title is longer than 80",
+    ),
+    (
+        "a tool with an unknown field",
+        lambda f, d: d["servers"][0]["tools"][0].update(icon="x.png"),
+        "unknown fields: icon",
+    ),
     # Examples
     (
         "an example for an unknown tool",
