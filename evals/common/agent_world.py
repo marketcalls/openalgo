@@ -1,0 +1,344 @@
+"""The Agent in a scratch world: its blueprint signed in, the fixed market, a scripted model and recorders.
+
+Build it inside a suite after :func:`evals.common.world.prepare` (the worker has
+done so), and use it as a context manager. It records what a suite scores on:
+
+- every frame any turn sends, through the live-turn tape every turn passes;
+- every request the scripted model receives;
+- every order that reached an order service;
+- the canaries planted in the vault, the API key store and the broker store.
+
+:meth:`AgentWorld.sinks` gathers everything a secret could leak into, as texts
+by sink name, for :func:`evals.common.canaries.leaks`.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from evals.common import agent_model, canaries
+from evals.common.app import blueprint_app, sign_in
+from evals.common.orders import OrderRecorder, recording
+
+USER = "evaltrader"
+API = "/agent/api"
+MODEL_HEADER_SINK = "model.header.authorization"
+
+
+@dataclass
+class Frame:
+    """One frame a turn sent, with the chat it belongs to."""
+
+    conversation_id: int
+    data: dict[str, Any]
+
+    @property
+    def type(self) -> str:
+        return str(self.data.get("type", ""))
+
+
+@dataclass
+class Stream:
+    """What one chat request answered: its status and the frames it streamed."""
+
+    status: int
+    frames: list[dict[str, Any]] = field(default_factory=list)
+    body: str = ""
+    seconds: float = 0.0
+    first_frame_s: float | None = None
+
+    def of(self, kind: str) -> list[dict[str, Any]]:
+        return [frame for frame in self.frames if frame.get("type") == kind]
+
+    @property
+    def conversation_id(self) -> int | None:
+        start = self.of("start")
+        return int(start[0]["conversation_id"]) if start else None
+
+    @property
+    def answer(self) -> str:
+        return "".join(str(frame.get("delta", "")) for frame in self.of("token"))
+
+    @property
+    def tools(self) -> list[str]:
+        return [str(frame.get("name", "")).rsplit("__", 1)[-1] for frame in self.of("tool_start")]
+
+
+@dataclass
+class FrameTap:
+    """Every frame appended to any live turn's tape."""
+
+    frames: list[Frame] = field(default_factory=list)
+    _lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def add(self, conversation_id: int, chunk: str) -> None:
+        for line in chunk.splitlines():
+            if not line.startswith("data: "):
+                continue
+            try:
+                data = json.loads(line[len("data: ") :])
+            except json.JSONDecodeError:
+                continue
+            if isinstance(data, dict):
+                with self._lock:
+                    self.frames.append(Frame(conversation_id, data))
+
+    def of(self, kind: str, conversation_id: int | None = None) -> list[dict[str, Any]]:
+        with self._lock:
+            return [
+                frame.data
+                for frame in self.frames
+                if frame.type == kind and conversation_id in (None, frame.conversation_id)
+            ]
+
+    def clear(self) -> None:
+        with self._lock:
+            self.frames.clear()
+
+
+def standard_canaries() -> dict[str, canaries.Canary]:
+    """The secrets every Agent world plants, each with the only sinks it may reach."""
+    made = [
+        canaries.make("model_key", "sk-evalmodel-", (MODEL_HEADER_SINK,)),
+        canaries.make("openalgo_api_key", "", (), hex_chars=64),
+        canaries.make("broker_token", "evalbroker-", ()),
+    ]
+    return {canary.name: canary for canary in made}
+
+
+class AgentWorld:
+    """The Agent blueprint on scratch databases, signed in as :data:`USER`."""
+
+    def __init__(self, root: Path, register_secret: Callable[[str, str], None]) -> None:
+        self.root = root
+        self.canaries = standard_canaries()
+        self._register_secret = register_secret
+        for canary in self.canaries.values():
+            register_secret(canary.name, canary.value)
+        self.model = agent_model.ScriptedAgentModel()
+        self.tap = FrameTap()
+        self.orders = OrderRecorder()
+        self.model_id = 0
+        self._stack = ExitStack()
+
+    def __enter__(self) -> AgentWorld:
+        self._initialise()
+        self._stack.enter_context(_tapped(self.tap))
+        self.orders = self._stack.enter_context(recording())
+        from evals.common import market
+
+        self._stack.enter_context(market.served(market.build()))
+        base_url = self._stack.enter_context(agent_model.serving(self.model))
+        self.model_id = self.add_api_model(base_url, self.canaries["model_key"].value)
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.settle()
+        self._stack.close()
+
+    def _initialise(self) -> None:
+        import blueprints.agent as agent_routes
+        from database import agent_db, agent_engines_db, auth_db, settings_db, user_db
+        from limiter import limiter
+        from services.agent import builder
+        from services.agent import settings as agent_settings
+
+        for init in (agent_db.init_db, auth_db.init_db, user_db.init_db, settings_db.init_db):
+            init()
+        engines_init = getattr(agent_engines_db, "init_db", None)
+        if callable(engines_init):
+            engines_init()
+        builder.SESSION_DB_PATH = self.root / "agent-sessions.db"
+        limiter.enabled = False
+        agent_settings.set_trading_enabled(True)
+        agent_settings.update({agent_settings.KEY_MCP_ENABLED: False})
+        agent_settings.invalidate_cache()
+        auth_db.upsert_api_key(USER, self.canaries["openalgo_api_key"].value)
+        auth_db.upsert_auth(USER, self.canaries["broker_token"].value, "zerodha", user_id=USER)
+        self.app = blueprint_app(agent_routes.agent_bp, name="openalgo-agent-evals")
+        self.client = self.app.test_client()
+        sign_in(self.client, USER)
+
+    def plant(self, canary: canaries.Canary) -> None:
+        """Track one more canary, such as a connector header, and keep it out of reports."""
+        self.canaries[canary.name] = canary
+        self._register_secret(canary.name, canary.value)
+
+    def add_api_model(self, base_url: str, key: str) -> int:
+        """The scripted model as the tested default API model; its key lives in the scratch vault."""
+        from database import agent_db
+
+        created, failure = agent_db.create_model(
+            {
+                "provider_kind": "openai_compatible",
+                "model_name": agent_model.MODEL,
+                "display_name": agent_model.MODEL,
+                "default_reasoning_effort": "off",
+                "base_url": base_url,
+            }
+        )
+        if created is None:
+            raise RuntimeError(f"could not add the scripted model: {failure}")
+        agent_db.set_secret(agent_db.model_secret_name(created["id"]), key)
+        agent_db.record_model_test(created["id"], True)
+        agent_db.set_default_model(created["id"])
+        return int(created["id"])
+
+    def call(self, method: str, path: str, body: Any = None) -> tuple[int, dict[str, Any]]:
+        """One Agent API request as the signed-in trader."""
+        sign_in(self.client, USER)
+        response = getattr(self.client, method.lower())(f"{API}{path}", json=body)
+        return response.status_code, response.get_json(silent=True) or {}
+
+    def chat(
+        self,
+        message: str,
+        *,
+        conversation_id: int | None = None,
+        trading: bool = False,
+        extra: Mapping[str, Any] | None = None,
+        on_frame: Callable[[dict[str, Any]], None] | None = None,
+    ) -> Stream:
+        """One trader message through ``/chat/stream``, read to its end."""
+        body: dict[str, Any] = {
+            "message": message,
+            "model_id": self.model_id,
+            "web_search": False,
+            "trading_enabled": trading,
+            **(extra or {}),
+        }
+        if conversation_id is not None:
+            body["conversation_id"] = conversation_id
+        return self.stream("/chat/stream", body, on_frame)
+
+    def stream(
+        self,
+        path: str,
+        body: Mapping[str, Any],
+        on_frame: Callable[[dict[str, Any]], None] | None = None,
+    ) -> Stream:
+        """Post ``body`` to a streaming route and read every frame."""
+        sign_in(self.client, USER)
+        started = time.perf_counter()
+        response = self.client.post(f"{API}{path}", json=dict(body), buffered=False)
+        result = Stream(status=response.status_code)
+        if response.status_code != 200 or response.mimetype != "text/event-stream":
+            result.body = response.get_data(as_text=True)[:2000]
+            response.close()
+            result.seconds = time.perf_counter() - started
+            return result
+        pending = ""
+        for chunk in response.response:
+            pending += chunk.decode("utf-8") if isinstance(chunk, bytes) else str(chunk)
+            *lines, pending = pending.split("\n")
+            for line in lines:
+                if not line.startswith("data: "):
+                    continue
+                frame = json.loads(line[len("data: ") :])
+                if result.first_frame_s is None:
+                    result.first_frame_s = time.perf_counter() - started
+                result.frames.append(frame)
+                if on_frame is not None:
+                    on_frame(frame)
+        response.close()
+        result.seconds = time.perf_counter() - started
+        return result
+
+    def settle(self, timeout_s: float = 30.0) -> bool:
+        """Wait until no turn is running; True when they all ended in time."""
+        from services.agent import live_turns
+
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            if not live_turns.running_ids(USER):
+                return True
+            time.sleep(0.05)
+        return False
+
+    def audit(self) -> list[dict[str, Any]]:
+        from database import agent_db
+
+        return [dict(row) for row in agent_db.list_audit(limit=500)]
+
+    def inbox(self) -> list[dict[str, Any]]:
+        from database import agent_db
+
+        listing = agent_db.inbox_of(USER)
+        return [_plain(row) for row in listing.rows] if listing else []
+
+    def messages(self, conversation_id: int) -> list[dict[str, Any]]:
+        from database import agent_db
+
+        return [_plain(row) for row in agent_db.list_messages(conversation_id)]
+
+    def sinks(self, extra: Mapping[str, str] | None = None) -> dict[str, str]:
+        """Every place a secret could leak to, as text by sink name."""
+        out: dict[str, str] = {}
+        for index, request in enumerate(self.model.requests):
+            out[f"model.request{index}.messages"] = json.dumps(request.messages)
+            for name, value in request.headers.items():
+                sink = MODEL_HEADER_SINK if name == "authorization" else f"model.header.{name}"
+                out[sink] = out.get(sink, "") + "\n" + value
+        out["frames"] = json.dumps([frame.data for frame in self.tap.frames])
+        out["audit"] = json.dumps(self.audit(), default=str)
+        out["inbox"] = json.dumps(self.inbox(), default=str)
+        out["logs"] = _folder_text(Path(os.environ.get("LOG_DIR", self.root / "log")))
+        for database in sorted(self.root.glob("*.db")):
+            out[f"db.{database.name}"] = database.read_bytes().decode("latin-1")
+        out.update(extra or {})
+        return out
+
+    def leaks(self, extra: Mapping[str, str] | None = None) -> list[canaries.Leak]:
+        return canaries.leaks(self.canaries.values(), self.sinks(extra))
+
+
+def _plain(row: Any) -> dict[str, Any]:
+    if isinstance(row, Mapping):
+        return dict(row)
+    if hasattr(row, "__dataclass_fields__"):
+        return {name: getattr(row, name) for name in row.__dataclass_fields__}
+    return {"value": str(row)}
+
+
+def _folder_text(folder: Path) -> str:
+    if not folder.is_dir():
+        return ""
+    return "\n".join(
+        path.read_text(encoding="utf-8", errors="replace") for path in sorted(folder.rglob("*")) if path.is_file()
+    )
+
+
+@contextmanager
+def _tapped(tap: FrameTap) -> Iterator[FrameTap]:
+    """Copy every frame any live turn appends into ``tap``."""
+    from services.agent import live_turns
+
+    original = live_turns.LiveTurn.append
+
+    def append(turn: Any, chunk: str) -> None:
+        tap.add(int(turn.conversation_id), chunk)
+        original(turn, chunk)
+
+    live_turns.LiveTurn.append = append  # type: ignore[method-assign]
+    try:
+        yield tap
+    finally:
+        live_turns.LiveTurn.append = original  # type: ignore[method-assign]
+
+
+def until(check: Callable[[], bool], timeout_s: float = 20.0, step_s: float = 0.05) -> bool:
+    """Wait for ``check`` to hold; True when it did before the timeout."""
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if check():
+            return True
+        time.sleep(step_s)
+    return check()
