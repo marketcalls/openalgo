@@ -2456,7 +2456,12 @@ with a `<id>.json` sidecar (type, size, description, a digest of the source so
 the same item is kept once per chat). Items go to the chat as a `media` frame on
 the run's viz sink, addressed to the call by `frames.for_call` in `stream.py`
 and both engine streams, and the model is told they are on screen and not to
-repeat their links. `_TurnRecorder` keeps the items on the call's entry in
+repeat their links. An engine's calls run on several bridge workers at once, so
+the bridge keeps every frame (chart, ui, media) with the worker, and so the
+call, that queued it, and holds each finished call's frames by tool and
+arguments. When Claude or Codex reports a call's result, the stream takes that
+call's frames alone; a call that finished first but is reported later keeps its
+own until then. `_TurnRecorder` keeps the items on the call's entry in
 `ag_message.tools` (at most 24 per turn), so a reload shows them with no new
 column. Deleting a conversation removes its folder.
 
@@ -2476,9 +2481,22 @@ again while reading; an item over its cap is shown as too large. A deadline of
 conversation up with the signed-in user's name (another user's chat is a 404,
 like a missing one), checks the id against the store's pattern before building
 a path, and sends the kept type with `nosniff`, `default-src 'none'; sandbox`,
-`Cross-Origin-Resource-Policy: same-origin` and private caching. Range requests
+`Cross-Origin-Resource-Policy: same-site` and private caching. Range requests
 work, so a video seeks; `?download=1` saves the file. The page's CSP is
 unchanged: `img-src` and `media-src` already allow `'self'`.
+
+**A page served from elsewhere.** The chat loads each item from the server its
+requests go to: the path is checked against the media route first, then put
+after `API_BASE_URL` (`VITE_API_URL`, or empty on OpenAlgo's own pages) in
+`lib/agent/stream.ts`. An `<img>` or `<video>` sends the session cookie to
+another port or subdomain of the same site (it is `SameSite=Lax`), and
+`same-site` lets the page use the answer. Checked in headless Chrome 149 with
+the page on one `localhost` port and the route on another: the image loads with
+the cookie and the video's range request answers 206. With both on
+`127.0.0.1` and two ports, Chrome refused it as `NotSameSite`. A page whose
+own CSP names only `'self'` blocks them, as it blocks the chat requests: add the
+API origin to `CSP_IMG_SRC` and `CSP_MEDIA_SRC` beside `CSP_CONNECT_SRC`. A page
+on another site gets no cookie and no file.
 
 **In the chat.** `MediaItems.tsx` shows an image as a preview that opens full
 size in a dialog, a video in a `<video controls preload="metadata">` player and

@@ -3,7 +3,7 @@
  * but a path on this server's media route.
  */
 
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MAX_MEDIA_PER_CALL, mergeMedia, readMedia, turnMedia } from './media'
 
 const ID = 'AbCdEfGhIjKlMnOpQrStUv'
@@ -77,5 +77,35 @@ describe('readMedia', () => {
       { id: 'c', name: 'call_mcp_tool', media: [second, first] },
     ]
     expect(turnMedia(tools).map((media) => media.id)).toEqual([ID, otherId])
+  })
+})
+
+describe('the server a picture loads from', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.resetModules()
+  })
+
+  async function served(apiUrl: string) {
+    vi.stubEnv('VITE_API_URL', apiUrl)
+    vi.resetModules()
+    return import('./media')
+  }
+
+  it("is the page's own server when the page comes from OpenAlgo", async () => {
+    const media = await served('')
+    const [one] = media.readMedia([item()])
+    expect(one.url).toBe(`/agent/api/media/7/${ID}`)
+    expect(media.downloadUrl(one)).toBe(`/agent/api/media/7/${ID}?download=1`)
+  })
+
+  it('is VITE_API_URL, as for the chat requests, when the page comes from elsewhere', async () => {
+    const media = await served('http://localhost:5000')
+    const [one] = media.readMedia([item()])
+    expect(one.url).toBe(`http://localhost:5000/agent/api/media/7/${ID}`)
+    expect(media.downloadUrl(one)).toBe(`http://localhost:5000/agent/api/media/7/${ID}?download=1`)
+    expect(
+      media.readMedia([item({ url: `http://localhost:5000/agent/api/media/7/${ID}` })])
+    ).toEqual([])
   })
 })

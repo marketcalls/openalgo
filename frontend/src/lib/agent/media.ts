@@ -4,12 +4,14 @@
  * Security: the markdown renderer drops every image the model writes
  * (`Message.tsx`), because an image address is an exfiltration channel. Media
  * reaches the page only through `readMedia`, from a `media` frame or a stored
- * tool call, and it accepts nothing but a path on this server's own media
- * route. The server fetched the file from the connector's answer, checked it
- * and serves it to the chat's owner alone.
+ * tool call, and it accepts nothing but a path on OpenAlgo's own media route,
+ * then loads it from the same server the chat requests go to. The server
+ * fetched the file from the connector's answer, checked it and serves it to the
+ * chat's owner alone.
  */
 
 import type { AgentMedia, ToolCall } from '@/api/agent'
+import { API_BASE_URL } from './stream'
 
 const MEDIA_ID = /^[A-Za-z0-9_-]{22}$/
 const MEDIA_URL = /^\/agent\/api\/media\/\d+\/[A-Za-z0-9_-]{22}$/
@@ -44,7 +46,7 @@ function readOne(value: unknown): AgentMedia | null {
       : item
   }
   if (typeof url !== 'string' || !MEDIA_URL.test(url) || !url.endsWith(`/${id}`)) return null
-  return { ...item, url }
+  return { ...item, url: `${API_BASE_URL}${url}` }
 }
 
 /**

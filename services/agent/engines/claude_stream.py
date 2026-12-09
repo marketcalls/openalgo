@@ -528,6 +528,8 @@ class ClaudeStream:
         #: Bridge and web calls started and not answered yet: ``tool_use`` id to
         #: shown name and start.
         self._calls: dict[str, tuple[str, float]] = {}
+        #: Bridge calls not answered yet: ``tool_use`` id to the arguments sent.
+        self._arguments: dict[str, object] = {}
         self._call_ids: set[str] = set()
         self._web_ids: set[str] = set()
         #: Lookup calls started; they show no step.
@@ -957,6 +959,7 @@ class ClaudeStream:
                 bare = bounded_text(qualified[len(f"mcp__{bridge.name}__") :], MAX_NAME_CHARS)
                 self._not_offered.add(call_id)
             name = bare
+            self._arguments[call_id] = given
         else:
             return None
         self._call_ids.add(call_id)
@@ -964,8 +967,8 @@ class ClaudeStream:
         return ToolStart(id=call_id, name=name, args=agent_stream._safe_args(args))
 
     def _tool_results(self, message: dict[str, Any]) -> Step:
-        """``tool_end`` for each bridge call's result, then the charts it drew. A content
-        entry that is not an object, or has no type, is a breach."""
+        """``tool_end`` for each bridge call's result, then the charts and media that
+        call made. A content entry that is not an object, or has no type, is a breach."""
         frames: list[Frame] = []
         for block in _blocks(message):
             kind = block.get("type")
@@ -990,8 +993,10 @@ class ClaudeStream:
                     duration=round(time.monotonic() - started, 3),
                 )
             )
-            if ok and self._bridge is not None:
-                frames.extend(for_call(self._bridge.take_frames(), call_id))
+            arguments = self._arguments.pop(call_id, None)
+            if ok and self._bridge is not None and call_id not in self._web_ids:
+                own = self._bridge.take_frames(name, arguments)
+                frames.extend(for_call(own, call_id))
         return Step(frames)
 
     def _result(self, message: dict[str, Any]) -> Step:

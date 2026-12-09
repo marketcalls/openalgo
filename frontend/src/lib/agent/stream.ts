@@ -43,7 +43,8 @@ import type {
 } from '@/api/agent'
 import { fetchCSRFToken } from '@/api/client'
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || ''
+/** The OpenAlgo server every agent request goes to: `VITE_API_URL`, or this page's own. */
+export const API_BASE_URL = import.meta.env.VITE_API_URL || ''
 
 /** Every route in `blueprints/agent.py` lives under this prefix. */
 export const AGENT_API_BASE = '/agent/api'

@@ -437,7 +437,7 @@ class TestServing:
         assert answer.headers["Content-Type"] == "image/png"
         assert answer.headers["X-Content-Type-Options"] == "nosniff"
         assert answer.headers["Content-Security-Policy"] == "default-src 'none'; sandbox"
-        assert answer.headers["Cross-Origin-Resource-Policy"] == "same-origin"
+        assert answer.headers["Cross-Origin-Resource-Policy"] == "same-site"
         assert answer.headers["Cache-Control"].startswith("private")
 
     def test_another_users_chat_is_not_found(self, chats):
