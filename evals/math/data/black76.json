@@ -1,0 +1,366 @@
+{
+ "about": "Black-76 inputs and their reference price and Greeks (theta per day, vega and rho per point). Written by python -m evals.math.vectors.",
+ "minutes_per_year": 525600,
+ "vectors": [
+  {
+   "id": "atm-call-7d",
+   "family": "core",
+   "flag": "c",
+   "forward": 24000.0,
+   "strike": 24000.0,
+   "minutes": 10080,
+   "rate_pct": 0.0,
+   "sigma": 0.15,
+   "expected": {
+    "price": 198.8874346493996,
+    "delta": 0.5041434882218625,
+    "gamma": 0.0008001686870259887,
+    "theta": -14.205734498433992,
+    "vega": 13.258685531871727,
+    "rho": -0.038142795686186226
+   }
+  },
+  {
+   "id": "atm-put-7d",
+   "family": "core",
+   "flag": "p",
+   "forward": 24000.0,
+   "strike": 24000.0,
+   "minutes": 10080,
+   "rate_pct": 0.0,
+   "sigma": 0.15,
+   "expected": {
+    "price": 198.8874346493996,
+    "delta": -0.4958565117781375,
+    "gamma": 0.0008001686870259887,
+    "theta": -14.205734498433992,
+    "vega": 13.258685531871727,
+    "rho": -0.038142795686186226
+   }
+  },
+  {
+   "id": "atm-call-30d",
+   "family": "core",
+   "flag": "c",
+   "forward": 24120.0,
+   "strike": 24100.0,
+   "minutes": 43200,
+   "rate_pct": 0.0,
+   "sigma": 0.14,
+   "expected": {
+    "price": 396.11180988576893,
+    "delta": 0.516246819849864,
+    "gamma": 0.00041174676212670067,
+    "theta": -6.431584958313422,
+    "vega": 27.563935535628953,
+    "rho": -0.3255713505910429
+   }
+  },
+  {
+   "id": "otm-call-30d",
+   "family": "core",
+   "flag": "c",
+   "forward": 24120.0,
+   "strike": 24800.0,
+   "minutes": 43200,
+   "rate_pct": 0.0,
+   "sigma": 0.13,
+   "expected": {
+    "price": 120.385017124867,
+    "delta": 0.23350955548246058,
+    "gamma": 0.0003406433808531828,
+    "theta": -4.58794714358378,
+    "vega": 21.175140662694368,
+    "rho": -0.09894658941769889
+   }
+  },
+  {
+   "id": "otm-put-30d",
+   "family": "core",
+   "flag": "p",
+   "forward": 24120.0,
+   "strike": 23300.0,
+   "minutes": 43200,
+   "rate_pct": 0.0,
+   "sigma": 0.17,
+   "expected": {
+    "price": 162.3651985557277,
+    "delta": -0.23145956095706577,
+    "gamma": 0.0002592177734050803,
+    "theta": -5.970275406453441,
+    "vega": 21.071560258070967,
+    "rho": -0.13345084812799535
+   }
+  },
+  {
+   "id": "itm-call-30d",
+   "family": "core",
+   "flag": "c",
+   "forward": 24120.0,
+   "strike": 23500.0,
+   "minutes": 43200,
+   "rate_pct": 0.0,
+   "sigma": 0.16,
+   "expected": {
+    "price": 814.0416919055529,
+    "delta": 0.7226192404553737,
+    "gamma": 0.0003028624968458501,
+    "theta": -6.178985990487543,
+    "vega": 23.17119746432828,
+    "rho": -0.6690753632100434
+   }
+  },
+  {
+   "id": "deep-itm-call-30d",
+   "family": "deep",
+   "flag": "c",
+   "forward": 24000.0,
+   "strike": 21600.0,
+   "minutes": 43200,
+   "rate_pct": 0.0,
+   "sigma": 0.2,
+   "expected": {
+    "price": 2416.942105277306,
+    "delta": 0.9689930237492949,
+    "gamma": 5.081578891785281e-05,
+    "theta": -1.6038298310511352,
+    "vega": 4.811489493153405,
+    "rho": -1.986527757762169
+   }
+  },
+  {
+   "id": "deep-itm-put-30d",
+   "family": "deep",
+   "flag": "p",
+   "forward": 24000.0,
+   "strike": 26400.0,
+   "minutes": 43200,
+   "rate_pct": 0.0,
+   "sigma": 0.2,
+   "expected": {
+    "price": 2428.912853688675,
+    "delta": -0.9488260584907762,
+    "gamma": 7.634521252619304e-05,
+    "theta": -2.409580406306148,
+    "vega": 7.228741218918442,
+    "rho": -1.9963667290591847
+   }
+  },
+  {
+   "id": "deep-otm-call-30d",
+   "family": "deep",
+   "flag": "c",
+   "forward": 24000.0,
+   "strike": 27600.0,
+   "minutes": 43200,
+   "rate_pct": 0.0,
+   "sigma": 0.2,
+   "expected": {
+    "price": 3.5822973761523342,
+    "delta": 0.008001841934290233,
+    "gamma": 1.593178485357845e-05,
+    "theta": -0.5028333192143116,
+    "vega": 1.5084999576429348,
+    "rho": -0.002944354007796439
+   }
+  },
+  {
+   "id": "deep-otm-put-90d",
+   "family": "deep",
+   "flag": "p",
+   "forward": 24000.0,
+   "strike": 18000.0,
+   "minutes": 129600,
+   "rate_pct": 0.0,
+   "sigma": 0.3,
+   "expected": {
+    "price": 31.485807358539805,
+    "delta": -0.02244745823956176,
+    "gamma": 1.493172685437584e-05,
+    "theta": -1.0603571508641692,
+    "vega": 6.3621429051850145,
+    "rho": -0.0776362373224269
+   }
+  },
+  {
+   "id": "rate-positive-call",
+   "family": "rate",
+   "flag": "c",
+   "forward": 24000.0,
+   "strike": 24200.0,
+   "minutes": 86400,
+   "rate_pct": 6.5,
+   "sigma": 0.15,
+   "expected": {
+    "price": 484.8538568356976,
+    "delta": 0.45290668964244507,
+    "gamma": 0.00026890313346303215,
+    "theta": -4.687607682592132,
+    "vega": 38.191612160886535,
+    "rho": -0.7970200386340235
+   }
+  },
+  {
+   "id": "rate-positive-put",
+   "family": "rate",
+   "flag": "p",
+   "forward": 24000.0,
+   "strike": 24200.0,
+   "minutes": 86400,
+   "rate_pct": 6.5,
+   "sigma": 0.15,
+   "expected": {
+    "price": 682.7282467563554,
+    "delta": -0.5364652599608434,
+    "gamma": 0.00026890313346303215,
+    "theta": -4.652369777537769,
+    "vega": 38.191612160886535,
+    "rho": -1.1222930083666114
+   }
+  },
+  {
+   "id": "rate-negative-call",
+   "family": "rate",
+   "flag": "c",
+   "forward": 24000.0,
+   "strike": 23800.0,
+   "minutes": 86400,
+   "rate_pct": -0.5,
+   "sigma": 0.15,
+   "expected": {
+    "price": 685.8193440340968,
+    "delta": 0.567177029734043,
+    "gamma": 0.000269715598722432,
+    "theta": -4.79777034641515,
+    "vega": 38.307004487043486,
+    "rho": -1.1273742641656386
+   }
+  },
+  {
+   "id": "rate-negative-put",
+   "family": "rate",
+   "flag": "p",
+   "forward": 24000.0,
+   "strike": 23800.0,
+   "minutes": 86400,
+   "rate_pct": -0.5,
+   "sigma": 0.15,
+   "expected": {
+    "price": 485.65489289905264,
+    "delta": -0.4336452259411778,
+    "gamma": 0.000269715598722432,
+    "theta": -4.795028367632478,
+    "vega": 38.307004487043486,
+    "rho": -0.798336810245018
+   }
+  },
+  {
+   "id": "iv-low-bound",
+   "family": "bounds",
+   "flag": "c",
+   "forward": 24000.0,
+   "strike": 24000.0,
+   "minutes": 43200,
+   "rate_pct": 0.0,
+   "sigma": 0.01,
+   "expected": {
+    "price": 27.449557887159973,
+    "delta": 0.5005718657893158,
+    "gamma": 0.005798079725940855,
+    "theta": -0.45749231810163465,
+    "vega": 27.449539086098078,
+    "rho": -0.022561280455199974
+   }
+  },
+  {
+   "id": "iv-high-bound",
+   "family": "bounds",
+   "flag": "c",
+   "forward": 24000.0,
+   "strike": 25200.0,
+   "minutes": 10080,
+   "rate_pct": 0.0,
+   "sigma": 2.5,
+   "expected": {
+    "price": 2814.0027339057037,
+    "delta": 0.5128360100347885,
+    "gamma": 4.798785645628758e-05,
+    "theta": -236.65244279813052,
+    "vega": 13.25253679669531,
+    "rho": -0.5396717571873952
+   }
+  },
+  {
+   "id": "iv-above-frontend-bracket",
+   "family": "bounds",
+   "flag": "c",
+   "forward": 24000.0,
+   "strike": 26400.0,
+   "minutes": 2880,
+   "rate_pct": 0.0,
+   "sigma": 6.0,
+   "expected": {
+    "price": 3328.4919055857454,
+    "delta": 0.502982075865889,
+    "gamma": 3.7425436542920676e-05,
+    "theta": -1063.087468704114,
+    "vega": 7.08724979136076,
+    "rho": -0.18238311811428745
+   }
+  },
+  {
+   "id": "expiry-day-30-minutes",
+   "family": "expiry-day",
+   "flag": "c",
+   "forward": 24000.0,
+   "strike": 24000.0,
+   "minutes": 30,
+   "rate_pct": 0.0,
+   "sigma": 0.15,
+   "expected": {
+    "price": 10.850393596287825,
+    "delta": 0.5002260498665894,
+    "gamma": 0.014668123106672497,
+    "theta": -260.40941844174733,
+    "vega": 0.7233594956715204,
+    "rho": -6.193147029844648e-06
+   }
+  },
+  {
+   "id": "expiry-day-10-minutes",
+   "family": "expiry-day",
+   "flag": "p",
+   "forward": 24000.0,
+   "strike": 24050.0,
+   "minutes": 10,
+   "rate_pct": 0.0,
+   "sigma": 0.15,
+   "expected": {
+    "price": 50.00312576327252,
+    "delta": -0.9992649521979188,
+    "gamma": 0.0001615598275889679,
+    "theta": -2.8682402267849647,
+    "vega": 0.002655777987763856,
+    "rho": -9.51353229894835e-06
+   }
+  },
+  {
+   "id": "haug-black76",
+   "family": "core",
+   "flag": "c",
+   "forward": 19.0,
+   "strike": 19.0,
+   "minutes": 394200,
+   "rate_pct": 10.0,
+   "sigma": 0.28,
+   "expected": {
+    "price": 1.7010507252362672,
+    "delta": 0.5086362359336519,
+    "gamma": 0.07974503467912114,
+    "theta": -0.0026257064718563077,
+    "vega": 0.060454710790241735,
+    "rho": -0.012757880439272003
+   }
+  }
+ ]
+}

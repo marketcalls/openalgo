@@ -286,9 +286,25 @@ def check_pass_rate(result: SuiteResult, thresholds: Thresholds) -> list[Outcome
     ]
 
 
+def _known_failing_owners(result: SuiteResult, thresholds: Thresholds) -> dict[str, str]:
+    """``<case id>.<name>`` -> issue, for each measurement of a known failure that still fails."""
+    return {
+        f"{case.id}.{metric.name}": known.issue
+        for case in result.cases
+        if not case.passed and (known := thresholds.known(case.id)) is not None
+        for metric in case.measurements
+    }
+
+
 def check_tolerance(result: SuiteResult, thresholds: Thresholds) -> list[Outcome]:
-    """Each matching measurement within ``abs + rel * |expected|`` of its expected value."""
+    """Each matching measurement within ``abs + rel * |expected|`` of its expected value.
+
+    A measurement of a known failure that still fails is reported but not
+    counted: the known failure already stands for it, and the run fails when
+    the case starts to pass.
+    """
     values = result.measurement_values()
+    known = _known_failing_owners(result, thresholds)
     outcomes = []
     for entry in thresholds.tolerance:
         allowed_abs, allowed_rel = float(entry.get("abs", 0.0)), float(entry.get("rel", 0.0))
@@ -303,17 +319,21 @@ def check_tolerance(result: SuiteResult, thresholds: Thresholds) -> list[Outcome
                 continue
             allowed = allowed_abs + allowed_rel * abs(metric.expected)
             error = abs(metric.value - metric.expected)
+            within = error <= allowed
+            issue = known.get(name)
+            note = f"expected {metric.expected:g}"
             outcomes.append(
                 Outcome(
                     "tolerance",
                     name,
-                    error <= allowed,
+                    within,
                     str(entry["reason"]),
                     value=metric.value,
                     limit=allowed,
                     margin=allowed - error,
                     unit=metric.unit,
-                    note=f"expected {metric.expected:g}",
+                    note=note if issue is None or within else f"{note}; known failure ({issue})",
+                    counted=issue is None or within,
                 )
             )
     return outcomes

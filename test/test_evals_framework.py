@@ -120,6 +120,20 @@ class TestThresholds:
         assert failing(evaluate(suite(near), rule)) == []
         assert failing(evaluate(suite(far), rule)) == ["y.rsi"]
 
+    def test_a_known_failures_measurements_are_reported_but_not_counted(self):
+        rule = rules(
+            gate=REASON,
+            tolerance=[{"measurement": "*.iv", "abs": 0.01, **REASON}],
+            known_failures=[{"id": "y", "issue": "#7", **REASON}],
+        )
+        far = Measurement("iv", 6.5, "%", expected=15.0)
+        outcomes = evaluate(suite(case("y", passed=False, measurements=[far])), rule)
+        assert failing(outcomes) == []
+        reported = next(o for o in outcomes if o.kind == "tolerance")
+        assert not reported.passed and not reported.counted and "#7" in reported.note
+        fixed = Measurement("iv", 15.0, "%", expected=15.0)
+        assert failing(evaluate(suite(case("y", measurements=[fixed])), rule)) == ["y"]
+
     def test_a_budget_checks_its_ceiling_and_its_floor_on_its_profiles_only(self):
         rule = rules(
             budget=[
