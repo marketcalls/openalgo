@@ -188,7 +188,7 @@ def reverse_map_exchange(exchange):
     return reverse_mapping.get(exchange, exchange)
 
 
-def map_action(action):
+def map_action(action: str | None) -> str:
     """Map OpenAlgo BUY/SELL to Definedge's order_type, or refuse the order."""
     return map_or_refuse(
         {"BUY": "BUY", "SELL": "SELL"}, str(action or "").upper(), OrderField.ACTION

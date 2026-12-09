@@ -140,12 +140,12 @@ def reverse_map_product_type(product):
     return exchange_mapping.get(product)
 
 
-def map_action(action):
+def map_action(action: str) -> str:
     """Map OpenAlgo BUY/SELL to Paytm's B/S, or refuse the order."""
     return map_or_refuse(ACTION_MAP, action, OrderField.ACTION)
 
 
-def map_order_product(product):
+def map_order_product(product: str) -> str:
     """Map an OpenAlgo product (CNC, MIS) to Paytm's product code, or refuse the order."""
     return map_or_refuse(PRODUCT_MAP, product, OrderField.PRODUCT, UNSUPPORTED_PRODUCTS)
 

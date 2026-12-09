@@ -227,6 +227,7 @@ def _defaulted_lookups(function: ast.FunctionDef, module_dicts: dict[str, set[st
         ):
             continue
         receiver = call.func.value
+        keys: set[str] | None
         if isinstance(receiver, ast.Dict):
             keys = _string_keys(receiver)
         elif isinstance(receiver, ast.Name):

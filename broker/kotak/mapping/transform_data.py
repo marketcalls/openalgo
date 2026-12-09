@@ -239,7 +239,7 @@ def map_product_type(product):
     return map_or_refuse(product_type_mapping, product, OrderField.PRODUCT)
 
 
-def map_action(action):
+def map_action(action: str) -> str:
     """Map OpenAlgo BUY/SELL to Kotak's B/S, or refuse the order."""
     return map_or_refuse({"BUY": "B", "SELL": "S"}, action, OrderField.ACTION)
 
