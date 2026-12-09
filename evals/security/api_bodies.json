@@ -1,0 +1,3 @@
+{
+  "_about": "A body per '<METHOD> <endpoint>' for an /api/v1 endpoint whose schema the generic rules in api_bodies.py cannot fill. The apikey is added by the suite."
+}
