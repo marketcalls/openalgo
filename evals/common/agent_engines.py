@@ -8,6 +8,7 @@ Its ``monkeypatch`` is a standalone ``pytest.MonkeyPatch``, undone on close.
 
 from __future__ import annotations
 
+import tempfile
 import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -73,8 +74,8 @@ def fake_engines(world: AgentWorld, fakes: tuple[str, ...] = ("claude",)) -> Ite
     from test.agent_engines_harness import bound_marker_walk, isolate
 
     patch = pytest.MonkeyPatch()
-    root = world.root / "engines"
-    root.mkdir(exist_ok=True)
+    world.root.mkdir(parents=True, exist_ok=True)
+    root = Path(tempfile.mkdtemp(prefix="engines-", dir=world.root))
     try:
         isolated = isolate(patch, root, fakes=fakes)
         bound_marker_walk(patch, root)
@@ -113,7 +114,9 @@ def no_api_default(world: AgentWorld) -> Iterator[None]:
     """No API model as the default, so a turn with no model of its own runs on the last pick."""
     from database import agent_db
 
-    agent_db.db_session.query(agent_db.AgProviderModel).update({agent_db.AgProviderModel.is_default: False})
+    agent_db.db_session.query(agent_db.AgProviderModel).update(
+        {agent_db.AgProviderModel.is_default: False}
+    )
     agent_db.db_session.commit()
     agent_db.clear_agent_cache()
     try:

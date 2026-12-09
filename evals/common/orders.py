@@ -43,11 +43,12 @@ class OrderRecorder:
     """The orders placed while :func:`recording` is open.
 
     ``answers`` are what the next orders get back, in turn, in place of a success:
-    an order recorded with a lost reply is one the broker received.
+    an order recorded with a lost reply is one the broker received. An exception
+    among them is raised instead, as a service that failed after sending would.
     """
 
     calls: list[OrderCall] = field(default_factory=list)
-    answers: list[tuple[bool, dict[str, Any], int]] = field(default_factory=list)
+    answers: list[tuple[bool, dict[str, Any], int] | Exception] = field(default_factory=list)
     _ids: Iterator[int] = field(default_factory=lambda: itertools.count(1))
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -62,8 +63,11 @@ class OrderRecorder:
                     time.time(),
                 )
             )
-            if self.answers:
-                return self.answers.pop(0)
+            answer = self.answers.pop(0) if self.answers else None
+        if isinstance(answer, Exception):
+            raise answer
+        if answer is not None:
+            return answer
         return (
             True,
             {"status": "success", "orderid": f"EVAL{number:04d}", "message": "Recorded."},
