@@ -1039,3 +1039,176 @@ class TestChangingHowItSignsIn:
     def test_a_bundled_connector_keeps_its_own_way(self, browser) -> None:
         status, _ = ask(browser, "PUT", f"{MCP}/servers/nse/auth", {"auth_method": "none"})
         assert status in (404, 409)
+
+
+MACHINE_ID = "traders-machine-client"
+MACHINE_SECRET = "traders-Machine-Secret-5521"
+PUBLIC = "https://algo.example.com"
+
+
+def _machine(fake: Any) -> dict[str, str]:
+    fake.add_client(MACHINE_ID, "", MACHINE_SECRET)
+    return {"id": MACHINE_ID, "secret": MACHINE_SECRET}
+
+
+class TestAutoConnect:
+    def test_the_probe_says_a_server_gives_apps_their_own_access(self, browser) -> None:
+        with fakes.FakeOAuthServer(client_credentials=True) as fake:
+            found = _probe(browser, fake.url)[1]["data"]
+            assert found["detected"] == "oauth" and found["client_credentials"] is True
+        with fakes.FakeOAuthServer(client_credentials=True, browser=False) as fake:
+            found = _probe(browser, fake.url)[1]["data"]
+            assert found["detected"] == "auto" and found["client_credentials"] is True
+            assert found["registration"] is False
+            assert _nothing_saved()
+
+    def test_adds_a_connector_once_its_own_access_works(self, browser) -> None:
+        with fakes.FakeOAuthServer(client_credentials=True, browser=False) as fake:
+            client = _machine(fake)
+            status, body = _add_with(
+                browser, fake.url, "auto", client={"id": MACHINE_ID, "secret": "wrong"}
+            )
+            assert status == 422 and "refused OpenAlgo's client ID" in body["message"]
+            assert _nothing_saved()
+
+            status, body = _add_with(browser, fake.url, "auto", client=client)
+            assert status == 201, body
+            data = body["data"]
+            assert data["auth_method"] == "auto" and data["enabled"] is True
+            assert data["oauth"]["state"] == "signed_in"
+            assert data["last_test_ok"] is True
+            assert fake.counts["register"] == 0
+            listing = json.dumps(ask(browser, "GET", MCP)[1])
+            assert MACHINE_SECRET not in listing
+            assert not any(token in listing for token in fake.live_access_tokens())
+            assert run_check(browser)["ok"] is True
+            assert fake.authorization_headers()[-1].removeprefix("Bearer ") in (
+                fake.live_access_tokens()
+            )
+
+    def test_needs_the_secret_and_no_key_header(self, browser) -> None:
+        with fakes.FakeOAuthServer(client_credentials=True) as fake:
+            status, _ = _add_with(browser, fake.url, "auto", client={"id": MACHINE_ID})
+            assert status == 400
+            status, _ = _add_with(
+                browser,
+                fake.url,
+                "auto",
+                client=_machine(fake),
+                headers={"Authorization": "Bearer own"},
+            )
+            assert status == 400
+            assert fake.counts["client_credentials"] == 0
+            assert _nothing_saved()
+
+    def test_switching_to_it_from_a_key_drops_the_key_once_it_works(self, browser) -> None:
+        with fakes.FakeOAuthServer(client_credentials=True) as fake:
+            add(browser, fake.url, {"X-Team": "desk-7"})
+            client = _machine(fake)
+            status, body = ask(
+                browser,
+                "PUT",
+                f"{MCP}/servers/{KEY}/auth",
+                {"auth_method": "auto", "client": {"id": MACHINE_ID, "secret": "wrong"}},
+            )
+            assert status == 422
+            assert row(browser)["auth_method"] != "auto"
+
+            status, body = ask(
+                browser,
+                "PUT",
+                f"{MCP}/servers/{KEY}/auth",
+                {"auth_method": "auto", "client": client},
+            )
+            assert status == 200, body
+            data = body["data"]
+            assert data["auth_method"] == "auto"
+            assert data["oauth"]["state"] == "signed_in"
+            assert [header["name"] for header in data["headers"]] == ["X-Team"]
+
+    def test_reconnects_with_the_saved_client_and_opens_no_page(self, browser) -> None:
+        with fakes.FakeOAuthServer(client_credentials=True) as fake:
+            _add_with(browser, fake.url, "auto", client=_machine(fake))
+            assert ask(browser, "POST", f"{MCP}/servers/{KEY}/sign-out")[0] == 200
+            assert row(browser)["oauth"]["state"] == "needs_sign_in"
+            status, body = ask(browser, "POST", f"{MCP}/servers/{KEY}/sign-in")
+            assert status == 200, body
+            assert body["data"]["state"] == "succeeded"
+            assert body["data"]["authorization_url"] is None
+            assert row(browser)["oauth"]["state"] == "signed_in"
+
+    def test_switching_to_a_browser_sign_in_forgets_its_access(self, browser) -> None:
+        with fakes.FakeOAuthServer(client_credentials=True) as fake:
+            _add_with(browser, fake.url, "auto", client=_machine(fake))
+            status, body = ask(
+                browser, "PUT", f"{MCP}/servers/{KEY}/auth", {"auth_method": "oauth"}
+            )
+            assert status == 200, body
+            assert body["data"]["oauth"]["state"] == "needs_sign_in"
+            record = oauth_store.load(KEY, fake.url)
+            assert record is not None
+            assert record.grant is None and record.client_secret is None
+
+
+class TestOpenAlgosClientThroughTheRoutes:
+    def test_the_document_is_served_only_at_a_public_https_address(self, monkeypatch, app) -> None:
+        stranger = app.test_client()
+        assert stranger.get(oauth.CLIENT_DOCUMENT_PATH).status_code == 404
+
+        monkeypatch.setenv("HOST_SERVER", PUBLIC)
+        response = stranger.get(oauth.CLIENT_DOCUMENT_PATH)
+        assert response.status_code == 200
+        assert response.mimetype == "application/json"
+        assert "max-age" in response.headers["Cache-Control"]
+        document = response.get_json()
+        assert document["client_id"] == f"{PUBLIC}{oauth.CLIENT_DOCUMENT_PATH}"
+        assert document["redirect_uris"] == [f"{PUBLIC}{oauth.CALLBACK_PATH}"]
+
+    def test_the_probe_says_whether_it_can_be_used(self, monkeypatch, browser) -> None:
+        with fakes.FakeOAuthServer(client_id_metadata_document=True) as fake:
+            found = _probe(browser, fake.url)[1]["data"]
+            assert found["client_id_metadata_document"] is True
+            assert found["client_document_ready"] is False
+            monkeypatch.setenv("HOST_SERVER", PUBLIC)
+            assert _probe(browser, fake.url)[1]["data"]["client_document_ready"] is True
+
+    def test_signing_in_with_it_needs_openalgo_at_its_public_address(self, browser) -> None:
+        with fakes.FakeOAuthServer(client_id_metadata_document=True) as fake:
+            body = {
+                "title": "Fal",
+                "url": fake.url,
+                "auth_method": "oauth",
+                "client_id_metadata_document": True,
+            }
+            status, answer = ask(browser, "POST", f"{MCP}/sign-ins", body)
+            assert status == 409 and "public https address" in answer["message"]
+            assert fake.counts["register"] == 0
+            assert _nothing_saved()
+
+    def test_one_client_at_a_time(self, monkeypatch, browser) -> None:
+        with fakes.FakeOAuthServer(client_id_metadata_document=True) as fake:
+            body = {
+                "title": "Fal",
+                "url": fake.url,
+                "auth_method": "oauth",
+                "sign_in_later": True,
+                "client": {"id": "mine"},
+                "client_id_metadata_document": True,
+            }
+            assert ask(browser, "POST", f"{MCP}/servers", body)[0] == 400
+            assert _nothing_saved()
+
+    def test_saved_to_sign_in_later_with_it(self, browser) -> None:
+        with fakes.FakeOAuthServer(client_id_metadata_document=True) as fake:
+            body = {
+                "key": KEY,
+                "title": "Fal",
+                "url": fake.url,
+                "auth_method": "oauth",
+                "sign_in_later": True,
+                "client_id_metadata_document": True,
+            }
+            assert ask(browser, "POST", f"{MCP}/servers", body)[0] == 201
+            assert oauth.reuses_client_document(KEY, fake.url) is True
+            status, answer = ask(browser, "POST", f"{MCP}/servers/{KEY}/sign-in")
+            assert status == 409 and "public https address" in answer["message"]

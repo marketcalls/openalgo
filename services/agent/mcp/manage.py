@@ -25,10 +25,11 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
 
-from services.agent.mcp import adding, oauth, oauth_discovery, registry, store
+from services.agent.mcp import adding, oauth, oauth_discovery, oauth_store, registry, store
 from services.agent.mcp import client as mcp_client
 from services.agent.mcp import modules as mcp_modules
 from services.agent.mcp import permissions as perms
@@ -616,6 +617,11 @@ NO_CALLBACK_ORIGIN = (
     "Signing in needs OpenAlgo opened over https, or at 127.0.0.1 on this computer. Set "
     "HOST_SERVER to that address, restart OpenAlgo, and open it there."
 )
+NEEDS_PUBLIC_ADDRESS = (
+    "OpenAlgo's client (CIMD) needs OpenAlgo at a public https address, where the service can "
+    "read it. Set HOST_SERVER to that address, restart OpenAlgo and open it there, or choose "
+    "another OAuth client."
+)
 
 
 def _signing_in(key: str) -> Connector:
@@ -634,12 +640,57 @@ def _host_server() -> str:
     return os.getenv("HOST_SERVER") or "http://127.0.0.1:5000"
 
 
+def public_origin() -> str | None:
+    """``HOST_SERVER``'s origin when it is a public https address, else None."""
+    return oauth_discovery.public_https_origin(_host_server())
+
+
+def client_document() -> dict[str, Any] | None:
+    """OpenAlgo's client ID metadata document; None unless OpenAlgo is at a public https address."""
+    origin = public_origin()
+    return oauth.client_document(origin) if origin is not None else None
+
+
+def _client_document_for(origin: str) -> str:
+    """The client ID for a sign-in coming back to ``origin``, which must be the public address."""
+    public = public_origin()
+    if public is None or public != origin:
+        raise StoreError(NEEDS_PUBLIC_ADDRESS, 409)
+    return oauth.client_document_url(public)
+
+
+def _connected_now() -> dict[str, Any]:
+    return {
+        "flow_id": "",
+        "state": "succeeded",
+        "authorization_url": None,
+        "expires_at": datetime.now(UTC).isoformat(),
+        "message": None,
+    }
+
+
+def _reconnect_auto(connector: Connector) -> dict[str, Any]:
+    try:
+        oauth.reconnect_client(connector.key, connector.spec.url)
+    except (StoreUnavailable, TimeoutError):
+        raise StoreError("OpenAlgo could not reconnect just now. Try again.", 503) from None
+    return _connected_now()
+
+
+def _reuses_client_document(connector: Connector) -> bool:
+    try:
+        return oauth.reuses_client_document(connector.key, connector.spec.url)
+    except StoreUnavailable:
+        return False
+
+
 def start_sign_in(key: str, *, owner: str, browser_origin: str | None) -> dict[str, Any]:
     """Start signing a custom connector in, for the browser session ``owner``.
 
     The browser comes back to ``HOST_SERVER``'s origin, or to its own when it
     is that one; it is refused up front when it would come back to an address
-    it is not signed in at.
+    it is not signed in at. A connector on Auto-connect gets new access with
+    its saved client at once, and the status says it succeeded.
 
     Args:
         key: The connector key.
@@ -656,9 +707,17 @@ def start_sign_in(key: str, *, owner: str, browser_origin: str | None) -> dict[s
         oauth.SignInError: The server cannot be signed in to.
     """
     connector = _signing_in(key)
+    if connector.row is not None and connector.row.auth_method == store.AUTH_AUTO:
+        return _reconnect_auto(connector)
     origin = sign_in_origin(browser_origin)
+    document = _client_document_for(origin) if _reuses_client_document(connector) else None
     return oauth.start(
-        connector.key, connector.spec.url, owner=owner, origin=origin, title=connector.title
+        connector.key,
+        connector.spec.url,
+        owner=owner,
+        origin=origin,
+        title=connector.title,
+        client_document=document,
     )
 
 
@@ -688,8 +747,12 @@ def sign_in_origin(browser_origin: str | None) -> str:
 
 
 def probe(url: Any) -> dict[str, Any]:
-    """What an address offers, without saving anything. See :func:`.adding.probe`."""
-    return adding.probe(url)
+    """What an address offers, without saving anything. See :func:`.adding.probe`.
+
+    ``client_document_ready`` says whether OpenAlgo is at a public https
+    address, where an authorization server can read its client document.
+    """
+    return {**adding.probe(url), "client_document_ready": public_origin() is not None}
 
 
 def add(body: Mapping[str, Any]) -> dict[str, Any]:
@@ -700,8 +763,16 @@ def add(body: Mapping[str, Any]) -> dict[str, Any]:
 def start_new_sign_in(
     body: Mapping[str, Any], *, owner: str, browser_origin: str | None
 ) -> dict[str, Any]:
-    """Sign a new OAuth connector in before it is saved. See :func:`.adding.start_sign_in`."""
-    return adding.start_sign_in(body, owner=owner, origin=sign_in_origin(browser_origin))
+    """Sign a new OAuth connector in before it is saved. See :func:`.adding.start_sign_in`.
+
+    With ``client_id_metadata_document`` it signs in as OpenAlgo's published
+    client, which needs OpenAlgo opened at its public https address.
+    """
+    origin = sign_in_origin(browser_origin)
+    document = (
+        _client_document_for(origin) if body.get("client_id_metadata_document") is True else None
+    )
+    return adding.start_sign_in(body, owner=owner, origin=origin, client_document=document)
 
 
 def finish_new_sign_in(flow_id: str, *, owner: str) -> dict[str, Any]:
@@ -719,14 +790,15 @@ def change_auth(key: str, body: Mapping[str, Any]) -> dict[str, Any]:
 
     Args:
         key: The connector key.
-        body: ``{auth_method, headers?, client?}``. ``headers`` maps a header to
-            a new value or ``true`` to keep the saved one, as an edit does; with
-            ``none`` they are the extra headers the server needs. ``client`` is
-            the trader's own OAuth client.
+        body: ``{auth_method, headers?, client?, client_id_metadata_document?}``.
+            ``headers`` maps a header to a new value or ``true`` to keep the
+            saved one, as an edit does; with ``none`` they are the extra
+            headers the server needs. ``client`` is the trader's own OAuth
+            client; ``auto`` needs one with its secret.
 
     Returns:
-        Its payload. ``oauth`` leaves it needing a sign-in; ``header`` and
-        ``none`` keep its switch as it was.
+        Its payload. ``oauth`` leaves it needing a sign-in; ``auto``,
+        ``header`` and ``none`` keep its switch as it was.
 
     Raises:
         StoreError: The connector is missing (404) or not one the trader
@@ -741,6 +813,8 @@ def change_auth(key: str, body: Mapping[str, Any]) -> dict[str, Any]:
         raise StoreError("Choose how OpenAlgo signs in: oauth, header or none.")
     if method == store.AUTH_OAUTH:
         return _switch_to_oauth(connector, body)
+    if method == store.AUTH_AUTO:
+        return _switch_to_auto(connector, body)
     raw_headers = body.get("headers") or {}
     if method == store.AUTH_HEADER and not raw_headers:
         raise StoreError("Enter the header that carries the key, and its value.")
@@ -768,6 +842,49 @@ def change_auth(key: str, body: Mapping[str, Any]) -> dict[str, Any]:
     return _fresh(connector.key)
 
 
+def _plain_headers(row: store.ConnectorRow) -> dict[str, Any]:
+    """The saved headers that carry no key, each kept as it is."""
+    return {name: True for name in row.header_names if not registry.is_credential_header(name)}
+
+
+def _switch_to_auto(connector: Connector, body: Mapping[str, Any]) -> dict[str, Any]:
+    row = connector.row
+    assert row is not None
+    client = oauth.own_client(body.get("client"))
+    if client is None or not client.secret:
+        raise StoreError(oauth.NEEDS_SECRET)
+    plain = _plain_headers(row)
+    saved = store.header_values(connector.key, row.header_names)
+    values = {name: saved.get(name, "") for name in plain}
+    access = oauth.fetch_client_access(row.url, client)
+    check = adding.trial(
+        connector.key,
+        connector.title,
+        row.url,
+        headers={**values, "Authorization": access.authorization},
+    )
+    if not check.ok:
+        raise StoreError(check.message or adding.NOT_MCP, 422)
+    _forget_sign_in(connector)
+    store.update_custom(
+        connector.key,
+        title=row.title,
+        url=row.url,
+        description=row.description,
+        use_for=row.use_for,
+        headers=plain,
+    )
+    store.set_auth_method(connector.key, store.AUTH_AUTO)
+    try:
+        oauth.save_client_access(connector.key, access)
+    except (StoreUnavailable, TimeoutError):
+        raise StoreError("OpenAlgo could not save the access just now. Try again.", 503) from None
+    registry.invalidate()
+    record_check(_require(connector.key), check)
+    store.set_enabled(connector.key, row.enabled)
+    return _fresh(connector.key)
+
+
 def _switch_to_oauth(connector: Connector, body: Mapping[str, Any]) -> dict[str, Any]:
     row = connector.row
     assert row is not None
@@ -779,7 +896,18 @@ def _switch_to_oauth(connector: Connector, body: Mapping[str, Any]) -> dict[str,
             409,
         )
     client = oauth.own_client(body.get("client"))
-    plain = {name: True for name in row.header_names if not registry.is_credential_header(name)}
+    document = body.get("client_id_metadata_document") is True
+    if document and client is not None:
+        raise StoreError("Choose one OAuth client.")
+    if document and public_origin() is None:
+        raise StoreError(NEEDS_PUBLIC_ADDRESS, 409)
+    if row.auth_method == store.AUTH_AUTO:
+        _forget_sign_in(connector)
+        try:
+            oauth_store.delete(connector.key)
+        except StoreUnavailable:
+            raise StoreError("OpenAlgo could not change the sign-in just now.", 503) from None
+    plain = _plain_headers(row)
     store.update_custom(
         connector.key,
         title=row.title,
@@ -791,7 +919,7 @@ def _switch_to_oauth(connector: Connector, body: Mapping[str, Any]) -> dict[str,
     store.set_auth_method(connector.key, store.AUTH_OAUTH)
     try:
         oauth.forget(connector.key)
-        oauth.require_sign_in(connector.key, row.url, client=client)
+        oauth.require_sign_in(connector.key, row.url, client=client, client_document=document)
     except (StoreUnavailable, TimeoutError):
         raise StoreError("OpenAlgo could not save the sign-in just now. Try again.", 503) from None
     return _fresh(connector.key)

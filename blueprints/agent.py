@@ -1725,8 +1725,8 @@ def probe_mcp_server() -> ResponseReturnValue:
 
     Returns:
         ``{data: {url, host, detected, registration,
-        client_id_metadata_document, name, server_info}}``; 422 when it did
-        not answer as an MCP server.
+        client_id_metadata_document, client_credentials, client_document_ready,
+        name, server_info}}``; 422 when it did not answer as an MCP server.
     """
     from services.agent.mcp import manage
 
@@ -1860,6 +1860,26 @@ def _sign_in_page(body: str, status: int, *, html: bool = True) -> Response:
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
+    return response
+
+
+@agent_bp.route("/mcp/oauth/client.json", methods=["GET"])
+@_api_limit
+def mcp_client_document() -> Response:
+    """OpenAlgo's client ID metadata document, which an authorization server reads.
+
+    Public: the service fetches it without a session. It names OpenAlgo, its
+    callback and no secret, and exists only while ``HOST_SERVER`` is a public
+    https address.
+    """
+    from services.agent.mcp import manage
+
+    document = manage.client_document()
+    if document is None:
+        return Response("Not Found", status=404, mimetype="text/plain")
+    response = Response(json.dumps(document), status=200, mimetype="application/json")
+    response.headers["Cache-Control"] = "public, max-age=3600"
+    response.headers["X-Content-Type-Options"] = "nosniff"
     return response
 
 

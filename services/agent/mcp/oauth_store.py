@@ -37,6 +37,7 @@ from utils.logging import get_logger
 logger = get_logger(__name__)
 
 __all__ = [
+    "CLIENT_CREDENTIALS",
     "ENDED_REASONS",
     "NEEDS_SIGN_IN",
     "SIGNED_IN",
@@ -56,6 +57,9 @@ SIGNED_IN = "signed-in"
 NEEDS_SIGN_IN = "needs-sign-in"
 _STATES = frozenset({SIGNED_IN, NEEDS_SIGN_IN})
 _TOKEN_AUTH = frozenset({"client_secret_basic", "client_secret_post"})
+#: The record holds access OpenAlgo got with the trader's client ID and secret
+#: (RFC 6749 section 4.4), renewed with them, not with a refresh token.
+CLIENT_CREDENTIALS = "client_credentials"
 
 #: Why a sign-in stopped working: the server refused to renew it, it could not
 #: be renewed (no refresh token, or one already spent), or the server refused
@@ -91,6 +95,11 @@ class Record:
             for a public client.
         own_client: The client is one the trader created at the service, so
             a new sign-in uses it again instead of registering.
+        metadata_document: The client ID is the address of OpenAlgo's
+            published client ID metadata document, so a new sign-in uses it
+            again instead of registering.
+        grant: :data:`CLIENT_CREDENTIALS` for access OpenAlgo got with the
+            trader's client ID and secret; None for a browser sign-in.
         ended_at: Epoch seconds when a sign-in OpenAlgo held stopped working;
             None otherwise. Not a secret.
         ended_reason: Why, as a short code (:data:`ENDED_REASONS`).
@@ -107,6 +116,8 @@ class Record:
     revocation_endpoint: str | None = None
     tokens: Tokens | None = None
     own_client: bool = False
+    metadata_document: bool = False
+    grant: str | None = None
     ended_at: float | None = None
     ended_reason: str | None = None
 
@@ -214,6 +225,8 @@ def load(key: str, url: str) -> Record | None:
         revocation_endpoint=_text(meta.get("revocation_endpoint")),
         tokens=tokens,
         own_client=meta.get("own_client") is True,
+        metadata_document=meta.get("metadata_document") is True,
+        grant=CLIENT_CREDENTIALS if meta.get("grant") == CLIENT_CREDENTIALS else None,
         ended_at=_number(meta.get("ended_at")),
         ended_reason=reason if (reason := meta.get("ended_reason")) in ENDED_REASONS else None,
     )
@@ -277,6 +290,8 @@ def put(key: str, record: Record, *, fresh: bool = False) -> None:
         "expires_at": tokens.expires_at if tokens else None,
         "scope": tokens.scope if tokens else None,
         "own_client": True if record.own_client else None,
+        "metadata_document": True if record.metadata_document else None,
+        "grant": record.grant if record.grant == CLIENT_CREDENTIALS else None,
         "ended_at": record.ended_at,
         "ended_reason": record.ended_reason,
     }
