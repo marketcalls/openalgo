@@ -82,14 +82,14 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     return args
 
 
-def run(args: argparse.Namespace) -> dict[str, Any]:
-    """One model over the cases; returns the report."""
+def run(args: argparse.Namespace, root: Path | None = None) -> dict[str, Any]:
+    """One model over the cases, its databases in ``root`` (a new temporary folder by default); returns the report."""
     from evals.trading import world as world_mod
 
-    root = Path(tempfile.mkdtemp(prefix="openalgo-bench-"))
-    world_mod.prepare(root)
+    root = root or Path(tempfile.mkdtemp(prefix="openalgo-bench-"))
+    world_mod.prepare(root, network=not args.scripted)
 
-    from evals.trading import market, scripted
+    from evals.common import market, scripted
     from evals.trading.score import score, summarize
 
     fixed = market.build()

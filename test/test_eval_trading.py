@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from evals.trading import market
+from evals.common import market
 from evals.trading.run import load_cases
 from evals.trading.score import Turn, numbers_in, score, summarize
 
