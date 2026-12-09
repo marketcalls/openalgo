@@ -1,6 +1,7 @@
 import os
 
 from utils.logging import get_logger
+from utils.order_fields import OrderField, UnsupportedOrderField, map_or_refuse
 
 logger = get_logger(__name__)
 
@@ -38,7 +39,7 @@ def transform_data(data, token_id):
             "price": "0" if price_type in ("MARKET", "SL-MARKET") else data.get("price", "0"),
             "price_type": price_type,
             "product_type": map_product_type(data["product"]),
-            "order_type": data["action"].upper(),
+            "order_type": map_action(data["action"]),
             "algo_id": get_algo_id(data["exchange"]),
         }
 
@@ -53,6 +54,8 @@ def transform_data(data, token_id):
         logger.info(f"Transformed order data: {transformed_data}")
         return transformed_data
 
+    except UnsupportedOrderField:
+        raise
     except Exception as e:
         logger.error(f"Error transforming data: {e}")
         return data
@@ -89,7 +92,7 @@ def transform_modify_order_data(data, token_id):
             "price": str(data.get("price", "0")),  # Ensure it's a string
             "price_type": map_definedge_price_type(data.get("pricetype", "LIMIT")),
             "product_type": map_product_type_for_modify(data.get("product", "CNC")),
-            "order_type": data.get("action", "BUY").upper(),  # BUY/SELL required
+            "order_type": map_action(data.get("action")),
         }
 
         # Only add trigger_price if it's actually provided AND the order type requires it
@@ -152,6 +155,8 @@ def transform_modify_order_data(data, token_id):
         logger.info(f"Final transformed modify order data: {transformed_data}")
         return transformed_data
 
+    except UnsupportedOrderField:
+        raise
     except Exception as e:
         logger.error(f"Error transforming modify order data: {e}")
         return data
@@ -183,6 +188,13 @@ def reverse_map_exchange(exchange):
     return reverse_mapping.get(exchange, exchange)
 
 
+def map_action(action):
+    """Map OpenAlgo BUY/SELL to Definedge's order_type, or refuse the order."""
+    return map_or_refuse(
+        {"BUY": "BUY", "SELL": "SELL"}, str(action or "").upper(), OrderField.ACTION
+    )
+
+
 def map_product_type(product):
     """Map OpenAlgo product type to DefinedGe product type.
 
@@ -193,7 +205,7 @@ def map_product_type(product):
         "CNC": "CNC",
         "NRML": "NORMAL",
     }
-    return product_mapping.get(product, "NORMAL")
+    return map_or_refuse(product_mapping, product, OrderField.PRODUCT)
 
 
 def reverse_map_product_type(product):
@@ -217,13 +229,13 @@ def map_price_type(pricetype):
         "SL": "SL-LIMIT",
         "SL-M": "SL-MARKET",
     }
-    return price_mapping.get(pricetype, "LIMIT")
+    return map_or_refuse(price_mapping, pricetype, OrderField.PRICE_TYPE)
 
 
 def map_definedge_price_type(pricetype):
     """Map OpenAlgo price type to DefinedGe API price type (for modify order)"""
     price_mapping = {"MARKET": "MARKET", "LIMIT": "LIMIT", "SL": "SL-LIMIT", "SL-M": "SL-MARKET"}
-    return price_mapping.get(pricetype, "LIMIT")
+    return map_or_refuse(price_mapping, pricetype, OrderField.PRICE_TYPE)
 
 
 def map_product_type_for_modify(product):
@@ -233,7 +245,7 @@ def map_product_type_for_modify(product):
         "CNC": "CNC",  # DefinedGe modify API expects CNC for equity
         "NRML": "NORMAL",
     }
-    return product_mapping.get(product, "CNC")
+    return map_or_refuse(product_mapping, product, OrderField.PRODUCT)
 
 
 def reverse_map_price_type(pricetype):

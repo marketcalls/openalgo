@@ -10,6 +10,7 @@
 
 from broker.rupeezy.mapping.exchange import build_ticker, to_vortex_quantity
 from database.token_db import get_symbol_info
+from utils.order_fields import OrderField, map_or_refuse
 
 _VARIETY_MAP = {
     "MARKET": "RL-MKT",
@@ -30,7 +31,7 @@ _CASH_EXCHANGES = {"NSE", "BSE", "NSE_EQ", "BSE_EQ"}
 
 
 def map_variety(pricetype):
-    return _VARIETY_MAP.get(str(pricetype).upper(), "RL-MKT")
+    return map_or_refuse(_VARIETY_MAP, str(pricetype).upper(), OrderField.PRICE_TYPE)
 
 
 def reverse_map_variety(variety):
@@ -38,7 +39,7 @@ def reverse_map_variety(variety):
 
 
 def map_product_type(product):
-    return _PRODUCT_MAP.get(str(product).upper(), "INTRADAY")
+    return map_or_refuse(_PRODUCT_MAP, str(product).upper(), OrderField.PRODUCT)
 
 
 def reverse_map_product_type(exchange, product):

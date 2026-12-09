@@ -3,6 +3,7 @@
 
 from database.token_db import get_br_symbol
 from utils.logging import get_logger
+from utils.order_fields import OrderField, map_or_refuse
 
 logger = get_logger(__name__)
 
@@ -35,7 +36,7 @@ def transform_data(data, token):
     transformed = {
         "symId": f"{symbol}",
         "qty": str(data["quantity"]),
-        "side": "buy" if data["action"] == "BUY" else "sell",
+        "side": map_action(data["action"].upper()),
         "type": order_type,
         "product": map_product_type(data["product"]),
         "limitPrice": str(data.get("price", "0")),
@@ -119,7 +120,7 @@ def map_order_type(pricetype):
         "SL": "stoplimit",
         "SL-M": "stopmarket",
     }
-    return order_type_mapping.get(pricetype, "market")
+    return map_or_refuse(order_type_mapping, pricetype, OrderField.PRICE_TYPE)
 
 
 def map_product_type(product):
@@ -127,7 +128,12 @@ def map_product_type(product):
     Maps OpenAlgo product types to Tradejini product types.
     """
     product_type_mapping = {"CNC": "delivery", "NRML": "normal", "MIS": "intraday"}
-    return product_type_mapping.get(product, "intraday")
+    return map_or_refuse(product_type_mapping, product, OrderField.PRODUCT)
+
+
+def map_action(action):
+    """Map OpenAlgo BUY/SELL to Tradejini's side, or refuse the order."""
+    return map_or_refuse({"BUY": "buy", "SELL": "sell"}, action, OrderField.ACTION)
 
 
 # Exchanges on which the API accepts 'eos' (End-of-Session) validity.
@@ -145,7 +151,7 @@ def map_validity(validity, exchange=None):
             being sent and rejected by the exchange.
     """
     validity_mapping = {"DAY": "day", "IOC": "ioc", "GTC": "gtc", "EOS": "eos"}
-    mapped = validity_mapping.get(str(validity).upper(), "day")
+    mapped = map_or_refuse(validity_mapping, str(validity).upper(), OrderField.VALIDITY)
 
     if mapped == "eos" and str(exchange).upper() not in BSE_EXCHANGES:
         logger.warning(f"EOS validity is BSE-only; falling back to DAY for exchange {exchange}")

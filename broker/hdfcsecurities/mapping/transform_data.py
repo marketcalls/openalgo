@@ -25,6 +25,7 @@ from datetime import datetime
 
 from database.token_db import get_symbol_info
 from utils.logging import get_logger
+from utils.order_fields import OrderField, map_or_refuse
 
 logger = get_logger(__name__)
 
@@ -273,7 +274,7 @@ _CASH_EXCHANGES = {"NSE", "BSE", "NSE_INDEX", "BSE_INDEX"}
 
 def map_order_type(pricetype):
     """OpenAlgo pricetype -> InvestRight order_type. Defaults to MARKET."""
-    return _ORDER_TYPE_MAP.get(str(pricetype).upper(), "MARKET")
+    return map_or_refuse(_ORDER_TYPE_MAP, str(pricetype).upper(), OrderField.PRICE_TYPE)
 
 
 def reverse_map_order_type(order_type):
@@ -283,7 +284,7 @@ def reverse_map_order_type(order_type):
 def map_product_type(product, exchange="NSE"):
     """OpenAlgo product -> InvestRight product. Defaults to INTRADAY."""
     table = _CASH_PRODUCT_MAP if exchange in _CASH_EXCHANGES else _DERIV_PRODUCT_MAP
-    return table.get(str(product).upper(), "INTRADAY")
+    return map_or_refuse(table, str(product).upper(), OrderField.PRODUCT)
 
 
 def reverse_map_product_type(exchange, product):
@@ -296,7 +297,7 @@ def reverse_map_product_type(exchange, product):
 
 
 def map_transaction_type(action):
-    return "BUY" if str(action).upper() == "BUY" else "SELL"
+    return map_or_refuse({"BUY": "BUY", "SELL": "SELL"}, str(action).upper(), OrderField.ACTION)
 
 
 def reverse_map_transaction_type(transaction_type):

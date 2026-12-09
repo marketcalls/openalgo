@@ -21,6 +21,7 @@ from broker.hdfcsky.api.baseurl import get_client_id
 from database.token_db import get_symbol_info, get_token
 from utils.logging import get_logger
 from utils.mpp_slab import calculate_protected_price
+from utils.order_fields import OrderField, map_or_refuse
 
 logger = get_logger(__name__)
 
@@ -172,7 +173,7 @@ PRODUCT_NUMERIC_CODES = {"NRML": "0", "CNC": "1", "MIS": "2"}
 
 def map_order_type(pricetype):
     """OpenAlgo pricetype -> HDFC Sky order_type. Defaults to MARKET."""
-    return _ORDER_TYPE_MAP.get(str(pricetype).upper(), "MARKET")
+    return map_or_refuse(_ORDER_TYPE_MAP, str(pricetype).upper(), OrderField.PRICE_TYPE)
 
 
 def reverse_map_order_type(order_type):
@@ -181,7 +182,7 @@ def reverse_map_order_type(order_type):
 
 def map_product_type(product):
     """OpenAlgo product -> HDFC Sky product. Defaults to MIS."""
-    return _PRODUCT_MAP.get(str(product).upper(), "MIS")
+    return map_or_refuse(_PRODUCT_MAP, str(product).upper(), OrderField.PRODUCT)
 
 
 def reverse_map_product_type(exchange, product):
@@ -192,7 +193,7 @@ def reverse_map_product_type(exchange, product):
 
 
 def map_transaction_type(action):
-    return "BUY" if str(action).upper() == "BUY" else "SELL"
+    return map_or_refuse({"BUY": "BUY", "SELL": "SELL"}, str(action).upper(), OrderField.ACTION)
 
 
 def _user_order_id():

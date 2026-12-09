@@ -24,6 +24,7 @@ from broker.nuvama.mapping.exchange import nuvama_exchange
 from database.token_db import get_br_symbol, get_symbol_info, get_token
 from utils.logging import get_logger
 from utils.mpp_slab import calculate_protected_price, get_instrument_type_from_symbol
+from utils.order_fields import OrderField, map_or_refuse
 
 logger = get_logger(__name__)
 
@@ -63,7 +64,7 @@ _SIDE_REVERSE = {"BUY": "BUY", "B": "BUY", "SELL": "SELL", "S": "SELL"}
 
 
 def map_order_type(pricetype):
-    return _ORDER_TYPE.get((pricetype or "").upper())
+    return map_or_refuse(_ORDER_TYPE, (pricetype or "").upper(), OrderField.PRICE_TYPE)
 
 
 def reverse_map_order_type(order_type):
@@ -71,7 +72,7 @@ def reverse_map_order_type(order_type):
 
 
 def map_product_type(product):
-    return _PRODUCT.get((product or "").upper())
+    return map_or_refuse(_PRODUCT, (product or "").upper(), OrderField.PRODUCT)
 
 
 def reverse_map_product_type(product):
@@ -185,11 +186,7 @@ def transform_data(data, auth_token=None):
     """Body for POST trade/placetrade/v1/{userid}/."""
     exchange = data["exchange"]
     order_type = map_order_type(data.get("pricetype"))
-    if not order_type:
-        raise OrderFieldError(f"Price type {data.get('pricetype')} is not supported.")
     product = map_product_type(data.get("product"))
-    if not product:
-        raise OrderFieldError(f"Product {data.get('product')} is not supported.")
     trd_sym, stream_sym = instrument_keys(data["symbol"], exchange)
     order_type, price = apply_market_protection(data, auth_token)
 
@@ -222,9 +219,7 @@ def transform_modify_order_data(data, order, auth_token=None):
     instrument keys and the current quantity the server asks for.
     """
     order_type = map_order_type(data.get("pricetype"))
-    if not order_type:
-        raise OrderFieldError(f"Price type {data.get('pricetype')} is not supported.")
-    product = map_product_type(data.get("product")) or order.get("prdCode")
+    product = map_product_type(data["product"]) if data.get("product") else order.get("prdCode")
     side = reverse_map_side(order.get("trsTyp")) or data.get("action", "").upper()
     order_type, price = apply_market_protection({**data, "action": side}, auth_token)
 

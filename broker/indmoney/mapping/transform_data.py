@@ -8,6 +8,7 @@ from database.auth_db import get_auth_token
 from database.token_db import get_symbol_info
 from utils.logging import get_logger
 from utils.mpp_slab import calculate_protected_price, get_instrument_type_from_symbol
+from utils.order_fields import OrderField, map_or_refuse
 
 logger = get_logger(__name__)
 
@@ -280,7 +281,7 @@ def map_order_type(pricetype):
         "SL": "TRIGGER",
         "SL-M": "TRIGGER",
     }
-    return order_type_mapping.get(pricetype, "MARKET")
+    return map_or_refuse(order_type_mapping, pricetype, OrderField.PRICE_TYPE)
 
 
 def map_segment(exchange):
@@ -296,7 +297,7 @@ def map_segment(exchange):
         "BCD": "DERIVATIVE",
         "MCX": "COMMODITY",
     }
-    result = segment_mapping.get(exchange, "EQUITY")
+    result = map_or_refuse(segment_mapping, exchange, OrderField.EXCHANGE)
     logger.debug(f"map_segment: {exchange} -> {result}")
     return result
 
@@ -328,7 +329,7 @@ def map_exchange_type(exchange):
         "BCD": "BSE",
         "MCX": "MCX",
     }
-    return exchange_mapping.get(exchange, "NSE")
+    return map_or_refuse(exchange_mapping, exchange, OrderField.EXCHANGE)
 
 
 def map_exchange(br_exchange):
@@ -348,7 +349,7 @@ def map_product_type(product):
         "NRML": "MARGIN",
         "MIS": "INTRADAY",
     }
-    return product_type_mapping.get(product, "INTRADAY")
+    return map_or_refuse(product_type_mapping, product, OrderField.PRODUCT)
 
 
 def reverse_map_product_type(product):

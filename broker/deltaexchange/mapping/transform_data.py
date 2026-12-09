@@ -3,6 +3,7 @@
 
 from database.token_db import get_br_symbol, get_symbol_info, get_token
 from utils.logging import get_logger
+from utils.order_fields import OrderField, map_or_refuse
 
 logger = get_logger(__name__)
 
@@ -182,7 +183,7 @@ def map_order_type(pricetype):
         "SL": "limit_order",
         "SL-M": "market_order",
     }
-    return mapping.get(pricetype, "market_order")
+    return map_or_refuse(mapping, pricetype, OrderField.PRICE_TYPE)
 
 
 def map_product_type(product):

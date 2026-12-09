@@ -26,6 +26,7 @@ from broker.nuvama.mapping.transform_data import (
 )
 from database.token_db import get_token
 from utils.logging import get_logger
+from utils.order_fields import UnsupportedOrderField
 from utils.position_read import read_position_book, refuse_smart_order_on_read_failure
 from utils.smart_order_guard import PositionBookCache, SymbolLocks
 
@@ -301,7 +302,9 @@ def close_all_positions(current_api_key, auth):
         symbol = oa_symbol_for(position)
         exchange = (position.get("exc") or "").upper()
         product = reverse_map_product_type(position.get("prdCode"))
-        if not map_product_type(product):
+        try:
+            map_product_type(product)
+        except UnsupportedOrderField:
             failures.append(f"{symbol} ({exchange}): product {product} is not supported here")
             continue
         order = {

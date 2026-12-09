@@ -5,6 +5,7 @@ from typing import Any
 from database.token_db import get_symbol_info
 from utils.logging import get_logger
 from utils.mpp_slab import get_instrument_type_from_symbol, get_mpp_percentage
+from utils.order_fields import OrderField, map_or_refuse
 
 logger = get_logger(__name__)
 
@@ -107,7 +108,7 @@ def map_order_type(pricetype: str) -> str:
         "SL": "SL",
         "SL-M": "SLM",
     }
-    return order_type_mapping.get((pricetype or "").upper(), "MARKET")
+    return map_or_refuse(order_type_mapping, (pricetype or "").upper(), OrderField.PRICE_TYPE)
 
 
 def reverse_map_order_type(order_type: str) -> str:
@@ -126,7 +127,7 @@ def map_product_type(product: str) -> str:
         "CNC": "DELIVERY",
         "NRML": "NORMAL",
     }
-    return product_type_mapping.get((product or "").upper(), "INTRADAY")
+    return map_or_refuse(product_type_mapping, (product or "").upper(), OrderField.PRODUCT)
 
 
 def reverse_map_product_type(product: str) -> str:
@@ -144,7 +145,7 @@ def map_validity(validity: str) -> str:
         "DAY": "DAY",
         "IOC": "IOC",
     }
-    return validity_mapping.get((validity or "").upper(), "DAY")
+    return map_or_refuse(validity_mapping, (validity or "").upper(), OrderField.VALIDITY)
 
 
 def _to_float(value: Any, default: float = 0.0) -> float:

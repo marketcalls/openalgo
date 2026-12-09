@@ -33,6 +33,7 @@ from decimal import Decimal
 from database.token_db import get_symbol_info, get_token
 from utils.logging import get_logger
 from utils.mpp_slab import get_instrument_type_from_symbol, get_mpp_percentage
+from utils.order_fields import OrderField, map_or_refuse
 
 logger = get_logger(__name__)
 
@@ -269,7 +270,7 @@ def transform_modify_order_data(data, client_id=None, auth_token=None):
 
 def map_order_type(pricetype):
     """OpenAlgo pricetype -> the Pocketful order_type it is sent as."""
-    return _ORDER_TYPES.get(str(pricetype).upper(), "LIMIT")
+    return map_or_refuse(_ORDER_TYPES, str(pricetype).upper(), OrderField.PRICE_TYPE)
 
 
 def reverse_map_order_type(order_type):
@@ -279,7 +280,7 @@ def reverse_map_order_type(order_type):
 
 def map_product_type(product):
     """OpenAlgo product -> Pocketful product."""
-    return _PRODUCTS.get(str(product).upper(), "MIS")
+    return map_or_refuse(_PRODUCTS, str(product).upper(), OrderField.PRODUCT)
 
 
 def reverse_map_product_type(exchange, product):

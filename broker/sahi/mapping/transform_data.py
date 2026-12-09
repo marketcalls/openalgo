@@ -15,6 +15,7 @@ accepted natively: Sahi converts them once into protected limit orders
 from decimal import ROUND_HALF_UP, Decimal
 
 from database.token_db import get_br_symbol
+from utils.order_fields import OrderField, map_or_refuse
 
 PRODUCT_MAP = {"CNC": "C", "MIS": "I", "NRML": "M"}
 REVERSE_PRODUCT_MAP = {"C": "CNC", "I": "MIS", "M": "NRML", "F": "MTF"}
@@ -54,7 +55,7 @@ def from_paise(value):
 
 def map_product_type(product):
     """OpenAlgo product to Sahi product code."""
-    return PRODUCT_MAP.get(str(product or "").upper())
+    return map_or_refuse(PRODUCT_MAP, str(product or "").upper(), OrderField.PRODUCT)
 
 
 def reverse_map_product_type(product):
@@ -63,7 +64,7 @@ def reverse_map_product_type(product):
 
 
 def map_order_type(pricetype):
-    return PRICETYPE_MAP.get(str(pricetype or "").upper())
+    return map_or_refuse(PRICETYPE_MAP, str(pricetype or "").upper(), OrderField.PRICE_TYPE)
 
 
 def reverse_map_order_type(order_type):
@@ -71,7 +72,7 @@ def reverse_map_order_type(order_type):
 
 
 def map_action(action):
-    return ACTION_MAP.get(str(action or "").upper())
+    return map_or_refuse(ACTION_MAP, str(action or "").upper(), OrderField.ACTION)
 
 
 def reverse_map_action(txn_type):
@@ -98,23 +99,13 @@ def transform_data(data):
         )
 
     product = map_product_type(data.get("product"))
-    if not product:
-        raise OrderMappingError(
-            f"Product {data.get('product')} is not supported. Use CNC, MIS or NRML."
-        )
     if segment not in PRODUCT_SEGMENTS[product]:
         raise OrderMappingError(
             f"Sahi does not take {str(data.get('product')).upper()} orders on {exchange}. "
             "Use CNC or MIS on NSE and BSE, and NRML or MIS on NFO and BFO."
         )
     order_type = map_order_type(data.get("pricetype"))
-    if not order_type:
-        raise OrderMappingError(
-            f"Price type {data.get('pricetype')} is not supported. Use MARKET, LIMIT, SL or SL-M."
-        )
     txn_type = map_action(data.get("action"))
-    if not txn_type:
-        raise OrderMappingError(f"Action {data.get('action')} is not supported. Use BUY or SELL.")
 
     payload = {
         "exchange_segment": segment,
