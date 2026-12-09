@@ -46,6 +46,9 @@ export interface Results {
   rules: Record<Rule, RuleTally>
   axe: { route: string; theme: string; findings: AxeFinding[] }[]
   visual: (VisualCheck & { route: string })[]
+  /** Outlined screenshots by `route theme state`, as file names in the shots folder. */
+  shots: Record<string, string[]>
+  gallery: { route: string; theme: string; file: string }[]
   static?: StaticSummary
 }
 
@@ -186,6 +189,19 @@ export function aggregate(
       })),
     visual: renders.flatMap((render) =>
       render.visual ? [{ ...render.visual, route: render.spec.route }] : []
+    ),
+    shots: Object.fromEntries(
+      renders
+        .filter((render) => render.shots.length > 0)
+        .map((render) => [
+          `${render.spec.route} ${render.spec.theme} ${render.spec.state}`,
+          render.shots,
+        ])
+    ),
+    gallery: renders.flatMap((render) =>
+      render.gallery
+        ? [{ route: render.spec.route, theme: render.spec.theme, file: render.gallery }]
+        : []
     ),
     static: audit ? summariseStatic(audit) : undefined,
   }

@@ -1,0 +1,22 @@
+{
+  "suites": [
+    {
+      "name": "design",
+      "area": "design",
+      "tier": "hermetic",
+      "entry": "evals.design.suite:run",
+      "timeout_s": 3000,
+      "cases": "cases.json",
+      "why": "Every page, in both themes, at six widths, and the key pages in their four data states, follows the measurable rules of DESIGN.md against a fake backend."
+    },
+    {
+      "name": "design-review",
+      "area": "design",
+      "tier": "live",
+      "entry": "evals.design.judge:run_review",
+      "timeout_s": 3600,
+      "cases": "review_cases.json",
+      "why": "A model judges each key page's screenshots against a pinned rubric, three times per page and theme, for what the measurements cannot see."
+    }
+  ]
+}

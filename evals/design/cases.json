@@ -1,0 +1,369 @@
+[
+ {
+  "id": "layout.scroll",
+  "kind": "gate",
+  "rule": "layout.scroll",
+  "scope": "all",
+  "class": "design-consistency-gap",
+  "issues": [
+   1507
+  ],
+  "why": "No page scrolls sideways at any of the six widths; the box that pushes it out is named."
+ },
+ {
+  "id": "layout.overflow",
+  "kind": "gate",
+  "rule": "layout.overflow",
+  "scope": "all",
+  "class": "design-consistency-gap",
+  "issues": [
+   1275
+  ],
+  "why": "No text is cut or spills out of its box unless it truncates with a title or scrolls in its own container."
+ },
+ {
+  "id": "layout.overlap",
+  "kind": "gate",
+  "rule": "layout.overlap",
+  "scope": "all",
+  "class": "design-consistency-gap",
+  "issues": [
+   427,
+   2327
+  ],
+  "why": "No text or control is drawn over another, such as a tooltip or a chart legend over a readout."
+ },
+ {
+  "id": "contrast.text",
+  "kind": "gate",
+  "rule": "contrast.text",
+  "scope": "all",
+  "class": "design-consistency-gap",
+  "issues": [
+   2432
+  ],
+  "why": "Every piece of text, placeholders included, clears 4.5:1 (3:1 when large) against what is behind it, in both themes."
+ },
+ {
+  "id": "contrast.non-text",
+  "kind": "gate",
+  "rule": "contrast.non-text",
+  "scope": "all",
+  "class": "design-consistency-gap",
+  "issues": [
+   2432
+  ],
+  "why": "The edge of every field, checkbox, switch, outline button and icon-only control clears 3:1 against its surface."
+ },
+ {
+  "id": "focus.visible",
+  "kind": "gate",
+  "rule": "focus.visible",
+  "scope": "all",
+  "class": "design-consistency-gap",
+  "issues": [],
+  "why": "Keyboard focus changes every focusable element's look, and the change clears 3:1."
+ },
+ {
+  "id": "target.min",
+  "kind": "gate",
+  "rule": "target.min",
+  "scope": "all",
+  "class": "design-consistency-gap",
+  "issues": [],
+  "why": "Every pointer target is at least 24 x 24px or has 24px of clear space round its centre."
+ },
+ {
+  "id": "target.touch",
+  "kind": "gate",
+  "rule": "target.touch",
+  "scope": "all",
+  "class": "design-consistency-gap",
+  "issues": [],
+  "why": "Below 768px the primary controls, order buttons, bottom bar and menu button are at least 44 x 44px."
+ },
+ {
+  "id": "number.tabular",
+  "kind": "gate",
+  "rule": "number.tabular",
+  "scope": "all",
+  "class": "design-consistency-gap",
+  "issues": [],
+  "why": "Figures in tables and KPI tiles use tabular figures, so columns of numbers line up."
+ },
+ {
+  "id": "pnl.sign",
+  "kind": "gate",
+  "rule": "pnl.sign",
+  "scope": "all",
+  "class": "display-values",
+  "issues": [
+   1908
+  ],
+  "why": "A figure coloured as a gain or a loss carries its sign and the profit or loss token; a zero is not coloured."
+ },
+ {
+  "id": "state.designed",
+  "kind": "gate",
+  "rule": "state.designed",
+  "scope": "key",
+  "class": "error-surface",
+  "issues": [
+   891
+  ],
+  "why": "Each key page shows a skeleton while loading, an empty state that says what is empty, and an inline error with a Retry when its read fails, never a zero in place of a figure it does not have."
+ },
+ {
+  "id": "motion.reduced",
+  "kind": "gate",
+  "rule": "motion.reduced",
+  "scope": "all",
+  "class": "design-consistency-gap",
+  "issues": [],
+  "why": "Under reduced motion nothing moves: no transform, no pulse, no spinner; fades of at most 150ms remain."
+ },
+ {
+  "id": "a11y.axe",
+  "kind": "gate",
+  "rule": "a11y.axe",
+  "scope": "key",
+  "class": "a11y-semantics-missing",
+  "issues": [
+   888,
+   1005
+  ],
+  "why": "axe-core reports no WCAG 2.2 A or AA violation on a key page, in either theme."
+ },
+ {
+  "id": "optionchain.mirror",
+  "kind": "gate",
+  "rule": "optionchain.mirror",
+  "scope": "key",
+  "class": "design-consistency-gap",
+  "issues": [
+   2532
+  ],
+  "why": "On the option chain the put columns mirror the call columns around the strike."
+ },
+ {
+  "id": "colour.token",
+  "kind": "ratchet",
+  "rule": "colour.token",
+  "scope": "all",
+  "class": "design-consistency-gap",
+  "issues": [],
+  "why": "Every colour on screen is a theme token, or a token at one of the allowed opacities."
+ },
+ {
+  "id": "radius.scale",
+  "kind": "ratchet",
+  "rule": "radius.scale",
+  "scope": "all",
+  "class": "design-consistency-gap",
+  "issues": [],
+  "why": "Corner radii come from the radius scale."
+ },
+ {
+  "id": "shadow.scale",
+  "kind": "ratchet",
+  "rule": "shadow.scale",
+  "scope": "all",
+  "class": "design-consistency-gap",
+  "issues": [],
+  "why": "Shadows are one of the four elevation tokens or a focus ring."
+ },
+ {
+  "id": "layer.scale",
+  "kind": "ratchet",
+  "rule": "layer.scale",
+  "scope": "all",
+  "class": "design-consistency-gap",
+  "issues": [],
+  "why": "Stacking layers come from the z-index scale."
+ },
+ {
+  "id": "type.family",
+  "kind": "ratchet",
+  "rule": "type.family",
+  "scope": "all",
+  "class": "design-consistency-gap",
+  "issues": [],
+  "why": "Text is set in the sans or the mono family only."
+ },
+ {
+  "id": "type.min",
+  "kind": "ratchet",
+  "rule": "type.min",
+  "scope": "all",
+  "class": "design-consistency-gap",
+  "issues": [],
+  "why": "No text is smaller than 12px."
+ },
+ {
+  "id": "type.scale",
+  "kind": "ratchet",
+  "rule": "type.scale",
+  "scope": "all",
+  "class": "design-consistency-gap",
+  "issues": [],
+  "why": "Font sizes come from the type scale; display sizes only on the public pages."
+ },
+ {
+  "id": "type.sizes-per-view",
+  "kind": "ratchet",
+  "rule": "type.sizes-per-view",
+  "scope": "all",
+  "class": "design-consistency-gap",
+  "issues": [],
+  "why": "One view uses at most five font sizes."
+ },
+ {
+  "id": "type.weight",
+  "kind": "ratchet",
+  "rule": "type.weight",
+  "scope": "all",
+  "class": "design-consistency-gap",
+  "issues": [],
+  "why": "Font weights are 400, 500 or 600."
+ },
+ {
+  "id": "type.leading",
+  "kind": "ratchet",
+  "rule": "type.leading",
+  "scope": "all",
+  "class": "design-consistency-gap",
+  "issues": [],
+  "why": "Wrapped text has line height within the scale's range."
+ },
+ {
+  "id": "type.measure",
+  "kind": "ratchet",
+  "rule": "type.measure",
+  "scope": "all",
+  "class": "design-consistency-gap",
+  "issues": [],
+  "why": "Prose lines stay under 80 characters."
+ },
+ {
+  "id": "number.align",
+  "kind": "ratchet",
+  "rule": "number.align",
+  "scope": "all",
+  "class": "design-consistency-gap",
+  "issues": [],
+  "why": "Numeric columns are right-aligned, their header included."
+ },
+ {
+  "id": "space.scale",
+  "kind": "ratchet",
+  "rule": "space.scale",
+  "scope": "all",
+  "class": "design-consistency-gap",
+  "issues": [],
+  "why": "Padding, gaps and vertical margins sit on the 4px spacing scale."
+ },
+ {
+  "id": "icon.size",
+  "kind": "ratchet",
+  "rule": "icon.size",
+  "scope": "all",
+  "class": "design-consistency-gap",
+  "issues": [],
+  "why": "Icons are 16, 20 or 24px."
+ },
+ {
+  "id": "layout.align",
+  "kind": "ratchet",
+  "rule": "layout.align",
+  "scope": "all",
+  "class": "design-consistency-gap",
+  "issues": [
+   874
+  ],
+  "why": "Cards in one row share their top edge, and a table's text lines up with its card header."
+ },
+ {
+  "id": "density.rows",
+  "kind": "ratchet",
+  "rule": "density.rows",
+  "scope": "key",
+  "class": "design-consistency-gap",
+  "issues": [],
+  "why": "At 1440 x 900 each trading table shows its minimum number of rows without scrolling the page."
+ },
+ {
+  "id": "component.signature",
+  "kind": "ratchet",
+  "rule": "component.signature",
+  "scope": "all",
+  "class": "design-consistency-gap",
+  "issues": [
+   1480
+  ],
+  "why": "Every instance of a shared component, per variant and size, looks the same on every page and at each width."
+ },
+ {
+  "id": "action.primary",
+  "kind": "ratchet",
+  "rule": "action.primary",
+  "scope": "all",
+  "class": "design-consistency-gap",
+  "issues": [],
+  "why": "A card, dialog, sheet, form, header or page has at most one filled primary button."
+ },
+ {
+  "id": "motion.duration",
+  "kind": "ratchet",
+  "rule": "motion.duration",
+  "scope": "all",
+  "class": "design-consistency-gap",
+  "issues": [],
+  "why": "Transitions and one-off animations last 100 to 300ms; continuous indicators are exempt."
+ },
+ {
+  "id": "render.crash",
+  "kind": "gate",
+  "scope": "all",
+  "class": "design-consistency-gap",
+  "issues": [],
+  "why": "No page, in any theme or state, is replaced by the error boundary."
+ },
+ {
+  "id": "suite.coverage",
+  "kind": "coverage",
+  "scope": "all",
+  "class": "design-consistency-gap",
+  "issues": [],
+  "why": "Every planned render was measured or ended on a route redirect the report names; endpoints the fixtures do not answer are counted."
+ },
+ {
+  "id": "visual-regression",
+  "kind": "visual",
+  "scope": "key",
+  "class": "design-consistency-gap",
+  "issues": [
+   427,
+   874,
+   1057,
+   1275,
+   1480,
+   1507,
+   2327,
+   2432,
+   2532
+  ],
+  "why": "Each approved key page stays within the pixel budget of its baseline screenshot (local profile, where the fonts match)."
+ },
+ {
+  "id": "static-audit",
+  "kind": "static",
+  "scope": "all",
+  "class": "design-consistency-gap",
+  "issues": [
+   874,
+   891,
+   1908
+  ],
+  "why": "The source-level counts from the static audit of frontend/src: arbitrary values, raw palette and hex colours, off-scale sizes, raw clickables, tables without tabular figures, colour-only P&L and pages missing a designed state."
+ }
+]

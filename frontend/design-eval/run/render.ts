@@ -32,6 +32,7 @@ import type { AxeFinding, RenderResult, RenderViolation, VisualCheck } from './r
 const here = dirname(fileURLToPath(import.meta.url))
 
 export const OUT_DIR = resolve(process.env.DESIGN_EVAL_OUT ?? join(here, '..', 'reports', 'run'))
+export const SHOTS_DIR = resolve(process.env.DESIGN_EVAL_SHOTS_DIR ?? join(OUT_DIR, 'shots'))
 export const BASELINE_DIR = join(here, '..', 'baselines')
 
 /** Market hours on a weekday, so pages that change outside trading hours show their usual face. */
@@ -204,14 +205,24 @@ async function outlinedShot(
   const marks = violations.slice(0, 300).map((item) => ({ box: item.box, label: item.rule }))
   await page.evaluate(drawOutlines, marks)
   const name = `${spec.id}--${width}.jpg`
-  mkdirSync(join(OUT_DIR, 'shots'), { recursive: true })
+  mkdirSync(SHOTS_DIR, { recursive: true })
+  await page.screenshot({ path: join(SHOTS_DIR, name), fullPage: true, type: 'jpeg', quality: 60 })
+  await page.evaluate(removeOutlines)
+  return name
+}
+
+/** A clean full-page picture of a key page, for the person who reviews the gallery before a release. */
+async function galleryShot(page: Page, spec: RenderSpec): Promise<string> {
+  const name = `gallery/${spec.id}.jpg`
+  mkdirSync(join(SHOTS_DIR, 'gallery'), { recursive: true })
   await page.screenshot({
-    path: join(OUT_DIR, 'shots', name),
+    path: join(SHOTS_DIR, name),
     fullPage: true,
     type: 'jpeg',
-    quality: 60,
+    quality: 70,
+    animations: 'disabled',
+    caret: 'hide',
   })
-  await page.evaluate(removeOutlines)
   return name
 }
 
@@ -344,7 +355,10 @@ export async function renderAndMeasure(
       if (width === 1440 && spec.baseline && spec.theme === 'light' && spec.state === 'loaded') {
         result.visual = await visualCheck(page, browser, spec)
       }
-      if (width === 1440 && spec.key && spec.state === 'loaded') result.axe = await axePass(page)
+      if (width === 1440 && spec.key && spec.state === 'loaded') {
+        result.gallery = await galleryShot(page, spec)
+        result.axe = await axePass(page)
+      }
       if (shots && SHOT_WIDTHS.has(width) && measured.violations.length > 0) {
         result.shots.push(await outlinedShot(page, spec, width, measured.violations))
       }

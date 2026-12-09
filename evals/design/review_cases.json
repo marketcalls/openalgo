@@ -1,0 +1,57 @@
+[
+ {
+  "id": "review-dashboard",
+  "route": "/dashboard",
+  "why": "A model reads /dashboard in both themes as a trader would, three times each, and scores it on the pinned rubric."
+ },
+ {
+  "id": "review-positions",
+  "route": "/positions",
+  "why": "A model reads /positions in both themes as a trader would, three times each, and scores it on the pinned rubric."
+ },
+ {
+  "id": "review-orderbook",
+  "route": "/orderbook",
+  "why": "A model reads /orderbook in both themes as a trader would, three times each, and scores it on the pinned rubric."
+ },
+ {
+  "id": "review-tradebook",
+  "route": "/tradebook",
+  "why": "A model reads /tradebook in both themes as a trader would, three times each, and scores it on the pinned rubric."
+ },
+ {
+  "id": "review-holdings",
+  "route": "/holdings",
+  "why": "A model reads /holdings in both themes as a trader would, three times each, and scores it on the pinned rubric."
+ },
+ {
+  "id": "review-optionchain",
+  "route": "/optionchain",
+  "why": "A model reads /optionchain in both themes as a trader would, three times each, and scores it on the pinned rubric."
+ },
+ {
+  "id": "review-trading",
+  "route": "/trading",
+  "why": "A model reads /trading in both themes as a trader would, three times each, and scores it on the pinned rubric."
+ },
+ {
+  "id": "review-agent",
+  "route": "/agent",
+  "why": "A model reads /agent in both themes as a trader would, three times each, and scores it on the pinned rubric."
+ },
+ {
+  "id": "review-tools",
+  "route": "/tools",
+  "why": "A model reads /tools in both themes as a trader would, three times each, and scores it on the pinned rubric."
+ },
+ {
+  "id": "review-flow",
+  "route": "/flow",
+  "why": "A model reads /flow in both themes as a trader would, three times each, and scores it on the pinned rubric."
+ },
+ {
+  "id": "review-login",
+  "route": "/login",
+  "why": "A model reads /login in both themes as a trader would, three times each, and scores it on the pinned rubric."
+ }
+]

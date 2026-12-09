@@ -42,5 +42,6 @@ export interface RenderResult {
   axe: AxeFinding[]
   visual?: VisualCheck
   shots: string[]
+  gallery?: string
   ms: number
 }
