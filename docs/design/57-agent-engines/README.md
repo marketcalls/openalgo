@@ -1451,6 +1451,10 @@ user's tutorial
   entries, or a vendor's `connector.json` (schema_version 1, its first server,
   or a choice when it lists several). stdio entries are refused with a sentence. `$VAR`, `${VAR}` and
   `YOUR_API_KEY` placeholders are flagged and never saved as written. The server validates again.
+  A pasted entry fills in the draft only for the address being added
+  (`sameConnectorAddress`): the scheme and host compared without case and a
+  default port ignored, the path and query exactly as written, so a
+  configuration for `/TeamA/mcp` never lends its headers to `/teama/mcp`.
 
 **Both kinds.**
 

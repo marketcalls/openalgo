@@ -513,20 +513,23 @@ def test_a_test_whose_renewed_token_is_refused_offers_sign_in_again(browser) -> 
         assert "mcp:fal:oauth:access" not in rows and "mcp:fal:oauth:refresh" not in rows
 
 
-def test_editing_the_address_forgets_the_sign_in(browser) -> None:
+@pytest.mark.parametrize("path", ["/v2/mcp", "/MCP"], ids=["another path", "only its case"])
+def test_editing_the_address_forgets_the_sign_in(browser, path) -> None:
     with fakes.FakeOAuthServer() as fake:
         add(browser, fake.url)
         run_check(browser)
         _, callback = sign_in(browser, fake)
         assert complete(browser, callback).status_code == 200
+        moved = fake.url.replace("/mcp", path)
         status, _ = ask(
             browser,
             "PUT",
             f"{MCP}/servers/{KEY}",
-            {"title": "Fal", "url": fake.url.replace("/mcp", "/v2/mcp"), "headers": {}},
+            {"title": "Fal", "url": moved, "headers": {}},
         )
         assert status == 200
         assert harness.sign_in_rows() == []
+        assert oauth_store.load(KEY, moved) is None
 
 
 def test_saving_a_key_header_forgets_the_sign_in(browser) -> None:

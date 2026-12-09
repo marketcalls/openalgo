@@ -43,6 +43,7 @@ import {
   type PastedConnector,
   readMcpPaste,
   type SkippedServer,
+  sameConnectorAddress,
 } from './mcpPaste'
 import {
   type ClientOffer,
@@ -88,7 +89,7 @@ function PasteBox({
     }
     setMessage(null)
     setSkipped(paste.skipped)
-    const match = paste.connectors.find((connector) => sameAddress(connector.url, address))
+    const match = paste.connectors.find((connector) => sameConnectorAddress(connector.url, address))
     if (match) onFill(match)
     else if (paste.connectors.length === 1) onFill(paste.connectors[0] as PastedConnector)
     else setChoices(paste.connectors)
@@ -184,11 +185,6 @@ function detailsFrom(probe: McpProbe, pasted: PastedConnector | null): Details {
     },
     later: false,
   }
-}
-
-function sameAddress(a: string, b: string): boolean {
-  const plain = (value: string) => value.trim().replace(/\/+$/, '').toLowerCase()
-  return plain(a) === plain(b)
 }
 
 function bodyOf(probe: McpProbe, details: Details): McpConnectorAdd {
@@ -630,7 +626,7 @@ export function McpConnectorDialog({ onClose, onAdded }: McpConnectorDialogProps
 
   const paste = (connector: PastedConnector): string | null => {
     if (!probe || !details) return null
-    if (!sameAddress(connector.url, probe.url))
+    if (!sameConnectorAddress(connector.url, probe.url))
       return `That configuration is for ${connector.url}, not this address. Go Back to use that address instead.`
     const filled = detailsFrom(probe, connector)
     setDetails({ ...filled, later: details.later })

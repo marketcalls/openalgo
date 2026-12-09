@@ -70,7 +70,9 @@ fix, live in [docs/releases](releases/).
   saved once the sign-in finishes, and a sign-in that was refused, failed or
   ran out can be started again at once. Sign in when needed saves it now and
   asks for the sign-in the first time the agent needs it. The new connector's
-  page opens on its Permissions tab.
+  page opens on its Permissions tab. A pasted configuration fills in the form
+  only when it is for the same address, its path and query matched exactly as
+  written, so a key for one workspace is never sent to another.
 - **One last check before a sign-in counts.** After you sign in at the
   service, OpenAlgo shows which OpenAlgo account, connector and sign-in
   provider it is about to link, and links them only when you press Connect.
