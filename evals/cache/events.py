@@ -22,6 +22,7 @@ from evals.cache.accounts import (
     clear_caches,
     new_account,
     quiet_feed,
+    semi_auto,
     signed_in,
 )
 from evals.cache.proxy_standin import StandIn
@@ -174,7 +175,7 @@ EVENTS: dict[str, tuple[Callable[[Account, FeedSpy], None], tuple[Read, ...]]] =
                 "order mode",
                 lambda a: _auth_db().get_order_mode(a.name),
                 None,
-                lambda a: "semi_auto",
+                lambda a: semi_auto(),
             ),
         ),
     ),

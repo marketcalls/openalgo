@@ -1100,6 +1100,11 @@
    "why": "Turns in progress per conversation."
   },
   {
+   "id": "services/agent/mcp/adding.py:_pending",
+   "role": "state",
+   "why": "Sign-ins started for connectors not saved yet, by flow id; the draft itself, not a copy."
+  },
+  {
    "id": "services/agent/mcp/client.py:McpClient._tools",
    "role": "cache",
    "owner": "MCP client",
@@ -1125,6 +1130,18 @@
     }
    ],
    "crosses_processes": false
+  },
+  {
+   "id": "services/agent/mcp/client.py:_address_checks",
+   "role": "cache",
+   "owner": "MCP connector address check",
+   "holds": "external",
+   "ttl_s": 60,
+   "maxsize": 256,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false,
+   "why_no_invalidation": "What a name resolves to changes with no event to listen for; the 60 s reuse, and the DNS rebinding risk it leaves, are stated as a known open risk at _shared_post."
   },
   {
    "id": "services/agent/mcp/client.py:_clients",

@@ -14,7 +14,14 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Any
 
-from evals.cache.accounts import OTHER_BROKER, Account, clear_caches, new_account, quiet_feed
+from evals.cache.accounts import (
+    OTHER_BROKER,
+    Account,
+    clear_caches,
+    new_account,
+    quiet_feed,
+    semi_auto,
+)
 from evals.cache.runner import Verdict
 from evals.common.context import SuiteContext
 from evals.common.staging import Stage, stage_call, stage_query
@@ -224,7 +231,7 @@ PROBES: dict[str, Probe] = {
         seam=lambda: stage_query(_auth_db().ApiKeys),
         read=lambda a: _auth_db().get_order_mode(a.name),
         write=lambda a: _auth_db().update_order_mode(a.name, "semi_auto"),
-        expected=lambda a: "semi_auto",
+        expected=lambda a: semi_auto(),
     ),
     "session-revocation": Probe(
         cache="database/auth_db.py:_session_revocation_cache",

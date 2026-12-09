@@ -36,6 +36,13 @@ def init_databases() -> None:
     traffic_db.init_logs_db()
 
 
+def semi_auto() -> Any:
+    """The order mode an account reads back after a switch to semi-auto."""
+    from database.order_mode import OrderMode
+
+    return OrderMode.SEMI_AUTO
+
+
 def clear_caches() -> None:
     """Empty every in-process cache an account case reads, so a case starts cold."""
     from database import auth_db, settings_db, user_db
