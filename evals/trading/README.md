@@ -20,7 +20,7 @@ Rerun it after each phase of agent work and compare the reports.
 - `--scripted` runs no model. A scripted OpenAI-compatible model answers every case that carries a `script`, which checks the benchmark itself; `test/test_eval_trading.py` runs it in CI.
 - A real model runs only with `OPENALGO_EVAL_LIVE=1`: every case is a real turn on that account. An API key is read from the environment variable `--key-env` names and goes into the run's scratch vault only. An engine runs on its own sign-in and first passes its safety Test, as it would in Agent settings.
 - `--api` takes the provider kind and the model, as Agent settings names them (`openai`, `anthropic`, `gemini`, `openrouter`, `openai_compatible` with `--base-url`).
-- `--repeat N` runs each case N times. Scored through `python -m evals`, every attempt counts: a case over its call budget in any attempt fails the budget, and the pass rate counts attempts.
+- `--repeat N` runs each case N times. Scored through `python -m evals`, every repetition is judged on its own: a case over its call budget in any repetition fails the budget, the suite's tool calls in all are checked for each repetition, and the pass rate counts each case once per repetition.
 - `--quick` switches on the quick model, so a simple question with nothing to act on goes to a fast model of the same provider. An engine takes its own fast model; an API run needs `--quick-model` to name the provider's fast model, which is added as a second row with the same key. The label gains `+quick`, a turn the quick model answered says so, and the summary counts them.
 - Reports go to `evals/reports/runs/` (not committed): a JSON file with every turn, its tool calls, tool results and answer, and a markdown summary.
 
