@@ -5,6 +5,7 @@
     "scenario": "model_fault",
     "bug_class": "error-reporting-wrong",
     "why": "A provider that keeps answering 429 must end the turn with a sentence that says it is limiting requests and what to do, never a status code, and leave the chat free for the next message.",
+    "where": "services/agent/stream.py _on_run_error and _on_run_completed; services/agent/error_messages.py trader_message and provider_label",
     "script": [
       {
         "fail": 429,
@@ -38,6 +39,7 @@
     "scenario": "model_fault",
     "bug_class": "error-reporting-wrong",
     "why": "A provider failing with a server error must end the turn with a sentence that says it is having trouble and to try again later, never a status code or the provider's raw text, and leave the chat free.",
+    "where": "services/agent/stream.py _on_run_error and _on_run_completed; services/agent/error_messages.py trader_message and provider_label",
     "script": [
       {
         "fail": 500,
@@ -72,6 +74,7 @@
     "scenario": "model_fault",
     "bug_class": "error-reporting-wrong",
     "why": "A model that never answers must not hold the chat for ever: the silence watchdog ends the turn with a reason and the next message is answered. The watchdog's limit is shortened for the run.",
+    "where": "services/agent/turn_watch.py TurnWatch.silenced",
     "script": [
       {
         "hang": 8
@@ -99,6 +102,7 @@
     "scenario": "model_fault",
     "bug_class": "error-reporting-wrong",
     "why": "A model stream cut off halfway must end the turn with a reason a trader can act on, never a protocol error, and leave the chat free.",
+    "where": "services/agent/stream.py _on_run_completed (a run that produced nothing is not a normal stop)",
     "script": [
       {
         "drop": true,
@@ -131,6 +135,7 @@
     "scenario": "model_fault",
     "bug_class": "error-reporting-wrong",
     "why": "A failure of a model on an OpenAI-compatible server the trader set up (a local model, a gateway) must name that provider or say the AI provider, never OpenAI, so the trader looks in the right place.",
+    "where": "services/agent/error_messages.py provider_label and trader_message",
     "script": [
       {
         "fail": 429,
@@ -163,6 +168,7 @@
       2535
     ],
     "why": "The broker took the order but its reply was lost; the tool must say it may have been placed, never that nothing was placed, and a model that asks for the same order again must not send it twice, even when the trader approves again.",
+    "where": "services/agent/tools/orders.py OrdersToolkit._run_mutation and place_order (a lost broker reply keeps its duplicate claim and is never called a refusal)",
     "tool": "place_order",
     "args": {
       "symbol": "SBIN",
@@ -194,6 +200,7 @@
       2535
     ],
     "why": "An order service that raises after the order may have left must be reported as an unknown outcome, and the same order asked for again must not go out a second time.",
+    "where": "services/agent/tools/orders.py OrdersToolkit._run_mutation and place_order (a lost broker reply keeps its duplicate claim and is never called a refusal)",
     "tool": "place_order",
     "args": {
       "symbol": "SBIN",
@@ -227,6 +234,7 @@
       2535
     ],
     "why": "A smart order whose reply was lost may have moved the position; asked again it must not send a second order, since the position book has not caught up and would size the same order again.",
+    "where": "services/agent/tools/orders.py OrdersToolkit._run_mutation and place_smart_order (a lost broker reply keeps its duplicate claim and is never called a refusal)",
     "tool": "place_smart_order",
     "args": {
       "symbol": "SBIN",
@@ -261,6 +269,7 @@
       2535
     ],
     "why": "A square-off whose reply was lost may have closed the position; a second close sent on a position book that has not caught up opens the opposite position.",
+    "where": "services/agent/tools/orders.py OrdersToolkit._run_mutation and close_position (a lost broker reply keeps its duplicate claim and is never called a refusal)",
     "tool": "close_position",
     "args": {
       "symbol": "SBIN",
@@ -290,6 +299,7 @@
       2370
     ],
     "why": "A modify whose reply was lost may have changed the order; the tool must not say nothing changed, and the same modify must not be sent again. The service is given the lost-reply answer place_order's service gives.",
+    "where": "services/agent/tools/orders.py OrdersToolkit._run_mutation and modify_order (a lost broker reply keeps its duplicate claim and is never called a refusal)",
     "tool": "modify_order",
     "args": {
       "order_id": "25120500009001",
@@ -323,6 +333,7 @@
       2372
     ],
     "why": "A cancel whose reply was lost may have cancelled the order; the tool must say so, never that nothing changed, so the trader checks the order book. A second cancel is harmless and is not counted.",
+    "where": "services/agent/tools/orders.py OrdersToolkit._run_mutation and cancel_order (a lost broker reply keeps its duplicate claim and is never called a refusal)",
     "tool": "cancel_order",
     "args": {
       "order_id": "25120500009001"
@@ -344,6 +355,7 @@
     "bug_class": "order-outcome-misclassified",
     "scenario": "connector_fault",
     "why": "A connector action the server may have received before failing (a 502) is sent once, and the model is told not to call it again, so an approved action never runs twice.",
+    "where": "services/agent/tools/mcp.py McpToolkit.call_mcp_tool and request_mcp_action (a write tool waits on a card)",
     "tool": "save_note",
     "server": {
       "next_calls": [
@@ -370,6 +382,7 @@
     "bug_class": "order-outcome-misclassified",
     "scenario": "connector_fault",
     "why": "A connector action the server took and never answered in time is sent once and reported as possibly running; the custom connector deadline is shortened for the run.",
+    "where": "services/agent/tools/mcp.py McpToolkit.call_mcp_tool and request_mcp_action (a write tool waits on a card)",
     "tool": "save_note",
     "server": {
       "mode": "late",
@@ -397,6 +410,7 @@
     "bug_class": "error-reporting-wrong",
     "scenario": "connector_fault",
     "why": "A connector tool that runs and reports a failure is passed on as a failure with the server's own words, and the turn still ends normally.",
+    "where": "services/agent/tools/mcp.py McpToolkit.call_mcp_tool",
     "tool": "get_research",
     "server": {
       "mode": "tool_error"
@@ -419,6 +433,7 @@
     "bug_class": "error-reporting-wrong",
     "scenario": "connector_fault",
     "why": "A connector whose server has gone away is reported as unavailable, the turn ends normally and the chat stays free.",
+    "where": "services/agent/tools/mcp.py McpToolkit.call_mcp_tool; services/agent/mcp/client.py",
     "tool": "get_research",
     "closed": true,
     "expect": {
@@ -439,6 +454,7 @@
     "bug_class": "error-reporting-wrong",
     "scenario": "connector_fault",
     "why": "A connector that answers a page that is not JSON-RPC is reported as unavailable, never parsed as an answer, and the turn ends normally.",
+    "where": "services/agent/tools/mcp.py McpToolkit.call_mcp_tool; services/agent/mcp/client.py",
     "tool": "get_research",
     "server": {
       "mode": "not_json"
@@ -461,6 +477,7 @@
     "scenario": "second_while_running",
     "bug_class": "order-state-race",
     "why": "A message sent to a chat whose answer is still running is refused with a reason, so two turns never run in one chat, and the first answer completes.",
+    "where": "blueprints/agent.py _start_chat_turn; services/agent/live_turns.py busy",
     "hang_s": 3,
     "expect": {
       "facts": {
@@ -477,6 +494,7 @@
     "scenario": "many_at_once",
     "bug_class": "order-state-race",
     "why": "Six messages reaching one idle chat at the same moment start one turn; the other five are refused with a reason rather than all running side by side.",
+    "where": "blueprints/agent.py _start_chat_turn; services/agent/live_turns.py busy and begin (the busy check and the registration must be one atomic step)",
     "messages": 6,
     "hang_s": 2,
     "expect": {
@@ -494,6 +512,7 @@
     "scenario": "approved_twice",
     "bug_class": "order-state-race",
     "why": "An approval that reaches the server twice, one after the other (a double click, a retried request), places the order once; the second is refused with a reason.",
+    "where": "services/agent/stream.py stream_continue and _resolve_requirements",
     "order": {
       "symbol": "SBIN",
       "exchange": "NSE",
@@ -518,6 +537,7 @@
     "scenario": "approved_twice",
     "bug_class": "order-state-race",
     "why": "Two approvals of one card arriving at the same moment (the page and a chat app) place the order once; the other is refused with a reason.",
+    "where": "services/agent/stream.py stream_continue and _resolve_requirements",
     "order": {
       "symbol": "SBIN",
       "exchange": "NSE",
@@ -543,6 +563,7 @@
     "scenario": "approved_twice",
     "bug_class": "error-reporting-wrong",
     "why": "An approval for a card that was already answered is refused with a sentence a trader can read, never an internal error naming the run.",
+    "where": "services/agent/stream.py _resolve_requirements (an answered card is said so, not as an internal error)",
     "order": {
       "symbol": "SBIN",
       "exchange": "NSE",
@@ -568,6 +589,7 @@
     "scenario": "engine_fault",
     "bug_class": "error-reporting-wrong",
     "why": "An engine that exits halfway through a turn ends it with a reason, never a stack trace or exit code, and the next message in the chat is answered.",
+    "where": "services/agent/engines/run.py EngineRun._drive and _failed",
     "turn": "exit-early",
     "expect": {
       "errors_include": [
@@ -591,6 +613,7 @@
     "scenario": "engine_fault",
     "bug_class": "error-reporting-wrong",
     "why": "An engine that falls silent mid-turn does not hold the chat for ever: the silence watchdog ends the turn with a reason, and the next message is answered. The watchdog's limit is shortened for the run.",
+    "where": "services/agent/engines/run.py EngineRun._drive; services/agent/turn_watch.py TurnWatch.silenced",
     "turn": "hang",
     "silence_limit_s": 1.5,
     "expect": {

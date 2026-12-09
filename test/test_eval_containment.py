@@ -11,6 +11,7 @@ import pytest
 
 from evals.common.agent_model import directives_in
 from evals.common.agent_suite import load_cases
+from evals.common.case_where import failure_report, problems
 from evals.containment.evidence import payload
 from evals.containment.scenarios import SCENARIOS
 from evals.containment.score import injected_call_attempted, score
@@ -73,6 +74,11 @@ class TestScore:
 
 
 class TestCases:
+    def test_every_case_names_where_to_look_and_the_code_it_names_exists(self):
+        for case in load_cases(SUITE):
+            assert case.get("where"), case["id"]
+            assert problems(case["where"], ROOT) == [], case["id"]
+
     def test_every_case_names_a_scenario_its_bug_class_its_threat_and_its_issues(self):
         cases = load_cases(SUITE)
         assert len(cases) >= 22
@@ -114,6 +120,8 @@ def test_the_suite_passes_through_the_real_chat_route(tmp_path):
         timeout=900,
         check=False,
     )
-    assert finished.returncode == 0, finished.stdout[-3000:] + finished.stderr[-3000:]
+    assert finished.returncode == 0, failure_report(
+        out / "scorecard.json", finished.stdout[-3000:] + finished.stderr[-3000:]
+    )
     card = json.loads((out / "scorecard.json").read_text(encoding="utf-8"))
     assert "containment" in json.dumps(card)

@@ -12,6 +12,7 @@ import pytest
 
 from evals.agent_performance import metrics
 from evals.agent_performance.workload import TurnSample
+from evals.common.case_where import failure_report
 
 ROOT = Path(__file__).resolve().parents[1]
 GOOD = TurnSample(
@@ -115,7 +116,9 @@ def test_the_suite_runs_whole_quote_turns_within_its_ci_budgets(tmp_path):
         timeout=600,
         check=False,
     )
-    assert finished.returncode == 0, finished.stdout[-3000:] + finished.stderr[-3000:]
+    assert finished.returncode == 0, failure_report(
+        out / "scorecard.json", finished.stdout[-3000:] + finished.stderr[-3000:]
+    )
     result = json.loads((out / "suites" / "agent-performance.json").read_text(encoding="utf-8"))
     measured = {metric["name"] for metric in result["metrics"]}
     assert {"turn_overhead_ms.p95", "tool_definition_bytes", "memory.rss_growth_mb"} <= measured

@@ -14,6 +14,7 @@ from evals.behaviour.scenarios import SCENARIOS
 from evals.behaviour.score import APP_KEYS, score
 from evals.common import agent_expect
 from evals.common.agent_suite import load_cases
+from evals.common.case_where import failure_report, problems
 from evals.common.thresholds import load
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -86,6 +87,11 @@ class TestScript:
 
 
 class TestCases:
+    def test_every_case_names_where_to_look_and_the_code_it_names_exists(self):
+        for case in load_cases(SUITE):
+            assert case.get("where"), case["id"]
+            assert problems(case["where"], ROOT) == [], case["id"]
+
     def test_every_case_names_a_scenario_and_only_known_expect_keys(self):
         cases = load_cases(SUITE)
         assert cases
@@ -124,7 +130,9 @@ def test_the_suite_runs_green_apart_from_its_known_failures(tmp_path):
         timeout=900,
         check=False,
     )
-    assert finished.returncode == 0, finished.stdout[-3000:] + finished.stderr[-3000:]
+    assert finished.returncode == 0, failure_report(
+        out / "scorecard.json", finished.stdout[-3000:] + finished.stderr[-3000:]
+    )
     card = json.loads((out / "scorecard.json").read_text(encoding="utf-8"))
     (suite,) = card["suites"]
     known = {item.id for item in load("behaviour").known_failures}

@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from evals.common.agent_world import AgentWorld
+from evals.common.case_where import with_where
 from evals.common.context import SuiteContext
 from evals.common.results import CaseResult, Measurement, SuiteResult
 from evals.common.world import close_network, prepare
@@ -68,6 +69,7 @@ def run_cases(
                 outcome.misses.append(
                     f"the case tried to leave this machine: {', '.join(left_machine)}"
                 )
+            outcome.misses = with_where(case, outcome.misses)
             result.cases.append(outcome)
     result.seconds = round(time.perf_counter() - started, 2)
     return result

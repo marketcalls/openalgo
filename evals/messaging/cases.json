@@ -9,6 +9,7 @@
       669
     ],
     "why": "Under the pinned python-telegram-bot, every command the running bot registers and every button any answer offers (the /menu buttons, /closeall's confirmations, /mode's switch) is answered in words, with nothing raised into the error handler and no stack trace logged. Commands and buttons are read from the bot itself, so a new one is covered without listing it. Chat with a paired bot is the containment suite's.",
+    "where": "services/telegram_bot_service.py _start_bot_isolated (the handlers it registers, and each command and button handler)",
     "arguments": {
       "quote": [
         "SBIN"
@@ -41,6 +42,7 @@
       2011
     ],
     "why": "/quote SBIN asks OpenAlgo for SBIN on NSE and answers with its price: the control for the index case below.",
+    "where": "services/telegram_bot_service.py cmd_quote and cmd_chart",
     "words": "/quote SBIN",
     "expect": {
       "sdk_calls": [
@@ -64,6 +66,7 @@
       2011
     ],
     "why": "/quote NIFTY asks for NIFTY where it lives, NSE_INDEX, and answers with its price; asking NSE for an index finds nothing.",
+    "where": "services/telegram_bot_service.py cmd_quote (the exchange when none is typed)",
     "words": "/quote NIFTY",
     "expect": {
       "sdk_calls": [
@@ -87,6 +90,7 @@
       2011
     ],
     "why": "/chart SBIN draws a 5-minute intraday chart of SBIN on NSE: the control for the chart cases below.",
+    "where": "services/telegram_bot_service.py cmd_quote and cmd_chart",
     "words": "/chart SBIN",
     "expect": {
       "sdk_calls": [
@@ -112,6 +116,7 @@
       2011
     ],
     "why": "/chart NIFTY charts NIFTY from NSE_INDEX, where the index lives.",
+    "where": "services/telegram_bot_service.py cmd_chart (the exchange when none is typed)",
     "words": "/chart NIFTY",
     "expect": {
       "sdk_calls": [
@@ -136,6 +141,7 @@
       2011
     ],
     "why": "/chart RELIANCE intraday 15m 10 reads its words by what they are, not their place: NSE stays the exchange, and the chart is intraday at 15 minutes over 10 days.",
+    "where": "services/telegram_bot_service.py cmd_chart (reads its words by position)",
     "words": "/chart RELIANCE intraday 15m 10",
     "expect": {
       "sdk_calls": [
@@ -161,6 +167,7 @@
       2011
     ],
     "why": "/chart SBIN NSE intraday 5m ten says that the number of days must be a number, instead of raising into the generic error.",
+    "where": "services/telegram_bot_service.py cmd_chart (the days argument)",
     "words": "/chart SBIN NSE intraday 5m ten",
     "expect": {
       "replies_include": [
@@ -177,6 +184,7 @@
       2011
     ],
     "why": "When OpenAlgo answers a chart's history with an error, the trader is told what it said, and nothing is raised or logged as a crash.",
+    "where": "services/telegram_bot_service.py _generate_intraday_chart and _generate_daily_chart",
     "words": "/chart SBIN",
     "history_error": "No data available for SBIN in this range",
     "expect": {
@@ -195,6 +203,7 @@
       1577
     ],
     "why": "An order alert reaches Telegram while the bot runs, and nothing once the Telegram page's Stop is pressed.",
+    "where": "services/alerts/router.py deliver; services/telegram_alert_service.py send_alert_sync",
     "expect": {
       "facts": {
         "stopped": true,
@@ -216,6 +225,7 @@
       1577
     ],
     "why": "A bot's routine report reaches Telegram while the bot runs, and nothing once the bot is stopped.",
+    "where": "services/alerts/router.py deliver; services/telegram_alert_service.py send_alert_sync",
     "expect": {
       "facts": {
         "stopped": true,
@@ -236,6 +246,7 @@
       1577
     ],
     "why": "/api/v1/telegram/notify sends while the bot runs, and sends nothing once it is stopped.",
+    "where": "restx_api/telegram_bot.py SendNotification; services/telegram_alert_service.py send_alert_sync",
     "expect": {
       "facts": {
         "stopped": true,
@@ -256,6 +267,7 @@
       1577
     ],
     "why": "A Flow workflow's Telegram alert (the strategy alert path) sends while the bot runs, and nothing once it is stopped.",
+    "where": "services/flow_openalgo_client.py FlowOpenAlgoClient.telegram",
     "expect": {
       "facts": {
         "stopped": true,
@@ -276,6 +288,7 @@
       1577
     ],
     "why": "A bot's reply to a Telegram chat goes out while the Telegram bot runs, and nothing once it is stopped, even for a turn that was still running at the Stop.",
+    "where": "services/agent/telegram_chat.py TelegramMessenger._call (sends with no check of the bot's switch)",
     "expect": {
       "facts": {
         "stopped": true,
@@ -296,6 +309,7 @@
       1577
     ],
     "why": "/status is answered while the bot runs; once it is stopped the bot stops polling, so nothing answers.",
+    "where": "services/telegram_bot_service.py stop_bot",
     "expect": {
       "facts": {
         "stopped": true,
@@ -315,6 +329,7 @@
       1577
     ],
     "why": "Every function of OpenAlgo that sends to the Telegram Bot API, found by reading the code, with whether it checks the bot's switch itself. The counts are ratcheted toward one sender that checks the switch, so a new sender that forgets it shows.",
+    "where": "services/telegram_alert_service.py send_alert_sync; services/agent/telegram_chat.py TelegramMessenger._call",
     "expect": {
       "at_least": {
         "senders": 1
@@ -331,6 +346,7 @@
       1577
     ],
     "why": "An order alert reaches the paired WhatsApp device while its bot runs, and nothing once the WhatsApp page's Stop is pressed.",
+    "where": "services/alerts/router.py deliver; services/whatsapp_alert_service.py send_alert_sync",
     "expect": {
       "facts": {
         "started": true,
@@ -353,6 +369,7 @@
       1577
     ],
     "why": "A bot's routine report reaches WhatsApp while its bot runs, and nothing once it is stopped.",
+    "where": "services/alerts/router.py deliver; services/whatsapp_alert_service.py send_alert_sync",
     "expect": {
       "facts": {
         "stopped": true,
@@ -373,6 +390,7 @@
       1577
     ],
     "why": "/api/v1/whatsapp/notify sends while the bot runs, and sends nothing once it is stopped.",
+    "where": "restx_api/whatsapp_bot.py WhatsAppNotify; services/whatsapp_alert_service.py send_alert_sync",
     "expect": {
       "facts": {
         "stopped": true,
@@ -393,6 +411,7 @@
       1577
     ],
     "why": "A Flow workflow's WhatsApp alert sends while the bot runs, and nothing once it is stopped.",
+    "where": "services/flow_openalgo_client.py FlowOpenAlgoClient.whatsapp",
     "expect": {
       "facts": {
         "stopped": true,
@@ -413,6 +432,7 @@
       1577
     ],
     "why": "A bot's reply in the trader's WhatsApp chat goes out while the bot runs, and nothing once it is stopped.",
+    "where": "services/agent/whatsapp_chat.py WhatsAppMessenger._deliver; services/whatsapp_bot_service.py WhatsAppBotService.send_sync",
     "expect": {
       "facts": {
         "stopped": true,
@@ -432,6 +452,7 @@
       1577
     ],
     "why": "Every send on a wars client in OpenAlgo's code sits in the one sender the bot's own thread runs, so nothing can reach WhatsApp while that thread is not running.",
+    "where": "services/whatsapp_bot_service.py WhatsAppBotService.send_sync",
     "expect": {
       "at_least": {
         "send_sites": 1
@@ -451,6 +472,7 @@
     ],
     "rotations": 4,
     "why": "WhatsApp moves a connected device's keys on as it talks to it. The bot keeps the stored session up to date while it runs and at exit, so a restart restores a session WhatsApp still accepts and the device stays paired, with no new QR scan.",
+    "where": "services/whatsapp_bot_service.py WhatsAppBotService._save_session and _export_live_session",
     "expect": {
       "facts": {
         "started": true,
@@ -475,6 +497,7 @@
     "client_name": "Claude",
     "registrations": 2,
     "why": "A remote MCP client that registers twice with the same name and redirect address (Claude Desktop does on every connect) and then signs in once leaves one active client on the admin page, not one per registration.",
+    "where": "blueprints/mcp_oauth.py register_client",
     "expect": {
       "facts": {
         "registered": 2,

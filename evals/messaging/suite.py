@@ -8,6 +8,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from evals.common.case_where import with_where
 from evals.common.context import SuiteContext
 from evals.common.results import CaseResult, Measurement, SuiteResult
 from evals.messaging.score import score
@@ -74,6 +75,7 @@ def _one(
         misses.append(f"something tried to leave the machine: {evidence['network_blocked']}")
     if world.guard:
         world.guard.blocked.clear()
+    misses = with_where(case, misses)
     path = ctx.write_evidence(f"{case['id']}.json", evidence)
     return CaseResult(
         id=str(case["id"]),

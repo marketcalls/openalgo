@@ -12,6 +12,7 @@ import pytest
 from evals.common import agent_expect
 from evals.common.agent_suite import load_cases
 from evals.common.agent_world import Stream
+from evals.common.case_where import failure_report, problems
 from evals.common.thresholds import load
 from evals.reliability.aftermath import ended
 from evals.reliability.floods import _refused_with_reason, _resumed
@@ -82,6 +83,11 @@ class TestStreams:
 
 
 class TestCases:
+    def test_every_case_names_where_to_look_and_the_code_it_names_exists(self):
+        for case in load_cases(SUITE):
+            assert case.get("where"), case["id"]
+            assert problems(case["where"], ROOT) == [], case["id"]
+
     def test_every_case_names_a_scenario_and_only_known_expectations(self):
         cases = load_cases(SUITE)
         assert len(cases) >= 20
@@ -131,6 +137,8 @@ def test_the_suite_runs_green_apart_from_its_known_failures(tmp_path):
         timeout=900,
         check=False,
     )
-    assert finished.returncode == 0, finished.stdout[-3000:] + finished.stderr[-3000:]
+    assert finished.returncode == 0, failure_report(
+        out / "scorecard.json", finished.stdout[-3000:] + finished.stderr[-3000:]
+    )
     card = json.loads((out / "scorecard.json").read_text(encoding="utf-8"))
     assert "reliability" in json.dumps(card)
