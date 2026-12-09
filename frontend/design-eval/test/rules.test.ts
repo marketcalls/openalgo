@@ -103,6 +103,14 @@ describe('spacing and icons', () => {
     ])
     expect(iconSize(input(snap)).map((item) => item.sel)).toEqual(['el2'])
   })
+
+  it('sizes a spinning icon by its CSS size, not its rotated box', () => {
+    const snap = page([
+      { tag: 'svg', box: box(0, 0, 22.6, 22.6), cssSize: { w: 16, h: 16 } },
+      { tag: 'svg', box: box(0, 0, 45.2, 45.2), cssSize: { w: 32, h: 32 } },
+    ])
+    expect(iconSize(input(snap)).map((item) => item.detail)).toEqual(['32px icon'])
+  })
 })
 
 describe('layout', () => {

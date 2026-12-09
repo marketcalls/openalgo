@@ -28,6 +28,10 @@ export type CollectedPage = Pick<
  * Runs inside the browser through `page.evaluate`, which sends this function
  * as source text, so it may use nothing from its module: every helper lives
  * inside it.
+ *
+ * It records the running animations, then finishes each finite one and holds
+ * each infinite one at its first frame before reading boxes, so a spinner's
+ * box does not depend on the moment it was read.
  */
 export function collectPage(options: CollectOptions): CollectedPage {
   const hidden = new Set(options.hiddenFamilies ?? [])
@@ -73,7 +77,8 @@ export function collectPage(options: CollectOptions): CollectedPage {
     let node: Element | null = el
     for (let depth = 0; node && depth < 3 && node !== document.body; depth += 1) {
       let part = node.tagName.toLowerCase()
-      if (node.id) part += `#${node.id}`
+      const stableId = node.id && !/\d|_r_/.test(node.id) ? node.id : ''
+      if (stableId) part += `#${stableId}`
       const slot = node.getAttribute('data-slot')
       if (slot) part += `[data-slot=${slot}]`
       const parent: Element | null = node.parentElement
@@ -82,7 +87,7 @@ export function collectPage(options: CollectOptions): CollectedPage {
         if (same.length > 1) part += `:nth-of-type(${same.indexOf(node) + 1})`
       }
       parts.unshift(part)
-      if (node.id) break
+      if (stableId) break
       node = parent
     }
     return parts.join(' > ')
@@ -208,6 +213,46 @@ export function collectPage(options: CollectOptions): CollectedPage {
     title?: string
   }
 
+  const animations: RunningAnimation[] = []
+  const running = document.getAnimations().filter((item) => item.playState === 'running')
+  for (const animation of running) {
+    const effect = animation.effect as KeyframeEffect | null
+    const target = effect?.target
+    if (!effect || !target) continue
+    const timing = effect.getTiming()
+    const properties = new Set<string>()
+    for (const frame of effect.getKeyframes()) {
+      for (const key of Object.keys(frame)) {
+        if (!['offset', 'easing', 'composite', 'computedOffset'].includes(key)) properties.add(key)
+      }
+    }
+    const kind = 'animationName' in animation ? 'animation' : 'transition'
+    animations.push({
+      kind,
+      name:
+        kind === 'animation'
+          ? String((animation as CSSAnimation).animationName)
+          : String((animation as CSSTransition).transitionProperty),
+      durationMs: typeof timing.duration === 'number' ? timing.duration : 0,
+      infinite: timing.iterations === Number.POSITIVE_INFINITY,
+      properties: [...properties],
+      sel: describe(target),
+      owners: ownersOf(target),
+      box: docBox(target.getBoundingClientRect()),
+    })
+  }
+
+  if (options.maxElements > 0) {
+    for (const animation of running) {
+      if (animation.effect?.getTiming().iterations === Number.POSITIVE_INFINITY) {
+        animation.currentTime = 0
+        animation.pause()
+      } else {
+        animation.finish()
+      }
+    }
+  }
+
   const elements: ElementSnap[] = []
   let truncatedAt: number | undefined
   const visit = (el: Element, context: Context): void => {
@@ -243,6 +288,7 @@ export function collectPage(options: CollectOptions): CollectedPage {
         sel: describe(el),
         owners: ownersOf(el),
         box: docBox(rect),
+        ...(tag === 'svg' && { cssSize: { w: round(px(cs.width)), h: round(px(cs.height)) } }),
         fixed,
         interactive,
         focusable: (el as HTMLElement).tabIndex >= 0 && !isDisabled(el),
@@ -299,35 +345,6 @@ export function collectPage(options: CollectOptions): CollectedPage {
     tokens[name] = value === 'rgb(1, 2, 3)' ? null : value
   }
   host.remove()
-
-  const animations: RunningAnimation[] = []
-  for (const animation of document.getAnimations()) {
-    if (animation.playState !== 'running') continue
-    const effect = animation.effect as KeyframeEffect | null
-    const target = effect?.target
-    if (!effect || !target) continue
-    const timing = effect.getTiming()
-    const properties = new Set<string>()
-    for (const frame of effect.getKeyframes()) {
-      for (const key of Object.keys(frame)) {
-        if (!['offset', 'easing', 'composite', 'computedOffset'].includes(key)) properties.add(key)
-      }
-    }
-    const kind = 'animationName' in animation ? 'animation' : 'transition'
-    animations.push({
-      kind,
-      name:
-        kind === 'animation'
-          ? String((animation as CSSAnimation).animationName)
-          : String((animation as CSSTransition).transitionProperty),
-      durationMs: typeof timing.duration === 'number' ? timing.duration : 0,
-      infinite: timing.iterations === Number.POSITIVE_INFINITY,
-      properties: [...properties],
-      sel: describe(target),
-      owners: ownersOf(target),
-      box: docBox(target.getBoundingClientRect()),
-    })
-  }
 
   return {
     url: location.pathname + location.search,

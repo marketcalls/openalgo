@@ -137,11 +137,16 @@ async function focusPass(page: Page, standard: Standard): Promise<Violation[]> {
   return focusVisible(steps, standard)
 }
 
-async function reducedMotionPass(page: Page, standard: Standard): Promise<Violation[]> {
+async function reducedMotionPass(
+  page: Page,
+  traffic: Traffic,
+  standard: Standard
+): Promise<Violation[]> {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.reload({ waitUntil: 'domcontentloaded' })
+  await settle(page, traffic, 400, 8000)
   const running = new Map<string, RunningAnimation>()
-  for (let poll = 0; poll < 15; poll++) {
+  for (let poll = 0; poll < 5; poll++) {
     const { animations } = await page.evaluate(collectPage, { tokens: [], maxElements: 0 })
     for (const animation of animations) running.set(`${animation.name}|${animation.sel}`, animation)
     await page.waitForTimeout(100)
@@ -403,12 +408,12 @@ export async function renderAndMeasure(
       }
     }
 
-    if (spec.state === 'loaded') {
+    if (spec.state === 'loaded' || spec.state === 'loading') {
       await page.setViewportSize({ width: 1440, height })
       await settle(page, traffic, 250, 3000)
-      addViolations(found, await focusPass(page, standard), 1440)
+      if (spec.state === 'loaded') addViolations(found, await focusPass(page, standard), 1440)
       if (spec.theme === 'light')
-        addViolations(found, await reducedMotionPass(page, standard), 1440)
+        addViolations(found, await reducedMotionPass(page, traffic, standard), 1440)
     }
     result.violations = [...found.values()]
     result.measured = true

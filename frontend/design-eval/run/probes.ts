@@ -117,7 +117,7 @@ export function readFocus(): FocusRead | null {
     node && depth < 3;
     node = node.parentElement, depth++
   ) {
-    const id = node.id ? `#${node.id}` : ''
+    const id = node.id && !/\d|_r_/.test(node.id) ? `#${node.id}` : ''
     const slot = node.getAttribute('data-slot')
     parts.unshift(`${node.tagName.toLowerCase()}${id}${slot ? `[data-slot=${slot}]` : ''}`)
   }

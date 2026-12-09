@@ -42,7 +42,8 @@ draws outlined screenshots for every page instead of the key pages only.
   (src/pages/Positions.tsx), 65 times (...): "NFO" 2.62:1, needs 4.5:1`.
 - Gates that fail on main are listed under `known_failures` in
   `evals/thresholds/design.json`, so they do not fail the run; their counts
-  are held by the `*.violations` ratchets, which may only fall.
+  are held by the `*.gaps` ratchets (each rule's count of components
+  breaking it on a page), which may only fall.
 - `new-gaps`: the case a pull request trips. It fails when a component breaks
   a rule on a page where `evals/design/gaps.json` does not already list it,
   and names the component, its file and the rule.

@@ -34,10 +34,9 @@ export function spaceScale({ snapshot, standard }: RenderInput): Violation[] {
 /** [icon.size] Icons are 16, 20 or 24px; square marks larger than 48px are illustrations, not icons. */
 export function iconSize({ snapshot, standard }: RenderInput): Violation[] {
   return snapshot.elements
-    .filter(
-      (el) =>
-        el.tag === 'svg' && !el.inChart && Math.abs(el.box.w - el.box.h) <= 0.5 && el.box.w <= 48
-    )
-    .filter((el) => !near(el.box.w, standard.iconSizesPx))
-    .map((el) => violation('icon.size', el, `${el.box.w}px icon`))
+    .filter((el) => el.tag === 'svg' && !el.inChart)
+    .map((el) => ({ el, size: el.cssSize ?? el.box }))
+    .filter(({ size }) => Math.abs(size.w - size.h) <= 0.5 && size.w <= 48)
+    .filter(({ size }) => !near(size.w, standard.iconSizesPx))
+    .map(({ el, size }) => violation('icon.size', el, `${size.w}px icon`))
 }

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import date
 from pathlib import Path
@@ -112,7 +113,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         json.dumps(ledger(found, reason=args.reason, today=date.today()), indent=1) + "\n",
         encoding="utf-8",
     )
-    print(f"{len(found)} gaps written to {GAPS.name}")
+    sys.stdout.write(f"{len(found)} gaps written to {GAPS.name}\n")
     return 0
 
 

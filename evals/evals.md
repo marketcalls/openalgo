@@ -417,18 +417,22 @@ a new break of its own rule, so two more checks hold the line:
   `evals/design/gaps.json` does not list it, and names the component, its
   file and the rule. The list is recorded from a full run with
   `python -m evals.design.gaps` and only shrinks.
-- **The `*.violations` ratchets** hold each rule's count at the baseline.
+- **The `*.gaps` ratchets** hold each rule's count of gaps (a component
+  breaking it on a page) at the baseline. They count gaps, not violations,
+  because the gap list comes out the same on every run, while a raw count
+  can move by one when a page is read a frame earlier or later.
 
 ### Thresholds
 
 | threshold | kind | value | reason |
 |---|---|---|---|
 | every case passes, known failures aside | gate (not hard) | 100 percent | a design gap costs a trader time and trust, not money |
-| accessibility, trading data and layout counts | ratchet | target 0 by 2027-03-31 | contrast, focus, targets, axe, motion, numbers, P&L, states and layout first |
-| token, type, spacing, icon and component counts | ratchet | target 0 by 2027-06-30 | the rest of DESIGN.md |
+| accessibility, trading data and layout `*.gaps` | ratchet | target 0 by 2027-03-31 | contrast, focus, targets, axe, motion, numbers, P&L, states and layout first |
+| token, type, spacing, icon and component `*.gaps` | ratchet | target 0 by 2027-06-30 | the rest of DESIGN.md |
 | `new-gaps.open_gaps` | ratchet | target 0 by 2027-06-30 | the gaps list only shrinks |
 | `static-audit.*` | ratchet | target 0 by 2027-06-30 | the source counts of docs/design/ui-audit.md |
 | `suite.coverage.unmocked_endpoints` | ratchet | target 0 | a page reading an endpoint with no fixture is measured half empty |
+| `suite.coverage.measured` | budget | at least 260 renders | every route renders and is measured in both themes; a route that stops rendering drops it |
 | `visual-regression.*.pixel_diff` | budget | at most 0.05 under ci, 0.005 under local | a moved, resized or recoloured element on a key page |
 
 ### Running it

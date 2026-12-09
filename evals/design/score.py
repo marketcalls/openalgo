@@ -175,6 +175,7 @@ def _rule_case(case: Mapping[str, Any], run: Run) -> CaseResult:
         measurements=[
             Measurement("violations", float(len(items)), "violations"),
             Measurement("pages", float(len(routes)), "pages"),
+            Measurement("gaps", float(len(gaps_in(items))), "gaps"),
         ],
         evidence="\n".join(place.line() for place in found[:LOCATIONS_IN_EVIDENCE]),
         artifacts=_shots_for(found, run.results.get("shots", {}), run.shots_prefix),

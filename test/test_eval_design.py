@@ -117,7 +117,11 @@ class TestScore:
         ]
         assert case.artifacts == ["evidence/design/shots/positions--light--loaded--390.jpg"]
         assert case.issues == [1507]
-        assert {m.name: m.value for m in case.measurements} == {"violations": 3.0, "pages": 2.0}
+        assert {m.name: m.value for m in case.measurements} == {
+            "violations": 3.0,
+            "pages": 2.0,
+            "gaps": 2.0,
+        }
 
     def test_a_rule_case_with_nothing_found_passes(self):
         case = scored("contrast.text", [violation()])

@@ -61,6 +61,8 @@ export interface ElementSnap {
   size?: string
   role?: string
   box: Box
+  /** An svg's CSS width and height, which a rotation does not change. */
+  cssSize?: { w: number; h: number }
   text?: string
   textBox?: Box
   /** The lines its own text wraps onto, when more than one. */
