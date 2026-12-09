@@ -41,8 +41,20 @@ fix, live in [docs/releases](releases/).
   provider it is about to link, and links them only when you press Connect.
 - **A sign-in that stops working says so.** The connector is marked Sign-in
   expired with a Reconnect button. When the agent needs a connector that is
-  not signed in, the chat shows a card linking to its page, and an unattended
-  run's inbox line links there too.
+  not signed in, the chat shows a card to sign in from there, and an
+  unattended run's inbox line links to the connector's page.
+
+### Agent: a scheduled routine can trade on its own
+
+- **Turn on "May trade on its own"** for a scheduled routine on its bot's
+  Routines page, once it may offer orders. Its scheduled runs then place,
+  change and cancel orders without waiting for you, up to 10 order calls a run.
+- **Your risk limits still apply**, the agent's trading switch still has to be
+  on, every order is in the audit log under the routine, and order alerts reach
+  you as usual.
+- **Everything else still asks you**: a connector action, a run you start with
+  Run now, and any webhook or event routine. Changing the routine's task or
+  schedule from a chat turns trading on its own off until you turn it back on.
 
 ### Agent connectors: slow tools are waited for and never sent twice
 

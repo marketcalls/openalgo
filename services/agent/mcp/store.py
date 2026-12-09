@@ -49,7 +49,6 @@ from database import agent_db
 from database.agent_vault import VaultUnavailable
 from services.agent.mcp import modules as mcp_modules
 from services.agent.mcp import permissions as perms
-from services.agent.mcp import tool_names as tool_rules
 from services.agent.mcp.registry import (
     SOURCE_BUILTIN,
     SOURCE_CUSTOM,

@@ -76,6 +76,7 @@ export interface RoutineDraft {
   symbol: string
   webSearch: boolean
   trading: boolean
+  tradesAlone: boolean
 }
 
 const IST_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' })
@@ -101,6 +102,7 @@ export function newDraft(now: Date = new Date()): RoutineDraft {
     symbol: '',
     webSearch: true,
     trading: false,
+    tradesAlone: false,
   }
 }
 
@@ -116,6 +118,7 @@ export function draftOf(routine: Routine, now: Date = new Date()): RoutineDraft 
     symbol: event?.symbol ?? '',
     webSearch: options.web_search,
     trading: options.trading_enabled,
+    tradesAlone: options.may_trade === true,
   }
   if (!schedule) return draft
   const [date, time] =
@@ -132,12 +135,21 @@ export function draftOf(routine: Routine, now: Date = new Date()): RoutineDraft 
   }
 }
 
+/** Whether the draft's runs would trade on its own: a scheduled routine that may offer orders. */
+export function tradesAlone(draft: RoutineDraft): boolean {
+  return draft.trigger === 'schedule' && draft.trading && draft.tradesAlone
+}
+
 export function valuesOf(draft: RoutineDraft): RoutineValues {
   const values: RoutineValues = {
     name: draft.name.trim(),
     task: draft.task.trim(),
     trigger: draft.trigger,
-    options: { web_search: draft.webSearch, trading_enabled: draft.trading },
+    options: {
+      web_search: draft.webSearch,
+      trading_enabled: draft.trading,
+      ...(tradesAlone(draft) ? { may_trade: true } : {}),
+    },
   }
   if (draft.trigger === 'event') {
     return { ...values, event: { on: draft.eventOn, symbol: draft.symbol.trim().toUpperCase() } }

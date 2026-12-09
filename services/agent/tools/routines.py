@@ -32,6 +32,8 @@ class RoutinesToolkit(OpenAlgoToolkit):
 
     def _line(self, routine: dict[str, Any]) -> str:
         state = "on" if routine["enabled"] else "paused"
+        if (routine.get("options") or {}).get("may_trade"):
+            state += ", trades on its own"
         return f"#{routine['id']} {routine['name']} ({state}): {routines.described(routine)}"
 
     def routine_manage(
@@ -159,10 +161,20 @@ class RoutinesToolkit(OpenAlgoToolkit):
             values = routines.checked(asked, creating=False, trigger=owned["trigger"])
         except routines.RoutineRefusal as refusal:
             return self._reply(f"Not changed. {refusal}")
+        stopped = bool((owned.get("options") or {}).get("may_trade")) and (
+            "task" in values or "schedule" in values
+        )
+        if stopped:
+            values["options"] = routines.trades_alone_switched_off(owned["options"])
         changed, error = agent_db.update_routine(
             number, str(self.user_id), self._with_search_words(values)
         )
         if changed is None:
             return self._reply(f"Not changed. {error}")
         events.routines_changed()
+        if stopped:
+            return self._reply(
+                f"Now {self._line(changed)}. It no longer trades on its own: the trader "
+                "turns that back on in the Routines page."
+            )
         return self._reply(f"Now {self._line(changed)}.")

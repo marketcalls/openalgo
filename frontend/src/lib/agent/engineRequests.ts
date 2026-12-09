@@ -25,7 +25,13 @@ export interface AgentEngineRequest {
 
 type Loose<T> = { [K in keyof T]?: unknown }
 
-const SOURCES: readonly EngineRequestSource[] = ['user', 'timeout', 'disconnect', 'turn_end']
+const SOURCES: readonly EngineRequestSource[] = [
+  'user',
+  'routine',
+  'timeout',
+  'disconnect',
+  'turn_end',
+]
 
 function text(value: unknown): string {
   return typeof value === 'string' ? value : ''

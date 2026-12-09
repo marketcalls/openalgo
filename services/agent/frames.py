@@ -372,6 +372,10 @@ class EngineRequest(Frame):
         expires_at: Epoch seconds after which the request is denied.
         paper: The order goes to the sandbox because the chat's bot trades on
             paper, whatever the platform's mode.
+        answered_by: ``routine`` when the run is a routine's that trades on its
+            own and the routine allowed the order before this frame was sent,
+            so it waits on nobody and its resolved frame follows; None while it
+            waits for the trader.
     """
 
     FRAME_TYPE: ClassVar[str] = "engine_request"
@@ -386,6 +390,7 @@ class EngineRequest(Frame):
     missing: list[str]
     expires_at: float
     paper: bool = False
+    answered_by: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -396,8 +401,8 @@ class EngineRequestResolved(Frame):
         run_id: The engine turn.
         request_id: The request answered.
         decision: ``allow`` or ``deny``.
-        source: ``user``, ``timeout``, ``disconnect`` or ``turn_end``. Every
-            source but ``user`` is a deny.
+        source: ``user``, ``routine``, ``timeout``, ``disconnect`` or
+            ``turn_end``. Every source but ``user`` and ``routine`` is a deny.
     """
 
     FRAME_TYPE: ClassVar[str] = "engine_request_resolved"

@@ -17,7 +17,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from database import agent_db
-from services.agent import events, inbox, live_turns
+from services.agent import events, inbox, live_turns, routine_trading
 from services.agent import routine_schedule as schedules
 from services.agent import routine_triggers as triggers
 from services.agent.journal import DAY_ZONE as IST
@@ -94,6 +94,27 @@ def _schedule(raw: Any, now_utc: datetime | None) -> dict[str, Any]:
     return schedule.to_dict()
 
 
+def _options(raw: Any, kind: str) -> dict[str, Any]:
+    options = raw if isinstance(raw, Mapping) else {}
+    trading = bool(options.get("trading_enabled", False))
+    found: dict[str, Any] = {
+        "web_search": options.get("web_search", True) is not False,
+        "trading_enabled": trading,
+    }
+    if options.get("may_trade") is True:
+        if kind != "schedule":
+            raise RoutineRefusal("Only a scheduled routine may trade on its own.")
+        if not trading:
+            raise RoutineRefusal("A routine trades on its own only when it may offer orders.")
+        found["may_trade"] = True
+    return found
+
+
+def trades_alone_switched_off(options: Mapping[str, Any]) -> dict[str, Any]:
+    """A routine's ``options`` with its switch to trade on its own off."""
+    return {key: value for key, value in options.items() if key != "may_trade"}
+
+
 def _when(
     values: Mapping[str, Any], creating: bool, kind: str, now_utc: datetime | None
 ) -> dict[str, Any]:
@@ -137,16 +158,12 @@ def checked(
         found["name"] = " ".join(_text(values.get("name"), "name", NAME_CHARS).split())
     if creating or "task" in values:
         found["task"] = _text(values.get("task"), "task", TASK_CHARS)
-    found.update(_when(values, creating, _trigger(values, None if creating else trigger), now_utc))
+    kind = _trigger(values, None if creating else trigger)
+    found.update(_when(values, creating, kind, now_utc))
     if "enabled" in values:
         found["enabled"] = bool(values["enabled"])
     if creating or "options" in values:
-        raw = values.get("options")
-        options = raw if isinstance(raw, Mapping) else {}
-        found["options"] = {
-            "web_search": options.get("web_search", True) is not False,
-            "trading_enabled": bool(options.get("trading_enabled", False)),
-        }
+        found["options"] = _options(values.get("options"), kind)
     return found
 
 
@@ -163,13 +180,21 @@ def _ist_label(when_utc: datetime) -> str:
     return f"{local:%H:%M} IST on {local:%a} {local.day} {local:%b}"
 
 
-def opening(name: str, task: str, scheduled_for: datetime, now_utc: datetime) -> str:
-    """The message a run's turn starts with."""
+def opening(
+    name: str, task: str, scheduled_for: datetime, now_utc: datetime, *, alone: bool = False
+) -> str:
+    """The message a run's turn starts with; ``alone`` for a run that trades on its own."""
     text = f"[Routine] {name}, the run for {_ist_label(scheduled_for)}. Task: {task}"
     late = now_utc - scheduled_for
     if late > timedelta(minutes=2):
         minutes = int(late.total_seconds() // 60)
         text += f" (started {minutes} minutes after its time)"
+    if alone:
+        text += (
+            f"\nThe trader lets this routine trade on its own: up to "
+            f"{routine_trading.CALLS_PER_RUN} order calls in this run go through without "
+            "waiting for their approval, and the risk limits still apply."
+        )
     return text
 
 
@@ -252,9 +277,12 @@ def start_run(run: Run, start_turn: TurnStarter, now: datetime) -> TurnStart:
     if chat is None:
         outcome = TurnStart(reason=error or "Could not open the run's chat.")
     else:
-        message = run.opening or opening(run.name, run.task, run.scheduled_for, now)
+        alone = routine_trading.trades_alone(run.options, run.source)
+        message = run.opening or opening(run.name, run.task, run.scheduled_for, now, alone=alone)
+        options = {**run.options, "search_words": run.search_words}
+        if alone:
+            options[routine_trading.OPTION] = run.routine_id
         try:
-            options = {**run.options, "search_words": run.search_words}
             outcome = start_turn(run.user_id, chat["id"], message, options, ORIGIN)
         except Exception:
             logger.exception("Could not start a run of routine %s", run.routine_id)

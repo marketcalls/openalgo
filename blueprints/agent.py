@@ -75,7 +75,6 @@ from database.auth_db import get_api_key_for_tradingview
 from database.settings_db import get_analyze_mode
 from limiter import limiter
 from services.agent import attachments as agent_attachments
-from services.agent import channels as agent_channels
 from services.agent import (
     backup_model,
     bot_file,
@@ -101,6 +100,7 @@ from services.agent import (
     quick_model,
     routine_calls,
     routine_schedule,
+    routine_trading,
     routine_triggers,
     routines,
     spend_cap,
@@ -109,6 +109,7 @@ from services.agent import (
     watches,
     whatsapp_chat,
 )
+from services.agent import channels as agent_channels
 from services.agent import events as agent_events
 from services.agent import settings as agent_settings
 from services.agent import stream as agent_stream
@@ -4776,6 +4777,7 @@ class _TurnRecorder:
         "_ui",
         "_usage",
         "_viz",
+        "confirm",
         "notices",
         "paused",
         "run_id",
@@ -4793,6 +4795,7 @@ class _TurnRecorder:
         self.run_id: str = ""
         self.session_id: str = ""
         self.paused: bool = False
+        self.confirm: dict[str, Any] | None = None
         self._open: dict[str, dict[str, Any]] = {}
         self._ui: list[str] = []
         self._usage: dict[str, Any] | None = None
@@ -4844,6 +4847,7 @@ class _TurnRecorder:
             self.notices.append(payload)
         elif kind == "confirm":
             self.paused = True
+            self.confirm = payload
             self.notices.append(payload)
         elif kind in ("engine_request", "engine_request_resolved", Question.FRAME_TYPE):
             self.notices.append(payload)
@@ -5007,10 +5011,15 @@ def _cancel_api_run(run_id: str | None) -> None:
 
 @dataclass(frozen=True)
 class _Unattended:
-    """A turn the server started: where it came from and the message it opened with."""
+    """A turn the server started: where it came from and the message it opened with.
+
+    ``allowance`` is a scheduled routine's run that trades on its own: the
+    order calls it may still approve itself.
+    """
 
     origin: str
     opening: str
+    allowance: routine_trading.Allowance | None = None
 
 
 def _stream_response(
@@ -5033,14 +5042,14 @@ def _stream_response(
     nobody follows it. When it ends, the oldest question waiting in the
     conversation is sent, and an ``unattended`` turn leaves its inbox line.
     """
+    if unattended is not None and unattended.allowance is not None:
+        chunks = _routine_answers(chunks, unattended.allowance, username)
     turn = live_turns.begin(
         conversation_id, username, keep_unwatched=surface == "chat", cancel=cancel
     )
+    approved: list[tuple[tuple[str, str], ...]] = []
 
-    def recorded() -> None:
-        turn.mark_answered()
-        if on_recorded is not None:
-            on_recorded()
+    def leave_inbox_line() -> None:
         if unattended is not None:
             inbox.turn_ended(
                 username,
@@ -5052,15 +5061,128 @@ def _stream_response(
                 link=recorder.connector_page(),
             )
 
+    def recorded() -> None:
+        turn.mark_answered()
+        if on_recorded is not None:
+            on_recorded()
+        calls = _approved_alone(recorder, unattended)
+        if calls is None:
+            leave_inbox_line()
+        else:
+            approved.append(calls)
+
+    def then(ended: live_turns.LiveTurn) -> None:
+        if not approved:
+            _send_next_queued(ended)
+        elif unattended is None or not _resume_alone(
+            username, conversation_id, recorder, unattended, approved[0]
+        ):
+            leave_inbox_line()
+
     follower = turn.drive(
         _record_stream(chunks, recorder, conversation_id, username, ticket, recorded),
         wrap=_carried,
-        then=_send_next_queued,
+        then=then,
     )
     response = Response(follower, mimetype="text/event-stream")
     for header, value in SSE_HEADERS.items():
         response.headers[header] = value
     return response
+
+
+def _routine_answers(
+    chunks: Iterable[str], allowance: routine_trading.Allowance, username: str
+) -> Iterator[str]:
+    """``chunks``, each engine order request a trading routine may approve allowed first.
+
+    The request is allowed before it is passed on, and passed on marked as
+    answered by the routine, because a turn nobody follows is given up as soon
+    as a request in it waits on the trader.
+    """
+    try:
+        for chunk in chunks:
+            yield _allowed_by_routine(chunk, allowance, username)
+    finally:
+        close = getattr(chunks, "close", None)
+        if close is not None:
+            close()
+
+
+def _allowed_by_routine(chunk: str, allowance: routine_trading.Allowance, username: str) -> str:
+    """``chunk``, or the engine order request in it allowed by the routine and marked so."""
+    if not chunk.startswith("data: ") or '"engine_request"' not in chunk:
+        return chunk
+    try:
+        frame = json.loads(chunk[6:])
+    except ValueError:
+        return chunk
+    if not (
+        isinstance(frame, dict)
+        and frame.get("type") == "engine_request"
+        and routine_trading.engine_order(frame)
+        and allowance.take(1)
+    ):
+        return chunk
+    try:
+        engine_approvals.allow_for_routine(
+            str(frame["run_id"]),
+            str(frame["request_id"]),
+            user_id=username,
+            actor=allowance.actor,
+            note=routine_trading.NOTE,
+        )
+    except (engine_approvals.UnknownRequest, engine_approvals.AlreadyAnswered):
+        logger.warning("A routine's order request had already ended")
+        return chunk
+    return sse({**frame, "answered_by": str(engine_approvals.Source.ROUTINE)})
+
+
+def _approved_alone(
+    recorder: _TurnRecorder, unattended: _Unattended | None
+) -> tuple[tuple[str, str], ...] | None:
+    """The calls a trading routine's run paused on and approves itself, if it may."""
+    if unattended is None or unattended.allowance is None or recorder.confirm is None:
+        return None
+    calls = routine_trading.order_calls(recorder.confirm)
+    if calls is None or not unattended.allowance.take(len(calls)):
+        return None
+    return calls
+
+
+def _resume_alone(
+    username: str,
+    conversation_id: int,
+    recorder: _TurnRecorder,
+    unattended: _Unattended,
+    calls: tuple[tuple[str, str], ...],
+) -> bool:
+    """Resume a trading routine's run on the order calls it approved; False when it cannot."""
+    confirm = recorder.confirm or {}
+    body = {
+        "run_id": str(confirm.get("run_id") or ""),
+        "session_id": str(confirm.get("session_id") or ""),
+        "conversation_id": conversation_id,
+        "decisions": [{"id": call_id, "approved": True, "tool": tool} for call_id, tool in calls],
+        "surface": "chat",
+        "web_search": True,
+        "trading_enabled": True,
+    }
+
+    def start(ticket: stream_registry.StreamTicket):
+        api_key, error = _preconditions_for(username, api_model=False)
+        if error:
+            return error
+        return _resume_paused_run(ticket, username, api_key, body, unattended=unattended)
+
+    try:
+        answer = _with_stream_slot(start)
+    except Exception:
+        logger.exception("Could not resume a routine's run in conversation %s", conversation_id)
+        return False
+    if isinstance(answer, Response) and answer.is_streamed:
+        answer.close()
+        return True
+    return False
 
 
 def _carried[**P, R](work: Callable[P, R]) -> Callable[P, R]:
@@ -5137,6 +5259,15 @@ def _refused_turn(answer: Any) -> TurnStart:
     )
 
 
+def _allowance_of(
+    options: Mapping[str, Any], origin: str | None
+) -> routine_trading.Allowance | None:
+    routine_id = options.get(routine_trading.OPTION)
+    if origin != routines.ORIGIN or type(routine_id) is not int:
+        return None
+    return routine_trading.Allowance(routine_id)
+
+
 def _start_server_turn(
     user_id: str,
     conversation_id: int,
@@ -5146,6 +5277,7 @@ def _start_server_turn(
 ) -> Any:
     """Start a turn no request asked for: the streamed response, or the refusal."""
     search_words = str(options.get("search_words") or "")
+    allowance = _allowance_of(options, origin)
     body = {
         "message": message,
         "conversation_id": conversation_id,
@@ -5159,7 +5291,13 @@ def _start_server_turn(
         if error:
             return error
         return _start_chat_turn(
-            ticket, user_id, api_key, body, origin=origin, search_words=search_words
+            ticket,
+            user_id,
+            api_key,
+            body,
+            origin=origin,
+            search_words=search_words,
+            allowance=allowance,
         )
 
     return _with_stream_slot(start)
@@ -5934,11 +6072,13 @@ def _start_chat_turn(
     *,
     origin: str | None = None,
     search_words: str = "",
+    allowance: routine_trading.Allowance | None = None,
 ):
     """Start one turn from a ``/chat/stream`` body: its SSE response, or an error response.
 
     ``origin`` marks a message the server wrote, such as a check-back's, and
     ``search_words`` are what the trader typed that such a turn searches with.
+    ``allowance`` is a run of a routine that trades on its own.
     """
     message = str(body.get("message") or "").strip()
     if not message:
@@ -5986,6 +6126,7 @@ def _start_chat_turn(
                 web_search=web_search,
                 turn_bot=turn_bot,
                 origin=origin,
+                allowance=allowance,
             ),
         )
     gate = _api_model_gate(surface)
@@ -6136,7 +6277,7 @@ def _start_chat_turn(
             _noticed_chat(conversation_id, username, turn_bot, body.get("model_id")),
         ),
         surface=surface,
-        unattended=None if origin is None else _Unattended(origin, message),
+        unattended=None if origin is None else _Unattended(origin, message, allowance),
     )
 
 
@@ -6482,6 +6623,7 @@ class _EngineAsk:
     web_search: bool
     turn_bot: _TurnBot
     origin: str | None = None
+    allowance: routine_trading.Allowance | None = None
 
 
 def _engine_refusal(exc: engine_chat.EngineRefusal):
@@ -6904,7 +7046,9 @@ def _engine_chat_turn(
             ),
             surface=ask.surface,
             cancel=cancel,
-            unattended=None if ask.origin is None else _Unattended(ask.origin, ask.message),
+            unattended=(
+                None if ask.origin is None else _Unattended(ask.origin, ask.message, ask.allowance)
+            ),
         )
     except BaseException:
         run.abandon()
@@ -6942,9 +7086,17 @@ def _chat_confirm_body(ticket: stream_registry.StreamTicket):
 
 
 def _resume_paused_run(
-    ticket: stream_registry.StreamTicket, username: str, api_key: str, body: dict
+    ticket: stream_registry.StreamTicket,
+    username: str,
+    api_key: str,
+    body: dict,
+    *,
+    unattended: _Unattended | None = None,
 ):
     """Resume ``username``'s paused run with the decisions in ``body``, from any surface.
+
+    ``unattended`` is a routine's run resumed on the calls it approved itself:
+    its approvals go in the audit trail under the routine.
 
     409 while another resume of the same run is going, so the page and a chat
     app answering at once cannot both confirm its calls.
@@ -7047,6 +7199,7 @@ def _resume_paused_run(
         # The human decision is recorded before the run is resumed, so an
         # approval is in the trail even if the resumed run then fails. The audit
         # writer swallows its own failures; it never blocks a trade.
+        decider = unattended.allowance if unattended is not None else None
         for call_id, approved in decisions.items():
             audit.record_decision(
                 tool_names.get(call_id) or "pending_tool",
@@ -7054,8 +7207,8 @@ def _resume_paused_run(
                 args={"tool_call_id": call_id},
                 conversation_id=conversation_id,
                 run_id=run_id,
-                actor=username,
-                note=note,
+                actor=decider.actor if decider else username,
+                note=routine_trading.NOTE if decider else note,
             )
 
         recorder = _TurnRecorder()
@@ -7086,6 +7239,7 @@ def _resume_paused_run(
                 _noticed_chat(conversation_id, username, turn_bot, turn_bot.model_id),
             ),
             surface=surface,
+            unattended=unattended,
         )
     except BaseException:
         agent_stream.release_resume(run_id)
