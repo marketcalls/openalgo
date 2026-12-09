@@ -34,11 +34,7 @@ function SignInHere({ card, signInKey }: { card: Card; signInKey: string }) {
   const target = { key: signInKey, title: card.title }
   const signIn = useMcpSignIn(target, () => setSignedIn(true))
   if (signedIn) {
-    return (
-      <p role="status" className="text-sm">
-        Signed in to {card.title}. Ask again.
-      </p>
-    )
+    return <output className="block text-sm">Signed in to {card.title}. Ask again.</output>
   }
   const busy = signIn.start.isPending || signIn.flow?.state === 'waiting'
   return (
