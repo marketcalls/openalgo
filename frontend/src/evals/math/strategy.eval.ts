@@ -32,6 +32,8 @@ interface TableTemplate {
 interface TemplateTable {
   spot: number
   lotSize: number
+  expiry: string
+  valuedAt: string
   days: number
   ivPct: number
   multiExpiry: string[]
@@ -39,9 +41,8 @@ interface TemplateTable {
 }
 
 const table = mathData<TemplateTable>('strategy_templates')
-const EXPIRY = '30DEC26'
-/** 15:30 IST on 23 Dec 2026, a week before the expiry close. */
-const NOW = new Date(Date.UTC(2026, 11, 23, 10, 0, 0))
+const EXPIRY = table.expiry
+const NOW = new Date(table.valuedAt)
 const STEPS = 240
 
 function strategyLegs(template: TableTemplate): StrategyLeg[] {
@@ -117,3 +118,19 @@ for (const template of table.templates) {
     if (pop !== null) record('probability_of_profit', pop, template.expected.probabilityOfProfit)
   })
 }
+
+interface DatedLeg {
+  root: string
+  series: string
+  expiry: string
+  at: string
+  days: number
+}
+
+test('frontend-expiry-close-dated', ({ task }) => {
+  const record = recorder(task.meta)
+  for (const leg of mathData<{ legs: DatedLeg[] }>('expiry_close').legs) {
+    const name = `days_${leg.series}_${leg.root}_${leg.expiry}_${leg.at.slice(5, 16).replace(/[-:T]/g, '')}`
+    record(name, daysToExpiry(leg.expiry, new Date(leg.at)), leg.days, 'days')
+  }
+})

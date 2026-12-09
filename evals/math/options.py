@@ -17,6 +17,7 @@ from evals.common.results import SuiteResult
 from evals.common.world import prepare
 from evals.math import chain, reference, vectors
 from evals.math.cases import Check, Spec, contract, load, run_suite, seed_symbols, swapped
+from evals.math.expiry_data import DATED_CLOSES, INDEX_EXPIRY_DAY, STOCK_EXPIRY_DAY, WEEK_OUT, Leg
 
 BLACK76 = "option-pricing-input-wrong"
 NUMERIC = "numeric-edge-unguarded"
@@ -147,52 +148,51 @@ def _vector(name: str) -> Mapping[str, Any]:
     return next(item for item in _vectors() if item["id"] == name)
 
 
-def _single_leg(
-    minutes_to_expiry: int, strike: float, kind: str, sigma: float
-) -> tuple[dict[str, Any], dict[str, float]]:
-    """``calculate_greeks`` on a NIFTY option ``minutes_to_expiry`` before its cut-off, with the reference answer."""
-    from datetime import timedelta
-
+def _single_leg(leg: Leg) -> tuple[dict[str, Any], dict[str, float]]:
+    """The service's answer for ``leg`` and the reference's, the time left taken from the dated close."""
     import services.option_greeks_service as greeks
 
-    expiry_moment = chain.NOW + timedelta(minutes=minutes_to_expiry)
-    expiry_code = expiry_moment.strftime("%d%b%y").upper()
-    cutoff = f"{expiry_moment.hour:02d}:{expiry_moment.minute:02d}"
-    forward = 24000.0
-    flag = "c" if kind == "CE" else "p"
-    expected = reference.black76(
-        reference.Option(
-            flag, forward, strike, minutes_to_expiry / vectors.MINUTES_PER_YEAR, 0.0, sigma
-        )
-    )
-    with chain.frozen_greeks_clock():
+    option = reference.Option("c", leg.forward, leg.strike, leg.years, 0.0, leg.sigma)
+    expected = reference.black76(option)
+    with chain.frozen_greeks_clock(leg.at):
         ok, response, _ = greeks.calculate_greeks(
-            option_symbol=f"NIFTY{expiry_code}{int(strike)}{kind}",
+            option_symbol=leg.symbol,
             exchange="NFO",
-            spot_price=forward,
+            spot_price=leg.forward,
             option_price=expected["price"],
             interest_rate=0.0,
-            expiry_time=cutoff,
         )
     if not ok:
-        raise AssertionError(f"calculate_greeks refused the leg: {response.get('message')}")
-    return response, dict(expected, iv=sigma * 100)
+        raise AssertionError(f"calculate_greeks refused {leg.symbol}: {response.get('message')}")
+    return response, dict(expected, iv=leg.sigma * 100, days=leg.days)
 
 
 def check_server_single_leg(check: Check) -> None:
     """The single-leg route, through symbol parsing and the clock, a week before expiry."""
-    response, expected = _single_leg(7 * 1440, 24200.0, "CE", 0.15)
+    response, expected = _single_leg(WEEK_OUT)
     check.near("iv", response["implied_volatility"], expected["iv"], "%")
     for field in ("delta", "gamma", "theta", "vega", "rho"):
         check.near(field, response["greeks"][field], expected[field])
 
 
-def check_server_expiry_day(check: Check) -> None:
-    """Ten minutes before the cut-off, IV and Greeks still come from the real time left."""
-    response, expected = _single_leg(10, 24000.0, "CE", 0.15)
-    check.near("iv", response["implied_volatility"], expected["iv"], "%")
-    check.near("gamma", response["greeks"]["gamma"], expected["gamma"])
-    check.note(f"days_to_expiry reported {response['days_to_expiry']}")
+def expiry_day(leg: Leg) -> Callable[[Check], None]:
+    """Ten minutes before the dated close, IV and gamma still come from the real time left."""
+
+    def body(check: Check) -> None:
+        response, expected = _single_leg(leg)
+        check.near("days_to_expiry", response["days_to_expiry"], expected["days"], "days")
+        check.near("iv", response["implied_volatility"], expected["iv"], "%")
+        check.near("gamma", response["greeks"]["gamma"], expected["gamma"])
+
+    return body
+
+
+def check_dated_expiry_close(check: Check) -> None:
+    """Days to expiry two days out, in each window of the dated close, for index and stock series."""
+    for leg in DATED_CLOSES:
+        response, expected = _single_leg(leg)
+        name = f"days_to_expiry_{leg.root}_{leg.expiry}"
+        check.near(name, response["days_to_expiry"], expected["days"], "days")
 
 
 @contextmanager
@@ -459,9 +459,24 @@ def specs() -> list[Spec]:
         ),
         Spec(
             "server-greeks-expiry-day",
-            "On expiry day the server and the option chain page must read the same IV from the same price; a time floor makes the server's IV wrong in the last hour.",
+            "Ten minutes before an index series closes the server must solve with the time left; a floor of 0.0001 years makes its IV wrong in the last hour.",
             NUMERIC,
-            check_server_expiry_day,
+            expiry_day(INDEX_EXPIRY_DAY),
+            (2695,),
+        ),
+        Spec(
+            "server-greeks-expiry-day-stock",
+            "From 7 Dec 2026 a stock series trades to 15:45 on expiry day; at 15:35 it still has ten minutes left, not none.",
+            NUMERIC,
+            expiry_day(STOCK_EXPIRY_DAY),
+            (2695,),
+        ),
+        Spec(
+            "server-expiry-close-dated",
+            "Days to expiry follow the dated close: 15:30 before 3 Aug 2026, 15:40 to 6 Dec, then 15:30 for index and 15:45 for stock series.",
+            NUMERIC,
+            check_dated_expiry_close,
+            (2695,),
         ),
         Spec(
             "max-pain",

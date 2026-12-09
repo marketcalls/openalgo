@@ -6,7 +6,7 @@ import json
 import math
 import subprocess
 import sys
-from datetime import date
+from datetime import date, time
 from pathlib import Path
 
 import pytest
@@ -83,6 +83,19 @@ class TestReference:
 
     def test_an_exact_tie_has_two_nearest_ticks(self):
         assert [float(t) for t in reference.nearest_tick(24000.025, 0.05)] == [24000.0, 24000.05]
+
+    @pytest.mark.parametrize(
+        ("day", "series", "close"),
+        [
+            (date(2026, 8, 2), "stock", time(15, 30)),
+            (date(2026, 8, 3), "index", time(15, 40)),
+            (date(2026, 12, 6), "stock", time(15, 40)),
+            (date(2026, 12, 7), "index", time(15, 30)),
+            (date(2026, 12, 7), "stock", time(15, 45)),
+        ],
+    )
+    def test_the_expiry_close_follows_the_dated_rule(self, day, series, close):
+        assert reference.expiry_close(day, series) == close
 
 
 def test_the_committed_tables_are_what_the_reference_writes():

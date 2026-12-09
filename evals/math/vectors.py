@@ -14,6 +14,7 @@ from typing import Any
 
 from evals.math import (
     chain,
+    expiry_data,
     fills,
     formatting,
     indicators_data,
@@ -156,6 +157,7 @@ def tables() -> dict[str, Any]:
             "points": parity_table(),
         },
         "option_chain": chain.table(),
+        "expiry_close": expiry_data.table(),
         "fill_sequences": fills.table(),
         "indicators": indicators_data.table(),
         "portfolio": portfolio_data.table(),

@@ -12,51 +12,51 @@
     },
     {
       "measurement": "frontend-strategy-norm-cdf.max_error",
-      "abs": 7.5e-8,
+      "abs": 7.5e-08,
       "reason": "Abramowitz and Stegun 7.1.26 bounds the erf error by 1.5e-7, so the normal CDF built on it is within 7.5e-8; more means the formula was copied wrong."
     },
     {
       "measurement": "frontend-black76-*.iv",
-      "abs": 1e-5,
+      "abs": 1e-05,
       "reason": "The solver stops when the price is within 1e-8, which on the lowest-vega vector is under 1e-6 of a percent of IV."
     },
     {
       "measurement": "frontend-black76-*.delta",
-      "abs": 1e-9,
-      "rel": 1e-7,
+      "abs": 1e-09,
+      "rel": 1e-07,
       "reason": "Greeks are priced at the solved IV, so they carry its 1e-8 price error; one part in ten million covers it."
     },
     {
       "measurement": "frontend-black76-*.gamma",
       "abs": 1e-12,
-      "rel": 1e-7,
+      "rel": 1e-07,
       "reason": "Greeks are priced at the solved IV, so they carry its 1e-8 price error."
     },
     {
       "measurement": "frontend-black76-*.theta",
-      "abs": 1e-9,
-      "rel": 1e-7,
+      "abs": 1e-09,
+      "rel": 1e-07,
       "reason": "Greeks are priced at the solved IV, so they carry its 1e-8 price error."
     },
     {
       "measurement": "frontend-black76-*.vega",
-      "abs": 1e-9,
-      "rel": 1e-7,
+      "abs": 1e-09,
+      "rel": 1e-07,
       "reason": "Greeks are priced at the solved IV, so they carry its 1e-8 price error."
     },
     {
       "measurement": "frontend-put-call-parity.iv_gap_max",
-      "abs": 1e-5,
+      "abs": 1e-05,
       "reason": "Each side's IV is solved to a price within 1e-8; two solves may differ by that, not by a visible amount."
     },
     {
       "measurement": "frontend-put-call-parity.delta_gap_max",
-      "abs": 1e-7,
+      "abs": 1e-07,
       "reason": "Call less put delta is the discount factor exactly at one volatility; the solver error moves it far less than 1e-7."
     },
     {
       "measurement": "frontend-iv-round-trip.iv_error_max",
-      "abs": 1e-5,
+      "abs": 1e-05,
       "reason": "The solver stops when the price is within 1e-8, about 1e-6 of a percent of IV on the lowest-vega point."
     },
     {
@@ -66,17 +66,17 @@
     },
     {
       "measurement": "frontend-template-*.breakeven_*",
-      "abs": 1e-6,
+      "abs": 1e-06,
       "reason": "An expiry payoff is piecewise linear, so a breakeven is an exact root; a millionth of a point is float noise."
     },
     {
       "measurement": "frontend-template-*.max_*",
-      "abs": 1e-6,
+      "abs": 1e-06,
       "reason": "Maximum profit and loss at expiry are sums of premiums and strike widths times quantity, exact to float noise; the unbounded flags are 0 or 1."
     },
     {
       "measurement": "frontend-template-*.probability_of_profit",
-      "abs": 3e-7,
+      "abs": 3e-07,
       "reason": "The Strategy Builder integrates with its 7.1.26 CDF, within 7.5e-8 per evaluation, and a payoff region adds up to four evaluations."
     },
     {
@@ -86,13 +86,18 @@
     },
     {
       "measurement": "frontend-tick-snap-*",
-      "abs": 1e-9,
+      "abs": 1e-09,
       "reason": "A snapped price must be the nearest tick multiple; 1e-9 only absorbs the binary form of a decimal price."
     },
     {
       "measurement": "frontend-live-pnl-*.total_*",
       "abs": 0.01,
       "reason": "Every fill is a whole quantity at a price in paise, so the total is exact to the paisa."
+    },
+    {
+      "measurement": "frontend-expiry-close-dated.days_*",
+      "abs": 1e-09,
+      "reason": "Days to expiry is a difference of two instants over 86400 seconds; anything past rounding means a wrong close time."
     }
   ],
   "known_failures": [
@@ -115,6 +120,11 @@
       "id": "frontend-tick-snap-below-paise",
       "issue": "no issue yet: frontend/src/lib/trading/format.ts:19 falls back to a 0.05 tick when the tick is over 1 percent of the price",
       "reason": "A currency option at 0.0175 on a 0.0025 tick snaps to 0, and 0.0725 to 0.05."
+    },
+    {
+      "id": "frontend-expiry-close-dated",
+      "issue": "#2695 (fix on branch fix/market-timings-dec-2026); frontend/src/lib/strategyMath.ts:1029 parseExpiryDate fixes the close at 15:30 IST",
+      "reason": "One fixed 15:30 close is ten minutes short from 3 Aug to 6 Dec 2026 and fifteen minutes short for stock series from 7 Dec 2026; a stock option at 15:35 on expiry day reads 0 days."
     }
   ]
 }

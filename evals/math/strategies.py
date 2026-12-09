@@ -17,6 +17,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from evals.math import reference
@@ -24,7 +25,9 @@ from evals.math import reference
 SPOT = 24000.0
 STEP = 50.0
 LOT = 75
-DAYS = 7
+EXPIRY = "30DEC26"
+VALUED_AT = datetime(2026, 12, 23, 15, 30, tzinfo=reference.IST)
+DAYS = (reference.expiry_instant(EXPIRY, "index") - VALUED_AT).total_seconds() / 86400
 SIGMA = 0.15
 YEARS = DAYS / 365.0
 INFINITE = "inf"
@@ -249,6 +252,8 @@ def template_table() -> dict[str, Any]:
         "spot": SPOT,
         "strikeStep": STEP,
         "lotSize": LOT,
+        "expiry": EXPIRY,
+        "valuedAt": VALUED_AT.isoformat(),
         "days": DAYS,
         "ivPct": SIGMA * 100,
         "bands": {"1": price_band(1.0), "2": price_band(2.0)},

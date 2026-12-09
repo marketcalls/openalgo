@@ -1,0 +1,53 @@
+{
+ "about": "Days to expiry at a fixed moment under the dated NSE and BSE expiry close (#2695). Written by python -m evals.math.vectors.",
+ "legs": [
+  {
+   "root": "NIFTY",
+   "series": "index",
+   "expiry": "28JUL26",
+   "at": "2026-07-26T12:00:00+05:30",
+   "closes": "2026-07-28T15:30:00+05:30",
+   "days": 2.1458333333333335
+  },
+  {
+   "root": "NIFTY",
+   "series": "index",
+   "expiry": "29SEP26",
+   "at": "2026-09-27T12:00:00+05:30",
+   "closes": "2026-09-29T15:40:00+05:30",
+   "days": 2.1527777777777777
+  },
+  {
+   "root": "NIFTY",
+   "series": "index",
+   "expiry": "29DEC26",
+   "at": "2026-12-27T12:00:00+05:30",
+   "closes": "2026-12-29T15:30:00+05:30",
+   "days": 2.1458333333333335
+  },
+  {
+   "root": "RELIANCE",
+   "series": "stock",
+   "expiry": "29DEC26",
+   "at": "2026-12-27T12:00:00+05:30",
+   "closes": "2026-12-29T15:45:00+05:30",
+   "days": 2.15625
+  },
+  {
+   "root": "NIFTY",
+   "series": "index",
+   "expiry": "29DEC26",
+   "at": "2026-12-29T15:20:00+05:30",
+   "closes": "2026-12-29T15:30:00+05:30",
+   "days": 0.006944444444444444
+  },
+  {
+   "root": "RELIANCE",
+   "series": "stock",
+   "expiry": "29DEC26",
+   "at": "2026-12-29T15:35:00+05:30",
+   "closes": "2026-12-29T15:45:00+05:30",
+   "days": 0.006944444444444444
+  }
+ ]
+}

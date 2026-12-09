@@ -17,8 +17,9 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, time
 from decimal import Decimal, localcontext
+from zoneinfo import ZoneInfo
 
 PRECISION = 60
 _PI = Decimal("3.14159265358979323846264338327950288419716939937510582097494459230781640628620899")
@@ -455,3 +456,27 @@ def cagr(returns: Sequence[float], periods: int = 252) -> float:
     """Compound growth per year, counting ``periods`` returns to the year."""
     growth = math.prod(1.0 + change for change in returns)
     return growth ** (periods / len(returns)) - 1.0
+
+
+IST = ZoneInfo("Asia/Kolkata")
+MONTHS = ("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
+#: NSE and BSE equity derivatives: the close on an expiry day, by date and series (#2695).
+CLOSE_UNTIL_2026_08_02 = time(15, 30)
+CLOSE_UNTIL_2026_12_06 = time(15, 40)
+INDEX_CLOSE_FROM_2026_12_07 = time(15, 30)
+STOCK_CLOSE_FROM_2026_12_07 = time(15, 45)
+
+
+def expiry_close(day: date, series: str) -> time:
+    """When an NSE or BSE option of ``series`` ("index" or "stock") stops trading on its expiry ``day``."""
+    if day < date(2026, 8, 3):
+        return CLOSE_UNTIL_2026_08_02
+    if day < date(2026, 12, 7):
+        return CLOSE_UNTIL_2026_12_06
+    return INDEX_CLOSE_FROM_2026_12_07 if series == "index" else STOCK_CLOSE_FROM_2026_12_07
+
+
+def expiry_instant(code: str, series: str) -> datetime:
+    """The IST moment an expiry such as ``30DEC26`` closes for ``series``."""
+    day = date(2000 + int(code[5:7]), MONTHS.index(code[2:5]) + 1, int(code[:2]))
+    return datetime.combine(day, expiry_close(day, series), tzinfo=IST)

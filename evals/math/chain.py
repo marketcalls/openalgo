@@ -27,8 +27,8 @@ STRIKE_STEP = 50.0
 NOW = datetime(2026, 12, 23, 15, 30, tzinfo=IST)
 MINUTES_PER_YEAR = 365 * 24 * 60
 
-#: Expiry code -> (days from NOW to the 15:30 cut-off, forward)
-EXPIRIES: dict[str, tuple[int, float]] = {"30DEC26": (7, 24060.0), "27JAN27": (35, 24300.0)}
+#: Expiry code -> forward; each closes when the dated rule in the reference says an index series does.
+EXPIRIES: dict[str, float] = {"30DEC26": 24060.0, "27JAN27": 24300.0}
 NEAR = "30DEC26"
 STRIKES: tuple[float, ...] = tuple(23500.0 + STRIKE_STEP * i for i in range(21))
 CALL_OI_LOTS: tuple[int, ...] = (
@@ -79,12 +79,16 @@ PUT_OI_LOTS: tuple[int, ...] = (
 )
 
 
+def days(expiry: str, now: datetime = NOW) -> float:
+    return (reference.expiry_instant(expiry, "index") - now).total_seconds() / 86400
+
+
 def years(expiry: str) -> float:
-    return EXPIRIES[expiry][0] * 1440 / MINUTES_PER_YEAR
+    return days(expiry) * 1440 / MINUTES_PER_YEAR
 
 
 def forward(expiry: str) -> float:
-    return EXPIRIES[expiry][1]
+    return EXPIRIES[expiry]
 
 
 def symbol(expiry: str, strike: float, kind: str) -> str:
@@ -134,23 +138,25 @@ def chain_response(
     }
 
 
-class FrozenClock(datetime):
-    """``datetime`` with ``now`` fixed at :data:`NOW`, for a module that reads the clock by that name."""
+def clock_at(moment: datetime) -> type[datetime]:
+    """``datetime`` with ``now`` fixed at ``moment``, for a module that reads the clock by that name."""
 
-    @classmethod
-    def now(cls, tz: Any = None) -> FrozenClock:
-        moment = NOW if tz is None else NOW.astimezone(tz)
-        stamp = moment if tz is not None else moment.replace(tzinfo=None)
-        return cls(
-            stamp.year,
-            stamp.month,
-            stamp.day,
-            stamp.hour,
-            stamp.minute,
-            stamp.second,
-            stamp.microsecond,
-            tzinfo=stamp.tzinfo,
-        )
+    class FrozenClock(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> FrozenClock:
+            stamp = moment.astimezone(tz) if tz is not None else moment.replace(tzinfo=None)
+            return cls(
+                stamp.year,
+                stamp.month,
+                stamp.day,
+                stamp.hour,
+                stamp.minute,
+                stamp.second,
+                stamp.microsecond,
+                tzinfo=stamp.tzinfo,
+            )
+
+    return FrozenClock
 
 
 class ChainFakes:
@@ -196,12 +202,12 @@ class ChainFakes:
 
 
 @contextmanager
-def frozen_greeks_clock() -> Iterator[None]:
-    """The greeks service reads :data:`NOW` for time to expiry."""
+def frozen_greeks_clock(moment: datetime = NOW) -> Iterator[None]:
+    """The greeks service reads ``moment`` for time to expiry."""
     import services.option_greeks_service as greeks
     from evals.math.cases import swapped
 
-    with swapped((greeks, "datetime", FrozenClock)):
+    with swapped((greeks, "datetime", clock_at(moment))):
         yield
 
 
@@ -230,9 +236,7 @@ def table() -> dict[str, Any]:
         "spot": SPOT,
         "sigma_pct": SIGMA * 100,
         "now": NOW.isoformat(),
-        "expiries": {
-            code: {"days": days, "forward": fwd} for code, (days, fwd) in EXPIRIES.items()
-        },
+        "expiries": {code: {"days": days(code), "forward": fwd} for code, fwd in EXPIRIES.items()},
         "total_ce_oi": sum(calls),
         "total_pe_oi": sum(puts),
         "pcr_oi": reference.put_call_ratio(sum(puts), sum(calls)),

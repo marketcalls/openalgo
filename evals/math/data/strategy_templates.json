@@ -3,7 +3,9 @@
  "spot": 24000.0,
  "strikeStep": 50.0,
  "lotSize": 75,
- "days": 7,
+ "expiry": "30DEC26",
+ "valuedAt": "2026-12-23T15:30:00+05:30",
+ "days": 7.0,
  "ivPct": 15.0,
  "bands": {
   "1": {

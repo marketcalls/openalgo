@@ -64,6 +64,12 @@ def expected_cases() -> list[FrontendCase]:
             FORMULA,
         ),
         FrontendCase(
+            "frontend-expiry-close-dated",
+            "The Strategy Builder's days to expiry follow the dated close, by date and by index or stock series.",
+            NUMERIC,
+            (2695,),
+        ),
+        FrontendCase(
             "frontend-indian-format",
             "Prices, percentages, strikes and compact OI read as Indian numbering writes them, at every grouping boundary.",
             FORMULA,
