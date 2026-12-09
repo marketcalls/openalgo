@@ -5,7 +5,9 @@
 
 import { Inbox as InboxIcon, X } from 'lucide-react'
 import { useState } from 'react'
+import { Link } from 'react-router'
 import type { BotListing, InboxLine } from '@/api/agent'
+import { isConnectorPage } from '@/components/agent/config/mcpConnectors'
 import { Button } from '@/components/ui/button'
 import {
   Sheet,
@@ -70,6 +72,7 @@ export function InboxButton({ bots, busy, onOpenChat }: InboxButtonProps) {
               setOpen(false)
               onOpenChat(conversationId)
             }}
+            onLeave={() => setOpen(false)}
           />
         </SheetContent>
       </Sheet>
@@ -82,9 +85,11 @@ interface InboxListProps {
   bots: BotListing
   busy?: boolean
   onOpenChat: (conversationId: number) => void
+  /** A line's link to another OpenAlgo page was followed. */
+  onLeave?: () => void
 }
 
-export function InboxList({ inbox, bots, busy, onOpenChat }: InboxListProps) {
+export function InboxList({ inbox, bots, busy, onOpenChat, onLeave }: InboxListProps) {
   const { rows, unread } = inbox.view
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -126,6 +131,10 @@ export function InboxList({ inbox, bots, busy, onOpenChat }: InboxListProps) {
                 if (line.read_at === null) inbox.markRead({ id: line.id })
                 onOpenChat(conversationId)
               }}
+              onFollow={() => {
+                if (line.read_at === null) inbox.markRead({ id: line.id })
+                onLeave?.()
+              }}
               onClear={() => inbox.clear(line)}
             />
           ))}
@@ -140,10 +149,11 @@ interface InboxRowProps {
   sender: string
   busy?: boolean
   onOpen: (conversationId: number) => void
+  onFollow: () => void
   onClear: () => void
 }
 
-function InboxRow({ line, sender, busy, onOpen, onClear }: InboxRowProps) {
+function InboxRow({ line, sender, busy, onOpen, onFollow, onClear }: InboxRowProps) {
   const label = KIND_LABELS[line.kind]
   const unread = line.read_at === null
   const chat = line.conversation_id
@@ -195,6 +205,15 @@ function InboxRow({ line, sender, busy, onOpen, onClear }: InboxRowProps) {
           {body}
         </button>
       )}
+      {isConnectorPage(line.link) ? (
+        <Link
+          to={line.link}
+          onClick={onFollow}
+          className="mx-4 -mt-1 mb-2.5 ml-7 inline-block text-xs font-medium underline underline-offset-4"
+        >
+          Open the connector's page
+        </Link>
+      ) : null}
       <Button
         type="button"
         variant="ghost"

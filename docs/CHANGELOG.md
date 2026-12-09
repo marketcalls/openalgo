@@ -8,6 +8,66 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent connectors: a page for each connector, and a permission for each tool
+
+- **Connectors have their own pages.** Agent settings, Connectors lists every
+  connector as a card: the ones you added, and the reviewed ones you have not,
+  with a search box and an Add connector menu. A card opens the connector's
+  page, with an Overview (what it does, how it is connected, its address, the
+  vendor's terms and a Try in chat button), a Configuration tab (how it signs
+  in, its name and when the agent should use it) and a Permissions tab.
+- **Each tool is set to Allow, Ask first or Blocked.** A connector has a
+  default, and each tool can follow it or be set on its own. Tools are grouped
+  as read-only or write/delete, and a tool the server says deletes or
+  overwrites is marked. A tool named for placing, changing, cancelling or
+  exiting an order or moving money, and any tool a reviewed connector marks as
+  changing something, can never be set to Allow. A tool that reads as a
+  trading or money action has no setting at all: it is never offered to the
+  agent and is listed under Not available. A custom connector you added
+  before this release keeps what it did: the tools you ticked as trusted are
+  set to Allow, and its default is Ask first, so every other tool, and any
+  tool its server adds later, still waits for you. A connector you add from
+  now on starts with the default on Allow.
+- **Adding a connector takes two steps and saves nothing that does not work.**
+  You enter the address, OpenAlgo looks at it, and you choose how it signs in:
+  OAuth (automatic registration, or your own OAuth client), a key in a
+  header, or no sign-in. A server that turns that first look away because no
+  key was sent, with HTTP 401 or 403, goes on to the form for its key; a 403
+  is taken as an OAuth sign-in only when it offers one. OpenAlgo tests it with
+  exactly those settings and saves it switched on only when it answers; a
+  connector that signs in is saved once the sign-in finishes, and a sign-in
+  that was refused, failed or ran out can be started again at once. Sign in
+  when needed saves it now and asks for the sign-in the first time the agent
+  needs it. The new connector's page opens on its Permissions tab. A pasted
+  configuration fills in the form only when it is for the same address, its
+  path and query matched exactly as written, so a key for one workspace is
+  never sent to another.
+- **One last check before a sign-in counts.** After you sign in at the
+  service, OpenAlgo shows which OpenAlgo account, connector and sign-in
+  provider it is about to link, and links them only when you press Connect.
+- **Your own OAuth client stays with its service.** OpenAlgo remembers which
+  service your OAuth client was created at. If the connector later signs in
+  somewhere else, OpenAlgo asks you to enter a client for that service instead
+  of sending your client's secret there. Replace client, on the Configuration
+  tab of a connector that signs in with OAuth, takes a new client for a
+  rotated secret or a new service without deleting the connector: OpenAlgo
+  signs out with the old client first, and you sign in again with the new
+  one. The extra headers in that form, such as a workspace header, are saved
+  as you edit them, there and when you switch to Browser sign-in. A
+  connector that signs in with OAuth takes no key header: remove it there, or
+  switch to API key on its Configuration tab instead.
+- **OpenAlgo never connects a connector to a cloud metadata address.** An
+  address that is, or resolves to, a link-local, multicast or reserved
+  address, however it is written, is refused when you add, edit, test or
+  reconnect a connector or change how it signs in, and a connector saved with
+  one is not called. Looking at an address and testing a connector before it
+  is saved also connect without a proxy or a redirect, by the address that
+  was checked.
+- **A sign-in that stops working says so.** The connector is marked Sign-in
+  expired with a Reconnect button. When the agent needs a connector that is
+  not signed in, the chat shows a card to sign in from there, and an
+  unattended run's inbox line links to the connector's page.
+
 ### Remote MCP: connecting Claude leaves one client, not two
 
 - **The registration Claude abandons is removed when it signs in.** Claude
@@ -142,8 +202,8 @@ fix, live in [docs/releases](releases/).
   took the call and the answer was lost, the connection dropped or the server
   failed, the agent is told the tool may have run, and not to call it again.
   A read-only tool of a connector OpenAlgo reviewed, such as NSE's, is still
-  tried again after a gateway error or a timeout, as before: a tool you ticked
-  as trusted, or one the server itself calls read-only, is not.
+  tried again after a gateway error or a timeout, as before: a tool you set to
+  Allow, or one the server itself calls read-only, is not.
 - **A connector you add waits up to two minutes for a tool.** An image or a
   video can take that long, and the answer is waited for however long the
   server stays silent, a streamed answer included. Listing a connector's tools
@@ -179,11 +239,12 @@ fix, live in [docs/releases](releases/).
   sign-in only when the server itself refuses a request, and never for a
   connector you saved with a key or token header such as `X-Api-Key` or
   `Authorization`.
-- **Not yet covered:** a server that only signs in apps registered with it in
-  advance, or that identifies apps by a client ID metadata document, is
-  refused with a sentence saying so; add its token as a header instead. The
-  sign-in returns to the address in `HOST_SERVER` (or to OpenAlgo on this
-  computer), so open OpenAlgo at that address before pressing Sign in.
+- **Not yet covered:** a server that identifies apps by a client ID metadata
+  document is refused with a sentence saying so; add its token as a header
+  instead. A server that only signs in apps registered with it in advance
+  takes your own OAuth client, created at the service. The sign-in returns to
+  the address in `HOST_SERVER` (or to OpenAlgo on this computer), so open
+  OpenAlgo at that address before pressing Sign in.
 
 ### Agent: WhatsApp, Telegram and routines answer on the model you last picked
 

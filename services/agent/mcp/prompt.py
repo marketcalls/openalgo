@@ -62,6 +62,25 @@ def _sentence(text: str) -> str:
     return f"{text}." if text else ""
 
 
+_NEEDS_SIGN_IN = (
+    " It needs the operator to sign in first and answers nothing until then; a call shows "
+    "them the sign-in."
+)
+
+
+def _needs_sign_in(spec: McpServerSpec) -> bool:
+    """Whether a connector that signs in holds no working sign-in now."""
+    if not spec.oauth:
+        return False
+    from services.agent.mcp import oauth
+
+    try:
+        state = oauth.on_hub(oauth.auth_state, spec.key, spec.url)
+    except Exception:
+        return False
+    return state in (oauth.STATE_NEEDS_SIGN_IN, oauth.STATE_EXPIRED)
+
+
 def _server_line(spec: McpServerSpec) -> str:
     """One bullet describing one server.
 
@@ -69,7 +88,7 @@ def _server_line(spec: McpServerSpec) -> str:
         spec: The server.
 
     Returns:
-        ``- key (title): use for ... caveats``.
+        ``- key (title): use for ... caveats``, and whether it needs a sign-in.
     """
     purpose = _sentence(spec.use_for) or _sentence(spec.description)
     line = f"- {spec.key} ({spec.title})"
@@ -78,6 +97,8 @@ def _server_line(spec: McpServerSpec) -> str:
     caveats = _sentence(spec.caveats)
     if caveats:
         line += f" {caveats}"
+    if _needs_sign_in(spec):
+        line += _NEEDS_SIGN_IN
     return line
 
 
