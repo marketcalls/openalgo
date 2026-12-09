@@ -434,3 +434,23 @@ def test_the_runner_runs_the_trading_suite_and_writes_a_passing_scorecard(tmp_pa
     assert card["production_grade"] is None
     assert (tmp_path / "scorecard.md").read_text(encoding="utf-8").startswith("# Evals scorecard")
     assert (tmp_path / "evidence" / "trading" / "report.json").exists()
+
+
+class TestScratchWorldFolders:
+    def test_the_oauth_signing_keys_are_kept_in_the_world(self, tmp_path):
+        world = tmp_path / "world"
+        code = (
+            "import os, sys; from pathlib import Path; "
+            "from evals.common.world import scratch_environment; "
+            "scratch_environment(Path(sys.argv[1])); "
+            "from utils import oauth_keys; print(Path(oauth_keys.KEYS_DIR).resolve())"
+        )
+        finished = subprocess.run(
+            [sys.executable, "-c", code, str(world)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=True,
+        )
+        assert Path(finished.stdout.strip().splitlines()[-1]) == (world / "oauth-keys").resolve()

@@ -29,7 +29,7 @@ _DATABASES = (
 
 
 def scratch_environment(root: Path) -> None:
-    """Point every database, the log folder, the agent vault and the keys into ``root``.
+    """Point every database, the log folder, the agent vault, the OAuth signing keys and the keys into ``root``.
 
     Sets environment variables and switches ``.env`` loading off, and imports
     nothing of OpenAlgo's, so it is safe to call first in a fresh process. It
@@ -44,6 +44,7 @@ def scratch_environment(root: Path) -> None:
     os.environ["LOG_DIR"] = str(root / "log")
     os.environ["AGENT_VAULT_STORE"] = "file"
     os.environ["AGENT_VAULT_DIR"] = str(root / "vault")
+    os.environ["MCP_OAUTH_KEYS_DIR"] = str(root / "oauth-keys")
     os.environ["API_KEY_PEPPER"] = secrets.token_hex(32)
     os.environ["APP_KEY"] = secrets.token_hex(32)
     os.environ["FERNET_SALT"] = secrets.token_hex(16)
