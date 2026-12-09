@@ -68,6 +68,23 @@ fix, live in [docs/releases](releases/).
   not signed in, the chat shows a card to sign in from there, and an
   unattended run's inbox line links to the connector's page.
 
+### Remote MCP: the 2FA code on the consent screen no longer denies the connection
+
+- **Return in the code field now approves.** When Remote MCP asks for the
+  authenticator code (2FA is on for Remote MCP and the client asks for
+  `write:orders`), the consent form sent Deny whenever it went without a click
+  on Approve: browsers send a form's first button when Return is pressed in a
+  field, or when a password manager fills the code and sends the form, and
+  Deny was first. Claude then showed "You started connecting to OpenAlgo but
+  didn't finish". Approve is now the form's first button; the two buttons keep
+  their places on the screen.
+- **Deny works without a code.** The code field no longer stops Deny.
+- **A form sent with no choice grants nothing and shows the consent screen
+  again**, instead of ending the connection with an error. A Deny is now
+  written to the log, like an Approve.
+- **Not changed:** only Approve with a valid code grants access. A wrong or
+  missing code grants nothing, and the consent screen without 2FA is the same.
+
 ### Agent: images and videos from connectors show in the chat
 
 - **A connector's image or video now shows in the chat instead of a bare
