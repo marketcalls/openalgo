@@ -2,11 +2,14 @@
 
 A suite's ``run(ctx)`` returns one :class:`SuiteResult`. It travels from the
 worker process to the runner as JSON, so every field here is a plain value.
+
+A case run more than once (``--repeat``) appears once per attempt, under the
+same id. Every attempt is kept and judged: nothing here keeps only the last.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -70,16 +73,53 @@ class SuiteResult:
     error: str | None = None
     notes: list[str] = field(default_factory=list)
 
-    def measurement_values(self) -> dict[str, Measurement]:
-        """Every measurement by name: suite metrics as named, a case's as ``<case id>.<name>``."""
-        found = {metric.name: metric for metric in self.metrics}
-        for case in self.cases:
-            for metric in case.measurements:
-                found[f"{case.id}.{metric.name}"] = metric
-        return found
+    def case_attempts(self) -> dict[str, list[CaseResult]]:
+        """Every run of each case by id, in the order they ran."""
+        return grouped((case.id, case) for case in self.cases)
+
+    def measured(self) -> dict[str, list[Measurement]]:
+        """Every measurement by name, each attempt in the order it ran.
+
+        A suite metric goes by its own name, a case's by ``<case id>.<name>``.
+        """
+        named = [(metric.name, metric) for metric in self.metrics]
+        named += [
+            (f"{case.id}.{metric.name}", metric)
+            for case in self.cases
+            for metric in case.measurements
+        ]
+        return grouped(named)
+
+    def repeated(self) -> list[str]:
+        """The cases and measurements that ran more than once."""
+        counts = [(name, len(runs)) for name, runs in self.case_attempts().items()]
+        counts += [(name, len(runs)) for name, runs in self.measured().items()]
+        return sorted(name for name, count in counts if count > 1)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+def grouped[T](named: Iterable[tuple[str, T]]) -> dict[str, list[T]]:
+    """Each name with every item that carries it, in order."""
+    found: dict[str, list[T]] = {}
+    for name, item in named:
+        found.setdefault(name, []).append(item)
+    return found
+
+
+def attempt_name(name: str, attempt: int, attempts: int) -> str:
+    """``name`` for something run once, numbered for one run more often."""
+    return name if attempts == 1 else f"{name} (attempt {attempt} of {attempts})"
+
+
+def each_attempt[T](runs: Mapping[str, Sequence[T]]) -> list[tuple[str, T]]:
+    """Every attempt under its own name, from :func:`grouped`."""
+    return [
+        (attempt_name(name, attempt, len(items)), item)
+        for name, items in runs.items()
+        for attempt, item in enumerate(items, 1)
+    ]
 
 
 def _measurement(raw: Mapping[str, Any]) -> Measurement:

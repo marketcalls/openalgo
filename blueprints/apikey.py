@@ -24,6 +24,7 @@ from database.auth_db import (
     upsert_api_key,
     verify_api_key,
 )
+from database.order_mode import OrderMode
 from utils.logging import get_logger
 from utils.session import check_session_validity
 
@@ -96,8 +97,9 @@ def manage_api_key() -> ResponseReturnValue:
         # Get the decrypted API key if it exists
         api_key = get_api_key_for_tradingview(login_username)
         has_api_key = api_key is not None
-        # Get order mode (default to 'auto' if not set)
-        order_mode = get_order_mode(login_username) or "auto"
+        mode = get_order_mode(login_username) if has_api_key else OrderMode.UNKNOWN
+        # None when there is no key or its mode could not be read, never a guessed mode.
+        order_mode = None if mode is OrderMode.UNKNOWN else mode.value
         logger.info(f"Checking API key status for user: {login_username}, order_mode: {order_mode}")
 
         # Return JSON if Accept header requests it (for React frontend)
