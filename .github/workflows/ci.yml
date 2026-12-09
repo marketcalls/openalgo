@@ -154,6 +154,12 @@ jobs:
             test/test_agent_mcp.py \
             test/test_agent_mcp_query.py \
             test/test_agent_mcp_connectors.py \
+            test/test_agent_mcp_oauth.py \
+            test/test_agent_mcp_oauth_addresses.py \
+            test/test_agent_mcp_oauth_discovery.py \
+            test/test_agent_mcp_oauth_refresh.py \
+            test/test_agent_mcp_oauth_connectors.py \
+            test/test_agent_mcp_oauth_sign_in_methods.py \
             test/test_agent_inline_media.py \
             test/test_agent_mcp_tool_names.py \
             test/test_agent_connector_modules.py \
