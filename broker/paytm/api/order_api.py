@@ -22,6 +22,7 @@ from database.auth_db import get_auth_token
 from database.token_db import get_br_symbol, get_oa_symbol, get_token
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
+from utils.order_fields import UnsupportedOrderField
 from utils.position_read import read_position_book, refuse_smart_order_on_read_failure
 from utils.smart_order_guard import PositionBookCache, SymbolLocks
 
@@ -340,7 +341,7 @@ def get_open_position(tradingsymbol, exchange, producttype, auth):
 def place_order_api(data, auth):
     try:
         payload = transform_data(data)
-    except OrderRejected as e:
+    except (OrderRejected, UnsupportedOrderField) as e:
         logger.warning(f"Paytm order not sent: {e}")
         res = type("Response", (), {"status": 400})()
         return res, {"status": "error", "message": str(e)}, None
@@ -674,7 +675,7 @@ def modify_order(data, auth):
                 )
                 if order_type in STOP_ORDER_TYPES:
                     require_trigger_price(data.get("pricetype") or order_type, trigger_price)
-            except OrderRejected as e:
+            except (OrderRejected, UnsupportedOrderField) as e:
                 return {"status": "error", "message": str(e)}, 400
 
             # Prepare modification payload

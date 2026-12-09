@@ -6,17 +6,17 @@ SLM = STOPLOSS MARKET; 04-orders-management.md gives slTriggerPrice as the
 trigger field) and against broker/dhan, broker/zerodha and broker/fyers. All
 four price types map and round-trip correctly. These tests pin that.
 
-The one hardening: an unknown pricetype still falls back to MARKET for
-compatibility, but now logs. Silently turning a mistyped stop into an order
-that fills immediately is the opposite of what was asked for, and "SLM" -
-AliceBlue's own wire code for SL-M - is an easy thing to send by mistake.
-broker/fyers logs at the same spot; zerodha and aliceblue did not.
+An unknown pricetype is refused, never sent as MARKET: a mistyped stop that
+fills at once is the opposite of what was asked for, and "SLM", AliceBlue's
+own wire code for SL-M, is an easy thing to send by mistake (#2389).
 """
 
 import os
 import sys
 
 import pytest
+
+from utils.order_fields import UnsupportedOrderField
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -37,14 +37,10 @@ def test_price_types_round_trip(pricetype):
     assert td.reverse_map_order_type(td.map_order_type(pricetype)) == pricetype
 
 
-def test_unknown_pricetype_is_logged_rather_than_silently_becoming_market(caplog):
-    """"SLM" is AliceBlue's own code - a plausible thing to send by mistake."""
-    with caplog.at_level("WARNING"):
-        assert td.map_order_type("SLM") == "MARKET"
-
-    assert any("Unknown pricetype" in r.message for r in caplog.records), (
-        "a mistyped stop silently became a live MARKET order with no warning"
-    )
+def test_unknown_pricetype_is_refused_rather_than_becoming_market():
+    """"SLM" is AliceBlue's own code, a plausible thing to send by mistake."""
+    with pytest.raises(UnsupportedOrderField, match="order type SLM"):
+        td.map_order_type("SLM")
 
 
 @pytest.fixture

@@ -11,6 +11,7 @@ import pytest
 
 from broker.paytm.api import order_api
 from broker.paytm.mapping import transform_data as td
+from utils.order_fields import UnsupportedOrderField
 
 BASE = {
     "symbol": "SBIN",
@@ -68,7 +69,7 @@ class TestTransformData:
 
     @pytest.mark.parametrize("pricetype", ["STOPLOSS", "SLM", "", None])
     def test_unknown_price_type_is_refused_not_sent_as_market(self, pricetype):
-        with pytest.raises(td.OrderRejected, match="does not accept the price type"):
+        with pytest.raises(UnsupportedOrderField, match="so nothing was sent"):
             td.transform_data(order(pricetype=pricetype))
 
 
