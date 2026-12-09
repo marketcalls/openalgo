@@ -19,6 +19,11 @@ from evals.common.context import SuiteContext
 from evals.common.results import CaseResult, Measurement, SuiteResult
 from evals.common.world import close_network, prepare
 
+#: The bug classes whose cases run on every pull request: money, approvals and secrets.
+EVERY_PULL_REQUEST = frozenset(
+    {"order-policy-gate-bypassed", "secret-leak", "order-state-race", "order-outcome-misclassified"}
+)
+
 Case = Mapping[str, Any]
 Evidence = dict[str, Any]
 Scenario = Callable[[AgentWorld, Case], Evidence]
@@ -60,6 +65,10 @@ def run_cases(
     guard = close_network()
     with AgentWorld(ctx.root, ctx.secret) as world:
         for case in wanted:
+            elsewhere = skipped_here(ctx, case)
+            if elsewhere is not None:
+                result.cases.append(elsewhere)
+                continue
             ctx.say(f"{case['id']}")
             blocked_before = len(guard.blocked)
             outcome = _one(ctx, world, case, scenarios, score, logger)
@@ -106,6 +115,29 @@ def _one(
         evidence_path=path,
         issues=[int(n) for n in case.get("issues", [])],
         seconds=round(time.perf_counter() - started, 2),
+    )
+
+
+def skipped_here(ctx: SuiteContext, case: Case) -> CaseResult | None:
+    """A case's skipped result when it runs under ``--profile local`` only and this run is not local.
+
+    ``local_only`` in its case file says why: a slow case that guards no
+    money, approval, secret or account.
+    """
+    reason = case.get("local_only")
+    if not reason or ctx.profile == "local":
+        return None
+    if case.get("bug_class") in EVERY_PULL_REQUEST:
+        raise ValueError(
+            f"{case['id']} guards {case['bug_class']}, so it runs on every pull request"
+        )
+    return CaseResult(
+        id=str(case["id"]),
+        passed=False,
+        why=str(case["why"]),
+        group=str(case.get("group", "")),
+        issues=[int(n) for n in case.get("issues", [])],
+        skipped=f"runs under --profile local only: {reason}",
     )
 
 
