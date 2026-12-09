@@ -23,7 +23,10 @@ fix, live in [docs/releases](releases/).
   service the client was created at and never sends the secret anywhere
   else: if the connector later names another sign-in service, Reconnect asks
   you to enter a client for that service on its Configuration tab. A
-  connector on Auto-connect takes no key header.
+  connector on Auto-connect takes no key header: when you set it up or
+  replace its client, its extra headers, such as a workspace header, are saved
+  as you edit them, and a header that carries a key is refused before
+  OpenAlgo asks the service for access.
 - **Sign in as OpenAlgo's own client.** A service that identifies apps by a
   client ID metadata document can sign you in as OpenAlgo's published client,
   so you register nothing there. OpenAlgo publishes the document at

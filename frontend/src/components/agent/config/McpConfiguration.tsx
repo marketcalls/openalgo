@@ -240,7 +240,7 @@ function ConnectsSection({ connector, signIn }: { connector: McpConnector; signI
       const client = ownClientOf(next)
       return changeMcpSignIn(connector.key, {
         auth_method: next.method,
-        ...(next.method === 'auto' ? {} : { headers: editedHeaders(next.headers) }),
+        headers: editedHeaders(next.headers),
         ...(client ? { client } : {}),
       })
     },

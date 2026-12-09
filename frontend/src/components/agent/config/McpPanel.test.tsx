@@ -761,10 +761,16 @@ describe('the Configuration tab', () => {
     await user.type(within(auto).getByLabelText('Client secret'), secret)
     expect(document.body.innerHTML).not.toContain(secret)
     await user.click(within(auto).getByRole('button', { name: 'Save' }))
+    expect(await within(auto).findByText(/Remove the X-Api-Key header/)).toBeInTheDocument()
+    expect(screen.getByText('In use').closest('p')).toHaveTextContent('API key')
+
+    await user.click(within(auto).getByRole('button', { name: 'Remove X-Api-Key' }))
+    await user.click(within(auto).getByRole('button', { name: 'Save' }))
 
     await waitFor(() =>
-      expect(api.changeMcpSignIn).toHaveBeenCalledWith('acme', {
+      expect(api.changeMcpSignIn).toHaveBeenLastCalledWith('acme', {
         auth_method: 'auto',
+        headers: {},
         client: { id: 'desk-machine', secret },
       })
     )
@@ -774,6 +780,41 @@ describe('the Configuration tab', () => {
     expect(screen.getByText('Connected with its own client ID.')).toBeInTheDocument()
     expect(document.body.innerHTML).not.toContain(secret)
     expect(storedText()).not.toContain(secret)
+  })
+
+  it('sends the extra headers of Auto-connect as the trader edited them', async () => {
+    const user = userEvent.setup()
+    const secret = 'machine-secret-58d2e1'
+    serve([
+      customConnector({
+        auth_method: 'auto',
+        headers: [{ name: 'X-Workspace', set: true, fingerprint: null }],
+        oauth: { state: 'signed_in', ended_at: null },
+      }),
+    ])
+    renderAt(page('custom', 'acme', 'configuration'))
+
+    await screen.findByRole('heading', { name: 'How OpenAlgo connects to Acme research' })
+    const auto = screen.getByText('In use').closest('div.px-4') as HTMLElement
+    await user.click(within(auto).getByRole('button', { name: 'Replace client' }))
+    await user.click(within(auto).getByRole('button', { name: 'Remove X-Workspace' }))
+    await user.click(within(auto).getByRole('button', { name: 'Add header' }))
+    await user.type(within(auto).getByLabelText('Header name'), 'X-Desk')
+    await user.type(within(auto).getByLabelText('Value for X-Desk'), 'blue-desk')
+    await user.type(within(auto).getByLabelText('Client ID'), 'desk-machine-2')
+    await user.type(within(auto).getByLabelText('Client secret'), secret)
+    await user.click(within(auto).getByRole('button', { name: 'Save' }))
+
+    await waitFor(() =>
+      expect(api.changeMcpSignIn).toHaveBeenCalledWith('acme', {
+        auth_method: 'auto',
+        headers: { 'X-Desk': 'blue-desk' },
+        client: { id: 'desk-machine-2', secret },
+      })
+    )
+    expect(await screen.findByText('Connected with its own client ID.')).toBeInTheDocument()
+    expect(document.body.innerHTML).not.toContain('blue-desk')
+    expect(document.body.innerHTML).not.toContain(secret)
   })
 
   it('reconnects Auto-connect at once, opening no sign-in page', async () => {

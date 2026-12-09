@@ -1920,6 +1920,86 @@ class TestTheExtraHeadersOfABrowserSignIn:
             assert _saved_headers() == {"X-Workspace": "desk-1"}
 
 
+def _to_auto(browser: Any, fake: Any, **body: Any) -> tuple[int, dict[str, Any]]:
+    change = {"auth_method": "auto", "client": _machine(fake), **body}
+    return ask(browser, "PUT", f"{MCP}/servers/{KEY}/auth", change)
+
+
+class TestTheExtraHeadersOfAutoConnect:
+    """Auto-connect keeps the extra headers its form sends, as a Browser sign-in does."""
+
+    def test_switching_to_it_saves_them_as_edited(self, browser) -> None:
+        with fakes.FakeOAuthServer(client_credentials=True, browser=False) as fake:
+            add(browser, fake.url, {"X-Workspace": "desk-1", "X-Region": "eu"})
+
+            status, body = _to_auto(
+                browser, fake, headers={"X-Workspace": "desk-2", "X-Trace": "on"}
+            )
+
+            assert status == 200, body
+            assert body["data"]["auth_method"] == "auto"
+            assert _saved_headers() == {"X-Workspace": "desk-2", "X-Trace": "on"}
+            assert "desk-2" not in json.dumps(body)
+
+    def test_replacing_the_client_saves_them_as_edited(self, browser) -> None:
+        with fakes.FakeOAuthServer(client_credentials=True, browser=False) as fake:
+            assert _add_with(browser, fake.url, "auto", client=_machine(fake))[0] == 201
+
+            assert _to_auto(browser, fake, headers={"X-Workspace": "desk-2"})[0] == 200
+            assert _saved_headers() == {"X-Workspace": "desk-2"}
+
+            assert _to_auto(browser, fake, headers={"X-Workspace": True})[0] == 200
+            assert _saved_headers() == {"X-Workspace": "desk-2"}
+
+            assert _to_auto(browser, fake, headers={})[0] == 200
+            assert _saved_headers() == {}
+
+    @pytest.mark.parametrize(
+        "headers",
+        [{"Authorization": "Bearer typed-in"}, {"X-Api-Key": True}, {"X-Session": "s-1"}],
+    )
+    def test_a_header_that_carries_a_key_is_refused_before_access_is_fetched(
+        self, browser, headers
+    ) -> None:
+        with fakes.FakeOAuthServer(client_credentials=True, api_key=API_KEY) as fake:
+            add(browser, fake.url, {"X-Api-Key": API_KEY, "X-Workspace": "desk-1"})
+
+            status, body = _to_auto(browser, fake, headers={"X-Workspace": True, **headers})
+
+            assert status == 409, body
+            assert next(iter(headers)) in body["message"]
+            assert fake.counts["client_credentials"] == 0
+            assert row(browser)["auth_method"] != "auto"
+            assert _saved_headers() == {"X-Api-Key": API_KEY, "X-Workspace": "desk-1"}
+
+    def test_a_header_the_server_would_refuse_is_refused_before_access_is_fetched(
+        self, browser
+    ) -> None:
+        with fakes.FakeOAuthServer(client_credentials=True, browser=False) as fake:
+            add(browser, fake.url, {"X-Workspace": "desk-1"})
+
+            status, _ = _to_auto(browser, fake, headers={"Bad Name": "value"})
+
+            assert status == 400
+            assert fake.counts["client_credentials"] == 0
+            assert _saved_headers() == {"X-Workspace": "desk-1"}
+
+    def test_the_test_before_switching_sends_the_edited_values(self, browser) -> None:
+        with fakes.FakeOAuthServer(client_credentials=True, browser=False) as fake:
+            add(browser, fake.url, {"X-Workspace": "desk-1"})
+            seen = len(fake.requests)
+
+            assert _to_auto(browser, fake, headers={"X-Workspace": "desk-2"})[0] == 200
+
+            sent = [
+                value
+                for request in fake.requests[seen:]
+                for name, value in request["headers"].items()
+                if name.lower() == "x-workspace"
+            ]
+            assert sent and set(sent) == {"desk-2"}
+
+
 class TestAnAddressNotSavedYet:
     """The probe and the add flow's test reach a typed address as a sign-in does."""
 

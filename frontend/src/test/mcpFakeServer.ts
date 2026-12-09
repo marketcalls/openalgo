@@ -221,7 +221,10 @@ export class FakeMcpServer {
     this.flows.delete(flowId)
   }
 
-  /** As the server does, OAuth keeps the extra headers sent and refuses one that carries a key. */
+  /**
+   * As the server does, OAuth and Auto-connect keep the extra headers sent and
+   * refuse one that carries a key.
+   */
   changeSignIn(key: string, body: McpSignInChange): McpConnector {
     const row = this.find(key)
     if (row.source !== 'custom')
@@ -230,17 +233,15 @@ export class FakeMcpServer {
     const auto = body.auth_method === 'auto'
     if (auto && !body.client?.secret) throw serverRefusal(400, 'Enter the client secret too.')
     const carriesKey = (name: string) => CREDENTIAL_HEADER.test(name)
-    const names =
-      body.headers && !auto
-        ? Object.keys(body.headers)
-        : row.headers
-            .map((header) => header.name)
-            .filter((name) => !(oauth || auto) || !carriesKey(name))
-    const keyed = oauth ? names.find(carriesKey) : undefined
+    const keyless = oauth || auto
+    const names = body.headers
+      ? Object.keys(body.headers)
+      : row.headers.map((header) => header.name).filter((name) => !keyless || !carriesKey(name))
+    const keyed = keyless ? names.find(carriesKey) : undefined
     if (keyed)
       throw serverRefusal(
         409,
-        `A connector that signs in with OAuth sends no key of its own. Remove the ${keyed} header, or choose API key to keep using it.`
+        `${oauth ? 'A connector that signs in with OAuth' : 'A connector on Auto-connect'} sends no key of its own. Remove the ${keyed} header, or choose API key to keep using it.`
       )
     if (!oauth && !this.testOk) throw serverRefusal(422, `${row.title} refused the connection.`)
     row.auth_method = body.auth_method

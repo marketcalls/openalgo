@@ -795,12 +795,12 @@ def change_auth(key: str, body: Mapping[str, Any]) -> dict[str, Any]:
         key: The connector key.
         body: ``{auth_method, headers?, client?, client_id_metadata_document?}``.
             ``headers`` maps a header to a new value or ``true`` to keep the
-            saved one, as an edit does; with ``none`` and ``oauth`` they are
-            the extra headers the server needs, and with ``oauth`` none of
-            them may carry a key. ``oauth`` without ``headers`` keeps the saved
-            ones that carry no key. ``client`` is the trader's own OAuth
-            client, which ``auto`` needs with its secret; ``oauth`` without
-            one or ``client_id_metadata_document`` registers.
+            saved one, as an edit does; with ``none``, ``oauth`` and ``auto``
+            they are the extra headers the server needs, and with ``oauth`` and
+            ``auto`` none of them may carry a key. Those two without
+            ``headers`` keep the saved ones that carry no key. ``client`` is the
+            trader's own OAuth client, which ``auto`` needs with its secret;
+            ``oauth`` without one or ``client_id_metadata_document`` registers.
 
     Returns:
         Its payload. ``oauth`` leaves it needing a sign-in, and on a
@@ -827,10 +827,7 @@ def change_auth(key: str, body: Mapping[str, Any]) -> dict[str, Any]:
     checked = store.check_headers(raw_headers, saved=row.header_names)
     if method == store.AUTH_HEADER and not checked:
         raise StoreError("Enter the header that carries the key, and its value.")
-    saved = store.header_values(connector.key, row.header_names)
-    values = {
-        name: saved.get(name, "") if value is None else value for name, value in checked.items()
-    }
+    values = _values_to_send(connector.key, row, checked)
     check = adding.trial(connector.key, connector.title, row.url, headers=values)
     if not check.ok:
         raise StoreError(check.message or adding.NOT_MCP, 422)
@@ -850,9 +847,42 @@ def change_auth(key: str, body: Mapping[str, Any]) -> dict[str, Any]:
     return _fresh(connector.key)
 
 
-def _plain_headers(row: store.ConnectorRow) -> dict[str, Any]:
-    """The saved headers that carry no key, each kept as it is."""
-    return {name: True for name in row.header_names if not registry.is_credential_header(name)}
+_GETS_ITS_OWN_ACCESS = {
+    store.AUTH_OAUTH: "A connector that signs in with OAuth",
+    store.AUTH_AUTO: "A connector on Auto-connect",
+}
+
+
+def _keyless_headers(row: store.ConnectorRow, raw: Any, method: str) -> Mapping[str, Any]:
+    """The extra headers a connector keeps as it moves to ``method``, which brings its own access.
+
+    Those sent, checked as an edit checks them; without any, its saved ones that
+    carry no key.
+
+    Raises:
+        StoreError: A header is refused as an edit refuses it, or carries a key.
+    """
+    if raw is None:
+        return {name: True for name in row.header_names if not registry.is_credential_header(name)}
+    checked = store.check_headers(raw, saved=row.header_names)
+    keyed = next((name for name in checked if registry.is_credential_header(name)), None)
+    if keyed is not None:
+        raise StoreError(
+            f"{_GETS_ITS_OWN_ACCESS[method]} sends no key of its own. Remove the {keyed} "
+            "header, or choose API key to keep using it.",
+            409,
+        )
+    return raw
+
+
+def _values_to_send(
+    key: str, row: store.ConnectorRow, checked: Mapping[str, str | None]
+) -> dict[str, str]:
+    """The header values a test sends: each new one, else the one saved for that name."""
+    saved = store.header_values(key, row.header_names)
+    return {
+        name: saved.get(name, "") if value is None else value for name, value in checked.items()
+    }
 
 
 def _switch_to_auto(connector: Connector, body: Mapping[str, Any]) -> dict[str, Any]:
@@ -861,9 +891,10 @@ def _switch_to_auto(connector: Connector, body: Mapping[str, Any]) -> dict[str, 
     client = oauth.own_client(body.get("client"))
     if client is None or not client.secret:
         raise StoreError(oauth.NEEDS_SECRET)
-    plain = _plain_headers(row)
-    saved = store.header_values(connector.key, row.header_names)
-    values = {name: saved.get(name, "") for name in plain}
+    headers = _keyless_headers(row, body.get("headers"), store.AUTH_AUTO)
+    values = _values_to_send(
+        connector.key, row, store.check_headers(headers, saved=row.header_names)
+    )
     access = oauth.fetch_client_access(row.url, client)
     check = adding.trial(
         connector.key,
@@ -880,7 +911,7 @@ def _switch_to_auto(connector: Connector, body: Mapping[str, Any]) -> dict[str, 
         url=row.url,
         description=row.description,
         use_for=row.use_for,
-        headers=plain,
+        headers=headers,
         auth_method=store.AUTH_AUTO,
     )
     try:
@@ -893,29 +924,10 @@ def _switch_to_auto(connector: Connector, body: Mapping[str, Any]) -> dict[str, 
     return _fresh(connector.key)
 
 
-def _extra_headers_for_oauth(row: store.ConnectorRow, raw: Any) -> Mapping[str, Any]:
-    """The headers a connector keeps as it moves to OAuth: those sent, else its saved keyless ones.
-
-    Raises:
-        StoreError: A header is refused as an edit refuses it, or carries a key.
-    """
-    if raw is None:
-        return _plain_headers(row)
-    checked = store.check_headers(raw, saved=row.header_names)
-    keyed = next((name for name in checked if registry.is_credential_header(name)), None)
-    if keyed is not None:
-        raise StoreError(
-            f"A connector that signs in with OAuth sends no key of its own. Remove the {keyed} "
-            "header, or choose API key to keep using it.",
-            409,
-        )
-    return raw
-
-
 def _switch_to_oauth(connector: Connector, body: Mapping[str, Any]) -> dict[str, Any]:
     row = connector.row
     assert row is not None
-    headers = _extra_headers_for_oauth(row, body.get("headers"))
+    headers = _keyless_headers(row, body.get("headers"), store.AUTH_OAUTH)
     found, meta = adding.look(row.url)
     if found["detected"] == store.AUTH_AUTO:
         raise StoreError(oauth.NOT_BROWSER, 409)
