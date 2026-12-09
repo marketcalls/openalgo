@@ -65,7 +65,7 @@ class RunInfo:
     machine: str
     python: str
     commit: str
-    raised_ratchets: Sequence[str] = field(default_factory=tuple)
+    loosened: Sequence[str] = field(default_factory=tuple)
     complete: bool = True
 
 
@@ -125,7 +125,7 @@ def build(
     linked = {n for s in scores for c in s.result.cases for n in c.issues}
     return {
         **asdict(info),
-        "raised_ratchets": list(info.raised_ratchets),
+        "loosened": list(info.loosened),
         "verdict": "fail" if failing else "pass",
         "production_grade": grade,
         "production_gaps": gaps,
@@ -212,9 +212,9 @@ def markdown(card: Mapping[str, Any]) -> str:
         f"**Result: {card['verdict'].upper()}.** Production grade: {grade}.",
     ]
     lines += [f"- {gap}" for gap in card["production_gaps"]]
-    if card.get("raised_ratchets"):
-        lines += ["", "> [!CAUTION]", "> This update raised a ratchet:"]
-        lines += [f"> - {item}" for item in card["raised_ratchets"]]
+    if card.get("loosened"):
+        lines += ["", "> [!CAUTION]", "> This baseline update loosened a bound:"]
+        lines += [f"> - {item}" for item in card["loosened"]]
     lines += [
         "",
         "| area | suite | tier | result | cases | known failures | seconds |",

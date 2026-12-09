@@ -75,6 +75,13 @@ def _parser() -> argparse.ArgumentParser:
         "--raise-ratchet", action="store_true", help="let --update-baseline raise a ratchet"
     )
     parser.add_argument(
+        "--drop-baseline",
+        action="append",
+        default=[],
+        metavar="MEASUREMENT",
+        help="let --update-baseline let go of this ratchet or regression measurement (repeatable)",
+    )
+    parser.add_argument(
         "--reason", default="", help="why the baseline moves; required with --update-baseline"
     )
     parser.add_argument(
@@ -202,21 +209,31 @@ def _score(spec: registry.SuiteSpec, result: SuiteResult, profile: str) -> score
     return scorecard.score_suite(result, rules, outcomes, spec.why)
 
 
+def _profile(args: argparse.Namespace) -> str:
+    return args.profile or ("ci" if os.environ.get("CI") else "local")
+
+
 def _update_baselines(
     results: Sequence[SuiteResult], args: argparse.Namespace, commit: str
 ) -> list[dict[str, Any]]:
     """Every suite's new baseline, all checked before the first is written."""
+    update = baselines.Update(
+        reason=args.reason,
+        commit=commit,
+        profile=_profile(args),
+        raise_ratchet=args.raise_ratchet,
+        drop=frozenset(args.drop_baseline),
+    )
     payloads = [
         baselines.updated(
-            result,
-            thresholds.load(result.suite),
-            baselines.load(result.suite),
-            reason=args.reason,
-            commit=commit,
-            raise_ratchet=args.raise_ratchet,
+            result, thresholds.load(result.suite), baselines.load(result.suite), update
         )
         for result in results
     ]
+    if unused := baselines.unused_drops(payloads, args.drop_baseline):
+        raise baselines.BaselineRefused(
+            f"--drop-baseline {', '.join(unused)}: no suite run lets go of that measurement"
+        )
     for payload in payloads:
         path = baselines.write(payload)
         _say(f"baseline written: {path.relative_to(REPO).as_posix()}")
@@ -266,7 +283,7 @@ def run(args: argparse.Namespace) -> int:
     if args.update_baseline and len(args.reason.strip()) < baselines.MIN_REASON_CHARS:
         _say("--update-baseline needs --reason with a written reason")
         return 1
-    profile = args.profile or ("ci" if os.environ.get("CI") else "local")
+    profile = _profile(args)
     started, clock = datetime.now().isoformat(timespec="seconds"), time.monotonic()
     run_dir = args.out or REPORTS / datetime.now().strftime("%Y%m%d-%H%M%S")
     results = []
@@ -274,10 +291,10 @@ def run(args: argparse.Namespace) -> int:
         _say(f"running {spec.name} ({spec.area}, {spec.tier})")
         results.append(_run_worker(spec, run_dir, args, profile))
     commit = _commit()
-    raised: list[str] = []
+    loosened: list[str] = []
     if args.update_baseline:
         try:
-            raised = baselines.raised_in(_update_baselines(results, args, commit))
+            loosened = baselines.loosened_in(_update_baselines(results, args, commit))
         except baselines.BaselineRefused as refusal:
             _say(f"baseline not written: {refusal}")
             return 1
@@ -289,7 +306,7 @@ def run(args: argparse.Namespace) -> int:
         machine=baselines.machine_id(),
         python=baselines.python_version(),
         commit=commit,
-        raised_ratchets=tuple(raised),
+        loosened=tuple(loosened),
         complete=_complete(args),
     )
     card = scorecard.build(scores, info, strict=args.strict, catalog=issue_catalog.load_catalog())

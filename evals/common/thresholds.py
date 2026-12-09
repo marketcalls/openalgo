@@ -27,8 +27,9 @@ does. An outcome for one repetition of several names it, as in
 
 A rule that finds nothing to check fails, whatever its kind: a gate or a pass
 rate with no case run, a known failure whose case is gone, a measurement the
-run did not make. A run that ``--only`` or ``--issue`` filtered is exempt,
-since it left those cases out on purpose.
+run did not make, or a regression or ratchet measurement the baseline holds
+and the run no longer makes. A run that ``--only`` or ``--issue`` filtered
+is exempt, since it left those cases out on purpose.
 """
 
 from __future__ import annotations
@@ -406,6 +407,31 @@ def _unmeasured(kind: str, entry: Mapping[str, Any], result: SuiteResult) -> Out
     )
 
 
+def _not_measured(
+    kind: str,
+    entry: Mapping[str, Any],
+    result: SuiteResult,
+    values: Mapping[str, Sequence[Measurement]],
+    baseline: Baseline | None,
+) -> list[Outcome]:
+    """What the rule should have checked and the run did not measure.
+
+    Each measurement under the rule that the baseline holds and the run no
+    longer makes fails on its own, so a kept measurement cannot hide a lost
+    one; a rule that matches nothing at all fails once.
+    """
+    pattern, reason = str(entry["measurement"]), str(entry["reason"])
+    held: Mapping[str, float] = {} if baseline is None else baseline.measurements
+    lost = [
+        _found_nothing(kind, name, reason, result, f"in the baseline at {old:g}, not measured")
+        for name, old in sorted(held.items())
+        if name not in values and fnmatch.fnmatchcase(name, pattern)
+    ]
+    if lost or matching(pattern, values):
+        return lost
+    return [_unmeasured(kind, entry, result)]
+
+
 def check_budget(result: SuiteResult, thresholds: Thresholds, profile: str) -> list[Outcome]:
     """Each repetition of each matching measurement at or under ``max`` and at or over ``min``."""
     values = result.measured()
@@ -490,18 +516,17 @@ def check_regression(
     values = result.measured()
     outcomes = []
     for entry in thresholds.regression:
-        matched = matching_repetitions(str(entry["measurement"]), values)
-        if not matched:
-            outcomes.append(_unmeasured("regression", entry, result))
-        for each in matched:
+        outcomes.extend(_not_measured("regression", entry, result, values, baseline))
+        for each in matching_repetitions(str(entry["measurement"]), values):
             before = baseline.measurements.get(each.name)
-            outcomes.append(_moved(entry, each.subject(), each.metric, before))
+            outcomes.append(moved(entry, each.subject(), each.metric, before))
     return outcomes
 
 
-def _moved(
+def moved(
     entry: Mapping[str, Any], name: str, metric: Measurement, before: float | None
 ) -> Outcome:
+    """How far one measurement moved from its baseline value, judged by a regression entry."""
     reason = str(entry["reason"])
     if before is None:
         return Outcome("regression", name, True, reason, note="not in the baseline", counted=False)
@@ -536,10 +561,8 @@ def check_ratchet(
     values = result.measured()
     outcomes = []
     for entry in thresholds.ratchet:
-        matched = matching_repetitions(str(entry["measurement"]), values)
-        if not matched:
-            outcomes.append(_unmeasured("ratchet", entry, result))
-        for each in matched:
+        outcomes.extend(_not_measured("ratchet", entry, result, values, baseline))
+        for each in matching_repetitions(str(entry["measurement"]), values):
             before = None if baseline is None else baseline.measurements.get(each.name)
             outcomes.append(_ratcheted(entry, each.subject(), each.metric, before, today))
     return outcomes
