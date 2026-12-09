@@ -7,6 +7,43 @@ afterEach(() => {
   cleanup()
 })
 
+// Node 26 exposes localStorage as undefined unless a file is configured. Keep
+// browser-state tests deterministic with a small in-memory Storage.
+const localStorageValues = new Map<string, string>()
+Object.defineProperties(Storage.prototype, {
+  clear: { configurable: true, value: () => localStorageValues.clear() },
+  getItem: {
+    configurable: true,
+    value: (key: string) => localStorageValues.get(String(key)) ?? null,
+  },
+  key: {
+    configurable: true,
+    value: (index: number) => Array.from(localStorageValues.keys())[index] ?? null,
+  },
+  removeItem: {
+    configurable: true,
+    value: (key: string) => localStorageValues.delete(String(key)),
+  },
+  setItem: {
+    configurable: true,
+    value: (key: string, value: string) =>
+      localStorageValues.set(String(key), String(value)),
+  },
+})
+const testLocalStorage = Object.create(Storage.prototype) as Storage
+Object.defineProperty(testLocalStorage, 'length', {
+  configurable: true,
+  get: () => localStorageValues.size,
+})
+Object.defineProperty(globalThis, 'localStorage', {
+  configurable: true,
+  value: testLocalStorage,
+})
+Object.defineProperty(window, 'localStorage', {
+  configurable: true,
+  value: testLocalStorage,
+})
+
 // Mock window.matchMedia for tests
 Object.defineProperty(window, 'matchMedia', {
   writable: true,

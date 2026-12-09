@@ -4,6 +4,7 @@ import {
   HomeworkChartPane,
   type HomeworkChartPaneHandle,
 } from '@/components/homework/HomeworkChartPane'
+import { HomeworkSidebarSplitter } from '@/components/homework/HomeworkSidebarSplitter'
 import {
   HomeworkSettingsModal,
   HomeworkVaultModal,
@@ -1254,11 +1255,15 @@ export default function Homework() {
         />
 
         {prefs.sidebarOpen && !isMobile && (
-          <div
+          <HomeworkSidebarSplitter
+            width={prefs.sidebarWidth}
+            maxWidth={Math.max(
+              270,
+              Math.min(Math.round(window.innerWidth * 0.72), window.innerWidth - 270)
+            )}
             onMouseDown={startSplitterDrag}
-            onDoubleClick={() => updatePrefs((p) => ({ ...p, sidebarWidth: 390 }))}
-            title="Drag to resize panel • Double-click to reset"
-            className="w-[5px] bg-[#0a0a0a] border-l border-[#262626] hover:bg-blue-500 cursor-col-resize shrink-0 z-25 transition-colors"
+            onResize={(sidebarWidth) => updatePrefs((p) => ({ ...p, sidebarWidth }))}
+            onReset={() => updatePrefs((p) => ({ ...p, sidebarWidth: 390 }))}
           />
         )}
 

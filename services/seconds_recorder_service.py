@@ -780,7 +780,7 @@ class SecondsRecorderService:
                         with self._lock:
                             self._state = "armed"
                             self._state_reason = (
-                                f"Armed for market hours ({cfg.get('market_start', '09:15')}-"
+                                f"Scheduled for market hours ({cfg.get('market_start', '09:15')}-"
                                 f"{cfg.get('market_end', '15:30')} IST)"
                             )
                 else:

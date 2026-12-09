@@ -89,6 +89,7 @@ export default function NiftyOptions() {
   usePageTitle()
 
   const [status, setStatus] = useState<NiftyOptionsStatus | null>(null)
+  const [statusLoadFailed, setStatusLoadFailed] = useState(false)
   const [scripts, setScripts] = useState<CompiledStrategySummary[]>([])
   const [draft, setDraft] = useState<NiftyOptionsConfig | null>(null)
   const [saving, setSaving] = useState(false)
@@ -109,6 +110,7 @@ export default function NiftyOptions() {
     try {
       const next = await niftyOptionsApi.getStatus()
       setStatus(next)
+      setStatusLoadFailed(false)
       if (seedDraft) {
         setDraft(next.config)
       }
@@ -118,7 +120,7 @@ export default function NiftyOptions() {
         setSelectedLog((prev) => prev || next.logs[0]?.name || '')
       }
     } catch {
-      // keep existing state on transient poll failure
+      if (seedDraft) setStatusLoadFailed(true)
     }
   }, [])
 
@@ -211,7 +213,6 @@ export default function NiftyOptions() {
   }
 
   const isRunning = Boolean(status?.running)
-  const isAnalyze = status?.mode !== 'live'
   const activeLeg = status?.state?.active_leg ?? null
 
   return (
@@ -224,11 +225,23 @@ export default function NiftyOptions() {
           <div>
             <div className="flex items-center gap-2">
               <h1 className="text-lg font-semibold">Nifty Two Options</h1>
-              <Badge variant={isAnalyze ? 'secondary' : 'destructive'}>
-                {isAnalyze ? 'ANALYZE / SANDBOX' : 'LIVE TRADING'}
+              <Badge
+                variant={
+                  status?.mode === 'live'
+                    ? 'destructive'
+                    : status?.mode === 'analyze'
+                      ? 'secondary'
+                      : 'outline'
+                }
+              >
+                {status?.mode === 'live'
+                  ? 'LIVE TRADING'
+                  : status?.mode === 'analyze'
+                    ? 'ANALYZE / SANDBOX'
+                    : 'MODE UNKNOWN'}
               </Badge>
               <Badge variant={isRunning ? 'default' : 'outline'}>
-                {isRunning ? `RUNNING (PID ${status?.pid})` : 'STOPPED'}
+                {isRunning ? 'RUNNING' : 'STOPPED'}
               </Badge>
             </div>
             <p className="text-xs text-muted-foreground">
@@ -241,7 +254,7 @@ export default function NiftyOptions() {
           {!isRunning ? (
             <Button
               size="sm"
-              disabled={actionBusy}
+              disabled={actionBusy || !status}
               onClick={() => handleAction(() => niftyOptionsApi.start(), 'Started')}
             >
               <Play className="mr-1.5 h-3.5 w-3.5" />
@@ -278,11 +291,26 @@ export default function NiftyOptions() {
             <Zap className="mr-1.5 h-3.5 w-3.5" />
             Square Off Leg
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => void loadStatus(false)}>
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label="Refresh Nifty options status"
+            onClick={() => void loadStatus(false)}
+          >
             <RefreshCw className="h-3.5 w-3.5" />
           </Button>
         </div>
       </header>
+
+      {statusLoadFailed && !status && (
+        <div
+          role="alert"
+          className="rounded-md border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive"
+        >
+          The current trading destination could not be verified. Refresh the status before starting;
+          this runner follows OpenAlgo’s selected destination.
+        </div>
+      )}
 
       {status?.state?.halted_reason && (
         <div className="flex items-center gap-2 rounded-md border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive">
@@ -337,8 +365,9 @@ export default function NiftyOptions() {
 
                   <div className="grid grid-cols-2 gap-3">
                     <div className="space-y-1.5">
-                      <Label>Timeframe</Label>
+                      <Label htmlFor="nifty-options-timeframe">Timeframe</Label>
                       <select
+                        id="nifty-options-timeframe"
                         value={draft.interval}
                         onChange={(e) =>
                           patchDraft('interval', e.target.value as NiftyOptionsConfig['interval'])
@@ -423,17 +452,19 @@ export default function NiftyOptions() {
 
                   <div className="grid grid-cols-2 gap-3">
                     <div className="space-y-1.5">
-                      <Label>CE Offset (Strike Step)</Label>
+                      <Label htmlFor="nifty-options-ce-offset">CE Offset (Strike Step)</Label>
                       <div className="flex items-center gap-1">
                         <Button
                           type="button"
                           size="sm"
                           variant="outline"
+                          aria-label="Move CE offset down one strike step"
                           onClick={() => patchDraft('ce_offset', stepOffset(draft.ce_offset, -1))}
                         >
                           -
                         </Button>
                         <select
+                          id="nifty-options-ce-offset"
                           value={draft.ce_offset}
                           onChange={(e) => patchDraft('ce_offset', e.target.value)}
                           className="flex h-9 w-full rounded-md border border-input bg-background px-2 text-center font-mono text-sm"
@@ -448,6 +479,7 @@ export default function NiftyOptions() {
                           type="button"
                           size="sm"
                           variant="outline"
+                          aria-label="Move CE offset up one strike step"
                           onClick={() => patchDraft('ce_offset', stepOffset(draft.ce_offset, 1))}
                         >
                           +
@@ -455,17 +487,19 @@ export default function NiftyOptions() {
                       </div>
                     </div>
                     <div className="space-y-1.5">
-                      <Label>PE Offset (Strike Step)</Label>
+                      <Label htmlFor="nifty-options-pe-offset">PE Offset (Strike Step)</Label>
                       <div className="flex items-center gap-1">
                         <Button
                           type="button"
                           size="sm"
                           variant="outline"
+                          aria-label="Move PE offset down one strike step"
                           onClick={() => patchDraft('pe_offset', stepOffset(draft.pe_offset, -1))}
                         >
                           -
                         </Button>
                         <select
+                          id="nifty-options-pe-offset"
                           value={draft.pe_offset}
                           onChange={(e) => patchDraft('pe_offset', e.target.value)}
                           className="flex h-9 w-full rounded-md border border-input bg-background px-2 text-center font-mono text-sm"
@@ -480,6 +514,7 @@ export default function NiftyOptions() {
                           type="button"
                           size="sm"
                           variant="outline"
+                          aria-label="Move PE offset up one strike step"
                           onClick={() => patchDraft('pe_offset', stepOffset(draft.pe_offset, 1))}
                         >
                           +
@@ -532,6 +567,7 @@ export default function NiftyOptions() {
                                 >
                                   <span className="text-xs">{label}</span>
                                   <Switch
+                                    aria-label={label}
                                     checked={rawVal === true}
                                     onCheckedChange={(checked) => setInput(checked)}
                                   />
@@ -540,8 +576,11 @@ export default function NiftyOptions() {
                             }
                             return (
                               <div key={key} className="space-y-1">
-                                <Label className="text-xs">{label}</Label>
+                                <Label htmlFor={`nifty-script-input-${key}`} className="text-xs">
+                                  {label}
+                                </Label>
                                 <Input
+                                  id={`nifty-script-input-${key}`}
                                   type={isNum ? 'number' : 'text'}
                                   className="h-8 text-xs"
                                   min={isNum && typeof inp.min === 'number' ? inp.min : undefined}
@@ -670,7 +709,7 @@ export default function NiftyOptions() {
                   <div className="pt-2">
                     <Button className="w-full" disabled={saving} onClick={handleSaveConfig}>
                       <Save className="mr-1.5 h-4 w-4" />
-                      {saving ? 'Applying...' : 'Apply Live Config'}
+                      {saving ? 'Applying…' : 'Apply Live Config'}
                     </Button>
                   </div>
                 </CardContent>

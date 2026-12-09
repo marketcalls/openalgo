@@ -920,7 +920,7 @@ export function BacktestStressView({
               aria-label="Stress test symbol"
               type="text"
               value={localSymbol}
-              placeholder="e.g. NIFTY..."
+              placeholder="e.g. NIFTY…"
               onFocus={() => {
                 setSearchQuery('')
                 setSearchOpen(true)
@@ -945,7 +945,8 @@ export function BacktestStressView({
               }}
               className="inline-flex h-7 items-center rounded-r border border-l-0 border-border bg-muted/40 px-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
               title="Search instruments & Historify symbols"
-              aria-label="Search stress test symbol"
+              aria-label="Toggle stress test symbol suggestions"
+              aria-expanded={searchOpen}
             >
               <ChevronDown className="h-3.5 w-3.5" />
             </button>
@@ -956,17 +957,20 @@ export function BacktestStressView({
               <input
                 type="text"
                 value={searchQuery}
+                aria-label="Filter stress test symbols"
+                autoComplete="off"
+                name="stress-symbol-filter"
                 onChange={(e) => setSearchQuery(e.target.value.toUpperCase())}
                 onKeyDown={(e) => {
                   if (e.key === 'Escape') setSearchOpen(false)
                 }}
-                placeholder="Filter symbol (RELIANCE, NIFTY...)"
+                placeholder="Filter symbol (RELIANCE, NIFTY)…"
                 className="mb-1 h-7 w-full rounded border border-border bg-background px-2 text-xs"
               />
               <div className="max-h-52 overflow-y-auto">
                 {searching ? (
                   <div className="px-2 py-3 text-center text-[11px] text-muted-foreground">
-                    Searching...
+                    Searching…
                   </div>
                 ) : searchRows.length === 0 ? (
                   <div className="px-2 py-3 text-center text-[11px] text-muted-foreground">

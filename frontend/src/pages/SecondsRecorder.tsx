@@ -69,12 +69,12 @@ function stateBadgeVariant(state: RecorderStatus['state']): {
       }
     case 'armed':
       return {
-        label: 'Armed (Auto)',
+        label: 'Scheduled (Auto)',
         className: 'bg-sky-500/15 text-sky-400 border-sky-500/30',
       }
     case 'waiting_auth':
       return {
-        label: 'Waiting for Auth',
+        label: 'Waiting for broker sign-in',
         className: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
       }
     default:
@@ -583,7 +583,11 @@ export default function SecondsRecorder() {
             <div className="flex flex-col sm:flex-row gap-2 pt-3">
               <div ref={searchBoxRef} className="relative flex-1">
                 <Input
-                  placeholder="Add symbol to record (e.g., NIFTY, RELIANCE, NIFTY26DECFUT)..."
+                  aria-label="Add symbol to record"
+                  autoComplete="off"
+                  name="record-symbol"
+                  spellCheck={false}
+                  placeholder="Add symbol to record (e.g., NIFTY, RELIANCE, NIFTY26DECFUT)…"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   onKeyDown={(e) => {
@@ -697,7 +701,7 @@ export default function SecondsRecorder() {
                   {loading ? (
                     <TableRow>
                       <TableCell colSpan={10} className="text-center py-8 text-muted-foreground">
-                        Loading recorder state...
+                        Loading recorder state…
                       </TableCell>
                     </TableRow>
                   ) : entries.length === 0 ? (
@@ -780,7 +784,12 @@ export default function SecondsRecorder() {
                                   to={`/historify/charts/${encodeURIComponent(sym)}?exchange=${item.exchange}&interval=5s`}
                                   title="Open 5s chart in Historify Charts"
                                 >
-                                  <Button variant="ghost" size="icon" className="h-7 w-7">
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-7 w-7"
+                                    aria-label={`Open 5s chart for ${sym} in Historify`}
+                                  >
                                     <LineChart className="h-3.5 w-3.5" />
                                   </Button>
                                 </Link>
@@ -791,6 +800,7 @@ export default function SecondsRecorder() {
                                 className="h-7 w-7 text-destructive hover:text-destructive"
                                 onClick={() => void removeEntry(item.id)}
                                 title="Remove"
+                                aria-label={`Remove ${sym || item.underlying} from recorder`}
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
                               </Button>
