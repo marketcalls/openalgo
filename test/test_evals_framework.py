@@ -309,6 +309,111 @@ class TestSqlCounter:
         assert counter.slow and all("canary-value" not in q.statement for q in counter.slow)
 
 
+class _Source:
+    """A value store and a read-through cache over it, with and without a fill generation."""
+
+    def __init__(self) -> None:
+        self.value = "old"
+        self.cache: dict[str, str] = {}
+        self.generation = 0
+
+    def load(self) -> str:
+        return self.value
+
+    def read_naive(self) -> str:
+        if "k" in self.cache:
+            return self.cache["k"]
+        value = self.load()
+        self.cache["k"] = value
+        return value
+
+    def read_guarded(self) -> str:
+        if "k" in self.cache:
+            return self.cache["k"]
+        generation = self.generation
+        value = self.load()
+        if generation == self.generation:
+            self.cache["k"] = value
+        return value
+
+    def write(self, value: str) -> None:
+        self.value = value
+        self.cache.clear()
+        self.generation += 1
+
+
+class TestStaging:
+    def test_a_write_staged_between_load_and_fill_shows_a_naive_cache_stale(self):
+        from evals.common.staging import stage_call
+
+        source = _Source()
+        with stage_call(source, "load") as stage:
+            stage.start(source.read_naive)
+            source.write("new")
+            assert stage.finish() == "old"
+        assert source.read_naive() == "old"
+
+    def test_a_generation_refuses_the_staged_fill(self):
+        from evals.common.staging import stage_call
+
+        source = _Source()
+        with stage_call(source, "load") as stage:
+            stage.start(source.read_guarded)
+            source.write("new")
+            assert stage.finish() == "old"
+        assert source.read_guarded() == "new"
+
+    def test_only_the_reader_is_held_and_the_seam_is_put_back(self):
+        from evals.common.staging import stage_call
+
+        source = _Source()
+        original = source.load
+        with stage_call(source, "load") as stage:
+            stage.start(source.read_naive)
+            assert source.load() == "old"
+            stage.finish()
+        assert source.load == original
+
+    def test_a_read_that_never_loads_is_reported(self):
+        from evals.common.staging import StagingError, stage_call
+
+        source = _Source()
+        source.cache["k"] = "cached"
+        with stage_call(source, "load") as stage, pytest.raises(StagingError):
+            stage.start(source.read_naive)
+
+    def test_a_staged_query_holds_after_its_statement_and_others_read_through(self):
+        from sqlalchemy import Column, Integer, String, create_engine
+        from sqlalchemy.orm import declarative_base, scoped_session, sessionmaker
+        from sqlalchemy.pool import StaticPool
+
+        from evals.common.staging import stage_query
+
+        engine = create_engine(
+            "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+        )
+        session = scoped_session(sessionmaker(bind=engine))
+        base = declarative_base()
+        base.query = session.query_property()
+
+        class Row(base):
+            __tablename__ = "rows"
+            id = Column(Integer, primary_key=True)
+            mode = Column(String)
+
+        base.metadata.create_all(engine)
+        session.add(Row(id=1, mode="auto"))
+        session.commit()
+        with stage_query(Row, copy=lambda row: row.mode) as stage:
+            stage.start(lambda: Row.query.filter_by(id=1).first())
+            Row.query.filter_by(id=1).first().mode = "semi_auto"
+            session.commit()
+            assert stage.finish() == "auto"
+        assert "query" not in vars(Row)
+        assert Row.query.filter_by(id=1).first().mode == "semi_auto"
+        session.remove()
+
+
 class TestNodeReports:
     def test_a_playwright_report_becomes_cases_with_measurements_and_artifacts(self):
         report = {
