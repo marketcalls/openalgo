@@ -182,7 +182,7 @@ class LiveTurn:
         kind = frame.get("type")
         if kind == _START and self.run_id is None:
             self.run_id = str(frame.get("run_id") or "") or None
-        elif kind == _REQUEST:
+        elif kind == _REQUEST and frame.get("answered_by") is None:
             self._waiting.add(str(frame.get("request_id")))
         elif kind == _REQUEST_RESOLVED:
             self._waiting.discard(str(frame.get("request_id")))

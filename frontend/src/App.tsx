@@ -346,7 +346,8 @@ function App() {
                     registry and the provider catalog are wide, and a returning
                     operator moves between the two surfaces without the chrome
                     changing under them. */}
-                <Route path="/agent/config" element={<AgentConfig />} />
+                <Route path="/agent/config/:section?" element={<AgentConfig />} />
+                <Route path="/agent/config/connectors/:kind/:name" element={<AgentConfig />} />
                 <Route path="/historify" element={<Historify />} />
                 <Route path="/historify/charts" element={<HistorifyCharts />} />
                 <Route path="/historify/charts/:symbol" element={<HistorifyCharts />} />

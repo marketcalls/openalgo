@@ -1,6 +1,8 @@
-"""A bot doing a task on a schedule, each run in a new chat of its own.
+"""A bot doing a task each time its trigger comes, each run in a new chat of its own.
 
-The clock finds each enabled routine's newest scheduled time that has no run
+A routine's trigger is its schedule, a call to its webhook, or an event in
+OpenAlgo (``services.agent.routine_calls`` takes those two). For a schedule,
+the clock finds each enabled routine's newest scheduled time that has no run
 yet and records a run for it before anything starts, so a time runs at most
 once. A time found more than :data:`LATE_LIMIT` late is recorded as missed,
 one behind a run still answering as skipped, and the times before the newest
@@ -15,8 +17,9 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from database import agent_db
-from services.agent import events, inbox, live_turns
+from services.agent import events, inbox, live_turns, routine_trading
 from services.agent import routine_schedule as schedules
+from services.agent import routine_triggers as triggers
 from services.agent.journal import DAY_ZONE as IST
 from services.agent.unattended import TurnStart, TurnStarter
 from utils.logging import get_logger
@@ -68,43 +71,108 @@ def _every_day(_day: date) -> bool:
     return True
 
 
+def _trigger(values: Mapping[str, Any], stored: str | None) -> str:
+    asked = str(values.get("trigger") or stored or "schedule").strip().lower()
+    if stored is not None and asked != stored:
+        raise RoutineRefusal("A routine's trigger is set when it is made: make a new routine.")
+    if asked not in agent_db.ROUTINE_TRIGGERS:
+        raise RoutineRefusal("trigger is schedule, webhook or event.")
+    return asked
+
+
+def _schedule(raw: Any, now_utc: datetime | None) -> dict[str, Any]:
+    if not isinstance(raw, Mapping):
+        raise RoutineRefusal("A routine needs a schedule.")
+    try:
+        schedule = schedules.checked(raw)
+    except schedules.ScheduleRefusal as refusal:
+        raise RoutineRefusal(str(refusal)) from None
+    if schedule.kind == "once" and not schedules.upcoming(
+        schedule, now_utc or utcnow(), _every_day
+    ):
+        raise RoutineRefusal("That time has passed: choose one ahead.")
+    return schedule.to_dict()
+
+
+def _options(raw: Any, kind: str) -> dict[str, Any]:
+    options = raw if isinstance(raw, Mapping) else {}
+    trading = bool(options.get("trading_enabled", False))
+    found: dict[str, Any] = {
+        "web_search": options.get("web_search", True) is not False,
+        "trading_enabled": trading,
+    }
+    if options.get("may_trade") is True:
+        if kind != "schedule":
+            raise RoutineRefusal("Only a scheduled routine may trade on its own.")
+        if not trading:
+            raise RoutineRefusal("A routine trades on its own only when it may offer orders.")
+        found["may_trade"] = True
+    return found
+
+
+def trades_alone_switched_off(options: Mapping[str, Any]) -> dict[str, Any]:
+    """A routine's ``options`` with its switch to trade on its own off."""
+    return {key: value for key, value in options.items() if key != "may_trade"}
+
+
+def _when(
+    values: Mapping[str, Any], creating: bool, kind: str, now_utc: datetime | None
+) -> dict[str, Any]:
+    """The trigger fields of ``values`` for a routine whose trigger is ``kind``."""
+    if kind != "event" and values.get("event") is not None:
+        raise RoutineRefusal("Only an event routine waits for an event.")
+    if kind != "schedule" and values.get("schedule") is not None:
+        raise RoutineRefusal("Only a scheduled routine has a schedule.")
+    found: dict[str, Any] = {"trigger": kind} if creating else {}
+    if kind == "event" and (creating or "event" in values):
+        try:
+            found["event"] = triggers.checked_event(values.get("event"))
+        except triggers.TriggerRefusal as refusal:
+            raise RoutineRefusal(str(refusal)) from None
+    if kind == "schedule" and (creating or "schedule" in values):
+        found["schedule"] = _schedule(values.get("schedule"), now_utc)
+    return found
+
+
 def checked(
-    values: Mapping[str, Any], *, creating: bool, now_utc: datetime | None = None
+    values: Mapping[str, Any],
+    *,
+    creating: bool,
+    trigger: str | None = None,
+    now_utc: datetime | None = None,
 ) -> dict[str, Any]:
     """The fields of ``values`` a routine stores, checked; creating needs them all.
 
+    Args:
+        values: The fields asked for.
+        creating: Whether the routine is being made.
+        trigger: A stored routine's trigger, when changing one.
+        now_utc: Now, for a one-time routine's time.
+
     Raises:
-        RoutineRefusal: A field is missing or out of range, or a one-time
-            routine's time has passed.
+        RoutineRefusal: A field is missing or out of range, a one-time
+            routine's time has passed, or a field belongs to another trigger.
     """
     found: dict[str, Any] = {}
     if creating or "name" in values:
         found["name"] = " ".join(_text(values.get("name"), "name", NAME_CHARS).split())
     if creating or "task" in values:
         found["task"] = _text(values.get("task"), "task", TASK_CHARS)
-    if creating or "schedule" in values:
-        raw = values.get("schedule")
-        if not isinstance(raw, Mapping):
-            raise RoutineRefusal("A routine needs a schedule.")
-        try:
-            schedule = schedules.checked(raw)
-        except schedules.ScheduleRefusal as refusal:
-            raise RoutineRefusal(str(refusal)) from None
-        if schedule.kind == "once" and not schedules.upcoming(
-            schedule, now_utc or utcnow(), _every_day
-        ):
-            raise RoutineRefusal("That time has passed: choose one ahead.")
-        found["schedule"] = schedule.to_dict()
+    kind = _trigger(values, None if creating else trigger)
+    found.update(_when(values, creating, kind, now_utc))
     if "enabled" in values:
         found["enabled"] = bool(values["enabled"])
     if creating or "options" in values:
-        raw = values.get("options")
-        options = raw if isinstance(raw, Mapping) else {}
-        found["options"] = {
-            "web_search": options.get("web_search", True) is not False,
-            "trading_enabled": bool(options.get("trading_enabled", False)),
-        }
+        found["options"] = _options(values.get("options"), kind)
     return found
+
+
+def described(routine: Mapping[str, Any]) -> str:
+    """A routine's trigger in words."""
+    trigger = routine.get("trigger") or "schedule"
+    if trigger != "schedule":
+        return triggers.describe(trigger, routine.get("event"))
+    return schedules.describe(schedules.checked(routine["schedule"]))
 
 
 def _ist_label(when_utc: datetime) -> str:
@@ -112,13 +180,21 @@ def _ist_label(when_utc: datetime) -> str:
     return f"{local:%H:%M} IST on {local:%a} {local.day} {local:%b}"
 
 
-def opening(name: str, task: str, scheduled_for: datetime, now_utc: datetime) -> str:
-    """The message a run's turn starts with."""
+def opening(
+    name: str, task: str, scheduled_for: datetime, now_utc: datetime, *, alone: bool = False
+) -> str:
+    """The message a run's turn starts with; ``alone`` for a run that trades on its own."""
     text = f"[Routine] {name}, the run for {_ist_label(scheduled_for)}. Task: {task}"
     late = now_utc - scheduled_for
     if late > timedelta(minutes=2):
         minutes = int(late.total_seconds() // 60)
         text += f" (started {minutes} minutes after its time)"
+    if alone:
+        text += (
+            f"\nThe trader lets this routine trade on its own: up to "
+            f"{routine_trading.CALLS_PER_RUN} order calls in this run go through without "
+            "waiting for their approval, and the risk limits still apply."
+        )
     return text
 
 
@@ -136,7 +212,11 @@ def _spaced_until(routine: agent_db.ScheduledRoutine) -> datetime | None:
 
 @dataclass(frozen=True)
 class Run:
-    """A routine's run, recorded and about to start."""
+    """A routine's run, recorded and about to start.
+
+    ``opening`` is the first message of a call, an event or a test; a
+    scheduled run's is written when it starts.
+    """
 
     id: int
     routine_id: int
@@ -148,6 +228,8 @@ class Run:
     scheduled_for: datetime
     once: bool = False
     search_words: str = ""
+    source: str = "schedule"
+    opening: str = ""
 
 
 def with_search_words(values: Mapping[str, Any], *typed: str) -> dict[str, Any]:
@@ -162,11 +244,32 @@ def with_search_words(values: Mapping[str, Any], *typed: str) -> dict[str, Any]:
     return {**values, "search_words": words[:SEARCH_WORDS_CHARS]}
 
 
+def _settled(run: Run) -> None:
+    if run.once:
+        agent_db.finish_once_routine(run.routine_id)
+    events.routines_changed()
+
+
+def fail_run(run: Run, reason: str) -> None:
+    """Record that a run could not start, and tell the trader."""
+    agent_db.settle_routine_run(run.id, run.routine_id, "failed", outcome=reason)
+    inbox.start_failed(
+        run.user_id,
+        None,
+        ORIGIN,
+        chat_title(run.name, run.scheduled_for),
+        reason,
+        bot_id=run.bot_id,
+    )
+    _settled(run)
+
+
 def start_run(run: Run, start_turn: TurnStarter, now: datetime) -> TurnStart:
     """Open a run's chat under its bot and start its turn there, then record how it went.
 
-    A turn refused because every stream is busy gives its time back, to be
-    tried again on the next tick.
+    A turn refused because every stream is busy is tried again on the next
+    tick: a scheduled run gives its time back, and a call's or an event's run
+    goes back to wait.
     """
     chat, error = agent_db.create_conversation(
         run.user_id, title=chat_title(run.name, run.scheduled_for), bot_id=run.bot_id
@@ -174,9 +277,12 @@ def start_run(run: Run, start_turn: TurnStarter, now: datetime) -> TurnStart:
     if chat is None:
         outcome = TurnStart(reason=error or "Could not open the run's chat.")
     else:
-        message = opening(run.name, run.task, run.scheduled_for, now)
+        alone = routine_trading.trades_alone(run.options, run.source)
+        message = run.opening or opening(run.name, run.task, run.scheduled_for, now, alone=alone)
+        options = {**run.options, "search_words": run.search_words}
+        if alone:
+            options[routine_trading.OPTION] = run.routine_id
         try:
-            options = {**run.options, "search_words": run.search_words}
             outcome = start_turn(run.user_id, chat["id"], message, options, ORIGIN)
         except Exception:
             logger.exception("Could not start a run of routine %s", run.routine_id)
@@ -184,23 +290,16 @@ def start_run(run: Run, start_turn: TurnStarter, now: datetime) -> TurnStart:
         if not outcome.started:
             agent_db.delete_conversation(chat["id"], run.user_id)
     if outcome.busy:
-        agent_db.release_routine_run(run.id)
+        if run.source in agent_db.CALLED_SOURCES:
+            agent_db.return_waiting_run(run.id)
+        else:
+            agent_db.release_routine_run(run.id)
         return outcome
     if outcome.started and chat is not None:
         agent_db.settle_routine_run(run.id, run.routine_id, "started", conversation_id=chat["id"])
+        _settled(run)
     else:
-        agent_db.settle_routine_run(run.id, run.routine_id, "failed", outcome=outcome.reason)
-        inbox.start_failed(
-            run.user_id,
-            None,
-            ORIGIN,
-            chat_title(run.name, run.scheduled_for),
-            outcome.reason,
-            bot_id=run.bot_id,
-        )
-    if run.once:
-        agent_db.finish_once_routine(run.routine_id)
-    events.routines_changed()
+        fail_run(run, outcome.reason)
     return outcome
 
 
@@ -272,6 +371,9 @@ def run_now(
 ) -> tuple[TurnStart | None, str | None]:
     """Start a routine's run at once, outside its schedule.
 
+    A webhook or event routine's run is a test: its opening says nothing
+    came, and asks the bot not to touch any order.
+
     Returns:
         ``(outcome, error)``: :data:`agent_db.ROUTINE_NOT_FOUND` for no such routine.
     """
@@ -282,6 +384,7 @@ def run_now(
     run_id = agent_db.claim_routine_run(routine_id, user_id, now, "starting", manual=True)
     if run_id is None:
         return None, "A run of this routine is starting now."
+    trigger = routine.get("trigger") or "schedule"
     run = Run(
         run_id,
         routine_id,
@@ -292,5 +395,11 @@ def run_now(
         routine["options"],
         now,
         search_words=agent_db.routine_search_words(routine_id, user_id),
+        source="manual",
+        opening=(
+            ""
+            if trigger == "schedule"
+            else triggers.trial_opening(routine["name"], routine["task"], trigger)
+        ),
     )
     return start_run(run, start_turn, now), None

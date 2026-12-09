@@ -2,14 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { AgentModel } from '@/api/agent'
 import type { EngineSnapshot } from '@/api/agentEngines'
 import { claudeSnapshot, codexSnapshot, grokSnapshot } from '@/test/engineFixtures'
-import { builtinConnector, customConnector, moduleConnector } from '@/test/mcpFixtures'
-import {
-  connectorStatus,
-  engineStatus,
-  modelsStatus,
-  type RowStatus,
-  tradingStatus,
-} from './settingsStatus'
+import { engineStatus, modelsStatus, type RowStatus, tradingStatus } from './settingsStatus'
 
 function model(overrides: Partial<AgentModel>): AgentModel {
   return {
@@ -117,23 +110,5 @@ describe('tradingStatus', () => {
       text: 'On · Analyzer mode: orders stay in the sandbox',
     })
     expect(tradingStatus(true, null)).toEqual({ tone: 'ready', text: 'On' })
-  })
-})
-
-describe('connectorStatus', () => {
-  it('starts with where the connector comes from', () => {
-    expect(connectorStatus(builtinConnector()).text).toMatch(/^Built in · On · \d+ tools?$/)
-    expect(connectorStatus(customConnector()).text).toBe('Added by you · Off')
-    expect(connectorStatus(moduleConnector())).toEqual({
-      tone: null,
-      text: 'From a vendor · Off · Needs your key',
-    })
-  })
-
-  it('marks an enabled connector that does not answer', () => {
-    expect(connectorStatus(builtinConnector({ status: 'unavailable' }))).toEqual({
-      tone: 'attention',
-      text: 'Built in · Not answering',
-    })
   })
 })

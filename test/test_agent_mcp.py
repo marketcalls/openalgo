@@ -30,6 +30,7 @@ from typing import Any
 
 import httpx
 import pytest
+from agent_connector_fakes import connector
 
 from services.agent import prompts
 from services.agent.mcp import client as mcp_client
@@ -40,12 +41,15 @@ from services.agent.mcp.client import (
     McpProtocolError,
     McpTimedOut,
     McpToolError,
+    McpUnanswered,
     McpUnreachable,
     _Reply,
     parse_sse,
 )
 from services.agent.mcp.prompt import MCP_SECTION_KEY, mcp_prompt_section
 from services.agent.mcp.registry import (
+    CUSTOM_CALL_DEADLINE_S,
+    LIST_DEADLINE_S,
     Connector,
     McpServerSpec,
     registered_servers,
@@ -139,7 +143,13 @@ class FakeServer:
     ) -> _Reply:
         payload = json.loads(body.decode("utf-8"))
         self.requests.append(
-            {"url": url, "headers": dict(headers), "payload": payload, "budget_s": budget_s}
+            {
+                "url": url,
+                "headers": dict(headers),
+                "payload": payload,
+                "timeout": timeout,
+                "budget_s": budget_s,
+            }
         )
         method = payload.get("method")
         handler = self.handlers.get(method)
@@ -188,6 +198,37 @@ class FakeServer:
         if method == "tools/call":
             return self.reply(payload["id"], self.call_result)
         return _Reply(400, {}, "unknown method")
+
+
+class SlowServer(FakeServer):
+    """A scripted server whose answer to each method takes ``delays[method]`` seconds of ``clock``.
+
+    An answer slower than the attempt's read timeout or budget is cut there, as
+    httpx cuts it: the clock moves by that much and ``ReadTimeout`` is raised.
+    """
+
+    def __init__(self, clock: FakeClock, delays: Mapping[str, float]) -> None:
+        super().__init__()
+        self.clock = clock
+        self.delays = dict(delays)
+
+    def __call__(
+        self,
+        url: str,
+        headers: Mapping[str, str],
+        body: bytes,
+        timeout: httpx.Timeout,
+        *,
+        budget_s: float | None = None,
+    ) -> _Reply:
+        reply = super().__call__(url, headers, body, timeout, budget_s=budget_s)
+        delay = self.delays.get(json.loads(body.decode("utf-8")).get("method"), 0.0)
+        limit = min(float(timeout.read or 0), float("inf") if budget_s is None else budget_s)
+        if delay > limit:
+            self.clock.advance(limit)
+            raise httpx.ReadTimeout("no answer in time")
+        self.clock.advance(delay)
+        return reply
 
 
 def make_spec(**overrides: Any) -> McpServerSpec:
@@ -475,6 +516,194 @@ class TestRetry:
             client.list_tools()
         assert "This platform" in str(caught.value)
         assert server.methods().count("tools/list") == 1
+
+
+class TestToolCalls:
+    """A tool call is not idempotent, and a slow tool is not a server that is down."""
+
+    def test_a_tool_call_whose_answer_timed_out_is_sent_once(self):
+        server = FakeServer()
+        server.handlers["tools/call"] = flaky([httpx.ReadTimeout("slow")], server.default)
+        client = McpClient(make_spec(), post=server)
+
+        with pytest.raises(McpUnanswered) as caught:
+            client.call_tool("get_market_mood", {})
+
+        assert server.methods().count("tools/call") == 1
+        assert caught.value.may_have_run is True
+        assert "may still be running" in str(caught.value)
+        assert_trader_safe(str(caught.value))
+
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            httpx.RemoteProtocolError("dropped"),
+            httpx.ReadError("reset"),
+            httpx.WriteError("broken pipe"),
+            _Reply(502, {}, "Bad Gateway"),
+            _Reply(504, {}, "Gateway Timeout"),
+        ],
+    )
+    def test_a_tool_call_that_may_have_reached_the_server_is_never_sent_again(self, failure):
+        server = FakeServer()
+        server.handlers["tools/call"] = flaky([failure], server.default)
+        client = McpClient(make_spec(), post=server)
+
+        with pytest.raises(McpUnreachable) as caught:
+            client.call_tool("get_market_mood", {})
+
+        assert server.methods().count("tools/call") == 1
+        assert caught.value.may_have_run is True
+        assert "may have run it" in str(caught.value)
+        assert_trader_safe(str(caught.value))
+
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            httpx.ConnectError("refused"),
+            httpx.ConnectTimeout("no route"),
+            httpx.PoolTimeout("no free connection"),
+        ],
+    )
+    def test_a_tool_call_that_never_left_is_sent_again(self, failure):
+        server = FakeServer()
+        server.handlers["tools/call"] = flaky([failure], server.default)
+        client = McpClient(make_spec(), post=server)
+
+        assert client.call_tool("get_market_mood", {}).text
+
+        assert server.methods().count("tools/call") == 2
+
+    def test_a_tool_answering_after_100_seconds_is_waited_for(self):
+        clock = FakeClock()
+        server = SlowServer(clock, {"tools/call": 100.0})
+        spec = make_spec(call_deadline_s=CUSTOM_CALL_DEADLINE_S)
+        client = McpClient(spec, post=server, clock=clock)
+
+        assert client.call_tool("get_market_mood", {}).text
+
+        assert server.methods().count("tools/call") == 1
+        call = next(r for r in server.requests if r["payload"]["method"] == "tools/call")
+        assert call["timeout"].read >= 100.0 and call["budget_s"] >= 100.0
+        assert call["timeout"].connect == spec.connect_timeout_s
+
+    def test_a_tool_slower_than_its_deadline_is_given_up_at_the_deadline_once(self):
+        clock = FakeClock()
+        server = SlowServer(clock, {"tools/call": 500.0})
+        client = McpClient(
+            make_spec(call_deadline_s=CUSTOM_CALL_DEADLINE_S), post=server, clock=clock
+        )
+        started = clock()
+
+        with pytest.raises(McpUnanswered):
+            client.call_tool("get_market_mood", {})
+
+        assert clock() - started <= CUSTOM_CALL_DEADLINE_S
+        assert server.methods().count("tools/call") == 1
+
+    def test_a_listing_still_gives_up_at_the_read_timeout(self):
+        clock = FakeClock()
+        server = SlowServer(clock, {"tools/list": 30.0})
+        spec = make_spec(call_deadline_s=CUSTOM_CALL_DEADLINE_S, max_retries=3)
+        client = McpClient(spec, post=server, clock=clock)
+        started = clock()
+
+        with pytest.raises(McpTimedOut):
+            client.list_tools()
+
+        assert clock() - started <= LIST_DEADLINE_S
+        listings = [r for r in server.requests if r["payload"]["method"] == "tools/list"]
+        assert len(listings) == 2
+        assert all(r["timeout"].read <= spec.read_timeout_s for r in listings)
+
+    def test_a_session_start_before_a_tool_call_still_gives_up_at_the_read_timeout(self):
+        clock = FakeClock()
+        server = SlowServer(clock, {"initialize": 30.0})
+        client = McpClient(
+            make_spec(call_deadline_s=CUSTOM_CALL_DEADLINE_S, max_retries=3),
+            post=server,
+            clock=clock,
+        )
+        started = clock()
+
+        with pytest.raises(McpTimedOut):
+            client.call_tool("get_market_mood", {})
+
+        assert clock() - started <= LIST_DEADLINE_S
+        assert "tools/call" not in server.methods()
+
+    def test_a_tool_call_without_an_answer_never_pauses_the_server(self):
+        clock = FakeClock()
+        server = FakeServer()
+        server.handlers["tools/call"] = flaky(
+            [httpx.ReadTimeout("slow") for _ in range(3)], server.default
+        )
+        client = McpClient(make_spec(breaker_threshold=1), post=server, clock=clock)
+
+        for _ in range(3):
+            with pytest.raises(McpUnanswered) as caught:
+                client.call_tool("get_market_mood", {})
+            assert "paused" not in str(caught.value)
+
+        assert server.methods().count("tools/call") == 3
+        assert client.breaker_snapshot() == {"failures": 0, "open": False, "retry_after_s": 0.0}
+        assert client.status() == ("available", None)
+
+    @pytest.mark.parametrize(
+        "failure", [httpx.ConnectError("refused"), _Reply(502, {}, "Bad Gateway")]
+    )
+    def test_a_failed_connection_or_a_5xx_on_a_tool_call_still_counts(self, failure):
+        clock = FakeClock()
+        server = FakeServer()
+        server.handlers["tools/call"] = flaky([failure, failure], server.default)
+        client = McpClient(make_spec(breaker_threshold=1), post=server, clock=clock)
+
+        with pytest.raises(McpUnreachable):
+            client.call_tool("get_market_mood", {})
+        with pytest.raises(McpCircuitOpen):
+            client.call_tool("get_market_mood", {})
+
+    def test_a_listing_that_timed_out_still_pauses_the_server(self):
+        clock = FakeClock()
+        server = FakeServer()
+        server.handlers["tools/list"] = flaky(
+            [httpx.ReadTimeout("slow"), httpx.ReadTimeout("slow")], server.default
+        )
+        client = McpClient(make_spec(), post=server, clock=clock)
+
+        with pytest.raises(McpTimedOut):
+            client.list_tools()
+
+        assert client.breaker_snapshot()["open"] is True
+
+    def test_a_trial_call_without_an_answer_leaves_the_next_call_to_test_the_server(self):
+        clock = FakeClock()
+        server = FakeServer()
+        server.handlers["tools/list"] = flaky(
+            [httpx.ReadTimeout("slow"), httpx.ReadTimeout("slow")], server.default
+        )
+        server.handlers["tools/call"] = flaky([httpx.ReadTimeout("slow")], server.default)
+        client = McpClient(make_spec(breaker_threshold=1), post=server, clock=clock)
+        with pytest.raises(McpTimedOut):
+            client.list_tools()
+        clock.advance(61.0)
+
+        with pytest.raises(McpUnanswered):
+            client.call_tool("get_market_mood", {})
+
+        assert client.call_tool("get_market_mood", {}).text
+        assert client.breaker_snapshot()["open"] is False
+
+
+def test_nothing_outside_the_client_cuts_a_tool_call_on_a_connector_you_add_short():
+    from services.agent import turn_watch
+    from services.agent.engines import bridge_host, claude, codex
+
+    longest = LIST_DEADLINE_S + CUSTOM_CALL_DEADLINE_S
+    assert longest < bridge_host.LONGEST_CALL_S
+    assert bridge_host.can_ask_trader(claude.MCP_CALL_TIMEOUT_S)
+    assert bridge_host.can_ask_trader(codex.MCP_CALL_TIMEOUT_S)
+    assert longest < turn_watch.TOOL_SILENT_LIMIT_SECONDS
 
 
 class TestTheHubWait:
@@ -1080,6 +1309,20 @@ class TestToolkit:
         assert body["ok"] is False and body["error"] == "unavailable"
         assert_trader_safe(body["message"])
 
+    def test_a_call_without_an_answer_tells_the_model_not_to_call_it_again(self):
+        server = FakeServer()
+        server.handlers["tools/call"] = flaky([httpx.ReadTimeout("slow")], server.default)
+        install(server)
+
+        body = unwrap(toolkit().call_mcp_tool("demo_eod", "get_market_mood"))
+
+        assert body["ok"] is False and body["error"] == "no_answer"
+        assert "may still be running" in body["message"]
+        assert body["next_step"].startswith("Do not call this tool again")
+        assert "paused" not in json.dumps(body)
+        assert "unavailable" not in json.dumps(body)
+        assert_trader_safe(body["message"])
+
     def test_a_tool_error_keeps_the_server_words_inside_the_wrapper(self):
         server = FakeServer()
         server.call_result = {"isError": True, "content": [{"type": "text", "text": "bad date"}]}
@@ -1243,22 +1486,11 @@ class TestThePrompt:
     def test_a_run_that_cannot_ask_for_approval_is_told_not_to_call_such_tools(
         self, monkeypatch, approvals
     ):
-        from types import SimpleNamespace
-
         from services.agent.mcp import prompt
 
-        spec = SimpleNamespace(
-            key="custom_desk",
-            title="Desk",
-            use_for="desk data",
-            description="",
-            caveats="",
-            provider="",
-        )
+        desk = connector("custom_desk", asks_approval=True, title="Desk")
         monkeypatch.setattr(
-            prompt,
-            "connectors_for_surface",
-            lambda _surface, _allowed=None: (SimpleNamespace(spec=spec, asks_approval=True),),
+            prompt, "connectors_for_surface", lambda _surface, _allowed=None: (desk,)
         )
 
         body = mcp_prompt_section(SURFACE_CHAT, approvals=approvals).body

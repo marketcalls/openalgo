@@ -1,11 +1,35 @@
-import type { McpConnector, McpConnectorsListing, McpConnectorTool } from '@/api/agentMcp'
+import type {
+  McpConnector,
+  McpConnectorsListing,
+  McpConnectorTool,
+  McpModule,
+} from '@/api/agentMcp'
 
 export const NSE_DISCLAIMER =
   'NSE provides this data for informational and educational purposes, not for real-time trading, commercial deployment, or training AI models.'
 
-function readTools(names: string[]): McpConnectorTool[] {
-  return names.map((name) => ({ name, access: 'read', description: '', read_only_hint: null }))
+export function tool(name: string, overrides: Partial<McpConnectorTool> = {}): McpConnectorTool {
+  return {
+    name,
+    title: '',
+    access: null,
+    description: '',
+    read_only_hint: null,
+    destructive_hint: null,
+    group: 'write',
+    permission: 'ask',
+    own_permission: null,
+    locked: null,
+    ...overrides,
+  }
 }
+
+function readTools(names: string[]): McpConnectorTool[] {
+  return names.map((name) => tool(name, { access: 'read', group: 'read', permission: 'allow' }))
+}
+
+export const WRITE_LOCK =
+  "OpenAlgo's review of this connector marks it as a tool that changes something, so it always asks you first."
 
 export function builtinConnector(overrides: Partial<McpConnector> = {}): McpConnector {
   return {
@@ -15,11 +39,12 @@ export function builtinConnector(overrides: Partial<McpConnector> = {}): McpConn
     description: 'End-of-day prices and volumes for NSE cash market stocks.',
     use_for: 'NSE end-of-day history.',
     url: 'https://mcp.nseindia.in/bhavcopy/cm/mcp',
+    host: 'mcp.nseindia.in',
     enabled: true,
     status: 'available',
     status_message: null,
     vendor: 'National Stock Exchange of India Limited',
-    module_slug: null,
+    module_slug: 'nse',
     has_logo: false,
     logo_notice: null,
     data_disclaimer: NSE_DISCLAIMER,
@@ -28,11 +53,15 @@ export function builtinConnector(overrides: Partial<McpConnector> = {}): McpConn
     auth: { type: 'none' },
     headers: [],
     tools: readTools(['get_stock_history', 'get_52_week_high_low', 'nse_lookup_symbol']),
-    trusted_tools: [],
+    unavailable_tools: [],
+    default_permission: null,
     last_test_ok: null,
     last_tested_at: null,
     last_test_message: null,
     test_current: false,
+    oauth: null,
+    auth_method: null,
+    server_info: null,
     ...overrides,
   }
 }
@@ -56,6 +85,7 @@ export function moduleConnector(overrides: Partial<McpConnector> = {}): McpConne
     description: 'Daily prices and corporate actions for NSE and BSE stocks.',
     use_for: 'Fundamentals.',
     url: 'https://mcp.example.com/eod/mcp',
+    host: 'mcp.example.com',
     enabled: false,
     status: 'available',
     status_message: null,
@@ -74,14 +104,23 @@ export function moduleConnector(overrides: Partial<McpConnector> = {}): McpConne
     },
     headers: [{ name: 'X-API-Key', set: false, fingerprint: null }],
     tools: [
-      { name: 'get_fundamentals', access: 'read', description: '', read_only_hint: null },
-      { name: 'create_price_alert', access: 'write', description: '', read_only_hint: null },
+      tool('get_fundamentals', {
+        title: 'Company fundamentals',
+        access: 'read',
+        group: 'read',
+        permission: 'allow',
+      }),
+      tool('create_price_alert', { access: 'write', locked: WRITE_LOCK }),
     ],
-    trusted_tools: [],
+    unavailable_tools: [],
+    default_permission: null,
     last_test_ok: null,
     last_tested_at: null,
     last_test_message: null,
     test_current: false,
+    oauth: null,
+    auth_method: null,
+    server_info: null,
     ...overrides,
   }
 }
@@ -94,6 +133,7 @@ export function customConnector(overrides: Partial<McpConnector> = {}): McpConne
     description: 'Research notes.',
     use_for: '',
     url: 'https://mcp.acme.example/mcp',
+    host: 'mcp.acme.example',
     enabled: false,
     status: 'available',
     status_message: null,
@@ -107,23 +147,82 @@ export function customConnector(overrides: Partial<McpConnector> = {}): McpConne
     auth: { type: 'none' },
     headers: [{ name: 'X-Api-Key', set: true, fingerprint: '...wxyz sha256:0123456789ab' }],
     tools: [],
-    trusted_tools: [],
+    unavailable_tools: [],
+    default_permission: null,
     last_test_ok: null,
     last_tested_at: null,
     last_test_message: null,
     test_current: false,
+    oauth: null,
+    auth_method: 'header',
+    server_info: null,
     ...overrides,
   }
 }
 
 export const TESTED_TOOLS: McpConnectorTool[] = [
-  { name: 'search_notes', access: null, description: 'Search the notes.', read_only_hint: true },
-  { name: 'save_note', access: null, description: 'Save a note.', read_only_hint: null },
+  tool('search_notes', {
+    description: 'Search the notes.',
+    read_only_hint: true,
+    group: 'read',
+    permission: 'allow',
+  }),
+  tool('save_note', { description: 'Save a note.', permission: 'allow' }),
 ]
+
+export function nseModule(overrides: Partial<McpModule> = {}): McpModule {
+  return {
+    slug: 'nse',
+    name: 'NSE India',
+    vendor: 'National Stock Exchange of India Limited',
+    summary: 'End-of-day and live market data from NSE.',
+    description: 'Public NSE data.',
+    highlights: [],
+    category: 'market-data',
+    homepage: 'https://www.nseindia.com/',
+    version: '1.0.0',
+    terms_url: 'https://www.nseindia.com/static/nse-terms-of-use',
+    privacy_url: null,
+    data_disclaimer: NSE_DISCLAIMER,
+    has_logo: false,
+    logo_notice: null,
+    keys: ['nse_bhavcopy', 'nse_cm_market'],
+    hosts: ['mcp.nseindia.in'],
+    ...overrides,
+  }
+}
+
+export function exampleModule(overrides: Partial<McpModule> = {}): McpModule {
+  return {
+    slug: 'exampledata',
+    name: 'Example Data',
+    vendor: 'Example Data Ltd',
+    summary: 'End-of-day prices and fundamentals.',
+    description: 'Example Data publishes end-of-day prices and fundamentals.',
+    highlights: [{ title: 'Fundamentals', text: 'Quarterly results for every listed company.' }],
+    category: 'fundamentals',
+    homepage: 'https://www.example.com/',
+    version: '1.0.0',
+    terms_url: 'https://www.example.com/terms',
+    privacy_url: 'https://www.example.com/privacy',
+    data_disclaimer: 'Prices are delayed by up to 15 minutes and are for information only.',
+    has_logo: true,
+    logo_notice: 'The Example Data logo is a trademark of Example Data Ltd, shown with permission.',
+    keys: ['exampledata_eod'],
+    hosts: ['mcp.example.com'],
+    ...overrides,
+  }
+}
+
+/** The bundled modules a listing names: NSE and Example Data, whichever of their rows are given. */
+export function modulesFor(servers: McpConnector[]): McpModule[] {
+  const slugs = new Set(servers.map((server) => server.module_slug))
+  return [nseModule(), exampleModule()].filter((module) => slugs.has(module.slug))
+}
 
 export function listingOf(
   servers: McpConnector[],
   overrides: Partial<McpConnectorsListing> = {}
 ): McpConnectorsListing {
-  return { enabled: true, servers, max_custom: 20, ...overrides }
+  return { enabled: true, servers, modules: modulesFor(servers), max_custom: 20, ...overrides }
 }

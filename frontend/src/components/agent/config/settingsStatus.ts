@@ -1,6 +1,11 @@
-import type { AgentModel, ChatGptStatus, VoiceConfig, WebSearchConfig } from '@/api/agent'
+import type {
+  AgentModel,
+  ChannelListing,
+  ChatGptStatus,
+  VoiceConfig,
+  WebSearchConfig,
+} from '@/api/agent'
 import type { EngineSnapshot } from '@/api/agentEngines'
-import type { McpConnector } from '@/api/agentMcp'
 import { CHAT_ENGINES, isEngineModel } from '@/lib/agent/engines'
 import type { ChatGptPanelState } from './chatGptSignIn'
 import { engineRowState } from './engineRowState'
@@ -95,6 +100,33 @@ export function modelsStatus(models: AgentModel[] | undefined): {
   }
 }
 
+/** The Telegram chat app's line: the account it is paired with, or what pairing needs. */
+export function telegramStatus(listing: ChannelListing | undefined, failed: boolean): RowStatus {
+  if (failed) return { tone: 'attention', text: 'Could not read the chat apps' }
+  if (!listing) return { tone: null, text: 'Checking' }
+  const paired = listing.channels.find((channel) => channel.kind === 'telegram')
+  if (paired) return { tone: 'ready', text: `Paired · ${paired.label}` }
+  if (!listing.telegram.running)
+    return { tone: 'attention', text: "Not paired · Start OpenAlgo's Telegram bot first" }
+  return { tone: null, text: 'Not paired' }
+}
+
+/** The WhatsApp chat app's line: whether it is on, or what turning it on needs. */
+export function whatsappStatus(listing: ChannelListing | undefined, failed: boolean): RowStatus {
+  if (failed) return { tone: 'attention', text: 'Could not read the chat apps' }
+  if (!listing) return { tone: null, text: 'Checking' }
+  const { linked, yours, running } = listing.whatsapp
+  const paired = listing.channels.find((channel) => channel.kind === 'whatsapp')
+  if (paired && yours) {
+    return running
+      ? { tone: 'ready', text: `On · ${paired.label}` }
+      : { tone: 'attention', text: "On · OpenAlgo's WhatsApp bot is stopped" }
+  }
+  if (!linked) return { tone: null, text: 'Off · Link WhatsApp first' }
+  if (!yours) return { tone: null, text: 'Off · Linked by another user' }
+  return { tone: null, text: 'Off' }
+}
+
 /** `analyzeMode` is null while the platform's mode is unknown. */
 export function tradingStatus(enabled: boolean, analyzeMode: boolean | null): RowStatus {
   if (!enabled) return { tone: null, text: 'Off' }
@@ -159,35 +191,6 @@ export function webSearchStatus(config: WebSearchConfig | undefined): RowStatus 
   const provider = config.providers.find((entry) => entry.id === config.provider)
   const name = provider?.label ?? config.provider
   return { tone: 'ready', text: config.fetch_ready ? `${name} · Reads whole pages` : name }
-}
-
-export function connectorNeedsKey(connector: McpConnector): boolean {
-  const auth = connector.auth
-  return (
-    auth.type === 'header' &&
-    !connector.headers.some(
-      (header) => header.name.toLowerCase() === auth.header_name.toLowerCase() && header.set
-    )
-  )
-}
-
-const SOURCE: Record<McpConnector['source'], string> = {
-  builtin: 'Built in',
-  module: 'From a vendor',
-  custom: 'Added by you',
-}
-
-export function connectorStatus(connector: McpConnector): RowStatus {
-  const source = SOURCE[connector.source]
-  if (!connector.enabled) {
-    const needsKey = connector.source === 'module' && connectorNeedsKey(connector)
-    return { tone: null, text: needsKey ? `${source} · Off · Needs your key` : `${source} · Off` }
-  }
-  if (connector.status === 'unavailable') {
-    return { tone: 'attention', text: `${source} · Not answering` }
-  }
-  const tools = connector.tools.length === 1 ? '1 tool' : `${connector.tools.length} tools`
-  return { tone: 'ready', text: `${source} · On · ${tools}` }
 }
 
 /**

@@ -1,6 +1,13 @@
 import { Loader2, Play, Plus, Repeat2 } from 'lucide-react'
 import { type FormEvent, type ReactNode, useId, useState } from 'react'
-import type { Routine, RoutineBotRef, RoutineKind, RoutineRun, RoutineValues } from '@/api/agent'
+import type {
+  Routine,
+  RoutineBotRef,
+  RoutineKind,
+  RoutineRun,
+  RoutineTrigger,
+  RoutineValues,
+} from '@/api/agent'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -8,27 +15,44 @@ import { istTime } from '@/lib/agent/istTime'
 import {
   DAYS,
   draftOf,
+  EVENTS,
   idleLabel,
   MAX_EVERY,
   MIN_EVERY,
   newDraft,
-  RUN_STATUS,
   type RoutineDraft,
+  RUN_SOURCE,
+  RUN_STATUS,
   toggledDay,
+  tradesAlone,
   useRoutines,
   valuesOf,
 } from '@/lib/agent/routines'
 import { cn } from '@/lib/utils'
+import { CopyButton } from '../config/CopyButton'
 import { BotSwitch, Card, ROW, SwitchRow } from './rows'
 
 const NAME_CHARS = 80
 const TASK_CHARS = 2000
 const FAILURES_BEFORE_SPACING = 3
+const SYMBOL_CHARS = 40
 const KINDS: { kind: RoutineKind; label: string }[] = [
   { kind: 'daily', label: 'Daily' },
   { kind: 'interval', label: 'Repeating' },
   { kind: 'once', label: 'Once' },
 ]
+const TRIGGERS: { trigger: RoutineTrigger; label: string }[] = [
+  { trigger: 'schedule', label: 'On a schedule' },
+  { trigger: 'webhook', label: 'From a webhook' },
+  { trigger: 'event', label: 'On an event' },
+]
+const SWITCH_LABEL: Record<RoutineTrigger, string> = {
+  schedule: 'on its schedule',
+  webhook: 'when its webhook is called',
+  event: 'when its event happens',
+}
+const SELECT =
+  'border-input dark:bg-input/30 h-9 w-full min-w-0 rounded-md border bg-transparent px-2.5 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50'
 const CARD = 'rounded-xl bg-card p-3.5 ring-1 ring-inset ring-foreground/[0.06]'
 const QUIET = 'text-[13px] text-muted-foreground'
 const CHIPS = 'm-0 flex min-w-0 gap-1 border-0 p-0'
@@ -40,13 +64,23 @@ interface RoutinesPageProps {
   onOpenChat: (conversationId: number) => void
 }
 
+interface ShownAddress {
+  id: number
+  address: string
+}
+
 export function RoutinesPage({ bot, botName, color, onOpenChat }: RoutinesPageProps) {
   const routines = useRoutines(bot)
   const [editing, setEditing] = useState<Routine | 'new' | null>(null)
+  const [shown, setShown] = useState<ShownAddress | null>(null)
   const close = () => setEditing(null)
+  const saved = (routine: Routine) => {
+    close()
+    if (routine.address) setShown({ id: routine.id, address: routine.address })
+  }
   const save =
     (routine: Routine | null) => (values: RoutineValues, onError: (message: string) => void) =>
-      routines.save(routine, values, { onSaved: close, onError })
+      routines.save(routine, values, { onSaved: saved, onError })
   const sorted = [...routines.items].sort(
     (a, b) =>
       Number(b.enabled) - Number(a.enabled) ||
@@ -70,8 +104,8 @@ export function RoutinesPage({ bot, botName, color, onOpenChat }: RoutinesPagePr
       {!routines.loading && sorted.length === 0 && editing === null ? (
         <div className="rounded-xl border border-dashed border-foreground/10 p-5 text-center text-[13px] text-muted-foreground">
           <Repeat2 className="mx-auto mb-2 size-5 opacity-60" aria-hidden />
-          Tasks {botName} does on a schedule, each run in a new chat, like a look at your positions
-          every morning.
+          Tasks {botName} does on a schedule, when a webhook is called or when something happens to
+          your orders, each run in a new chat, like a look at your positions every morning.
         </div>
       ) : null}
       {sorted.map((routine) =>
@@ -91,6 +125,12 @@ export function RoutinesPage({ bot, botName, color, onOpenChat }: RoutinesPagePr
             routine={routine}
             color={color}
             starting={routines.running === routine.id}
+            replacing={routines.replacing === routine.id}
+            address={shown?.id === routine.id ? shown.address : null}
+            onAddressDone={() => setShown(null)}
+            onReplace={() =>
+              routines.replaceAddress(routine, (address) => setShown({ id: routine.id, address }))
+            }
             onEdit={() => setEditing(routine)}
             onToggle={(enabled) => routines.setEnabled(routine, enabled)}
             onRun={() =>
@@ -136,6 +176,11 @@ interface RoutineCardProps {
   routine: Routine
   color: string | null
   starting: boolean
+  replacing: boolean
+  /** The webhook address, the one time it is shown. */
+  address: string | null
+  onAddressDone: () => void
+  onReplace: () => void
   onEdit: () => void
   onToggle: (enabled: boolean) => void
   onRun: () => void
@@ -146,11 +191,17 @@ function RoutineCard({
   routine,
   color,
   starting,
+  replacing,
+  address,
+  onAddressDone,
+  onReplace,
   onEdit,
   onToggle,
   onRun,
   onOpenChat,
 }: RoutineCardProps) {
+  const [confirming, setConfirming] = useState(false)
+  const scheduled = routine.trigger === 'schedule'
   return (
     <article aria-label={routine.name} className={CARD}>
       <div className="flex items-start gap-2">
@@ -161,12 +212,16 @@ function RoutineCard({
           className="min-w-0 flex-1 rounded-md text-left hover:opacity-80"
         >
           <span className="block truncate text-[14px] font-medium">{routine.name}</span>
-          <span className={cn('mt-0.5 block', QUIET)}>{routine.described}</span>
+          <span className={cn('mt-0.5 block', QUIET)}>
+            {routine.options.may_trade
+              ? `${routine.described}. Trades on its own`
+              : routine.described}
+          </span>
         </button>
         <BotSwitch
           tint={color}
           checked={routine.enabled}
-          aria-label={`Run ${routine.name} on its schedule`}
+          aria-label={`Run ${routine.name} ${SWITCH_LABEL[routine.trigger]}`}
           onCheckedChange={onToggle}
         />
       </div>
@@ -179,22 +234,82 @@ function RoutineCard({
           {`Could not start ${routine.failures} times in a row, so it now waits longer between tries.`}
         </p>
       ) : null}
-      <Button
-        type="button"
-        size="sm"
-        variant="ghost"
-        className="mt-1.5 -ml-2 h-7 gap-1.5 px-2 text-[13px]"
-        disabled={starting}
-        onClick={onRun}
-      >
-        {starting ? (
-          <Loader2 className="size-3.5 animate-spin" aria-hidden />
-        ) : (
-          <Play className="size-3.5" aria-hidden />
-        )}
-        Run now
-      </Button>
+      {address ? <AddressPanel address={address} onDone={onAddressDone} /> : null}
+      {confirming ? (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <span className="text-[13px]">The old address stops working at once. Replace it?</span>
+          <Button
+            type="button"
+            size="sm"
+            variant="destructive"
+            onClick={() => {
+              setConfirming(false)
+              onReplace()
+            }}
+          >
+            Replace
+          </Button>
+          <Button type="button" size="sm" variant="ghost" onClick={() => setConfirming(false)}>
+            Keep it
+          </Button>
+        </div>
+      ) : (
+        <div className="mt-1.5 -ml-2 flex items-center gap-1">
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="h-7 gap-1.5 px-2 text-[13px]"
+            disabled={starting}
+            onClick={onRun}
+          >
+            {starting ? (
+              <Loader2 className="size-3.5 animate-spin" aria-hidden />
+            ) : (
+              <Play className="size-3.5" aria-hidden />
+            )}
+            {scheduled ? 'Run now' : 'Test run'}
+          </Button>
+          {routine.trigger === 'webhook' ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-7 px-2 text-[13px]"
+              disabled={replacing}
+              onClick={() => setConfirming(true)}
+            >
+              Replace address
+            </Button>
+          ) : null}
+        </div>
+      )}
     </article>
+  )
+}
+
+function AddressPanel({ address, onDone }: { address: string; onDone: () => void }) {
+  return (
+    <div className="mt-2 space-y-2 rounded-lg bg-muted/60 p-2.5">
+      <p className="text-[13px] font-medium">Copy this address now: it is shown only this once.</p>
+      <Input
+        readOnly
+        value={address}
+        aria-label="Webhook address"
+        className="font-mono text-[12px]"
+        onFocus={(event) => event.currentTarget.select()}
+      />
+      <p className={cn('leading-normal', QUIET)}>
+        Paste it into TradingView, Chartink or any app that sends webhooks. Anyone who has it can
+        start this routine, so keep it private; Replace address makes a new one.
+      </p>
+      <div className="flex items-center gap-2">
+        <CopyButton text={address} label="Copy address" />
+        <Button type="button" size="sm" variant="ghost" onClick={onDone}>
+          Done
+        </Button>
+      </div>
+    </div>
   )
 }
 
@@ -211,8 +326,8 @@ function LastRun({
   return (
     <div className="mt-0.5 flex items-start justify-between gap-2 text-[13px]">
       <span className={cn('min-w-0', failed ? 'text-destructive' : 'text-muted-foreground')}>
-        {`Last: ${RUN_STATUS[run.status]}, ${istTime(run.scheduled_for)}${run.manual ? ', by hand' : ''}`}
-        {run.status === 'failed' && run.outcome ? (
+        {`Last: ${RUN_STATUS[run.status]}, ${istTime(run.scheduled_for)}${RUN_SOURCE[run.source]}`}
+        {(run.status === 'failed' || run.status === 'skipped') && run.outcome ? (
           <span className="block">{run.outcome}</span>
         ) : null}
       </span>
@@ -280,38 +395,41 @@ function RoutineEditor({ routine, color, saving, onSave, onCancel, onDelete }: R
           />
         )}
       </Field>
-      <fieldset aria-label="How often" className={CHIPS}>
-        {KINDS.map(({ kind, label }) => (
-          <Chip key={kind} on={draft.kind === kind} onClick={() => set('kind', kind)}>
-            {label}
-          </Chip>
-        ))}
-      </fieldset>
-      <When draft={draft} set={set} />
-      <div className="-mx-3.5">
-        {draft.kind === 'once' ? null : (
-          <SwitchRow
-            title="Only on trading days"
-            hint="Skips the days NSE is closed"
-            checked={draft.tradingDays}
-            color={color}
-            onChange={(on) => set('tradingDays', on)}
-          />
-        )}
-        <SwitchRow
-          title="May search the web"
-          checked={draft.webSearch}
-          color={color}
-          onChange={(on) => set('webSearch', on)}
-        />
-        <SwitchRow
-          title="May offer orders"
-          hint="Every order still waits for you to approve it"
-          checked={draft.trading}
-          color={color}
-          onChange={(on) => set('trading', on)}
-        />
-      </div>
+      {routine ? (
+        <p className={QUIET}>{routine.described}</p>
+      ) : (
+        <fieldset aria-label="Starts" className={CHIPS}>
+          {TRIGGERS.map(({ trigger, label }) => (
+            <Chip
+              key={trigger}
+              on={draft.trigger === trigger}
+              onClick={() => set('trigger', trigger)}
+            >
+              {label}
+            </Chip>
+          ))}
+        </fieldset>
+      )}
+      {draft.trigger === 'schedule' ? (
+        <>
+          <fieldset aria-label="How often" className={CHIPS}>
+            {KINDS.map(({ kind, label }) => (
+              <Chip key={kind} on={draft.kind === kind} onClick={() => set('kind', kind)}>
+                {label}
+              </Chip>
+            ))}
+          </fieldset>
+          <When draft={draft} set={set} />
+        </>
+      ) : null}
+      {draft.trigger === 'event' ? <OnEvent draft={draft} set={set} /> : null}
+      {draft.trigger === 'webhook' && !routine ? (
+        <p className={cn('leading-normal', QUIET)}>
+          Its address is shown once you add it. Whatever the caller sends reaches the bot as
+          information only: the task above is always yours.
+        </p>
+      ) : null}
+      <RunSwitches draft={draft} set={set} color={color} />
       {error ? (
         <p role="alert" className="text-[13px] text-destructive">
           {error}
@@ -353,6 +471,56 @@ function RoutineEditor({ routine, color, saving, onSave, onCancel, onDelete }: R
 }
 
 type SetDraft = <K extends keyof RoutineDraft>(key: K, value: RoutineDraft[K]) => void
+
+function RunSwitches({
+  draft,
+  set,
+  color,
+}: {
+  draft: RoutineDraft
+  set: SetDraft
+  color: string | null
+}) {
+  return (
+    <div className="-mx-3.5">
+      {draft.trigger !== 'schedule' || draft.kind === 'once' ? null : (
+        <SwitchRow
+          title="Only on trading days"
+          hint="Skips the days NSE is closed"
+          checked={draft.tradingDays}
+          color={color}
+          onChange={(on) => set('tradingDays', on)}
+        />
+      )}
+      <SwitchRow
+        title="May search the web"
+        checked={draft.webSearch}
+        color={color}
+        onChange={(on) => set('webSearch', on)}
+      />
+      <SwitchRow
+        title="May offer orders"
+        hint={
+          tradesAlone(draft)
+            ? 'Run now still asks you to approve each one'
+            : 'Every order still waits for you to approve it'
+        }
+        checked={draft.trading}
+        color={color}
+        onChange={(on) => set('trading', on)}
+      />
+      {draft.trigger === 'schedule' && draft.trading ? (
+        <SwitchRow
+          title="May trade on its own"
+          hint="Its scheduled runs place, change and cancel orders without asking you, up to 10 a run. Your risk limits still apply"
+          checked={draft.tradesAlone}
+          color={color}
+          onChange={(on) => set('tradesAlone', on)}
+        />
+      ) : null}
+    </div>
+  )
+}
 
 function When({ draft, set }: { draft: RoutineDraft; set: SetDraft }) {
   return (
@@ -450,6 +618,44 @@ function When({ draft, set }: { draft: RoutineDraft; set: SetDraft }) {
           ))}
         </fieldset>
       )}
+    </div>
+  )
+}
+
+function OnEvent({ draft, set }: { draft: RoutineDraft; set: SetDraft }) {
+  return (
+    <div className="space-y-2">
+      <Field label="When">
+        {(id) => (
+          <select
+            id={id}
+            value={draft.eventOn}
+            className={SELECT}
+            onChange={(event) => {
+              const chosen = EVENTS.find(({ on }) => on === event.target.value)
+              if (chosen) set('eventOn', chosen.on)
+            }}
+          >
+            {EVENTS.map(({ on, label }) => (
+              <option key={on} value={on}>
+                {label}
+              </option>
+            ))}
+          </select>
+        )}
+      </Field>
+      <Field label="Only for this symbol">
+        {(id) => (
+          <Input
+            id={id}
+            value={draft.symbol}
+            maxLength={SYMBOL_CHARS}
+            placeholder="Every symbol"
+            onChange={(event) => set('symbol', event.target.value.toUpperCase())}
+          />
+        )}
+      </Field>
+      <p className={QUIET}>The orders your bots place never start it.</p>
     </div>
   )
 }

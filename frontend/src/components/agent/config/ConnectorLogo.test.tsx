@@ -20,7 +20,26 @@ describe('ConnectorLogo', () => {
     expect(container.innerHTML).toBe('')
   })
 
-  it('draws nothing for a built-in or custom connector, whatever the row says', () => {
+  it("shows the icon a custom server sent from OpenAlgo's own icon route", () => {
+    const connector = customConnector({
+      server_info: {
+        name: 'acme',
+        title: 'Acme',
+        version: '',
+        description: '',
+        website_url: null,
+        website_host: null,
+        has_icon: true,
+      },
+    })
+    render(<ConnectorLogo connector={connector} size="lg" />)
+
+    const icon = screen.getByRole('img', { name: 'Acme research' })
+    expect(icon).toHaveAttribute('src', '/agent/api/mcp/servers/acme/icon')
+    expect(icon).toHaveAttribute('referrerpolicy', 'no-referrer')
+  })
+
+  it('draws nothing for a built-in or custom connector without an icon, whatever the row says', () => {
     for (const connector of [
       builtinConnector({ has_logo: true, module_slug: 'nse' }),
       customConnector({ has_logo: true, module_slug: 'acme' }),

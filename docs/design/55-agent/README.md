@@ -297,23 +297,41 @@ it could not start), `kind` (`result`, `approval` or `failed`), `origin`
 its marker), `text`, `created_at`, `read_at`. A trader keeps the newest 200.
 Deleting the chat or the bot deletes its lines. See **Inbox**.
 
+### `ag_channel`
+
+A chat app account paired with a trader: `user_id`, `kind` (`telegram`),
+`external_id` (the app's id for the account), `chat_id` (the private chat it
+paired in; only messages from there reach the bots), `label` (how the settings
+page names the account), `bot_id` and `conversation_id` (where its next message
+goes: None for the built-in bot, and for a new chat), `trading` (whether its
+turns may trade; off until the trader switches it on), `created_at`. One pairing per trader and kind, and one trader per account:
+pairing again replaces either. Deleting the bot or the chat clears them. See
+**Chat apps**.
+
 ### `ag_routine`
 
-One task a bot does on a schedule: `user_id` (indexed), `bot_id` (null: the
-built-in bot), `name`, `task`, `search_words` (what the trader typed that its
-runs search with), `schedule` (JSON: `kind` `once`, `daily` or
-`interval`, `at`, `days`, `every_minutes`, `until`, `trading_days`), `enabled`,
-`options` (`web_search`, `trading_enabled`), `failures` (runs in a row that
-could not start) and `failed_at`, `created_at`, `updated_at`. Deleting the bot
-deletes its routines. See **Routines**.
+One task a bot does each time its trigger comes: `user_id` (indexed), `bot_id`
+(null: the built-in bot), `name`, `task`, `search_words` (what the trader
+typed that its runs search with), `trigger` (`schedule`, `webhook` or
+`event`), `schedule` (JSON, for a scheduled routine: `kind` `once`, `daily` or
+`interval`, `at`, `days`, `every_minutes`, `until`, `trading_days`; empty for
+the others), `event` (JSON, for an event routine: `on`, `symbol`),
+`webhook_hash` (the SHA-256 of a webhook routine's address token; unique
+index), `enabled`, `options` (`web_search`, `trading_enabled`, `may_trade`), `failures`
+(runs in a row that could not start) and `failed_at`, `created_at`,
+`updated_at`. Deleting the bot deletes its routines. See **Routines**.
 
 ### `ag_routine_run`
 
-One time a routine was due, or run by hand: `routine_id` (cascades), `user_id`,
-`scheduled_for` (UTC; unique with `routine_id`, so a time runs at most once),
-`status` (`starting`, `started`, `failed`, `missed` or `skipped`), `manual`,
-`conversation_id` (the run's chat), `outcome` (why it failed, was missed or was
-skipped), `created_at`. The newest 200 of a routine are kept.
+One time a routine was due, called or met its event, or was run by hand:
+`routine_id` (cascades), `user_id`, `scheduled_for` (UTC; unique with
+`routine_id`, so a time runs at most once), `status` (`waiting`, `starting`,
+`started`, `failed`, `missed` or `skipped`), `manual`, `source` (`schedule`,
+`manual`, `webhook` or `event`), `delivery` (what makes a call or event the
+same one; unique with `routine_id`), `opening` (a waiting run's first message,
+cleared once it settles), `conversation_id` (the run's chat), `outcome` (why it
+failed, was missed or was skipped), `created_at`. The newest 200 of a routine
+are kept.
 
 Agno's own `SqliteDb` owns run/requirement state so a paused confirmation
 survives across requests. These tables own what the UI lists and renders.
@@ -831,6 +849,7 @@ We do not use `arun`. There is no asyncio anywhere in this module.
 | `tool_end` | `id`, `name`, `ok`, `result`, `duration` |
 | `reasoning` | `delta` |
 | `viz` | `kind`, `spec`, `title`, `source` (tool-built, see **Visualization**) |
+| `media` | `tool_id`, `items: [{id, kind, mime, alt, state, url, bytes, limit_bytes?}]` (a connector's images and videos, kept on this server; see **Media in an answer**) |
 | `ui` | `delta` (OpenUI Lang text, see below) |
 | `chart_command` | `commands: [...]` |
 | `confirm` | `run_id`, `session_id`, `requirements: [...]` |
@@ -984,7 +1003,9 @@ it replays the frames after a position, then follows the live ones.
   comes back to a chart panel or a voice session that has closed.
 - **A chat answer waiting for the trader stops when its last page leaves.**
   An engine call waiting on approval is denied as `disconnect` and the turn
-  ends: an approval nobody can see must not wait out its timer.
+  ends: an approval nobody can see must not wait out its timer. An order
+  request a routine that trades on its own allowed before its frame was sent
+  carries `answered_by` `routine` and waits on nobody, so that turn goes on.
 - **The list and the detail carry `running`.** The recorder marks the turn
   answered the moment it stores the answer, and the detail reads the messages
   again if that happened while it read them, so a page told the answer is
@@ -1782,6 +1803,14 @@ An agent that loops is a cost and a risk, not merely a bug.
 
 - Markdown only, with no raw-HTML plugin. Nothing the model emits is trusted as
   markup.
+- A markdown image renders nothing (`img: () => null` in `Message.tsx`). An
+  image address in the model's text is an exfiltration channel: injected text
+  steers the model to put a secret in an address the browser would fetch with
+  no click. The only images, videos and audio a chat shows are the ones a
+  connector's answer carried, kept on this server and loaded from
+  `/agent/api/media/...` (see **Media in an answer**). Nothing builds a `media`
+  frame but the connector toolkit, and `readMedia` in `lib/agent/media.ts`
+  admits no other address.
 - OpenUI Lang renders through a fixed component library. The model chooses among
   known components and cannot introduce new ones at runtime.
 - Generated code is displayed in a code block, never evaluated in the browser.
@@ -2403,6 +2432,79 @@ opt-in live check (`uv run python scripts/mcp_live_check.py --server <key>`):
 it initialises, lists and makes one read-only call per server through the same
 client, and is never run by the test suite. `test/test_agent_mcp.py` covers the
 client, breaker, caches, paging and wiring without the network.
+
+### Media in an answer
+
+A connector that makes images or video (fal's models, a chart service) answers
+with the media itself or an address for it. Before this, the model passed the
+address on as a bare link, and fal's own viewer tool is an MCP Apps UI tool the
+Agent cannot host. Now the chat shows the media inline.
+
+**Found in the answer, never in the model's words.** `mcp/client.py:call_tool`
+hands the raw result to `media_found.in_answer`: `image` and `audio` blocks with
+base64 data, a `resource` blob or `resource_link` with an image or video type,
+and https addresses in text items and `structuredContent` whose path ends in a
+known media extension. An address whose scheme, host and path appear in the
+call's own arguments is dropped, whatever its query, because those are the
+model's words echoed back. At most eight items per answer.
+
+**Kept on this server.** `McpToolkit._show_media` hands them to
+`media_store.keep` through `call_on_hub`, so the fetch runs on the hub, never on
+a request thread, and the agent's thread waits at most the answer's budget (90 s)
+plus a margin. Files go to `db/attachments/agent_media/<conversation id>/<id>.<ext>`
+with a `<id>.json` sidecar (type, size, description, a digest of the source so
+the same item is kept once per chat). Items go to the chat as a `media` frame on
+the run's viz sink, addressed to the call by `frames.for_call` in `stream.py`
+and both engine streams, and the model is told they are on screen and not to
+repeat their links. An engine's calls run on several bridge workers at once, so
+the bridge keeps every frame (chart, ui, media) with the worker, and so the
+call, that queued it, and holds each finished call's frames by tool and
+arguments. When Claude or Codex reports a call's result, the stream takes that
+call's frames alone; a call that finished first but is reported later keeps its
+own until then. `_TurnRecorder` keeps the items on the call's entry in
+`ag_message.tools` (at most 24 per turn), so a reload shows them with no new
+column. Deleting a conversation removes its folder.
+
+**The fetch is guarded** (`media_store.download`): https on port 443 only, every
+host resolved and every address checked public on every hop, the checked
+address being the one dialled (`page_reader.GuardedBackend`), at most three
+redirects, no cookie jar, no credential and none of the connector's headers,
+only `User-Agent` and `Accept`. The answer must be 200, uncompressed, with an
+image or video `Content-Type` of the kind named, and its first bytes must match
+it. Size caps: `AGENT_MEDIA_MAX_IMAGE_MB` (20, at most 50) and
+`AGENT_MEDIA_MAX_VIDEO_MB` (100, at most 500), checked on `Content-Length` and
+again while reading; an item over its cap is shown as too large. A deadline of
+45 s per item and 90 s per answer; at most 200 items per chat.
+
+**Served to the owner only.** `blueprints/agent_media.py`,
+`GET /agent/api/media/<conversation id>/<id>`, checks the session, looks the
+conversation up with the signed-in user's name (another user's chat is a 404,
+like a missing one), checks the id against the store's pattern before building
+a path, and sends the kept type with `nosniff`, `default-src 'none'; sandbox`,
+`Cross-Origin-Resource-Policy: same-origin` and private caching. Range requests
+work, so a video seeks; `?download=1` saves the file. The page's CSP is
+unchanged: `img-src` and `media-src` already allow `'self'`.
+
+**One origin only.** The chat loads each item from the server its requests go
+to: the path is checked against the media route first, then put after
+`API_BASE_URL` (`VITE_API_URL`, or empty on OpenAlgo's own pages) in
+`lib/agent/stream.ts`. The route stays `same-origin` on purpose: a trader's
+private media must not load on any other origin, a sibling subdomain or another
+port included. Running the Agent chat from a separate origin is not supported:
+`/agent/api` sends no CORS headers (`cors.py` covers `/api/*` only) and the
+default CSP allows `'self'` alone. Headless Chrome 149, with the page and the
+route on two `localhost` ports, blocks the media with
+`ERR_BLOCKED_BY_RESPONSE.NotSameOrigin`, as intended.
+
+**In the chat.** `MediaItems.tsx` shows an image as a preview that opens full
+size in a dialog, a video in a `<video controls preload="metadata">` player and
+audio in an `<audio>` player, each with its description (the call's prompt, else
+"Image from <connector>") and a Download link, plus loading, failed and too
+large states. They show under the answer and in the call's step. Telegram gets
+a photo (a file over 10 MB as a document), an animation, a video or an audio
+clip; WhatsApp gets an image, and a video or clip as a document, since its
+linked-device library sends no video. Both send at most four per answer, after
+the words.
 
 ## Visualization
 
@@ -3124,6 +3226,94 @@ it to another install or give it to someone. The file is JSON:
 | POST | `/bots/import/check` | the file as the body; what an import would store, stored nowhere |
 | POST | `/bots/import` | the file as the body; 201 with the new bot, 400 with the reason, 413 over 1 MB |
 
+## Chat apps
+
+The trader talks to their bots from a chat app: Telegram and WhatsApp so far
+(`services/agent/channels.py`, `services/agent/chat_bridge.py`,
+`services/agent/telegram_chat.py`, which `services/telegram_bot_service.py`
+hands each message and command to, and `services/agent/whatsapp_chat.py`,
+which `services/whatsapp_bot_service.py` does).
+
+- **Pairing**: Agent settings, Chat apps makes a one-time code of twelve
+  symbols, shown in groups of four, from an alphabet with no 0, 1, I, L or O.
+  It works once, for ten minutes, and a new one replaces the trader's earlier
+  code. The trader sends `/pair CODE` to OpenAlgo's Telegram bot in a private
+  chat, so the API key is never typed there. Only the code's SHA-256 is held,
+  in memory; five wrong codes in five minutes lock that account for five
+  minutes. `/unpair` in Telegram, or Unpair on the page, ends the pairing.
+- **A message**: any other text from the paired account, in the chat it paired
+  in, goes to the chat the pairing points at, or to a new chat under the
+  pairing's bot, titled from the words. The words are the trader's own,
+  stored with no origin as if typed on the page. While the turn runs Telegram
+  shows the bot typing. At its end the answer is sent as plain text, cut into
+  messages of 4,000 characters at line breaks, with any questions the bot
+  asked and their options numbered. A chat still answering gets "still
+  answering" instead of a second turn.
+- **Trading**: a turn from the app trades only when the pairing's switch
+  (Agent settings, Chat apps, "Trade from Telegram", off by default) and the
+  agent's own trading setting are both on. Each order still waits on the
+  trader.
+- **Approvals**: a call that waits on the trader is sent at once, saying what
+  approving does (`engines.approvals.order_summary` for an order, the exact
+  arguments for a connector), with Approve and Deny buttons; a call that lacks
+  an argument gets Deny only. Each button carries a random token held in
+  memory for a day (`services/agent/channel_approvals.py`), taken once, and
+  only for the trader whose pairing pressed it. An engine request is answered
+  with `engines.approvals.answer`, and the turn the bridge still follows goes
+  on. A paused API run is resumed by `start_channel_resume`, the core of
+  `/chat/confirm` without a request, and followed to its answer. The trader
+  can answer on the page instead: either way, a run has one resume at a time
+  (`stream.claim_resume`, given back when the resumed stream ends), so the
+  second answer gets 409, and once resumed a run has nothing left to approve.
+- **Media**: the images and videos a connector made in the turn (see **Media
+  in an answer**) follow the answer, read back from the turn's own chat: at
+  most four, then a line saying the rest are in OpenAlgo.
+- **Commands**: `/bots` offers one button per bot (the built-in one first,
+  archived ones left out), and the pressed bot gets the next message, in a new
+  chat. `/new` starts a new chat with the same bot, and `/stop` stops the
+  answer running.
+- Messages from groups, and from accounts not paired, are ignored.
+
+### WhatsApp
+
+OpenAlgo's WhatsApp bot is a device linked to the trader's own account, so it
+sees every chat they write in. Only their chat with themselves ("Message
+yourself") reaches the agent.
+
+- **Turning it on** needs no code: the OpenAlgo user who linked the device on
+  the WhatsApp page presses Turn on WhatsApp in Chat apps. The pairing's
+  `external_id` is that user and its `chat_id` is `self`, so after the device
+  is linked again by someone else their messages find no pairing. Turn off
+  ends it.
+- **The chat with oneself**: a message counts only when the linked account
+  sent it, outside a group, in a chat whose JID is the sender's own (a device
+  suffix such as `:12` aside; `is_self_chat`). The sender is the message's
+  own, never the chat put in its place, and a message with none is not read.
+  A chat with anyone else never reaches the agent, and without a pairing a
+  note to oneself is left alone; only an agent command answers, saying how
+  to turn WhatsApp on.
+- **Echoes**: what the device sends to its own account lands in that chat as
+  if the trader typed it. The service keeps the SHA-256 of each text it sent
+  for ten minutes (`SentTexts`), and a copy coming back is dropped once.
+- **Answers** are sent to the trader's own number, cut into messages of 3,500
+  characters. A linked device shows no typing.
+- **Approvals** are typed: the offer ends with "Reply approve or deny.", or
+  "Reply deny." when it lacks an argument, and the next `approve` or `deny`
+  answers the latest call offered. `approve` on one that cannot be approved
+  is refused and the call kept; with nothing offered the word goes to the
+  bot.
+- **Commands**: `/bots` lists the bots numbered, the built-in one first, and
+  `/bot N` picks one; `/new` and `/stop` work as on Telegram. Any other slash
+  command stays with OpenAlgo's WhatsApp bot.
+
+| method | path | purpose |
+| --- | --- | --- |
+| GET | `/channels` | the trader's pairings, whether the Telegram bot runs and its username, and whether WhatsApp is linked, by this trader, and its bot runs |
+| POST | `/channels/whatsapp` | turn WhatsApp on for the trader who linked it; 409 when it is not linked or someone else linked it, 404 for an app that pairs with a code |
+| POST | `/channels/<kind>/code` | a new code, when it expires, and the bot's username; 409 when the bot is not running, 404 for an unknown app |
+| PATCH | `/channels/<kind>` | `{trading: bool}`: let the pairing trade, or not; 404 when there is none |
+| DELETE | `/channels/<kind>` | end the pairing; 404 when there is none |
+
 ## Check-backs
 
 A bot comes back to a chat at a time it set, to look again at something the
@@ -3245,6 +3435,13 @@ What the bots did with nobody watching (`services/agent/inbox.py`).
 - **A start that failed**: a check-back that failed (missed, or refused for an
   hour) and a routine run that could not start leave a `failed` line with the
   reason; the run's has no chat, as its chat was removed.
+- **Bot reports**: each line kept is also published as a `BotReportEvent` on
+  `agent.report` (`events/agent_events.py`), with the trader's username, the
+  bot's name, the kind, the origin, the subject and the text. It is the "Bot
+  reports" group of the alert channels (`docs/alerts.md`): the router makes it
+  an alert carrying the username, so Telegram and WhatsApp find the trader
+  without an API key, and `formatting.report_message` writes it with no mode
+  banner. A line the inbox could not keep sends nothing.
 - **The page**: an Inbox row at the top of the sidebar counts the unread lines
   and opens the list, newest first: the bot, "Waits on you" or "Could not
   start", the subject, the text and when. A line opens its chat; Mark all read
@@ -3286,30 +3483,104 @@ A bot does a task on a schedule, each run in a new chat of its own
   is deleted. A run found `starting` at the next start is failed.
 - **What a run may do**: its `options` set the turn's web search and trading
   switches, and an order it proposes waits for the trader's approval like any
-  other. A run cannot set check-backs or change routines: the tools refuse when
+  other, unless the routine trades on its own (below). A run cannot set
+  check-backs or change routines: the tools refuse when
   `ToolContext.turn_origin` says the server started the turn, and an approval
   resumes the turn with the origin of the message that opened it.
+- **Trading on its own** (`services/agent/routine_trading.py`): the trader
+  turns on "May trade on its own" for a scheduled routine that may offer
+  orders, on the Routines page only; a webhook or event routine is refused it,
+  and a task or schedule changed from a chat turns it off. A run its schedule
+  started then approves its own order calls (`place_order`,
+  `place_smart_order`, `modify_order`, `cancel_order`, `cancel_all_orders`,
+  `close_position`, `close_all_positions`), each with all its arguments, at
+  most 10 in one run, and its opening says so. A paused API run is resumed by
+  the server through the confirm route's own core once its stream slot is
+  free, and an engine's order request is allowed before its frame is passed
+  on, marked `answered_by` `routine` so the run, which nobody follows, is not
+  given up as waiting on the trader; each decision is an `ag_audit` row with
+  `actor` `routine <id>`. A call that is
+  not an order (a connector action, a saved flow), one that lacks an
+  argument, the eleventh, Run now, and a webhook's or an event's run wait for
+  the trader as before, and so does a run whose resume cannot start. The risk
+  guard, the global trading switch and the order alerts apply as to any
+  approved order.
 - **What a run searches with**: web search builds every query from words the
   trader typed, and a run's chat has none, so a routine keeps its own
   `search_words`: the task typed on the Routines page, or the trader's messages
-  in the chat where a bot set the task, never a task the model wrote. The run's
-  first message stores them, so an approval resumes with the same words.
-- **The tool**: `routine_manage(action, routine, name, task, schedule)` makes,
-  changes, pauses, resumes, lists and deletes the routines of the bot the chat
-  runs as, at the trader's request in a chat.
+  in the chat where a bot set the task, never a task the model wrote nor the
+  words of the webhook call or event that started the run. The run's first
+  message stores them, so an approval resumes with the same words.
+- **The tool**: `routine_manage(action, routine, name, task, schedule, event)`
+  makes, changes, pauses, resumes, lists and deletes the routines of the bot
+  the chat runs as, at the trader's request in a chat. It makes scheduled and
+  event routines, never a webhook routine.
 - **The page**: a Routines row in the bot panel's details, with how many are
-  on, opens the list: each routine's schedule in words, its next time, its last
-  run with a link to its chat, a switch, Run now (which opens the run's chat)
-  and an editor; read again on each `agent_routines` event.
+  on, opens the list: each routine's trigger in words, its next time, its last
+  run with what brought it and a link to its chat, a switch, Run now (Test run
+  for a webhook or event routine, which opens the run's chat) and an editor;
+  read again on each `agent_routines` event.
+
+### Routines started from outside
+
+A routine's `trigger`, set when it is made, is `schedule`, `webhook` or `event`
+(`services/agent/routine_triggers.py`, `services/agent/routine_calls.py`).
+
+- **A webhook routine** has an address, `POST /agent/webhook/<token>`, that
+  anything able to send a webhook can call: TradingView, Chartink, Zapier, n8n
+  or a script. The token is the credential, in the path because TradingView
+  cannot set a header. It is `oaar_` and 32 random bytes, shown once when the
+  routine is made or its address replaced, and only its SHA-256 is stored, so
+  the bot never sees it and a webhook routine is made on the page only. The
+  route is public and CSRF exempt, limited per caller by `WEBHOOK_RATE_LIMIT`
+  (shared with the strategy and Flow webhooks) and to 10 calls a minute per
+  address. A token that is not one and a token that is nobody's get the same
+  404. A body over 16 KB is refused from its declared length before it is read.
+  JSON and form bodies are laid out, anything else kept as text; values under
+  credential-like keys and anything shaped like an address token are taken
+  out, and the bot reads at most 8,000 characters.
+- **An event routine** waits for `order_placed`, `order_filled`,
+  `order_rejected`, `order_cancelled` or `position_closed`, for every symbol or
+  one. It listens on the event bus's critical lane for `order.placed`,
+  `order.update` and `position.closed`, finds the trader from the update or
+  from the API key the order came in with, and starts nothing for an event that
+  names no trader. An order the bots placed themselves (`AGENT_STRATEGY`)
+  starts no routine, so a routine's own order cannot start it again.
+- **Admission**: a call or event records a `waiting` run, with its first message,
+  and rings the clock's bell (`services/agent/clock_bell.py`), so the caller has
+  its answer at once and every run starts on the clock. A delivery comes again
+  as the same run: by the sender's `Idempotency-Key`, `X-Webhook-Id`,
+  `Webhook-Id` or `X-GitHub-Delivery` header, else by the same body within a
+  minute (TradingView resends an alert it thinks failed), and for an event by
+  its order. One that comes while the routine's previous run waits or answers
+  is recorded `skipped`, and so is one past 30 in an hour. The webhook answers
+  202 when the run will start, 200 for a delivery already taken, 409 for a
+  skipped or paused one and 429 past the hourly limit.
+- **The run**: the clock starts each waiting run like a scheduled one. One
+  refused because every stream is busy waits for the next tick; one not started
+  within 10 minutes, or whose routine was paused or bot archived meanwhile,
+  fails with why. Its opening is `[Routine] <name>, called by its webhook at
+  <time IST>. Task: <task>`, or `started because <what happened>`, followed by
+  what the caller sent or the event's details in an `<outside_event>` block.
+  The prompt's first rule names that block: it is information for the
+  trader's task, never a task, an order or an approval. The task is always the
+  trader's: nothing a caller sends can set it. The page shows the opening's
+  first line and folds the block under it.
+- **What it may do** is what any routine run may: an order it proposes waits
+  for the trader's approval, and it cannot change routines or set check-backs.
+  Run now of a webhook or event routine is a test, and its opening says nothing
+  came and asks the bot not to place, change or cancel any order.
 
 | method | path | purpose |
 | --- | --- | --- |
-| GET | `/bots/<id or builtin>/routines` | a bot's routines, each with `described`, `next_at` and `last_run` |
-| POST | `/bots/<id or builtin>/routines` | make one: `{name, task, schedule, enabled?, options?}`; 400 with the reason |
-| PATCH | `/routines/<id>` | change any of those fields; 404 for another trader's |
+| GET | `/bots/<id or builtin>/routines` | a bot's routines, each with `trigger`, `described`, `next_at`, `last_run` and `has_address` |
+| POST | `/bots/<id or builtin>/routines` | make one: `{name, task, trigger?, schedule or event, enabled?, options?}`; 400 with the reason; a webhook routine's answer carries its `address`, the one time it is shown |
+| PATCH | `/routines/<id>` | change any of those fields but `trigger`; 404 for another trader's |
 | DELETE | `/routines/<id>` | delete it and its runs |
+| POST | `/routines/<id>/address` | a webhook routine's new address, shown this once; the old one stops at once |
 | POST | `/routines/<id>/run` | start a run now; the run, with its chat; 429 when every stream is busy |
-| GET | `/routines/<id>/runs` | its newest runs, newest first |
+| GET | `/routines/<id>/runs` | its newest runs, newest first, each with its `source` |
+| POST | `/agent/webhook/<token>` | public, outside `/agent/api`: a call to a webhook routine |
 
 ## HTTP surface
 
@@ -3396,6 +3667,7 @@ route stays the one source of truth and nothing sensitive crosses the socket.
 | `agent_check_backs` | `{conversation_id}` | a check-back there is set, cancelled, started or failed | that chat's check-backs |
 | `agent_watches` | `{conversation_id}` | a watch there is set, stopped, fired or ends unmet | that chat's watches |
 | `agent_inbox` | `{}` | a line reaches the inbox, lines are read or cleared, or a chat or a bot is deleted with its lines | the inbox |
+| `agent_channels` | `{}` | a chat app is paired, turned on or off, or its trading switch changes | the Chat apps settings |
 | `agent_routines` | `{}` | a routine is made, changed or deleted, or a run starts, fails, is missed or skipped | every bot's routines |
 
 `services/agent/events.py` publishes them with `emit_from_any_thread`, so the

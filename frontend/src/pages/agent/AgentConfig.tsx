@@ -1,6 +1,8 @@
 /**
- * The /agent/config surface: agent settings as a short list of rows, each a
- * name, a one-line status and one button that opens its details in place.
+ * The /agent/config surface: a list of sections beside the open one, each
+ * section a short list of rows, each row a name, a one-line status and one
+ * button that opens its details in place. Below the lg breakpoint the list
+ * becomes a strip of tabs above the section.
  *
  * The route sits under `FullWidthLayout`, which renders no navigation of its
  * own, so this page renders `Navbar` itself exactly as /agent and /trading do.
@@ -11,15 +13,15 @@
  * an open section grows the region past the viewport and the page scrolls in
  * two places at once.
  *
- * Each group owns its own queries and its own failure: the boundary around it
- * catches a render error so one broken group cannot take the others down.
+ * Each section owns its own queries and its own failure: the boundary around it
+ * catches a render error so one broken section cannot take the page down.
  */
 
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { useState } from 'react'
-import { Link } from 'react-router'
+import { useId, useState } from 'react'
+import { Link, Navigate, useParams } from 'react-router'
 import {
   agentQueryKeys,
   getChatGptStatus,
@@ -28,23 +30,32 @@ import {
   listModels,
 } from '@/api/agent'
 import { BackupModelRow } from '@/components/agent/config/BackupModelRow'
+import { ChatAppsGroup } from '@/components/agent/config/ChatAppsGroup'
 import { ChatGptSubscriptionPanel } from '@/components/agent/config/ChatGptSubscriptionPanel'
 import { chatGptPanelState } from '@/components/agent/config/chatGptSignIn'
 import { EngineRows } from '@/components/agent/config/EnginesPanel'
+import { McpConnectorPage } from '@/components/agent/config/McpConnectorPage'
 import { McpPanel } from '@/components/agent/config/McpPanel'
+import { MemoryNoticeRow } from '@/components/agent/config/MemoryNoticeRow'
 import { ProviderCatalogPanel } from '@/components/agent/config/ProviderCatalogPanel'
+import { QuickModelRow } from '@/components/agent/config/QuickModelRow'
 import { RegisteredModelsTable } from '@/components/agent/config/RegisteredModelsTable'
-import { SettingsGroup, SettingsItem } from '@/components/agent/config/SettingsList'
+import { SettingsGroup, SettingsItem, StatusLine } from '@/components/agent/config/SettingsList'
+import { ShowUsageRow } from '@/components/agent/config/ShowUsageRow'
+import { SpendLimitRow } from '@/components/agent/config/SpendLimitRow'
+import {
+  CONFIG_SECTIONS,
+  type ConfigSection,
+  type ConfigSectionSlug,
+  sectionAt,
+  sectionPath,
+} from '@/components/agent/config/sections'
 import {
   chatGptStatus,
   modelsStatus,
   voiceStatus,
   webSearchStatus,
 } from '@/components/agent/config/settingsStatus'
-import { MemoryNoticeRow } from '@/components/agent/config/MemoryNoticeRow'
-import { QuickModelRow } from '@/components/agent/config/QuickModelRow'
-import { ShowUsageRow } from '@/components/agent/config/ShowUsageRow'
-import { SpendLimitRow } from '@/components/agent/config/SpendLimitRow'
 import { TradingRow } from '@/components/agent/config/TradingRow'
 import { VoicePanel } from '@/components/agent/config/VoicePanel'
 import { WebSearchPanel } from '@/components/agent/config/WebSearchPanel'
@@ -52,6 +63,7 @@ import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { Navbar } from '@/components/layout/Navbar'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 
 function Section({ name, children }: { name: string; children: ReactNode }) {
   return (
@@ -60,7 +72,7 @@ function Section({ name, children }: { name: string; children: ReactNode }) {
         <Alert variant="destructive">
           <AlertDescription>
             {name} could not be shown. The error has been logged; reload the page to try again. The
-            rest of this page still works.
+            other sections still work.
           </AlertDescription>
         </Alert>
       }
@@ -70,7 +82,7 @@ function Section({ name, children }: { name: string; children: ReactNode }) {
   )
 }
 
-/** Which row of the page is open: one at a time, as in a settings list. */
+/** Which row of a section is open: one at a time, as in a settings list. */
 function useOpenRow() {
   const [open, setOpen] = useState<string | null>(null)
   return (id: string) => ({
@@ -79,8 +91,9 @@ function useOpenRow() {
   })
 }
 
-function AiGroup() {
+function ModelsSection() {
   const row = useOpenRow()
+  const headingId = useId()
   const models = useQuery({ queryKey: agentQueryKeys.models(), queryFn: listModels })
   const chatgpt = useQuery({
     queryKey: agentQueryKeys.chatgpt(),
@@ -95,35 +108,32 @@ function AiGroup() {
   const yours = modelsStatus(models.data)
 
   return (
-    <SettingsGroup label="AI">
-      <SettingsItem
-        title="Your models"
-        status={yours.status}
-        action={yours.action}
-        {...row('models')}
-      >
+    <>
+      <section aria-labelledby={headingId} className="space-y-2">
+        <div className="flex min-h-8 flex-col justify-center gap-0.5 px-1">
+          <h2 id={headingId} className="text-sm font-medium">
+            Your models
+          </h2>
+          <StatusLine status={yours.status} />
+        </div>
         <RegisteredModelsTable />
-        <ProviderCatalogPanel />
-      </SettingsItem>
-      <SettingsItem
-        title="ChatGPT plan"
-        status={plan.status}
-        action={plan.action}
-        {...row('chatgpt')}
-      >
-        <ChatGptSubscriptionPanel />
-      </SettingsItem>
-      <EngineRows />
-      <QuickModelRow />
-      <MemoryNoticeRow />
-      <BackupModelRow />
-      <SpendLimitRow />
-      <ShowUsageRow />
-    </SettingsGroup>
+      </section>
+      <SettingsGroup label="Plans">
+        <SettingsItem
+          title="ChatGPT plan"
+          status={plan.status}
+          action={plan.action}
+          {...row('chatgpt')}
+        >
+          <ChatGptSubscriptionPanel />
+        </SettingsItem>
+      </SettingsGroup>
+      <ProviderCatalogPanel />
+    </>
   )
 }
 
-function WebSearchGroup() {
+function WebSearchSection() {
   const row = useOpenRow()
   const config = useQuery({ queryKey: agentQueryKeys.websearch(), queryFn: getWebSearchConfig })
   return (
@@ -140,7 +150,7 @@ function WebSearchGroup() {
   )
 }
 
-function VoiceGroup() {
+function VoiceSection() {
   const row = useOpenRow()
   const config = useQuery({ queryKey: agentQueryKeys.voice(), queryFn: getVoiceConfig })
   const voice = voiceStatus(config.data?.data)
@@ -158,7 +168,96 @@ function VoiceGroup() {
   )
 }
 
+/** A connector's own page, when the address names one: `/agent/config/connectors/<kind>/<name>`. */
+interface ConnectorAddress {
+  kind: string
+  name: string
+}
+
+function SectionBody({
+  slug,
+  connector,
+}: {
+  slug: ConfigSectionSlug
+  connector: ConnectorAddress | null
+}) {
+  switch (slug) {
+    case 'models':
+      return <ModelsSection />
+    case 'engines':
+      return (
+        <SettingsGroup label="Engines">
+          <EngineRows />
+          <BackupModelRow />
+        </SettingsGroup>
+      )
+    case 'behaviour':
+      return (
+        <SettingsGroup label="Behaviour and limits">
+          <QuickModelRow />
+          <MemoryNoticeRow />
+          <ShowUsageRow />
+          <SpendLimitRow />
+        </SettingsGroup>
+      )
+    case 'trading':
+      return (
+        <SettingsGroup label="Trading">
+          <TradingRow />
+        </SettingsGroup>
+      )
+    case 'chat-apps':
+      return <ChatAppsGroup />
+    case 'connectors':
+      return connector ? (
+        <McpConnectorPage kind={connector.kind} name={connector.name} />
+      ) : (
+        <McpPanel />
+      )
+    case 'web-search':
+      return <WebSearchSection />
+    case 'voice':
+      return <VoiceSection />
+  }
+}
+
+function SectionList({ open }: { open: ConfigSection }) {
+  return (
+    <nav
+      aria-label="Settings sections"
+      className="no-scrollbar flex shrink-0 gap-1 overflow-x-auto border-b px-3 py-2 lg:w-64 lg:flex-col lg:overflow-x-visible lg:overflow-y-auto lg:border-r lg:border-b-0 lg:p-3"
+    >
+      {CONFIG_SECTIONS.map((section) => {
+        const current = section.slug === open.slug
+        return (
+          <Link
+            key={section.slug}
+            to={sectionPath(section.slug)}
+            aria-current={current ? 'page' : undefined}
+            className={cn(
+              'flex shrink-0 flex-col gap-0.5 rounded-lg px-3 py-2 text-sm whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none lg:whitespace-normal',
+              current
+                ? 'bg-muted font-medium text-foreground'
+                : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground'
+            )}
+          >
+            {section.title}
+            <span className="hidden text-xs font-normal text-muted-foreground lg:block">
+              {section.hint}
+            </span>
+          </Link>
+        )
+      })}
+    </nav>
+  )
+}
+
 export default function AgentConfig() {
+  const { section: asked, kind, name } = useParams()
+  const connector = kind && name ? { kind, name } : null
+  const open = sectionAt(connector ? 'connectors' : asked)
+  if (open === null) return <Navigate to="/agent/config" replace />
+
   return (
     <>
       {/* Full-bleed page: the nav spans the viewport rather than Layout's
@@ -175,25 +274,14 @@ export default function AgentConfig() {
           <h1 className="text-base leading-none font-semibold">Agent settings</h1>
         </header>
 
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-3xl space-y-8 px-4 py-6 sm:px-6">
-            <Section name="AI">
-              <AiGroup />
-            </Section>
-            <Section name="Trading">
-              <SettingsGroup label="Trading">
-                <TradingRow />
-              </SettingsGroup>
-            </Section>
-            <Section name="Connectors">
-              <McpPanel />
-            </Section>
-            <Section name="Web search">
-              <WebSearchGroup />
-            </Section>
-            <Section name="Voice">
-              <VoiceGroup />
-            </Section>
+        <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+          <SectionList open={open} />
+          <div key={open.slug} className="min-h-0 flex-1 overflow-y-auto">
+            <div className={cn('w-full space-y-8 px-4 py-6 sm:px-8', !open.wide && 'max-w-5xl')}>
+              <Section name={open.title}>
+                <SectionBody slug={open.slug} connector={connector} />
+              </Section>
+            </div>
           </div>
         </div>
       </div>

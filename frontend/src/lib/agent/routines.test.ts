@@ -13,6 +13,9 @@ function once(at: string, values: Partial<Routine> = {}): Routine {
     bot_id: null,
     name: 'Expiry look',
     task: 'Check the straddle',
+    trigger: 'schedule',
+    event: null,
+    has_address: false,
     schedule: {
       kind: 'once',
       at,
@@ -84,11 +87,65 @@ describe('routine drafts', () => {
       idleLabel(
         once('2026-12-07 09:20', {
           enabled: false,
-          last_run: { ...ran, manual: false, conversation_id: 4, outcome: null, created_at: '' },
+          last_run: {
+            ...ran,
+            manual: false,
+            source: 'schedule',
+            conversation_id: 4,
+            outcome: null,
+            created_at: '',
+          },
         })
       )
     ).toBe('Done')
     expect(idleLabel(once('2026-12-07 09:20', { enabled: false }))).toBe('Paused')
     expect(idleLabel(once('2026-12-07 09:20'))).toBe('Nothing ahead')
+  })
+
+  it('sends a webhook routine no schedule, and an event routine its event in capitals', () => {
+    const draft = { ...newDraft(), name: 'Desk', task: 'Look' }
+
+    expect(valuesOf({ ...draft, trigger: 'webhook' })).toEqual({
+      name: 'Desk',
+      task: 'Look',
+      trigger: 'webhook',
+      options: { web_search: true, trading_enabled: false },
+    })
+    expect(
+      valuesOf({ ...draft, trigger: 'event', eventOn: 'order_filled', symbol: ' sbin ' })
+    ).toMatchObject({ trigger: 'event', event: { on: 'order_filled', symbol: 'SBIN' } })
+  })
+
+  it('reads a stored event routine back into the form, and says what it waits for', () => {
+    const stored = once('', {
+      trigger: 'event',
+      schedule: null,
+      event: { on: 'order_rejected', symbol: 'INFY' },
+    })
+
+    const draft = draftOf(stored)
+
+    expect([draft.trigger, draft.eventOn, draft.symbol]).toEqual([
+      'event',
+      'order_rejected',
+      'INFY',
+    ])
+    expect(idleLabel(stored)).toBe('Waiting for the event')
+    expect(idleLabel({ ...stored, trigger: 'webhook', event: null })).toBe('Waiting for a call')
+  })
+
+  it('lets only a scheduled routine that may offer orders trade on its own', () => {
+    const draft = { ...newDraft(), name: 'Open', task: 'Buy', trading: true, tradesAlone: true }
+    const may = { web_search: true, trading_enabled: true }
+
+    expect(valuesOf(draft).options).toEqual({ ...may, may_trade: true })
+    expect(valuesOf({ ...draft, trading: false }).options).toEqual({
+      ...may,
+      trading_enabled: false,
+    })
+    expect(valuesOf({ ...draft, trigger: 'event' }).options).toEqual(may)
+    expect(
+      draftOf(once('2026-12-09 15:20', { options: { ...may, may_trade: true } }))
+    ).toMatchObject({ trading: true, tradesAlone: true })
   })
 })

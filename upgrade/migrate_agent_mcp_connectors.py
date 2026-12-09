@@ -12,6 +12,12 @@ migrate_agent.py has not created it yet):
   ``module`` and switched off;
 - nothing for custom connectors, which the trader adds from the page.
 
+It also writes the per-tool permissions (allow, ask first or blocked) of every
+row saved before they existed, from the row's trusted tools: a ticked tool is
+allowed and the other tools its last test listed ask first; with nothing
+ticked every tool takes the default, allow. A converted row is never converted
+again, so a second run changes nothing.
+
 A row is only ever added, never reset: a trader who switched NSE off keeps it
 off. A row whose module (or server) has been removed from the release is
 deleted together with its saved key. A module that is still present but fails
@@ -71,6 +77,7 @@ class _Pending(NamedTuple):
     rebuilds: list[Any]
     to_add: list[dict[str, Any]]
     to_remove: list[str]
+    to_convert: list[str]
 
     def nothing(self) -> bool:
         """True when the table and the rows are already current."""
@@ -96,7 +103,7 @@ def _existing_rows(engine: Engine) -> Sequence[Row[Any]]:
 
 
 def _pending(engine: Engine, modules: Sequence[ConnectorModule] | None) -> _Pending:
-    from services.agent.mcp.store import plan_seed
+    from services.agent.mcp.store import legacy_permission_keys, plan_seed
 
     found = _modules() if modules is None else modules
     absent = missing_tables(engine)
@@ -105,7 +112,8 @@ def _pending(engine: Engine, modules: Sequence[ConnectorModule] | None) -> _Pend
     )
     existing = [] if absent else _existing_rows(engine)
     to_add, to_remove = plan_seed(existing, found)
-    return _Pending(absent, columns, indexes, rebuilds, to_add, to_remove)
+    to_convert = [] if absent else legacy_permission_keys(engine)
+    return _Pending(absent, columns, indexes, rebuilds, to_add, to_remove, to_convert)
 
 
 def _print_schema_work(pending: _Pending) -> None:
@@ -136,6 +144,13 @@ def _print_row_work(pending: _Pending) -> None:
     if pending.to_remove:
         print(f"Would remove {len(pending.to_remove)} row(s) of removed modules, with their keys:")
         for key in pending.to_remove:
+            print(f"  {key}")
+    if pending.to_convert:
+        print(
+            f"Would write the per-tool permissions of {len(pending.to_convert)} connector(s) "
+            "from their trusted tools:"
+        )
+        for key in pending.to_convert:
             print(f"  {key}")
 
 
@@ -220,7 +235,8 @@ def apply(engine: Engine, modules: Sequence[ConnectorModule] | None = None) -> b
 
     Returns:
         True on success, False when the table is still missing, the drift
-        needs a rebuild, or the rows could not be written.
+        needs a rebuild, or the rows or their per-tool permissions could not
+        be written.
     """
     try:
         metadata = migrate_agent.load_metadata()
@@ -246,7 +262,12 @@ def apply(engine: Engine, modules: Sequence[ConnectorModule] | None = None) -> b
         print(f"  [OK] Added connector {key}")
     for key in report.removed:
         print(f"  [OK] Removed connector {key}, whose module is gone, and its saved key")
-    if not absent and not columns and not indexes and not report.added and not report.removed:
+    for key in report.converted:
+        print(f"  [OK] Wrote the per-tool permissions of connector {key} from its trusted tools")
+    if report.unconverted:
+        print("  [FAIL] Could not write the per-tool permissions of the saved connectors")
+        return False
+    if not (absent or columns or indexes or report.added or report.removed or report.converted):
         print("  MCP connector table and rows already present and current. Nothing to do.")
     return True
 

@@ -41,7 +41,9 @@ import functools
 import ipaddress
 import json
 import math
+import os
 import re
+import secrets
 import time
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -60,9 +62,11 @@ from flask import (
     current_app,
     has_request_context,
     jsonify,
+    redirect,
     request,
     session,
 )
+from flask.typing import ResponseReturnValue
 from werkzeug.exceptions import RequestEntityTooLarge
 
 from database import agent_db, agent_engines_db
@@ -89,18 +93,24 @@ from services.agent import (
     journal,
     learned_skills,
     live_turns,
+    media_store,
     memory,
     memory_notice,
     prompts,
     providers,
     quick_model,
+    routine_calls,
     routine_schedule,
+    routine_trading,
+    routine_triggers,
     routines,
     spend_cap,
     turn_context,
     usage_ledger,
     watches,
+    whatsapp_chat,
 )
+from services.agent import channels as agent_channels
 from services.agent import events as agent_events
 from services.agent import settings as agent_settings
 from services.agent import stream as agent_stream
@@ -119,6 +129,7 @@ from services.agent.frames import (
     BackupModel,
     Compaction,
     ErrorKind,
+    Media,
     Notice,
     NoticeLevel,
     Question,
@@ -129,7 +140,7 @@ from services.agent.frames import (
 from services.agent.providers import litellm_model_id, pdf_capable, reasoning_capable
 from services.agent.safety import audit
 from services.agent.tools import ToolContext
-from services.agent.unattended import TurnStart
+from services.agent.unattended import ChannelResume, FollowedTurn, TurnStart
 from utils import stream_registry
 from utils.logging import get_logger
 from utils.session import check_session_validity
@@ -176,7 +187,26 @@ _import_limit = limiter.shared_limit(CHATGPT_IMPORT_RATE_LIMIT, scope="agent_cha
 #: Views app.py exempts from CSRF. The ChatGPT sign-in tool runs on the
 #: trader's own computer with no OpenAlgo session; the single-use import code
 #: is its credential.
-CSRF_EXEMPT_VIEWS = ("agent_bp.chatgpt_import",)
+CSRF_EXEMPT_VIEWS = ("agent_bp.chatgpt_import", "agent_bp.routine_webhook")
+
+#: Calls to routine webhooks, per caller. The same variable and default the
+#: strategy and Flow webhooks read, so one tuned budget covers all three.
+WEBHOOK_RATE_LIMIT = os.getenv("WEBHOOK_RATE_LIMIT", "100 per minute")
+#: Calls to one routine's address, whoever makes them: each one can start a
+#: model turn.
+ROUTINE_ADDRESS_RATE_LIMIT = "10 per minute"
+
+
+def _routine_address_key() -> str:
+    """Rate-limit key naming the address, hashed so the limiter never holds a token."""
+    token = (request.view_args or {}).get("token") or ""
+    return "agent-routine-webhook:" + routine_triggers.digest(str(token))
+
+
+_webhook_caller_limit = limiter.shared_limit(WEBHOOK_RATE_LIMIT, scope="agent_webhook_caller")
+_routine_address_limit = limiter.shared_limit(
+    ROUTINE_ADDRESS_RATE_LIMIT, scope="agent_routine_address", key_func=_routine_address_key
+)
 
 #: The largest ChatGPT sign-in upload. A credential record is a few kilobytes.
 MAX_CHATGPT_IMPORT_BYTES = 65_536
@@ -239,6 +269,10 @@ MAX_OPERATOR_HISTORY_CHARS = 4000
 #: a sentence, so an unbounded count would put a data dump in a text column.
 MAX_STORED_VIZ = 4
 
+#: How many media items one stored turn keeps across its calls. Each is a short
+#: description and a path on this server; the bytes are in the chat's folder.
+MAX_STORED_MEDIA = 24
+
 #: How many chart-context bullets reach the prompt. The panel reads its context
 #: fresh at send time, so without a cap this is an operator-supplied prompt of
 #: unbounded length.
@@ -274,6 +308,7 @@ MODEL_FLAG_FIELDS = (
 #: a per-model override, which covers two accounts with the same provider.
 SECRET_SCOPES = ("provider", "model")
 
+RUN_BEING_RESUMED = "This approval is already being answered"
 ENGINE_RUN_HAS_NO_APPROVALS = (
     "An engine reply's requests are answered on their own card, through its requests route."
 )
@@ -1428,6 +1463,7 @@ def test_websearch_provider(provider: str):
 # ---------------------------------------------------------------------------
 
 MCP_MODULE_SLUG = re.compile(r"\A[a-z][a-z0-9]{1,23}\Z")
+MCP_KEY = re.compile(r"\A[a-z][a-z0-9_]{1,31}\Z")
 
 #: A module logo is part of the release, so it may be cached for a day.
 MCP_LOGO_CACHE_SECONDS = 86400
@@ -1473,12 +1509,18 @@ def get_mcp_servers():
 @check_session_validity
 @_api_limit
 def create_mcp_server():
-    """Add a custom connector, saved off and untested.
+    """Add a custom connector.
+
+    With ``auth_method`` it is tested with exactly those settings first and
+    saved switched on only when it answered (``oauth`` only with
+    ``sign_in_later``; otherwise through ``/api/mcp/sign-ins``). Without it,
+    it is saved off and untested.
 
     Returns:
-        201 ``{data: McpConnector}``.
+        201 ``{data: McpConnector}``; 422 with the reason when the server did
+        not answer, and nothing saved.
     """
-    from services.agent.mcp import manage
+    from services.agent.mcp import manage, oauth
 
     body, error = _json_body()
     if error is not None:
@@ -1487,9 +1529,11 @@ def create_mcp_server():
     if refusal is not None:
         return _error(refusal, 400)
     try:
-        data = manage.create(body)
+        data = manage.add(body) if "auth_method" in body else manage.create(body)
     except manage.StoreError as exc:
         return _mcp_refused(exc)
+    except oauth.SignInError as exc:
+        return _sign_in_refused(exc)
     except Exception:
         logger.exception("Could not add an MCP connector")
         return _error("OpenAlgo could not save the connector. Try again.", 500)
@@ -1601,6 +1645,325 @@ def test_mcp_servers():
     return _ok({"results": results})
 
 
+#: The Flask session key of this browser's MCP sign-in owner token. A sign-in
+#: and its callback belong to the session that started it.
+MCP_SIGN_IN_OWNER = "mcp_sign_in_owner"
+
+
+def _mcp_sign_in_owner(*, create: bool = False) -> str | None:
+    owner = session.get(MCP_SIGN_IN_OWNER)
+    if isinstance(owner, str) and owner:
+        return owner
+    if not create:
+        return None
+    owner = secrets.token_urlsafe(32)
+    session[MCP_SIGN_IN_OWNER] = owner
+    return owner
+
+
+def _browser_origin() -> str | None:
+    """The ``Origin`` the browser sent, when it names the host this request reached."""
+    origin = request.headers.get("Origin")
+    if not origin:
+        return None
+    try:
+        netloc = urlsplit(origin).netloc
+    except ValueError:
+        return None
+    return origin if netloc and netloc.lower() == (request.host or "").lower() else None
+
+
+def _sign_in_refused(exc: Exception) -> ResponseReturnValue:
+    return _error(str(exc), int(getattr(exc, "status", 409) or 409))
+
+
+@agent_bp.route("/api/mcp/servers/<key>/sign-in", methods=["POST"])
+@check_session_validity
+@_test_limit
+def start_mcp_sign_in(key: str) -> ResponseReturnValue:
+    """Start an OAuth sign-in for a custom connector.
+
+    Returns:
+        ``{data: McpSignInStatus}``, whose ``authorization_url`` the page opens.
+    """
+    from services.agent.mcp import manage, oauth
+
+    owner = _mcp_sign_in_owner(create=True) or ""
+    try:
+        data = manage.start_sign_in(key, owner=owner, browser_origin=_browser_origin())
+    except manage.StoreError as exc:
+        return _mcp_refused(exc)
+    except oauth.SignInError as exc:
+        return _sign_in_refused(exc)
+    except Exception:
+        logger.exception("Could not start the sign-in of MCP connector %s", key)
+        return _error("OpenAlgo could not start the sign-in. Try again.", 500)
+    return _ok({"data": data})
+
+
+@agent_bp.route("/api/mcp/servers/<key>/sign-in/<flow_id>", methods=["GET", "DELETE"])
+@check_session_validity
+@_api_limit
+def mcp_sign_in_flow(key: str, flow_id: str) -> ResponseReturnValue:
+    """A sign-in's status (GET), or cancel it (DELETE). Only for the session that started it.
+
+    Returns:
+        ``{data: McpSignInStatus}``; 404 when this session has no such sign-in.
+    """
+    from services.agent.mcp import manage, oauth
+
+    owner = _mcp_sign_in_owner() or ""
+    try:
+        if request.method == "DELETE":
+            data = manage.cancel_sign_in(key, flow_id, owner)
+        else:
+            data = manage.sign_in_status(key, flow_id, owner)
+    except oauth.SignInError as exc:
+        return _sign_in_refused(exc)
+    return _ok({"data": data})
+
+
+@agent_bp.route("/api/mcp/probe", methods=["POST"])
+@check_session_validity
+@_test_limit
+def probe_mcp_server() -> ResponseReturnValue:
+    """What an address offers, before anything is saved: ``{url}`` in.
+
+    Returns:
+        ``{data: {url, host, detected, registration,
+        client_id_metadata_document, name, server_info}}``; 422 when it did
+        not answer as an MCP server.
+    """
+    from services.agent.mcp import manage
+
+    body, error = _json_body()
+    if error is not None:
+        return error
+    refusal = _mcp_url_refusal(body.get("url"))
+    if refusal is not None:
+        return _error(refusal, 400)
+    try:
+        data = manage.probe(body.get("url"))
+    except manage.StoreError as exc:
+        return _mcp_refused(exc)
+    except Exception:
+        logger.exception("Could not look at a new MCP connector's address")
+        return _error("OpenAlgo could not reach that address. Try again.", 500)
+    return _ok({"data": data})
+
+
+@agent_bp.route("/api/mcp/sign-ins", methods=["POST"])
+@check_session_validity
+@_test_limit
+def start_new_mcp_sign_in() -> ResponseReturnValue:
+    """Sign a new OAuth connector in before it is saved. The body is the connector to add.
+
+    Returns:
+        ``{data: {key, sign_in: McpSignInStatus}}``. Its status is read at
+        ``/api/mcp/servers/<key>/sign-in/<flow_id>``.
+    """
+    from services.agent.mcp import manage, oauth
+
+    body, error = _json_body()
+    if error is not None:
+        return error
+    refusal = _mcp_url_refusal(body.get("url"))
+    if refusal is not None:
+        return _error(refusal, 400)
+    owner = _mcp_sign_in_owner(create=True) or ""
+    try:
+        data = manage.start_new_sign_in(body, owner=owner, browser_origin=_browser_origin())
+    except manage.StoreError as exc:
+        return _mcp_refused(exc)
+    except oauth.SignInError as exc:
+        return _sign_in_refused(exc)
+    except Exception:
+        logger.exception("Could not start the sign-in of a new MCP connector")
+        return _error("OpenAlgo could not start the sign-in. Try again.", 500)
+    return _ok({"data": data})
+
+
+@agent_bp.route("/api/mcp/sign-ins/<flow_id>", methods=["POST", "DELETE"])
+@check_session_validity
+@_test_limit
+def finish_new_mcp_sign_in(flow_id: str) -> ResponseReturnValue:
+    """Save a new connector once its sign-in finished and it answered (POST), or cancel (DELETE).
+
+    Returns:
+        201 ``{data: McpConnector}`` when saved; ``{}`` when cancelled; 404
+        when this browser has no such sign-in; 422 with nothing saved when
+        the server did not answer.
+    """
+    from services.agent.mcp import manage
+
+    owner = _mcp_sign_in_owner() or ""
+    try:
+        if request.method == "DELETE":
+            manage.cancel_new_sign_in(flow_id, owner=owner)
+            return _ok({})
+        data = manage.finish_new_sign_in(flow_id, owner=owner)
+    except manage.StoreError as exc:
+        return _mcp_refused(exc)
+    except Exception:
+        logger.exception("Could not save a new MCP connector after its sign-in")
+        return _error("OpenAlgo could not save the connector. Try again.", 500)
+    return _ok({"data": data}, 201)
+
+
+@agent_bp.route("/api/mcp/servers/<key>/auth", methods=["PUT"])
+@check_session_validity
+@_test_limit
+def change_mcp_sign_in_method(key: str) -> ResponseReturnValue:
+    """Switch how a custom connector signs in, once the new way works.
+
+    The body is ``{auth_method, headers?, client?}``.
+
+    Returns:
+        ``{data: McpConnector}``; 422 with the reason, and nothing changed,
+        when the server did not answer the new way.
+    """
+    from services.agent.mcp import manage, oauth
+
+    body, error = _json_body()
+    if error is not None:
+        return error
+    try:
+        data = manage.change_auth(key, body)
+    except manage.StoreError as exc:
+        return _mcp_refused(exc)
+    except oauth.SignInError as exc:
+        return _sign_in_refused(exc)
+    except Exception:
+        logger.exception("Could not change how MCP connector %s signs in", key)
+        return _error("OpenAlgo could not change the sign-in method. Try again.", 500)
+    return _ok({"data": data})
+
+
+@agent_bp.route("/api/mcp/servers/<key>/sign-out", methods=["POST"])
+@check_session_validity
+@_test_limit
+def mcp_sign_out(key: str) -> ResponseReturnValue:
+    """Forget a custom connector's OAuth tokens, revoking them where its server offers that.
+
+    Returns:
+        ``{data: McpConnector}``.
+    """
+    from services.agent.mcp import manage
+
+    try:
+        data = manage.sign_out(key)
+    except manage.StoreError as exc:
+        return _mcp_refused(exc)
+    except Exception:
+        logger.exception("Could not sign MCP connector %s out", key)
+        return _error("OpenAlgo could not sign out just now. Try again.", 500)
+    return _ok({"data": data})
+
+
+def _sign_in_page(
+    body: str, status: int, *, html: bool = True, referrer: str = "no-referrer"
+) -> Response:
+    response = Response(body, status=status, mimetype="text/html" if html else "text/plain")
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = referrer
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    return response
+
+
+@agent_bp.route("/mcp/oauth/callback", methods=["GET"])
+@check_session_validity
+@_api_limit
+def mcp_sign_in_callback() -> ResponseReturnValue:
+    """Where the browser comes back from a connector's sign-in page.
+
+    The code is kept with the sign-in and the browser goes on to the check
+    page, at an address that carries only the sign-in's id. A plain page
+    otherwise: never the code, a token or the server's own words.
+
+    Known open risk: a reverse proxy's access log records this query, the
+    code included. OpenAlgo's own log masks it, and the code is single-use,
+    bound to the flow's PKCE verifier, and spent only after the trader
+    confirms on the check page.
+    """
+    from services.agent.mcp import oauth, sign_in_page
+
+    try:
+        returned = oauth.callback(
+            _mcp_sign_in_owner(), {name: request.args.getlist(name) for name in request.args}
+        )
+    except Exception as exc:
+        logger.error("The MCP sign-in callback failed: %s", type(exc).__name__)
+        returned = oauth.Returned(500, oauth.NOT_COMPLETED)
+    if returned.flow_id:
+        response = redirect(f"{oauth.CHECK_PATH}/{returned.flow_id}", code=303)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
+    page = sign_in_page.outcome_page(heading="Sign-in not completed", text=returned.text)
+    return _sign_in_page(page, returned.status)
+
+
+@agent_bp.route("/mcp/oauth/check/<flow_id>", methods=["GET", "POST"])
+@check_session_validity
+@_api_limit
+def mcp_sign_in_check(flow_id: str) -> Response:
+    """One last check before a connector's sign-in is spent (GET), and Connect (POST).
+
+    The POST is CSRF checked like every form, and checks the session and the
+    sign-in again before the code is exchanged.
+    """
+    from services.agent.mcp import oauth, sign_in_page
+
+    owner = _mcp_sign_in_owner()
+    try:
+        if request.method == "GET":
+            found = oauth.pending(owner, flow_id)
+            page = sign_in_page.check_page(
+                user=session.get("user"),
+                connector=found.title,
+                provider=found.provider,
+                action=f"{oauth.CHECK_PATH}/{flow_id}",
+                csrf_token=_csrf_token_value(),
+            )
+            return _sign_in_page(page, 200, referrer=sign_in_page.CHECK_REFERRER_POLICY)
+        status, text = oauth.confirm(owner, flow_id)
+    except oauth.SignInError:
+        page = sign_in_page.outcome_page(
+            heading="This sign-in has ended",
+            text="It expired or was already used. Return to OpenAlgo and start the sign-in again.",
+        )
+        return _sign_in_page(page, 404)
+    except Exception as exc:
+        logger.error("The MCP sign-in check failed: %s", type(exc).__name__)
+        status, text = 500, oauth.NOT_COMPLETED
+    succeeded = status == 200
+    page = sign_in_page.outcome_page(
+        heading="Connected" if succeeded else "Sign-in not completed",
+        text=text,
+        flow_id=flow_id if succeeded else "",
+        succeeded=succeeded,
+    )
+    return _sign_in_page(page, status)
+
+
+@agent_bp.route("/mcp/oauth/told.js", methods=["GET"])
+def mcp_sign_in_told_script() -> Response:
+    """The script a finished sign-in's page runs to tell OpenAlgo's other tabs. No data in it."""
+    from services.agent.mcp import sign_in_page
+
+    response = Response(sign_in_page.TOLD_SCRIPT, mimetype="text/javascript")
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Cache-Control"] = "private, max-age=3600"
+    return response
+
+
+def _csrf_token_value() -> str:
+    from flask_wtf.csrf import generate_csrf
+
+    return generate_csrf()
+
+
 @agent_bp.route("/api/mcp/connectors/<slug>/logo", methods=["GET"])
 @check_session_validity
 @_api_limit
@@ -1620,6 +1983,29 @@ def get_mcp_connector_logo(slug: str):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
     response.headers["Cache-Control"] = f"private, max-age={MCP_LOGO_CACHE_SECONDS}"
+    return response
+
+
+@agent_bp.route("/api/mcp/servers/<key>/icon", methods=["GET"])
+@check_session_validity
+@_api_limit
+def get_mcp_connector_icon(key: str) -> ResponseReturnValue:
+    """The icon a custom connector's server sent in its last passing test, checked again.
+
+    Only a PNG, JPEG or WebP the server sent inline; an icon address is never
+    fetched.
+    """
+    from services.agent.mcp import manage
+
+    found = manage.icon(key) if MCP_KEY.match(key or "") else None
+    if found is None:
+        return _error("That connector has no icon.", 404)
+    media_type, data = found
+    response = Response(data, status=200)
+    response.headers["Content-Type"] = media_type
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
+    response.headers["Cache-Control"] = "private, no-cache"
     return response
 
 
@@ -1907,7 +2293,13 @@ def _engine_spec_or_404(kind: str) -> tuple[EngineSpec | None, Any]:
 
 
 def _browser_is_remote() -> bool:
-    """False only for a request straight from this machine, with no proxy between."""
+    """False only for a request straight from this machine, with no proxy between.
+
+    A turn no request started, from a chat app or a routine, is read on another
+    device, so it counts as remote.
+    """
+    if not has_request_context():
+        return True
     if any(request.headers.get(name) for name in _FORWARDING_HEADERS):
         return True
     try:
@@ -2982,6 +3374,7 @@ def set_conversation_model(conversation_id: int):
     updated, message = agent_db.set_conversation_model(conversation_id, username, model_id)
     if updated is None:
         return _error(message or "Could not change the conversation's model", 500)
+    _remember_pick(model_id)
     return _ok({"data": updated})
 
 
@@ -3540,17 +3933,15 @@ def _routine_bot(username: str, bot_ref: str):
 
 
 def _routine_view(routine: dict, username: str) -> dict:
-    """A routine with its schedule in words, its next time and its newest run."""
-    schedule = routine_schedule.checked(routine["schedule"])
-    upcoming = (
-        routine_schedule.upcoming(schedule, routines.utcnow(), routines.trading_day)
-        if routine["enabled"]
-        else []
-    )
+    """A routine with its trigger in words, its next time and its newest run."""
+    upcoming = []
+    if routine["trigger"] == "schedule" and routine["enabled"]:
+        schedule = routine_schedule.checked(routine["schedule"])
+        upcoming = routine_schedule.upcoming(schedule, routines.utcnow(), routines.trading_day)
     newest = agent_db.routine_runs(routine["id"], username, limit=1) or []
     return {
         **routine,
-        "described": routine_schedule.describe(schedule),
+        "described": routines.described(routine),
         "next_at": upcoming[0].replace(tzinfo=UTC).isoformat() if upcoming else None,
         "last_run": newest[0] if newest else None,
     }
@@ -3582,7 +3973,10 @@ def list_bot_routines(bot_ref: str):
 @check_session_validity
 @_api_limit
 def create_bot_routine(bot_ref: str):
-    """Make a routine for a bot: ``{name, task, schedule, enabled?, options?}``."""
+    """Make a routine for a bot: ``{name, task, trigger?, schedule or event, enabled?, options?}``.
+
+    A webhook routine's answer carries its ``address``, the one time it is shown.
+    """
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
@@ -3593,23 +3987,32 @@ def create_bot_routine(bot_ref: str):
         values = routines.checked(_routine_body(), creating=True)
     except routines.RoutineRefusal as refusal:
         return _error(str(refusal), 400)
+    token = routine_triggers.new_token() if values["trigger"] == "webhook" else None
+    if token is not None:
+        values["webhook_hash"] = routine_triggers.digest(token)
     made, message = agent_db.create_routine(username, bot_id, _typed_task(values))
     if made is None:
         return _error(message or "Could not store the routine", 400)
     agent_events.routines_changed()
-    return _ok({"data": _routine_view(made, username)}, 201)
+    view = _routine_view(made, username)
+    if token is not None:
+        view["address"] = routine_triggers.address(token)
+    return _ok({"data": view}, 201)
 
 
 @agent_bp.route("/api/routines/<int:routine_id>", methods=["PATCH"])
 @check_session_validity
 @_api_limit
 def change_routine(routine_id: int):
-    """Change a routine's name, task, schedule, switch or options."""
+    """Change a routine's name, task, schedule or event, switch or options."""
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
+    stored = agent_db.get_routine(routine_id, username)
+    if stored is None:
+        return _error(agent_db.ROUTINE_NOT_FOUND, 404)
     try:
-        values = routines.checked(_routine_body(), creating=False)
+        values = routines.checked(_routine_body(), creating=False, trigger=stored["trigger"])
     except routines.RoutineRefusal as refusal:
         return _error(str(refusal), 400)
     changed, message = agent_db.update_routine(routine_id, username, _typed_task(values))
@@ -3633,6 +4036,52 @@ def remove_routine(routine_id: int):
         return _error(message or "Could not delete the routine", 404 if missing else 500)
     agent_events.routines_changed()
     return _ok()
+
+
+@agent_bp.route("/api/routines/<int:routine_id>/address", methods=["POST"])
+@check_session_validity
+@_api_limit
+def replace_routine_address(routine_id: int):
+    """Give a webhook routine a new address, shown this once; the old one stops at once."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    token = routine_triggers.new_token()
+    done, message = agent_db.set_routine_webhook(
+        routine_id, username, routine_triggers.digest(token)
+    )
+    if not done:
+        missing = message == agent_db.ROUTINE_NOT_FOUND
+        return _error(message or "Could not replace the address", 404 if missing else 400)
+    agent_events.routines_changed()
+    return _ok({"data": {"address": routine_triggers.address(token)}})
+
+
+@agent_bp.route("/webhook/<token>", methods=["POST"])
+@_webhook_caller_limit
+@_routine_address_limit
+def routine_webhook(token: str):
+    """Start a webhook routine's run. Public and CSRF exempt: the token in the address is the credential.
+
+    An oversized body is refused from its declared length before it is read.
+    The answer never waits for the run: 202 when it will start, 200 for a
+    delivery already taken, 409 or 429 when it was skipped.
+    """
+    declared = request.content_length
+    if declared is not None and declared > routine_triggers.MAX_BODY_BYTES:
+        return jsonify(
+            {
+                "status": "error",
+                "message": f"The body is larger than {routine_triggers.MAX_BODY_BYTES} bytes.",
+            }
+        ), 413
+    body, status = routine_calls.handle_webhook(
+        token,
+        request.get_data(cache=False),
+        request.content_type or "",
+        request.headers,
+    )
+    return jsonify(body), status
 
 
 @agent_bp.route("/api/routines/<int:routine_id>/run", methods=["POST"])
@@ -3809,6 +4258,159 @@ def inbox_clear(line_id: int):
         missing = message == agent_db.INBOX_NOT_FOUND
         return _error(message or "Could not clear the line", 404 if missing else 500)
     agent_events.inbox_changed()
+    return _ok()
+
+
+def _telegram_bot() -> dict[str, Any]:
+    """Whether OpenAlgo's Telegram bot is running, and its @name, for pairing."""
+    from database.telegram_db import get_bot_config
+
+    config = get_bot_config() or {}
+    return {
+        "running": bool(config.get("bot_token") and config.get("is_active")),
+        "bot_username": config.get("bot_username") or None,
+    }
+
+
+def _whatsapp_config() -> dict[str, Any]:
+    from database.whatsapp_db import get_bot_config
+
+    return get_bot_config() or {}
+
+
+def _whatsapp_device(username: str, config: dict[str, Any]) -> dict[str, Any]:
+    """Whether WhatsApp is linked to OpenAlgo, whether by this trader, and whether its bot runs."""
+    linked = bool(config.get("is_paired"))
+    return {
+        "linked": linked,
+        "yours": linked and config.get("owner_username") == username,
+        "running": bool(config.get("is_active")),
+    }
+
+
+@agent_bp.route("/api/channels", methods=["GET"])
+@check_session_validity
+@_api_limit
+def channels_list():
+    """The chat apps the trader paired, and whether each app's bot can reach them."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    paired = agent_db.channels_of(username)
+    if paired is None:
+        return _error("Could not read the chat apps", 500)
+    return _ok(
+        {
+            "data": {
+                "channels": paired,
+                "telegram": _telegram_bot(),
+                "whatsapp": _whatsapp_device(username, _whatsapp_config()),
+            }
+        }
+    )
+
+
+@agent_bp.route("/api/channels/<kind>", methods=["POST"])
+@check_session_validity
+@_api_limit
+def channel_turn_on(kind: str):
+    """Turn on WhatsApp for the trader who linked it to OpenAlgo; it needs no code."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    if kind != whatsapp_chat.KIND:
+        known = kind in agent_db.CHANNEL_KINDS
+        return _error("That chat app pairs with a code" if known else "Unknown chat app", 404)
+    config = _whatsapp_config()
+    device = _whatsapp_device(username, config)
+    if not device["yours"]:
+        return _error(
+            "WhatsApp is linked to OpenAlgo by another user."
+            if device["linked"]
+            else "Link WhatsApp on the WhatsApp page first.",
+            409,
+            {"kind": "config"},
+        )
+    account = agent_db.ChannelAccount(
+        whatsapp_chat.KIND,
+        username,
+        whatsapp_chat.SELF_CHAT,
+        whatsapp_chat.label_of(config.get("own_phone")),
+    )
+    row = agent_channels.turn_on(username, account)
+    if row is None:
+        return _error("Could not turn on WhatsApp", 500)
+    return _ok({"data": row})
+
+
+@agent_bp.route("/api/channels/<kind>/code", methods=["POST"])
+@check_session_validity
+@_api_limit
+def channel_code(kind: str):
+    """A one-time code that pairs the trader's account in ``kind``, for ten minutes."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    if kind not in agent_db.CHANNEL_KINDS:
+        return _error("Unknown chat app", 404)
+    bot = _telegram_bot()
+    if not bot["running"]:
+        return _error(
+            "Start OpenAlgo's Telegram bot on the Telegram page first: the code is sent to it.",
+            409,
+            {"kind": "config"},
+        )
+    code = agent_channels.new_code(username, kind)
+    return _ok(
+        {
+            "data": {
+                "code": code.text,
+                "expires_at": code.expires_at.replace(tzinfo=UTC).isoformat(),
+                "bot_username": bot["bot_username"],
+            }
+        }
+    )
+
+
+@agent_bp.route("/api/channels/<kind>", methods=["PATCH"])
+@check_session_validity
+@_api_limit
+def channel_update(kind: str):
+    """Change the trader's pairing in ``kind``. Body: ``{"trading": bool}``."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    if kind not in agent_db.CHANNEL_KINDS:
+        return _error("Unknown chat app", 404)
+    body, error = _json_body()
+    if error:
+        return error
+    trading = body.get("trading")
+    if not isinstance(trading, bool):
+        return _error("trading must be true or false", 400, {"kind": "input"})
+    changed = agent_channels.set_trading(username, kind, trading)
+    if changed is None:
+        return _error("Could not change the chat app", 500)
+    if not changed:
+        return _error("That chat app is not paired", 404)
+    return _ok({"trading": trading})
+
+
+@agent_bp.route("/api/channels/<kind>", methods=["DELETE"])
+@check_session_validity
+@_api_limit
+def channel_unpair(kind: str):
+    """Unpair the trader's account in ``kind``."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    if kind not in agent_db.CHANNEL_KINDS:
+        return _error("Unknown chat app", 404)
+    removed = agent_channels.unpair(username, kind)
+    if removed is None:
+        return _error("Could not unpair the chat app", 500)
+    if not removed:
+        return _error("That chat app is not paired", 404)
     return _ok()
 
 
@@ -4126,7 +4728,7 @@ def _forget_agno_runs(run_ids: list[str]) -> int:
 @check_session_validity
 @_api_limit
 def delete_conversation(conversation_id: int):
-    """Delete a conversation and its messages.
+    """Delete a conversation, its messages and the media its connectors made.
 
     Its audit rows stay. They are a trade record and they outlive the
     conversation the trade was typed into.
@@ -4142,6 +4744,7 @@ def delete_conversation(conversation_id: int):
         code = 404 if message == NOT_FOUND else 500
         return _error(message or "Could not delete the conversation", code)
     engine_chat.forget_conversation(conversation_id)
+    media_store.forget_conversation(conversation_id)
     agent_events.inbox_changed()
     return _ok({"message": "Conversation deleted"})
 
@@ -4161,7 +4764,9 @@ class _TurnRecorder:
 
     Attributes:
         text: The assistant's prose, concatenated from ``token`` deltas.
-        tools: One entry per tool call, keyed by call id while it is open.
+        tools: One entry per tool call, keyed by call id while it is open. A
+            call whose answer carried media keeps its items under ``media``,
+            from the ``media`` frame addressed to it.
         notices: The turn's non-prose frames, each keeping its own ``type``
             discriminator: ``notice``, ``usage``, ``error``, ``confirm``,
             ``engine_request``, ``engine_request_resolved``, each ``viz`` chart
@@ -4179,10 +4784,12 @@ class _TurnRecorder:
     """
 
     __slots__ = (
+        "_calls",
         "_open",
         "_ui",
         "_usage",
         "_viz",
+        "confirm",
         "notices",
         "paused",
         "run_id",
@@ -4200,7 +4807,9 @@ class _TurnRecorder:
         self.run_id: str = ""
         self.session_id: str = ""
         self.paused: bool = False
+        self.confirm: dict[str, Any] | None = None
         self._open: dict[str, dict[str, Any]] = {}
+        self._calls: dict[str, dict[str, Any]] = {}
         self._ui: list[str] = []
         self._usage: dict[str, Any] | None = None
         self.spent: dict[str, Any] | None = None
@@ -4227,14 +4836,18 @@ class _TurnRecorder:
             }
             self.tools.append(entry)
             self._open[str(payload.get("id"))] = entry
+            self._calls[str(payload.get("id"))] = entry
         elif kind == "tool_end":
             entry = self._open.pop(str(payload.get("id")), None)
             if entry is None:
                 entry = {"id": payload.get("id"), "name": payload.get("name")}
                 self.tools.append(entry)
+                self._calls[str(payload.get("id"))] = entry
             entry["ok"] = payload.get("ok")
             entry["result"] = payload.get("result")
             entry["duration"] = payload.get("duration")
+        elif kind == Media.FRAME_TYPE:
+            self._keep_media(payload)
         elif kind == "viz":
             # Kept so a reloaded conversation still shows its charts. Capped
             # because a chart spec is a data series rather than a sentence, and
@@ -4251,6 +4864,7 @@ class _TurnRecorder:
             self.notices.append(payload)
         elif kind == "confirm":
             self.paused = True
+            self.confirm = payload
             self.notices.append(payload)
         elif kind in ("engine_request", "engine_request_resolved", Question.FRAME_TYPE):
             self.notices.append(payload)
@@ -4259,9 +4873,32 @@ class _TurnRecorder:
         elif kind in (QuickModel.FRAME_TYPE, BackupModel.FRAME_TYPE):
             self.notices.append(payload)
 
+    def _keep_media(self, payload: dict[str, Any]) -> None:
+        """Put a ``media`` frame's items on the call it names, up to the turn's cap."""
+        entry = self._calls.get(str(payload.get("tool_id")))
+        items = payload.get("items")
+        if entry is None or not isinstance(items, (list, tuple)):
+            return
+        stored = sum(len(call.get("media", ())) for call in self._calls.values())
+        room = max(MAX_STORED_MEDIA - stored, 0)
+        new = [item for item in items if isinstance(item, dict)][:room]
+        if new:
+            entry.setdefault("media", []).extend(new)
+
     def content(self) -> str:
         """The assistant's prose for this turn."""
         return "".join(self.text)
+
+    def connector_page(self) -> str | None:
+        """The page of the first connector this turn asked the trader to sign in to, if any."""
+        from services.agent.tools.mcp import CONNECTOR_CARD
+
+        for payload in self._viz:
+            spec = payload.get("spec")
+            if payload.get("kind") == CONNECTOR_CARD and isinstance(spec, dict):
+                page = spec.get("page")
+                return page if isinstance(page, str) else None
+        return None
 
     def restart(self) -> None:
         """Begin the answer again, for what follows a message sent mid-answer."""
@@ -4272,6 +4909,7 @@ class _TurnRecorder:
         self._ui = []
         self._usage = None
         self._open = {}
+        self._calls = {}
 
     def sidecar(self) -> list[dict[str, Any]]:
         """Everything that belongs beside the prose, in the order it happened."""
@@ -4403,10 +5041,15 @@ def _cancel_api_run(run_id: str | None) -> None:
 
 @dataclass(frozen=True)
 class _Unattended:
-    """A turn the server started: where it came from and the message it opened with."""
+    """A turn the server started: where it came from and the message it opened with.
+
+    ``allowance`` is a scheduled routine's run that trades on its own: the
+    order calls it may still approve itself.
+    """
 
     origin: str
     opening: str
+    allowance: routine_trading.Allowance | None = None
 
 
 def _stream_response(
@@ -4429,14 +5072,14 @@ def _stream_response(
     nobody follows it. When it ends, the oldest question waiting in the
     conversation is sent, and an ``unattended`` turn leaves its inbox line.
     """
+    if unattended is not None and unattended.allowance is not None:
+        chunks = _routine_answers(chunks, unattended.allowance, username)
     turn = live_turns.begin(
         conversation_id, username, keep_unwatched=surface == "chat", cancel=cancel
     )
+    approved: list[tuple[tuple[str, str], ...]] = []
 
-    def recorded() -> None:
-        turn.mark_answered()
-        if on_recorded is not None:
-            on_recorded()
+    def leave_inbox_line() -> None:
         if unattended is not None:
             inbox.turn_ended(
                 username,
@@ -4445,17 +5088,131 @@ def _stream_response(
                 unattended.opening,
                 paused=recorder.paused,
                 answer="".join(recorder.text),
+                link=recorder.connector_page(),
             )
+
+    def recorded() -> None:
+        turn.mark_answered()
+        if on_recorded is not None:
+            on_recorded()
+        calls = _approved_alone(recorder, unattended)
+        if calls is None:
+            leave_inbox_line()
+        else:
+            approved.append(calls)
+
+    def then(ended: live_turns.LiveTurn) -> None:
+        if not approved:
+            _send_next_queued(ended)
+        elif unattended is None or not _resume_alone(
+            username, conversation_id, recorder, unattended, approved[0]
+        ):
+            leave_inbox_line()
 
     follower = turn.drive(
         _record_stream(chunks, recorder, conversation_id, username, ticket, recorded),
         wrap=_carried,
-        then=_send_next_queued,
+        then=then,
     )
     response = Response(follower, mimetype="text/event-stream")
     for header, value in SSE_HEADERS.items():
         response.headers[header] = value
     return response
+
+
+def _routine_answers(
+    chunks: Iterable[str], allowance: routine_trading.Allowance, username: str
+) -> Iterator[str]:
+    """``chunks``, each engine order request a trading routine may approve allowed first.
+
+    The request is allowed before it is passed on, and passed on marked as
+    answered by the routine, because a turn nobody follows is given up as soon
+    as a request in it waits on the trader.
+    """
+    try:
+        for chunk in chunks:
+            yield _allowed_by_routine(chunk, allowance, username)
+    finally:
+        close = getattr(chunks, "close", None)
+        if close is not None:
+            close()
+
+
+def _allowed_by_routine(chunk: str, allowance: routine_trading.Allowance, username: str) -> str:
+    """``chunk``, or the engine order request in it allowed by the routine and marked so."""
+    if not chunk.startswith("data: ") or '"engine_request"' not in chunk:
+        return chunk
+    try:
+        frame = json.loads(chunk[6:])
+    except ValueError:
+        return chunk
+    if not (
+        isinstance(frame, dict)
+        and frame.get("type") == "engine_request"
+        and routine_trading.engine_order(frame)
+        and allowance.take(1)
+    ):
+        return chunk
+    try:
+        engine_approvals.allow_for_routine(
+            str(frame["run_id"]),
+            str(frame["request_id"]),
+            user_id=username,
+            actor=allowance.actor,
+            note=routine_trading.NOTE,
+        )
+    except (engine_approvals.UnknownRequest, engine_approvals.AlreadyAnswered):
+        logger.warning("A routine's order request had already ended")
+        return chunk
+    return sse({**frame, "answered_by": str(engine_approvals.Source.ROUTINE)})
+
+
+def _approved_alone(
+    recorder: _TurnRecorder, unattended: _Unattended | None
+) -> tuple[tuple[str, str], ...] | None:
+    """The calls a trading routine's run paused on and approves itself, if it may."""
+    if unattended is None or unattended.allowance is None or recorder.confirm is None:
+        return None
+    calls = routine_trading.order_calls(recorder.confirm)
+    if calls is None or not unattended.allowance.take(len(calls)):
+        return None
+    return calls
+
+
+def _resume_alone(
+    username: str,
+    conversation_id: int,
+    recorder: _TurnRecorder,
+    unattended: _Unattended,
+    calls: tuple[tuple[str, str], ...],
+) -> bool:
+    """Resume a trading routine's run on the order calls it approved; False when it cannot."""
+    confirm = recorder.confirm or {}
+    body = {
+        "run_id": str(confirm.get("run_id") or ""),
+        "session_id": str(confirm.get("session_id") or ""),
+        "conversation_id": conversation_id,
+        "decisions": [{"id": call_id, "approved": True, "tool": tool} for call_id, tool in calls],
+        "surface": "chat",
+        "web_search": True,
+        "trading_enabled": True,
+    }
+
+    def start(ticket: stream_registry.StreamTicket):
+        api_key, error = _preconditions_for(username, api_model=False)
+        if error:
+            return error
+        return _resume_paused_run(ticket, username, api_key, body, unattended=unattended)
+
+    try:
+        answer = _with_stream_slot(start)
+    except Exception:
+        logger.exception("Could not resume a routine's run in conversation %s", conversation_id)
+        return False
+    if isinstance(answer, Response) and answer.is_streamed:
+        answer.close()
+        return True
+    return False
 
 
 def _carried[**P, R](work: Callable[P, R]) -> Callable[P, R]:
@@ -4532,6 +5289,50 @@ def _refused_turn(answer: Any) -> TurnStart:
     )
 
 
+def _allowance_of(
+    options: Mapping[str, Any], origin: str | None
+) -> routine_trading.Allowance | None:
+    routine_id = options.get(routine_trading.OPTION)
+    if origin != routines.ORIGIN or type(routine_id) is not int:
+        return None
+    return routine_trading.Allowance(routine_id)
+
+
+def _start_server_turn(
+    user_id: str,
+    conversation_id: int,
+    message: str,
+    options: Mapping[str, Any],
+    origin: str | None,
+) -> Any:
+    """Start a turn no request asked for: the streamed response, or the refusal."""
+    search_words = str(options.get("search_words") or "")
+    allowance = _allowance_of(options, origin)
+    body = {
+        "message": message,
+        "conversation_id": conversation_id,
+        "surface": "chat",
+        "web_search": options.get("web_search", True) is not False,
+        "trading_enabled": bool(options.get("trading_enabled", False)),
+    }
+
+    def start(ticket: stream_registry.StreamTicket):
+        api_key, error = _preconditions_for(user_id, api_model=False)
+        if error:
+            return error
+        return _start_chat_turn(
+            ticket,
+            user_id,
+            api_key,
+            body,
+            origin=origin,
+            search_words=search_words,
+            allowance=allowance,
+        )
+
+    return _with_stream_slot(start)
+
+
 def start_unattended_turn(
     user_id: str,
     conversation_id: int,
@@ -4546,28 +5347,57 @@ def start_unattended_turn(
     words the trader typed that its web searches are built from. Its message is
     stored with ``origin``.
     """
-    search_words = str(options.get("search_words") or "")
+    answer = _start_server_turn(user_id, conversation_id, message, options, origin)
+    if isinstance(answer, Response) and answer.is_streamed:
+        answer.close()
+        return TurnStart(started=True)
+    return _refused_turn(answer)
+
+
+def start_channel_turn(
+    user_id: str, conversation_id: int, message: str, trading: bool
+) -> FollowedTurn:
+    """Start a turn of words the trader sent from a paired chat app, and keep following it.
+
+    The words are stored as the trader's own, as if typed on the page. The
+    frames come back still followed, so a call that waits on the trader keeps
+    the turn going until the app answers it or closes them.
+    """
+    return _followed(
+        _start_server_turn(user_id, conversation_id, message, {"trading_enabled": trading}, None)
+    )
+
+
+def start_channel_resume(
+    user_id: str, conversation_id: int, resume: ChannelResume, trading: bool
+) -> FollowedTurn:
+    """Resume a paused run with the decision the trader pressed in a chat app, and follow it."""
     body = {
-        "message": message,
+        "run_id": resume.run_id,
+        "session_id": resume.session_id,
         "conversation_id": conversation_id,
+        "decisions": [
+            {"id": call_id, "approved": resume.approved, "tool": tool}
+            for call_id, tool in resume.calls
+        ],
         "surface": "chat",
-        "web_search": options.get("web_search", True) is not False,
-        "trading_enabled": bool(options.get("trading_enabled", False)),
+        "web_search": True,
+        "trading_enabled": trading,
     }
 
     def start(ticket: stream_registry.StreamTicket):
         api_key, error = _preconditions_for(user_id, api_model=False)
         if error:
             return error
-        return _start_chat_turn(
-            ticket, user_id, api_key, body, origin=origin, search_words=search_words
-        )
+        return _resume_paused_run(ticket, user_id, api_key, body)
 
-    answer = _with_stream_slot(start)
+    return _followed(_with_stream_slot(start))
+
+
+def _followed(answer: Any) -> FollowedTurn:
     if isinstance(answer, Response) and answer.is_streamed:
-        answer.close()
-        return TurnStart(started=True)
-    return _refused_turn(answer)
+        return FollowedTurn(TurnStart(started=True), answer.response)
+    return FollowedTurn(_refused_turn(answer), None)
 
 
 def _store_answer(recorder: _TurnRecorder, conversation_id: int) -> dict | None:
@@ -4656,8 +5486,9 @@ def _api_model_gate(surface: str):
         return _not_configured()
     if surface == "chat":
         sentence = (
-            "No API model is the default yet. Pick the engine in the model menu to chat with "
-            "it, or add an API model and make it the default."
+            "No model is picked yet. Pick an engine in the Agent chat's model menu, and chats "
+            "from your chat apps and routines run on the one you picked last. Or add an API "
+            "model and make it the default."
         )
     else:
         sentence = (
@@ -5271,11 +6102,13 @@ def _start_chat_turn(
     *,
     origin: str | None = None,
     search_words: str = "",
+    allowance: routine_trading.Allowance | None = None,
 ):
     """Start one turn from a ``/chat/stream`` body: its SSE response, or an error response.
 
     ``origin`` marks a message the server wrote, such as a check-back's, and
     ``search_words`` are what the trader typed that such a turn searches with.
+    ``allowance`` is a run of a routine that trades on its own.
     """
     message = str(body.get("message") or "").strip()
     if not message:
@@ -5323,6 +6156,7 @@ def _start_chat_turn(
                 web_search=web_search,
                 turn_bot=turn_bot,
                 origin=origin,
+                allowance=allowance,
             ),
         )
     gate = _api_model_gate(surface)
@@ -5473,7 +6307,7 @@ def _start_chat_turn(
             _noticed_chat(conversation_id, username, turn_bot, body.get("model_id")),
         ),
         surface=surface,
-        unattended=None if origin is None else _Unattended(origin, message),
+        unattended=None if origin is None else _Unattended(origin, message, allowance),
     )
 
 
@@ -5653,11 +6487,56 @@ def _archived(bot: bots.Bot):
     return _error(bots.archived_refusal(bot), 409, {"kind": "config"})
 
 
+def _remember_pick(model_id: Any) -> None:
+    """Keep the engine row the trader opened a chat on or moved one to as the last pick."""
+    row = engine_chat.engine_row(model_id) if model_id not in (None, "") else None
+    if row is None:
+        return
+    if agent_db.get_setting(agent_db.SETTING_LAST_PICKED_MODEL) != str(row.id):
+        agent_db.set_setting(agent_db.SETTING_LAST_PICKED_MODEL, str(row.id))
+
+
+def _last_pick(username: str, conversation: Mapping[str, Any] | None) -> int | None:
+    """The engine row a chat turn with no model of its own runs on while no API model
+    is the default: the last pick in the Agent chat (:func:`_remember_pick`), and
+    before any is kept, the model of the newest conversation opened on one.
+
+    A chat app's chat and a routine's run follow the last pick this way, and the
+    conversation keeps it, so a later pick of another engine does not move a
+    conversation the first engine has already answered in.
+    """
+    if agent_db.is_configured():
+        return None
+    kept = agent_db.get_setting(agent_db.SETTING_LAST_PICKED_MODEL)
+    picked = next(
+        (
+            row.id
+            for model_id in [kept, *agent_db.chat_models_newest_first(username)]
+            if model_id is not None and (row := engine_chat.engine_row(model_id)) is not None
+        ),
+        None,
+    )
+    if picked is None or conversation is None:
+        return picked
+    conversation_id = int(conversation["id"])
+    try:
+        refusal = engine_chat.move_refusal(conversation_id, picked)
+    except engine_chat.EngineRefusal:
+        return None
+    except Exception:
+        logger.exception("Could not read the engine of conversation %s", conversation_id)
+        return None
+    if refusal is not None:
+        return None
+    agent_db.set_conversation_model(conversation_id, username, picked)
+    return picked
+
+
 def _turn_bot(username: str, body: dict, surface: str):
     """``(turn_bot, error_response)``: whose turn this is and which model it runs on.
 
     A ``model_id`` in the request wins, then the conversation's own model, then
-    its bot's. A new conversation names its bot with ``bot_id``; only the chat
+    its bot's, then :func:`_last_pick`. A new conversation names its bot with ``bot_id``; only the chat
     surface opens one under a bot. A turn on another surface in a bot's chat,
     such as a spoken question, still runs as that bot and within its limits.
     """
@@ -5691,8 +6570,14 @@ def _turn_bot(username: str, body: dict, surface: str):
     asked = body.get("model_id")
     if asked in (None, ""):
         model = bots.model_for(bot, conversation)
-        return _TurnBot(bot, model, username=username, setup=setup), None
+        if model is not None:
+            return _TurnBot(bot, model, username=username, setup=setup), None
+        picked = _last_pick(username, conversation)
+        own = picked if conversation is None else None
+        return _TurnBot(bot, picked, own, username=username, setup=setup), None
     own = _whole(asked) if conversation is None else None
+    if own is not None:
+        _remember_pick(own)
     own_model = own if own != bot.model_id else None
     return _TurnBot(bot, asked, own_model, username=username, setup=setup), None
 
@@ -5768,6 +6653,7 @@ class _EngineAsk:
     web_search: bool
     turn_bot: _TurnBot
     origin: str | None = None
+    allowance: routine_trading.Allowance | None = None
 
 
 def _engine_refusal(exc: engine_chat.EngineRefusal):
@@ -6190,7 +7076,9 @@ def _engine_chat_turn(
             ),
             surface=ask.surface,
             cancel=cancel,
-            unattended=None if ask.origin is None else _Unattended(ask.origin, ask.message),
+            unattended=(
+                None if ask.origin is None else _Unattended(ask.origin, ask.message, ask.allowance)
+            ),
         )
     except BaseException:
         run.abandon()
@@ -6224,7 +7112,25 @@ def _chat_confirm_body(ticket: stream_registry.StreamTicket):
     body, error = _json_body()
     if error:
         return error
+    return _resume_paused_run(ticket, username, api_key, body)
 
+
+def _resume_paused_run(
+    ticket: stream_registry.StreamTicket,
+    username: str,
+    api_key: str,
+    body: dict,
+    *,
+    unattended: _Unattended | None = None,
+):
+    """Resume ``username``'s paused run with the decisions in ``body``, from any surface.
+
+    ``unattended`` is a routine's run resumed on the calls it approved itself:
+    its approvals go in the audit trail under the routine.
+
+    409 while another resume of the same run is going, so the page and a chat
+    app answering at once cannot both confirm its calls.
+    """
     run_id = str(body.get("run_id") or "").strip()
     if not run_id:
         return _error("A run_id is required", 400)
@@ -6317,46 +7223,57 @@ def _chat_confirm_body(ticket: stream_registry.StreamTicket):
         logger.exception("Could not build the agent to resume run %s", run_id)
         return _error("Could not resume the run", 500)
 
-    # The human decision is recorded before the run is resumed, so an approval
-    # is in the trail even if the resumed run then fails. The audit writer
-    # swallows its own failures; it never blocks a trade.
-    for call_id, approved in decisions.items():
-        audit.record_decision(
-            tool_names.get(call_id) or "pending_tool",
-            approved=approved,
-            args={"tool_call_id": call_id},
-            conversation_id=conversation_id,
-            run_id=run_id,
-            actor=username,
-            note=note,
+    if not agent_stream.claim_resume(run_id):
+        return _error(RUN_BEING_RESUMED, 409, {"kind": "input"})
+    try:
+        # The human decision is recorded before the run is resumed, so an
+        # approval is in the trail even if the resumed run then fails. The audit
+        # writer swallows its own failures; it never blocks a trade.
+        decider = unattended.allowance if unattended is not None else None
+        for call_id, approved in decisions.items():
+            audit.record_decision(
+                tool_names.get(call_id) or "pending_tool",
+                approved=approved,
+                args={"tool_call_id": call_id},
+                conversation_id=conversation_id,
+                run_id=run_id,
+                actor=decider.actor if decider else username,
+                note=routine_trading.NOTE if decider else note,
+            )
+
+        recorder = _TurnRecorder()
+        chunks = agent_stream.resuming(
+            run_id,
+            agent_stream.stream_continue(
+                agent,
+                run_id=run_id,
+                session_id=session_id,
+                conversation_id=conversation_id,
+                decisions=decisions,
+                note=note,
+                user_id=username,
+                model=_model_id_of(agent),
+                tool_frames=viz_sink_module.frame_hook(viz_sink),
+            ),
         )
 
-    recorder = _TurnRecorder()
-    chunks = agent_stream.stream_continue(
-        agent,
-        run_id=run_id,
-        session_id=session_id,
-        conversation_id=conversation_id,
-        decisions=decisions,
-        note=note,
-        user_id=username,
-        model=_model_id_of(agent),
-        tool_frames=viz_sink_module.frame_hook(viz_sink),
-    )
-
-    return _stream_response(
-        chunks,
-        recorder,
-        conversation_id,
-        username,
-        ticket,
-        on_recorded=_after_api_turn(
+        return _stream_response(
+            chunks,
+            recorder,
             conversation_id,
-            turn_bot.model_id,
-            _noticed_chat(conversation_id, username, turn_bot, turn_bot.model_id),
-        ),
-        surface=surface,
-    )
+            username,
+            ticket,
+            on_recorded=_after_api_turn(
+                conversation_id,
+                turn_bot.model_id,
+                _noticed_chat(conversation_id, username, turn_bot, turn_bot.model_id),
+            ),
+            surface=surface,
+            unattended=unattended,
+        )
+    except BaseException:
+        agent_stream.release_resume(run_id)
+        raise
 
 
 def _read_decisions(raw: Any) -> tuple[dict[str, bool], dict[str, str], str | None]:

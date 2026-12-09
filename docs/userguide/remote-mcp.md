@@ -254,6 +254,8 @@ OAuth doesn't let an existing token widen its scope — re-consent is required. 
 | **MCP tool call audit** | Every tool call: timestamp, client, tool, scope, outcome, latency. Filter by tool or outcome                |
 | **Kill switch**         | Revokes every refresh token across approved clients. Existing access JWTs remain valid until their short expiry |
 
+A hosted app registers a new client each time you connect it, and Claude can register twice for one connection. When an app finishes signing in, OpenAlgo removes the registrations it made just before with the same name, redirect URIs and scopes that were never used, so each connection leaves one client on this page. Clients that have signed in or are signing in, clients that hold a token, revoked clients and other apps are never removed.
+
 #### Audit log
 
 Same data as the admin page, written to `log/mcp.jsonl` as JSON Lines. Tail with:
@@ -275,6 +277,8 @@ Profile → TOTP → **2FA Enforcement** lets you gate three independent purpose
 | Password reset           | Forces TOTP path (no email fallback)                            |
 
 All three default off so existing installs see no change. Saving requires a fresh TOTP code in the same request — proves you have authenticator access for both enabling and disabling.
+
+When the consent screen asks for the code, type it and press Return or click **Approve**. **Deny** needs no code. A form sent without either choice grants nothing and shows the consent screen again.
 
 ***
 

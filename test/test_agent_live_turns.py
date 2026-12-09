@@ -185,6 +185,19 @@ def test_a_request_that_opens_with_nobody_watching_stops_the_turn():
     assert wait_for(lambda: cancels == ["run-1"])
 
 
+def test_a_request_a_routine_answered_before_it_was_sent_lets_the_turn_go_on_unwatched():
+    by_routine = {**RESOLVED, "source": "routine"}
+    script = Script(START, {**REQUEST, "answered_by": "routine"}, by_routine, TOKEN, DONE)
+    cancels: list = []
+    start(script, cancels=cancels).close()
+
+    script.say(5)
+
+    assert wait_for(lambda: followed().finished)
+    assert not script.closed.is_set()
+    assert cancels == []
+
+
 def test_an_answered_request_lets_the_turn_go_on_unwatched():
     script = Script(START, REQUEST, RESOLVED, TOKEN, DONE)
     cancels: list = []

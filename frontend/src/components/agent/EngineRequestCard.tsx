@@ -24,6 +24,8 @@ function closedSentence(outcome: EngineRequestOutcome): string {
   switch (outcome.source) {
     case 'user':
       return outcome.decision === 'allow' ? APPROVED : REJECTED
+    case 'routine':
+      return 'Approved by its routine, which trades on its own. The result follows below.'
     case 'timeout':
       return 'Expired after five minutes without an answer.'
     case 'disconnect':

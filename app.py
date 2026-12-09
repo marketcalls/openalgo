@@ -50,6 +50,7 @@ from flask_wtf.csrf import CSRFProtect  # Import CSRF protection
 from blueprints.admin import admin_bp  # Import the admin blueprint
 from blueprints.agent import CSRF_EXEMPT_VIEWS as AGENT_CSRF_EXEMPT_VIEWS
 from blueprints.agent import agent_bp  # Import the agent blueprint
+from blueprints.agent_media import agent_media_bp  # Connector media in the Agent chat
 from blueprints.alert_channels import alert_channels_bp  # Alert channels (/alerts page)
 from blueprints.alerts import alerts_bp  # Import the chart alert log blueprint
 from blueprints.analyzer import analyzer_bp  # Import the analyzer blueprint
@@ -368,6 +369,7 @@ def create_app():
     app.register_blueprint(arbitrage_bp)  # Register Arbitrage blueprint
     app.register_blueprint(flow_bp)  # Register Flow blueprint
     app.register_blueprint(agent_bp)  # Register Agent blueprint
+    app.register_blueprint(agent_media_bp)  # Connector media in the Agent chat
     app.register_blueprint(broker_credentials_bp)  # Register Broker credentials blueprint
     app.register_blueprint(broker_config_bp)  # Broker Configuration and Select Broker
     app.register_blueprint(system_permissions_bp)  # Register System permissions blueprint
@@ -988,10 +990,16 @@ def setup_environment(app):
             ).start()
 
             try:
-                from blueprints.agent import start_unattended_turn
+                from blueprints.agent import (
+                    start_channel_resume,
+                    start_channel_turn,
+                    start_unattended_turn,
+                )
+                from services.agent import chat_bridge
                 from services.agent import clock as agent_clock
 
                 agent_clock.start(app, start_unattended_turn)
+                chat_bridge.connect(app, start_channel_turn, start_channel_resume)
             except Exception:
                 logger.exception("Could not start the agent clock")
 
