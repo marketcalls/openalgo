@@ -11,6 +11,7 @@ from evals.common.context import SuiteContext
 from evals.common.results import CaseResult, SuiteResult
 from evals.common.sql import QueryCounter
 from evals.common.timing import measure
+from evals.common.world import prepare
 
 WARMUP_RUNS = 1
 REPEATS = 3
@@ -28,6 +29,7 @@ def run(ctx: SuiteContext) -> SuiteResult:
     result = SuiteResult(ctx.suite, ctx.area, ctx.tier)
     if not any(ctx.wants(case_id) for case_id in (QUOTE_TURNS, FIFTY_TURNS)):
         return result
+    prepare(ctx.root)
     with AgentWorld(ctx.root, ctx.secret) as world, QueryCounter(slow_ms=SLOW_MS) as counter:
         clock = ModelClock()
         clock.attach(world.model)

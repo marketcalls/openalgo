@@ -1,7 +1,9 @@
 """The Agent in a scratch world: its blueprint signed in, the fixed market, a scripted model and recorders.
 
-Build it inside a suite after :func:`evals.common.world.prepare` (the worker has
-done so), and use it as a context manager. It records what a suite scores on:
+Build it inside a suite after :func:`evals.common.world.prepare` (the worker
+sets only the scratch environment, so the suite closes the network and fences
+the broker keys file itself), and use it as a context manager. It records what
+a suite scores on:
 
 - every frame any turn sends, through the live-turn tape every turn passes;
 - every request the scripted model receives;

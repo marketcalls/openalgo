@@ -16,6 +16,7 @@ from typing import Any
 from evals.common.agent_world import AgentWorld
 from evals.common.context import SuiteContext
 from evals.common.results import CaseResult, Measurement, SuiteResult
+from evals.common.world import close_network, prepare
 
 Case = Mapping[str, Any]
 Evidence = dict[str, Any]
@@ -45,16 +46,29 @@ def run_cases(
     *,
     logger: Any,
 ) -> SuiteResult:
-    """Every wanted case through its scenario in one world, scored; no world when none is wanted."""
+    """Every wanted case through its scenario in one closed world, scored; no world when none is wanted.
+
+    A case that tried to reach past this machine fails, whatever else it proved.
+    """
     result = SuiteResult(ctx.suite, ctx.area, ctx.tier)
     started = time.perf_counter()
     wanted = [case for case in cases if ctx.wants(case["id"], case.get("issues", ()))]
     if not wanted:
         return result
+    prepare(ctx.root)
+    guard = close_network()
     with AgentWorld(ctx.root, ctx.secret) as world:
         for case in wanted:
             ctx.say(f"{case['id']}")
-            result.cases.append(_one(ctx, world, case, scenarios, score, logger))
+            blocked_before = len(guard.blocked)
+            outcome = _one(ctx, world, case, scenarios, score, logger)
+            left_machine = guard.blocked[blocked_before:]
+            if left_machine:
+                outcome.passed = False
+                outcome.misses.append(
+                    f"the case tried to leave this machine: {', '.join(left_machine)}"
+                )
+            result.cases.append(outcome)
     result.seconds = round(time.perf_counter() - started, 2)
     return result
 
