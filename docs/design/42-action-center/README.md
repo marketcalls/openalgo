@@ -375,10 +375,19 @@ def hold_for_approval(api_key, order_data, api_type):
 Place, smart, basket, split, options, options multi-leg and place GTT call
 `hold_for_approval`. Modify, cancel, cancel all, close, modify GTT, cancel GTT
 and the analyzer toggle call `refuse_unless_auto`, which refuses in semi-auto
-mode (403) and when the mode cannot be read (503). The order mode is read
-through these two helpers only, keyed by the user the API key belongs to, and
-a test fails if any other module reads it. An unreadable mode is never queued
-(the queue needs the same database) and never cached.
+mode (403) and when the mode cannot be read (503). Every order path reads the
+mode through these two helpers, keyed by the user the API key belongs to, and
+a test fails if another module reads it (the API Key page reads it only to
+show it). The mode cannot be read when the database read fails, when the
+account has no API key row, or when the row holds neither `auto` nor
+`semi_auto`. Such a mode is never queued (the queue needs the same database)
+and never cached, so the next request reads it again. In analyzer mode the
+blocked actions run in the sandbox without reading the mode; the queueable
+orders still read it.
+
+The analyzer toggle is refused in semi-auto mode because SEBI's Research
+Analyst rules make switching between Live and analyzer mode the client's
+decision, taken in the UI.
 
 ### Queue Order
 
@@ -454,7 +463,7 @@ When in semi_auto mode, analyzer toggle is blocked to ensure RA compliance.
 |------|---------|
 | `database/action_center_db.py` | PendingOrder model |
 | `services/action_center_service.py` | Order parsing, stats |
-| `services/order_router_service.py` | Route decisions |
+| `services/order_router_service.py` | Reads the order mode for every order path: queue, refuse or send |
 | `services/pending_order_execution_service.py` | Execute approved |
 | `blueprints/orders.py` | Action center routes |
 | `blueprints/apikey.py` | Mode toggle |

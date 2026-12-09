@@ -39,6 +39,10 @@ MODE_TRANSITION_TIMEOUT_SECONDS = 30.0
 
 MODE_BUSY_MESSAGE = "Another mode change is still in progress. Try again in a moment."
 
+ANALYZER_TOGGLE_SEMI_AUTO_MESSAGE = (
+    "Analyzer mode cannot be switched through the API while Semi-Auto mode is on. "
+    "Switch it yourself from the top bar in OpenAlgo."
+)
 ANALYZER_TOGGLE_UNREADABLE_MESSAGE = (
     "OpenAlgo could not read whether this account needs your approval for orders, "
     "so analyzer mode was not changed. Try again in a moment."
@@ -362,7 +366,8 @@ def toggle_analyzer_mode(
             # Skip logging for invalid API keys to prevent database flooding
             return False, error_response, 403
 
-        # Check if in semi-auto mode - block analyzer toggle for RA compliance
+        # SEBI Research Analyst compliance: in Semi-Auto mode switching between
+        # Live and analyzer mode is the client's decision alone, made in the UI.
         from services.order_router_service import refuse_unless_auto
 
         def log_refusal(error_response: dict[str, Any]) -> None:
@@ -371,7 +376,7 @@ def toggle_analyzer_mode(
         refused = refuse_unless_auto(
             api_key,
             "analyzer_toggle",
-            "Operation analyzer/toggle is not allowed in Semi-Auto mode. This operation can only be performed by the client via the UI. This restriction ensures SEBI Research Analyst compliance where mode switching is a client-only decision.",
+            ANALYZER_TOGGLE_SEMI_AUTO_MESSAGE,
             log_refusal,
             unreadable_message=ANALYZER_TOGGLE_UNREADABLE_MESSAGE,
         )

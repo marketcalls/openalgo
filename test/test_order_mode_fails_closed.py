@@ -240,9 +240,8 @@ ANALYZER_TOGGLE = OrderPath(
     "toggle_analyzer_mode_with_auth",
     lambda: analyzer_service.toggle_analyzer_mode({"mode": True}, api_key=KEY),
     semi_auto=(
-        "Operation analyzer/toggle is not allowed in Semi-Auto mode. This operation can only "
-        "be performed by the client via the UI. This restriction ensures SEBI Research "
-        "Analyst compliance where mode switching is a client-only decision."
+        "Analyzer mode cannot be switched through the API while Semi-Auto mode is on. "
+        "Switch it yourself from the top bar in OpenAlgo."
     ),
     unreadable=UNREADABLE_TOGGLE,
 )
@@ -507,7 +506,7 @@ def test_auto_still_sends(path, sends):
 
 
 def test_semi_auto_refuses_the_analyzer_switch_from_an_api_key(sends):
-    """Issue #2520. The mode was looked up by the API key instead of its user, never found."""
+    """The mode is found by the user the key belongs to: a lookup by the key itself finds no row."""
     _switch_mode("semi_auto")
 
     result = ANALYZER_TOGGLE.call()
@@ -540,7 +539,7 @@ def test_in_sandbox_mode_a_cancel_does_not_read_the_mode(monkeypatch, sends):
 
 @pytest.fixture
 def scalping_monitor(monkeypatch):
-    """The scalping stop monitor in Live mode, with its feed, broadcasts and stop table faked."""
+    """The scalping stop monitor in Live mode, with its feed, updates and stop table faked."""
     import database.scalping_db as scalping_db
     import services.scalping_risk_monitor_service as scalping_monitor_service
 
@@ -600,7 +599,7 @@ STOP_BREACHING_TICK = {
 def test_a_stop_loss_exit_refused_for_an_unreadable_mode_keeps_the_stop_for_the_next_tick(
     scalping_monitor, monkeypatch, sends
 ):
-    """Issue #2521. A refused exit leaves the position open, so its stop must stay armed."""
+    """A refused exit leaves the position open, so its stop stays and fires on the next tick."""
     with monkeypatch.context() as locked:
         _fail_mode_reads(locked)
         scalping_monitor.monitor._on_tick(dict(STOP_BREACHING_TICK))
@@ -686,7 +685,7 @@ def _mode_read_keys(tree):
 
 
 def test_only_the_order_router_reads_the_order_mode():
-    """Issue #2520: no order path reads the mode its own way."""
+    """No order path reads the mode its own way, where a failed read could pass for Auto."""
     mode_readers = set()
     column_readers = set()
     for relative, tree in _parsed_sources_naming_the_mode():
@@ -704,7 +703,7 @@ def test_only_the_order_router_reads_the_order_mode():
 
 
 def test_every_mode_read_is_keyed_by_the_user():
-    """Issue #2520: the mode is found by the user the API key or the session names, never the key."""
+    """The mode is found by the user the API key or the session names, never by the key."""
     keys = {}
     for relative, tree in _parsed_sources_naming_the_mode():
         reads = _mode_read_keys(tree)
