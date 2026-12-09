@@ -53,7 +53,7 @@
     },
     {
       "id": "invalidation.delivered-from-first-publish",
-      "reason": "The first invalidation a fresh publisher sends is lost: SharedZmqPublisher connects and publishes at once, before the proxy's SUB has subscribed (the ZeroMQ slow joiner), so a re-login or logout right after Flask starts never reaches the proxy.",
+      "reason": "The first invalidations a fresh publisher sends (one or two in these runs) are lost: SharedZmqPublisher connects and publishes at once, before the proxy's SUB has subscribed (the ZeroMQ slow joiner), so a re-login or logout right after Flask starts never reaches the proxy.",
       "issue": "#1374"
     },
     {

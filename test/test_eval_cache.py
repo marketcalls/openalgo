@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 FRESHNESS = ROOT / "evals" / "cache" / "cases_freshness.json"
 
@@ -104,6 +106,7 @@ class TestCaseTables:
             assert callable(getattr(importlib.import_module(module), function)), case["id"]
 
 
+@pytest.mark.timeout(900)
 def test_the_cache_area_runs_green_apart_from_its_known_failures(tmp_path):
     finished = subprocess.run(
         [

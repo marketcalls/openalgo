@@ -44,7 +44,7 @@ class _Proxy:
         self.heard: list[str] = []
         self.heard_lock = threading.Lock()
         self.running = threading.Event()
-        self.holder = SimpleNamespace(
+        self.holder: Any = SimpleNamespace(
             broker_adapters={}, clients={}, user_mapping={}, _invalidated_clients=set()
         )
 

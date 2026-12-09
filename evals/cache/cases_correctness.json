@@ -29,6 +29,16 @@
     "why": "A carried NRML position and an MIS round trip on one contract are two positions; a container of positions, trades or holdings keyed by symbol and exchange alone merges them and draws the wrong P&L curve (#2180). Scanned over every runtime module, so the next aggregation cannot repeat it."
   },
   {
+    "id": "greeks-batch-keys-carry-exchange",
+    "run": "evals.cache.greeks_keys:greeks_batch_keys_carry_exchange",
+    "bug_class": "composite-key-incomplete",
+    "issues": [1819],
+    "why": "The same option symbol on two exchanges is two instruments; a Greeks batch keyed by symbol alone prices one leg with the other's quote (#1819). Each leg must take its own exchange's quote, and with no exchange in the broker's batch result, none rather than the other's.",
+    "symbol": "NIFTY30DEC2624000CE",
+    "option_ltp": {"NFO": 101.5, "BFO": 202.5},
+    "spot_ltp": {"NSE_INDEX": 24010.0, "BSE_INDEX": 24020.0}
+  },
+  {
     "id": "ltp-age-limit",
     "run": "evals.cache.quotes:ltp_age_limit",
     "group": "quotes",

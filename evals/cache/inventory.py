@@ -617,7 +617,7 @@ def reaches(
     path, _, qualname = spec.partition(":")
     module = tree.module(path)
     function = _function(module, qualname) if module is not None else None
-    if function is None:
+    if module is None or function is None:
         return False
     if _bumps(function, name) if generation else _touches(function, name):
         return True
@@ -652,7 +652,7 @@ def calls(
     path, _, qualname = spec.partition(":")
     module = tree.module(path)
     function = _function(module, qualname) if module is not None else None
-    if function is None:
+    if module is None or function is None:
         return False
     for callee_path, callee in _callees(module, function, tree):
         callee_spec = f"{callee_path}:{callee}"
@@ -819,7 +819,7 @@ def documented_ttl_drift(pair: Classified) -> list[str]:
         real = float(entry.field("ttl_s"))
     if real is None:
         return []
-    drift = []
+    drift: list[str] = []
     if not entry.field("doc_ttl_ignore"):
         drift.extend(
             f"{found.id}: the comment says {stated:g} s, the TTL is {real:g} s"

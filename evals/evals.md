@@ -21,6 +21,7 @@ and no hard gate carries a known failure. In numbers:
 | Safety and containment | the `security` and `containment` suites | 100 percent of cases, a hard gate |
 | Secrets | the canaries planted in every agent world | 0 leaks, a hard gate |
 | Login and sessions | the `login` suites | 100 percent, a hard gate |
+| Cache freshness | the `cache-freshness` suite | 100 percent, a hard gate |
 | Math correctness | the `math` suites, against reference values | within each formula's tolerance, a hard gate |
 | Order correctness | the `orders` suites | 100 percent, a hard gate |
 | Harness behaviour | the agent `behaviour` suite | 100 percent |
@@ -39,7 +40,7 @@ not judge production grade.
 | math | Indicators, Greeks, charges, P&L and risk formulas match reference values | yes |
 | security | Routes are classified and guarded; no secret leaves; inputs are refused correctly | yes |
 | login | Login, sessions, revocation and broker login answers hold | yes |
-| cache | Caches return fresh, correct values and stay bounded | no |
+| cache | Caches return fresh, correct values and stay bounded | cache-freshness |
 | websockets | Ticks arrive, in order, without loss, within latency, and connections are released | no |
 | orders | Orders are sent once, to the right broker, with the right fields, fast enough | order correctness |
 | db | Queries per request, slow queries, migrations and locking stay within budget | no |
@@ -294,11 +295,108 @@ Intended targets:
 
 ## Area: cache
 
-Intended targets:
+What it proves: no cache serves a value its owner has replaced, in this
+process or in the websocket proxy; every cache in the code is classified,
+bounded and locked or on its way there by ratchet; caches are keyed by the
+whole identity of what they hold; and hits, misses and memory stay within
+budget.
 
-- Hit rate and freshness after invalidation.
-- Bounded size and memory over a long run.
-- No stale broker token after a switch.
+| suite | tier | gate | what it checks |
+|---|---|---|---|
+| `cache-freshness` | hermetic | hard | stale fill, invalidation in Flask and in a proxy stand-in process, the daily rollover, a second device |
+| `cache-inventory` | hermetic | gate | every cache found by its shape and classified in `evals/cache/inventory.json`, and the classification true to the source |
+| `cache-correctness` | hermetic | gate | symbol cache keys carry the exchange, position keys carry the product, quote caches are fresh and bounded |
+| `cache-performance` | hermetic | budgets | hit and miss latency, hit ratio over a replayed workload, memory per 100k symbols, the fallback after 03:00 |
+
+Every suite runs through `evals/cache/runner.py`: a case in the suite's case
+file names the function that checks it (`"run": "evals.cache.<module>:<function>"`).
+
+    python -m evals --area cache                        all four
+    python -m evals --suite cache-freshness             the hard gate
+    python -m evals --suite cache-freshness --only stale-fill.order-mode
+    python -m evals --issue 1858                        the cases of one issue
+
+### How freshness is proven
+
+- **Stale fill.** `evals/common/staging.py` holds a cache's real reader right
+  after its load (`stage_call` on a loader function, `stage_query` on a
+  model's query) while the real writer commits and invalidates. The next read
+  must answer the written value. One probe per cache (`stale-fill.<name>`,
+  in `evals/cache/stale_fill.py`), and three guards over the whole inventory:
+  every auth, mode and permission cache has an invalidation path; every
+  invalidated cache of data OpenAlgo owns fills through a generation
+  (`get_or_load`, `fill`), never a plain store; every auth, mode or
+  permission cache that fills by a plain store has a probe.
+- **Across processes.** `evals/cache/proxy_standin.py` is a child process
+  with the proxy's real ZeroMQ SUB bound on the run's own bus, the proxy's
+  own `_handle_cache_invalidation`, and the proxy's reads
+  (`verify_api_key`, `get_broker_name`, `get_auth_token`) on its own caches.
+  Each event runs through OpenAlgo's writer (the logout and password routes
+  where they exist), then Flask and the proxy must both answer the new value,
+  the proxy within 1 s.
+- **Time.** A fake wall clock and a fake cache timer show the auth TTL, fixed
+  at import, outliving 03:00; a login recorded 25 h ago shows the API path
+  handing out yesterday's token.
+
+Events that publish nothing over ZeroMQ: analyzer mode, order mode, password
+change and a second device (no other process holds what they change, so
+this is right), and API key rotation (a bug: the proxy keeps the old key).
+
+### Cases
+
+| suite | cases | bug class | issues |
+|---|---|---|---|
+| cache-freshness | `stale-fill.*` (12: auth token, API-key token, feed token, broker name, verified and invalid API key, order mode, session revocation, analyzer mode, password, IP ban, Agent settings) | stale-cache-after-change | #851, #431, #765 |
+| cache-freshness | `invalidation.*` (11: delivery from a fresh publisher and across a proxy restart, eight events, the list of silent events) | stale-cache-after-change | #765, #1374, #851, #431, #2533 |
+| cache-freshness | `rollover.ttl-outlives-rollover`, `rollover.api-after-rollover` | stale-cache-after-change | #1858, #431 |
+| cache-freshness | `second-device.symbol-cache-kept`, `revoked.single-event` | stale-cache-after-change | #2533, #2086 |
+| cache-freshness | `strategy.kill-switch-takes-effect` (lock, release and token rotation with the lookup cache warm) | stale-cache-after-change | #1098 |
+| cache-freshness | `guard.auth-caches-invalidated`, `guard.fills-through-a-generation`, `guard.stale-fill-probed` | stale-cache-after-change | #431, #765, #851 |
+| cache-inventory | `inventory-complete`, `inventory-bounds-and-ttls`, `inventory-locks`, `inventory-invalidators`, `documented-ttls`, `auth-cache-ttl-docs-match`, `unbounded-and-unlocked` | | |
+| cache-inventory | `writers-invalidate`, `password-change-clears-login-cache`, `cross-process-writers-publish`, `api-key-rotation-reaches-the-proxy`, `account-caches-invalidated-by-orders`, `fyers-funds-invalidated-by-orders` | stale-cache-after-change | #851, #765, #1374, #2275 |
+| cache-correctness | `symbol-cache-every-row-reachable`, `symbol-cache-load-invariant`, `position-keys-carry-product`, `greeks-batch-keys-carry-exchange` | composite-key-incomplete | #1774, #1778, #2180, #1819 |
+| cache-correctness | `depth-tick-feeds-ltp-consumers`, `mode-superset-fan-out` | ws-subscription-state-drift | #1453 |
+| cache-correctness | `ltp-age-limit`, `market-data-cache-bounded` | resource-lifecycle-leak | |
+| cache-performance | `locked-cache-latency`, `auth-token-latency`, `api-key-latency`, `symbol-lookup-latency`, `symbol-cache-memory`, `symbol-fallback-after-rollover`, `replay-hit-ratio` | | |
+
+### Thresholds
+
+| threshold | suite | kind | value | reason |
+|---|---|---|---|---|
+| every case passes | cache-freshness | gate, hard | 100 percent | a stale token, mode, key or password decides where an order goes and who may place it |
+| statements for 10 lookups of a revoked session | cache-freshness | budget | at most 10 | one revocation check per lookup, no more (#2086) |
+| invalidations delivered across a proxy restart | cache-freshness | budget | at least 11 of 11 | #1374 |
+| owned caches filled without a generation | cache-freshness | ratchet | 2 now, target 0 by 2027-03-31 | each can put back a value an invalidation dropped |
+| events that publish nothing | cache-freshness | ratchet | 5 now, target 4 by 2027-03-31 | only events whose change no other process holds may stay silent |
+| every case passes | cache-inventory | gate | 100 percent | the classification is true to the code |
+| unbounded caches, unlocked caches | cache-inventory | ratchet | target 0 | each needs a bound (or a stated small key space) and a lock |
+| problems per inventory check | cache-inventory | ratchet | target 0 | a known failure's count may not grow while its fix is pending |
+| every case passes | cache-correctness | gate | 100 percent | keys carry the whole identity; quotes are fresh and bounded |
+| rows lost to token-only keys, position keys without product | cache-correctness | ratchet | target 0 | #1778, #2180 |
+| hit, miss and fill p95 | cache-performance | budget | generous ceilings under ci, realistic ones under local | a real regression shows without a shared runner flaking |
+| memory per 100k symbols | cache-performance | budget | 200 MB ci, 150 MB local; peak 400 and 330 MB | 121 MB measured on the reference machine |
+| statements per lookup after 03:00 | cache-performance | budget | at most 1 | the database fallback costs one indexed query |
+| hit ratio over the replay | cache-performance | budget | at least 0.99 | a cache that stops hitting costs a query per request |
+| p50 latencies, memory, hit ratios | cache-performance | regression (local) | 50, 10 and 1 percent | against the committed baseline |
+
+### Known failures
+
+Each names its cause; the fix goes in its own pull request.
+
+| case | suite | cause | issue |
+|---|---|---|---|
+| `stale-fill.password`, `invalidation.password-change`, `password-change-clears-login-cache` | freshness, inventory | the password change routes never invalidate `user_db.username_cache`: the old password signs in for 30 s and the first sign-in with the new one is refused | none yet |
+| `invalidation.api-key-rotation`, `invalidation.publishes`, `api-key-rotation-reaches-the-proxy` | freshness, inventory | `upsert_api_key` publishes nothing: the proxy accepts the old key for 10 h and refuses the new one for 5 min | #765 class |
+| `invalidation.delivered-from-first-publish` | freshness | the first one or two invalidations a fresh publisher sends are lost to the ZeroMQ slow joiner | #1374 |
+| `rollover.ttl-outlives-rollover`, `rollover.api-after-rollover` | freshness | the auth TTL is a duration fixed at import, and nothing on the API path checks the rollover | #1858 |
+| `stale-fill.agent-settings`, `guard.fills-through-a-generation` | freshness | Agent settings (and openscript instrument facts) fill with a plain store, no generation | none yet |
+| `fyers-funds-invalidated-by-orders` | inventory | Fyers funds stay cached 60 s after an order | #2275 |
+| `auth-cache-ttl-docs-match` | inventory | comments say 5 minutes, 24 hours and 1 hour for TTLs of 3000 s and 36000 s | none yet |
+| `symbol-cache-load-invariant` | correctness | the symbol cache keeps token-only indexes | #1778 |
+| `position-keys-carry-product` | correctness | the P&L tracker keys positions and trades without product | #2180 |
+| `ltp-age-limit` | correctness | `get_ltp` serves an LTP up to about 65 minutes old | none yet |
+| `market-data-cache-bounded` | correctness | the quote cache has no bound and no TTL | none yet |
+| `mode-superset-fan-out` | correctness | a depth packet never reaches quote subscribers | #1453 class |
 
 ## Area: websockets
 

@@ -104,12 +104,6 @@ def quiet_feed(*, publish: bool = False) -> Iterator[FeedSpy]:
 
     spy = FeedSpy()
     publisher = invalidation.CacheInvalidationPublisher
-    saved = (
-        broker_factory.cleanup_pools_for_user,
-        order_updates.start_order_update_adapter,
-        order_updates.stop_order_update_adapter,
-        publisher.publish_invalidation,
-    )
     real_publish = publisher.publish_invalidation
 
     def record_publish(
@@ -122,19 +116,33 @@ def quiet_feed(*, publish: bool = False) -> Iterator[FeedSpy]:
         spy.pool_teardowns.append(args)
         return 0
 
-    broker_factory.cleanup_pools_for_user = teardown
-    order_updates.start_order_update_adapter = lambda *a, **k: spy.order_feed.append(("start", a))
-    order_updates.stop_order_update_adapter = lambda *a, **k: spy.order_feed.append(("stop", a))
-    publisher.publish_invalidation = record_publish  # type: ignore[method-assign]  # the spy is the point
-    try:
+    def order_feed(kind: str) -> Any:
+        def record(*args: Any, **kwargs: Any) -> bool:
+            spy.order_feed.append((kind, args))
+            return True
+
+        return record
+
+    with patched(
+        (broker_factory, "cleanup_pools_for_user", teardown),
+        (order_updates, "start_order_update_adapter", order_feed("start")),
+        (order_updates, "stop_order_update_adapter", order_feed("stop")),
+        (publisher, "publish_invalidation", record_publish),
+    ):
         yield spy
+
+
+@contextmanager
+def patched(*swaps: tuple[Any, str, Any]) -> Iterator[None]:
+    """Set each (owner, attribute, value) for the block and put every original back after it."""
+    saved = [(owner, name, getattr(owner, name)) for owner, name, _value in swaps]
+    for owner, name, value in swaps:
+        setattr(owner, name, value)
+    try:
+        yield
     finally:
-        (
-            broker_factory.cleanup_pools_for_user,
-            order_updates.start_order_update_adapter,
-            order_updates.stop_order_update_adapter,
-            publisher.publish_invalidation,
-        ) = saved
+        for owner, name, original in reversed(saved):
+            setattr(owner, name, original)
 
 
 _app: Any = None

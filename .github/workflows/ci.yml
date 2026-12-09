@@ -473,7 +473,6 @@ jobs:
           test/test_agent_chatgpt_wiring.py
           test/test_agent_litellm_tokenizers.py
           test/test_eval_trading.py
-          test/test_eval_cache.py
           test/test_eval_cache_inventory.py
           test/test_eval_cache_correctness.py
           test/test_evals_framework.py

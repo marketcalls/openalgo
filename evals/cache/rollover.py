@@ -17,7 +17,14 @@ from typing import Any
 
 import pytz
 
-from evals.cache.accounts import BROKER, auth_app, clear_caches, new_account, quiet_feed
+from evals.cache.accounts import (
+    BROKER,
+    auth_app,
+    clear_caches,
+    new_account,
+    patched,
+    quiet_feed,
+)
 from evals.cache.runner import Verdict
 from evals.common.context import SuiteContext
 
@@ -40,9 +47,9 @@ def frozen_wall_clock(ist: dt.datetime) -> Iterator[None]:
     real = dt.datetime
     frozen = IST.localize(ist)
 
-    class Frozen(real):
+    class Frozen(dt.datetime):
         @classmethod
-        def now(cls, tz: Any = None) -> dt.datetime:
+        def now(cls, tz: Any = None) -> Any:
             return frozen.astimezone(tz) if tz is not None else frozen.replace(tzinfo=None)
 
     dt.datetime = Frozen  # type: ignore[misc]  # the frozen clock is the point
@@ -73,7 +80,9 @@ def ttl_outlives_rollover(ctx: SuiteContext, case: Mapping[str, Any]) -> Verdict
         with frozen_wall_clock(imported):
             ttl = auth_db.get_session_based_cache_ttl()
         clock = FakeClock()
-        cache = type(auth_db.auth_cache)(maxsize=auth_db.auth_cache.maxsize, ttl=ttl, timer=clock)
+        cache = type(auth_db.auth_cache)(
+            maxsize=int(auth_db.auth_cache.maxsize), ttl=ttl, timer=clock
+        )
         clock.now = (filled - imported).total_seconds()
         cache["auth-trader"] = "yesterdays-token"
         clock.now = (read - imported).total_seconds()
@@ -157,9 +166,9 @@ def _contract_ready_today(broker: str) -> None:
     status_db.init_broker_status(broker)
     status_db.update_status(broker, "success", "evals seed", total_symbols=2)
     with status_db.SessionLocal() as session:
-        row = session.query(status_db.MasterContractStatus).filter_by(broker=broker).one()
-        row.last_download_time = dt.datetime.now(IST).replace(tzinfo=None)
-        row.is_ready = True
+        session.query(status_db.MasterContractStatus).filter_by(broker=broker).update(
+            {"last_download_time": dt.datetime.now(IST).replace(tzinfo=None), "is_ready": True}
+        )
         session.commit()
 
 
@@ -169,12 +178,6 @@ def _counted_rebuilds() -> Iterator[dict[str, int]]:
     from database.token_db_enhanced import BrokerSymbolCache
 
     counts = {"rebuilds": 0, "downloads": 0, "cached_loads": 0}
-    saved = (
-        BrokerSymbolCache.load_all_symbols,
-        auth_utils.try_start_master_contract_download,
-        auth_utils.try_start_cached_master_contract_load,
-        auth_utils._run_catch_up_tasks_quietly,
-    )
     real_load = BrokerSymbolCache.load_all_symbols
 
     def rebuild(self: Any, broker: str) -> bool:
@@ -188,19 +191,13 @@ def _counted_rebuilds() -> Iterator[dict[str, int]]:
 
         return count
 
-    BrokerSymbolCache.load_all_symbols = rebuild  # type: ignore[method-assign]  # counted, then run
-    auth_utils.try_start_master_contract_download = counter("downloads")
-    auth_utils.try_start_cached_master_contract_load = counter("cached_loads")
-    auth_utils._run_catch_up_tasks_quietly = lambda: None
-    try:
+    with patched(
+        (BrokerSymbolCache, "load_all_symbols", rebuild),
+        (auth_utils, "try_start_master_contract_download", counter("downloads")),
+        (auth_utils, "try_start_cached_master_contract_load", counter("cached_loads")),
+        (auth_utils, "_run_catch_up_tasks_quietly", lambda: None),
+    ):
         yield counts
-    finally:
-        (
-            BrokerSymbolCache.load_all_symbols,
-            auth_utils.try_start_master_contract_download,
-            auth_utils.try_start_cached_master_contract_load,
-            auth_utils._run_catch_up_tasks_quietly,
-        ) = saved
 
 
 def second_device(ctx: SuiteContext, case: Mapping[str, Any]) -> Verdict:

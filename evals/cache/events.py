@@ -281,7 +281,11 @@ def _tidy() -> None:
     clear_caches()
 
 
+_heard: dict[str, list[str]] = {}
+
+
 def _run_event(ctx: SuiteContext, name: str) -> tuple[Account, FeedSpy, list[str], StandIn]:
+    """Run the event against a fresh warm account and record the topics the proxy heard for it."""
     proxy = standin(ctx)
     account = new_account(f"event-{name}")
     _warm(account, proxy)
@@ -293,6 +297,7 @@ def _run_event(ctx: SuiteContext, name: str) -> tuple[Account, FeedSpy, list[str
         for topic in proxy.heard_within(PROXY_WITHIN_S)
         if topic.startswith("CACHE_INVALIDATE") and topic.endswith(f"_{account.name}")
     ]
+    _heard[name] = topics
     return account, spy, topics, proxy
 
 
@@ -315,11 +320,11 @@ def event(ctx: SuiteContext, case: Mapping[str, Any]) -> Verdict:
                 )
             if read.proxy is not None:
                 op, arguments = read.proxy
-                answer = _settle(
-                    lambda op=op, arguments=arguments: proxy.ask(op, **arguments(account)),
-                    expected,
-                    PROXY_WITHIN_S,
-                )
+
+                def ask_proxy(op: str = op, arguments: Any = arguments) -> Any:
+                    return proxy.ask(op, **arguments(account))
+
+                answer = _settle(ask_proxy, expected, PROXY_WITHIN_S)
                 seen.append(f"proxy {read.label}: {answer!r}")
                 verdict.expect(
                     answer == expected,
@@ -345,18 +350,20 @@ def event(ctx: SuiteContext, case: Mapping[str, Any]) -> Verdict:
 
 
 def publishes(ctx: SuiteContext, case: Mapping[str, Any]) -> Verdict:
-    """Which events publish an invalidation over ZeroMQ, against the list the case writes out."""
+    """Which events publish an invalidation over ZeroMQ, against the list the case writes out.
+
+    An event this run already ran for its own case is not run again.
+    """
     verdict = Verdict()
-    silent = []
-    published: dict[str, list[str]] = {}
     for name in EVENTS:
+        if name in _heard:
+            continue
         try:
-            _account, _spy, topics, _proxy = _run_event(ctx, name)
+            _run_event(ctx, name)
         finally:
             _tidy()
-        published[name] = topics
-        if not topics:
-            silent.append(name)
+    published = {name: _heard[name] for name in EVENTS}
+    silent = [name for name, topics in published.items() if not topics]
     expected = sorted(case["silent"])
     verdict.measure("silent_events", len(silent), "events")
     for name in sorted(set(silent) - set(expected)):

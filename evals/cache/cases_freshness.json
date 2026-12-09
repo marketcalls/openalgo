@@ -330,5 +330,14 @@
     ],
     "bug_class": "stale-cache-after-change",
     "why": "A revoked session is answered from its cached verdict: repeated API lookups stay one statement each and never hand out a token."
+  },
+  {
+    "id": "strategy.kill-switch-takes-effect",
+    "run": "evals.cache.strategy_switch:kill_switch",
+    "bug_class": "stale-cache-after-change",
+    "issues": [
+      1098
+    ],
+    "why": "A strategy locked against its webhook must refuse the next alert, and a rotated token must stop resolving at once; the webhook lookup cache is warm, so a cached strategy state would keep orders going after the trader stopped them (#1098)."
   }
 ]
