@@ -179,8 +179,7 @@ class ScriptedAgentModel:
             index, step = step_for(steps, done, self._spent)
             delay = 0.0
             if step.get("echo"):
-                step = {"say": "
-".join(text_of(message.get("content")) for message in messages)}
+                step = {"say": "\n".join(text_of(message.get("content")) for message in messages)}
             if any(key in step for key in FAULTS):
                 self._spent[index] = self._spent.get(index, 0) + 1
             if "hang" in step:
