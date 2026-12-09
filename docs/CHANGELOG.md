@@ -64,9 +64,10 @@ fix, live in [docs/releases](releases/).
   OAuth client), Auto-connect with a client ID and secret, a key in a header,
   or no sign-in. OpenAlgo tests it with exactly those settings
   and saves it switched on only when it answers; a connector that signs in is
-  saved once the sign-in finishes. Sign in when needed saves it now and asks
-  for the sign-in the first time the agent needs it. The new connector's page
-  opens on its Permissions tab.
+  saved once the sign-in finishes, and a sign-in that was refused, failed or
+  ran out can be started again at once. Sign in when needed saves it now and
+  asks for the sign-in the first time the agent needs it. The new connector's
+  page opens on its Permissions tab.
 - **One last check before a sign-in counts.** After you sign in at the
   service, OpenAlgo shows which OpenAlgo account, connector and sign-in
   provider it is about to link, and links them only when you press Connect.
@@ -90,6 +91,24 @@ fix, live in [docs/releases](releases/).
   expired with a Reconnect button. When the agent needs a connector that is
   not signed in, the chat shows a card to sign in from there, and an
   unattended run's inbox line links to the connector's page.
+
+### API Key: Regenerate and the order mode change only your own account
+
+- **The account comes from your sign-in, never from the request.** Regenerate
+  and the Auto and Semi-Auto buttons on the API Key page took the account from
+  the request, so a signed-in browser could name any account: replace its key,
+  make a key for a name with no account, or switch it out of Semi-Auto so its
+  orders skipped the Action Center. OpenAlgo has one account per install, so
+  what this exposed was key rows stored under other names.
+- **A request naming another account is refused and changes nothing.** One
+  naming your own account, as an API Key page opened before the upgrade sends,
+  still works.
+- **A request that is not a JSON object, or an order mode other than exactly
+  `auto` or `semi_auto`, is refused with the reason** instead of failing as a
+  server error.
+- **For scripts that call these pages:** `POST /apikey` takes `{}` and
+  `POST /apikey/mode` takes `{"mode": "auto"}` or `{"mode": "semi_auto"}`,
+  both from a signed-in session with its CSRF token. `user_id` is not needed.
 
 ### Agent: a scheduled routine can trade on its own
 

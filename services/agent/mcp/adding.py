@@ -29,12 +29,15 @@ Security invariants
   started it, and no longer than its sign-in may take. Its header values and
   client secret are never returned, and a sign-in that is not finished is
   forgotten.
+* A pending sign-in whose sign-in ended without signing in (refused, failed,
+  cancelled or expired) holds its connector's name only until the next
+  attempt under that name, whatever its browser did after.
 """
 
 from __future__ import annotations
 
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
@@ -55,6 +58,7 @@ __all__ = [
     "cancel_sign_in",
     "finish_sign_in",
     "probe",
+    "reset",
     "start_sign_in",
     "trial",
 ]
@@ -78,6 +82,15 @@ class _Pending:
 _lock = real_threading.Lock()
 _pending: dict[str, _Pending] = {}
 _finishing: set[str] = set()
+
+_ENDED_UNSIGNED = frozenset({oauth.FAILED, oauth.CANCELLED, oauth.EXPIRED})
+
+
+def reset() -> None:
+    """Forget every new connector's sign-in in memory. For tests."""
+    with _lock:
+        _pending.clear()
+        _finishing.clear()
 
 
 def _host(url: str) -> str:
@@ -328,13 +341,31 @@ def _forget(pending: _Pending) -> None:
         logger.warning("Could not forget the sign-in of an MCP connector not saved", exc_info=True)
 
 
-def _forget_expired() -> None:
-    now = time.monotonic()
+def _expired(_flow_id: str, pending: _Pending) -> bool:
+    return pending.expires_at <= time.monotonic()
+
+
+def _cannot_finish(flow_id: str, pending: _Pending) -> bool:
+    """Whether ``pending`` can no longer save its connector: it expired, or signed nobody in."""
+    if _expired(flow_id, pending):
+        return True
+    phase = oauth.sign_in_phase(pending.draft.key, flow_id)
+    if phase is not None:
+        return phase in _ENDED_UNSIGNED
+    try:
+        return oauth.auth_state(pending.draft.key, pending.draft.url) != oauth.STATE_SIGNED_IN
+    except StoreUnavailable:
+        return False
+
+
+def _forget_where(ended: Callable[[str, _Pending], bool]) -> None:
     with _lock:
-        gone = [flow for flow, item in _pending.items() if item.expires_at <= now]
-        expired = [_pending.pop(flow) for flow in gone]
-    for item in expired:
-        _forget(item)
+        held = list(_pending.items())
+    over = [(flow, pending) for flow, pending in held if ended(flow, pending)]
+    with _lock:
+        released = [_pending.pop(flow) for flow, pending in over if _pending.get(flow) is pending]
+    for pending in released:
+        _forget(pending)
 
 
 def _waiting_locked(key: str) -> bool:
@@ -343,7 +374,7 @@ def _waiting_locked(key: str) -> bool:
 
 def _clean_slate(key: str) -> None:
     """Drop a sign-in left under a key no connector holds, such as one a restart cut short."""
-    _forget_expired()
+    _forget_where(_cannot_finish)
     with _lock:
         if key in _finishing:
             raise StoreError(
@@ -410,7 +441,7 @@ def start_sign_in(
 
 def _take(flow_id: str, owner: str) -> _Pending:
     """Take a waiting sign-in to finish or cancel it; release its key with :func:`_release`."""
-    _forget_expired()
+    _forget_where(_expired)
     with _lock:
         pending = _pending.get(str(flow_id))
         if pending is None or pending.owner != owner:

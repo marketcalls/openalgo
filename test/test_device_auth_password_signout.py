@@ -746,7 +746,7 @@ def test_regenerating_the_api_key_leaves_every_device_signed_in(
     signed_in_browser(client)
 
     def regenerate():
-        response = client.post("/apikey", json={"user_id": "trader"})
+        response = client.post("/apikey", json={})
         assert response.status_code == 200, response.get_json()
         assert response.get_json()["api_key"]
 

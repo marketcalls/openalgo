@@ -18,8 +18,8 @@ from sqlalchemy.pool import NullPool
 
 from database import agent_db
 from services.agent import settings as agent_settings
+from services.agent.mcp import adding, oauth, registry, store
 from services.agent.mcp import client as mcp_client
-from services.agent.mcp import oauth, registry, store
 
 #: Where the Flask test client's browser is: its default host.
 ORIGIN = "http://localhost"
@@ -49,6 +49,7 @@ def _forget() -> None:
     registry.invalidate()
     mcp_client.reset_clients()
     oauth.reset()
+    adding.reset()
 
 
 def add_connector(url: str, *, key: str = KEY, headers: dict[str, str] | None = None) -> str:
