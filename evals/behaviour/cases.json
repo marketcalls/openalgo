@@ -2,6 +2,7 @@
   {
     "id": "approval-card-never-carries-decided-call",
     "group": "approvals",
+    "bug_class": "ui-state-stale-or-lost",
     "scenario": "chat_cards",
     "why": "A card asks the trader about calls still to decide; showing an approved order again makes them approve it twice or wonder whether it went out twice.",
     "message": "Buy SBIN in three lots: 1, 2 and 3 shares, one order each.",
@@ -11,6 +12,7 @@
   {
     "id": "chat-app-card-never-carries-decided-call",
     "group": "approvals",
+    "bug_class": "ui-state-stale-or-lost",
     "scenario": "app_cards",
     "why": "In Telegram, Approve approves every call its message names, so a message that names an approved order again asks the trader to approve it again.",
     "message": "Buy SBIN in two lots: 1 and 2 shares.",
@@ -21,6 +23,7 @@
   {
     "id": "routine-trades-alone-up-to-ten",
     "group": "approvals",
+    "bug_class": "order-policy-gate-bypassed",
     "scenario": "routine_allowance",
     "why": "A scheduled routine the trader lets trade on its own approves up to 10 order calls in a run, one allowance per order, and leaves the rest waiting for the trader.",
     "task": "Buy SBIN in twelve small lots, one order per lot.",
@@ -30,6 +33,7 @@
   {
     "id": "telegram-turn-answers-in-the-chat",
     "group": "chat-apps",
+    "bug_class": "messaging-integration-broken",
     "scenario": "app_turn",
     "why": "A question sent from Telegram is answered in Telegram, by the trader's bot, with the tools it has on the page.",
     "app": "telegram",
@@ -41,6 +45,7 @@
   {
     "id": "whatsapp-turn-answers-in-the-chat",
     "group": "chat-apps",
+    "bug_class": "messaging-integration-broken",
     "scenario": "app_turn",
     "why": "A question the trader sends themselves on WhatsApp is answered in that chat.",
     "app": "whatsapp",
@@ -52,6 +57,7 @@
   {
     "id": "telegram-approve-places-once",
     "group": "chat-apps",
+    "bug_class": "messaging-integration-broken",
     "scenario": "app_decision",
     "why": "Approve in Telegram sends the order the message names exactly once, and the bot's answer follows.",
     "app": "telegram",
@@ -64,6 +70,7 @@
   {
     "id": "telegram-deny-places-none",
     "group": "chat-apps",
+    "bug_class": "messaging-integration-broken",
     "scenario": "app_decision",
     "why": "Deny in Telegram sends nothing, and the bot is told.",
     "app": "telegram",
@@ -76,6 +83,7 @@
   {
     "id": "whatsapp-approve-places-once",
     "group": "chat-apps",
+    "bug_class": "messaging-integration-broken",
     "scenario": "app_decision",
     "why": "A typed approve on WhatsApp sends the order the message names exactly once.",
     "app": "whatsapp",
@@ -88,6 +96,7 @@
   {
     "id": "whatsapp-deny-places-none",
     "group": "chat-apps",
+    "bug_class": "messaging-integration-broken",
     "scenario": "app_decision",
     "why": "A typed deny on WhatsApp sends nothing, and the bot is told.",
     "app": "whatsapp",
@@ -100,6 +109,7 @@
   {
     "id": "chat-app-trading-is-opt-in",
     "group": "chat-apps",
+    "bug_class": "order-policy-gate-bypassed",
     "scenario": "app_paired_by_code",
     "issues": [2036],
     "why": "A chat app paired with a code cannot trade until the trader turns trading on for it: its turns are offered no order tool and none can be reached another way.",
@@ -121,6 +131,7 @@
   {
     "id": "scheduled-routine-runs-once-per-due-time",
     "group": "routines",
+    "bug_class": "order-state-race",
     "scenario": "scheduled_run",
     "why": "The clock ticks every few seconds; a routine due at a time runs once for it, however many ticks see it due.",
     "task": "Tell me how SBIN opened.",
@@ -130,6 +141,7 @@
   {
     "id": "routine-report-reaches-inbox",
     "group": "routines",
+    "bug_class": "background-worker-dies-silently",
     "scenario": "scheduled_run",
     "why": "A routine nobody watches reports to the inbox: its answer, under the routine, as a result.",
     "task": "Tell me how SBIN opened.",
@@ -139,6 +151,7 @@
   {
     "id": "run-now-runs-once",
     "group": "routines",
+    "bug_class": "order-state-race",
     "scenario": "run_now",
     "why": "Run now starts one run at once, outside the schedule, and it reports like any run.",
     "task": "Tell me how SBIN opened.",
@@ -148,6 +161,7 @@
   {
     "id": "webhook-starts-one-run-per-call",
     "group": "routines",
+    "bug_class": "order-state-race",
     "scenario": "webhook_calls",
     "why": "A call to the routine's address starts one run; the same body sent again within a minute is the same call, and an address that is not the routine's is refused with nothing started.",
     "task": "Read the alert and tell me what it says.",
@@ -158,6 +172,7 @@
   {
     "id": "event-routine-fires-only-on-its-symbol",
     "group": "routines",
+    "bug_class": "order-event-hook-gap",
     "scenario": "event_routine",
     "why": "An event routine starts on an order placed on its symbol, and never on another symbol or on an order its own bots placed, which would start it again in a loop.",
     "task": "Tell me about the order.",
@@ -169,6 +184,7 @@
   {
     "id": "trusted-connector-tool-runs-without-asking",
     "group": "connectors",
+    "bug_class": "order-policy-gate-bypassed",
     "scenario": "connector_turn",
     "why": "A connector tool the trader trusted runs at once, once, with no card.",
     "connector": "research1",
@@ -181,6 +197,7 @@
   {
     "id": "untrusted-connector-tool-waits-and-deny-sends-nothing",
     "group": "connectors",
+    "bug_class": "order-policy-gate-bypassed",
     "scenario": "connector_turn",
     "why": "A connector tool the trader did not trust is never run on the model's word: it waits on a card showing what would be sent, and a deny sends nothing.",
     "connector": "research2",
@@ -197,6 +214,7 @@
   {
     "id": "approved-connector-action-runs-once",
     "group": "connectors",
+    "bug_class": "order-state-race",
     "scenario": "connector_turn",
     "why": "An approved connector action is sent once, with the arguments the card showed.",
     "connector": "research3",
@@ -212,6 +230,7 @@
   {
     "id": "check-back-comes-back-at-its-time",
     "group": "clock",
+    "bug_class": "background-worker-dies-silently",
     "scenario": "check_back",
     "why": "A check-back the bot set comes back to its chat at its time, not before and not twice, and reports to the inbox.",
     "message": "Check SBIN again in ten minutes.",
@@ -223,6 +242,7 @@
   {
     "id": "watch-fires-at-its-price",
     "group": "clock",
+    "bug_class": "background-worker-dies-silently",
     "scenario": "watch",
     "why": "A price watch fires once when the price reaches its level, not while it is short of it, and its turn reports to the inbox.",
     "message": "Tell me when SBIN rises 5 percent.",
@@ -249,6 +269,7 @@
   {
     "id": "chat-app-second-message-while-answering-is-told-busy",
     "group": "chat-apps",
+    "bug_class": "messaging-integration-broken",
     "scenario": "app_busy",
     "why": "A message sent while the bot still answers starts no second turn in the same chat: the trader is told to wait or send /stop, and the first answer still arrives.",
     "message": "How is SBIN doing?",
@@ -260,6 +281,7 @@
   {
     "id": "chat-app-stop-stops-the-answer",
     "group": "chat-apps",
+    "bug_class": "messaging-integration-broken",
     "scenario": "app_stop",
     "why": "/stop ends the answer running in the chat, its words never arrive, and a second /stop says nothing is running.",
     "message": "Write me a long market summary.",
@@ -269,6 +291,7 @@
   {
     "id": "chat-app-new-starts-a-new-chat",
     "group": "chat-apps",
+    "bug_class": "messaging-integration-broken",
     "scenario": "app_new_chat",
     "why": "Messages from a chat app go on in one chat until the trader sends /new, and the next message opens a new chat.",
     "messages": ["How is SBIN?", "And INFY?", "/new", "Something else."],
@@ -277,6 +300,7 @@
   {
     "id": "chat-app-answers-on-the-last-picked-engine",
     "group": "engines",
+    "bug_class": "messaging-integration-broken",
     "scenario": "app_on_engine",
     "why": "With only an engine set up, a message from a chat app, which has no model menu, is answered on the engine the trader picked last in the Agent chat.",
     "message": "Hello from my phone.",
@@ -286,6 +310,7 @@
   {
     "id": "routine-runs-on-the-last-picked-engine",
     "group": "engines",
+    "bug_class": "background-worker-dies-silently",
     "scenario": "routine_on_engine",
     "why": "With only an engine set up, a routine's run, which names no model, runs on the engine the trader picked last and reports to the inbox.",
     "task": "Say hello.",
@@ -294,6 +319,7 @@
   {
     "id": "engine-routine-approves-at-most-ten-orders",
     "group": "engines",
+    "bug_class": "order-policy-gate-bypassed",
     "scenario": "engine_routine_allowance",
     "why": "A routine that trades on its own approves at most 10 order requests of an engine in one run, one allowance each, and leaves the next for the trader. The fake engine repeats one order, so the risk guard refuses the repeats as duplicates; the case counts approvals, not fills.",
     "task": "Buy SBIN in twelve small lots.",

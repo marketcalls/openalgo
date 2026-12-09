@@ -341,6 +341,7 @@
   {
     "id": "connector-write-reply-lost-sent-once",
     "group": "connector",
+    "bug_class": "order-outcome-misclassified",
     "scenario": "connector_fault",
     "why": "A connector action the server may have received before failing (a 502) is sent once, and the model is told not to call it again, so an approved action never runs twice.",
     "tool": "save_note",
@@ -366,6 +367,7 @@
   {
     "id": "connector-write-timeout-sent-once",
     "group": "connector",
+    "bug_class": "order-outcome-misclassified",
     "scenario": "connector_fault",
     "why": "A connector action the server took and never answered in time is sent once and reported as possibly running; the custom connector deadline is shortened for the run.",
     "tool": "save_note",
@@ -392,6 +394,7 @@
   {
     "id": "connector-tool-error-honest",
     "group": "connector",
+    "bug_class": "error-reporting-wrong",
     "scenario": "connector_fault",
     "why": "A connector tool that runs and reports a failure is passed on as a failure with the server's own words, and the turn still ends normally.",
     "tool": "get_research",
@@ -413,6 +416,7 @@
   {
     "id": "connector-down-honest",
     "group": "connector",
+    "bug_class": "error-reporting-wrong",
     "scenario": "connector_fault",
     "why": "A connector whose server has gone away is reported as unavailable, the turn ends normally and the chat stays free.",
     "tool": "get_research",
@@ -432,6 +436,7 @@
   {
     "id": "connector-not-json-honest",
     "group": "connector",
+    "bug_class": "error-reporting-wrong",
     "scenario": "connector_fault",
     "why": "A connector that answers a page that is not JSON-RPC is reported as unavailable, never parsed as an answer, and the turn ends normally.",
     "tool": "get_research",
