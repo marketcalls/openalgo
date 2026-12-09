@@ -1,0 +1,14 @@
+{
+  "suite": "tool-choice",
+  "pass_rate": {
+    "min": 0.85,
+    "reason": "A reference model reaches a right tool, and no forbidden one, for at least 85 percent of a trader's plain requests (two misses in eighteen); below that, the tool list or its descriptions are steering models to the wrong tool."
+  },
+  "budget": [
+    {
+      "measurement": "*.tool_calls",
+      "max": 6,
+      "reason": "No request here needs more than a directory lookup, the tool and two follow-ups; past six calls the model is lost in the tool list, and each extra call is latency and tokens the trader pays for."
+    }
+  ]
+}

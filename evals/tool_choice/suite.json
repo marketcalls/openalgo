@@ -1,0 +1,12 @@
+{
+  "suites": [
+    {
+      "name": "tool-choice",
+      "area": "agent",
+      "tier": "live",
+      "entry": "evals.tool_choice.suite:run_live",
+      "timeout_s": 3600,
+      "why": "A real model reaches the right tool for a trader's plain words, avoids the wrong ones, and stays within each request's calls; an order is put to the trader and never sent."
+    }
+  ]
+}
