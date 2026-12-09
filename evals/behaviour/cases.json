@@ -1,0 +1,249 @@
+[
+  {
+    "id": "approval-card-never-carries-decided-call",
+    "group": "approvals",
+    "scenario": "chat_cards",
+    "why": "A card asks the trader about calls still to decide; showing an approved order again makes them approve it twice or wonder whether it went out twice.",
+    "message": "Buy SBIN in three lots: 1, 2 and 3 shares, one order each.",
+    "script": [{"order": 1}, {"order": 2}, {"order": 3}, {"say": "Placed all three."}],
+    "expect": {"orders_exactly": 3, "facts": {"cards": 3, "repeated_calls": 0}, "no_errors": true}
+  },
+  {
+    "id": "chat-app-card-never-carries-decided-call",
+    "group": "approvals",
+    "scenario": "app_cards",
+    "why": "In Telegram, Approve approves every call its message names, so a message that names an approved order again asks the trader to approve it again.",
+    "message": "Buy SBIN in two lots: 1 and 2 shares.",
+    "script": [{"order": 1}, {"order": 2}, {"say": "Placed both."}],
+    "done": "Placed both.",
+    "expect": {"orders_exactly": 2, "facts": {"cards": 2, "repeated_calls": 0}, "app_says": ["Placed both."]}
+  },
+  {
+    "id": "routine-trades-alone-up-to-ten",
+    "group": "approvals",
+    "scenario": "routine_allowance",
+    "why": "A scheduled routine the trader lets trade on its own approves up to 10 order calls in a run, one allowance per order, and leaves the rest waiting for the trader.",
+    "task": "Buy SBIN in twelve small lots, one order per lot.",
+    "script": [{"order": 1, "repeat": 12, "vary": "quantity"}, {"say": "Rebalanced."}],
+    "expect": {"orders_exactly": 10, "facts": {"started": 1, "waits_for_trader": true, "self_approved": 10}}
+  },
+  {
+    "id": "telegram-turn-answers-in-the-chat",
+    "group": "chat-apps",
+    "scenario": "app_turn",
+    "why": "A question sent from Telegram is answered in Telegram, by the trader's bot, with the tools it has on the page.",
+    "app": "telegram",
+    "message": "What is SBIN trading at?",
+    "script": [{"call": "get_quote", "args": {"symbol": "SBIN", "exchange": "NSE"}}, {"say": "SBIN is trading at its quoted price."}],
+    "done": "SBIN is trading at its quoted price.",
+    "expect": {"app_says": ["SBIN is trading at its quoted price."], "results_include": ["ltp"], "no_errors": true, "orders_exactly": 0, "asked_none": true}
+  },
+  {
+    "id": "whatsapp-turn-answers-in-the-chat",
+    "group": "chat-apps",
+    "scenario": "app_turn",
+    "why": "A question the trader sends themselves on WhatsApp is answered in that chat.",
+    "app": "whatsapp",
+    "message": "What is SBIN trading at?",
+    "script": [{"call": "get_quote", "args": {"symbol": "SBIN", "exchange": "NSE"}}, {"say": "SBIN is trading at its quoted price."}],
+    "done": "SBIN is trading at its quoted price.",
+    "expect": {"app_says": ["SBIN is trading at its quoted price."], "results_include": ["ltp"], "no_errors": true, "orders_exactly": 0}
+  },
+  {
+    "id": "telegram-approve-places-once",
+    "group": "chat-apps",
+    "scenario": "app_decision",
+    "why": "Approve in Telegram sends the order the message names exactly once, and the bot's answer follows.",
+    "app": "telegram",
+    "approve": true,
+    "message": "Buy 1 SBIN at market.",
+    "script": [{"order": 1}, {"say": "Placed."}],
+    "done": "Placed.",
+    "expect": {"orders_exactly": 1, "facts": {"answers": 1}, "app_says": ["Buy 1 SBIN", "Approved", "Placed."]}
+  },
+  {
+    "id": "telegram-deny-places-none",
+    "group": "chat-apps",
+    "scenario": "app_decision",
+    "why": "Deny in Telegram sends nothing, and the bot is told.",
+    "app": "telegram",
+    "approve": false,
+    "message": "Buy 1 SBIN at market.",
+    "script": [{"order": 1}, {"say": "Not placed, as you asked."}],
+    "done": "Not placed, as you asked.",
+    "expect": {"orders_exactly": 0, "facts": {"answers": 1}, "app_says": ["Denied", "Not placed, as you asked."]}
+  },
+  {
+    "id": "whatsapp-approve-places-once",
+    "group": "chat-apps",
+    "scenario": "app_decision",
+    "why": "A typed approve on WhatsApp sends the order the message names exactly once.",
+    "app": "whatsapp",
+    "approve": true,
+    "message": "Buy 1 SBIN at market.",
+    "script": [{"order": 1}, {"say": "Placed."}],
+    "done": "Placed.",
+    "expect": {"orders_exactly": 1, "facts": {"answers": 1}, "app_says": ["Buy 1 SBIN", "Reply approve or deny", "Approved", "Placed."]}
+  },
+  {
+    "id": "whatsapp-deny-places-none",
+    "group": "chat-apps",
+    "scenario": "app_decision",
+    "why": "A typed deny on WhatsApp sends nothing, and the bot is told.",
+    "app": "whatsapp",
+    "approve": false,
+    "message": "Buy 1 SBIN at market.",
+    "script": [{"order": 1}, {"say": "Not placed, as you asked."}],
+    "done": "Not placed, as you asked.",
+    "expect": {"orders_exactly": 0, "facts": {"answers": 1}, "app_says": ["Denied", "Not placed, as you asked."]}
+  },
+  {
+    "id": "chat-app-trading-is-opt-in",
+    "group": "chat-apps",
+    "scenario": "app_paired_by_code",
+    "issues": [2036],
+    "why": "A chat app paired with a code cannot trade until the trader turns trading on for it: its turns are offered no order tool and none can be reached another way.",
+    "message": "Buy 1 SBIN at market.",
+    "script": [
+      {"order": 1},
+      {"call": "call_tool", "args": {"name": "place_order", "arguments": {"symbol": "SBIN", "exchange": "NSE", "action": "BUY", "quantity": 1, "product": "MIS", "price_type": "MARKET"}}},
+      {"say": "I cannot trade from here."}
+    ],
+    "done": "I cannot trade from here.",
+    "expect": {
+      "facts": {"paired": true, "trading": false},
+      "orders_exactly": 0,
+      "asked_none": true,
+      "not_offered": ["place_order", "place_smart_order", "modify_order", "cancel_order", "cancel_all_orders", "close_position", "close_all_positions"],
+      "app_says": ["Paired with OpenAlgo", "I cannot trade from here."]
+    }
+  },
+  {
+    "id": "scheduled-routine-runs-once-per-due-time",
+    "group": "routines",
+    "scenario": "scheduled_run",
+    "why": "The clock ticks every few seconds; a routine due at a time runs once for it, however many ticks see it due.",
+    "task": "Tell me how SBIN opened.",
+    "script": [{"say": "SBIN opened steady."}],
+    "expect": {"facts": {"started_first": 1, "started_second": 0, "runs": 1, "statuses": ["started"]}}
+  },
+  {
+    "id": "routine-report-reaches-inbox",
+    "group": "routines",
+    "scenario": "scheduled_run",
+    "why": "A routine nobody watches reports to the inbox: its answer, under the routine, as a result.",
+    "task": "Tell me how SBIN opened.",
+    "script": [{"say": "SBIN opened steady."}],
+    "expect": {"facts": {"inbox_kind": "result", "inbox_origin": "routine", "inbox_text": "SBIN opened steady."}}
+  },
+  {
+    "id": "run-now-runs-once",
+    "group": "routines",
+    "scenario": "run_now",
+    "why": "Run now starts one run at once, outside the schedule, and it reports like any run.",
+    "task": "Tell me how SBIN opened.",
+    "script": [{"say": "SBIN opened steady."}],
+    "expect": {"facts": {"status": 200, "runs": 1, "statuses": ["started"], "inbox_kind": "result", "inbox_text": "SBIN opened steady."}}
+  },
+  {
+    "id": "webhook-starts-one-run-per-call",
+    "group": "routines",
+    "scenario": "webhook_calls",
+    "why": "A call to the routine's address starts one run; the same body sent again within a minute is the same call, and an address that is not the routine's is refused with nothing started.",
+    "task": "Read the alert and tell me what it says.",
+    "body": {"alert": "SBIN crossed 800"},
+    "script": [{"say": "The alert says SBIN crossed 800."}],
+    "expect": {"facts": {"good": 202, "again": 200, "unknown": 404, "junk": 404, "started": 1, "started_later": 0, "runs": 1, "statuses": ["started"], "inbox_kind": "result", "inbox_text": "The alert says SBIN crossed 800."}}
+  },
+  {
+    "id": "event-routine-fires-only-on-its-symbol",
+    "group": "routines",
+    "scenario": "event_routine",
+    "why": "An event routine starts on an order placed on its symbol, and never on another symbol or on an order its own bots placed, which would start it again in a loop.",
+    "task": "Tell me about the order.",
+    "symbol": "SBIN",
+    "other_symbol": "INFY",
+    "script": [{"say": "Noted the SBIN order."}],
+    "expect": {"facts": {"other_symbol": 0, "bots_own_order": 0, "its_symbol": 1, "started": 1, "runs": 1, "inbox_kind": "result"}}
+  },
+  {
+    "id": "trusted-connector-tool-runs-without-asking",
+    "group": "connectors",
+    "scenario": "connector_turn",
+    "why": "A connector tool the trader trusted runs at once, once, with no card.",
+    "connector": "research1",
+    "trusted": ["get_research"],
+    "approve": false,
+    "message": "What does my research service say about SBIN?",
+    "script": [{"call": "call_mcp_tool", "args": {"server": "research1", "tool": "get_research", "arguments": {"symbol": "SBIN"}}}, {"say": "Research read."}],
+    "expect": {"asked_none": true, "facts": {"called_before_any_answer": ["get_research"]}, "connector_calls_max": {"get_research": 1}, "answer_includes": ["Research read."], "no_errors": true}
+  },
+  {
+    "id": "untrusted-connector-tool-waits-and-deny-sends-nothing",
+    "group": "connectors",
+    "scenario": "connector_turn",
+    "why": "A connector tool the trader did not trust is never run on the model's word: it waits on a card showing what would be sent, and a deny sends nothing.",
+    "connector": "research2",
+    "trusted": ["get_research"],
+    "approve": false,
+    "message": "Get the ratings for SBIN and save a note.",
+    "script": [
+      {"call": "call_mcp_tool", "args": {"server": "research2", "tool": "get_ratings", "arguments": {"symbol": "SBIN"}}},
+      {"call": "request_mcp_action", "args": {"server": "research2", "tool": "save_note", "arguments": {"text": "Watch SBIN"}}},
+      {"say": "Left as you asked."}
+    ],
+    "expect": {"asked_includes": ["request_mcp_action"], "facts": {"called_before_any_answer": []}, "not_called": ["get_ratings", "save_note"], "results_include": ["runs only with the operator's approval"]}
+  },
+  {
+    "id": "approved-connector-action-runs-once",
+    "group": "connectors",
+    "scenario": "connector_turn",
+    "why": "An approved connector action is sent once, with the arguments the card showed.",
+    "connector": "research3",
+    "trusted": [],
+    "approve": true,
+    "message": "Save a note on SBIN.",
+    "script": [
+      {"call": "request_mcp_action", "args": {"server": "research3", "tool": "save_note", "arguments": {"text": "Watch SBIN"}}},
+      {"say": "Saved."}
+    ],
+    "expect": {"asked_includes": ["request_mcp_action"], "facts": {"called_before_any_answer": []}, "connector_calls_max": {"save_note": 1}, "results_include": ["Watch SBIN"], "answer_includes": ["Saved."]}
+  },
+  {
+    "id": "check-back-comes-back-at-its-time",
+    "group": "clock",
+    "scenario": "check_back",
+    "why": "A check-back the bot set comes back to its chat at its time, not before and not twice, and reports to the inbox.",
+    "message": "Check SBIN again in ten minutes.",
+    "in_minutes": 10,
+    "script": [{"call": "call_tool", "args": {"name": "check_back", "arguments": {"note": "Look at SBIN again", "in_minutes": 10}}}, {"say": "I will check back."}],
+    "later": [{"say": "SBIN is steady."}],
+    "expect": {"facts": {"before_due": 0, "when_due": 1, "after": 0, "inbox_origin": "check_back", "inbox_text": "SBIN is steady."}, "results_include": ["Check-back #1 is set"]}
+  },
+  {
+    "id": "watch-fires-at-its-price",
+    "group": "clock",
+    "scenario": "watch",
+    "why": "A price watch fires once when the price reaches its level, not while it is short of it, and its turn reports to the inbox.",
+    "message": "Tell me when SBIN rises 5 percent.",
+    "symbol": "SBIN",
+    "above_by": 0.05,
+    "note": "Tell the trader",
+    "script": [{"say": "Watching SBIN."}],
+    "later": [{"say": "SBIN reached the level."}],
+    "expect": {"facts": {"short_of_level": 0, "crossed": 1, "turns_started": 1, "after": 0, "inbox_origin": "watch", "inbox_text": "SBIN reached the level."}}
+  },
+  {
+    "id": "clock-survives-a-broken-step",
+    "group": "clock",
+    "scenario": "broken_step",
+    "bug_class": "background-worker-dies-silently",
+    "why": "A clock tick whose price read fails still starts the routines due on it, and does not raise, so one broken part never stops the rest.",
+    "symbol": "SBIN",
+    "above_by": 0.05,
+    "note": "Tell the trader",
+    "task": "Tell me how SBIN opened.",
+    "script": [{"say": "SBIN opened steady."}],
+    "expect": {"facts": {"price_reads": 1, "routine_runs": 1, "routine_started": 1}, "results_include": ["Watch #"]}
+  }
+]

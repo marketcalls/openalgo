@@ -1,0 +1,24 @@
+{
+  "suite": "behaviour",
+  "gate": {
+    "hard": false,
+    "reason": "Every promise a trader sets up holds: a routine runs once per time, a chat app answers where it was asked, a card names only what is still to decide. A miss is a feature that does not do what its page says."
+  },
+  "known_failures": [
+    {
+      "id": "approval-card-never-carries-decided-call",
+      "issue": "https://github.com/marketcalls/openalgo/pull/2700",
+      "reason": "Open: services/agent/stream.py:1211 builds a card from every requirement of the paused run, the ones the trader already decided included, so the third card of a run repeats the first two calls. Fixed in PR 2700 (fix/routine-allowance-counts-new-calls)."
+    },
+    {
+      "id": "chat-app-card-never-carries-decided-call",
+      "issue": "https://github.com/marketcalls/openalgo/pull/2700",
+      "reason": "Open: the same repeated requirements reach Telegram, whose message names the approved order again and whose Approve approves it again (services/agent/chat_bridge.py:253 holds every call on the card). Fixed in PR 2700."
+    },
+    {
+      "id": "routine-trades-alone-up-to-ten",
+      "issue": "https://github.com/marketcalls/openalgo/pull/2700",
+      "reason": "Open: each card repeats the calls already approved (services/agent/stream.py:1211), services/agent/routine_trading.py:60 counts every call on it, and blueprints/agent.py:4912 spends that many from the allowance, so a run spends 1+2+3+4 = 10 on 4 orders and the 5th waits for the trader. Fixed in PR 2700."
+    }
+  ]
+}

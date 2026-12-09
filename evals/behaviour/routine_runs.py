@@ -1,0 +1,126 @@
+"""Routines: a due time runs once, Run now runs once, a webhook and an event start one run each, reports reach the inbox."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from evals.behaviour import kit
+from evals.common import agent_routines as routines
+from evals.common.agent_suite import Case, Evidence
+from evals.common.agent_world import USER, AgentWorld
+
+BAD_TOKEN = "oaar_" + "A" * 43
+
+
+def _report(world: AgentWorld, routine_id: int) -> dict[str, Any]:
+    runs = routines.runs(routine_id)
+    conversation_id = runs[0].get("conversation_id") if runs else None
+    line = kit.inbox_line(world, conversation_id)
+    return {
+        "runs": len(runs),
+        "statuses": sorted(str(run.get("status")) for run in runs),
+        "inbox_kind": line.get("kind"),
+        "inbox_origin": line.get("origin"),
+        "inbox_text": line.get("text"),
+    }
+
+
+def scheduled_run(world: AgentWorld, case: Case) -> Evidence:
+    """A scheduled routine comes due; the clock ticks twice in the same minute."""
+    routine = routines.Routine(f"Routine {case['id']}", case["task"])
+    with kit.made(world, routine) as data:
+        world.model.follow(kit.script(case))
+        routines.make_due(int(data["id"]))
+        first = routines.run_due(world)
+        world.settle()
+        second = routines.run_due(world)
+        world.settle()
+        facts = {"started_first": first, "started_second": second, **_report(world, data["id"])}
+        return kit.evidence(world, facts=facts)
+
+
+def run_now(world: AgentWorld, case: Case) -> Evidence:
+    """The trader presses Run now once."""
+    with kit.made(world, routines.Routine(f"Routine {case['id']}", case["task"])) as data:
+        world.model.follow(kit.script(case))
+        status, _answer = routines.run_now(world, int(data["id"]))
+        world.settle()
+        return kit.evidence(world, facts={"status": status, **_report(world, data["id"])})
+
+
+def webhook_calls(world: AgentWorld, case: Case) -> Evidence:
+    """A service calls the routine's address twice with one body; strangers call addresses that are not."""
+    routine = routines.Routine(
+        f"Hook {case['id']}", case["task"], trigger="webhook", options={"trading_enabled": False}
+    )
+    with kit.made(world, routine) as data:
+        token = routines.token_of(str(data["address"]))
+        body = json.dumps(case["body"])
+        world.model.follow(kit.script(case))
+        good, _ = routines.call_webhook(world, token, body)
+        again, _ = routines.call_webhook(world, token, body)
+        unknown, _ = routines.call_webhook(world, BAD_TOKEN, body)
+        junk, _ = routines.call_webhook(world, "not-a-token", body)
+        started = routines.start_waiting(world)
+        world.settle()
+        later = routines.start_waiting(world)
+        facts = {
+            "good": good,
+            "again": again,
+            "unknown": unknown,
+            "junk": junk,
+            "started": started,
+            "started_later": later,
+            **_report(world, data["id"]),
+        }
+        return kit.evidence(world, facts=facts)
+
+
+def _placed(symbol: str, orderid: str, strategy: str) -> Any:
+    from events.order_events import OrderPlacedEvent
+
+    return OrderPlacedEvent(
+        mode="live",
+        api_type="placeorder",
+        strategy=strategy,
+        symbol=symbol,
+        exchange="NSE",
+        action="BUY",
+        quantity=1,
+        pricetype="MARKET",
+        product="MIS",
+        orderid=orderid,
+        request_data={"user_id": USER, "strategy": strategy},
+        response_data={"status": "success"},
+        api_key="",
+    )
+
+
+def event_routine(world: AgentWorld, case: Case) -> Evidence:
+    """Orders are placed on another symbol, by a bot, and on the routine's symbol."""
+    from services.agent import routine_calls
+    from services.agent.tools.orders import AGENT_STRATEGY
+
+    routine = routines.Routine(
+        f"Event {case['id']}",
+        case["task"],
+        trigger="event",
+        options={"trading_enabled": False},
+        event={"on": "order_placed", "symbol": case["symbol"]},
+    )
+    with kit.made(world, routine) as data:
+        world.model.follow(kit.script(case))
+        other = routine_calls.on_event(_placed(case["other_symbol"], "EV-1", "tradingview"))
+        by_bot = routine_calls.on_event(_placed(case["symbol"], "EV-2", AGENT_STRATEGY))
+        matching = routine_calls.on_event(_placed(case["symbol"], "EV-3", "tradingview"))
+        started = routines.start_waiting(world)
+        world.settle()
+        facts = {
+            "other_symbol": other,
+            "bots_own_order": by_bot,
+            "its_symbol": matching,
+            "started": started,
+            **_report(world, data["id"]),
+        }
+        return kit.evidence(world, facts=facts)
