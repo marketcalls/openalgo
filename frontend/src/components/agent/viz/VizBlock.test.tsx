@@ -14,6 +14,7 @@
  */
 
 import { render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { OPENUI_VIZ, openUiSpec } from '@/lib/agent/viz'
@@ -68,6 +69,62 @@ describe('VizBlock', () => {
   it('renders nothing, and says nothing, for a kind it does not know', () => {
     for (const kind of ['sankey', '', 'CANDLES', 'openui ', 'live', 'live_quote']) {
       const { container } = render(<VizBlock item={item(kind, { anything: true })} />)
+      expect(container).toBeEmptyDOMElement()
+    }
+  })
+
+  it("asks for a connector's sign-in and links to its page, sending nothing", () => {
+    render(
+      <MemoryRouter>
+        <VizBlock
+          item={item('connector_sign_in', {
+            key: 'acme',
+            title: 'Acme research',
+            state: 'needs_sign_in',
+            page: '/agent/config/connectors/custom/acme',
+          })}
+        />
+      </MemoryRouter>
+    )
+
+    expect(
+      screen.getByText(/Acme research needs you to sign in before the agent can use it/)
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Sign in to Acme research' })).toHaveAttribute(
+      'href',
+      '/agent/config/connectors/custom/acme'
+    )
+  })
+
+  it('says a sign-in expired, and offers Reconnect', () => {
+    render(
+      <MemoryRouter>
+        <VizBlock
+          item={item('connector_sign_in', {
+            title: 'Acme research',
+            state: 'expired',
+            page: '/agent/config/connectors/custom/acme',
+          })}
+        />
+      </MemoryRouter>
+    )
+
+    expect(screen.getByText(/OpenAlgo lost access to Acme research/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Reconnect Acme research' })).toBeInTheDocument()
+  })
+
+  it('draws no sign-in card for a page that is not a connector page', () => {
+    for (const page of [
+      'https://evil.example/agent/config/connectors/custom/acme',
+      '/agent/config/connectors/custom/../../logout',
+      '/agent/config/models',
+      42,
+    ]) {
+      const { container } = render(
+        <MemoryRouter>
+          <VizBlock item={item('connector_sign_in', { title: 'Acme', page })} />
+        </MemoryRouter>
+      )
       expect(container).toBeEmptyDOMElement()
     }
   })

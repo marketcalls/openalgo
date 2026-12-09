@@ -11,6 +11,7 @@ import {
   startMcpSignIn,
 } from '@/api/agentMcp'
 import { Button } from '@/components/ui/button'
+import { useSignInTold } from './mcpSignInTold'
 
 const POLL_MS = 1500
 
@@ -43,6 +44,9 @@ export function useMcpSignIn(connector: McpConnector, onSignedIn: () => void) {
   }
 
   const flowId = flow?.state === 'waiting' ? flow.flow_id : null
+  useSignInTold(flowId !== null, () => {
+    void queryClient.invalidateQueries({ queryKey: mcpQueryKeys.signIn(key, flowId ?? '') })
+  })
   useQuery({
     queryKey: mcpQueryKeys.signIn(key, flowId ?? ''),
     queryFn: async () => {
@@ -129,8 +133,8 @@ function Waiting({
   return (
     <div className="space-y-2 rounded-md border border-border bg-muted/40 p-3">
       <p className="text-sm">
-        {title}'s sign-in page opened in a new tab. Sign in there and allow OpenAlgo; this row
-        notices on its own within a few seconds.
+        {title}'s sign-in page opened in a new tab. Sign in there, allow OpenAlgo, then press
+        Connect on OpenAlgo's last check; this page notices on its own.
         {flow.authorization_url ? (
           <>
             {' '}
@@ -160,7 +164,37 @@ function Waiting({
   )
 }
 
-/** Sign in or out of a custom connector whose server asked for an OAuth sign-in. */
+/** A sign-in under way, or why the last one ended. Shown on every tab of the connector's page. */
+export function McpSignInProgress({
+  connector,
+  signIn,
+}: {
+  connector: McpConnector
+  signIn: SignIn
+}) {
+  const { flow, error } = signIn
+  const ended = flow ? endedSentence(flow, connector.title) : null
+  if (flow?.state !== 'waiting' && !ended && !error) return null
+  return (
+    <div className="space-y-2">
+      {flow?.state === 'waiting' ? (
+        <Waiting title={connector.title} flow={flow} signIn={signIn} />
+      ) : null}
+      {ended ? (
+        <p role="alert" className="text-sm text-destructive">
+          {ended}
+        </p>
+      ) : null}
+      {error ? (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
+/** Sign in or out of a custom connector that signs in with OAuth. */
 export function McpSignInSection({
   connector,
   signIn,
@@ -169,25 +203,24 @@ export function McpSignInSection({
   signIn: SignIn
 }) {
   const state = connector.oauth?.state ?? 'none'
-  const { flow, error } = signIn
-  const ended = flow ? endedSentence(flow, connector.title) : null
-  const busy = signIn.start.isPending || signIn.signOut.isPending
-  let body = null
-  if (flow?.state === 'waiting') {
-    body = <Waiting title={connector.title} flow={flow} signIn={signIn} />
-  } else if (state === 'needs_sign_in') {
-    body = (
+  const busy =
+    signIn.start.isPending || signIn.signOut.isPending || signIn.flow?.state === 'waiting'
+  if (state === 'needs_sign_in' || state === 'expired') {
+    return (
       <div className="flex flex-wrap items-center gap-2">
         <p className="min-w-0 flex-1 text-sm">
-          {connector.title} asks you to sign in. Its sign-in page opens in a new tab.
+          {state === 'expired'
+            ? `OpenAlgo lost access to ${connector.title}: its sign-in stopped working. Reconnect in a new tab.`
+            : `${connector.title} asks you to sign in. Its sign-in page opens in a new tab.`}
         </p>
         <Button type="button" size="sm" disabled={busy} onClick={() => signIn.start.mutate()}>
-          {signIn.start.isPending ? 'Starting' : 'Sign in'}
+          {signIn.start.isPending ? 'Starting' : state === 'expired' ? 'Reconnect' : 'Sign in'}
         </Button>
       </div>
     )
-  } else if (state === 'signed_in') {
-    body = (
+  }
+  if (state === 'signed_in') {
+    return (
       <div className="flex flex-wrap items-center gap-2">
         <p className="min-w-0 flex-1 text-xs text-muted-foreground">
           Signed in. OpenAlgo keeps the sign-in encrypted on this server and renews it on its own.
@@ -204,12 +237,5 @@ export function McpSignInSection({
       </div>
     )
   }
-  if (!body && !error && !ended) return null
-  return (
-    <div className="space-y-2">
-      {body}
-      {ended ? <p className="text-sm text-destructive">{ended}</p> : null}
-      {error ? <p className="text-sm text-destructive">{error}</p> : null}
-    </div>
-  )
+  return null
 }

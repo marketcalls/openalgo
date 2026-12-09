@@ -720,8 +720,9 @@ def change_auth(key: str, body: Mapping[str, Any]) -> dict[str, Any]:
     Args:
         key: The connector key.
         body: ``{auth_method, headers?, client?}``. ``headers`` maps a header to
-            a new value or ``true`` to keep the saved one, as an edit does.
-            ``client`` is the trader's own OAuth client.
+            a new value or ``true`` to keep the saved one, as an edit does; with
+            ``none`` they are the extra headers the server needs. ``client`` is
+            the trader's own OAuth client.
 
     Returns:
         Its payload. ``oauth`` leaves it needing a sign-in; ``header`` and
@@ -740,7 +741,7 @@ def change_auth(key: str, body: Mapping[str, Any]) -> dict[str, Any]:
         raise StoreError("Choose how OpenAlgo signs in: oauth, header or none.")
     if method == store.AUTH_OAUTH:
         return _switch_to_oauth(connector, body)
-    raw_headers = body.get("headers") if method == store.AUTH_HEADER else {}
+    raw_headers = body.get("headers") or {}
     if method == store.AUTH_HEADER and not raw_headers:
         raise StoreError("Enter the header that carries the key, and its value.")
     saved = store.header_values(connector.key, row.header_names)

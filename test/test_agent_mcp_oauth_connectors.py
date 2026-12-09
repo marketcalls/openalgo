@@ -1011,6 +1011,21 @@ class TestChangingHowItSignsIn:
             assert body["data"]["auth_method"] == "none"
             assert body["data"]["enabled"] is True
 
+    def test_no_sign_in_keeps_the_extra_headers_given(self, browser) -> None:
+        with fakes.FakeOAuthServer(oauth=False, metadata=False) as fake:
+            _add_with(
+                browser, fake.url, "header", headers={"X-Api-Key": API_KEY, "X-Team": "desk-7"}
+            )
+            status, body = ask(
+                browser,
+                "PUT",
+                f"{MCP}/servers/{KEY}/auth",
+                {"auth_method": "none", "headers": {"X-Team": True}},
+            )
+            assert status == 200, body
+            assert [header["name"] for header in body["data"]["headers"]] == ["X-Team"]
+            assert API_KEY not in json.dumps(body)
+
     def test_switching_to_oauth_leaves_it_needing_a_sign_in(self, browser) -> None:
         with fakes.FakeOAuthServer() as fake:
             add(browser, fake.url)
