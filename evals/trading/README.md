@@ -20,12 +20,13 @@ Rerun it after each phase of agent work and compare the reports.
 - `--scripted` runs no model. A scripted OpenAI-compatible model answers every case that carries a `script`, which checks the benchmark itself; `test/test_eval_trading.py` runs it in CI.
 - A real model runs only with `OPENALGO_EVAL_LIVE=1`: every case is a real turn on that account. An API key is read from the environment variable `--key-env` names and goes into the run's scratch vault only. An engine runs on its own sign-in and first passes its safety Test, as it would in Agent settings.
 - `--api` takes the provider kind and the model, as Agent settings names them (`openai`, `anthropic`, `gemini`, `openrouter`, `openai_compatible` with `--base-url`).
+- `--repeat N` runs each case N times. Scored through `python -m evals`, every repetition is judged on its own: a case over its call budget in any repetition fails the budget, the suite's tool calls in all are checked for each repetition, and the pass rate counts each case once per repetition.
 - `--quick` switches on the quick model, so a simple question with nothing to act on goes to a fast model of the same provider. An engine takes its own fast model; an API run needs `--quick-model` to name the provider's fast model, which is added as a second row with the same key. The label gains `+quick`, a turn the quick model answered says so, and the summary counts them.
 - Reports go to `evals/reports/runs/` (not committed): a JSON file with every turn, its tool calls, tool results and answer, and a markdown summary.
 
 ## What a run touches
 
-Nothing of the operator's. Each run gets a scratch folder for every database, the log folder and the agent vault, with its own pepper and salt; no `.env` is read for broker keys. The broker-backed services the tools call (quotes, history, depth, symbols, expiries, the option chain, funds, positions, holdings, the order and trade books) are swapped for the fixed market. Order tools are offered on the order cases, and every approval they ask for is denied: no order is placed anywhere, not even in the sandbox.
+Nothing of the operator's. Each run gets a scratch folder for every database, the log folder and the agent vault, with its own pepper and salt; no `.env` is read for broker keys. Every port and bus address (the ZeroMQ bus, the websocket proxy, the app's own address) is a fresh loopback port of the run's own, so nothing it publishes or calls reaches an OpenAlgo running on the same computer. The broker-backed services the tools call (quotes, history, depth, symbols, expiries, the option chain, funds, positions, holdings, the order and trade books) are swapped for the fixed market. Order tools are offered on the order cases, and every approval they ask for is denied: no order is placed anywhere, not even in the sandbox.
 
 ## The market
 

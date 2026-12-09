@@ -125,6 +125,23 @@ class _CodeStore:
         with self._lock:
             self._codes.pop(code, None)
 
+    def is_live_for(self, code: str, client_id: str) -> bool:
+        """Whether ``code`` is unexpired, unredeemed and bound to ``client_id``."""
+        with self._lock:
+            entry = self._codes.get(code)
+            return (
+                entry is not None
+                and entry.client_id == client_id
+                and not entry.used
+                and entry.expires_at >= time.time()
+            )
+
+    def outstanding_for(self, client_id: str) -> bool:
+        """Whether ``client_id`` holds a code that is still unexpired and unredeemed."""
+        with self._lock:
+            self._purge(time.time())
+            return any(e.client_id == client_id and not e.used for e in self._codes.values())
+
     def __len__(self) -> int:  # for tests / observability
         with self._lock:
             return len(self._codes)
@@ -166,6 +183,14 @@ def consume(code: str) -> AuthorizationCode | None:
 
 def discard(code: str) -> None:
     _store.discard(code)
+
+
+def is_live_for(code: str, client_id: str) -> bool:
+    return _store.is_live_for(code, client_id)
+
+
+def outstanding_for(client_id: str) -> bool:
+    return _store.outstanding_for(client_id)
 
 
 def size() -> int:
