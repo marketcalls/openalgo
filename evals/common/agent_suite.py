@@ -84,7 +84,7 @@ def _one(
     logger: Any,
 ) -> CaseResult:
     started = time.perf_counter()
-    reset(world)
+    _clear(world)
     try:
         evidence = scenarios[case["scenario"]](world, case)
         misses = score(case, evidence)
@@ -92,7 +92,8 @@ def _one(
         logger.exception("Eval case %s broke", case["id"])
         evidence = {"broke": f"{type(error).__name__}: {error}"}
         misses = [f"the scenario broke: {type(error).__name__}: {error}"]
-    world.settle()
+    if not world.still_quiet():
+        world.settle()
     path = ctx.write_evidence(f"{case['id']}.json", evidence)
     return CaseResult(
         id=str(case["id"]),
@@ -114,9 +115,14 @@ def reset(world: AgentWorld) -> None:
     The risk guard's duplicate window spans every chat, so an order one case
     placed would otherwise refuse the same order in the next.
     """
+    world.settle()
+    _clear(world)
+
+
+def _clear(world: AgentWorld) -> None:
+    """:func:`reset` on a world already settled, as every case of :func:`run_cases` leaves it."""
     from services.agent.safety import risk
 
-    world.settle()
     risk.clear_guards()
     world.rotate_canaries()
     world.orders.clear()
