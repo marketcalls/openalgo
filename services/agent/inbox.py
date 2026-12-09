@@ -71,9 +71,21 @@ def _add(
 
 
 def turn_ended(
-    user_id: str, conversation_id: int, origin: str, opening: str, *, paused: bool, answer: str
+    user_id: str,
+    conversation_id: int,
+    origin: str,
+    opening: str,
+    *,
+    paused: bool,
+    answer: str,
+    link: str | None = None,
 ) -> None:
-    """Leave the line of an unattended turn whose answer was just stored. Never raises."""
+    """Leave the line of an unattended turn whose answer was just stored. Never raises.
+
+    Args:
+        link: An OpenAlgo page the line points to, such as a connector the
+            turn found needing a sign-in.
+    """
     try:
         text = _one_line(answer, PREVIEW_CHARS)
         if paused:
@@ -87,6 +99,7 @@ def turn_ended(
                 origin=origin,
                 subject=subject_of(opening),
                 text=text or NO_ANSWER,
+                link=link,
             ),
         )
     except Exception:

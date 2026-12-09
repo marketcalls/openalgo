@@ -8,6 +8,162 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent connectors: a page for each connector, and a permission for each tool
+
+- **Connectors have their own pages.** Agent settings, Connectors lists every
+  connector as a card: the ones you added, and the reviewed ones you have not,
+  with a search box and an Add connector menu. A card opens the connector's
+  page, with an Overview (what it does, how it is connected, its address, the
+  vendor's terms and a Try in chat button), a Configuration tab (how it signs
+  in, its name and when the agent should use it) and a Permissions tab.
+- **Each tool is set to Allow, Ask first or Blocked.** A connector has a
+  default, and each tool can follow it or be set on its own. Tools are grouped
+  as read-only or write/delete, and a tool the server says deletes or
+  overwrites is marked. A tool named for placing, changing, cancelling or
+  exiting an order or moving money, and any tool a reviewed connector marks as
+  changing something, can never be set to Allow. A tool that reads as a
+  trading or money action has no setting at all: it is never offered to the
+  agent and is listed under Not available. A custom connector you added
+  before this release keeps what it did: the tools you ticked as trusted are
+  set to Allow, and its default is Ask first, so every other tool, and any
+  tool its server adds later, still waits for you. A connector you add from
+  now on starts with the default on Allow.
+- **Adding a connector takes two steps and saves nothing that does not work.**
+  You enter the address, OpenAlgo looks at it, and you choose how it signs in:
+  OAuth (automatic registration, or your own OAuth client), a key in a
+  header, or no sign-in. A server that turns that first look away because no
+  key was sent, with HTTP 401 or 403, goes on to the form for its key; a 403
+  is taken as an OAuth sign-in only when it offers one. OpenAlgo tests it with
+  exactly those settings and saves it switched on only when it answers; a
+  connector that signs in is saved once the sign-in finishes, and a sign-in
+  that was refused, failed or ran out can be started again at once. Sign in
+  when needed saves it now and asks for the sign-in the first time the agent
+  needs it. The new connector's page opens on its Permissions tab. A pasted
+  configuration fills in the form only when it is for the same address, its
+  path and query matched exactly as written, so a key for one workspace is
+  never sent to another.
+- **One last check before a sign-in counts.** After you sign in at the
+  service, OpenAlgo shows which OpenAlgo account, connector and sign-in
+  provider it is about to link, and links them only when you press Connect.
+- **Your own OAuth client stays with its service.** OpenAlgo remembers which
+  service your OAuth client was created at. If the connector later signs in
+  somewhere else, OpenAlgo asks you to enter a client for that service instead
+  of sending your client's secret there. Replace client, on the Configuration
+  tab of a connector that signs in with OAuth, takes a new client for a
+  rotated secret or a new service without deleting the connector: OpenAlgo
+  signs out with the old client first, and you sign in again with the new
+  one. The extra headers in that form, such as a workspace header, are saved
+  as you edit them, there and when you switch to Browser sign-in. A
+  connector that signs in with OAuth takes no key header: remove it there, or
+  switch to API key on its Configuration tab instead.
+- **OpenAlgo never connects a connector to a cloud metadata address.** An
+  address that is, or resolves to, a link-local, multicast or reserved
+  address, however it is written, is refused when you add, edit, test or
+  reconnect a connector or change how it signs in, and a connector saved with
+  one is not called. Looking at an address and testing a connector before it
+  is saved also connect without a proxy or a redirect, by the address that
+  was checked.
+- **A sign-in that stops working says so.** The connector is marked Sign-in
+  expired with a Reconnect button. When the agent needs a connector that is
+  not signed in, the chat shows a card to sign in from there, and an
+  unattended run's inbox line links to the connector's page.
+
+### Remote MCP: connecting Claude leaves one client, not two
+
+- **The registration Claude abandons is removed when it signs in.** Claude
+  registers a new OAuth client every time it connects, and it can register
+  twice for one connection and sign in with the second registration only. The
+  first stayed on Admin, Remote MCP as an approved client that was never used,
+  so each connection showed two "Claude" clients. When an app now finishes
+  signing in, OpenAlgo removes the registrations it made before with the same
+  name, redirect URIs and scopes that never signed in, and writes the removed
+  client IDs to the log.
+- **Not changed:** a client that has signed in or is part-way through
+  signing in, a client that holds a token, a revoked client, a registration
+  made after the one that signed in, one still holding an unredeemed
+  authorization code and every other app's clients are never removed. The
+  tokens of the app that signed in are not affected, even if the removal
+  fails.
+
+### Remote MCP: the 2FA code on the consent screen no longer denies the connection
+
+- **Return in the code field now approves.** When Remote MCP asks for the
+  authenticator code (2FA is on for Remote MCP and the client asks for
+  `write:orders`), the consent form sent Deny whenever it went without a click
+  on Approve: browsers send a form's first button when Return is pressed in a
+  field, or when a password manager fills the code and sends the form, and
+  Deny was first. Claude then showed "You started connecting to OpenAlgo but
+  didn't finish". Approve is now the form's first button; the two buttons keep
+  their places on the screen.
+- **Deny works without a code.** The code field no longer stops Deny.
+- **A form sent with no choice grants nothing and shows the consent screen
+  again**, instead of ending the connection with an error. A Deny is now
+  written to the log, like an Approve.
+- **Not changed:** only Approve with a valid code grants access. A wrong or
+  missing code grants nothing, and the consent screen without 2FA is the same.
+
+### Agent: images and videos from connectors show in the chat
+
+- **A connector's image or video now shows in the chat instead of a bare
+  link.** When a connector such as fal makes a picture or a clip, the image
+  appears under the answer as a preview you can click to open full size, and a
+  video plays in place. Each has a Download link, and the same media shows in
+  the step of the call that made it, also when Claude Code or Codex runs
+  several calls at once. It is still there after a reload.
+- **Telegram and WhatsApp get the media too.** After the answer, Telegram sends
+  the photo or video, and WhatsApp the image, and a video as a file, each with
+  a short caption. Up to four per answer; the rest are in OpenAlgo.
+- **Kept on your OpenAlgo, shown only to you.** OpenAlgo fetches each item once
+  and keeps a copy in `db/attachments/agent_media/`, so your browser never
+  contacts the connector's host. Only the signed-in owner of the chat can open
+  it, and deleting the chat deletes its media.
+- **Safe by design.** Only media in the connector's own answer is shown, never
+  an address the model writes, and markdown images in the model's text still
+  show nothing. The fetch goes to public https addresses only, checks every
+  redirect, sends no cookie or key, and keeps a file only when its type and
+  its bytes say it is an image or video. An image over 20 MB or a video over
+  100 MB shows as too large; `AGENT_MEDIA_MAX_IMAGE_MB` and
+  `AGENT_MEDIA_MAX_VIDEO_MB` in `.env` change those limits.
+
+### Zerodha: modifying an order to MARKET or SL-M is no longer refused
+
+- **A modify that makes an order MARKET or SL-M now reaches Kite.** Kite
+  refuses a MARKET or SL-M order sent through the API without market
+  protection, and new orders already sent it. A modify did not, so changing a
+  pending order to MARKET, changing it to SL-M, or moving the trigger of an
+  SL-M order failed with "Market orders without market protection are not
+  allowed via API". A modify to MARKET or SL-M now asks Kite for its automatic
+  market protection, the same setting a new order uses.
+- **Not changed:** a modify that leaves the order LIMIT or SL sends no market
+  protection, as before. A modify Kite refuses for another reason still comes
+  back as an error with Kite's message.
+
+### Semi-Auto mode: an order is never sent because the mode could not be read
+
+- **An order mode OpenAlgo cannot read now refuses the order.** In Semi-Auto
+  mode every order from your API key waits in the Action Center for your
+  approval. When OpenAlgo could not read the mode (the database was busy or
+  failed, or the stored mode was missing or neither Auto nor Semi-Auto), it
+  took the account for Auto and sent the order straight to the broker. It now
+  refuses the request with "OpenAlgo could not read whether this account needs
+  your approval for orders, so nothing was sent. Try again in a moment.", HTTP
+  status 503. Nothing reaches the broker and nothing is queued, so sending it
+  again is safe. This covers placing, smart, basket, split, options, multi-leg
+  options and GTT orders, and modify, cancel, cancel all, close position,
+  modify GTT and cancel GTT. In analyzer mode modify, cancel and close still
+  run in the sandbox without reading the mode, as before.
+- **The API can no longer switch analyzer mode in Semi-Auto mode.** The check
+  looked the mode up by the wrong key, never found it, and let the switch
+  through. It now answers 403 with "Analyzer mode cannot be switched through
+  the API while Semi-Auto mode is on. Switch it yourself from the top bar in
+  OpenAlgo." A script or platform that switches analyzer mode through the API
+  on a Semi-Auto account stops working, as Semi-Auto mode always intended.
+- **A scalping stop whose exit is refused this way stays in place** and tries
+  the exit again on the next price that crosses it.
+- **Not changed:** in Semi-Auto mode a scalping stop's exit still waits in the
+  Action Center for your approval, and Strategy Module runs still send their
+  orders without it.
+
 ### API Key: Regenerate and the order mode change only your own account
 
 - **The account comes from your sign-in, never from the request.** Regenerate
@@ -46,8 +202,8 @@ fix, live in [docs/releases](releases/).
   took the call and the answer was lost, the connection dropped or the server
   failed, the agent is told the tool may have run, and not to call it again.
   A read-only tool of a connector OpenAlgo reviewed, such as NSE's, is still
-  tried again after a gateway error or a timeout, as before: a tool you ticked
-  as trusted, or one the server itself calls read-only, is not.
+  tried again after a gateway error or a timeout, as before: a tool you set to
+  Allow, or one the server itself calls read-only, is not.
 - **A connector you add waits up to two minutes for a tool.** An image or a
   video can take that long, and the answer is waited for however long the
   server stays silent, a streamed answer included. Listing a connector's tools
@@ -83,11 +239,12 @@ fix, live in [docs/releases](releases/).
   sign-in only when the server itself refuses a request, and never for a
   connector you saved with a key or token header such as `X-Api-Key` or
   `Authorization`.
-- **Not yet covered:** a server that only signs in apps registered with it in
-  advance, or that identifies apps by a client ID metadata document, is
-  refused with a sentence saying so; add its token as a header instead. The
-  sign-in returns to the address in `HOST_SERVER` (or to OpenAlgo on this
-  computer), so open OpenAlgo at that address before pressing Sign in.
+- **Not yet covered:** a server that identifies apps by a client ID metadata
+  document is refused with a sentence saying so; add its token as a header
+  instead. A server that only signs in apps registered with it in advance
+  takes your own OAuth client, created at the service. The sign-in returns to
+  the address in `HOST_SERVER` (or to OpenAlgo on this computer), so open
+  OpenAlgo at that address before pressing Sign in.
 
 ### Agent: WhatsApp, Telegram and routines answer on the model you last picked
 

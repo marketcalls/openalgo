@@ -66,6 +66,7 @@ import {
   streamAgentFrames,
   type UsageFrame,
 } from './stream'
+import { mergeMedia, readMedia } from './media'
 import { type AgentQuestionSet, readQuestionSet } from './questions'
 import { type AgentVizItem, OPENUI_VIZ, openUiMarkup, openUiSpec, vizItemFromFrame } from './viz'
 
@@ -606,6 +607,16 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
             ]
           }
           scheduleFlush()
+          break
+        }
+        case 'media': {
+          // Matched by call id like `tool_end`; a frame for a call this turn
+          // did not make shows nothing, as it is not stored either.
+          const call = draft.tools.find((tool) => tool.id === frame.tool_id)
+          if (call) {
+            call.media = mergeMedia(call.media ?? [], readMedia(frame.items))
+            scheduleFlush()
+          }
           break
         }
         case 'chart_command':

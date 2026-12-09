@@ -62,6 +62,7 @@ from flask import (
     current_app,
     has_request_context,
     jsonify,
+    redirect,
     request,
     session,
 )
@@ -92,6 +93,7 @@ from services.agent import (
     journal,
     learned_skills,
     live_turns,
+    media_store,
     memory,
     memory_notice,
     prompts,
@@ -127,6 +129,7 @@ from services.agent.frames import (
     BackupModel,
     Compaction,
     ErrorKind,
+    Media,
     Notice,
     NoticeLevel,
     Question,
@@ -265,6 +268,10 @@ MAX_OPERATOR_HISTORY_CHARS = 4000
 #: How many ``viz`` charts one stored turn keeps. A chart spec is a series, not
 #: a sentence, so an unbounded count would put a data dump in a text column.
 MAX_STORED_VIZ = 4
+
+#: How many media items one stored turn keeps across its calls. Each is a short
+#: description and a path on this server; the bytes are in the chat's folder.
+MAX_STORED_MEDIA = 24
 
 #: How many chart-context bullets reach the prompt. The panel reads its context
 #: fresh at send time, so without a cap this is an operator-supplied prompt of
@@ -1456,6 +1463,7 @@ def test_websearch_provider(provider: str):
 # ---------------------------------------------------------------------------
 
 MCP_MODULE_SLUG = re.compile(r"\A[a-z][a-z0-9]{1,23}\Z")
+MCP_KEY = re.compile(r"\A[a-z][a-z0-9_]{1,31}\Z")
 
 #: A module logo is part of the release, so it may be cached for a day.
 MCP_LOGO_CACHE_SECONDS = 86400
@@ -1501,12 +1509,18 @@ def get_mcp_servers():
 @check_session_validity
 @_api_limit
 def create_mcp_server():
-    """Add a custom connector, saved off and untested.
+    """Add a custom connector.
+
+    With ``auth_method`` it is tested with exactly those settings first and
+    saved switched on only when it answered (``oauth`` only with
+    ``sign_in_later``; otherwise through ``/api/mcp/sign-ins``). Without it,
+    it is saved off and untested.
 
     Returns:
-        201 ``{data: McpConnector}``.
+        201 ``{data: McpConnector}``; 422 with the reason when the server did
+        not answer, and nothing saved.
     """
-    from services.agent.mcp import manage
+    from services.agent.mcp import manage, oauth
 
     body, error = _json_body()
     if error is not None:
@@ -1515,9 +1529,11 @@ def create_mcp_server():
     if refusal is not None:
         return _error(refusal, 400)
     try:
-        data = manage.create(body)
+        data = manage.add(body) if "auth_method" in body else manage.create(body)
     except manage.StoreError as exc:
         return _mcp_refused(exc)
+    except oauth.SignInError as exc:
+        return _sign_in_refused(exc)
     except Exception:
         logger.exception("Could not add an MCP connector")
         return _error("OpenAlgo could not save the connector. Try again.", 500)
@@ -1707,6 +1723,122 @@ def mcp_sign_in_flow(key: str, flow_id: str) -> ResponseReturnValue:
     return _ok({"data": data})
 
 
+@agent_bp.route("/api/mcp/probe", methods=["POST"])
+@check_session_validity
+@_test_limit
+def probe_mcp_server() -> ResponseReturnValue:
+    """What an address offers, before anything is saved: ``{url}`` in.
+
+    Returns:
+        ``{data: {url, host, detected, registration,
+        client_id_metadata_document, name, server_info}}``; 422 when it did
+        not answer as an MCP server.
+    """
+    from services.agent.mcp import manage
+
+    body, error = _json_body()
+    if error is not None:
+        return error
+    refusal = _mcp_url_refusal(body.get("url"))
+    if refusal is not None:
+        return _error(refusal, 400)
+    try:
+        data = manage.probe(body.get("url"))
+    except manage.StoreError as exc:
+        return _mcp_refused(exc)
+    except Exception:
+        logger.exception("Could not look at a new MCP connector's address")
+        return _error("OpenAlgo could not reach that address. Try again.", 500)
+    return _ok({"data": data})
+
+
+@agent_bp.route("/api/mcp/sign-ins", methods=["POST"])
+@check_session_validity
+@_test_limit
+def start_new_mcp_sign_in() -> ResponseReturnValue:
+    """Sign a new OAuth connector in before it is saved. The body is the connector to add.
+
+    Returns:
+        ``{data: {key, sign_in: McpSignInStatus}}``. Its status is read at
+        ``/api/mcp/servers/<key>/sign-in/<flow_id>``.
+    """
+    from services.agent.mcp import manage, oauth
+
+    body, error = _json_body()
+    if error is not None:
+        return error
+    refusal = _mcp_url_refusal(body.get("url"))
+    if refusal is not None:
+        return _error(refusal, 400)
+    owner = _mcp_sign_in_owner(create=True) or ""
+    try:
+        data = manage.start_new_sign_in(body, owner=owner, browser_origin=_browser_origin())
+    except manage.StoreError as exc:
+        return _mcp_refused(exc)
+    except oauth.SignInError as exc:
+        return _sign_in_refused(exc)
+    except Exception:
+        logger.exception("Could not start the sign-in of a new MCP connector")
+        return _error("OpenAlgo could not start the sign-in. Try again.", 500)
+    return _ok({"data": data})
+
+
+@agent_bp.route("/api/mcp/sign-ins/<flow_id>", methods=["POST", "DELETE"])
+@check_session_validity
+@_test_limit
+def finish_new_mcp_sign_in(flow_id: str) -> ResponseReturnValue:
+    """Save a new connector once its sign-in finished and it answered (POST), or cancel (DELETE).
+
+    Returns:
+        201 ``{data: McpConnector}`` when saved; ``{}`` when cancelled; 404
+        when this browser has no such sign-in; 422 with nothing saved when
+        the server did not answer.
+    """
+    from services.agent.mcp import manage
+
+    owner = _mcp_sign_in_owner() or ""
+    try:
+        if request.method == "DELETE":
+            manage.cancel_new_sign_in(flow_id, owner=owner)
+            return _ok({})
+        data = manage.finish_new_sign_in(flow_id, owner=owner)
+    except manage.StoreError as exc:
+        return _mcp_refused(exc)
+    except Exception:
+        logger.exception("Could not save a new MCP connector after its sign-in")
+        return _error("OpenAlgo could not save the connector. Try again.", 500)
+    return _ok({"data": data}, 201)
+
+
+@agent_bp.route("/api/mcp/servers/<key>/auth", methods=["PUT"])
+@check_session_validity
+@_test_limit
+def change_mcp_sign_in_method(key: str) -> ResponseReturnValue:
+    """Switch how a custom connector signs in, once the new way works.
+
+    The body is ``{auth_method, headers?, client?}``.
+
+    Returns:
+        ``{data: McpConnector}``; 422 with the reason, and nothing changed,
+        when the server did not answer the new way.
+    """
+    from services.agent.mcp import manage, oauth
+
+    body, error = _json_body()
+    if error is not None:
+        return error
+    try:
+        data = manage.change_auth(key, body)
+    except manage.StoreError as exc:
+        return _mcp_refused(exc)
+    except oauth.SignInError as exc:
+        return _sign_in_refused(exc)
+    except Exception:
+        logger.exception("Could not change how MCP connector %s signs in", key)
+        return _error("OpenAlgo could not change the sign-in method. Try again.", 500)
+    return _ok({"data": data})
+
+
 @agent_bp.route("/api/mcp/servers/<key>/sign-out", methods=["POST"])
 @check_session_validity
 @_test_limit
@@ -1728,32 +1860,108 @@ def mcp_sign_out(key: str) -> ResponseReturnValue:
     return _ok({"data": data})
 
 
+def _sign_in_page(
+    body: str, status: int, *, html: bool = True, referrer: str = "no-referrer"
+) -> Response:
+    response = Response(body, status=status, mimetype="text/html" if html else "text/plain")
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = referrer
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    return response
+
+
 @agent_bp.route("/mcp/oauth/callback", methods=["GET"])
 @check_session_validity
 @_api_limit
-def mcp_sign_in_callback() -> Response:
+def mcp_sign_in_callback() -> ResponseReturnValue:
     """Where the browser comes back from a connector's sign-in page.
 
-    A plain page: never the code, a token or the server's own words.
+    The code is kept with the sign-in and the browser goes on to the check
+    page, at an address that carries only the sign-in's id. A plain page
+    otherwise: never the code, a token or the server's own words.
 
     Known open risk: a reverse proxy's access log records this query, the
-    code included. OpenAlgo's own log masks it, and the code is single-use and
-    bound to the flow's PKCE verifier.
+    code included. OpenAlgo's own log masks it, and the code is single-use,
+    bound to the flow's PKCE verifier, and spent only after the trader
+    confirms on the check page.
     """
-    from services.agent.mcp import oauth
+    from services.agent.mcp import oauth, sign_in_page
 
     try:
-        status, text = oauth.callback(
+        returned = oauth.callback(
             _mcp_sign_in_owner(), {name: request.args.getlist(name) for name in request.args}
         )
     except Exception as exc:
         logger.error("The MCP sign-in callback failed: %s", type(exc).__name__)
+        returned = oauth.Returned(500, oauth.NOT_COMPLETED)
+    if returned.flow_id:
+        response = redirect(f"{oauth.CHECK_PATH}/{returned.flow_id}", code=303)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
+    page = sign_in_page.outcome_page(heading="Sign-in not completed", text=returned.text)
+    return _sign_in_page(page, returned.status)
+
+
+@agent_bp.route("/mcp/oauth/check/<flow_id>", methods=["GET", "POST"])
+@check_session_validity
+@_api_limit
+def mcp_sign_in_check(flow_id: str) -> Response:
+    """One last check before a connector's sign-in is spent (GET), and Connect (POST).
+
+    The POST is CSRF checked like every form, and checks the session and the
+    sign-in again before the code is exchanged.
+    """
+    from services.agent.mcp import oauth, sign_in_page
+
+    owner = _mcp_sign_in_owner()
+    try:
+        if request.method == "GET":
+            found = oauth.pending(owner, flow_id)
+            page = sign_in_page.check_page(
+                user=session.get("user"),
+                connector=found.title,
+                provider=found.provider,
+                action=f"{oauth.CHECK_PATH}/{flow_id}",
+                csrf_token=_csrf_token_value(),
+            )
+            return _sign_in_page(page, 200, referrer=sign_in_page.CHECK_REFERRER_POLICY)
+        status, text = oauth.confirm(owner, flow_id)
+    except oauth.SignInError:
+        page = sign_in_page.outcome_page(
+            heading="This sign-in has ended",
+            text="It expired or was already used. Return to OpenAlgo and start the sign-in again.",
+        )
+        return _sign_in_page(page, 404)
+    except Exception as exc:
+        logger.error("The MCP sign-in check failed: %s", type(exc).__name__)
         status, text = 500, oauth.NOT_COMPLETED
-    response = Response(text, status=status, mimetype="text/plain")
-    response.headers["Cache-Control"] = "no-store"
-    response.headers["Referrer-Policy"] = "no-referrer"
+    succeeded = status == 200
+    page = sign_in_page.outcome_page(
+        heading="Connected" if succeeded else "Sign-in not completed",
+        text=text,
+        flow_id=flow_id if succeeded else "",
+        succeeded=succeeded,
+    )
+    return _sign_in_page(page, status)
+
+
+@agent_bp.route("/mcp/oauth/told.js", methods=["GET"])
+def mcp_sign_in_told_script() -> Response:
+    """The script a finished sign-in's page runs to tell OpenAlgo's other tabs. No data in it."""
+    from services.agent.mcp import sign_in_page
+
+    response = Response(sign_in_page.TOLD_SCRIPT, mimetype="text/javascript")
     response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Cache-Control"] = "private, max-age=3600"
     return response
+
+
+def _csrf_token_value() -> str:
+    from flask_wtf.csrf import generate_csrf
+
+    return generate_csrf()
 
 
 @agent_bp.route("/api/mcp/connectors/<slug>/logo", methods=["GET"])
@@ -1775,6 +1983,29 @@ def get_mcp_connector_logo(slug: str):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
     response.headers["Cache-Control"] = f"private, max-age={MCP_LOGO_CACHE_SECONDS}"
+    return response
+
+
+@agent_bp.route("/api/mcp/servers/<key>/icon", methods=["GET"])
+@check_session_validity
+@_api_limit
+def get_mcp_connector_icon(key: str) -> ResponseReturnValue:
+    """The icon a custom connector's server sent in its last passing test, checked again.
+
+    Only a PNG, JPEG or WebP the server sent inline; an icon address is never
+    fetched.
+    """
+    from services.agent.mcp import manage
+
+    found = manage.icon(key) if MCP_KEY.match(key or "") else None
+    if found is None:
+        return _error("That connector has no icon.", 404)
+    media_type, data = found
+    response = Response(data, status=200)
+    response.headers["Content-Type"] = media_type
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
+    response.headers["Cache-Control"] = "private, no-cache"
     return response
 
 
@@ -4497,7 +4728,7 @@ def _forget_agno_runs(run_ids: list[str]) -> int:
 @check_session_validity
 @_api_limit
 def delete_conversation(conversation_id: int):
-    """Delete a conversation and its messages.
+    """Delete a conversation, its messages and the media its connectors made.
 
     Its audit rows stay. They are a trade record and they outlive the
     conversation the trade was typed into.
@@ -4513,6 +4744,7 @@ def delete_conversation(conversation_id: int):
         code = 404 if message == NOT_FOUND else 500
         return _error(message or "Could not delete the conversation", code)
     engine_chat.forget_conversation(conversation_id)
+    media_store.forget_conversation(conversation_id)
     agent_events.inbox_changed()
     return _ok({"message": "Conversation deleted"})
 
@@ -4532,7 +4764,9 @@ class _TurnRecorder:
 
     Attributes:
         text: The assistant's prose, concatenated from ``token`` deltas.
-        tools: One entry per tool call, keyed by call id while it is open.
+        tools: One entry per tool call, keyed by call id while it is open. A
+            call whose answer carried media keeps its items under ``media``,
+            from the ``media`` frame addressed to it.
         notices: The turn's non-prose frames, each keeping its own ``type``
             discriminator: ``notice``, ``usage``, ``error``, ``confirm``,
             ``engine_request``, ``engine_request_resolved``, each ``viz`` chart
@@ -4550,6 +4784,7 @@ class _TurnRecorder:
     """
 
     __slots__ = (
+        "_calls",
         "_open",
         "_ui",
         "_usage",
@@ -4574,6 +4809,7 @@ class _TurnRecorder:
         self.paused: bool = False
         self.confirm: dict[str, Any] | None = None
         self._open: dict[str, dict[str, Any]] = {}
+        self._calls: dict[str, dict[str, Any]] = {}
         self._ui: list[str] = []
         self._usage: dict[str, Any] | None = None
         self.spent: dict[str, Any] | None = None
@@ -4600,14 +4836,18 @@ class _TurnRecorder:
             }
             self.tools.append(entry)
             self._open[str(payload.get("id"))] = entry
+            self._calls[str(payload.get("id"))] = entry
         elif kind == "tool_end":
             entry = self._open.pop(str(payload.get("id")), None)
             if entry is None:
                 entry = {"id": payload.get("id"), "name": payload.get("name")}
                 self.tools.append(entry)
+                self._calls[str(payload.get("id"))] = entry
             entry["ok"] = payload.get("ok")
             entry["result"] = payload.get("result")
             entry["duration"] = payload.get("duration")
+        elif kind == Media.FRAME_TYPE:
+            self._keep_media(payload)
         elif kind == "viz":
             # Kept so a reloaded conversation still shows its charts. Capped
             # because a chart spec is a data series rather than a sentence, and
@@ -4633,9 +4873,32 @@ class _TurnRecorder:
         elif kind in (QuickModel.FRAME_TYPE, BackupModel.FRAME_TYPE):
             self.notices.append(payload)
 
+    def _keep_media(self, payload: dict[str, Any]) -> None:
+        """Put a ``media`` frame's items on the call it names, up to the turn's cap."""
+        entry = self._calls.get(str(payload.get("tool_id")))
+        items = payload.get("items")
+        if entry is None or not isinstance(items, (list, tuple)):
+            return
+        stored = sum(len(call.get("media", ())) for call in self._calls.values())
+        room = max(MAX_STORED_MEDIA - stored, 0)
+        new = [item for item in items if isinstance(item, dict)][:room]
+        if new:
+            entry.setdefault("media", []).extend(new)
+
     def content(self) -> str:
         """The assistant's prose for this turn."""
         return "".join(self.text)
+
+    def connector_page(self) -> str | None:
+        """The page of the first connector this turn asked the trader to sign in to, if any."""
+        from services.agent.tools.mcp import CONNECTOR_CARD
+
+        for payload in self._viz:
+            spec = payload.get("spec")
+            if payload.get("kind") == CONNECTOR_CARD and isinstance(spec, dict):
+                page = spec.get("page")
+                return page if isinstance(page, str) else None
+        return None
 
     def restart(self) -> None:
         """Begin the answer again, for what follows a message sent mid-answer."""
@@ -4646,6 +4909,7 @@ class _TurnRecorder:
         self._ui = []
         self._usage = None
         self._open = {}
+        self._calls = {}
 
     def sidecar(self) -> list[dict[str, Any]]:
         """Everything that belongs beside the prose, in the order it happened."""
@@ -4824,6 +5088,7 @@ def _stream_response(
                 unattended.opening,
                 paused=recorder.paused,
                 answer="".join(recorder.text),
+                link=recorder.connector_page(),
             )
 
     def recorded() -> None:

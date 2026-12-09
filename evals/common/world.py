@@ -1,10 +1,11 @@
-"""A scratch world for a suite: every database, log, vault and key in a folder of its own, no network.
+"""A scratch world for a suite: every database, log, vault and key in a folder of its own, its own ports, no network.
 
 :func:`prepare` must run before any OpenAlgo module is imported, because the
-database modules read their URLs, the log folder and the pepper at import.
+database modules read their URLs, the log folder and the pepper at import, and
+the websocket proxy and the cache invalidation publisher read their ports.
 The worker sets the environment part (:func:`scratch_environment`) before it
 imports a suite, so a suite that forgets still writes nothing of the
-operator's.
+operator's and publishes nothing onto a running OpenAlgo's bus.
 """
 
 from __future__ import annotations
@@ -19,6 +20,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from utils.isolated_ports import isolate
+
 _DATABASES = (
     ("DATABASE_URL", "openalgo.db"),
     ("SANDBOX_DATABASE_URL", "sandbox.db"),
@@ -28,13 +31,19 @@ _DATABASES = (
 )
 
 
-def scratch_environment(root: Path) -> None:
+def scratch_environment(root: Path) -> dict[str, str]:
     """Point every database, the log folder, the agent vault, the OAuth signing keys and the keys into ``root``.
 
+    Every port and bus address goes to a fresh loopback port of this world's
+    own (:func:`utils.isolated_ports.isolate`), so nothing it publishes or
+    calls reaches an OpenAlgo running on this computer, whatever the
+    environment it started with says. Returns those addresses; every child
+    process the suite starts inherits them.
+
     Sets environment variables and switches ``.env`` loading off, and imports
-    nothing of OpenAlgo's, so it is safe to call first in a fresh process. It
-    must come before the first OpenAlgo import: a module that imported
-    ``load_dotenv`` earlier keeps the real one.
+    nothing that reads OpenAlgo's settings, so it is safe to call first in a
+    fresh process. It must come before the first OpenAlgo import: a module
+    that imported ``load_dotenv`` earlier keeps the real one.
     """
     _no_dotenv()
     root.mkdir(parents=True, exist_ok=True)
@@ -50,6 +59,7 @@ def scratch_environment(root: Path) -> None:
     os.environ["FERNET_SALT"] = secrets.token_hex(16)
     os.environ["LITELLM_LOG"] = "ERROR"
     os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
+    return isolate()
 
 
 def _no_dotenv() -> None:

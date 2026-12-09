@@ -4,8 +4,10 @@ A message from a paired account goes to the chat its pairing points at, or to
 a new chat under the pairing's bot, titled from the words. The words are the
 trader's own, stored as if typed on the page. The bridge follows the turn to
 its end, says it is working meanwhile, and hands the app what the trader
-should read: the answer, any questions the bot asked, and each call that waits
-on their approval, offered with Approve and Deny buttons.
+should read: the answer, any questions the bot asked, each call that waits
+on their approval, offered with Approve and Deny buttons, and the images and
+videos the bot's connectors made, sent after the answer from the copies kept
+on this server (:mod:`services.agent.media_store`).
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ from flask import Flask
 
 from database import agent_db
 from database.agent_db import ChannelAccount
-from services.agent import bots, channel_approvals, live_turns
+from services.agent import bots, channel_approvals, live_turns, media_store
 from services.agent.channel_approvals import Waiting
 from services.agent.engines import approvals as engine_approvals
 from services.agent.tools.mcp import MCP_ACTION_TOOL
@@ -40,6 +42,8 @@ logger = get_logger(__name__)
 TITLE_CHARS = 80
 WORKING_EVERY_SECONDS = 4.0
 ARGS_CHARS = 1500
+#: Most images, videos or audio clips one answer sends to a chat app.
+MAX_MEDIA_SENT = 4
 
 BUSY = "Your bot is still answering. Wait for its answer, or send /stop to stop it."
 NOT_CONNECTED = "OpenAlgo is still starting. Send it again in a moment."
@@ -53,6 +57,11 @@ LACKS = (
 TOO_LONG = (
     "Your bot asks to:\n{what}\n\nIt is too long to show here in full, so it cannot be "
     "approved here. Deny it, or answer it in the chat in OpenAlgo."
+)
+MORE_MEDIA = "More images or videos from this answer are in the chat in OpenAlgo."
+MEDIA_NOT_SENT = (
+    "Some images or videos from this answer could not be sent here. "
+    "They are in the chat in OpenAlgo."
 )
 APPROVED = "Approved. Your bot goes on."
 DENIED = "Denied. Your bot is told."
@@ -75,6 +84,9 @@ class Messenger(Protocol):
         SECURITY: Approve approves every call ``text`` names, so no part of it is cut.
         """
 
+    def show(self, media: media_store.Stored) -> bool:
+        """Send one kept image, video or audio clip with its description; whether it went."""
+
 
 @dataclass(frozen=True)
 class Turn:
@@ -91,6 +103,7 @@ class Reading:
 
     text: list[str] = field(default_factory=list)
     questions: list[str] = field(default_factory=list)
+    media: list[str] = field(default_factory=list)
     error: str | None = None
     told: bool = False
 
@@ -108,7 +121,7 @@ class Reading:
         if self.error:
             parts.append(self.error)
         said = "\n\n".join(part for part in parts if part)
-        return said or (None if self.told else NO_ANSWER)
+        return said or (None if self.told or self.media else NO_ANSWER)
 
 
 @dataclass
@@ -276,11 +289,49 @@ def read(frames: Iterable[dict[str, Any]], messenger: Messenger, turn: Turn) -> 
         elif kind in ("confirm", "engine_request"):
             reading.flush(messenger)
             offer(frame, turn, messenger)
+        elif kind == "media":
+            reading.media.extend(ready_media(frame))
         elif kind == "error":
             reading.error = str(frame.get("message") or FAILED)
         elif kind == "done":
             break
     return reading
+
+
+def ready_media(frame: dict[str, Any]) -> list[str]:
+    """The ids of a ``media`` frame's items that were kept and can be sent."""
+    items = frame.get("items")
+    if not isinstance(items, (list, tuple)):
+        return []
+    return [
+        str(item["id"])
+        for item in items
+        if isinstance(item, dict)
+        and item.get("state") == media_store.READY
+        and isinstance(item.get("id"), str)
+    ]
+
+
+def send_media(media_ids: list[str], messenger: Messenger, turn: Turn) -> None:
+    """Send the kept media of a turn after its words, at most :data:`MAX_MEDIA_SENT`.
+
+    Each item is read back from the turn's own chat, so an id from a frame
+    reaches only a file that chat kept.
+    """
+    unique = list(dict.fromkeys(media_ids))
+    failed = False
+    for media_id in unique[:MAX_MEDIA_SENT]:
+        kept = media_store.stored(turn.conversation_id, media_id)
+        try:
+            sent = kept is not None and messenger.show(kept)
+        except Exception:
+            logger.exception("Could not send a connector's media to a chat app")
+            sent = False
+        failed = failed or not sent
+    if failed:
+        messenger.say(MEDIA_NOT_SENT)
+    if len(unique) > MAX_MEDIA_SENT:
+        messenger.say(MORE_MEDIA)
 
 
 def chat_for(link: dict[str, Any], words: str) -> int:
@@ -333,6 +384,8 @@ def follow(followed: FollowedTurn, messenger: Messenger, turn: Turn) -> None:
     said = reading.answer()
     if said is not None:
         messenger.say(said)
+    if reading.media:
+        send_media(reading.media, messenger, turn)
 
 
 _pointing = threading.Lock()

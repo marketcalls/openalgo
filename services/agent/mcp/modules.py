@@ -43,7 +43,11 @@ Data shapes (frozen dataclasses)
 ``module_version``, ``default_enabled``, ``logo`` (a :class:`ModuleLogo` or
 None), ``logo_notice`` ("" without a logo), ``servers`` (a tuple of
 :class:`ModuleServer`), ``examples`` (tool name to the JSON text of its example
-arguments) and ``path``.
+arguments) and ``path``. The connector page's own fields, each "" or empty
+when the manifest leaves it out: ``name`` (the display name; the vendor's when
+unset), ``summary`` (one line for the card), ``description`` (the Overview
+text), ``highlights`` (a tuple of :class:`ModuleHighlight`) and ``category``
+(one of :data:`CATEGORIES`). Every one is plain text, shown as is.
 
 :class:`ModuleServer`: ``slug``, ``vendor``, ``key``, ``title``,
 ``description``, ``use_for``, ``caveats``, ``url``, ``host`` (the pinned host,
@@ -57,11 +61,16 @@ OpenAlgo never exposes or calls). ``tool_names``, ``read_tools``,
 ``spec_kwargs()`` gives the keyword arguments of an ``McpServerSpec`` that
 offers exactly the exposed tools.
 
-:class:`ModuleTool`: ``name`` and ``access`` (``read`` or ``write``). Trust
-comes from ``access`` alone: a ``read`` tool runs without approval, a ``write``
-tool only through ``request_mcp_action`` and the trader's confirmation. A
-manifest tool marked ``hidden`` is not a :class:`ModuleTool` at all. A
-server's own annotations are never read.
+:class:`ModuleTool`: ``name``, ``access`` (``read`` or ``write``) and
+``title`` (the name the Permissions tab shows; "" to show ``name``). A
+``read`` tool runs without approval until the trader sets it otherwise; a
+``write`` tool always asks first or is blocked, and runs only through
+``request_mcp_action`` and the trader's confirmation. A manifest tool marked
+``hidden`` is not a :class:`ModuleTool` at all. A server's own annotations
+are never read.
+
+:class:`ModuleHighlight`: ``title`` and ``text``, one point the Overview
+lists.
 
 :class:`ModuleAuth`: ``kind`` (``none`` or ``header``), and for ``header``
 the ``header_name``, ``label`` and ``help`` the trader is shown. A manifest
@@ -106,7 +115,9 @@ __all__ = [
     "MODULES_DIR",
     "NSE_SLUG",
     "ConnectorModule",
+    "CATEGORIES",
     "ModuleAuth",
+    "ModuleHighlight",
     "ModuleInvalid",
     "ModuleLogo",
     "ModuleScan",
@@ -295,7 +306,21 @@ _TOP_REQUIRED = (
     "default_enabled",
     "servers",
 )
-_TOP_OPTIONAL = ("logo", "logo_notice")
+_TOP_OPTIONAL = (
+    "logo",
+    "logo_notice",
+    "name",
+    "summary",
+    "description",
+    "highlights",
+    "category",
+)
+
+#: The categories a manifest may name, for grouping on the connectors page.
+CATEGORIES: frozenset[str] = frozenset(
+    {"market-data", "fundamentals", "news", "research", "analytics", "alerts", "other"}
+)
+MAX_HIGHLIGHTS = 6
 _SERVER_REQUIRED = (
     "key",
     "title",
@@ -324,11 +349,22 @@ class ModuleTool:
 
     Attributes:
         name: The tool name as the server lists it.
-        access: ``read`` (runs without approval) or ``write`` (always asks).
+        access: ``read`` (runs without approval until the trader says
+            otherwise) or ``write`` (always asks first, or is blocked).
+        title: The name the settings page shows; "" to show ``name``.
     """
 
     name: str
     access: str
+    title: str = ""
+
+
+@dataclass(frozen=True)
+class ModuleHighlight:
+    """One point the connector's Overview lists. Plain text."""
+
+    title: str
+    text: str
 
 
 @dataclass(frozen=True)
@@ -407,6 +443,13 @@ class ModuleServer:
         """The tools that run only after the trader confirms."""
         return frozenset(tool.name for tool in self.tools if tool.access == ACCESS_WRITE)
 
+    def title_of(self, tool: str) -> str:
+        """The manifest's title for one tool; "" when it gives none."""
+        for item in self.tools:
+            if item.name == tool:
+                return item.title
+        return ""
+
     def access_of(self, tool: str) -> str | None:
         """The manifest's access for one tool, or None when it is not listed."""
         for item in self.tools:
@@ -458,6 +501,16 @@ class ConnectorModule:
     servers: tuple[ModuleServer, ...]
     examples: Mapping[str, str] = field(hash=False, repr=False)
     path: Path = field(compare=False, repr=False)
+    name: str = ""
+    summary: str = ""
+    description: str = ""
+    highlights: tuple[ModuleHighlight, ...] = ()
+    category: str = ""
+
+    @property
+    def display_name(self) -> str:
+        """The name the connectors page shows: the manifest's ``name``, else the vendor."""
+        return self.name or self.vendor
 
     def server(self, key: str) -> ModuleServer | None:
         """This module's server with ``key``, or None."""
@@ -671,7 +724,7 @@ def _tools(value: Any, where: str) -> tuple[tuple[ModuleTool, ...], frozenset[st
     seen: set[str] = set()
     for index, item in enumerate(value):
         place = f"{where}[{index}]"
-        _fields(item, place, ("name", "access"), ())
+        _fields(item, place, ("name", "access"), ("title",))
         name = item["name"]
         if not tool_rules.is_plain_tool_name(name):
             raise ModuleInvalid(
@@ -685,13 +738,57 @@ def _tools(value: Any, where: str) -> tuple[tuple[ModuleTool, ...], frozenset[st
         if access not in _ACCESS_LEVELS:
             raise ModuleInvalid(f"{place}.access must be read, write or hidden")
         _check_order_verbs(name, access, f"{place}:")
+        title = _text(item["title"], f"{place}.title", 80) if "title" in item else ""
         if access == ACCESS_HIDDEN:
             hidden.add(name)
         else:
-            tools.append(ModuleTool(name=name, access=access))
+            tools.append(ModuleTool(name=name, access=access, title=title))
     if not tools:
         raise ModuleInvalid(f"{where} must expose at least one read or write tool")
     return tuple(tools), frozenset(hidden)
+
+
+def _highlights(value: Any, where: str) -> tuple[ModuleHighlight, ...]:
+    if not isinstance(value, list) or not value:
+        raise ModuleInvalid(f"{where} must list at least one highlight")
+    if len(value) > MAX_HIGHLIGHTS:
+        raise ModuleInvalid(f"{where} lists more than {MAX_HIGHLIGHTS} highlights")
+    highlights: list[ModuleHighlight] = []
+    for index, item in enumerate(value):
+        place = f"{where}[{index}]"
+        _fields(item, place, ("title", "text"), ())
+        highlights.append(
+            ModuleHighlight(
+                title=_text(item["title"], f"{place}.title", 60),
+                text=_text(item["text"], f"{place}.text", 240),
+            )
+        )
+    return tuple(highlights)
+
+
+def _page_fields(manifest: Mapping[str, Any]) -> dict[str, Any]:
+    """The connector page's optional fields, each checked."""
+    where = MANIFEST
+    category = manifest.get("category")
+    if category is not None and category not in CATEGORIES:
+        raise ModuleInvalid(f"{where} category must be one of {', '.join(sorted(CATEGORIES))}")
+    return {
+        "name": _text(manifest["name"], f"{where} name", 60) if "name" in manifest else "",
+        "summary": (
+            _text(manifest["summary"], f"{where} summary", 140) if "summary" in manifest else ""
+        ),
+        "description": (
+            _text(manifest["description"], f"{where} description", 1200)
+            if "description" in manifest
+            else ""
+        ),
+        "highlights": (
+            _highlights(manifest["highlights"], f"{where} highlights")
+            if "highlights" in manifest
+            else ()
+        ),
+        "category": category or "",
+    }
 
 
 def _auth(value: Any, where: str) -> ModuleAuth:
@@ -1124,6 +1221,7 @@ def validate_module(path: Path, *, require_fixture: bool = True) -> ConnectorMod
     module_version = _module_version(manifest["module_version"])
     default_enabled = _default_enabled(manifest["default_enabled"], slug)
     logo_name, logo_notice = _logo_fields(manifest)
+    page = _page_fields(manifest)
     servers = _module_servers(manifest["servers"], slug, vendor)
 
     _check_layout(folder, logo_name)
@@ -1148,6 +1246,7 @@ def validate_module(path: Path, *, require_fixture: bool = True) -> ConnectorMod
         servers=servers,
         examples=examples,
         path=folder,
+        **page,
     )
 
 

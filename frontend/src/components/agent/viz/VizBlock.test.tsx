@@ -13,7 +13,10 @@
  * contract, and a copy drifts.
  */
 
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
+import type { ReactNode } from 'react'
+import { MemoryRouter } from 'react-router'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { OPENUI_VIZ, openUiSpec } from '@/lib/agent/viz'
@@ -53,6 +56,14 @@ vi.mock('@/hooks/useMarketStatus', () => ({
   }),
 }))
 
+function Routed({ children }: { children: ReactNode }) {
+  return (
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>{children}</MemoryRouter>
+    </QueryClientProvider>
+  )
+}
+
 function item(kind: string, spec: Record<string, unknown> = {}): AgentVizItem {
   return { kind, spec, title: 'A chart', source: 'history_service', at: 0 }
 }
@@ -68,6 +79,63 @@ describe('VizBlock', () => {
   it('renders nothing, and says nothing, for a kind it does not know', () => {
     for (const kind of ['sankey', '', 'CANDLES', 'openui ', 'live', 'live_quote']) {
       const { container } = render(<VizBlock item={item(kind, { anything: true })} />)
+      expect(container).toBeEmptyDOMElement()
+    }
+  })
+
+  it("asks for a connector's sign-in, offering it here and on its page", () => {
+    render(
+      <Routed>
+        <VizBlock
+          item={item('connector_sign_in', {
+            key: 'acme',
+            title: 'Acme research',
+            state: 'needs_sign_in',
+            page: '/agent/config/connectors/custom/acme',
+          })}
+        />
+      </Routed>
+    )
+
+    expect(
+      screen.getByText(/Acme research needs you to sign in before the agent can use it/)
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled()
+    expect(screen.getByRole('link', { name: "Open the connector's page" })).toHaveAttribute(
+      'href',
+      '/agent/config/connectors/custom/acme'
+    )
+  })
+
+  it('says a sign-in expired, and offers Reconnect', () => {
+    render(
+      <Routed>
+        <VizBlock
+          item={item('connector_sign_in', {
+            title: 'Acme research',
+            state: 'expired',
+            page: '/agent/config/connectors/custom/acme',
+          })}
+        />
+      </Routed>
+    )
+
+    expect(screen.getByText(/OpenAlgo lost access to Acme research/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Reconnect Acme research' })).toBeInTheDocument()
+  })
+
+  it('draws no sign-in card for a page that is not a connector page', () => {
+    for (const page of [
+      'https://evil.example/agent/config/connectors/custom/acme',
+      '/agent/config/connectors/custom/../../logout',
+      '/agent/config/models',
+      42,
+    ]) {
+      const { container } = render(
+        <Routed>
+          <VizBlock item={item('connector_sign_in', { title: 'Acme', page })} />
+        </Routed>
+      )
       expect(container).toBeEmptyDOMElement()
     }
   })

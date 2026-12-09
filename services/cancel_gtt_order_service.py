@@ -161,25 +161,26 @@ def cancel_gtt_order(
 
     # API-based auth
     if api_key and not (auth_token and broker):
-        from database.auth_db import get_order_mode, verify_api_key
+        from services.order_router_service import refuse_unless_auto
 
         if not get_analyze_mode():
-            user_id = verify_api_key(api_key)
-            if user_id:
-                order_mode = get_order_mode(user_id)
-                if order_mode == "semi_auto":
-                    error_response = {
-                        "status": "error",
-                        "message": "Cancel GTT order is not allowed in Semi-Auto mode. Switch to Auto mode.",
-                    }
-                    logger.warning(f"Cancel GTT blocked for user {user_id} (semi-auto mode)")
-                    bus.publish(GTTCancelFailedEvent(
-                        mode="live", api_type=API_TYPE,
-                        trigger_id=trigger_id, error_message=error_response["message"],
-                        request_data=original_data, response_data=error_response,
-                        api_key=api_key,
-                    ))
-                    return False, error_response, 403
+
+            def publish_refusal(error_response: dict[str, Any]) -> None:
+                bus.publish(GTTCancelFailedEvent(
+                    mode="live", api_type=API_TYPE,
+                    trigger_id=trigger_id, error_message=error_response["message"],
+                    request_data=original_data, response_data=error_response,
+                    api_key=api_key,
+                ))
+
+            refused = refuse_unless_auto(
+                api_key,
+                API_TYPE,
+                "Cancel GTT order is not allowed in Semi-Auto mode. Switch to Auto mode.",
+                publish_refusal,
+            )
+            if refused is not None:
+                return refused
 
         AUTH_TOKEN, broker_name = get_auth_token_broker(api_key)
         if AUTH_TOKEN is None:

@@ -68,6 +68,8 @@ class FakeOAuthServer:
     - ``oauth``: the MCP endpoint wants a bearer token (default True).
     - ``metadata``: serve the well-known documents (default: ``oauth``).
     - ``api_key``: the MCP endpoint wants ``X-Api-Key`` with this value.
+    - ``key_challenge``: the scheme its refusal of a missing key names
+      (default ``ApiKey``), or empty to send no ``WWW-Authenticate``.
     - ``challenge``: the 401 names the resource metadata (default True).
     - ``refuse_status``: the status of a refusal at the MCP endpoint (401).
     - ``expires_in``: access token lifetime in seconds, or None for none.
@@ -75,6 +77,8 @@ class FakeOAuthServer:
     - ``rotate_refresh``: a refresh answers with a new refresh token.
     - ``no_registration``: advertise no registration endpoint.
     - ``client_id_metadata_document``: advertise CIMD support.
+    - ``authorization_server``: the issuer its resource metadata names, for a
+      server whose sign-in moved to another service (default: its own).
     - ``register_refusal``: ``(status, description or None, retry_after or None)``.
     - ``register_confidential``: registration issues a client secret.
     - ``token_auth_methods``: the advertised list, or None to leave it out.
@@ -91,6 +95,7 @@ class FakeOAuthServer:
         self.oauth: bool = knobs.pop("oauth", True)
         self.metadata: bool = knobs.pop("metadata", self.oauth)
         self.api_key: str | None = knobs.pop("api_key", None)
+        self.key_challenge: str = knobs.pop("key_challenge", "ApiKey")
         self.challenge: bool = knobs.pop("challenge", True)
         self.refuse_status: int = knobs.pop("refuse_status", 401)
         self.expires_in: int | None = knobs.pop("expires_in", 3600)
@@ -98,6 +103,7 @@ class FakeOAuthServer:
         self.rotate_refresh: bool = knobs.pop("rotate_refresh", True)
         self.no_registration: bool = knobs.pop("no_registration", False)
         self.client_id_metadata_document: bool = knobs.pop("client_id_metadata_document", False)
+        self.authorization_server: str | None = knobs.pop("authorization_server", None)
         self.register_refusal: tuple[int, str | None, str | None] | None = knobs.pop(
             "register_refusal", None
         )
@@ -258,7 +264,7 @@ class FakeOAuthServer:
     def _protected_resource(self) -> dict[str, Any]:
         return {
             "resource": self.url,
-            "authorization_servers": [self.issuer],
+            "authorization_servers": [self.authorization_server or self.issuer],
             "scopes_supported": ["mcp:tools"],
         }
 
@@ -288,12 +294,12 @@ class FakeOAuthServer:
         return _reply(
             self.refuse_status,
             {"error": "unauthorized"},
-            {"WWW-Authenticate": challenge},
+            {"WWW-Authenticate": challenge} if challenge else {},
         )
 
     def _mcp(self, headers: Any, body: bytes) -> Reply:
         if self.api_key is not None and headers.get("X-Api-Key") != self.api_key:
-            return self._unauthorized("Bearer" if self.metadata else "ApiKey")
+            return self._unauthorized("Bearer" if self.metadata else self.key_challenge)
         if self.oauth:
             value = headers.get("Authorization") or ""
             token = value[7:] if value.startswith("Bearer ") else ""
@@ -337,6 +343,14 @@ class FakeOAuthServer:
         return _reply(
             200, {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32601, "message": "no"}}
         )
+
+    def add_client(self, client_id: str, redirect_uri: str, secret: str | None = None) -> None:
+        """A client the trader created at the service, as its console does."""
+        client: dict[str, Any] = {"client_id": client_id, "redirect_uris": [redirect_uri]}
+        if secret is not None:
+            client["client_secret"] = secret
+        with self._lock:
+            self._clients[client_id] = client
 
     def _register(self, body: dict[str, Any]) -> Reply:
         with self._lock:
