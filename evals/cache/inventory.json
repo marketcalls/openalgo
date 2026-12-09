@@ -1,0 +1,1764 @@
+{
+ "caches": [
+  {
+   "id": "blueprints/agent.py:_backup_runs",
+   "role": "state",
+   "why": "Which backup run answers each engine run; the page's own record, not a copy."
+  },
+  {
+   "id": "blueprints/chart_sync.py:_paused_log",
+   "role": "throttle",
+   "why": "A log-once gate for paused saves."
+  },
+  {
+   "id": "blueprints/mcp_http.py:_scope_quota",
+   "role": "throttle",
+   "why": "A sliding-window quota per token and scope."
+  },
+  {
+   "id": "blueprints/python_strategy.py:RUNNING_STRATEGIES",
+   "role": "registry",
+   "why": "The strategy processes this server started."
+  },
+  {
+   "id": "blueprints/python_strategy.py:STRATEGY_CONFIGS",
+   "role": "state",
+   "why": "Strategy configurations, owned here and saved to their JSON file by save_configs."
+  },
+  {
+   "id": "blueprints/websocket_example.py:socketio_subscribers",
+   "role": "registry",
+   "why": "Socket.IO subscribers by session id."
+  },
+  {
+   "id": "broker/*/api/data.py:_WS_REGISTRY",
+   "role": "registry",
+   "why": "The live market-data websocket of each broker session."
+  },
+  {
+   "id": "broker/*/api/order_api.py:_POSITION_BOOK",
+   "role": "cache",
+   "owner": "broker order api",
+   "holds": "account",
+   "ttl_s": 1.0,
+   "maxsize": 64,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    ":module"
+   ],
+   "crosses_processes": false,
+   "writers": [
+    "{path}:place_smartorder_api"
+   ]
+  },
+  {
+   "id": "broker/*/api/order_api.py:_position_cache",
+   "role": "cache",
+   "owner": "broker order api",
+   "holds": "account",
+   "ttl_s": 1.0,
+   "maxsize": 64,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    ":module"
+   ],
+   "crosses_processes": false,
+   "writers": [
+    "{path}:place_smartorder_api"
+   ]
+  },
+  {
+   "id": "broker/*/api/rate_limiter.py:_last_call_time",
+   "role": "throttle",
+   "why": "One pacing clock per API host."
+  },
+  {
+   "id": "broker/*/streaming/*_adapter.py:*WebSocketAdapter.market_cache",
+   "role": "storage",
+   "why": "An instance of its module's MarketDataCache; its entries are classified at MarketDataCache._cache."
+  },
+  {
+   "id": "broker/*/streaming/*_adapter.py:MarketDataCache._cache",
+   "role": "cache",
+   "owner": "broker streaming adapter",
+   "holds": "market-data",
+   "ttl_s": null,
+   "maxsize": "one entry per subscribed instrument; unsubscribe drops it",
+   "lock": "self._lock",
+   "invalidated_by": [
+    ":module"
+   ],
+   "crosses_processes": false
+  },
+  {
+   "id": "broker/aliceblue/api/order_api.py:_symbol_locks",
+   "role": "locks",
+   "why": "One smart-order lock per symbol, dropped when unused."
+  },
+  {
+   "id": "broker/arrow/api/data.py:_INDEX_QUOTE_NAMES",
+   "role": "cache",
+   "owner": "arrow quotes",
+   "holds": "symbols",
+   "ttl_s": null,
+   "maxsize": "index tokens only, a closed set of a few dozen",
+   "lock": null,
+   "invalidated_by": [],
+   "crosses_processes": false,
+   "why_no_invalidation": "The quote name an index answers to is a property of the broker's API, found by probing."
+  },
+  {
+   "id": "broker/definedge/api/data.py:_oi_cache",
+   "role": "cache",
+   "owner": "definedge quotes",
+   "holds": "market-data",
+   "ttl_s": 60,
+   "maxsize": 4096,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false
+  },
+  {
+   "id": "broker/dhan_sandbox/api/data.py:BrokerData._spot_hint_cache",
+   "role": "cache",
+   "owner": "dhan sandbox data",
+   "holds": "derived",
+   "ttl_s": null,
+   "maxsize": null,
+   "lock": null,
+   "invalidated_by": [],
+   "crosses_processes": false,
+   "why_no_invalidation": "Spot hints come from the strike list of the master contract, read once per BrokerData, which lives for one request."
+  },
+  {
+   "id": "broker/dhan_sandbox/streaming/dhan_sandbox_adapter.py:Dhan_sandboxWebSocketAdapter._spot_hint_cache",
+   "role": "cache",
+   "owner": "dhan sandbox streaming",
+   "holds": "derived",
+   "ttl_s": null,
+   "maxsize": null,
+   "lock": null,
+   "invalidated_by": [],
+   "crosses_processes": false,
+   "why_no_invalidation": "Spot hints come from the master contract's strike list; a new contract starts a new adapter."
+  },
+  {
+   "id": "broker/fyers/api/funds.py:_cache",
+   "role": "cache",
+   "owner": "fyers funds",
+   "holds": "account",
+   "ttl_s": 60,
+   "maxsize": null,
+   "lock": "_lock",
+   "invalidated_by": [],
+   "crosses_processes": false
+  },
+  {
+   "id": "broker/fyers/api/funds.py:_rate_limit",
+   "role": "throttle",
+   "why": "Backoff after a 429, per token."
+  },
+  {
+   "id": "broker/fyers/streaming/fyers_websocket_adapter.py:FyersWebSocketAdapter.last_data_cache",
+   "role": "throttle",
+   "why": "Drops a tick identical to the last one published."
+  },
+  {
+   "id": "broker/groww/streaming/groww_adapter.py:_GrowwMarketCache._cache",
+   "role": "cache",
+   "owner": "groww streaming adapter",
+   "holds": "market-data",
+   "ttl_s": null,
+   "maxsize": "one entry per subscribed instrument; unsubscribe drops it",
+   "lock": "self._lock",
+   "invalidated_by": [
+    ":module"
+   ],
+   "crosses_processes": false
+  },
+  {
+   "id": "broker/hdfcsecurities/mapping/order_data.py:_UNDERLYING_NAME_CACHE",
+   "role": "cache",
+   "owner": "hdfcsecurities order mapping",
+   "holds": "symbols",
+   "ttl_s": 3600,
+   "maxsize": 2048,
+   "lock": "_UNDERLYING_NAME_LOCK",
+   "invalidated_by": [],
+   "crosses_processes": false,
+   "why_no_invalidation": "Underlying names are fixed for the trading day; the hour TTL covers a master contract reload."
+  },
+  {
+   "id": "broker/hdfcsky/api/data.py:BrokerData._CHART_SYMBOL_CACHE",
+   "role": "cache",
+   "owner": "hdfcsky history",
+   "holds": "symbols",
+   "ttl_s": null,
+   "maxsize": "indices only: (exchange, symbol) of a closed set",
+   "lock": null,
+   "invalidated_by": [],
+   "crosses_processes": false,
+   "why_no_invalidation": "Which symbol form returns candles is a property of the broker's API."
+  },
+  {
+   "id": "broker/iiflcapital/streaming/iiflcapital_websocket.py:IiflcapitalWebSocket._oi_cache",
+   "role": "cache",
+   "owner": "iiflcapital streaming",
+   "holds": "market-data",
+   "ttl_s": null,
+   "maxsize": "one entry per subscribed instrument; unsubscribe drops it",
+   "lock": null,
+   "invalidated_by": [
+    {
+     "by": "broker/iiflcapital/streaming/iiflcapital_websocket.py:IiflcapitalWebSocket.unsubscribe_instruments"
+    }
+   ],
+   "crosses_processes": false
+  },
+  {
+   "id": "broker/indmoney/api/data.py:_BAD_SCRIP_CODES",
+   "role": "cache",
+   "owner": "indmoney quotes",
+   "holds": "external",
+   "ttl_s": 300,
+   "maxsize": null,
+   "lock": "_bad_scrip_lock",
+   "invalidated_by": [
+    ":module"
+   ],
+   "crosses_processes": false
+  },
+  {
+   "id": "broker/indmoney/api/rate_limiter.py:_daily",
+   "role": "throttle",
+   "why": "Daily request counts per bucket."
+  },
+  {
+   "id": "broker/indmoney/api/rate_limiter.py:_next_free",
+   "role": "throttle",
+   "why": "When each bucket may send its next request."
+  },
+  {
+   "id": "broker/indmoney/streaming/indmoney_order_adapter.py:_ID_CACHE",
+   "role": "cache",
+   "owner": "indmoney order stream",
+   "holds": "derived",
+   "ttl_s": 86400,
+   "maxsize": 4096,
+   "lock": "_ID_CACHE_LOCK",
+   "invalidated_by": [],
+   "crosses_processes": false,
+   "why_no_invalidation": "An order id's canonical form never changes."
+  },
+  {
+   "id": "broker/indmoney/streaming/indmoney_order_adapter.py:_id_refresh_attempts",
+   "role": "throttle",
+   "why": "When each unknown order id last caused an order book refresh."
+  },
+  {
+   "id": "broker/kotak/api/order_api.py:_holding_cost_cache",
+   "role": "cache",
+   "owner": "kotak positions",
+   "holds": "account",
+   "ttl_s": 300,
+   "maxsize": 8,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false,
+   "order_invalidation_exempt": "Holdings averagePrice of a carried leg does not move intraday; today's trades are positions, not holdings."
+  },
+  {
+   "id": "broker/kotak/streaming/kotak_adapter.py:KotakWebSocketAdapter._depth_cache",
+   "role": "cache",
+   "owner": "kotak streaming",
+   "holds": "market-data",
+   "ttl_s": null,
+   "maxsize": "one entry per subscribed instrument; unsubscribe drops it",
+   "lock": "self._lock",
+   "invalidated_by": [
+    ":module"
+   ],
+   "crosses_processes": false
+  },
+  {
+   "id": "broker/kotak/streaming/kotak_adapter.py:KotakWebSocketAdapter._ltp_cache",
+   "role": "cache",
+   "owner": "kotak streaming",
+   "holds": "market-data",
+   "ttl_s": null,
+   "maxsize": "one entry per subscribed instrument; unsubscribe drops it",
+   "lock": "self._lock",
+   "invalidated_by": [
+    ":module"
+   ],
+   "crosses_processes": false
+  },
+  {
+   "id": "broker/kotak/streaming/kotak_adapter.py:KotakWebSocketAdapter._quote_cache",
+   "role": "cache",
+   "owner": "kotak streaming",
+   "holds": "market-data",
+   "ttl_s": null,
+   "maxsize": "one entry per subscribed instrument; unsubscribe drops it",
+   "lock": "self._lock",
+   "invalidated_by": [
+    ":module"
+   ],
+   "crosses_processes": false
+  },
+  {
+   "id": "broker/nubra/streaming/nubra_adapter.py:NubraWebSocketAdapter.ohlcv_cache",
+   "role": "cache",
+   "owner": "nubra streaming",
+   "holds": "market-data",
+   "ttl_s": null,
+   "maxsize": null,
+   "lock": "self.lock",
+   "invalidated_by": [
+    ":module"
+   ],
+   "crosses_processes": false
+  },
+  {
+   "id": "broker/samco/streaming/samco_adapter.py:SamcoWebSocketAdapter._index_listing_cache",
+   "role": "cache",
+   "owner": "samco streaming",
+   "holds": "symbols",
+   "ttl_s": null,
+   "maxsize": "index symbols only, a closed set",
+   "lock": null,
+   "invalidated_by": [],
+   "crosses_processes": false,
+   "why_no_invalidation": "An index's listing id is fixed by the exchange."
+  },
+  {
+   "id": "broker/tradesmart/api/data.py:_REGISTRY",
+   "role": "registry",
+   "why": "The live quote stream of each bearer token."
+  },
+  {
+   "id": "broker/tradesmart/api/data.py:_index_tsym_cache",
+   "role": "cache",
+   "owner": "tradesmart history",
+   "holds": "symbols",
+   "ttl_s": 86400,
+   "maxsize": 64,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false,
+   "why_no_invalidation": "An index's chart name changes only when the broker renames it; a day's TTL covers that."
+  },
+  {
+   "id": "broker/zerodha/api/gtt_api.py:_CANCELLED",
+   "role": "state",
+   "why": "The only record of GTTs this instance cancelled: Kite reads them by id but leaves them out of its list."
+  },
+  {
+   "id": "database/agent_db.py:_Unreadable.seen",
+   "role": "throttle",
+   "why": "Names each unreadable secret in the log once an hour."
+  },
+  {
+   "id": "database/agent_db.py:_settings_cache",
+   "role": "cache",
+   "owner": "agent settings store",
+   "holds": "permission",
+   "ttl_s": 300,
+   "maxsize": 64,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    {
+     "by": "database/agent_db.py:set_setting"
+    },
+    {
+     "by": "database/agent_db.py:delete_setting"
+    }
+   ],
+   "crosses_processes": false,
+   "writers": [
+    "database/agent_db.py:set_setting",
+    "database/agent_db.py:delete_setting"
+   ]
+  },
+  {
+   "id": "database/auth_db.py:_decrypt_failure_fingerprints",
+   "role": "throttle",
+   "why": "Logs each undecryptable token once an hour."
+  },
+  {
+   "id": "database/auth_db.py:_session_revocation_cache",
+   "role": "cache",
+   "owner": "sessions",
+   "holds": "auth",
+   "ttl_s": 60,
+   "maxsize": 64,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    {
+     "by": "database/auth_db.py:_record_revocation"
+    }
+   ],
+   "crosses_processes": false,
+   "writers": [
+    "database/auth_db.py:revoke_all_sessions",
+    "database/auth_db.py:revoke_pre_broker_sessions"
+   ]
+  },
+  {
+   "id": "database/auth_db.py:auth_cache",
+   "role": "cache",
+   "owner": "broker sessions",
+   "holds": "auth",
+   "ttl_s": "until the next SESSION_EXPIRY_TIME, computed once at import",
+   "maxsize": 1024,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "database/auth_db.py:_store_auth",
+    "database/auth_db.py:invalidate_user_cache",
+    "database/auth_db.py:invalidate_user_auth_cache"
+   ],
+   "crosses_processes": true,
+   "reached_by": [
+    {
+     "by": "websocket_proxy/server.py:WebSocketProxy._handle_cache_invalidation",
+     "publisher": "database/cache_invalidation.py:publish_all_cache_invalidation"
+    }
+   ],
+   "writers": [
+    "database/auth_db.py:upsert_auth",
+    "database/auth_db.py:upsert_api_key"
+   ]
+  },
+  {
+   "id": "database/auth_db.py:broker_cache",
+   "role": "cache",
+   "owner": "broker sessions",
+   "holds": "auth",
+   "ttl_s": 3000,
+   "maxsize": 1024,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "database/auth_db.py:_store_auth",
+    "database/auth_db.py:invalidate_user_cache"
+   ],
+   "crosses_processes": true,
+   "reached_by": [
+    {
+     "by": "websocket_proxy/server.py:WebSocketProxy._handle_cache_invalidation",
+     "publisher": "database/cache_invalidation.py:publish_all_cache_invalidation"
+    }
+   ],
+   "writers": [
+    "database/auth_db.py:upsert_auth",
+    "database/auth_db.py:upsert_api_key"
+   ],
+   "documented": [
+    {
+     "where": "docs/design/04-cache-architecture/README.md",
+     "says": "| `broker_cache` | 50 minutes |"
+    },
+    {
+     "where": "docs/audit/CACHE_AUDIT.md",
+     "says": "`broker_cache` | `database/auth_db.py:119` | 1024 | 3000s (~50 min)"
+    }
+   ]
+  },
+  {
+   "id": "database/auth_db.py:feed_token_cache",
+   "role": "cache",
+   "owner": "broker sessions",
+   "holds": "auth",
+   "ttl_s": "until the next SESSION_EXPIRY_TIME, computed once at import",
+   "maxsize": 1024,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "database/auth_db.py:_store_auth",
+    "database/auth_db.py:invalidate_user_cache",
+    "database/auth_db.py:invalidate_user_auth_cache"
+   ],
+   "crosses_processes": true,
+   "reached_by": [
+    {
+     "by": "websocket_proxy/server.py:WebSocketProxy._handle_cache_invalidation",
+     "publisher": "database/cache_invalidation.py:publish_all_cache_invalidation"
+    }
+   ],
+   "writers": [
+    "database/auth_db.py:upsert_auth"
+   ]
+  },
+  {
+   "id": "database/auth_db.py:invalid_api_key_cache",
+   "role": "cache",
+   "owner": "API keys",
+   "holds": "auth",
+   "ttl_s": 300,
+   "maxsize": 512,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "database/auth_db.py:invalidate_user_cache"
+   ],
+   "crosses_processes": true,
+   "reached_by": [
+    {
+     "by": "websocket_proxy/server.py:WebSocketProxy._handle_cache_invalidation",
+     "publisher": "database/cache_invalidation.py:publish_all_cache_invalidation"
+    }
+   ],
+   "writers": [
+    "database/auth_db.py:upsert_api_key"
+   ],
+   "documented": [
+    {
+     "where": "database/auth_db.py:verify_api_key",
+     "says": "Invalid keys cached for 5min"
+    },
+    {
+     "where": "docs/design/04-cache-architecture/README.md",
+     "says": "| `invalid_api_key_cache` | 5 minutes |"
+    }
+   ]
+  },
+  {
+   "id": "database/auth_db.py:order_mode_cache",
+   "role": "cache",
+   "owner": "order approval mode",
+   "holds": "mode",
+   "ttl_s": 60,
+   "maxsize": 128,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "database/auth_db.py:invalidate_user_cache"
+   ],
+   "crosses_processes": false,
+   "writers": [
+    "database/auth_db.py:update_order_mode"
+   ]
+  },
+  {
+   "id": "database/auth_db.py:verified_api_key_cache",
+   "role": "cache",
+   "owner": "API keys",
+   "holds": "auth",
+   "ttl_s": 36000,
+   "maxsize": 1024,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "database/auth_db.py:invalidate_user_cache"
+   ],
+   "crosses_processes": true,
+   "reached_by": [
+    {
+     "by": "websocket_proxy/server.py:WebSocketProxy._handle_cache_invalidation",
+     "publisher": "database/cache_invalidation.py:publish_all_cache_invalidation"
+    }
+   ],
+   "writers": [
+    "database/auth_db.py:upsert_api_key"
+   ],
+   "documented": [
+    {
+     "where": "database/auth_db.py:verify_api_key",
+     "says": "Valid keys cached for 1hr"
+    },
+    {
+     "where": "docs/design/04-cache-architecture/README.md",
+     "says": "| `verified_api_key_cache` | 10 hours |"
+    },
+    {
+     "where": "docs/audit/CACHE_AUDIT.md",
+     "says": "`verified_api_key_cache` | `database/auth_db.py:123` | 1024 | 36000s (10 hr)"
+    }
+   ]
+  },
+  {
+   "id": "database/flow_db.py:_workflow_cache",
+   "role": "cache",
+   "owner": "flow workflows",
+   "holds": "workflow",
+   "ttl_s": 600,
+   "maxsize": 1000,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    ":module"
+   ],
+   "crosses_processes": false,
+   "writers": [
+    "database/flow_db.py:create_workflow",
+    "database/flow_db.py:update_workflow",
+    "database/flow_db.py:delete_workflow"
+   ]
+  },
+  {
+   "id": "database/flow_db.py:_workflow_webhook_cache",
+   "role": "cache",
+   "owner": "flow webhooks",
+   "holds": "permission",
+   "ttl_s": 300,
+   "maxsize": 5000,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "database/flow_db.py:regenerate_webhook_token",
+    "database/flow_db.py:delete_workflow",
+    "database/flow_db.py:clear_workflow_cache"
+   ],
+   "crosses_processes": false,
+   "writers": [
+    "database/flow_db.py:regenerate_webhook_token",
+    "database/flow_db.py:regenerate_webhook_secret",
+    "database/flow_db.py:delete_workflow",
+    "database/flow_db.py:update_workflow"
+   ]
+  },
+  {
+   "id": "database/latency_db.py:_stats_cache",
+   "role": "cache",
+   "owner": "latency dashboard",
+   "holds": "analytics",
+   "ttl_s": 60,
+   "maxsize": 16,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    {
+     "by": "database/latency_db.py:purge_old_data_logs"
+    }
+   ],
+   "crosses_processes": false
+  },
+  {
+   "id": "database/leverage_db.py:_leverage_cache",
+   "role": "cache",
+   "owner": "sandbox leverage",
+   "holds": "settings",
+   "ttl_s": 3600,
+   "maxsize": 1,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "database/leverage_db.py:set_leverage"
+   ],
+   "crosses_processes": false,
+   "writers": [
+    "database/leverage_db.py:set_leverage"
+   ]
+  },
+  {
+   "id": "database/market_calendar_db.py:_holidays_cache",
+   "role": "cache",
+   "owner": "market calendar",
+   "holds": "settings",
+   "ttl_s": 3600,
+   "maxsize": 50,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "database/market_calendar_db.py:clear_market_calendar_cache"
+   ],
+   "crosses_processes": false
+  },
+  {
+   "id": "database/market_calendar_db.py:_timings_cache",
+   "role": "cache",
+   "owner": "market calendar",
+   "holds": "settings",
+   "ttl_s": 3600,
+   "maxsize": 500,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "database/market_calendar_db.py:clear_market_calendar_cache"
+   ],
+   "crosses_processes": false
+  },
+  {
+   "id": "database/qty_freeze_db.py:_freeze_qty_cache",
+   "role": "cache",
+   "owner": "freeze quantities",
+   "holds": "symbols",
+   "ttl_s": null,
+   "maxsize": "one entry per F&O contract in the freeze table",
+   "lock": "rebind",
+   "invalidated_by": [
+    ":module"
+   ],
+   "crosses_processes": false
+  },
+  {
+   "id": "database/settings_db.py:_settings_cache",
+   "role": "cache",
+   "owner": "analyzer mode and security settings",
+   "holds": "mode",
+   "ttl_s": 3600,
+   "maxsize": 10,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "database/settings_db.py:set_analyze_mode",
+    "database/settings_db.py:set_security_settings",
+    "database/settings_db.py:clear_settings_cache"
+   ],
+   "crosses_processes": false,
+   "writers": [
+    "database/settings_db.py:set_analyze_mode",
+    "database/settings_db.py:set_security_settings"
+   ],
+   "documented": [
+    {
+     "where": "docs/audit/CACHE_AUDIT.md",
+     "says": "`_settings_cache` | `database/settings_db.py:19` | 10 | 3600s (1 hr)"
+    }
+   ]
+  },
+  {
+   "id": "database/strategy_module_db.py:_session_pnl_cache",
+   "role": "cache",
+   "owner": "strategy daily loss limit",
+   "holds": "account",
+   "ttl_s": 60,
+   "maxsize": 512,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "database/strategy_module_db.py:_forget_session_pnl"
+   ],
+   "crosses_processes": false,
+   "writers": [
+    "database/strategy_module_db.py:finish_run",
+    "database/strategy_module_db.py:reconcile_run_pnl"
+   ]
+  },
+  {
+   "id": "database/strategy_module_db.py:_webhook_token_cache",
+   "role": "cache",
+   "owner": "strategy webhooks",
+   "holds": "permission",
+   "ttl_s": 300,
+   "maxsize": 2000,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "database/strategy_module_db.py:rotate_webhook_token",
+    "database/strategy_module_db.py:delete_strategy",
+    "database/strategy_module_db.py:set_webhook_locked"
+   ],
+   "crosses_processes": false,
+   "writers": [
+    "database/strategy_module_db.py:rotate_webhook_token",
+    "database/strategy_module_db.py:delete_strategy",
+    "database/strategy_module_db.py:set_webhook_locked"
+   ]
+  },
+  {
+   "id": "database/telegram_db.py:_telegram_user_cache",
+   "role": "cache",
+   "owner": "telegram bot",
+   "holds": "permission",
+   "ttl_s": 1800,
+   "maxsize": 10000,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "database/telegram_db.py:delete_telegram_user",
+    "database/telegram_db.py:clear_telegram_cache"
+   ],
+   "crosses_processes": false,
+   "writers": [
+    "database/telegram_db.py:delete_telegram_user",
+    "database/telegram_db.py:create_or_update_telegram_user"
+   ]
+  },
+  {
+   "id": "database/telegram_db.py:_telegram_username_cache",
+   "role": "cache",
+   "owner": "telegram bot",
+   "holds": "permission",
+   "ttl_s": 1800,
+   "maxsize": 10000,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "database/telegram_db.py:delete_telegram_user",
+    "database/telegram_db.py:clear_telegram_cache"
+   ],
+   "crosses_processes": false,
+   "writers": [
+    "database/telegram_db.py:delete_telegram_user",
+    "database/telegram_db.py:create_or_update_telegram_user"
+   ]
+  },
+  {
+   "id": "database/telegram_db.py:_user_credentials_cache",
+   "role": "cache",
+   "owner": "telegram bot",
+   "holds": "auth",
+   "ttl_s": 1800,
+   "maxsize": 10000,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "database/telegram_db.py:delete_telegram_user",
+    "database/telegram_db.py:clear_telegram_cache"
+   ],
+   "crosses_processes": false,
+   "writers": [
+    "database/telegram_db.py:delete_telegram_user",
+    "database/telegram_db.py:create_or_update_telegram_user"
+   ]
+  },
+  {
+   "id": "database/telegram_db.py:_user_preferences_cache",
+   "role": "cache",
+   "owner": "telegram bot",
+   "holds": "messaging",
+   "ttl_s": 1800,
+   "maxsize": 10000,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "database/telegram_db.py:delete_telegram_user",
+    "database/telegram_db.py:clear_telegram_cache"
+   ],
+   "crosses_processes": false,
+   "writers": [
+    "database/telegram_db.py:delete_telegram_user",
+    "database/telegram_db.py:update_user_preferences"
+   ]
+  },
+  {
+   "id": "database/token_db.py:token_cache",
+   "role": "unused",
+   "why": "Exported for compatibility and never read or filled: token_db_enhanced's symbol cache answers every lookup."
+  },
+  {
+   "id": "database/token_db_backup.py:token_cache",
+   "role": "unused",
+   "why": "The module that defines it is imported by nothing."
+  },
+  {
+   "id": "database/token_db_enhanced.py:_cache_instance",
+   "role": "cache",
+   "owner": "symbol cache",
+   "holds": "symbols",
+   "ttl_s": "until the next SESSION_EXPIRY_TIME, then the database",
+   "maxsize": "one entry per master contract row",
+   "lock": "intrinsic",
+   "invalidated_by": [
+    {
+     "by": "database/token_db_enhanced.py:BrokerSymbolCache.clear_cache",
+     "via": "_snap"
+    },
+    {
+     "by": "database/token_db_enhanced.py:BrokerSymbolCache.load_all_symbols",
+     "via": "_snap"
+    }
+   ],
+   "crosses_processes": false,
+   "note": "The websocket proxy process holds an instance it never loads, so it reads the database."
+  },
+  {
+   "id": "database/traffic_db.py:_ip_ban_cache",
+   "role": "cache",
+   "owner": "IP bans",
+   "holds": "permission",
+   "ttl_s": 60,
+   "maxsize": 2048,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "database/traffic_db.py:IPBan.ban_ip",
+    "database/traffic_db.py:IPBan.unban_ip"
+   ],
+   "crosses_processes": false,
+   "writers": [
+    "database/traffic_db.py:IPBan.ban_ip",
+    "database/traffic_db.py:IPBan.unban_ip"
+   ]
+  },
+  {
+   "id": "database/user_db.py:username_cache",
+   "role": "cache",
+   "owner": "password login",
+   "holds": "auth",
+   "ttl_s": 30,
+   "maxsize": 1024,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "database/user_db.py:reset_password_with_grant"
+   ],
+   "crosses_processes": false,
+   "writers": [
+    "database/user_db.py:reset_password_with_grant",
+    "blueprints/auth.py:change_password",
+    "blueprints/auth.py:change_password_api"
+   ],
+   "documented": [
+    {
+     "where": "docs/audit/CACHE_AUDIT.md",
+     "says": "`username_cache` | `database/user_db.py:58` | 1024 | 30s"
+    }
+   ]
+  },
+  {
+   "id": "database/whatsapp_db.py:_wa_credentials_cache",
+   "role": "cache",
+   "owner": "whatsapp bot",
+   "holds": "auth",
+   "ttl_s": 1800,
+   "maxsize": 10000,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "database/whatsapp_db.py:_invalidate_user_caches"
+   ],
+   "crosses_processes": false,
+   "writers": [
+    "database/whatsapp_db.py:create_or_update_whatsapp_user",
+    "database/whatsapp_db.py:delete_whatsapp_user"
+   ]
+  },
+  {
+   "id": "database/whatsapp_db.py:_wa_preferences_cache",
+   "role": "cache",
+   "owner": "whatsapp bot",
+   "holds": "messaging",
+   "ttl_s": 1800,
+   "maxsize": 10000,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "database/whatsapp_db.py:_invalidate_user_caches"
+   ],
+   "crosses_processes": false,
+   "writers": [
+    "database/whatsapp_db.py:create_or_update_whatsapp_user",
+    "database/whatsapp_db.py:delete_whatsapp_user",
+    "database/whatsapp_db.py:update_user_preferences"
+   ]
+  },
+  {
+   "id": "database/whatsapp_db.py:_wa_user_cache",
+   "role": "cache",
+   "owner": "whatsapp bot",
+   "holds": "permission",
+   "ttl_s": 1800,
+   "maxsize": 10000,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "database/whatsapp_db.py:_invalidate_user_caches"
+   ],
+   "crosses_processes": false,
+   "writers": [
+    "database/whatsapp_db.py:create_or_update_whatsapp_user",
+    "database/whatsapp_db.py:delete_whatsapp_user"
+   ]
+  },
+  {
+   "id": "database/whatsapp_db.py:_wa_username_cache",
+   "role": "cache",
+   "owner": "whatsapp bot",
+   "holds": "permission",
+   "ttl_s": 1800,
+   "maxsize": 10000,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "database/whatsapp_db.py:_invalidate_user_caches"
+   ],
+   "crosses_processes": false,
+   "writers": [
+    "database/whatsapp_db.py:create_or_update_whatsapp_user",
+    "database/whatsapp_db.py:delete_whatsapp_user"
+   ]
+  },
+  {
+   "id": "mcp/mcpserver.py:TOOL_META",
+   "role": "table",
+   "why": "Tool metadata registered by decorators at import."
+  },
+  {
+   "id": "portfolio/data.py:_cache",
+   "role": "cache",
+   "owner": "portfolio price matrices",
+   "holds": "market-data",
+   "ttl_s": null,
+   "maxsize": 16,
+   "lock": "_cache_lock",
+   "invalidated_by": [
+    "portfolio/data.py:clear_price_cache"
+   ],
+   "crosses_processes": false
+  },
+  {
+   "id": "services/agent/channel_approvals.py:_held",
+   "role": "state",
+   "why": "Approvals waiting for an answer from a chat app."
+  },
+  {
+   "id": "services/agent/channels.py:_codes",
+   "role": "state",
+   "why": "Open pairing codes, by digest."
+  },
+  {
+   "id": "services/agent/channels.py:_locked",
+   "role": "throttle",
+   "why": "Pairing lockouts after wrong codes."
+  },
+  {
+   "id": "services/agent/channels.py:_wrong",
+   "role": "throttle",
+   "why": "Recent wrong pairing codes per user and kind."
+  },
+  {
+   "id": "services/agent/chatgpt_models.py:SUPPLEMENTAL",
+   "role": "table",
+   "why": "Model fields LiteLLM's registry lacks, written in the source."
+  },
+  {
+   "id": "services/agent/chatgpt_models.py:_live",
+   "role": "cache",
+   "owner": "ChatGPT plan models",
+   "holds": "external",
+   "ttl_s": 300,
+   "maxsize": 4,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false
+  },
+  {
+   "id": "services/agent/engines/approvals.py:_answered",
+   "role": "state",
+   "why": "Engine approval requests already answered."
+  },
+  {
+   "id": "services/agent/engines/approvals.py:_pending",
+   "role": "state",
+   "why": "Engine approval requests waiting."
+  },
+  {
+   "id": "services/agent/engines/bridge_host.py:_sessions",
+   "role": "registry",
+   "why": "Live bridge sessions."
+  },
+  {
+   "id": "services/agent/engines/chat.py:_deleted",
+   "role": "state",
+   "why": "Conversations deleted lately."
+  },
+  {
+   "id": "services/agent/engines/chat.py:_unsaved",
+   "role": "state",
+   "why": "Engine sessions that could not be written yet."
+  },
+  {
+   "id": "services/agent/engines/codex_stream.py:_given",
+   "role": "state",
+   "why": "The instructions each codex thread was last given."
+  },
+  {
+   "id": "services/agent/engines/device_login.py:_sign_ins",
+   "role": "registry",
+   "why": "Engine sign-in operations under way."
+  },
+  {
+   "id": "services/agent/engines/device_login.py:_sign_outs",
+   "role": "registry",
+   "why": "Engine sign-out operations under way."
+  },
+  {
+   "id": "services/agent/engines/models.py:_kept",
+   "role": "cache",
+   "owner": "engine models",
+   "holds": "external",
+   "ttl_s": 1800,
+   "maxsize": "one entry per engine kind, a closed set",
+   "lock": "_kept_lock",
+   "invalidated_by": [
+    "services/agent/engines/models.py:forget"
+   ],
+   "crosses_processes": false
+  },
+  {
+   "id": "services/agent/engines/run.py:_conversations",
+   "role": "registry",
+   "why": "The engine run holding each conversation."
+  },
+  {
+   "id": "services/agent/engines/run.py:_runs",
+   "role": "registry",
+   "why": "Engine processes running."
+  },
+  {
+   "id": "services/agent/engines/run.py:_tripped",
+   "role": "state",
+   "why": "Engines whose tripwire fired; authoritative until saved."
+  },
+  {
+   "id": "services/agent/engines/run.py:_trips",
+   "role": "state",
+   "why": "Tripwire counts since start."
+  },
+  {
+   "id": "services/agent/litellm_model.py:model_class",
+   "role": "cache",
+   "owner": "agent model",
+   "holds": "derived",
+   "ttl_s": null,
+   "maxsize": 1,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false
+  },
+  {
+   "id": "services/agent/live_turns.py:_turns",
+   "role": "state",
+   "why": "Turns in progress per conversation."
+  },
+  {
+   "id": "services/agent/mcp/client.py:McpClient._tools",
+   "role": "cache",
+   "owner": "MCP client",
+   "holds": "external",
+   "ttl_s": "the connector's tools_cache_ttl_s",
+   "maxsize": 1,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false,
+   "why_no_invalidation": "One client per connector spec; a changed spec makes a new client."
+  },
+  {
+   "id": "services/agent/mcp/client.py:McpClient._tools_failure",
+   "role": "cache",
+   "owner": "MCP client",
+   "holds": "external",
+   "ttl_s": "the connector's negative_cache_ttl_s",
+   "maxsize": 1,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    {
+     "by": "services/agent/mcp/client.py:McpClient.list_tools"
+    }
+   ],
+   "crosses_processes": false
+  },
+  {
+   "id": "services/agent/mcp/client.py:_clients",
+   "role": "registry",
+   "why": "One live MCP client per connector."
+  },
+  {
+   "id": "services/agent/mcp/oauth.py:_flights",
+   "role": "state",
+   "why": "Token renewals in flight."
+  },
+  {
+   "id": "services/agent/mcp/oauth.py:_flows",
+   "role": "state",
+   "why": "OAuth sign-in flows under way."
+  },
+  {
+   "id": "services/agent/mcp/oauth.py:_renewed_after_refusal",
+   "role": "state",
+   "why": "The last renewal after a refusal, per connector."
+  },
+  {
+   "id": "services/agent/mcp/oauth.py:_starting",
+   "role": "state",
+   "why": "OAuth flows being started."
+  },
+  {
+   "id": "services/agent/mcp/oauth_http.py:_tls",
+   "role": "cache",
+   "owner": "MCP OAuth HTTP",
+   "holds": "derived",
+   "ttl_s": null,
+   "maxsize": 1,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false
+  },
+  {
+   "id": "services/agent/mcp/registry.py:_cache",
+   "role": "cache",
+   "owner": "MCP connector registry",
+   "holds": "settings",
+   "ttl_s": 30,
+   "maxsize": 1,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "services/agent/mcp/registry.py:invalidate"
+   ],
+   "crosses_processes": false
+  },
+  {
+   "id": "services/agent/order_watches.py:_remembered",
+   "role": "state",
+   "why": "The last order state seen per watched order, to tell a change."
+  },
+  {
+   "id": "services/agent/routine_calls.py:_bot_orders",
+   "role": "state",
+   "why": "Orders a routine placed, so its later calls can name them."
+  },
+  {
+   "id": "services/agent/safety/risk.py:_guards",
+   "role": "state",
+   "why": "The risk guard of each session: its counters are the state."
+  },
+  {
+   "id": "services/agent/settings.py:_settings_cache",
+   "role": "cache",
+   "owner": "agent settings",
+   "holds": "permission",
+   "ttl_s": 30,
+   "maxsize": 2,
+   "lock": "_cache_lock",
+   "invalidated_by": [
+    "services/agent/settings.py:invalidate_cache"
+   ],
+   "crosses_processes": false,
+   "writers": [
+    "services/agent/settings.py:update",
+    "services/agent/settings.py:set_trading_enabled",
+    "services/agent/settings.py:set_kill_switch",
+    "services/agent/settings.py:set_require_analyzer_mode"
+   ]
+  },
+  {
+   "id": "services/agent/skills/loader.py:_CACHE",
+   "role": "cache",
+   "owner": "agent skills",
+   "holds": "derived",
+   "ttl_s": 600,
+   "maxsize": 256,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false,
+   "why_no_invalidation": "Keyed by path, mtime and size: a changed file is a new key."
+  },
+  {
+   "id": "services/agent/skills/loader.py:_WARNED",
+   "role": "throttle",
+   "why": "Warns once per version of a broken skill."
+  },
+  {
+   "id": "services/agent/stream.py:_RESUMING",
+   "role": "state",
+   "why": "Claims on paused runs being resumed."
+  },
+  {
+   "id": "services/agent/telegram_chat.py:_shared_client",
+   "role": "registry",
+   "why": "One shared HTTP client."
+  },
+  {
+   "id": "services/agent/tool_guard.py:required_arguments",
+   "role": "cache",
+   "owner": "agent tool guard",
+   "holds": "derived",
+   "ttl_s": null,
+   "maxsize": 512,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false
+  },
+  {
+   "id": "services/agent/tools/mcp.py:_results",
+   "role": "cache",
+   "owner": "MCP tool results",
+   "holds": "external",
+   "ttl_s": 300,
+   "maxsize": 1000000,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false,
+   "why_no_invalidation": "Full results kept for paging a call that already ran."
+  },
+  {
+   "id": "services/agent/turn_context.py:_generation",
+   "role": "state",
+   "why": "Generation counters that invalidate turn_context._held."
+  },
+  {
+   "id": "services/agent/turn_context.py:_held",
+   "role": "cache",
+   "owner": "bot turn context",
+   "holds": "derived",
+   "ttl_s": 3600,
+   "maxsize": 2048,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    {
+     "by": "services/agent/turn_context.py:release",
+     "via": "_generation",
+     "generation": true
+    }
+   ],
+   "crosses_processes": false
+  },
+  {
+   "id": "services/agent/voice.py:_PAUSED_AT",
+   "role": "state",
+   "why": "When each paused run began waiting."
+  },
+  {
+   "id": "services/agent/whatsapp_chat.py:_offers",
+   "role": "state",
+   "why": "Approval offers waiting in a WhatsApp chat."
+  },
+  {
+   "id": "services/alerts/channels/webhook.py:_lanes",
+   "role": "registry",
+   "why": "One delivery lane per webhook channel."
+  },
+  {
+   "id": "services/alerts/settings.py:_cache",
+   "role": "cache",
+   "owner": "alert settings",
+   "holds": "settings",
+   "ttl_s": 300,
+   "maxsize": 16,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "services/alerts/settings.py:update_settings",
+    "services/alerts/settings.py:save_webhook",
+    "services/alerts/settings.py:forget_webhook"
+   ],
+   "crosses_processes": false,
+   "writers": [
+    "services/alerts/settings.py:update_settings",
+    "services/alerts/settings.py:save_webhook",
+    "services/alerts/settings.py:forget_webhook"
+   ]
+  },
+  {
+   "id": "services/chart_sync_modules.py:_CHECK_CACHE",
+   "role": "cache",
+   "owner": "chart sync",
+   "holds": "derived",
+   "ttl_s": 86400,
+   "maxsize": 512,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "services/chart_sync_modules.py:_serve"
+   ],
+   "crosses_processes": false
+  },
+  {
+   "id": "services/chart_sync_modules.py:_HASH_CACHE",
+   "role": "cache",
+   "owner": "chart sync",
+   "holds": "derived",
+   "ttl_s": 86400,
+   "maxsize": 512,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "services/chart_sync_modules.py:_forget_hash"
+   ],
+   "crosses_processes": false
+  },
+  {
+   "id": "services/chart_sync_service.py:_check_failure_log",
+   "role": "throttle",
+   "why": "A log-once gate."
+  },
+  {
+   "id": "services/chart_sync_service.py:_devices_reading_log",
+   "role": "throttle",
+   "why": "A log-once gate."
+  },
+  {
+   "id": "services/chart_sync_service.py:_gzip_cache",
+   "role": "cache",
+   "owner": "chart sync",
+   "holds": "derived",
+   "ttl_s": 600,
+   "maxsize": 8,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false,
+   "why_no_invalidation": "Keyed by account and ETag: changed content is a new key."
+  },
+  {
+   "id": "services/chart_sync_service.py:_reading_devices",
+   "role": "cache",
+   "owner": "chart sync",
+   "holds": "derived",
+   "ttl_s": 30,
+   "maxsize": 16,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false,
+   "why_no_invalidation": "A list of devices for a log line; thirty seconds old is fine."
+  },
+  {
+   "id": "services/chart_sync_service.py:_unavailable_log",
+   "role": "throttle",
+   "why": "A log-once gate."
+  },
+  {
+   "id": "services/device_auth_service.py:_touched",
+   "role": "throttle",
+   "why": "Coalesces last-use writes per device."
+  },
+  {
+   "id": "services/device_auth_service.py:grant_cache",
+   "role": "cache",
+   "owner": "device sign-in",
+   "holds": "permission",
+   "ttl_s": 30,
+   "maxsize": 2048,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "services/device_auth_service.py:sign_out",
+    "services/device_auth_service.py:sign_out_all",
+    "services/device_auth_service.py:_rotate"
+   ],
+   "crosses_processes": true,
+   "reached_by": [
+    {
+     "by": "websocket_proxy/device_auth.py:forget_grant",
+     "publisher": "utils/device_auth/revocation_bus.py:publish_device_revoked"
+    }
+   ],
+   "writers": [
+    "services/device_auth_service.py:sign_out",
+    "services/device_auth_service.py:sign_out_all"
+   ]
+  },
+  {
+   "id": "services/flow_executor_service.py:_workflow_locks",
+   "role": "locks",
+   "why": "One execution lock per workflow, dropped when unused."
+  },
+  {
+   "id": "services/flow_executor_service.py:_workflow_subscription_owners",
+   "role": "state",
+   "why": "Who owns each workflow subscription."
+  },
+  {
+   "id": "services/flow_executor_service.py:_workflow_subscription_versions",
+   "role": "state",
+   "why": "Versions of workflow subscriptions."
+  },
+  {
+   "id": "services/flow_executor_service.py:_workflow_subscriptions",
+   "role": "state",
+   "why": "Open market-data subscriptions per workflow."
+  },
+  {
+   "id": "services/historify_service.py:_job_status_writes",
+   "role": "state",
+   "why": "Status writes in flight per job."
+  },
+  {
+   "id": "services/historify_service.py:_paused_jobs",
+   "role": "state",
+   "why": "Pause events per running job."
+  },
+  {
+   "id": "services/historify_service.py:_running_jobs",
+   "role": "registry",
+   "why": "Download jobs running."
+  },
+  {
+   "id": "services/indicator_service.py:_history_cache",
+   "role": "cache",
+   "owner": "indicators",
+   "holds": "market-data",
+   "ttl_s": 30,
+   "maxsize": 256,
+   "lock": "_history_cache_lock",
+   "invalidated_by": [
+    "services/indicator_service.py:clear_history_cache"
+   ],
+   "crosses_processes": false
+  },
+  {
+   "id": "services/indicator_service.py:_history_inflight",
+   "role": "registry",
+   "why": "History loads in flight, so callers share one."
+  },
+  {
+   "id": "services/market_data_service.py:MarketDataService.market_data_cache",
+   "role": "cache",
+   "owner": "market data service",
+   "holds": "market-data",
+   "ttl_s": null,
+   "maxsize": null,
+   "lock": "self.data_lock",
+   "invalidated_by": [
+    "services/market_data_service.py:MarketDataService.clear_cache",
+    "services/market_data_service.py:MarketDataService._cleanup_loop"
+   ],
+   "crosses_processes": false
+  },
+  {
+   "id": "services/openscript_instrument_service.py:_cache",
+   "role": "cache",
+   "owner": "openscript instruments",
+   "holds": "symbols",
+   "ttl_s": 60,
+   "maxsize": 256,
+   "lock": "_cache_lock",
+   "invalidated_by": [
+    "services/openscript_instrument_service.py:clear_instrument_facts_cache"
+   ],
+   "crosses_processes": false
+  },
+  {
+   "id": "services/openscript_runner_service.py:RUNNING_RUNS",
+   "role": "registry",
+   "why": "Openscript processes running."
+  },
+  {
+   "id": "services/option_symbol_service.py:_STRIKES_CACHE",
+   "role": "cache",
+   "owner": "option strikes",
+   "holds": "symbols",
+   "ttl_s": 3600,
+   "maxsize": 4096,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "services/option_symbol_service.py:clear_strikes_cache"
+   ],
+   "crosses_processes": false,
+   "writers": [
+    "database/master_contract_cache_hook.py:load_symbols_to_cache"
+   ]
+  },
+  {
+   "id": "services/order_update_service.py:_ADAPTERS",
+   "role": "registry",
+   "why": "The live order-update adapter per user."
+  },
+  {
+   "id": "services/sector_rotation_service.py:_CLOSES_CACHE",
+   "role": "cache",
+   "owner": "sector rotation",
+   "holds": "market-data",
+   "ttl_s": 300,
+   "maxsize": 256,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false
+  },
+  {
+   "id": "services/strategy_module/broadcast.py:_last_delta_at",
+   "role": "throttle",
+   "why": "When each strategy's last delta was admitted."
+  },
+  {
+   "id": "services/strategy_module/order_events.py:_pending_updates",
+   "role": "state",
+   "why": "Order updates held until their row exists."
+  },
+  {
+   "id": "services/strategy_module/state.py:_run_state",
+   "role": "state",
+   "why": "Each run's live state."
+  },
+  {
+   "id": "services/strategy_module/state.py:_state_locks",
+   "role": "locks",
+   "why": "One lock per run."
+  },
+  {
+   "id": "services/strategy_module/webhook.py:_new_cooling_off_cache()",
+   "role": "throttle",
+   "why": "A webhook cooling-off window."
+  },
+  {
+   "id": "services/strategy_module/webhook.py:_new_dedupe_cache()",
+   "role": "throttle",
+   "why": "A webhook duplicate window."
+  },
+  {
+   "id": "services/telegram_bot_service.py:_eventlet_installed",
+   "role": "cache",
+   "owner": "telegram bot",
+   "holds": "derived",
+   "ttl_s": null,
+   "maxsize": 1,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false
+  },
+  {
+   "id": "services/websocket_client.py:WebSocketClient.market_data_cache",
+   "role": "cache",
+   "owner": "websocket client",
+   "holds": "market-data",
+   "ttl_s": null,
+   "maxsize": "one entry per subscribed instrument; unsubscribe drops it",
+   "lock": "self.lock",
+   "invalidated_by": [
+    ":module"
+   ],
+   "crosses_processes": false
+  },
+  {
+   "id": "services/websocket_client.py:_client_instances",
+   "role": "registry",
+   "why": "One websocket client per API key."
+  },
+  {
+   "id": "services/websocket_client.py:_pending_connects",
+   "role": "registry",
+   "why": "Connects in progress per API key."
+  },
+  {
+   "id": "utils/auth_utils.py:_cutoff_refresh_pending",
+   "role": "state",
+   "why": "The master contract refresh waiting per broker."
+  },
+  {
+   "id": "utils/broker_keys.py:_logged_in_broker_cache",
+   "role": "cache",
+   "owner": "broker keys",
+   "holds": "auth",
+   "ttl_s": 10,
+   "maxsize": 1,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "utils/broker_keys.py:forget_logged_in_broker"
+   ],
+   "crosses_processes": false,
+   "writers": [
+    "database/auth_db.py:upsert_auth"
+   ]
+  },
+  {
+   "id": "utils/broker_keys.py:broker_exchanges",
+   "role": "cache",
+   "owner": "broker keys",
+   "holds": "derived",
+   "ttl_s": null,
+   "maxsize": 64,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false,
+   "why_no_invalidation": "Read from a broker plugin's plugin.json, fixed while the server runs."
+  },
+  {
+   "id": "utils/broker_keys.py:broker_type",
+   "role": "cache",
+   "owner": "broker keys",
+   "holds": "derived",
+   "ttl_s": null,
+   "maxsize": 64,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false,
+   "why_no_invalidation": "Read from a broker plugin's plugin.json, fixed while the server runs."
+  },
+  {
+   "id": "utils/chart_sync/document.py:is_private_name",
+   "role": "cache",
+   "owner": "chart sync",
+   "holds": "derived",
+   "ttl_s": null,
+   "maxsize": 4096,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false
+  },
+  {
+   "id": "utils/device_auth/freshness.py:_budget",
+   "role": "throttle",
+   "why": "The failed-attempt budget per username."
+  },
+  {
+   "id": "utils/device_auth/settings.py:_cache",
+   "role": "cache",
+   "owner": "device sign-in settings",
+   "holds": "permission",
+   "ttl_s": 30,
+   "maxsize": 1,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "utils/device_auth/settings.py:invalidate"
+   ],
+   "crosses_processes": true,
+   "reached_by": [
+    {
+     "fresh": "utils/device_auth/settings.py:read",
+     "why": "The proxy reads the settings from the database when a device authenticates."
+    }
+   ],
+   "writers": [
+    "utils/device_auth/settings.py:change"
+   ]
+  },
+  {
+   "id": "utils/device_auth/settings.py:_unreadable_logged",
+   "role": "throttle",
+   "why": "Logs an unreadable settings row once a minute."
+  },
+  {
+   "id": "utils/device_auth/tokens.py:_derived",
+   "role": "cache",
+   "owner": "device tokens",
+   "holds": "derived",
+   "ttl_s": null,
+   "maxsize": null,
+   "lock": "_cache_lock",
+   "invalidated_by": [
+    "utils/device_auth/tokens.py:_load_trusted"
+   ],
+   "crosses_processes": false,
+   "lock_free_gets": "Replaced whole under the lock by _load_trusted; a read that misses derives the key again."
+  },
+  {
+   "id": "utils/jsonl_audit.py:_locks",
+   "role": "locks",
+   "why": "One lock per audit file."
+  },
+  {
+   "id": "utils/logging.py:COMPONENT_COLORS",
+   "role": "table",
+   "why": "Colour codes filled at import."
+  },
+  {
+   "id": "utils/logging.py:LOG_COLORS",
+   "role": "table",
+   "why": "Colour codes filled at import."
+  },
+  {
+   "id": "utils/plugin_loader.py:_broker_capabilities",
+   "role": "table",
+   "why": "Broker plugin capabilities read at startup."
+  },
+  {
+   "id": "utils/shared_executors.py:_executors",
+   "role": "registry",
+   "why": "Shared thread pools by name."
+  },
+  {
+   "id": "utils/smart_order_guard.py:PositionBookCache._cache",
+   "role": "storage",
+   "why": "The storage of every PositionBookCache; each instance is classified where a broker makes it."
+  },
+  {
+   "id": "utils/stream_registry.py:_open",
+   "role": "state",
+   "why": "Open stream counts per kind."
+  },
+  {
+   "id": "utils/stream_registry.py:_peak",
+   "role": "state",
+   "why": "Peak stream counts per kind."
+  },
+  {
+   "id": "utils/trading_calendar.py:_HOLIDAY_CACHE",
+   "role": "cache",
+   "owner": "trading calendar",
+   "holds": "settings",
+   "ttl_s": 86400,
+   "maxsize": 8,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false
+  },
+  {
+   "id": "websocket_proxy/broker_factory.py:BROKER_ADAPTERS",
+   "role": "table",
+   "why": "Adapter classes registered by broker name."
+  },
+  {
+   "id": "websocket_proxy/broker_factory.py:_POOLED_ADAPTERS",
+   "role": "registry",
+   "why": "Live adapter pools per user and broker."
+  },
+  {
+   "id": "websocket_proxy/device_auth.py:_pending_uses",
+   "role": "state",
+   "why": "Device last-use writes waiting for the writer."
+  }
+ ]
+}

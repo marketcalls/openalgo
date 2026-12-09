@@ -1,1 +1,116 @@
-[]
+[
+ {
+  "id": "inventory-complete",
+  "run": "evals.cache.inventory_cases:complete",
+  "why": "A cache nobody classified has no stated owner, bound, lock or invalidation; a new one fails here until someone writes its entry, and an entry for a removed cache fails too."
+ },
+ {
+  "id": "inventory-bounds-and-ttls",
+  "run": "evals.cache.inventory_cases:facts",
+  "why": "The inventory's bounds, TTLs and lock kinds are checked against what the source fixes, so the classification cannot drift from the code."
+ },
+ {
+  "id": "inventory-locks",
+  "run": "evals.cache.inventory_cases:locks",
+  "why": "A lock that covers some uses of a cache and not others protects nothing under the gthread worker; every named lock covers every use."
+ },
+ {
+  "id": "inventory-invalidators",
+  "run": "evals.cache.inventory_cases:invalidators",
+  "why": "Every function the inventory says invalidates a cache exists and drops its entries, itself or through what it calls."
+ },
+ {
+  "id": "writers-invalidate",
+  "run": "evals.cache.inventory_cases:writers",
+  "bug_class": "stale-cache-after-change",
+  "issues": [
+   851
+  ],
+  "except": [
+   "database/user_db.py:username_cache"
+  ],
+  "why": "A function that changes what a cache holds (a login, a mode switch, a key rotation, a revoke) must reach an invalidation of it, or the old value is served until the TTL runs out."
+ },
+ {
+  "id": "password-change-clears-login-cache",
+  "run": "evals.cache.inventory_cases:writers",
+  "bug_class": "stale-cache-after-change",
+  "only": [
+   "database/user_db.py:username_cache"
+  ],
+  "why": "The login cache holds the password hash for 30 s; a password change that does not invalidate it lets the old password sign in after the change."
+ },
+ {
+  "id": "cross-process-writers-publish",
+  "run": "evals.cache.inventory_cases:cross_process",
+  "bug_class": "stale-cache-after-change",
+  "issues": [
+   765,
+   1374
+  ],
+  "except_writers": [
+   "database/auth_db.py:upsert_api_key"
+  ],
+  "why": "The websocket proxy runs in its own process with its own copy of the auth caches; every change that clears them in Flask must also reach the proxy's copy."
+ },
+ {
+  "id": "api-key-rotation-reaches-the-proxy",
+  "run": "evals.cache.inventory_cases:cross_process",
+  "bug_class": "stale-cache-after-change",
+  "only_writers": [
+   "database/auth_db.py:upsert_api_key"
+  ],
+  "why": "A rotated API key must stop working everywhere; the proxy keeps the old key verified for up to 10 hours unless the rotation is published to it.",
+  "issues": [
+   765,
+   1374
+  ]
+ },
+ {
+  "id": "account-caches-invalidated-by-orders",
+  "run": "evals.cache.inventory_cases:account_orders",
+  "bug_class": "stale-cache-after-change",
+  "issues": [
+   2275
+  ],
+  "except": [
+   "broker/fyers/api/funds.py:_cache"
+  ],
+  "why": "A funds, positions or holdings cache read right after an order must not answer from before the fill; every order path that changes the account invalidates it."
+ },
+ {
+  "id": "fyers-funds-invalidated-by-orders",
+  "run": "evals.cache.inventory_cases:account_orders",
+  "bug_class": "stale-cache-after-change",
+  "issues": [
+   2275
+  ],
+  "only": [
+   "broker/fyers/api/funds.py:_cache"
+  ],
+  "why": "Fyers funds are cached for 60 s and no order clears them, so funds read right after a fill are the funds from before it (#2275)."
+ },
+ {
+  "id": "documented-ttls",
+  "run": "evals.cache.inventory_cases:documented_ttls",
+  "except": [
+   "database/auth_db.py:broker_cache",
+   "database/auth_db.py:verified_api_key_cache"
+  ],
+  "why": "A TTL stated in a comment, a docstring or a document is what a reader relies on; each must match the TTL the code sets."
+ },
+ {
+  "id": "auth-cache-ttl-docs-match",
+  "run": "evals.cache.inventory_cases:documented_ttls",
+  "only": [
+   "database/auth_db.py:broker_cache",
+   "database/auth_db.py:verified_api_key_cache"
+  ],
+  "why": "The broker and verified API key caches' comments and docstring state 5 minutes, 24 hours and 1 hour; the TTLs are 3000 s and 36000 s, so a reader misjudges how long a change takes to show."
+ },
+ {
+  "id": "unbounded-and-unlocked",
+  "run": "evals.cache.inventory_cases:counts",
+  "why": "Counts the caches with no size bound and with no lock, so a ratchet holds each count down until it reaches zero."
+ }
+]

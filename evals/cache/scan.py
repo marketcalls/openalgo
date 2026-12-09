@@ -197,7 +197,9 @@ def _evaluate_call(node: ast.Call, constants: Mapping[str, ast.expr], depth: int
     return None
 
 
-def _evaluate_binary(node: ast.BinOp, constants: Mapping[str, ast.expr], depth: int) -> float | None:
+def _evaluate_binary(
+    node: ast.BinOp, constants: Mapping[str, ast.expr], depth: int
+) -> float | None:
     left = evaluate(node.left, constants, depth + 1)
     right = evaluate(node.right, constants, depth + 1)
     if left is None or right is None:
@@ -213,7 +215,9 @@ def _evaluate_binary(node: ast.BinOp, constants: Mapping[str, ast.expr], depth: 
     return operation() if operation else None
 
 
-def evaluate(node: ast.expr | None, constants: Mapping[str, ast.expr], depth: int = 0) -> float | None:
+def evaluate(
+    node: ast.expr | None, constants: Mapping[str, ast.expr], depth: int = 0
+) -> float | None:
     """The number an expression fixes at import, or None when the source does not fix one.
 
     Follows module constants, arithmetic, ``int``/``float``/``max``/``min``
@@ -320,22 +324,115 @@ def _assignments(module: _Module) -> Iterator[tuple[ast.stmt, ast.expr, ast.expr
             yield node, node.target, node.value
 
 
+@dataclass(frozen=True)
+class Signature:
+    """A cache class's constructor: its parameter names in order and their defaults.
+
+    ``module`` is the module whose constants the defaults are read against.
+    """
+
+    params: tuple[str, ...]
+    defaults: Mapping[str, ast.expr]
+    module: _Module | None = None
+
+
+#: Caches from libraries, by the parameter order they document.
+LIBRARY_SIGNATURES: dict[str, Signature] = {
+    "TTLCache": Signature(("maxsize", "ttl", "timer", "getsizeof"), {}),
+    "TLRUCache": Signature(("maxsize", "ttu", "timer", "getsizeof"), {}),
+    "LRUCache": Signature(("maxsize", "getsizeof"), {}),
+    "LFUCache": Signature(("maxsize", "getsizeof"), {}),
+    "FIFOCache": Signature(("maxsize", "getsizeof"), {}),
+    "RRCache": Signature(("maxsize", "choice", "getsizeof"), {}),
+}
+MAXSIZE_PARAMS: tuple[str, ...] = ("maxsize", "max_size")
+TTL_PARAMS: tuple[str, ...] = ("ttl", "ttl_s", "ttl_seconds")
+
+
+def class_signatures(modules: Iterable[_Module]) -> dict[str, Signature]:
+    """The constructor of every class named ``*Cache`` defined in ``modules``.
+
+    A name defined twice with different parameters is left out: a call to it
+    cannot be read without knowing which one it is.
+    """
+    found: dict[str, Signature] = {}
+    clashing: set[str] = set()
+    for module in modules:
+        for node in ast.walk(module.tree):
+            if not isinstance(node, ast.ClassDef) or not node.name.endswith("Cache"):
+                continue
+            signature = _init_signature(node, module)
+            before = found.get(node.name)
+            if before is not None and before.params != signature.params:
+                clashing.add(node.name)
+            found[node.name] = signature
+    return {name: sig for name, sig in found.items() if name not in clashing}
+
+
+def _init_signature(node: ast.ClassDef, module: _Module) -> Signature:
+    init = next(
+        (
+            item
+            for item in node.body
+            if isinstance(item, ast.FunctionDef) and item.name == "__init__"
+        ),
+        None,
+    )
+    if init is None:
+        return Signature((), {}, module)
+    positional = [*init.args.posonlyargs, *init.args.args][1:]
+    params = tuple(arg.arg for arg in positional)
+    defaults = dict(
+        zip(params[len(params) - len(init.args.defaults) :], init.args.defaults, strict=True)
+    )
+    for arg, default in zip(init.args.kwonlyargs, init.args.kw_defaults, strict=True):
+        params += (arg.arg,)
+        if default is not None:
+            defaults[arg.arg] = default
+    return Signature(params, defaults, module)
+
+
+def _passed(call: ast.Call, signature: Signature, names: Sequence[str]) -> ast.expr | None:
+    """The argument a call gives the first parameter in ``names``, or None."""
+    for item in call.keywords:
+        if item.arg in names:
+            return item.value
+    for index, param in enumerate(signature.params):
+        if param in names and index < len(call.args):
+            return call.args[index]
+    return None
+
+
+def _parameter(
+    module: _Module, call: ast.Call, signature: Signature, names: Sequence[str]
+) -> tuple[str | None, float | None, bool]:
+    """(source text, value, whether the class takes the parameter at all)."""
+    if not any(name in signature.params for name in names):
+        return None, None, False
+    given = _passed(call, signature, names)
+    if given is not None:
+        return ast.unparse(given), evaluate(given, module.constants), True
+    default = next((signature.defaults[n] for n in names if n in signature.defaults), None)
+    if default is None:
+        return None, None, True
+    constants = signature.module.constants if signature.module is not None else {}
+    return f"default {ast.unparse(default)}", evaluate(default, constants), True
+
+
 def _bounds(
-    module: _Module, kind: str, value: ast.expr
+    module: _Module, kind: str, value: ast.expr, signatures: Mapping[str, Signature]
 ) -> tuple[str | None, str | None, float | None, float | None]:
     if not isinstance(value, ast.Call) or not kind.endswith("Cache"):
         return None, None, (math.inf if kind else None), None
-    maxsize = _argument(value, "maxsize", 0)
-    ttl = _argument(value, "ttl", 1)
-    return (
-        ast.unparse(maxsize) if maxsize is not None else None,
-        ast.unparse(ttl) if ttl is not None else None,
-        evaluate(maxsize, module.constants),
-        evaluate(ttl, module.constants),
-    )
+    signature = signatures.get(kind) or LIBRARY_SIGNATURES.get(kind)
+    if signature is None:
+        return None, None, None, None
+    maxsize, maxsize_value, _ = _parameter(module, value, signature, MAXSIZE_PARAMS)
+    ttl, ttl_value, _ = _parameter(module, value, signature, TTL_PARAMS)
+    return maxsize, ttl, maxsize_value, ttl_value
 
 
-def _from_assignments(module: _Module) -> Iterator[FoundCache]:
+def _from_assignments(module: _Module, signatures: Mapping[str, Signature]) -> Iterator[FoundCache]:
     for statement, target, value in _assignments(module):
         identity = _target_identity(module, statement, target)
         if identity is None:
@@ -344,7 +441,7 @@ def _from_assignments(module: _Module) -> Iterator[FoundCache]:
         kind = _wanted(value, scope, name)
         if kind is None:
             continue
-        maxsize, ttl, maxsize_value, ttl_value = _bounds(module, kind, value)
+        maxsize, ttl, maxsize_value, ttl_value = _bounds(module, kind, value, signatures)
         last = getattr(statement, "end_lineno", statement.lineno) or statement.lineno
         yield FoundCache(
             id=f"{module.path}:{qualname}",
@@ -361,14 +458,14 @@ def _from_assignments(module: _Module) -> Iterator[FoundCache]:
         )
 
 
-def _from_returns(module: _Module) -> Iterator[FoundCache]:
+def _from_returns(module: _Module, signatures: Mapping[str, Signature]) -> Iterator[FoundCache]:
     for node in ast.walk(module.tree):
         if isinstance(node, ast.Return) and node.value is not None:
             if not _is_cache_constructor(node.value):
                 continue
             kind = str(_call_name(node.value))
             scopes = _scope_names(module, node)
-            maxsize, ttl, maxsize_value, ttl_value = _bounds(module, kind, node.value)
+            maxsize, ttl, maxsize_value, ttl_value = _bounds(module, kind, node.value, signatures)
             yield FoundCache(
                 id=f"{module.path}:{_qualname(scopes)}()",
                 path=module.path,
@@ -384,7 +481,17 @@ def _from_returns(module: _Module) -> Iterator[FoundCache]:
             )
 
 
-def _decorator_bound(decorator: ast.expr, name: str) -> tuple[str | None, float | None]:
+def _takes_arguments(function: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    args = function.args
+    return bool(args.posonlyargs or args.args or args.kwonlyargs or args.vararg or args.kwarg)
+
+
+def _decorator_bound(
+    decorator: ast.expr, name: str, function: ast.FunctionDef | ast.AsyncFunctionDef
+) -> tuple[str | None, float | None]:
+    """The most entries a memoising decorator keeps; a function of no arguments keeps one."""
+    if name in ("cache", "lru_cache") and not _takes_arguments(function):
+        return "no arguments", 1.0
     if name == "cache":
         return None, math.inf
     if not isinstance(decorator, ast.Call):
@@ -405,7 +512,7 @@ def _from_decorators(module: _Module) -> Iterator[FoundCache]:
             name = _call_name(decorator)
             if name not in CACHE_DECORATORS:
                 continue
-            maxsize, maxsize_value = _decorator_bound(decorator, str(name))
+            maxsize, maxsize_value = _decorator_bound(decorator, str(name), node)
             scopes = [*_scope_names(module, node), node]
             yield FoundCache(
                 id=f"{module.path}:{_qualname(scopes)}",
@@ -457,17 +564,33 @@ def _merge(found: Iterable[FoundCache]) -> list[FoundCache]:
     return sorted(merged.values(), key=lambda item: item.id)
 
 
-def scan_module(module: _Module) -> list[FoundCache]:
+def scan_module(
+    module: _Module, signatures: Mapping[str, Signature] | None = None
+) -> list[FoundCache]:
+    known = class_signatures([module]) if signatures is None else signatures
     return _merge(
-        [*_from_assignments(module), *_from_returns(module), *_from_decorators(module)]
+        [
+            *_from_assignments(module, known),
+            *_from_returns(module, known),
+            *_from_decorators(module),
+        ]
     )
+
+
+def parse_all(root: Path = REPO, files: Sequence[Path] | None = None) -> list[_Module]:
+    """Every runtime module under ``root`` that parses, or the ``files`` given."""
+    modules = [
+        parse_module(path, root) for path in (files if files is not None else runtime_files(root))
+    ]
+    return [module for module in modules if module is not None]
+
+
+def scan_modules(modules: Sequence[_Module]) -> list[FoundCache]:
+    """Every cache in ``modules``, by id, each constructor read against their cache classes."""
+    signatures = class_signatures(modules)
+    return _merge([cache for module in modules for cache in scan_module(module, signatures)])
 
 
 def scan(root: Path = REPO, files: Sequence[Path] | None = None) -> list[FoundCache]:
     """Every cache under ``root``, by id."""
-    found: list[FoundCache] = []
-    for path in files if files is not None else runtime_files(root):
-        module = parse_module(path, root)
-        if module is not None:
-            found.extend(scan_module(module))
-    return _merge(found)
+    return scan_modules(parse_all(root, files))
