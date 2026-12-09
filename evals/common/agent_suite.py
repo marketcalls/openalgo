@@ -45,10 +45,12 @@ def run_cases(
     *,
     logger: Any,
 ) -> SuiteResult:
-    """Every wanted case through its scenario in one world, scored."""
+    """Every wanted case through its scenario in one world, scored; no world when none is wanted."""
     result = SuiteResult(ctx.suite, ctx.area, ctx.tier)
     started = time.perf_counter()
     wanted = [case for case in cases if ctx.wants(case["id"], case.get("issues", ()))]
+    if not wanted:
+        return result
     with AgentWorld(ctx.root, ctx.secret) as world:
         for case in wanted:
             ctx.say(f"{case['id']}")

@@ -19,9 +19,15 @@ MEMORY_TURNS = 50
 SLOW_MS = 50.0
 
 
+QUOTE_TURNS = "quote-turns-complete"
+FIFTY_TURNS = "fifty-turns-complete"
+
+
 def run(ctx: SuiteContext) -> SuiteResult:
     started = time.perf_counter()
     result = SuiteResult(ctx.suite, ctx.area, ctx.tier)
+    if not any(ctx.wants(case_id) for case_id in (QUOTE_TURNS, FIFTY_TURNS)):
+        return result
     with AgentWorld(ctx.root, ctx.secret) as world, QueryCounter(slow_ms=SLOW_MS) as counter:
         clock = ModelClock()
         clock.attach(world.model)
@@ -58,13 +64,13 @@ def run(ctx: SuiteContext) -> SuiteResult:
     )
     result.cases = [
         _case(
-            "quote-turns-complete",
+            QUOTE_TURNS,
             flat,
             evidence,
             "Every timed turn is a whole quote turn, so a fast failure cannot pass for a fast turn.",
         ),
         _case(
-            "fifty-turns-complete",
+            FIFTY_TURNS,
             long_run,
             evidence,
             "The memory run's 50 turns all complete, so the growth measured is that of real turns.",
