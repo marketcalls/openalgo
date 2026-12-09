@@ -138,7 +138,9 @@ def route_limits(
     per_method: dict[str, tuple[str, ...]] = {}
     for method in methods:
         with app.test_request_context(url, method=method):
-            runtime: list[Any] = [limit for name in names for limit in manager.decorated_limits(name)]
+            runtime: list[Any] = [
+                limit for name in names for limit in manager.decorated_limits(name)
+            ]
             if blueprint:
                 runtime.extend(manager.blueprint_limits(app, blueprint))
             runtime.extend(manager.default_limits)
