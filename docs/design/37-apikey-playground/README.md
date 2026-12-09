@@ -133,19 +133,36 @@ API Request with Key
 | `semi_auto` | Orders require manual approval | Managed accounts |
 
 ```python
-@api_key_bp.route('/apikey/mode', methods=['POST'])
+@api_key_bp.route("/apikey/mode", methods=["POST"])
 @check_session_validity
-def update_api_key_mode():
-    """Update order mode (auto/semi_auto) for a user"""
-    user_id = request.json.get('user_id')
-    mode = request.json.get('mode')  # 'auto' or 'semi_auto'
+def update_api_key_mode() -> ResponseReturnValue:
+    """Switch the signed-in account between auto and semi_auto order mode."""
+    try:
+        user_id, body = _account_and_body()
+    except RequestRefused as refused:
+        return _refusal(refused)
 
-    if mode not in ['auto', 'semi_auto']:
-        return jsonify({'error': 'Invalid mode'}), 400
+    mode = body.get("mode")
+    if not isinstance(mode, str) or mode not in ("auto", "semi_auto"):
+        return jsonify({"error": 'Invalid mode. Must be "auto" or "semi_auto"'}), 400
 
     success = update_order_mode(user_id, mode)
-    return jsonify({'mode': mode})
+    return jsonify({"mode": mode})
 ```
+
+Both POSTs on this page act on the signed-in account, `session["user"]`, and
+need the CSRF token:
+
+| Request | Body | Answer |
+|---------|------|--------|
+| `POST /apikey` | `{}` | `{"api_key", "key_id", "message"}`: a new key for the signed-in account |
+| `POST /apikey/mode` | `{"mode": "auto"}` or `{"mode": "semi_auto"}` | `{"mode", "message"}` |
+
+The body is a JSON object; anything else is refused with 400, and so is a
+`mode` that is not exactly `"auto"` or `"semi_auto"`. The account is never
+taken from the body: a `user_id` naming any account but the signed-in one is
+refused with 403 and changes nothing, and one naming the signed-in account is
+ignored.
 
 ## API Playground
 

@@ -31,11 +31,9 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { quotedName } from '@/lib/deviceText'
 import { readJsonReply } from '@/lib/jsonReply'
-import { useAuthStore } from '@/stores/authStore'
 import { showToast } from '@/utils/toast'
 
 export default function ApiKey() {
-  const { user } = useAuthStore()
   const [apiKey, setApiKey] = useState<string | null>(null)
   const [hasApiKey, setHasApiKey] = useState(false)
   const [showApiKey, setShowApiKey] = useState(false)
@@ -139,9 +137,7 @@ export default function ApiKey() {
           'Content-Type': 'application/json',
           'X-CSRFToken': csrfToken,
         },
-        body: JSON.stringify({
-          user_id: user?.username,
-        }),
+        body: JSON.stringify({}),
       })
 
       // A refused request is marked status 'error', so it can never be taken
@@ -178,10 +174,7 @@ export default function ApiKey() {
           'Content-Type': 'application/json',
           'X-CSRFToken': csrfToken,
         },
-        body: JSON.stringify({
-          user_id: user?.username,
-          mode: newMode,
-        }),
+        body: JSON.stringify({ mode: newMode }),
       })
 
       const data = await readJsonReply(response)
