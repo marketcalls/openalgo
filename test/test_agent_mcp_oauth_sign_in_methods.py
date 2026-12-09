@@ -204,6 +204,20 @@ class TestOpenAlgosPublishedClient:
     ) -> None:
         assert (oauth_discovery.public_https_origin(address) is not None) is public
 
+    def test_a_refused_new_connector_frees_its_name_for_the_next_attempt(self, db) -> None:
+        from services.agent.mcp import adding
+
+        with fakes.FakeOAuthServer(client_id_metadata_document=True, deny=True) as server:
+            server.add_client(DOCUMENT, f"{PUBLIC}{CALLBACK_PATH}")
+            body = {"title": "Fal", "url": server.url, "auth_method": "oauth"}
+            first = adding.start_sign_in(body, owner=ALICE, origin=PUBLIC, client_document=DOCUMENT)
+            location = server.authorize(first["sign_in"]["authorization_url"])
+            assert finish(ALICE, location)[0] == 400
+
+            again = adding.start_sign_in(body, owner=ALICE, origin=PUBLIC, client_document=DOCUMENT)
+            assert again["sign_in"]["flow_id"] != first["sign_in"]["flow_id"]
+            assert params_of(again["sign_in"]["authorization_url"])["client_id"] == DOCUMENT
+
 
 # ---------------------------------------------------------------------------
 # Auto-connect

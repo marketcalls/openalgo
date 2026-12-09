@@ -1114,6 +1114,18 @@ class TestAutoConnect:
             assert row(browser)["auth_method"] == "auto"
             assert row(browser)["oauth"]["state"] == "signed_in"
 
+    def test_takes_a_name_a_refused_browser_sign_in_left(self, browser) -> None:
+        with fakes.FakeOAuthServer(client_credentials=True, deny=True) as fake:
+            started = _start_new(browser, fake.url)
+            assert (
+                browser.get(fake.authorize(started["authorization_url"])[len(ORIGIN) :]).status_code
+                == 400
+            )
+
+            status, body = _add_with(browser, fake.url, "auto", client=_machine(fake))
+            assert status == 201, body
+            assert body["data"]["auth_method"] == "auto"
+
     def test_an_edit_adds_no_key_header(self, browser) -> None:
         from services.agent.mcp import store
 
