@@ -512,6 +512,7 @@ sudo rm -rf /var/lib/docker
 | Groww | `groww` | No |
 | HDFC Sky | `hdfcsky` | No |
 | IBulls | `ibulls` | Yes |
+| ICICI Direct | `icicidirect` | No |
 | IIFL | `iifl` | Yes |
 | Iiflcapital | `iiflcapital` | No |
 | IndMoney | `indmoney` | No |
