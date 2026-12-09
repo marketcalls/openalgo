@@ -41,6 +41,11 @@ def default_state() -> dict[str, Any]:
         "trade_date": today_ist_str(),
         "mode": None,
         "active_leg": None,
+        # An order that was accepted but whose fill is not yet confirmed. It is
+        # kept so the next tick can settle it, and so no second order is sent
+        # while the first one's fate is unknown.
+        "pending_entry": None,
+        "pending_exit": None,
         "trades_today": 0,
         "realized_pnl_today": 0.0,
         "last_bar_time": None,

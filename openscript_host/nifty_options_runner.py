@@ -58,7 +58,6 @@ from services.nifty_options_state import (  # noqa: E402
 )
 
 IST = pytz.timezone("Asia/Kolkata")
-FINISHED_STATUSES = ("complete", "rejected", "cancelled", "canceled")
 
 
 def say(message: str) -> None:
@@ -286,27 +285,286 @@ class OptionExecutionController:
         else:
             say(f"Reconciled open option leg: {leg['symbol']} qty={matched_qty}")
 
-    def _wait_order_fill(self, order_id: str, strategy_name: str, timeout_sec: float = 20.0) -> tuple[bool, float | None, str]:
-        deadline = time.time() + timeout_sec
-        while time.time() < deadline:
+    def _order_status(self, order_id: str, strategy_name: str) -> tuple[str, float | None]:
+        """One order-status read: (state, average price).
+
+        ``state`` is ``complete``, ``rejected``, ``cancelled`` or ``unknown``.
+        Unknown is what a status that could not be read at all answers - a rate
+        limit, a timeout, a disconnected session - and it is not the same as
+        "nothing happened".
+        """
+        try:
+            res = self.client.orderstatus(order_id=order_id, strategy=strategy_name)
+        except Exception:
+            return "unknown", None
+        if not isinstance(res, dict) or res.get("status") != "success":
+            return "unknown", None
+        data = res.get("data") or {}
+        status = str(data.get("order_status", "")).lower()
+        if status == "complete":
+            avg_raw = data.get("average_price") or data.get("price")
             try:
-                res = self.client.orderstatus(order_id=order_id, strategy=strategy_name)
-                if isinstance(res, dict) and res.get("status") == "success":
-                    data = res.get("data") or {}
-                    status = str(data.get("order_status", "")).lower()
-                    if status == "complete":
-                        avg_raw = data.get("average_price") or data.get("price")
-                        try:
-                            avg_p = float(avg_raw) if avg_raw is not None else None
-                        except (TypeError, ValueError):
-                            avg_p = None
-                        return True, avg_p, status
-                    if status in FINISHED_STATUSES:
-                        return False, None, status
-            except Exception:
+                avg = float(avg_raw) if avg_raw is not None else None
+            except (TypeError, ValueError):
+                avg = None
+            return "complete", avg
+        if status == "rejected":
+            return "rejected", None
+        if status in ("cancelled", "canceled"):
+            return "cancelled", None
+        return "unknown", None
+
+    def _position_quantity(self, symbol: str, exchange: str) -> tuple[int | None, float | None]:
+        """Net quantity and average price this account holds for one symbol.
+
+        Returns ``(None, None)`` when the position book cannot be read, which is
+        different from ``(0, None)``: a book that answers and says flat is
+        evidence, a book that does not answer is not.
+        """
+        try:
+            pb = self.client.positionbook()
+        except Exception:
+            return None, None
+        if not isinstance(pb, dict) or pb.get("status") != "success":
+            return None, None
+        qty = 0
+        avg: float | None = None
+        for row in pb.get("data") or []:
+            if str(row.get("symbol", "")).upper() != symbol.upper():
+                continue
+            if str(row.get("exchange", "")).upper() != exchange.upper():
+                continue
+            try:
+                qty += int(float(row.get("quantity", 0)))
+            except (TypeError, ValueError):
                 pass
-            time.sleep(0.5)
-        return False, None, "timeout"
+            if avg is None:
+                try:
+                    candidate = float(row.get("average_price") or 0)
+                except (TypeError, ValueError):
+                    candidate = 0.0
+                if candidate > 0:
+                    avg = candidate
+        return qty, avg
+
+    def _option_positions(self, cfg: dict[str, Any]) -> dict[str, tuple[int, float | None]] | None:
+        """Every non-zero option position on the configured exchange, or None.
+
+        None means the position book could not be read, and a caller that has to
+        decide whether a position is open must not read that as "flat".
+        """
+        try:
+            pb = self.client.positionbook()
+        except Exception:
+            return None
+        if not isinstance(pb, dict) or pb.get("status") != "success":
+            return None
+        positions: dict[str, tuple[int, float | None]] = {}
+        underlying = str(cfg.get("underlying") or "").upper()
+        exchange = str(cfg.get("option_exchange") or "").upper()
+        for row in pb.get("data") or []:
+            symbol = str(row.get("symbol", "")).upper()
+            if not symbol.startswith(underlying):
+                continue
+            if not symbol.endswith(("CE", "PE")):
+                # This run trades options only; a future or an index row is not
+                # a position it could have opened.
+                continue
+            if str(row.get("exchange", "")).upper() != exchange:
+                continue
+            try:
+                qty = int(float(row.get("quantity", 0)))
+            except (TypeError, ValueError):
+                continue
+            if qty == 0:
+                continue
+            try:
+                avg = float(row.get("average_price") or 0) or None
+            except (TypeError, ValueError):
+                avg = None
+            positions[symbol] = (qty, avg)
+        return positions
+
+    def _strategy_holds(self, symbol: str, exchange: str, cfg: dict[str, Any]) -> bool | None:
+        """Whether this strategy's own order book holds a completed BUY of the symbol.
+
+        The position book is account-wide and carries no strategy, so a position
+        found there is only adopted when this strategy's own completed order
+        explains it. None means the order book could not be read.
+        """
+        try:
+            ob = self.client.orderbook()
+        except Exception:
+            return None
+        if not isinstance(ob, dict) or ob.get("status") != "success":
+            return None
+        strategy = str(cfg["strategy_name"])
+        for row in ob.get("data") or []:
+            if str(row.get("strategy") or "") != strategy:
+                continue
+            if str(row.get("symbol", "")).upper() != symbol.upper():
+                continue
+            if str(row.get("exchange", "")).upper() != exchange.upper():
+                continue
+            if str(row.get("action", "")).upper() != "BUY":
+                continue
+            if str(row.get("order_status", "")).lower() in ("complete", "completed", "filled"):
+                return True
+        return False
+
+    def _adopt_unknown_leg(self, cfg: dict[str, Any]) -> bool | None:
+        """Take up a NIFTY option this run bought but no longer has in state.
+
+        Only used at the end of the day, and only for a position this strategy's
+        own order book explains: adopting somebody else's option would sell
+        their position. True when a leg was adopted, False when this run holds
+        nothing, None when the books could not be read and nothing may be
+        assumed.
+        """
+        positions = self._option_positions(cfg)
+        if positions is None:
+            say("Position book is unreadable; cannot confirm this run is flat.")
+            return None
+        if not positions:
+            return False
+        for symbol, (qty, avg) in positions.items():
+            exchange = str(cfg.get("option_exchange") or "")
+            holds = self._strategy_holds(symbol, exchange, cfg)
+            if holds is None:
+                say(f"Order book is unreadable; cannot tell whether {symbol} is this run's.")
+                return None
+            if not holds:
+                continue
+            direction = "CE" if symbol.upper().endswith("CE") else "PE"
+            self.state["active_leg"] = {
+                "direction": direction,
+                "symbol": symbol,
+                "exchange": exchange,
+                "action": "BUY",
+                "quantity": abs(qty),
+                "lots": 0,
+                "lotsize": abs(qty),
+                "product": cfg["product"],
+                "entry_price": float(avg or 0.0),
+                "entry_order_id": None,
+                "entry_bar_time": None,
+                "entered_at": datetime.now(IST).isoformat(),
+                "highest_ltp": float(avg or 0.0),
+            }
+            self._save()
+            say(f"Adopted uncatalogued position {symbol} qty={abs(qty)} from the broker; it will be squared off.")
+            return True
+        return False
+
+    def _finish_entry(self, pending: dict[str, Any], fill_price: float | None) -> None:
+        entry_px = float(fill_price or 0.0)
+        if entry_px <= 0:
+            entry_px = self._quote_ltp(pending["symbol"], pending["exchange"]) or 0.0
+        qty = int(pending["quantity"])
+        self.state["active_leg"] = {
+            "direction": pending["direction"],
+            "symbol": pending["symbol"],
+            "exchange": pending["exchange"],
+            "action": "BUY",
+            "quantity": qty,
+            "lots": int(pending.get("lots") or 0),
+            "lotsize": int(pending.get("lotsize") or qty),
+            "product": pending["product"],
+            "entry_price": entry_px,
+            "entry_order_id": pending["order_id"],
+            "entry_bar_time": pending.get("bar_time"),
+            "entered_at": datetime.now(IST).isoformat(),
+            "highest_ltp": entry_px,
+        }
+        self.state["pending_entry"] = None
+        self.state["trades_today"] = int(self.state.get("trades_today") or 0) + 1
+        self.state["last_signal"] = f"BUY_{pending['direction']}"
+        self._save()
+        say(f"Entered {pending['symbol']} @ {entry_px:.2f} (Order {pending['order_id']})")
+
+    def _resolve_entry(self, cfg: dict[str, Any]) -> bool:
+        pending = self.state.get("pending_entry")
+        if not pending:
+            return True
+        state, avg = self._order_status(pending["order_id"], cfg["strategy_name"])
+        if state == "complete":
+            self._finish_entry(pending, avg)
+            return True
+        if state in ("rejected", "cancelled"):
+            say(f"Entry order {pending['order_id']} was {state}; nothing was bought.")
+            self.state["pending_entry"] = None
+            self._save()
+            return True
+        qty, avg = self._position_quantity(pending["symbol"], pending["exchange"])
+        if qty is None:
+            return False
+        if qty > 0:
+            # The buy reached the market even though its status could not be
+            # read. Take up what the broker actually holds, so a stop covers it.
+            pending = {**pending, "quantity": abs(qty)}
+            self._finish_entry(pending, avg)
+            return True
+        say(f"Entry order {pending['order_id']} is not filled and not held; forgetting it.")
+        self.state["pending_entry"] = None
+        self._save()
+        return True
+
+    def _finish_exit(self, pending: dict[str, Any], fill_price: float | None) -> None:
+        leg = self.state.get("active_leg") or {}
+        exit_px = float(fill_price or 0.0)
+        if exit_px <= 0:
+            exit_px = self._quote_ltp(pending["symbol"], pending["exchange"]) or float(
+                leg.get("entry_price") or 0.0
+            )
+        entry_px = float(leg.get("entry_price") or 0.0)
+        qty = int(pending["quantity"])
+        pnl = (exit_px - entry_px) * qty if entry_px > 0 and exit_px > 0 else 0.0
+        self.state["realized_pnl_today"] = round(
+            float(self.state.get("realized_pnl_today") or 0.0) + pnl, 2
+        )
+        self.state["active_leg"] = None
+        self.state["pending_exit"] = None
+        self.state["last_signal"] = f"EXIT_{leg.get('direction') or pending.get('direction')}_{pending['reason']}"
+        self._last_exit_ts = time.time()
+        self._save()
+        say(
+            f"Closed {pending['symbol']} @ {exit_px:.2f} | Trade PnL: {pnl:+.2f} | "
+            f"Day PnL: {self.state['realized_pnl_today']:+.2f}"
+        )
+
+    def _resolve_exit(self, cfg: dict[str, Any]) -> bool:
+        pending = self.state.get("pending_exit")
+        if not pending:
+            return True
+        state, avg = self._order_status(pending["order_id"], cfg["strategy_name"])
+        if state == "complete":
+            self._finish_exit(pending, avg)
+            return True
+        if state in ("rejected", "cancelled"):
+            say(f"Exit order {pending['order_id']} was {state}; the leg is still open and will be retried.")
+            self.state["pending_exit"] = None
+            self._save()
+            return True
+        qty, avg = self._position_quantity(pending["symbol"], pending["exchange"])
+        if qty is not None and qty <= 0:
+            # The book says flat, so the sell reached the market even though its
+            # status could not be read. Sending it again would open a short.
+            self._finish_exit(pending, avg)
+            return True
+        return False
+
+    def resolve_pending(self, cfg: dict[str, Any]) -> bool:
+        """Settle an in-flight order. True when nothing is left pending.
+
+        Runs before anything else on every tick. A pending order is never sent
+        a second time: orderstatus answers first, and when it cannot be read,
+        the position book decides whether the order reached the market.
+        """
+        if self.state.get("pending_exit"):
+            return self._resolve_exit(cfg)
+        if self.state.get("pending_entry"):
+            return self._resolve_entry(cfg)
+        return True
 
     def _check_mode(self, order_resp: dict[str, Any]) -> bool:
         went_to = "analyze" if str(order_resp.get("mode", "")) == "analyze" else "live"
@@ -340,7 +598,18 @@ class OptionExecutionController:
     def exit_active_leg(self, reason: str, cfg: dict[str, Any]) -> bool:
         leg = self.state.get("active_leg")
         if not leg:
+            # A pending entry may still become a position, so an exit cannot
+            # call itself done while that entry's fate is unknown.
+            if self.state.get("pending_entry"):
+                say("An entry is still settling; the exit will be sent once it is known.")
+                return False
             return True
+
+        if self.state.get("pending_exit"):
+            # A sell is already in flight. Sending another would sell twice and
+            # leave the run short.
+            self.resolve_pending(cfg)
+            return self.state.get("active_leg") is None
 
         say(f"Exiting {leg['symbol']} ({leg['quantity']} qty, {leg['product']}) due to {reason}")
         try:
@@ -361,26 +630,26 @@ class OptionExecutionController:
             say(f"Exit order rejected for {leg['symbol']}: {resp}")
             return False
 
+        # Record the order before anything else can fail. From here the run has
+        # a sell it cannot prove the outcome of, and that record is what stops
+        # the next tick from selling again.
+        self.state["pending_exit"] = {
+            "order_id": str(resp.get("orderid") or ""),
+            "symbol": leg["symbol"],
+            "exchange": leg["exchange"],
+            "quantity": int(leg["quantity"]),
+            "product": leg["product"],
+            "direction": leg.get("direction"),
+            "reason": reason,
+            "sent_at": datetime.now(IST).isoformat(),
+        }
+        self._save()
+
         if not self._check_mode(resp):
             return False
 
-        oid = str(resp.get("orderid") or "")
-        ok, fill_price, status = self._wait_order_fill(oid, cfg["strategy_name"])
-        if not ok:
-            say(f"Exit order {oid} did not complete (status={status}).")
-            return False
-
-        exit_px = fill_price if fill_price and fill_price > 0 else (self._quote_ltp(leg["symbol"], leg["exchange"]) or leg.get("entry_price") or 0.0)
-        entry_px = float(leg.get("entry_price") or 0.0)
-        pnl = (exit_px - entry_px) * int(leg["quantity"]) if entry_px > 0 and exit_px > 0 else 0.0
-
-        self.state["realized_pnl_today"] = round(float(self.state.get("realized_pnl_today") or 0.0) + pnl, 2)
-        self.state["active_leg"] = None
-        self.state["last_signal"] = f"EXIT_{leg['direction']}_{reason}"
-        self._last_exit_ts = time.time()
-        self._save()
-        say(f"Closed {leg['symbol']} @ {exit_px:.2f} | Trade PnL: {pnl:+.2f} | Day PnL: {self.state['realized_pnl_today']:+.2f}")
-        return True
+        self.resolve_pending(cfg)
+        return self.state.get("active_leg") is None
 
     def enter_option_leg(self, option_type: str, cfg: dict[str, Any], bar_time_ms: int) -> bool:
         if self.state.get("active_leg") is not None:
@@ -464,65 +733,87 @@ class OptionExecutionController:
             say(f"Entry order rejected: {order_resp}")
             return False
 
-        if not self._check_mode(order_resp):
-            return False
-
-        oid = str(order_resp.get("orderid") or "")
-        ok, fill_price, status = self._wait_order_fill(oid, cfg["strategy_name"])
-        if not ok:
-            say(f"Entry order {oid} did not complete (status={status}).")
-            return False
-
-        entry_px = fill_price if fill_price and fill_price > 0 else (self._quote_ltp(resolved_symbol, resolved_exchange) or 0.0)
-        self.state["active_leg"] = {
-            "direction": option_type,
+        # Record the buy before anything else can fail, so a status that cannot
+        # be read is settled against the position book instead of forgotten.
+        self.state["pending_entry"] = {
+            "order_id": str(order_resp.get("orderid") or ""),
             "symbol": resolved_symbol,
             "exchange": resolved_exchange,
-            "action": "BUY",
             "quantity": qty,
             "lots": int(cfg["lots"]),
             "lotsize": lotsize,
             "product": cfg["product"],
-            "entry_price": entry_px,
-            "entry_order_id": oid,
-            "entry_bar_time": bar_time_ms,
-            "entered_at": datetime.now(IST).isoformat(),
-            "highest_ltp": entry_px,
+            "direction": option_type,
+            "bar_time": bar_time_ms,
+            "sent_at": datetime.now(IST).isoformat(),
         }
-        self.state["trades_today"] = int(self.state.get("trades_today") or 0) + 1
-        self.state["last_signal"] = f"BUY_{option_type}"
         self._save()
-        say(f"Entered {resolved_symbol} @ {entry_px:.2f} (Order {oid})")
-        return True
 
-    def handle_stance_transition(self, prev_stance: int, new_stance: int, cfg: dict[str, Any], bar_time_ms: int) -> None:
+        if not self._check_mode(order_resp):
+            return False
+
+        self.resolve_pending(cfg)
+        return self.state.get("active_leg") is not None
+
+    def handle_stance_transition(
+        self, prev_stance: int, new_stance: int, cfg: dict[str, Any], bar_time_ms: int
+    ) -> bool:
+        """Act on a stance change. True when no order is left unresolved.
+
+        A false answer means the engine's new stance must not be adopted as the
+        previous one yet: the exit it asked for has not been confirmed, and the
+        signal path has to be asked again rather than believe it is flat.
+        """
         if prev_stance == new_stance:
-            return
+            return self.resolve_pending(cfg)
         if new_stance == 0:
-            if self.state.get("active_leg"):
-                self.exit_active_leg("SIGNAL_CLOSE", cfg)
-            return
+            if self.state.get("active_leg") or self.state.get("pending_entry"):
+                return self.exit_active_leg("SIGNAL_CLOSE", cfg)
+            return True
 
         target_opt = "CE" if new_stance == 1 else "PE"
         leg = self.state.get("active_leg")
         if leg and leg["direction"] != target_opt:
             if not self.exit_active_leg("SIGNAL_REVERSE", cfg):
                 say("Reversal aborted because closing existing leg failed.")
-                return
+                return False
         if self.state.get("active_leg") is None:
-            self.enter_option_leg(target_opt, cfg, bar_time_ms)
+            if self.state.get("pending_entry"):
+                return False
+            return self.enter_option_leg(target_opt, cfg, bar_time_ms)
+        return True
 
     def check_risk_and_eod(self, cfg: dict[str, Any]) -> None:
         self.state = roll_day_if_needed(self.state)
+        self.resolve_pending(cfg)
         leg = self.state.get("active_leg")
-        if not leg:
-            return
 
         now_ist = datetime.now(IST)
-        if cfg["product"] == "MIS" and _past_hhmm(now_ist, cfg["eod_squareoff_time"]):
+        today_str = now_ist.strftime("%Y-%m-%d")
+        if (
+            cfg["product"] == "MIS"
+            and _past_hhmm(now_ist, cfg["eod_squareoff_time"])
+            and self.state.get("eod_squared_off_date") != today_str
+        ):
+            if self.state.get("pending_entry") or self.state.get("pending_exit"):
+                say("End of day: an order is still settling; the day is not marked squared off yet.")
+                return
+            if not leg:
+                adopted = self._adopt_unknown_leg(cfg)
+                if adopted is None:
+                    say("End of day: cannot confirm this run is flat, so the day is not marked squared off.")
+                    return
+                leg = self.state.get("active_leg")
+                if not leg:
+                    self.state["eod_squared_off_date"] = today_str
+                    self._save()
+                    return
             if self.exit_active_leg("EOD_SQUAREOFF", cfg):
-                self.state["eod_squared_off_date"] = now_ist.strftime("%Y-%m-%d")
+                self.state["eod_squared_off_date"] = today_str
                 self._save()
+            return
+
+        if not leg:
             return
 
         ltp = self._quote_ltp(leg["symbol"], leg["exchange"])
@@ -671,14 +962,17 @@ def main() -> int:
 
     try:
         while not stopping:
+            # Settle any order whose fill was not confirmed before reading the
+            # next command, so the state on disk is the truth.
+            controller.resolve_pending(cfg)
             cmd = read_command()
             if cmd == CMD_CLOSE:
                 controller.exit_active_leg("MANUAL_STOP", cfg)
                 mark_command_done(CMD_CLOSED)
                 break
             if cmd == CMD_SQUAREOFF:
-                controller.exit_active_leg("MANUAL_SQUAREOFF", cfg)
-                mark_command_done(CMD_SQUARED_OFF)
+                if controller.exit_active_leg("MANUAL_SQUAREOFF", cfg):
+                    mark_command_done(CMD_SQUARED_OFF)
 
             new_fp = config_fingerprint()
             if new_fp is not None and new_fp != fp:
@@ -726,8 +1020,14 @@ def main() -> int:
             for candle in fresh:
                 if int(candle.time) > int(last_seen):
                     new_stance = signal_engine.step_bar(candle, is_realtime=True)
-                    controller.handle_stance_transition(prev_stance, new_stance, cfg, int(candle.time))
-                    prev_stance = new_stance
+                    resolved = controller.handle_stance_transition(
+                        prev_stance, new_stance, cfg, int(candle.time)
+                    )
+                    # The engine's new stance is adopted as the previous one only
+                    # once the order it asked for is settled. Otherwise a failed
+                    # exit would be forgotten and never asked for again.
+                    if resolved:
+                        prev_stance = new_stance
                     last_seen = int(candle.time)
                     controller.state["last_bar_time"] = last_seen
                     controller._save()

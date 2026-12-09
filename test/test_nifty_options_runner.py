@@ -304,3 +304,245 @@ def test_history_is_read_at_the_interval_the_strategy_runs_on():
     client = _Client()
     assert fetch_history_candles(client, "5s", 1) == []
     assert client.intervals == ["5s"]
+
+
+def _trade_cfg(**overrides):
+    cfg, err = validate_config(
+        {"lots": 1, "product": "MIS", "cooldown_seconds": 0},
+        require_script_program=False,
+    )
+    assert err is None and cfg is not None
+    cfg.update(overrides)
+    return cfg
+
+
+def _client_for_a_ce_entry() -> MagicMock:
+    client = MagicMock()
+    client.expiry.return_value = {"status": "success", "data": ["08-DEC-26", "15-DEC-26"]}
+    client.optionsymbol.return_value = {
+        "status": "success",
+        "symbol": "NIFTY08DEC2625600CE",
+        "exchange": "NFO",
+        "lotsize": 65,
+    }
+    client.placeorder.return_value = {"status": "success", "orderid": "ORD-1"}
+    client.quotes.return_value = {"status": "success", "data": {"ltp": 118.5}}
+    return client
+
+
+def _open_a_leg(ctrl, cfg) -> None:
+    ctrl.state["active_leg"] = {
+        "direction": "CE",
+        "symbol": "NIFTY08DEC2625600CE",
+        "exchange": "NFO",
+        "action": "BUY",
+        "quantity": 65,
+        "lots": 1,
+        "lotsize": 65,
+        "product": "MIS",
+        "entry_price": 118.5,
+        "entry_order_id": "ORD-OLD",
+        "entered_at": "2026-12-09T09:20:00+05:30",
+        "highest_ltp": 118.5,
+    }
+    ctrl._save()
+
+
+def test_unconfirmed_entry_is_adopted_from_the_position_book(tmp_path, monkeypatch):
+    """A buy whose status cannot be read must not be forgotten.
+
+    The old path returned False on a status timeout before writing the leg, so
+    a filled BUY left a real position with no stop, no target and no square-off.
+    """
+    monkeypatch.setattr(
+        "openscript_host.nifty_options_runner._in_hhmm_window", lambda *_a, **_k: True
+    )
+    monkeypatch.setattr("openscript_host.nifty_options_runner._past_hhmm", lambda *_a, **_k: False)
+
+    client = _client_for_a_ce_entry()
+    client.orderstatus.side_effect = RuntimeError("broker status unavailable")
+    client.positionbook.return_value = {
+        "status": "success",
+        "data": [
+            {
+                "symbol": "NIFTY08DEC2625600CE",
+                "exchange": "NFO",
+                "quantity": 65,
+                "average_price": 118.5,
+            }
+        ],
+    }
+
+    ctrl = OptionExecutionController(client, state_path=tmp_path / "state.json")
+    cfg = _trade_cfg()
+    assert ctrl.enter_option_leg("CE", cfg, 1796630100000) is True
+
+    leg = ctrl.state["active_leg"]
+    assert leg is not None
+    assert leg["symbol"] == "NIFTY08DEC2625600CE"
+    assert leg["quantity"] == 65
+    assert ctrl.state["pending_entry"] is None
+
+    # The adopted leg is managed: a stop can close it.
+    client.orderstatus.side_effect = None
+    client.orderstatus.return_value = {
+        "status": "success",
+        "data": {"order_status": "complete", "average_price": 130.0},
+    }
+    client.positionbook.return_value = {"status": "success", "data": []}
+    assert ctrl.exit_active_leg("OPTION_SL", cfg) is True
+    assert ctrl.state["active_leg"] is None
+
+
+def test_unconfirmed_exit_is_finalised_once_the_book_says_flat(tmp_path):
+    """An exit whose status cannot be read is settled from the position book.
+
+    The old path kept the leg and retried the SELL, which sold a second time and
+    opened a short when the first sell had actually filled.
+    """
+    client = MagicMock()
+    client.placeorder.return_value = {"status": "success", "orderid": "ORD-2"}
+    client.orderstatus.side_effect = RuntimeError("status unavailable")
+    client.positionbook.return_value = {"status": "success", "data": []}
+    client.quotes.return_value = {"status": "success", "data": {"ltp": 125.0}}
+
+    ctrl = OptionExecutionController(client, state_path=tmp_path / "state.json")
+    cfg = _trade_cfg()
+    _open_a_leg(ctrl, cfg)
+
+    assert ctrl.exit_active_leg("OPTION_SL", cfg) is True
+    assert ctrl.state["active_leg"] is None
+    assert ctrl.state["pending_exit"] is None
+    assert client.placeorder.call_count == 1
+
+    # Nothing left to sell: a second exit must not send another order.
+    assert ctrl.exit_active_leg("OPTION_SL", cfg) is True
+    assert client.placeorder.call_count == 1
+
+
+def test_an_unresolved_exit_is_never_sent_twice(tmp_path):
+    """While a sell's fate is unknown, another sell must not be sent."""
+    client = MagicMock()
+    client.placeorder.return_value = {"status": "success", "orderid": "ORD-3"}
+    client.orderstatus.side_effect = RuntimeError("status unavailable")
+    client.positionbook.return_value = {
+        "status": "success",
+        "data": [
+            {
+                "symbol": "NIFTY08DEC2625600CE",
+                "exchange": "NFO",
+                "quantity": 65,
+                "average_price": 118.5,
+            }
+        ],
+    }
+
+    ctrl = OptionExecutionController(client, state_path=tmp_path / "state.json")
+    cfg = _trade_cfg()
+    _open_a_leg(ctrl, cfg)
+
+    assert ctrl.exit_active_leg("OPTION_SL", cfg) is False
+    assert ctrl.state["active_leg"] is not None
+    assert ctrl.state["pending_exit"] is not None
+
+    assert ctrl.exit_active_leg("OPTION_SL", cfg) is False
+    assert client.placeorder.call_count == 1
+
+
+def test_the_new_stance_is_not_adopted_until_the_exit_resolves(tmp_path):
+    """A failed signal exit must be asked for again, not forgotten.
+
+    The main loop used to advance prev_stance whatever the exit did, so the
+    engine believed it was flat and the signal path never asked again.
+    """
+    client = MagicMock()
+    client.placeorder.return_value = {"status": "success", "orderid": "ORD-4"}
+    client.orderstatus.side_effect = RuntimeError("status unavailable")
+    client.positionbook.return_value = {
+        "status": "success",
+        "data": [
+            {
+                "symbol": "NIFTY08DEC2625600CE",
+                "exchange": "NFO",
+                "quantity": 65,
+                "average_price": 118.5,
+            }
+        ],
+    }
+
+    ctrl = OptionExecutionController(client, state_path=tmp_path / "state.json")
+    cfg = _trade_cfg()
+    _open_a_leg(ctrl, cfg)
+
+    assert ctrl.handle_stance_transition(1, 0, cfg, 1796630100000) is False
+
+    # The sell fills after all: the pending exit settles from the book.
+    client.positionbook.return_value = {"status": "success", "data": []}
+    client.quotes.return_value = {"status": "success", "data": {"ltp": 125.0}}
+    assert ctrl.resolve_pending(cfg) is True
+    assert ctrl.state["active_leg"] is None
+    assert ctrl.handle_stance_transition(1, 0, cfg, 1796630100000) is True
+
+
+def test_eod_adopts_a_position_this_run_bought_before_stamping_the_day(tmp_path, monkeypatch):
+    """A broker position the state forgot must be squared off, not stamped over.
+
+    With the leg missing, the old EOD path reported "squared off" and made no
+    further attempt that day.
+    """
+    monkeypatch.setattr("openscript_host.nifty_options_runner._past_hhmm", lambda *_a, **_k: True)
+
+    client = MagicMock()
+    client.placeorder.return_value = {"status": "success", "orderid": "ORD-5"}
+    client.orderstatus.side_effect = RuntimeError("status unavailable")
+    client.positionbook.side_effect = [
+        {
+            "status": "success",
+            "data": [
+                {
+                    "symbol": "NIFTY08DEC2625600CE",
+                    "exchange": "NFO",
+                    "quantity": 65,
+                    "average_price": 118.5,
+                }
+            ],
+        },
+        {"status": "success", "data": []},
+    ]
+    client.orderbook.return_value = {
+        "status": "success",
+        "data": [
+            {
+                "strategy": "Nifty Two Options",
+                "symbol": "NIFTY08DEC2625600CE",
+                "exchange": "NFO",
+                "action": "BUY",
+                "order_status": "complete",
+            }
+        ],
+    }
+    client.quotes.return_value = {"status": "success", "data": {"ltp": 125.0}}
+
+    ctrl = OptionExecutionController(client, state_path=tmp_path / "state.json")
+    cfg = _trade_cfg(strategy_name="Nifty Two Options")
+
+    ctrl.check_risk_and_eod(cfg)
+
+    assert client.placeorder.call_count == 1
+    assert ctrl.state["active_leg"] is None
+    assert ctrl.state["eod_squared_off_date"] == datetime.now(IST).strftime("%Y-%m-%d")
+
+
+def test_eod_refuses_to_stamp_when_the_books_cannot_be_read(tmp_path, monkeypatch):
+    """An unreadable book is not evidence of being flat."""
+    monkeypatch.setattr("openscript_host.nifty_options_runner._past_hhmm", lambda *_a, **_k: True)
+
+    client = MagicMock()
+    client.positionbook.return_value = {"status": "error", "message": "unavailable"}
+
+    ctrl = OptionExecutionController(client, state_path=tmp_path / "state.json")
+    cfg = _trade_cfg()
+    ctrl.check_risk_and_eod(cfg)
+
+    assert ctrl.state["eod_squared_off_date"] is None
+    assert client.placeorder.call_count == 0
