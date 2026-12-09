@@ -11,6 +11,7 @@ import subprocess
 import sys
 from datetime import date
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx
 import pytest
@@ -19,7 +20,7 @@ from evals.common import baseline as baselines
 from evals.common import case_where, cli, fake_wars, offline, registry, scorecard, thresholds, world
 from evals.common.issues import bug_classes
 from evals.common.node import playwright_cases, vitest_cases
-from evals.common.redact import find, scrub
+from evals.common.redact import find, forms, marker, scrub
 from evals.common.results import CaseResult, Measurement, SuiteResult, Total, suite_from_dict
 from evals.common.timing import measure, percentile
 
@@ -100,7 +101,7 @@ class TestThresholds:
         assert failing(outcomes) == []
         known = [o for o in outcomes if o.kind == "known_failure"]
         assert [(o.subject, o.counted) for o in known] == [("b", False)]
-        assert failing(evaluate(suite(case("a", passed=False)), rule)) == [
+        assert failing(evaluate(suite(case("a", passed=False), case("b", passed=False)), rule)) == [
             "case a",
             "every case passes",
         ]
@@ -165,6 +166,40 @@ class TestThresholds:
         rule = rules(budget=[{"measurement": "p95", "max": 40, **REASON}])
         assert failing(evaluate(suite(), rule)) == ["p95"]
         assert failing(evaluate(suite(notes=["only: a"]), rule)) == []
+
+    @pytest.mark.parametrize(
+        ("raw", "subject"),
+        [
+            ({"gate": REASON}, "every case passes"),
+            ({"pass_rate": {"min": 0.5, **REASON}}, "cases passed"),
+            ({"known_failures": [{"id": "gone", "issue": "#12", **REASON}]}, "gone"),
+            ({"tolerance": [{"measurement": "x.rsi", "abs": 0.1, **REASON}]}, "x.rsi"),
+            ({"budget": [{"measurement": "p95", "max": 40, **REASON}]}, "p95"),
+            (
+                {
+                    "regression": [
+                        {"measurement": "p95", "max_percent": 10, "direction": "lower", **REASON}
+                    ]
+                },
+                "p95",
+            ),
+            ({"ratchet": [{"measurement": "violations", "target": 0, **REASON}]}, "violations"),
+        ],
+        ids=["gate", "pass_rate", "known_failure", "tolerance", "budget", "regression", "ratchet"],
+    )
+    def test_a_rule_that_finds_nothing_it_checks_fails_unless_cases_were_filtered(
+        self, raw, subject
+    ):
+        rule, before = rules(**raw), base(p95=10.0, violations=3.0)
+        assert failing(evaluate(suite(), rule, before)) == [subject]
+        assert failing(evaluate(suite(notes=["only: a"]), rule, before)) == []
+
+    def test_a_known_failure_whose_case_was_skipped_is_reported_without_failing(self):
+        rule = rules(known_failures=[{"id": "b", "issue": "#12", **REASON}])
+        skipped = CaseResult("b", False, skipped="needs a browser")
+        outcomes = evaluate(suite(case("a"), skipped), rule)
+        assert failing(outcomes) == []
+        assert [(o.subject, o.note) for o in outcomes] == [("b", "skipped: needs a browser")]
 
     def test_a_regression_applies_locally_on_the_baselines_own_machine_only(self):
         rule = rules(
@@ -408,7 +443,14 @@ class TestRedaction:
         secret = "canary-Zx81+/kQ=secret"
         text = f"raw {secret} url canary-Zx81%2B%2FkQ%3Dsecret b64 {base64.b64encode(secret.encode()).decode()}"
         assert [f.secret for f in find(text, {"vault": secret}, "logs")] == ["vault"]
-        assert scrub(text, {"vault": secret}).count("[secret:vault]") == 3
+        assert scrub(text, {"vault": secret}).count(marker("vault")) == 3
+
+    def test_the_marker_survives_the_apps_own_log_redaction(self):
+        from utils.logging import redact_text
+
+        assert redact_text(f"refused {marker('ANTHROPIC_API_KEY')}") == (
+            "refused [secret ANTHROPIC_API_KEY]"
+        )
 
     def test_a_credential_shape_is_scrubbed_with_no_value_known(self):
         assert "sk-" not in scrub("key sk-abcdefghijklmnopqrstu end", {})
@@ -701,6 +743,28 @@ class TestWorker:
         assert result["error"] is None
         calls = suite_from_dict(result).measured()["tool_calls"]
         assert [metric.value for metric in calls] == [8.0, 6.0]
+
+
+class TestSecretsInLogs:
+    def test_a_secret_registered_mid_run_and_raised_reaches_no_log_stderr_or_result(self, tmp_path):
+        from evals.fixtures.suites import CANARY
+
+        result = _worker(tmp_path, f"{FIXTURES}:leaking_suite", env={"LOG_TO_FILE": "True"})
+        log_dir = tmp_path / "root" / "log"
+        written = {
+            "stdout and stderr": (tmp_path / "worker-output.txt").read_text(encoding="utf-8"),
+            "errors.jsonl": (log_dir / "errors.jsonl").read_text(encoding="utf-8"),
+            "log file": "".join(p.read_text(encoding="utf-8") for p in log_dir.glob("*.log")),
+            "result": (tmp_path / "result.json").read_text(encoding="utf-8"),
+        }
+        assert forms(CANARY) >= {CANARY, quote(CANARY, safe=""), json.dumps(CANARY)[1:-1]}
+        leaked = {where: [f for f in forms(CANARY) if f in text] for where, text in written.items()}
+        assert leaked == {where: [] for where in written}
+        assert "refused [secret canary]" in written["stdout and stderr"]
+        assert "thread refused [secret canary]" in written["stdout and stderr"]
+        assert written["errors.jsonl"].count("[secret canary]") == 4
+        assert "in a body" in written["log file"]
+        assert result["error"].startswith("RuntimeError: refused [secret canary]")
 
 
 class TestCaseFilter:
