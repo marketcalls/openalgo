@@ -1,6 +1,8 @@
 # Mapping OpenAlgo API Request https://openalgo.in/docs
 # Mapping Groww API Parameters based on SDK documentation
 
+from utils.order_fields import OrderField, map_or_refuse
+
 # Groww API constants based on the SDK documentation
 
 # Validity types (annexure "Validity": DAY only)
@@ -146,12 +148,7 @@ def map_order_type(pricetype):
         "SL": ORDER_TYPE_SL,
         "SL-M": ORDER_TYPE_SLM,
     }
-    order_type = order_type_mapping.get(str(pricetype).upper())
-    if order_type is None:
-        raise ValueError(
-            f"Groww does not support the {pricetype} price type. Use MARKET, LIMIT, SL or SL-M."
-        )
-    return order_type
+    return map_or_refuse(order_type_mapping, str(pricetype).upper(), OrderField.PRICE_TYPE)
 
 
 def map_exchange_type(exchange):
@@ -164,18 +161,7 @@ def map_exchange_type(exchange):
         "NFO": EXCHANGE_NSE,  # NFO is part of NSE for Groww
         "BFO": EXCHANGE_BSE,  # BSE futures & options
     }
-    groww_exchange = exchange_mapping.get(str(exchange).upper())
-    if groww_exchange is None:
-        raise ValueError(_unsupported_exchange(exchange))
-    return groww_exchange
-
-
-def _unsupported_exchange(exchange):
-    """Why an order on this exchange cannot go to Groww."""
-    return (
-        f"Groww's trading API does not support the {exchange} exchange. "
-        "Orders can be placed on NSE, BSE, NFO and BFO only."
-    )
+    return map_or_refuse(exchange_mapping, str(exchange).upper(), OrderField.EXCHANGE)
 
 
 def openalgo_exchange(groww_exchange, segment):
@@ -212,10 +198,7 @@ def map_product_type(product):
         "NRML": PRODUCT_NRML,  # Normal delivery
         "MIS": PRODUCT_MIS,  # Intraday
     }
-    groww_product = product_type_mapping.get(str(product).upper())
-    if groww_product is None:
-        raise ValueError(f"Groww does not support the {product} product. Use CNC, MIS or NRML.")
-    return groww_product
+    return map_or_refuse(product_type_mapping, str(product).upper(), OrderField.PRODUCT)
 
 
 def reverse_map_product_type(product):
@@ -236,10 +219,7 @@ def get_segment(exchange):
         "NFO": SEGMENT_FNO,
         "BFO": SEGMENT_FNO,
     }
-    segment = segment_mapping.get(str(exchange).upper())
-    if segment is None:
-        raise ValueError(_unsupported_exchange(exchange))
-    return segment
+    return map_or_refuse(segment_mapping, str(exchange).upper(), OrderField.EXCHANGE)
 
 
 def map_segment_type(exchange):
@@ -252,21 +232,14 @@ def map_segment_type(exchange):
         "NFO": SEGMENT_FNO,
         "BFO": SEGMENT_FNO,
     }
-    segment = segment_mapping.get(str(exchange).upper())
-    if segment is None:
-        raise ValueError(_unsupported_exchange(exchange))
-    return segment
+    return map_or_refuse(segment_mapping, str(exchange).upper(), OrderField.EXCHANGE)
 
 
 def map_validity(validity):
     """
     Maps OpenAlgo validity to Groww validity type.
     """
-    # Groww's annexure lists DAY as the only validity; anything else is
-    # refused rather than quietly changed to DAY
-    if str(validity).upper() != VALIDITY_DAY:
-        raise ValueError(f"Groww accepts DAY validity only; {validity} is not supported.")
-    return VALIDITY_DAY
+    return map_or_refuse({VALIDITY_DAY: VALIDITY_DAY}, str(validity).upper(), OrderField.VALIDITY)
 
 
 def map_transaction_type(action):
@@ -274,7 +247,4 @@ def map_transaction_type(action):
     Maps OpenAlgo action to Groww transaction_type.
     """
     transaction_type_mapping = {"BUY": TRANSACTION_TYPE_BUY, "SELL": TRANSACTION_TYPE_SELL}
-    transaction_type = transaction_type_mapping.get(str(action).upper())
-    if transaction_type is None:
-        raise ValueError(f"Unknown action {action}. Use BUY or SELL.")
-    return transaction_type
+    return map_or_refuse(transaction_type_mapping, str(action or "").upper(), OrderField.ACTION)

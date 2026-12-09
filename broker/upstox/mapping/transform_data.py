@@ -2,6 +2,7 @@
 # Mapping Upstox Broking Parameters https://upstox.com/developer/api-documentation/orders
 
 from utils.logging import get_logger
+from utils.order_fields import OrderField, map_or_refuse
 
 logger = get_logger(__name__)
 
@@ -92,10 +93,7 @@ def map_order_type(pricetype):
     Maps the new pricetype to the existing order type.
     """
     order_type_mapping = {"MARKET": "MARKET", "LIMIT": "LIMIT", "SL": "SL", "SL-M": "SL-M"}
-    if pricetype not in order_type_mapping:
-        logger.warning(f"Unknown pricetype '{pricetype}' received. Defaulting to 'MARKET'.")
-        return "MARKET"
-    return order_type_mapping[pricetype]
+    return map_or_refuse(order_type_mapping, pricetype, OrderField.PRICE_TYPE)
 
 
 def map_product_type(product):
@@ -107,10 +105,7 @@ def map_product_type(product):
         "NRML": "D",
         "MIS": "I",
     }
-    if product not in product_type_mapping:
-        logger.warning(f"Unknown product type '{product}' received. Defaulting to 'I' (Intraday).")
-        return "I"
-    return product_type_mapping[product]
+    return map_or_refuse(product_type_mapping, product, OrderField.PRODUCT)
 
 
 def reverse_map_product_type(exchange, product):

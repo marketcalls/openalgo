@@ -11,6 +11,8 @@
 
 import re
 
+from utils.order_fields import OrderField, map_or_refuse
+
 
 def _paise(value):
     """Rupees -> integer paise. Nubra V3 carries every price as int paise."""
@@ -37,7 +39,7 @@ def sanitize_strat_tag(tag):
 
 def map_order_side(action):
     """OpenAlgo action -> Nubra V3 ``side``. V3 uses bare BUY/SELL."""
-    return "SELL" if str(action).upper() == "SELL" else "BUY"
+    return map_or_refuse({"BUY": "BUY", "SELL": "SELL"}, str(action).upper(), OrderField.ACTION)
 
 
 def map_order_delivery_type(product):
@@ -47,11 +49,12 @@ def map_order_delivery_type(product):
     V3 exposes only IDAY (intraday) and CNC. NRML has no distinct V3 value, so
     carry-forward F&O maps to CNC -- the same collapse the V2 mapping used.
     """
-    return {
+    delivery_types = {
         "CNC": "CNC",
         "MIS": "IDAY",
         "NRML": "CNC",
-    }.get(str(product).upper(), "IDAY")
+    }
+    return map_or_refuse(delivery_types, str(product).upper(), OrderField.PRODUCT)
 
 
 def reverse_map_product_type(delivery_type):
@@ -68,12 +71,13 @@ def map_price_type(pricetype):
     triggered LIMIT and SL-M a triggered MARKET -- the trigger itself lives in
     ``entryConfig``, not in the price type.
     """
-    return {
+    price_types = {
         "MARKET": "MARKET",
         "LIMIT": "LIMIT",
         "SL": "LIMIT",
         "SL-M": "MARKET",
-    }.get(str(pricetype).upper(), "MARKET")
+    }
+    return map_or_refuse(price_types, str(pricetype).upper(), OrderField.PRICE_TYPE)
 
 
 def map_validity_type(pricetype):

@@ -3,6 +3,7 @@
 
 from database.token_db import get_br_symbol
 from utils.logging import get_logger
+from utils.order_fields import OrderField, map_or_refuse
 
 logger = get_logger(__name__)
 
@@ -22,7 +23,7 @@ def transform_data(data):
         "symbol": symbol,
         "qty": quantity,
         "type": map_order_type(data["pricetype"]),
-        "side": map_action(data["action"]),
+        "side": map_action(data["action"].upper()),
         "productType": map_product_type(data["product"]),
         "limitPrice": price,
         "stopPrice": trigger_price,
@@ -81,11 +82,7 @@ def map_order_type(pricetype):
     Maps the OpenAlgo pricetype to the Fyers order type.
     """
     order_type_mapping = {"MARKET": 2, "LIMIT": 1, "SL": 4, "SL-M": 3}
-    order_type = order_type_mapping.get(pricetype)
-    if order_type is None:
-        logger.warning(f"Unknown pricetype '{pricetype}' received. Defaulting to MARKET (2).")
-        return 2  # Default to MARKET
-    return order_type
+    return map_or_refuse(order_type_mapping, pricetype, OrderField.PRICE_TYPE)
 
 
 def map_action(action):
@@ -93,10 +90,7 @@ def map_action(action):
     Maps the OpenAlgo action to the Fyers side.
     """
     action_mapping = {"BUY": 1, "SELL": -1}
-    side = action_mapping.get(action)
-    if side is None:
-        logger.warning(f"Unknown action '{action}' received. Cannot map to a side.")
-    return side
+    return map_or_refuse(action_mapping, action, OrderField.ACTION)
 
 
 def map_product_type(product):
@@ -110,11 +104,7 @@ def map_product_type(product):
         "CO": "CO",
         "BO": "BO",
     }
-    fyers_product = product_type_mapping.get(product)
-    if fyers_product is None:
-        logger.warning(f"Unknown product type '{product}' received. Defaulting to INTRADAY.")
-        return "INTRADAY"  # Default to INTRADAY
-    return fyers_product
+    return map_or_refuse(product_type_mapping, product, OrderField.PRODUCT)
 
 
 def reverse_map_product_type(product):

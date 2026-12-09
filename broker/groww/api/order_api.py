@@ -864,7 +864,7 @@ def direct_place_order_api(data, auth):
         exchange = map_exchange_type(original_exchange)
         segment = map_segment_type(original_exchange)
         order_type = map_order_type(data.get("pricetype", "MARKET"))
-        transaction_type = map_transaction_type(data.get("action", "BUY"))
+        transaction_type = map_transaction_type(data.get("action"))
         validity = map_validity(data.get("validity", "DAY"))
 
         # Optional parameters
