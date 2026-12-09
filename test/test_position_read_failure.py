@@ -104,9 +104,6 @@ class Spec:
     symbol: str = "SBIN"
     exchange: str = "NSE"
     auth: str = "access-token"
-    # Pre-existing and not changed here: the plugin reads every position as
-    # flat, even when the read works. test_held_position_is_read documents it.
-    reads_flat: bool = False
     patches: dict = field(default_factory=dict)  # module attribute -> replacement
     fail_path: str | None = None  # narrower failure target than `path`
 
@@ -209,9 +206,7 @@ SPECS = {
         },
         error={"status": "error", "message": "Invalid session"},
     ),
-    "compositedge": Spec(
-        path="/portfolio/positions", book=_xts_book, error=XTS_ERROR, reads_flat=True
-    ),
+    "compositedge": Spec(path="/portfolio/positions", book=_xts_book, error=XTS_ERROR),
     "definedge": Spec(
         path="/positions",
         br_symbol="SBIN-EQ",
@@ -303,9 +298,7 @@ SPECS = {
         },
         error={"head": {"status": "2", "statusDescription": "Invalid Session"}, "body": None},
     ),
-    "fivepaisaxts": Spec(
-        path="/portfolio/positions", book=_xts_book, error=XTS_ERROR, reads_flat=True
-    ),
+    "fivepaisaxts": Spec(path="/portfolio/positions", book=_xts_book, error=XTS_ERROR),
     "flattrade": Spec(
         path="PositionBook",
         br_symbol="SBIN-EQ",
@@ -369,7 +362,7 @@ SPECS = {
         error={"error": "invalid credentials"},
     ),
     "ibulls": Spec(path="/portfolio/positions", book=_xts_book, error=XTS_ERROR),
-    "iifl": Spec(path="/portfolio/positions", book=_xts_book, error=XTS_ERROR, reads_flat=True),
+    "iifl": Spec(path="/portfolio/positions", book=_xts_book, error=XTS_ERROR),
     "iiflcapital": Spec(
         path="/positions",
         br_symbol="SBIN-EQ",
@@ -561,6 +554,22 @@ SPECS = {
         error={"status": "error", "code": "e-101", "message": "Invalid session"},
         patches={"resolve_instrument": lambda symbol, exchange: ("NSE:SBIN", "NSE_EQ", 1)},
     ),
+    "sahi": Spec(
+        path="/v1/positions",
+        book=lambda q: {
+            "positions": []
+            if q is None
+            else [
+                {
+                    "symbol": "SBIN",
+                    "exchange_segment": "NSE",
+                    "product": "I",
+                    "net_qty": q,
+                }
+            ]
+        },
+        error={"code": "UNAUTHORIZED", "message": "Session expired"},
+    ),
     "samco": Spec(
         path="/position/getPositions",
         br_symbol="SBIN-EQ",
@@ -619,7 +628,7 @@ SPECS = {
         },
         patches={"apply_rate_limit": _no_rate_limit},
     ),
-    "wisdom": Spec(path="/portfolio/positions", book=_xts_book, error=XTS_ERROR, reads_flat=True),
+    "wisdom": Spec(path="/portfolio/positions", book=_xts_book, error=XTS_ERROR),
     "zebu": Spec(path="PositionBook", br_symbol="SBIN-EQ", book=_noren_book, error=NOREN_ERROR),
     "zerodha": Spec(
         path="/portfolio/positions",
@@ -848,28 +857,6 @@ def test_empty_book_is_still_flat(harness, broker):
 
 @pytest.mark.parametrize("broker", BROKERS)
 def test_held_position_gives_the_same_order_as_before(harness, broker):
-    h = harness(broker, "held")
-
-    h.smart_order()
-
-    if SPECS[broker].reads_flat:
-        # Unchanged by this fix: see test_held_position_is_read.
-        expected = ("SELL", abs(TARGET))
-    else:
-        expected = ("SELL", HELD - TARGET)
-    assert h.orders == [expected]
-
-
-@pytest.mark.parametrize("broker", [b for b in BROKERS if SPECS[b].reads_flat])
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Pre-existing, not changed by this fix: the plugin reads every position as "
-        "flat even when the read works (XTS brokers match on keys the XTS book does "
-        "not carry)."
-    ),
-)
-def test_held_position_is_read(harness, broker):
     h = harness(broker, "held")
 
     h.smart_order()

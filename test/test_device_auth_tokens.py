@@ -388,7 +388,12 @@ def test_a_symlink_out_of_the_keys_dir_is_refused(oauth_store, tmp_path):
     outside = tmp_path / "out.pem"
     outside.write_bytes(pem)
     link = oauth_store / "evil.pem"
-    link.symlink_to(outside)
+    try:
+        link.symlink_to(outside)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) != 1314:
+            raise
+        pytest.skip("This Windows account cannot create symbolic links.")
     _plant("evil", public, link)
     tokens._reset_key_cache_for_tests()
     with pytest.raises(tokens.DeviceTokenError):

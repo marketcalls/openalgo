@@ -8,6 +8,13 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Smart orders: held positions are included when sizing flips
+
+- **CompositEdge, IIFL and Wisdom smart orders now account for the position
+  already held when sizing a flip.** Previously, a held position was treated
+  as flat, so a flip could leave the account on the original side instead of
+  the requested side and size.
+
 ### Agent connectors: a page for each connector, and a permission for each tool
 
 - **Connectors have their own pages.** Agent settings, Connectors lists every
