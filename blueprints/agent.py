@@ -92,6 +92,7 @@ from services.agent import (
     journal,
     learned_skills,
     live_turns,
+    media_store,
     memory,
     memory_notice,
     prompts,
@@ -127,6 +128,7 @@ from services.agent.frames import (
     BackupModel,
     Compaction,
     ErrorKind,
+    Media,
     Notice,
     NoticeLevel,
     Question,
@@ -265,6 +267,10 @@ MAX_OPERATOR_HISTORY_CHARS = 4000
 #: How many ``viz`` charts one stored turn keeps. A chart spec is a series, not
 #: a sentence, so an unbounded count would put a data dump in a text column.
 MAX_STORED_VIZ = 4
+
+#: How many media items one stored turn keeps across its calls. Each is a short
+#: description and a path on this server; the bytes are in the chat's folder.
+MAX_STORED_MEDIA = 24
 
 #: How many chart-context bullets reach the prompt. The panel reads its context
 #: fresh at send time, so without a cap this is an operator-supplied prompt of
@@ -4497,7 +4503,7 @@ def _forget_agno_runs(run_ids: list[str]) -> int:
 @check_session_validity
 @_api_limit
 def delete_conversation(conversation_id: int):
-    """Delete a conversation and its messages.
+    """Delete a conversation, its messages and the media its connectors made.
 
     Its audit rows stay. They are a trade record and they outlive the
     conversation the trade was typed into.
@@ -4513,6 +4519,7 @@ def delete_conversation(conversation_id: int):
         code = 404 if message == NOT_FOUND else 500
         return _error(message or "Could not delete the conversation", code)
     engine_chat.forget_conversation(conversation_id)
+    media_store.forget_conversation(conversation_id)
     agent_events.inbox_changed()
     return _ok({"message": "Conversation deleted"})
 
@@ -4532,7 +4539,9 @@ class _TurnRecorder:
 
     Attributes:
         text: The assistant's prose, concatenated from ``token`` deltas.
-        tools: One entry per tool call, keyed by call id while it is open.
+        tools: One entry per tool call, keyed by call id while it is open. A
+            call whose answer carried media keeps its items under ``media``,
+            from the ``media`` frame addressed to it.
         notices: The turn's non-prose frames, each keeping its own ``type``
             discriminator: ``notice``, ``usage``, ``error``, ``confirm``,
             ``engine_request``, ``engine_request_resolved``, each ``viz`` chart
@@ -4550,6 +4559,8 @@ class _TurnRecorder:
     """
 
     __slots__ = (
+        "_calls",
+        "_media",
         "_open",
         "_ui",
         "_usage",
@@ -4574,6 +4585,8 @@ class _TurnRecorder:
         self.paused: bool = False
         self.confirm: dict[str, Any] | None = None
         self._open: dict[str, dict[str, Any]] = {}
+        self._calls: dict[str, dict[str, Any]] = {}
+        self._media = 0
         self._ui: list[str] = []
         self._usage: dict[str, Any] | None = None
         self.spent: dict[str, Any] | None = None
@@ -4600,14 +4613,18 @@ class _TurnRecorder:
             }
             self.tools.append(entry)
             self._open[str(payload.get("id"))] = entry
+            self._calls[str(payload.get("id"))] = entry
         elif kind == "tool_end":
             entry = self._open.pop(str(payload.get("id")), None)
             if entry is None:
                 entry = {"id": payload.get("id"), "name": payload.get("name")}
                 self.tools.append(entry)
+                self._calls[str(payload.get("id"))] = entry
             entry["ok"] = payload.get("ok")
             entry["result"] = payload.get("result")
             entry["duration"] = payload.get("duration")
+        elif kind == Media.FRAME_TYPE:
+            self._keep_media(payload)
         elif kind == "viz":
             # Kept so a reloaded conversation still shows its charts. Capped
             # because a chart spec is a data series rather than a sentence, and
@@ -4633,6 +4650,18 @@ class _TurnRecorder:
         elif kind in (QuickModel.FRAME_TYPE, BackupModel.FRAME_TYPE):
             self.notices.append(payload)
 
+    def _keep_media(self, payload: dict[str, Any]) -> None:
+        """Put a ``media`` frame's items on the call it names, up to the turn's cap."""
+        entry = self._calls.get(str(payload.get("tool_id")))
+        items = payload.get("items")
+        if entry is None or not isinstance(items, list):
+            return
+        for item in items:
+            if not isinstance(item, dict) or self._media >= MAX_STORED_MEDIA:
+                continue
+            entry.setdefault("media", []).append(item)
+            self._media += 1
+
     def content(self) -> str:
         """The assistant's prose for this turn."""
         return "".join(self.text)
@@ -4646,6 +4675,8 @@ class _TurnRecorder:
         self._ui = []
         self._usage = None
         self._open = {}
+        self._calls = {}
+        self._media = 0
 
     def sidecar(self) -> list[dict[str, Any]]:
         """Everything that belongs beside the prose, in the order it happened."""

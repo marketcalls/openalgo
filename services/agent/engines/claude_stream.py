@@ -74,6 +74,7 @@ from services.agent.frames import (
     ToolEnd,
     ToolStart,
     Usage,
+    for_call,
 )
 from services.agent.safety.audit import redact
 from utils.logging import get_logger
@@ -990,7 +991,7 @@ class ClaudeStream:
                 )
             )
             if ok and self._bridge is not None:
-                frames.extend(self._bridge.take_frames())
+                frames.extend(for_call(self._bridge.take_frames(), call_id))
         return Step(frames)
 
     def _result(self, message: dict[str, Any]) -> Step:

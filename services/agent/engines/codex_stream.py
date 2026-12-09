@@ -101,6 +101,7 @@ from services.agent.frames import (
     ToolEnd,
     ToolStart,
     Usage,
+    for_call,
 )
 from services.agent.safety.audit import redact
 from utils import real_threading
@@ -1246,7 +1247,7 @@ class CodexStream:
             )
         )
         if ok and self._bridge is not None:
-            frames.extend(self._bridge.take_frames())
+            frames.extend(for_call(self._bridge.take_frames(), str(call_id)))
         return Step(frames)
 
     @staticmethod
