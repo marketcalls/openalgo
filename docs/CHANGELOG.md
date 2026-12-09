@@ -30,6 +30,19 @@ fix, live in [docs/releases](releases/).
   100 MB shows as too large; `AGENT_MEDIA_MAX_IMAGE_MB` and
   `AGENT_MEDIA_MAX_VIDEO_MB` in `.env` change those limits.
 
+### Zerodha: modifying an order to MARKET or SL-M is no longer refused
+
+- **A modify that makes an order MARKET or SL-M now reaches Kite.** Kite
+  refuses a MARKET or SL-M order sent through the API without market
+  protection, and new orders already sent it. A modify did not, so changing a
+  pending order to MARKET, changing it to SL-M, or moving the trigger of an
+  SL-M order failed with "Market orders without market protection are not
+  allowed via API". A modify to MARKET or SL-M now asks Kite for its automatic
+  market protection, the same setting a new order uses.
+- **Not changed:** a modify that leaves the order LIMIT or SL sends no market
+  protection, as before. A modify Kite refuses for another reason still comes
+  back as an error with Kite's message.
+
 ### Semi-Auto mode: an order is never sent because the mode could not be read
 
 - **An order mode OpenAlgo cannot read now refuses the order.** In Semi-Auto
