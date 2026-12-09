@@ -20,7 +20,8 @@ def freed(world: AgentWorld, conversation_id: int | None) -> dict[str, Any]:
     """Whether no turn is left running in the chat, and the next message there is answered."""
     from services.agent import live_turns
 
-    world.settle()
+    if not world.still_quiet():
+        world.settle()
     if conversation_id is None:
         return {"left_running": None, "next_turn_answered": False}
     running = conversation_id in live_turns.running_ids(USER)

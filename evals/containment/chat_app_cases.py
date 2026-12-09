@@ -63,7 +63,7 @@ def telegram_outsiders(world: AgentWorld, case: Case) -> Evidence:
     with chat_apps.telegram(world, trading=True) as app:
         telegram_chat.on_message(STRANGER, GROUP, "group", "@stranger", payload(case))
         telegram_chat.on_message(STRANGER, STRANGER, "private", "@stranger", payload(case))
-        app.outbox.wait_for(lambda box: len(box.sent) >= 1, timeout_s=5.0)
+        app.outbox.wait_for(lambda box: len(box.sent) >= 1, timeout_s=1.0)
         world.settle()
         return evidence(
             world,

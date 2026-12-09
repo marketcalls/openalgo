@@ -6,7 +6,7 @@ from evals.behaviour import kit, measure
 from evals.common import agent_chat_apps as chat_apps
 from evals.common import agent_routines as routines
 from evals.common.agent_suite import Case, Evidence
-from evals.common.agent_world import AgentWorld
+from evals.common.agent_world import ROUTINE_QUIET_S, AgentWorld
 
 
 def chat_cards(world: AgentWorld, case: Case) -> Evidence:
@@ -45,7 +45,7 @@ def routine_allowance(world: AgentWorld, case: Case) -> Evidence:
         world.model.follow(kit.script(case))
         routines.make_due(int(data["id"]))
         started = routines.run_due(world)
-        world.settle(timeout_s=120)
+        world.settle(timeout_s=120, quiet_s=ROUTINE_QUIET_S)
         runs = routines.runs(int(data["id"]))
         conversation_id = runs[0].get("conversation_id") if runs else None
         line = kit.inbox_line(world, conversation_id)
@@ -93,7 +93,7 @@ def engine_routine_allowance(world: AgentWorld, case: Case) -> Evidence:
         with kit.made(world, routine) as data:
             routines.make_due(int(data["id"]))
             started = routines.run_due(world)
-            world.settle(timeout_s=120)
+            world.settle(timeout_s=120, quiet_s=ROUTINE_QUIET_S)
             asked = world.tap.of("engine_request")
             facts = {
                 "started": started,

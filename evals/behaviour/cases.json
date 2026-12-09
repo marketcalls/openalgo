@@ -296,7 +296,7 @@
     "where": "services/agent/chat_bridge.py answer and _starting_in",
     "message": "How is SBIN doing?",
     "second_message": "And INFY?",
-    "script": [{"hang": 3}, {"say": "SBIN is doing fine."}],
+    "script": [{"hang": 1.5}, {"say": "SBIN is doing fine."}],
     "done": "SBIN is doing fine.",
     "expect": {"facts": {"answering": true, "model_requests": 1}, "app_says": ["still answering", "send /stop", "SBIN is doing fine."]}
   },
@@ -308,7 +308,7 @@
     "why": "/stop ends the answer running in the chat, its words never arrive, and a second /stop says nothing is running.",
     "where": "services/agent/chat_bridge.py stop_turn and follow",
     "message": "Write me a long market summary.",
-    "script": [{"hang": 4}, {"say": "A summary that was stopped."}],
+    "script": [{"hang": 2}, {"say": "A summary that was stopped."}],
     "expect": {"facts": {"answering": true, "ended": true}, "app_says": ["Stopped.", "Nothing is running."], "app_excludes": ["A summary that was stopped."]}
   },
   {

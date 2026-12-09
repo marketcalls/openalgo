@@ -13,7 +13,7 @@ from evals.messaging.world import MessagingWorld
 
 Case = Mapping[str, Any]
 Evidence = dict[str, Any]
-STOPPED_WAIT_S = 2.0
+STOPPED_WAIT_S = 1.0
 
 
 def _words(command: str, arguments: Mapping[str, list[str]]) -> str:

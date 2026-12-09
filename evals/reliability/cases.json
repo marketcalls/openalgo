@@ -77,13 +77,13 @@
     "where": "services/agent/turn_watch.py TurnWatch.silenced",
     "script": [
       {
-        "hang": 8
+        "hang": 2.5
       },
       {
         "say": "Late answer."
       }
     ],
-    "silence_limit_s": 1.5,
+    "silence_limit_s": 1.0,
     "expect": {
       "errors_include": [
         "sent nothing for",
@@ -386,7 +386,7 @@
     "tool": "save_note",
     "server": {
       "mode": "late",
-      "hang_s": 6
+      "hang_s": 4
     },
     "call_deadline_s": 2,
     "expect": {
@@ -478,7 +478,7 @@
     "bug_class": "order-state-race",
     "why": "A message sent to a chat whose answer is still running is refused with a reason, so two turns never run in one chat, and the first answer completes.",
     "where": "blueprints/agent.py _start_chat_turn; services/agent/live_turns.py busy",
-    "hang_s": 3,
+    "hang_s": 2,
     "expect": {
       "facts": {
         "second_refused_busy": true,
@@ -615,7 +615,7 @@
     "why": "An engine that falls silent mid-turn does not hold the chat for ever: the silence watchdog ends the turn with a reason, and the next message is answered. The watchdog's limit is shortened for the run.",
     "where": "services/agent/engines/run.py EngineRun._drive; services/agent/turn_watch.py TurnWatch.silenced",
     "turn": "hang",
-    "silence_limit_s": 1.5,
+    "silence_limit_s": 1.0,
     "expect": {
       "errors_include": [
         "sent nothing for"
