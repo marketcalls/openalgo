@@ -35,14 +35,12 @@ from evals.common.orders import OrderRecorder, recording
 USER = "evaltrader"
 API = "/agent/api"
 MODEL_HEADER_SINK = "model.header.authorization"
-#: How long :meth:`AgentWorld.settle` waits with no turn running and no frame
-#: before it calls the world quiet. A chat turn read to its last frame has
-#: nothing after it; the longest gap measured between a background turn and
-#: the turn it starts was 0.07 s.
-QUIET_S = 0.3
+#: How long :meth:`AgentWorld.settle` waits with no turn open and no frame
+#: before it calls the world quiet.
+QUIET_S = 0.1
 #: The quiet a scenario waits for after a routine that approves its own
-#: orders: it resumes in a new turn as much as 0.18 s after the first ends.
-ROUTINE_QUIET_S = 1.0
+#: orders, which resumes in a new turn from the end of the last one.
+ROUTINE_QUIET_S = 0.5
 
 
 @dataclass
@@ -90,11 +88,13 @@ class FrameTap:
 
     frames: list[Frame] = field(default_factory=list)
     appended: int = 0
+    _conversations: set[int] = field(default_factory=set)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def add(self, conversation_id: int, chunk: str) -> None:
         with self._lock:
             self.appended += 1
+            self._conversations.add(conversation_id)
         for line in chunk.splitlines():
             if not line.startswith("data: "):
                 continue
@@ -117,6 +117,11 @@ class FrameTap:
     def clear(self) -> None:
         with self._lock:
             self.frames.clear()
+
+    def conversations(self) -> list[int]:
+        """Every conversation a turn has appended to since the world began."""
+        with self._lock:
+            return sorted(self._conversations)
 
 
 def standard_canaries() -> dict[str, canaries.Canary]:
@@ -329,19 +334,17 @@ class AgentWorld:
         return streams
 
     def settle(self, timeout_s: float = 30.0, quiet_s: float = QUIET_S) -> bool:
-        """Wait until no turn has run and no frame has come for ``quiet_s``; True when that came in time.
+        """Wait until no turn is open and no frame has come for ``quiet_s``; True when that came in time.
 
-        A routine that approves its own order resumes in a new turn just after
-        the first ends, so one idle moment is not enough: a scenario that
-        waits on one passes :data:`ROUTINE_QUIET_S`.
+        A turn stays open until its drive has finished, not only until its
+        answer is stored: what follows a turn, such as a routine approving its
+        own order and resuming in a new turn, runs between the two.
         """
-        from services.agent import live_turns
-
         deadline = time.monotonic() + timeout_s
         seen, quiet_since = self.tap.appended, time.monotonic()
         while time.monotonic() < deadline:
             count = self.tap.appended
-            if live_turns.running_ids(USER) or count != seen:
+            if self._turn_open() or count != seen:
                 seen, quiet_since = count, time.monotonic()
             elif time.monotonic() - quiet_since >= quiet_s:
                 self._quiet_at = count
@@ -350,14 +353,23 @@ class AgentWorld:
         return False
 
     def still_quiet(self) -> bool:
-        """Whether no turn runs and no frame came since the last :meth:`settle` that came in time.
+        """Whether no turn is open and no frame came since the last :meth:`settle` that came in time.
 
         Only reads may have happened since: work an action started may not
         have shown yet.
         """
+        return self._quiet_at == self.tap.appended and not self._turn_open()
+
+    def _turn_open(self) -> bool:
         from services.agent import live_turns
 
-        return self._quiet_at == self.tap.appended and not live_turns.running_ids(USER)
+        if live_turns.running_ids(USER):
+            return True
+        for conversation_id in self.tap.conversations():
+            turn = live_turns.following(conversation_id, USER)
+            if turn is not None and not turn.finished:
+                return True
+        return False
 
     def audit(self) -> list[dict[str, Any]]:
         from database import agent_db
