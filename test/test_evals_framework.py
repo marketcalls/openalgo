@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import subprocess
 import sys
 from datetime import date
@@ -365,12 +366,19 @@ class TestNodeReports:
         ]
 
 
-def raising_suite(ctx):
-    raise RuntimeError("the fixture broke")
+FIXTURES = "evals.fixtures.suites"
 
 
-def _worker(tmp_path, entry, tier="hermetic") -> dict:
-    out = tmp_path / "result.json"
+def _stdlib_test_package(tmp_path) -> Path:
+    """A folder holding a regular ``test`` package, as CPython's own on CI's Python 3.14."""
+    folder = tmp_path / "stdlib"
+    (folder / "test").mkdir(parents=True, exist_ok=True)
+    (folder / "test" / "__init__.py").write_text("", encoding="utf-8")
+    return folder
+
+
+def _start_worker(tmp_path, entry, tier="hermetic") -> subprocess.Popen:
+    """Start one suite in a worker process, on a Python whose ``test`` is the standard library's."""
     spec = {
         "suite": "demo",
         "area": "agent",
@@ -379,29 +387,40 @@ def _worker(tmp_path, entry, tier="hermetic") -> dict:
         "profile": "ci",
         "root": str(tmp_path / "root"),
         "evidence_dir": str(tmp_path / "run" / "evidence" / "demo"),
-        "out": str(out),
+        "out": str(tmp_path / "result.json"),
     }
     (tmp_path / "spec.json").write_text(json.dumps(spec), encoding="utf-8")
-    env = {k: v for k, v in __import__("os").environ.items() if k != "OPENALGO_EVAL_LIVE"}
-    subprocess.run(
-        [sys.executable, "-m", "evals.common.worker", str(tmp_path / "spec.json")],
-        cwd=ROOT,
-        env=env,
-        capture_output=True,
-        timeout=120,
-        check=True,
-    )
-    return json.loads(out.read_text(encoding="utf-8"))
+    child_env = {k: v for k, v in os.environ.items() if k != "OPENALGO_EVAL_LIVE"}
+    child_env["PYTHONPATH"] = str(_stdlib_test_package(tmp_path))
+    with (tmp_path / "worker-output.txt").open("wb") as output:
+        return subprocess.Popen(
+            [sys.executable, "-m", "evals.common.worker", str(tmp_path / "spec.json")],
+            cwd=ROOT,
+            env=child_env,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+        )
+
+
+def _result_of(tmp_path, worker: subprocess.Popen) -> dict:
+    worker.wait(timeout=120)
+    output = (tmp_path / "worker-output.txt").read_text(encoding="utf-8", errors="replace")
+    assert worker.returncode == 0, output[-3000:]
+    return json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))
+
+
+def _worker(tmp_path, entry, tier="hermetic", **options) -> dict:
+    return _result_of(tmp_path, _start_worker(tmp_path, entry, tier, **options))
 
 
 class TestWorker:
     def test_a_suite_that_raises_comes_back_with_its_error_and_where(self, tmp_path):
-        result = _worker(tmp_path, "test.test_evals_framework:raising_suite")
+        result = _worker(tmp_path, f"{FIXTURES}:raising_suite")
         assert result["error"].startswith("RuntimeError: the fixture broke")
         assert "raising_suite" in result["error"]
 
     def test_a_live_suite_is_skipped_without_the_live_switch(self, tmp_path):
-        result = _worker(tmp_path, "test.test_evals_framework:raising_suite", tier="live")
+        result = _worker(tmp_path, f"{FIXTURES}:raising_suite", tier="live")
         assert result["skipped"].startswith("set OPENALGO_EVAL_LIVE=1")
         assert result["error"] is None
 
