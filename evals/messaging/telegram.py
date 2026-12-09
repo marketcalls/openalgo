@@ -26,7 +26,7 @@ BOT_TOKEN = "7000001:eval-telegram-bot-token"
 LINK_HOST = "http://127.0.0.1:9"
 PNG = b"\x89PNG\r\n\x1a\n" + bytes(64)
 PROCESS_TIMEOUT_S = 30.0
-QUIET_S = 0.3
+QUIET_S = 0.1
 SETTLE_TIMEOUT_S = 5.0
 
 
