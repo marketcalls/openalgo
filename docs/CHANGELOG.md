@@ -18,11 +18,12 @@ fix, live in [docs/releases](releases/).
   signing in, OpenAlgo removes the registrations it made before with the same
   name, redirect URIs and scopes that never signed in, and writes the removed
   client IDs to the log.
-- **Not changed:** a client that has signed in, a revoked client, a
-  registration made after the one that signed in, one still holding an
-  unredeemed authorization code and every other app's clients are never
-  removed. The tokens of the app that signed in are not affected, even if the
-  removal fails.
+- **Not changed:** a client that has signed in or is part-way through
+  signing in, a client that holds a token, a revoked client, a registration
+  made after the one that signed in, one still holding an unredeemed
+  authorization code and every other app's clients are never removed. The
+  tokens of the app that signed in are not affected, even if the removal
+  fails.
 
 ### Agent: images and videos from connectors show in the chat
 

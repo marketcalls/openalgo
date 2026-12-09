@@ -24,6 +24,7 @@ from sqlalchemy import (
     String,
     Text,
     create_engine,
+    exists,
 )
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import scoped_session, sessionmaker
@@ -232,22 +233,36 @@ def revoke_client(client_id: str, reason: str) -> int:
     return rows
 
 
+def mark_client_used(client_id: str) -> bool:
+    """Set ``last_used_at`` on a client that is not revoked; False when there is none."""
+    rows = OAuthClient.query.filter(
+        OAuthClient.client_id == client_id, OAuthClient.revoked_at.is_(None)
+    ).update({"last_used_at": datetime.utcnow()}, synchronize_session=False)
+    db_session.commit()
+    return rows == 1
+
+
 def forget_unused_twins(client: OAuthClient, keep: Callable[[str], bool]) -> list[str]:
     """Delete the registrations ``client``'s app made before it and never used.
 
     A twin was registered earlier than ``client`` with the same name, redirect
-    URIs, scopes and kind (public or confidential), has never redeemed a code
-    and is not revoked. ``keep`` spares a twin by client_id, such as one that
-    holds an unredeemed authorization code. Returns the client_ids deleted.
+    URIs, scopes and kind (public or confidential), has never been marked used,
+    holds no refresh token and is not revoked. ``keep`` spares a twin by
+    client_id, such as one that holds an unredeemed authorization code.
+    Returns the client_ids deleted.
     """
     is_public = client.client_secret_hash is None
+    unused = (
+        OAuthClient.last_used_at.is_(None),
+        OAuthClient.revoked_at.is_(None),
+        ~exists().where(OAuthRefreshToken.client_id == OAuthClient.client_id),
+    )
     twins = OAuthClient.query.filter(
         OAuthClient.id < client.id,
         OAuthClient.client_name == client.client_name,
         OAuthClient.redirect_uris == client.redirect_uris,
         OAuthClient.scopes_requested == client.scopes_requested,
-        OAuthClient.last_used_at.is_(None),
-        OAuthClient.revoked_at.is_(None),
+        *unused,
     ).all()
     doomed = [
         twin.client_id
@@ -256,11 +271,9 @@ def forget_unused_twins(client: OAuthClient, keep: Callable[[str], bool]) -> lis
     ]
     if not doomed:
         return []
-    OAuthClient.query.filter(
-        OAuthClient.client_id.in_(doomed),
-        OAuthClient.last_used_at.is_(None),
-        OAuthClient.revoked_at.is_(None),
-    ).delete(synchronize_session=False)
+    OAuthClient.query.filter(OAuthClient.client_id.in_(doomed), *unused).delete(
+        synchronize_session=False
+    )
     db_session.commit()
     return doomed
 

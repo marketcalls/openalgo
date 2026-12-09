@@ -13,7 +13,8 @@ import base64
 import hashlib
 import re
 import secrets
-from collections.abc import Iterator
+import threading
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -21,6 +22,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 import pytest
 from flask import Flask
 from flask.testing import FlaskClient
+from werkzeug.test import TestResponse
 
 from database import oauth_db
 from utils import oauth_keys
@@ -102,11 +104,15 @@ class _App:
         assert "code" in query, query
         return query["code"][0], verifier
 
-    def sign_in(
-        self, registration: _Registration, callback: str = CLAUDE_CALLBACK
-    ) -> dict[str, str]:
-        code, verifier = self.approve(registration, callback)
-        reply = self.client.post(
+    def exchange(
+        self,
+        registration: _Registration,
+        code: str,
+        verifier: str,
+        callback: str = CLAUDE_CALLBACK,
+        browser: FlaskClient | None = None,
+    ) -> TestResponse:
+        return (browser or self.client).post(
             f"{PUBLIC_URL}/oauth/token",
             data={
                 "grant_type": "authorization_code",
@@ -116,6 +122,12 @@ class _App:
             },
             auth=(registration.client_id, registration.secret),
         )
+
+    def sign_in(
+        self, registration: _Registration, callback: str = CLAUDE_CALLBACK
+    ) -> dict[str, str]:
+        code, verifier = self.approve(registration, callback)
+        reply = self.exchange(registration, code, verifier, callback)
         assert reply.status_code == 200, reply.get_data(as_text=True)
         tokens: dict[str, str] = reply.get_json()
         return tokens
@@ -286,3 +298,70 @@ def test_a_failed_cleanup_still_hands_out_the_tokens(
 
     assert tokens["access_token"]
     assert _listed() == [abandoned.client_id, used.client_id]
+
+
+@pytest.mark.parametrize(
+    ("step", "newer_runs"),
+    [
+        ("consume_code", "before"),
+        ("consume_code", "after"),
+        ("issue_initial_refresh_token", "after"),
+    ],
+)
+def test_a_twin_mid_exchange_keeps_its_client_and_tokens(
+    app: _App, monkeypatch: pytest.MonkeyPatch, step: str, newer_runs: str
+) -> None:
+    """The newer twin signs in, and cleans up, at ``step`` of the older twin's exchange."""
+    import blueprints.mcp_oauth as mcp_oauth
+
+    older = app.register()
+    newer = app.register()
+    older_code, older_verifier = app.approve(older)
+    newer_code, newer_verifier = app.approve(newer)
+    newer_replies: list[TestResponse] = []
+    interleaved = threading.Event()
+
+    def newer_signs_in() -> None:
+        browser = app.client.application.test_client()
+        newer_replies.append(app.exchange(newer, newer_code, newer_verifier, browser=browser))
+
+    def run_newer_to_completion() -> None:
+        worker = threading.Thread(target=newer_signs_in)
+        worker.start()
+        worker.join(timeout=60)
+        assert not worker.is_alive()
+
+    real_step: Callable[..., object] = getattr(mcp_oauth, step)
+
+    def step_with_newer_sign_in(*args: object, **kwargs: object) -> object:
+        if interleaved.is_set():
+            return real_step(*args, **kwargs)
+        interleaved.set()
+        if newer_runs == "before":
+            run_newer_to_completion()
+        result = real_step(*args, **kwargs)
+        if newer_runs == "after":
+            run_newer_to_completion()
+        return result
+
+    monkeypatch.setattr(mcp_oauth, step, step_with_newer_sign_in)
+
+    older_reply = app.exchange(older, older_code, older_verifier)
+
+    assert older_reply.status_code == 200, older_reply.get_data(as_text=True)
+    assert [r.status_code for r in newer_replies] == [200]
+    assert _listed() == [older.client_id, newer.client_id]
+    token_owners = {row.client_id for row in oauth_db.OAuthRefreshToken.query}
+    assert token_owners == {older.client_id, newer.client_id}
+
+
+def test_a_twin_holding_a_refresh_token_is_left_alone(app: _App) -> None:
+    from utils.oauth_tokens import issue_initial_refresh_token
+
+    holder = app.register()
+    issue_initial_refresh_token(client_id=holder.client_id, scope=SCOPE)
+    used = app.register()
+
+    app.sign_in(used)
+
+    assert _listed() == [holder.client_id, used.client_id]

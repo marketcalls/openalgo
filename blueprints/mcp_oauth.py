@@ -30,6 +30,7 @@ from database.oauth_db import (
     forget_unused_twins,
     get_client,
     hash_secret,
+    mark_client_used,
     verify_secret,
 )
 from database.user_db import User, find_user_by_exact_username
@@ -37,6 +38,7 @@ from limiter import limiter
 from utils.logging import get_logger
 from utils.oauth_codes import consume as consume_code
 from utils.oauth_codes import discard as discard_code
+from utils.oauth_codes import is_live_for as code_is_live_for
 from utils.oauth_codes import issue as issue_code
 from utils.oauth_codes import outstanding_for as outstanding_code_for
 from utils.oauth_keys import ensure_signing_key, public_jwks
@@ -949,6 +951,13 @@ def _grant_authorization_code(client: OAuthClient):
             400,
         )
 
+    # Security invariant: the client is marked used while its code is still
+    # unredeemed. forget_unused_twins spares a client that holds a live code
+    # and never deletes one marked used, so no exchange loses its client.
+    client_id = str(client.client_id)
+    if code_is_live_for(code, client_id) and not mark_client_used(client_id):
+        return _oauth_error("invalid_client", "unknown or revoked client", 401)
+
     entry = consume_code(code)
     if entry is None:
         return _oauth_error("invalid_grant", "Code unknown, expired, or already used.", 400)
@@ -969,10 +978,6 @@ def _grant_authorization_code(client: OAuthClient):
         scope=entry.scope,
     )
     refresh = issue_initial_refresh_token(client_id=client.client_id, scope=entry.scope)
-
-    # Touch last_used on the client for observability.
-    client.last_used_at = datetime.utcnow()
-    db_session.commit()
     _forget_unused_twins(client)
 
     logger.info(
