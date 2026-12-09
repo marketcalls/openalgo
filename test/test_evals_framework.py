@@ -174,6 +174,77 @@ class TestThresholds:
         assert failing(evaluate(suite(metrics=[Measurement("violations", 10.0, "")]), rule)) == []
 
 
+def calls(*counts: float) -> list[CaseResult]:
+    """Attempts of one case, as ``--repeat`` runs it, each with its own tool call count."""
+    return [case("quote", measurements=[Measurement("tool_calls", n, "calls")]) for n in counts]
+
+
+class TestEveryAttempt:
+    def test_a_budget_breached_by_an_earlier_attempt_fails_though_the_last_is_within_it(self):
+        rule = rules(budget=[{"measurement": "*.tool_calls", "max": 6, **REASON}])
+        assert failing(evaluate(suite(*calls(10, 2)), rule)) == [
+            "quote.tool_calls max (attempt 1 of 2)"
+        ]
+        assert failing(evaluate(suite(*calls(2, 10)), rule)) == [
+            "quote.tool_calls max (attempt 2 of 2)"
+        ]
+        assert failing(evaluate(suite(*calls(2, 3)), rule)) == []
+
+    def test_the_committed_trading_live_budget_holds_each_attempt_to_six_calls(self):
+        rule = thresholds.load("trading-live")
+        assert "quote.tool_calls max (attempt 1 of 2)" in failing(
+            evaluate(suite(*calls(10, 2)), rule, profile="ci")
+        )
+
+    def test_a_pass_rate_counts_every_attempt(self):
+        rule = rules(pass_rate={"min": 0.75, **REASON})
+        assert failing(evaluate(suite(case("a", False), case("a"), case("b")), rule)) == [
+            "cases passed"
+        ]
+
+    def test_the_gate_names_each_failing_attempt(self):
+        outcomes = evaluate(suite(case("a", False), case("a")), rules(gate=REASON))
+        assert failing(outcomes) == ["case a (attempt 1 of 2)", "every case passes"]
+
+    def test_a_tolerance_holds_for_every_attempt(self):
+        rule = rules(tolerance=[{"measurement": "*.rsi", "abs": 0.01, **REASON}])
+        far, near = (
+            case("x", measurements=[Measurement("rsi", value, "", expected=41.0)])
+            for value in (41.5, 41.0)
+        )
+        assert failing(evaluate(suite(far, near), rule)) == ["x.rsi (attempt 1 of 2)"]
+
+    def test_a_regression_and_a_ratchet_judge_every_attempt_against_the_baseline(self):
+        rule = rules(
+            regression=[
+                {"measurement": "*.tool_calls", "max_percent": 10, "direction": "lower", **REASON}
+            ],
+            ratchet=[{"measurement": "*.tool_calls", "target": 0, **REASON}],
+        )
+        outcomes = evaluate(suite(*calls(10, 2)), rule, base(**{"quote.tool_calls": 3.0}))
+        assert failing(outcomes) == [
+            "quote.tool_calls (attempt 1 of 2)",
+            "quote.tool_calls (attempt 1 of 2)",
+        ]
+        assert {o.kind for o in thresholds.failed(outcomes)} == {"regression", "ratchet"}
+
+    def test_a_known_failure_that_failed_in_any_attempt_still_counts_as_failing(self):
+        rule = rules(gate=REASON, known_failures=[{"id": "b", "issue": "#12", **REASON}])
+        outcomes = evaluate(suite(case("b", False), case("b")), rule)
+        assert failing(outcomes) == []
+        assert failing(evaluate(suite(case("b"), case("b")), rule)) == ["b"]
+
+    def test_a_baseline_is_never_set_from_a_run_with_repeated_cases(self):
+        with pytest.raises(baselines.BaselineRefused, match="more than once"):
+            baselines.updated(
+                suite(*calls(10, 2)),
+                rules(gate=REASON),
+                None,
+                reason="a long enough reason",
+                commit="abc",
+            )
+
+
 class TestBaselines:
     def test_a_baseline_moves_only_with_a_reason_and_from_a_whole_run(self):
         rule = rules(gate=REASON)
@@ -252,6 +323,15 @@ class TestScorecard:
         )
         text = scorecard.compare(first, second)
         assert "- a: fail to pass" in text and "| p95 | 10 ms | 12 ms | +20.0% |" in text
+
+    def test_compare_keeps_each_attempt_of_a_repeated_case_apart(self):
+        first, second = (
+            scorecard.build([self.score(suite(*calls(*counts)), gate=REASON)], self.info())
+            for counts in ((10, 2), (2, 2))
+        )
+        text = scorecard.compare(first, second)
+        assert "| quote.tool_calls (attempt 1 of 2) | 10 calls | 2 calls | -80.0% |" in text
+        assert "| quote.tool_calls (attempt 2 of 2) | 2 calls | 2 calls | +0.0% |" in text
 
     def test_bug_classes_count_a_guard_an_eval_case_and_neither(self):
         records = [

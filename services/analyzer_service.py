@@ -39,6 +39,15 @@ MODE_TRANSITION_TIMEOUT_SECONDS = 30.0
 
 MODE_BUSY_MESSAGE = "Another mode change is still in progress. Try again in a moment."
 
+ANALYZER_TOGGLE_SEMI_AUTO_MESSAGE = (
+    "Analyzer mode cannot be switched through the API while Semi-Auto mode is on. "
+    "Switch it yourself from the top bar in OpenAlgo."
+)
+ANALYZER_TOGGLE_UNREADABLE_MESSAGE = (
+    "OpenAlgo could not read whether this account needs your approval for orders, "
+    "so analyzer mode was not changed. Try again in a moment."
+)
+
 
 @contextmanager
 def mode_transition(timeout: float | None = MODE_TRANSITION_TIMEOUT_SECONDS) -> Iterator[None]:
@@ -357,18 +366,22 @@ def toggle_analyzer_mode(
             # Skip logging for invalid API keys to prevent database flooding
             return False, error_response, 403
 
-        # Check if in semi-auto mode - block analyzer toggle for RA compliance
-        from database.auth_db import get_order_mode
+        # SEBI Research Analyst compliance: in Semi-Auto mode switching between
+        # Live and analyzer mode is the client's decision alone, made in the UI.
+        from services.order_router_service import refuse_unless_auto
 
-        order_mode = get_order_mode(api_key)
-
-        if order_mode == "semi_auto":
-            error_response = {
-                "status": "error",
-                "message": "Operation analyzer/toggle is not allowed in Semi-Auto mode. This operation can only be performed by the client via the UI. This restriction ensures SEBI Research Analyst compliance where mode switching is a client-only decision.",
-            }
+        def log_refusal(error_response: dict[str, Any]) -> None:
             log_executor.submit(async_log_order, "analyzer_toggle", original_data, error_response)
-            return False, error_response, 403
+
+        refused = refuse_unless_auto(
+            api_key,
+            "analyzer_toggle",
+            ANALYZER_TOGGLE_SEMI_AUTO_MESSAGE,
+            log_refusal,
+            unreadable_message=ANALYZER_TOGGLE_UNREADABLE_MESSAGE,
+        )
+        if refused is not None:
+            return refused
 
         return toggle_analyzer_mode_with_auth(analyzer_data, AUTH_TOKEN, broker_name, original_data)
 

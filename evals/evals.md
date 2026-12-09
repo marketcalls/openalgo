@@ -120,13 +120,20 @@ Each suite has `evals/thresholds/<suite>.json`. Every entry carries a written
 A `measurement` may be a glob (`*.p95`). A suite's own metrics are named as the
 suite names them; a case's are `<case id>.<name>`.
 
+A case run more than once (`--repeat`) is judged on every attempt, for every
+suite: a budget, a tolerance, a regression or a ratchet fails if any attempt
+breaks it, a pass rate counts attempts, and a known failure still fails while
+any attempt does. An outcome for one attempt of several names it, as in
+`quote.tool_calls max (attempt 1 of 2)`.
+
 ## Baselines
 
 `evals/baselines/<suite>.json` holds what one run measured: every case's
 result and every measurement, with the machine (a digest of its name, never
 the name), the Python version, the commit, the date and the reason. A baseline
 moves only with `--update-baseline --reason "<why>"`, in the same commit as the
-change that moved it, and never from a partial run.
+change that moved it, and never from a partial run or one that ran a case more
+than once.
 
 ## Performance noise
 

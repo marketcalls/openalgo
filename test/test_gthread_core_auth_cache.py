@@ -31,6 +31,7 @@ from sqlalchemy.exc import NoInspectionAvailable
 import database.auth_db as auth_db
 import database.settings_db as settings_db
 from database.cache_restoration import restore_auth_cache
+from database.order_mode import OrderMode
 
 BROKER = "zerodha"
 
@@ -195,10 +196,10 @@ def test_a_switch_to_semi_auto_during_a_cache_fill_is_not_undone(user, monkeypat
     thread.join(10)
     monkeypatch.undo()
 
-    assert result["value"] == "auto"
+    assert result["value"] is OrderMode.AUTO
     # Before the fix 'auto' was stored after the clear, and orders skipped the
     # Action Center for the next 60 seconds.
-    assert auth_db.get_order_mode(user) == "semi_auto"
+    assert auth_db.get_order_mode(user) is OrderMode.SEMI_AUTO
 
 
 # --- core-04: the broker token ----------------------------------------------
