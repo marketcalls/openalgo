@@ -1868,7 +1868,7 @@ def _sign_in_page(
 @agent_bp.route("/mcp/oauth/callback", methods=["GET"])
 @check_session_validity
 @_api_limit
-def mcp_sign_in_callback() -> Response:
+def mcp_sign_in_callback() -> ResponseReturnValue:
     """Where the browser comes back from a connector's sign-in page.
 
     The code is kept with the sign-in and the browser goes on to the check
@@ -1983,7 +1983,7 @@ def get_mcp_connector_logo(slug: str):
 @agent_bp.route("/api/mcp/servers/<key>/icon", methods=["GET"])
 @check_session_validity
 @_api_limit
-def get_mcp_connector_icon(key: str):
+def get_mcp_connector_icon(key: str) -> ResponseReturnValue:
     """The icon a custom connector's server sent in its last passing test, checked again.
 
     Only a PNG, JPEG or WebP the server sent inline; an icon address is never
