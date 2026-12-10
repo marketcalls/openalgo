@@ -3,6 +3,7 @@ import { useId, useState } from 'react'
 import { agentQueryKeys } from '@/api/agent'
 import {
   addEngineModel,
+  type EngineRetest,
   type EngineSnapshot,
   engineErrorMessage,
   engineQueryKeys,
@@ -19,6 +20,7 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { CHAT_ENGINES, changedSinceTestSentence, laterUpdateSentence } from '@/lib/agent/engines'
+import { formatRelative } from '@/lib/agent/relativeTime'
 import { type Outcome, OutcomeLine } from './EngineOutcome'
 import { EngineSafetyTest } from './EngineSafetyTest'
 import { storeSnapshot } from './engineListing'
@@ -33,6 +35,14 @@ function Standing({ engine, state }: { engine: EngineSnapshot; state: EngineRowS
   const { title } = engine
   switch (state) {
     case 'untested':
+      if (engine.retesting) {
+        return (
+          <output className="block text-sm text-muted-foreground">
+            Testing after an update. {title} changed since its safety test, so OpenAlgo is running
+            the test again by itself. Chats on {title} wait for it, up to about three minutes.
+          </output>
+        )
+      }
       if (engine.changed_since_test) {
         return <p className="text-sm text-muted-foreground">{changedSinceTestSentence(title)}</p>
       }
@@ -59,12 +69,24 @@ function Standing({ engine, state }: { engine: EngineSnapshot; state: EngineRowS
       return (
         <p className="text-sm text-muted-foreground">
           {title} passed the safety test. An update to its program needs a new test before it
-          answers chats again.
+          answers chats again, which OpenAlgo runs by itself while "Re-test engines automatically
+          after they update" is on.
         </p>
       )
     default:
       return null
   }
+}
+
+function LastRetest({ retest }: { retest: EngineRetest | null }) {
+  if (!retest) return null
+  const when = formatRelative(new Date(retest.at * 1000).toISOString())
+  return (
+    <p className="text-xs text-muted-foreground">
+      {retest.message}
+      {when ? ` (${when})` : null}
+    </p>
+  )
 }
 
 function switchedOnNote(engine: EngineSnapshot, state: EngineRowState): string | null {
@@ -230,12 +252,13 @@ function ServedEngineChats({ engine, state }: EngineChatsProps) {
   return (
     <div className="space-y-3 rounded-md border border-border p-3">
       <Standing engine={engine} state={state} />
-      {testable ? (
+      {testable && !engine.retesting ? (
         <EngineSafetyTest
           engine={engine}
           again={state !== 'untested' || engine.changed_since_test}
         />
       ) : null}
+      {engine.retesting ? null : <LastRetest retest={engine.last_retest} />}
       {offersSwitch ? (
         <ChatSwitch engine={engine} ready={ready} onOutcome={setSwitchOutcome} />
       ) : null}

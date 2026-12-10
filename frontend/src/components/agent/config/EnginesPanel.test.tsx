@@ -846,6 +846,39 @@ describe('EnginesPanel safety test', () => {
     expect(within(claude).getByRole('button', { name: 'Test again' })).toBeEnabled()
   })
 
+  it('shows Testing after an update while OpenAlgo re-tests an engine, then how it ended', async () => {
+    served = listing([claudeSnapshot({ enabled: true, changed_since_test: true, retesting: true })])
+    renderPanel()
+
+    const claude = await row('Claude Code')
+    expect(within(claude).getAllByText(/Testing after an update/)[0]).toBeVisible()
+    expect(within(claude).queryByText(/Run Test again in Agent settings/)).toBeNull()
+    expect(within(claude).queryByRole('button', { name: /^Test/ })).toBeNull()
+
+    served = listing([
+      claudeSnapshot({
+        enabled: true,
+        confinement: 'confined',
+        last_retest: {
+          result: 'pass',
+          message:
+            'Claude Code 2.1.341 passed the safety test OpenAlgo ran by itself after the update.',
+          at: Math.round(Date.now() / 1000),
+        },
+      }),
+    ])
+    testSocket.push('agent_engines', {})
+
+    expect(
+      await within(claude).findByText(
+        'Claude Code 2.1.341 passed the safety test OpenAlgo ran by itself after the update. (just now)'
+      )
+    ).toBeVisible()
+    expect(within(claude).queryByText(/Testing after an update/)).toBeNull()
+    expect(within(claude).getByRole('button', { name: 'Test again' })).toBeEnabled()
+    expect(api.testEngine).not.toHaveBeenCalled()
+  })
+
   it('says when the personal instructions file still loads', async () => {
     served = listing([
       claudeSnapshot({ confinement: 'confined', loads_personal_instructions: true }),

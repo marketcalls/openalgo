@@ -52,6 +52,7 @@ export function engineStatus(engine: EngineSnapshot): {
       return manage({ tone: 'attention', text: 'Kept off for chats' })
     case 'untested':
       if (!chats) return manage({ tone: null, text: withAccount('Signed in', engine.account) })
+      if (engine.retesting) return manage({ tone: null, text: 'Testing after an update' })
       return setUp({ tone: 'attention', text: 'Run the safety test' })
     case 'ready':
       if (engine.changed_since_test) {
