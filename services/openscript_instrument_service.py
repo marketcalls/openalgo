@@ -17,14 +17,17 @@ Every fact here is read from the platform's own data and none is restated:
 * **The zone and the session** come from the market calendar
   (``database.market_calendar_db``). Its timings are admin-editable and its
   holiday table carries special sessions such as Muhurat trading, so no time of
-  day, weekday or holiday is written in this module.
+  day, weekday or holiday is written in this module. Today's window is the
+  contract's own (``services.contract_session``), which ends an NFO or BFO
+  index future or option at 15:30 on its expiry day.
 
 **The engine holds one window per run, and a special day is a second window.**
 It cannot represent a day whose hours differ from the rest of the chart (4.3 and
 4.4): Muhurat is 18:00 to 19:15 on a Sunday, and MCX trades an evening session
 on an equity holiday. So the record states the exchange's regular window with
 the calendar's weekday rule, which is what every historical bar on a chart is
-read against, and today's effective window travels beside it under its own key.
+read against, and today's effective window, an index contract's expiry day
+included, travels beside it under its own key.
 A caller running live today may prefer that one; a caller drawing history
 should not, because every other day on the chart would fall outside it.
 """
@@ -37,7 +40,8 @@ from typing import Any
 
 from cachetools import TTLCache
 
-from database.market_calendar_db import IST, get_effective_session_window, get_market_timing
+from database.market_calendar_db import IST, get_market_timing
+from services.contract_session import ContractTerms, terms_session_window
 from services.strategy_module.symbol_resolver import CASH_EXCHANGE_FOR
 from services.symbol_service import get_symbol_info
 from utils.constants import (
@@ -147,16 +151,16 @@ def _regular_session(calendar_exchange: str) -> dict[str, Any] | None:
     }
 
 
-def _today(calendar_exchange: str, on_date: date) -> dict[str, Any]:
-    """The calendar's effective window on one date.
+def _today(calendar_exchange: str, terms: ContractTerms | None, on_date: date) -> dict[str, Any]:
+    """The contract's effective window on one date.
 
-    ``get_effective_session_window`` already resolves special sessions, holiday
-    evening windows, holidays and weekends in that order, so this only restates
-    its answer in the record's spelling. ``session`` names the one day it holds
-    for, so it can stand in for the regular session on a run that is about that
-    day alone.
+    ``terms_session_window`` already resolves special sessions, holiday evening
+    windows, holidays, weekends and an index contract's expiry day, so this
+    only restates its answer in the record's spelling. ``session`` names the
+    one day it holds for, so it can stand in for the regular session on a run
+    that is about that day alone.
     """
-    window = get_effective_session_window(on_date, calendar_exchange)
+    window = terms_session_window(calendar_exchange, terms, on_date)
     today: dict[str, Any] = {
         "date": on_date.isoformat(),
         "open": window is not None,
@@ -285,9 +289,11 @@ def get_instrument_facts(symbol: str, exchange: str, on_date: date | None = None
 
     row, trusted = _contract(symbol, exchange)
     code = None
+    terms = None
     if row is not None:
         raw = row.get("instrumenttype")
         code = raw if isinstance(raw, str) else ""
+        terms = ContractTerms.from_master(row.get("name"), code, row.get("expiry"))
     kind = _instrument_type(exchange, code)
 
     # The calendar reads every exchange it holds in one zone, crypto included,
@@ -317,7 +323,7 @@ def get_instrument_facts(symbol: str, exchange: str, on_date: date | None = None
         "symbol": symbol,
         "contractFound": row is not None,
         "instrument": instrument,
-        "today": _today(calendar_exchange, on_date) if session is not None else None,
+        "today": _today(calendar_exchange, terms, on_date) if session is not None else None,
     }
 
     if trusted:
