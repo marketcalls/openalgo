@@ -3959,21 +3959,29 @@ def _utc_iso(moment: datetime) -> str:
 
 
 def _routine_view(routine: dict, username: str) -> dict:
-    """A routine with its trigger in words, its next time, its AI runs today and its newest run.
+    """A routine with its trigger in words, its next runs, its AI runs today and its newest run.
 
-    ``done`` marks a one-time routine whose time has passed, and
-    ``runs_per_day`` is how often a scheduled one comes due on a day it runs.
+    ``next_runs`` are the runs the clock will start, or for a routine that is
+    off the runs it would start if turned on now; ``next_at`` is the first
+    while it is on. ``done`` marks a one-time routine that is off after its
+    time, ``waiting`` one still on after its time whose run has yet to start,
+    and ``runs_per_day`` is how often a scheduled one comes due on a day it runs.
     """
     now = routines.utcnow()
-    upcoming = routines.next_times(routine, now)
+    used = routine_limits.runs_today(routine["id"], now)
+    upcoming = routines.next_times(
+        routine, now, routines.PREVIEW_TIMES, as_if_on=True, used_today=lambda: used or 0
+    )
     newest = agent_db.routine_runs(routine["id"], username, limit=1) or []
     return {
         **routine,
         "described": routines.described(routine),
-        "next_at": _utc_iso(upcoming[0]) if upcoming else None,
+        "next_at": _utc_iso(upcoming[0]) if routine["enabled"] and upcoming else None,
+        "next_runs": [_utc_iso(moment) for moment in upcoming],
         "done": routines.done(routine, now),
+        "waiting": routines.waiting(routine, now),
         "runs_per_day": routines.runs_per_day(routine),
-        "ai_runs_today": routine_limits.runs_today(routine["id"], now),
+        "ai_runs_today": used,
         "last_run": newest[0] if newest else None,
     }
 

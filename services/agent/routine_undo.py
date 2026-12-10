@@ -6,6 +6,8 @@ routine forgets them. Undo writes them back only while the routine is still as
 that change left it, and never brings back what the clock used since: a
 routine the clock finished after the change is refused, and the runs a repeat
 has left are never more than it has now nor more than it had before the change.
+An undo that turns the routine on or puts back a schedule runs no time already
+passed, as any such change (``AgRoutine.due_from``).
 
 SECURITY: undo can turn ``may_trade`` back on only by restoring the page's own
 last change, and a chat that changes the task or schedule clears what undo
@@ -48,6 +50,7 @@ def undo(routine_id: int, user_id: str, now_utc: datetime | None = None) -> dict
             clock finished since, a one-time time that has passed, or a
             change that landed since (409).
     """
+    now = now_utc or routines.utcnow()
     routine, change = agent_db.routine_undo(routine_id, user_id)
     if routine is None:
         raise UndoRefusal(agent_db.ROUTINE_NOT_FOUND, 404)
@@ -60,13 +63,13 @@ def undo(routine_id: int, user_id: str, now_utc: datetime | None = None) -> dict
     left = _runs_left(after, routine["runs_left"], change.get("left"))
     if after["enabled"] and left == 0:
         raise UndoRefusal(FINISHED, 409)
-    if after["enabled"] and routines.done(after, now_utc or routines.utcnow()):
+    if after["enabled"] and routines.time_passed(after, now):
         raise UndoRefusal(PASSED, 409)
     restored, message = agent_db.undo_routine_change(
         routine_id,
         user_id,
         change,
-        {**before, "runs_left": left},
+        {**before, "runs_left": left, "due_from": now},
         enabled=routine["enabled"],
         runs_left=routine["runs_left"],
     )

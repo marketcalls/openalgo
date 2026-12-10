@@ -10,15 +10,13 @@ off, or has made all the runs its repeat allows, has none.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from functools import cache
 from typing import Any
 
 from services.agent import routine_limits, routines
-from services.agent import routine_schedule as schedules
-from services.agent.journal import DAY_ZONE as IST
 
 MOST_DAYS = 7
 TIMES_SHOWN = 24
@@ -51,6 +49,19 @@ class RoutineDay:
     last: datetime | None
     skipped: list[datetime]
 
+    @classmethod
+    def of(cls, routine_id: int, runs: routines.DayRuns) -> RoutineDay:
+        """The calendar's day for a routine's runs that day."""
+        starting = runs.starting
+        return cls(
+            routine_id,
+            runs.day,
+            starting[:TIMES_SHOWN],
+            len(starting),
+            starting[-1] if starting else None,
+            runs.skipped,
+        )
+
     def to_dict(self) -> dict[str, Any]:
         """The day as the API answers it, times as UTC ISO strings."""
         return {
@@ -69,11 +80,6 @@ def _iso(moment: datetime | None) -> str | None:
     return None if moment is None else moment.replace(tzinfo=UTC).isoformat()
 
 
-def ist_today(now_utc: datetime) -> date:
-    """The IST date at ``now_utc``."""
-    return now_utc.replace(tzinfo=UTC).astimezone(IST).date()
-
-
 def span(start_raw: Any, days_raw: Any, now_utc: datetime) -> tuple[date, int]:
     """The first IST day and how many days were asked for, from the query's strings.
 
@@ -87,45 +93,11 @@ def span(start_raw: Any, days_raw: Any, now_utc: datetime) -> tuple[date, int]:
     except ValueError:
         raise CalendarRefusal(WHEN) from None
     days = int(days_raw)
-    today = ist_today(now_utc)
+    today = routines.ist_today(now_utc)
     near = today - timedelta(days=MOST_DAYS) <= start <= today + timedelta(days=FURTHEST_DAYS)
     if not 1 <= days <= MOST_DAYS or not near:
         raise CalendarRefusal(WHEN)
     return start, days
-
-
-def _routine_days(
-    routine: Mapping[str, Any],
-    start: date,
-    last: date,
-    now_utc: datetime,
-    trading_day: schedules.TradingDay,
-    used_today: Callable[[], int],
-) -> Iterator[RoutineDay]:
-    schedule = schedules.checked(routine["schedule"])
-    left = routine.get("runs_left")
-    limit = routine["ai_runs_per_day"] if routine.get("kind", "ai") == "ai" else None
-    today = ist_today(now_utc)
-    first = start if left is None else min(start, today)
-    for day, times in schedules.days_of(schedule, first, last, trading_day):
-        ahead = [moment for moment in times if moment > now_utc]
-        room = len(ahead) if limit is None else limit - (used_today() if day == today else 0)
-        starting, skipped = ahead[: max(room, 0)], ahead[max(room, 0) :]
-        if left is not None:
-            if len(starting) >= left:
-                starting, skipped = starting[: max(left, 0)], []
-            left -= len(starting)
-        if (starting or skipped) and day >= start:
-            yield RoutineDay(
-                routine["id"],
-                day,
-                starting[:TIMES_SHOWN],
-                len(starting),
-                starting[-1] if starting else None,
-                skipped,
-            )
-        if left is not None and left <= 0:
-            return
 
 
 def days_ahead(
@@ -136,16 +108,26 @@ def days_ahead(
     A routine with a repeat counts down the runs it has left from today, so
     a day after its last run shows nothing.
     """
-    trading_day = cache(routines.trading_day)
+    open_on = cache(routines.trading_day)
     last = start + timedelta(days=days - 1)
-    return [
-        day
-        for routine in found
-        if routine.get("trigger", "schedule") == "schedule" and routine.get("enabled")
-        for day in _routine_days(
-            routine, start, last, now_utc, trading_day, _counted_today(routine["id"], now_utc)
-        )
-    ]
+    today = routines.ist_today(now_utc)
+    shown: list[RoutineDay] = []
+    for routine in found:
+        if routine.get("trigger", "schedule") != "schedule" or not routine.get("enabled"):
+            continue
+        left = routine.get("runs_left")
+        for runs in routines.run_days(
+            routine,
+            today if left is not None else max(start, today),
+            last,
+            now_utc,
+            left=left,
+            used_today=_counted_today(routine["id"], now_utc),
+            open_on=open_on,
+        ):
+            if runs.day >= start:
+                shown.append(RoutineDay.of(routine["id"], runs))
+    return shown
 
 
 def _counted_today(routine_id: int, now_utc: datetime) -> Callable[[], int]:

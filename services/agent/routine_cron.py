@@ -84,6 +84,10 @@ class CronRule:
             return by_date and by_weekday
         return by_date or by_weekday
 
+    def days_in(self, month: int) -> list[int]:
+        """The days of the month the rule names that ``month`` has in some year, earliest first."""
+        return sorted(day for day in self.month_days if day <= _LONGEST_MONTH[month - 1])
+
     def has_a_day(self) -> bool:
         """Whether some date, in some year, matches the rule; 31 February never does.
 

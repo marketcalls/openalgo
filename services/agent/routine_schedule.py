@@ -315,6 +315,11 @@ def upcoming(
     return found[:count]
 
 
+def only_day(schedule: Schedule) -> date | None:
+    """The IST day of a one-time schedule's time; None for one that recurs."""
+    return _once_at(schedule).date() if schedule.kind == "once" else None
+
+
 def days_of(
     schedule: Schedule, first: date, last: date, trading_day: TradingDay
 ) -> Iterator[tuple[date, list[datetime]]]:
@@ -424,8 +429,9 @@ def _dates(rule: routine_cron.CronRule) -> str | None:
         return f"Monthly on {_and_list([*days, *(['the last day'] if rule.last_day else [])])}"
     if len(rule.months) != 1:
         return None
-    month = _MONTH_NAMES[min(rule.months) - 1]
-    days = [f"{day} {month}" for day in numbers]
+    month_number = min(rule.months)
+    month = _MONTH_NAMES[month_number - 1]
+    days = [f"{day} {month}" for day in rule.days_in(month_number)]
     last = [f"the last day of {month}"] if rule.last_day else []
     return f"Yearly on {_and_list([*days, *last])}"
 
@@ -446,7 +452,8 @@ def _describe_recurring(schedule: Schedule) -> str:
         if not (schedule.trading_days and schedule.days == EVERY_DAY):
             text = f"{text}, {_day_list(schedule.days)}"
     if schedule.trading_days:
-        text = f"{text}, on trading days"
+        by_date = rule is not None and not rule.any_month_day
+        text += ", skipped when the market is closed that day" if by_date else ", on trading days"
     if schedule.repeat:
         runs = "one run" if schedule.repeat == 1 else f"{schedule.repeat} runs"
         text = f"{text}, stops after {runs}"

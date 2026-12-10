@@ -1,4 +1,8 @@
-"""The Automations page: a one-time routine that is done, undo of the page's last change, and the calendar."""
+"""The Automations page: done and waiting one-time routines, undo, the calendar and next runs.
+
+Also the clock's due-from point: a change that turns a routine on or moves it
+never brings back a time already passed.
+"""
 
 from __future__ import annotations
 
@@ -17,6 +21,7 @@ from werkzeug.exceptions import NotFound
 from blueprints.react_app import react_bp
 from database import agent_db
 from services.agent import routine_calendar, routine_limits, routine_undo, routines
+from services.agent.unattended import TurnStart
 
 pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
 
@@ -34,6 +39,13 @@ PASSED_ONCE = {"kind": "once", "at": "2026-12-07 09:00"}
 LATER_ONCE = {"kind": "once", "at": "2026-12-07 11:00"}
 TRADING_DAYS_0920 = {**WEEKDAYS_0920, "trading_days": True}
 EVERY_MARKET_MINUTE = {"kind": "interval", "at": "09:15", "until": "15:30", "every_minutes": 1}
+#: 08:00 IST on the day of NOW, before WEEKDAYS_0920's time.
+EARLY = NOW - timedelta(hours=2)
+#: 13:00 IST on the day of NOW, after it.
+AFTERNOON = NOW + timedelta(hours=3)
+MORNING = routine_tests.MORNING
+NEXT_MORNING = MORNING + timedelta(days=1)
+TRADES_ALONE = {"web_search": True, "trading_enabled": True, "may_trade": True}
 
 
 @pytest.fixture
@@ -84,19 +96,89 @@ def lasting(routine: dict[str, Any]) -> dict[str, Any]:
     return {field: value for field, value in routine.items() if field != "updated_at"}
 
 
+def listed(routes: Any) -> dict[str, Any]:
+    (view,) = bot_tests.call(routes, "get", "/bots/builtin/routines")[1]["data"]
+    return view
+
+
+def made_days_ago(schedule: Any = None, **values: Any) -> int:
+    """A routine made on the Friday before NOW, its 09:20 that day run."""
+    routine_id = made(schedule, **values)
+    agent_db.db_session.query(agent_db.AgRoutine).filter_by(id=routine_id).update(
+        {"created_at": NOW - timedelta(days=3)}
+    )
+    agent_db.db_session.commit()
+    friday = MORNING - timedelta(days=3)
+    claimed = agent_db.claim_routine_run(routine_id, USER, friday, "starting", source="schedule")
+    assert claimed is not None
+    agent_db.settle_routine_run(claimed, routine_id, "started", started_at=friday)
+    return routine_id
+
+
+def ticked(moment: Any, outcome: TurnStart | None = None) -> list[str]:
+    """What the clock asked a bot a few seconds after ``moment``."""
+    starter = routine_tests.Starter() if outcome is None else routine_tests.Starter(outcome)
+    routines.run_due(starter, moment + timedelta(seconds=5))
+    return [message for _user, _chat, message, _options, _origin in starter.asked]
+
+
+def at(monkeypatch: pytest.MonkeyPatch, moment: Any) -> None:
+    monkeypatch.setattr(routines, "utcnow", lambda: moment)
+
+
 @pytest.mark.usefixtures("store")
 class TestDone:
-    def test_a_one_time_routine_whose_time_passed_is_done_and_stays_off(self, routes: Any) -> None:
+    def test_a_one_time_routine_on_after_its_time_waits_and_is_done_once_off(
+        self, routes: Any
+    ) -> None:
         routine_id = made(PASSED_ONCE)
 
         (view,) = bot_tests.call(routes, "get", "/bots/builtin/routines")[1]["data"]
-        assert view["done"] is True and view["next_at"] is None
+        assert (view["waiting"], view["done"], view["next_at"]) == (True, False, None)
         assert patch(routes, routine_id, {"enabled": False})[0] == 200
+        (view,) = bot_tests.call(routes, "get", "/bots/builtin/routines")[1]["data"]
+        assert (view["waiting"], view["done"]) == (False, True)
 
         status, body = patch(routes, routine_id, {"enabled": True})
 
         assert status == 400 and body["message"] == routines.PASSED
         assert stored(routine_id)["enabled"] is False
+
+    def test_a_one_time_routine_turned_away_by_busy_streams_is_listed_waiting(
+        self, routes: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        routine_id = made_days_ago(LATER_ONCE)
+        at(monkeypatch, LATER_ONCE_AT + timedelta(minutes=1))
+
+        ticked(LATER_ONCE_AT, TurnStart(busy=True))
+
+        view = listed(routes)
+        assert (view["enabled"], view["waiting"], view["done"]) == (True, True, False)
+        assert patch(routes, routine_id, {"enabled": False})[0] == 200
+        assert listed(routes)["done"] is True
+
+    @pytest.mark.parametrize(
+        ("change", "on"),
+        [({"schedule": {"kind": "once", "at": "2026-12-07 14:00"}}, True), ({"name": "X"}, False)],
+        ids=["new-time", "new-name"],
+    )
+    def test_a_one_time_run_turns_it_off_only_while_its_schedule_is_the_one_that_ran(
+        self, monkeypatch: pytest.MonkeyPatch, change: dict[str, Any], on: bool
+    ) -> None:
+        routine_id = made_days_ago(LATER_ONCE)
+        at(monkeypatch, LATER_ONCE_AT)
+        finish = agent_db.finish_once_routine
+
+        def after_a_change(*args: Any, **kwargs: Any) -> Any:
+            values = routines.checked(change, creating=False, stored=stored(routine_id))
+            agent_db.update_routine(routine_id, USER, values)
+            return finish(*args, **kwargs)
+
+        monkeypatch.setattr(agent_db, "finish_once_routine", after_a_change)
+
+        assert len(ticked(LATER_ONCE_AT)) == 1
+
+        assert stored(routine_id)["enabled"] is on
 
     def test_a_new_time_turns_a_done_routine_back_on(self, routes: Any) -> None:
         routine_id = made(PASSED_ONCE)
@@ -188,6 +270,18 @@ class TestUndo:
 
         assert (stored(routine_id)["enabled"], stored(routine_id)["runs_left"]) == (False, 0)
 
+    def test_a_change_that_changes_nothing_keeps_what_undo_holds(self, routes: Any) -> None:
+        routine_id = made()
+        patch(routes, routine_id, {"enabled": False})
+        changed_at = stored(routine_id)["updated_at"]
+
+        status, body = patch(routes, routine_id, {"enabled": False})
+
+        assert status == 200 and body["data"]["undo"] == ["enabled"]
+        assert stored(routine_id)["updated_at"] == changed_at
+        assert undo(routes, routine_id)[0] == 200
+        assert stored(routine_id)["enabled"] is True
+
     def test_a_change_from_a_chat_leaves_nothing_to_undo(self, routes: Any) -> None:
         routine_id = made()
         patch(routes, routine_id, {"enabled": False})
@@ -265,7 +359,7 @@ class TestUndo:
         assert claimed is not None
         if settled:
             agent_db.settle_routine_run(claimed, routine_id, "started", started_at=LATER_ONCE_AT)
-            agent_db.finish_once_routine(routine_id)
+            agent_db.finish_once_routine(routine_id, stored(routine_id)["schedule"])
 
         status, body = undo(routes, routine_id)
 
@@ -456,6 +550,142 @@ class TestCalendar:
 
     def test_a_bot_that_is_not_yours_has_no_calendar(self, routes: Any) -> None:
         assert calendar(routes, bot="999")[0] == 404
+
+
+@pytest.fixture(params=[False, True], ids=["asks", "trades-alone"])
+def trades(request: pytest.FixtureRequest) -> dict[str, Any]:
+    return {"options": TRADES_ALONE} if request.param else {}
+
+
+@pytest.mark.usefixtures("store")
+class TestNoTimeAlreadyPassed:
+    def test_undo_back_to_a_time_passed_today_runs_from_tomorrow(
+        self, routes: Any, monkeypatch: pytest.MonkeyPatch, trades: dict[str, Any]
+    ) -> None:
+        routine_id = made_days_ago(**trades)
+        at(monkeypatch, EARLY)
+        assert patch(routes, routine_id, {"schedule": {**WEEKDAYS_0920, "at": "15:00"}})[0] == 200
+        assert ticked(MORNING) == []
+        at(monkeypatch, AFTERNOON)
+
+        status, body = undo(routes, routine_id)
+
+        assert status == 200 and body["data"]["schedule"]["at"] == "09:20"
+        assert body["data"]["next_at"] == "2026-12-08T03:50:00+00:00"
+        assert ticked(AFTERNOON) == []
+        assert [day["date"] for day in calendar(routes, "start=2026-12-07&days=2")[1]["data"]] == [
+            "2026-12-08"
+        ]
+        assert len(ticked(NEXT_MORNING)) == 1
+
+    def test_resume_after_its_time_passed_today_runs_from_tomorrow(
+        self, routes: Any, monkeypatch: pytest.MonkeyPatch, trades: dict[str, Any]
+    ) -> None:
+        routine_id = made_days_ago(**trades)
+        at(monkeypatch, EARLY)
+        assert patch(routes, routine_id, {"enabled": False})[0] == 200
+        assert ticked(MORNING) == []
+        at(monkeypatch, AFTERNOON)
+
+        status, body = patch(routes, routine_id, {"enabled": True})
+
+        assert status == 200 and body["data"]["next_at"] == "2026-12-08T03:50:00+00:00"
+        assert ticked(AFTERNOON) == []
+        assert len(ticked(NEXT_MORNING)) == 1
+
+    def test_undo_of_a_pause_after_its_time_passed_runs_from_tomorrow(
+        self, routes: Any, monkeypatch: pytest.MonkeyPatch, trades: dict[str, Any]
+    ) -> None:
+        routine_id = made_days_ago(**trades)
+        at(monkeypatch, EARLY)
+        assert patch(routes, routine_id, {"enabled": False})[0] == 200
+        assert ticked(MORNING) == []
+        at(monkeypatch, AFTERNOON)
+
+        status, body = undo(routes, routine_id)
+
+        assert status == 200 and body["data"]["enabled"] is True
+        assert ticked(AFTERNOON) == []
+
+    def test_an_edit_to_a_time_earlier_today_runs_from_tomorrow(
+        self, routes: Any, monkeypatch: pytest.MonkeyPatch, trades: dict[str, Any]
+    ) -> None:
+        routine_id = made_days_ago({**WEEKDAYS_0920, "at": "15:00"}, **trades)
+        at(monkeypatch, AFTERNOON)
+
+        status, body = patch(routes, routine_id, {"schedule": WEEKDAYS_0920})
+
+        assert status == 200 and body["data"]["next_at"] == "2026-12-08T03:50:00+00:00"
+        assert ticked(AFTERNOON) == []
+        assert ticked(NOW.replace(hour=9, minute=30)) == []
+        assert len(ticked(NEXT_MORNING)) == 1
+
+    def test_a_bot_resuming_it_after_its_time_passed_runs_from_tomorrow(
+        self, monkeypatch: pytest.MonkeyPatch, trades: dict[str, Any]
+    ) -> None:
+        routine_id = made_days_ago(**trades)
+        at(monkeypatch, EARLY)
+        tool().routine_manage("pause", routine=routine_id)
+        at(monkeypatch, AFTERNOON)
+
+        tool().routine_manage("resume", routine=routine_id)
+
+        assert stored(routine_id)["enabled"] is True
+        assert ticked(AFTERNOON) == []
+
+    def test_a_time_missed_while_openalgo_was_stopped_still_runs_once_late(
+        self, routes: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        routine_id = made_days_ago()
+        at(monkeypatch, MORNING + timedelta(minutes=10))
+        assert patch(routes, routine_id, {"name": "Close check"})[0] == 200
+
+        asked = ticked(NOW)
+
+        assert len(asked) == 1 and "started 40 minutes after its time" in asked[0]
+        assert ticked(NOW + timedelta(minutes=1)) == []
+
+
+@pytest.mark.usefixtures("store")
+class TestNextRuns:
+    def test_next_runs_leave_out_the_times_past_today_s_limit(self, routes: Any) -> None:
+        routine_id = made(EVERY_MARKET_MINUTE, ai_runs_per_day=2)
+        for minute in (1, 2):
+            started = NOW - timedelta(minutes=minute)
+            claimed = agent_db.claim_routine_run(
+                routine_id, USER, started, "starting", source="schedule"
+            )
+            assert claimed is not None
+            agent_db.settle_routine_run(claimed, routine_id, "started", started_at=started)
+
+        view = listed(routes)
+
+        assert view["next_at"] == "2026-12-08T03:45:00+00:00"
+        assert view["next_runs"] == [
+            "2026-12-08T03:45:00+00:00",
+            "2026-12-08T03:46:00+00:00",
+            "2026-12-09T03:45:00+00:00",
+        ]
+
+    def test_a_paused_repeat_that_made_all_its_runs_shows_the_runs_it_would_start_again(
+        self, routes: Any
+    ) -> None:
+        routine_id = made({**WEEKDAYS_0920, "repeat": 2})
+        agent_db.spend_routine_run(routine_id)
+        agent_db.spend_routine_run(routine_id)
+
+        view = listed(routes)
+
+        assert (view["enabled"], view["runs_left"], view["next_at"]) == (False, 0, None)
+        assert view["next_runs"] == ["2026-12-08T03:50:00+00:00", "2026-12-09T03:50:00+00:00"]
+
+    def test_a_paused_repeat_shows_only_the_runs_it_has_left(self, routes: Any) -> None:
+        routine_id = made({**WEEKDAYS_0920, "repeat": 3})
+        agent_db.spend_routine_run(routine_id)
+        agent_db.spend_routine_run(routine_id)
+        patch(routes, routine_id, {"enabled": False})
+
+        assert listed(routes)["next_runs"] == ["2026-12-08T03:50:00+00:00"]
 
 
 class TestPage:

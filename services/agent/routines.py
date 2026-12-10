@@ -4,9 +4,12 @@ A routine's trigger is its schedule, a call to its webhook, or an event in
 OpenAlgo (``services.agent.routine_calls`` takes those two). For a schedule,
 the clock finds each enabled routine's newest scheduled time that has no run
 yet and records a run for it before anything starts, so a time runs at most
-once. The times before the newest are passed over, so a routine that came due
-many times while OpenAlgo was stopped runs once, late. A time found more than
-:data:`LATE_LIMIT` late is recorded as missed. One behind a run still starting
+once. It looks only after the routine was made, its newest run, and the last
+change that turned it on or changed its schedule (``due_from``), so such a
+change never brings back a time already passed. The times before the newest
+are passed over, so a routine that came due many times while OpenAlgo was
+stopped runs once, late. A time found more than :data:`LATE_LIMIT` late is
+recorded as missed. One behind a run still starting
 or answering is skipped, so two runs of a routine never overlap, and so is one
 past the routine's daily limit on AI runs (``routine_limits``); times skipped
 for one reason in a row share a row. Three runs in a row that fail to start
@@ -15,9 +18,10 @@ space out the next.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from functools import cache
 from typing import Any
 
 from database import agent_db
@@ -54,6 +58,11 @@ class RoutineRefusal(ValueError):
 
 def utcnow() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
+
+
+def ist_today(now_utc: datetime) -> date:
+    """The IST date at ``now_utc``."""
+    return now_utc.replace(tzinfo=UTC).astimezone(IST).date()
 
 
 def trading_day(day: date) -> bool:
@@ -110,14 +119,29 @@ def schedule_of(raw: Any, now_utc: datetime | None = None) -> schedules.Schedule
     return schedule
 
 
-def done(routine: Mapping[str, Any], now_utc: datetime) -> bool:
-    """Whether ``routine`` is a one-time routine whose time has passed: it has nothing left to run."""
+def time_passed(routine: Mapping[str, Any], now_utc: datetime) -> bool:
+    """Whether ``routine`` is a one-time routine whose time has passed."""
     schedule = routine.get("schedule")
     if routine.get("trigger", "schedule") != "schedule" or not isinstance(schedule, Mapping):
         return False
     if schedule.get("kind") != "once":
         return False
     return not schedules.upcoming(schedules.checked(schedule), now_utc, _every_day)
+
+
+def done(routine: Mapping[str, Any], now_utc: datetime) -> bool:
+    """Whether ``routine`` is a one-time routine that is off after its time: nothing is left to run."""
+    return not routine.get("enabled") and time_passed(routine, now_utc)
+
+
+def waiting(routine: Mapping[str, Any], now_utc: datetime) -> bool:
+    """Whether ``routine`` is a one-time routine still on after its time.
+
+    Its run has yet to start, as when every stream was busy: the clock tries
+    again each tick until :data:`LATE_LIMIT` after its time, then records it
+    missed.
+    """
+    return bool(routine.get("enabled")) and time_passed(routine, now_utc)
 
 
 def runs_per_day(routine: Mapping[str, Any]) -> int | None:
@@ -203,24 +227,29 @@ def checked(
         values: The fields asked for.
         creating: Whether the routine is being made.
         stored: The routine as stored, when changing one.
-        now_utc: Now, for a one-time routine's time and for ``in 30m``.
+        now_utc: Now, for a one-time routine's time, for ``in 30m``, and for
+            ``due_from``, which a change that may turn the routine on or
+            change its schedule carries (see ``agent_db.update_routine``).
 
     Raises:
         RoutineRefusal: A field is missing or out of range, a one-time
             routine's time has passed, or a field belongs to another trigger.
     """
+    now = now_utc or utcnow()
     found: dict[str, Any] = {}
     if creating or "name" in values:
         found["name"] = " ".join(_text(values.get("name"), "name", NAME_CHARS).split())
     if creating or "task" in values:
         found["task"] = _text(values.get("task"), "task", TASK_CHARS)
     kind = _trigger(values, None if creating or stored is None else stored["trigger"])
-    found.update(_when(values, creating, kind, now_utc))
+    found.update(_when(values, creating, kind, now))
     if "enabled" in values:
-        found["enabled"] = _switch(values, None if creating else stored, now_utc or utcnow())
+        found["enabled"] = _switch(values, None if creating else stored, now)
     if creating or "options" in values:
         found["options"] = _options(values.get("options"), kind)
     found.update(_limit(values, creating))
+    if not creating and ("schedule" in found or found.get("enabled") is True):
+        found["due_from"] = now
     return found
 
 
@@ -272,7 +301,9 @@ class Run:
     """A routine's run, recorded and about to start.
 
     ``opening`` is the first message of a call, an event or a test; a
-    scheduled run's is written when it starts.
+    scheduled run's is written when it starts. ``once`` is a one-time
+    routine's schedule when this is its run: once it starts or fails, the
+    routine is turned off while that is still its schedule.
     """
 
     id: int
@@ -283,7 +314,7 @@ class Run:
     task: str
     options: Mapping[str, Any]
     scheduled_for: datetime
-    once: bool = False
+    once: Mapping[str, Any] | None = None
     search_words: str = ""
     source: str = "schedule"
     opening: str = ""
@@ -302,8 +333,8 @@ def with_search_words(values: Mapping[str, Any], *typed: str) -> dict[str, Any]:
 
 
 def _settled(run: Run) -> None:
-    if run.once:
-        agent_db.finish_once_routine(run.routine_id)
+    if run.once is not None:
+        agent_db.finish_once_routine(run.routine_id, run.once)
     events.routines_changed()
 
 
@@ -384,7 +415,7 @@ def _pass_by(
     else:
         agent_db.claim_routine_run(routine.id, routine.user_id, due, status, outcome=reason)
     if once:
-        agent_db.finish_once_routine(routine.id)
+        agent_db.finish_once_routine(routine.id, routine.schedule)
     events.routines_changed()
 
 
@@ -411,7 +442,11 @@ def _run_one(routine: agent_db.ScheduledRoutine, start_turn: TurnStarter, now: d
     except schedules.ScheduleRefusal:
         logger.warning("Routine %s has a schedule that is no longer valid", routine.id)
         return False
-    since = max(routine.created_at, routine.last_scheduled or routine.created_at)
+    since = max(
+        moment
+        for moment in (routine.created_at, routine.last_scheduled, routine.due_from)
+        if moment is not None
+    )
     due = schedules.latest_due(schedule, now, since, trading_day)
     if due is None:
         return False
@@ -433,7 +468,7 @@ def _run_one(routine: agent_db.ScheduledRoutine, start_turn: TurnStarter, now: d
         routine.task,
         routine.options,
         due,
-        once=once,
+        once=routine.schedule if once else None,
         search_words=routine.search_words,
     )
     return start_run(run, start_turn, now).started
@@ -494,13 +529,100 @@ def run_now(
     return start_run(run, start_turn, now), None
 
 
-def next_times(routine: Mapping[str, Any], now_utc: datetime, count: int = 1) -> list[datetime]:
-    """A scheduled routine's next ``count`` times, none when it is off or made all its runs."""
-    if routine.get("trigger", "schedule") != "schedule" or not routine.get("enabled"):
+@dataclass(frozen=True)
+class DayRuns:
+    """A scheduled routine's times on one IST day after now, as the clock would take them.
+
+    Attributes:
+        day: The IST day.
+        starting: The runs it starts, naive UTC, in order.
+        skipped: The times past its daily limit on AI runs, naive UTC, in order.
+    """
+
+    day: date
+    starting: list[datetime]
+    skipped: list[datetime]
+
+
+def run_days(
+    routine: Mapping[str, Any],
+    first: date,
+    last: date,
+    now_utc: datetime,
+    *,
+    left: int | None,
+    used_today: Callable[[], int],
+    open_on: schedules.TradingDay,
+) -> Iterator[DayRuns]:
+    """Each IST day from ``first`` to ``last`` on which a scheduled routine has times after now.
+
+    A day's times past its daily limit on AI runs (today, the limit less
+    ``used_today()``, the runs already counted) are skipped, and do not count
+    down ``left``, the runs its repeat has left; the days end with its last
+    run. ``first`` is today when ``left`` is counted, so no run is left out.
+    """
+    schedule = schedules.checked(routine["schedule"])
+    limit = routine["ai_runs_per_day"] if routine.get("kind", "ai") == "ai" else None
+    today = ist_today(now_utc)
+    ends = schedules.only_day(schedule)
+    for day, times in schedules.days_of(schedule, first, min(last, ends or last), open_on):
+        ahead = [moment for moment in times if moment > now_utc]
+        room = len(ahead) if limit is None else limit - (used_today() if day == today else 0)
+        starting, skipped = ahead[: max(room, 0)], ahead[max(room, 0) :]
+        if left is not None:
+            if len(starting) >= left:
+                starting, skipped = starting[: max(left, 0)], []
+            left -= len(starting)
+        if starting or skipped:
+            yield DayRuns(day, starting, skipped)
+        if left is not None and left <= 0:
+            return
+
+
+def next_times(
+    routine: Mapping[str, Any],
+    now_utc: datetime,
+    count: int = 1,
+    *,
+    as_if_on: bool = False,
+    used_today: Callable[[], int] | None = None,
+) -> list[datetime]:
+    """A scheduled routine's next ``count`` runs, as the clock will start them.
+
+    Times past its daily limit on AI runs and runs past what its repeat has
+    left are left out. A routine that is off has none, unless ``as_if_on``:
+    then they are the runs it would start if turned on now, where a repeat
+    that made all its runs starts again.
+
+    Args:
+        routine: The routine as listed.
+        now_utc: Now.
+        count: How many runs at most.
+        as_if_on: Answer for a routine that is off as if it were turned on.
+        used_today: The AI runs already counted today; read when not given.
+    """
+    on = bool(routine.get("enabled"))
+    if routine.get("trigger", "schedule") != "schedule" or not (on or as_if_on):
         return []
     left = routine.get("runs_left")
-    count = count if left is None else min(count, int(left))
-    return schedules.upcoming(schedules.checked(routine["schedule"]), now_utc, trading_day, count)
+    if not on and left == 0:
+        left = routine["schedule"].get("repeat") or None
+    counted = used_today or cache(lambda: routine_limits.runs_today(routine["id"], now_utc) or 0)
+    today = ist_today(now_utc)
+    found: list[datetime] = []
+    for day_runs in run_days(
+        routine,
+        today,
+        today + timedelta(days=schedules.LOOKAHEAD_DAYS),
+        now_utc,
+        left=left,
+        used_today=counted,
+        open_on=trading_day,
+    ):
+        found.extend(day_runs.starting)
+        if len(found) >= count:
+            break
+    return found[:count]
 
 
 @dataclass(frozen=True)
