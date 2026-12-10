@@ -834,8 +834,9 @@ server {
         proxy_redirect off;
     }
 
-    # Deny hidden files
-    location ~ /\. {
+    # Deny hidden files. /.well-known/ (RFC 8615) stays open: Remote MCP's
+    # OAuth discovery lives there, and a 403 makes ChatGPT report no OAuth.
+    location ~ /\.(?!well-known/) {
         deny all;
         access_log off;
         log_not_found off;

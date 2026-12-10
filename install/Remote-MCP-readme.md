@@ -88,8 +88,11 @@ The script:
 5. `docker compose restart` for that instance — the container's
    `start.sh` runs `migrate_all.py` automatically before gunicorn
    comes back up, so schema changes apply
-6. Probes the discovery / JWKS / healthz endpoints over the configured
-   `MCP_PUBLIC_URL`
+6. If the nginx site named after the domain still denies `/.well-known/`,
+   backs it up, changes that one rule, checks it with `nginx -t` and
+   reloads nginx (the backup goes back if nginx refuses the change)
+7. Probes the discovery / JWKS / healthz endpoints over the configured
+   `MCP_PUBLIC_URL`; both discovery documents must answer 200
 
 **Multi-instance**: re-run for each domain. Each instance gets its
 own OAuth signing keys (under the per-container `keys/` volume), its
@@ -107,6 +110,36 @@ MCP_HTTP_CORS_ORIGINS = 'https://claude.ai,https://chatgpt.com'
 ```
 
 Then `cd /opt/openalgo/<domain> && docker compose restart`.
+
+### Docker: OAuth discovery answers 403
+
+Hosted clients read the OAuth metadata under `/.well-known/` before they
+connect. Some nginx sites written by `install-docker.sh` deny every path
+holding `/.`, which includes `/.well-known/`, and ChatGPT then says the
+server does not implement OAuth. Check from any machine:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' https://yourdomain.com/.well-known/oauth-protected-resource
+curl -s -o /dev/null -w '%{http_code}\n' https://yourdomain.com/.well-known/oauth-authorization-server
+```
+
+Both must print `200`. If they print `403`, open
+`/etc/nginx/sites-available/yourdomain.com` and change
+
+```
+location ~ /\. {
+```
+
+to
+
+```
+location ~ /\.(?!well-known/) {
+```
+
+then run `sudo nginx -t && sudo systemctl reload nginx`. `/.env`, `/.git`
+and other dot paths stay denied. Running `enable-remote-mcp-docker.sh`
+makes the same change, but it also sets the four MCP keys back to its
+defaults (approval on, order placement off).
 
 ### Steps for fresh installs
 
