@@ -152,9 +152,7 @@ def answer_media(
 
     offered = tuple(media_links.Offered(ref, describe(ref.kind)) for ref in result.links)
     media_links.record(chat.conversation_id, offered)
-    kept: media_store.Kept | None = media_store.Kept()
-    if result.media:
-        kept = _keep(chat, result.media, describe, connector.key)
+    kept = _keep(chat, result.media, describe, connector.key) if result.media else None
     if kept is None:
         kept = media_store.Kept(refusals=(media_store.UNREACHABLE,) * len(result.media))
     marked = {ref.url for ref in result.media}
