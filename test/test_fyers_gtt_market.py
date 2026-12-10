@@ -72,7 +72,7 @@ def test_bfo_market_is_still_a_protected_limit(monkeypatch):
     monkeypatch.setattr(gtt_api, "get_symbol_info", lambda s, e: None)
     monkeypatch.setattr(gtt_api, "_fetch_last_price", lambda *a: 100.0)
     monkeypatch.setattr(gtt_api, "calculate_protected_price", lambda **kw: 102.0)
-    data = {
+    data: dict[str, object] = {
         "pricetype": "MARKET",
         "exchange": "BFO",
         "symbol": "SENSEX25DEC85000CE",
