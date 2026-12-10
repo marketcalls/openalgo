@@ -27,6 +27,21 @@ APPLY_BLOCK = re.compile(
     r'^( *)if \[ "\$ENABLE_REMOTE_MCP" = "true" \]; then\n.*?^\1fi\n', re.S | re.M
 )
 ASK_FUNCTION = re.compile(r"^ask_remote_mcp_orders\(\) \{\n.*?^\}\n", re.S | re.M)
+# The installers run only on Linux (they read /etc/os-release and use apt and
+# systemd) and edit .env with GNU sed's `sed -i SCRIPT FILE`. BSD sed, as on a
+# macOS runner, reads SCRIPT as a backup suffix, so where sed is not GNU the
+# test gives `sed -i` its GNU meaning by writing the edit through a redirect.
+GNU_SED_IN_PLACE = """\
+if ! sed --version >/dev/null 2>&1; then
+    sed() {
+        if [ "$1" != "-i" ] || [ "$#" -ne 3 ]; then
+            command sed "$@"
+            return
+        fi
+        command sed "$2" "$3" > "$3.edited" && cat "$3.edited" > "$3" && rm -f "$3.edited"
+    }
+fi
+"""
 
 
 def _script(name: str) -> str:
@@ -124,6 +139,7 @@ def test_enabling_remote_mcp_keeps_approval_and_writes_orders_only_on_a_yes(
     env_file.write_text(sample, encoding="utf-8")
     program = (
         "set -e\n"
+        f"{GNU_SED_IN_PLACE}"
         'sudo() { "$@"; }\n'
         "log() { :; }\n"
         "log_message() { :; }\n"
@@ -133,8 +149,9 @@ def test_enabling_remote_mcp_keeps_approval_and_writes_orders_only_on_a_yes(
         f"{block.group(0)}"
     )
 
-    subprocess.run([bash, "-c", program], capture_output=True, text=True, check=True)
+    result = subprocess.run([bash, "-c", program], capture_output=True, text=True)
 
+    assert result.returncode == 0, result.stderr
     written = env_file.read_text(encoding="utf-8")
     changed = {
         line
