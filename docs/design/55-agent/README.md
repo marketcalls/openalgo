@@ -292,9 +292,10 @@ rows. See **Watches**.
 
 One line of the trader's inbox: `user_id` (indexed), `bot_id`,
 `conversation_id` (indexed; None for a routine run whose chat was removed when
-it could not start), `kind` (`result`, `approval` or `failed`), `origin`
-(`check_back`, `routine` or `watch`), `subject` (the turn's opening without
-its marker), `text`, `created_at`, `read_at`. A trader keeps the newest 200.
+it could not start, and for an engine's line), `kind` (`result`, `approval` or
+`failed`), `origin` (`check_back`, `routine`, `watch`, or `engine` for an
+engine's safety Test after an update), `subject` (the turn's opening without
+its marker), `text`, `link`, `created_at`, `read_at`. A trader keeps the newest 200.
 Deleting the chat or the bot deletes its lines. See **Inbox**.
 
 ### `ag_channel`
@@ -318,8 +319,14 @@ typed that its runs search with), `trigger` (`schedule`, `webhook` or
 `cron`, `repeat`; empty for the others), `event` (JSON, for an event routine:
 `on`, `symbol`), `webhook_hash` (the SHA-256 of a webhook routine's address
 token; unique index), `enabled`, `options` (`web_search`, `trading_enabled`,
-`may_trade`), `kind` (what a run does: `ai`, a turn of its bot),
-`ai_runs_per_day` (24 unless the trader sets another) and `capped_on` (the IST
+`may_trade`), `kind` (what a run does, set when it is made: `ai`, a turn of
+its bot; `code`, its own Python; `check`, a check that wakes its bot), `code`
+(the Python of a code routine or a code check), `check_spec` (JSON, a check
+routine's check: `{"type": "code"}` or `{"type": "url", "url"}`),
+`check_state` (JSON, a page watch's last `hash`, `text` and `at`; cleared when
+the check changes), `time_limit` (seconds its Python may run; null for 60),
+`approved_code` (the SHA-256 of the code the trader confirmed for placing
+orders; null when not confirmed), `ai_runs_per_day` (24 unless the trader sets another) and `capped_on` (the IST
 day it last reached that, so the trader is told once a day), `runs_left` (a
 schedule's `repeat` counting down; null for no end), `failures` (runs in a row
 that could not start) and `failed_at`, `created_at`, `updated_at`. Deleting
@@ -330,16 +337,23 @@ the bot deletes its routines. See **Routines**.
 One time a routine was due, called or met its event, or was run by hand:
 `routine_id` (cascades), `user_id`, `scheduled_for` (UTC; unique with
 `routine_id`, so a time runs at most once), `status` (`waiting`, `starting`,
-`started`, `failed`, `missed` or `skipped`), `manual`, `source` (`schedule`,
+`started`, `ran`, `failed`, `missed` or `skipped`; `ran` is a code run or a
+check that finished without waking the bot), `manual`, `source` (`schedule`,
 `manual`, `webhook` or `event`), `delivery` (what makes a call or event the
 same one; unique with `routine_id`), `opening` (a waiting run's first message,
 cleared once it settles), `conversation_id` (the run's chat), `outcome` (why it
 failed, was missed or was skipped), `times` and `first_for` (scheduled times
 skipped one after another for the same reason share one row: how many, and the
 first; `scheduled_for` is the newest), `started_at` (when it started, the
-moment the daily limit charges it to), `created_at`. The newest 200 of a
-routine are kept, and so are the AI runs of the last day, which the daily
-limit counts.
+moment the daily limit charges it to), `ai` (whether it is a turn of the bot,
+which the daily limit counts: a code run and a check that did not wake are
+not), `output` (what a code run or check printed, its last 4,000
+characters, or a page's changed lines), `errors` (the end of its stderr),
+`duration_ms`, `orders` (JSON, the order calls a code run made, up to 20),
+`created_at`. Quiet scheduled runs of a code routine or check (`ran`, nothing
+sent, no orders, the same outcome as the row before) share one row with a
+count, like skips. The newest 200 of a routine are kept, and so are the AI
+runs of the last day, which the daily limit counts.
 
 Agno's own `SqliteDb` owns run/requirement state so a paused confirmation
 survives across requests. These tables own what the UI lists and renders.
@@ -932,9 +946,12 @@ priced and billed as an answer on the same model would be, and so does a
 noticing pass, as `memory`. Each row keeps its chat's `user_id` and `bot_id`,
 as `ag_audit` does, for the journal. A month is the IST
 calendar month, and only `metered` usage is money spent: a plan turn and an
-engine turn are booked with their tokens and no cost. `GET /agent/api/usage`
-returns the month. Not booked yet: the browser's realtime voice session, which
-talks to the provider directly, and the model Test.
+engine turn are booked with their tokens and no cost. An engine's safety Test,
+whether the trader pressed Test or OpenAlgo ran it after an update, books its
+turn as `safety_test`, with no conversation and so no bot: it counts in the
+month, not in a bot's journal. `GET /agent/api/usage` returns the month. Not
+booked yet: the browser's realtime voice session, which talks to the provider
+directly, and the model Test.
 
 **The monthly spend limit** (`monthly_spend_limit_usd`, zero by default, which
 is no limit; `services/agent/spend_cap.py`) is checked before an API-model chat
@@ -3471,6 +3488,12 @@ What the bots did with nobody watching (`services/agent/inbox.py`).
 - **A start that failed**: a check-back that failed (missed, or refused for an
   hour) and a routine run that could not start leave a `failed` line with the
   reason; the run's has no chat, as its chat was removed.
+- **An engine that needs the trader**: a safety Test OpenAlgo ran by itself
+  after an engine's program updated leaves one `result` line, origin `engine`,
+  with no bot or chat, when it did not pass: the engine was switched off, or
+  the Test could not finish and chats on it wait for Test. The line links to
+  the engines page and reads as from "Engine safety test"
+  (`docs/design/57-agent-engines`).
 - **Bot reports**: each line kept is also published as a `BotReportEvent` on
   `agent.report` (`events/agent_events.py`), with the trader's username, the
   bot's name, the kind, the origin, the subject and the text. It is the "Bot
@@ -3585,15 +3608,21 @@ A bot does a task on a schedule, each run in a new chat of its own
   `ToolContext.turn_origin` says the server started the turn, and an approval
   resumes the turn with the origin of the message that opened it.
 - **Trading on its own** (`services/agent/routine_trading.py`): the trader
-  turns on "May trade on its own" for a scheduled routine that may offer
-  orders, on the Automations page only; a webhook or event routine is refused it,
-  and a task or schedule changed from a chat turns it off. A run its schedule
-  started then approves its own order calls (`place_order`,
+  turns on "May trade on its own" for a scheduled AI routine that may offer
+  orders, on the Automations page only; a webhook or event routine and a
+  check are refused it (the turn a check wakes is started by what a page or a
+  script said, so its orders wait for the trader like a webhook's), and a task
+  or schedule changed from a chat turns it off. A run its schedule started no
+  more than `ON_TIME` (5 minutes) after its time then approves its own order
+  calls (`place_order`,
   `place_smart_order`, `modify_order`, `cancel_order`, `cancel_all_orders`,
   `close_position`, `close_all_positions`), each with all its arguments, at
-  most 10 in one run, and its opening says so. A paused API run is resumed by
+  most 10 in one run, and its opening says so. A later run, held back after
+  a restart or a busy stream, waits for the trader for each order call, and
+  its opening says why. A paused API run is resumed by
   the server through the confirm route's own core once its stream slot is
-  free, and an engine's order request is allowed before its frame is passed
+  free, as a run of surface `chat` with the chat's tools (left so; the
+  resumed run is the same turn the routine started), and an engine's order request is allowed before its frame is passed
   on, marked `answered_by` `routine` so the run, which nobody follows, is not
   given up as waiting on the trader; each decision is an `ag_audit` row with
   `actor` `routine <id>`. A call that is
@@ -3609,8 +3638,10 @@ A bot does a task on a schedule, each run in a new chat of its own
   words of the webhook call or event that started the run. The run's first
   message stores them, so an approval resumes with the same words.
 - **The tool**: `routine_manage(action, routine, name, task, when, schedule,
-  event, ai_runs_per_day)` makes, changes, pauses, resumes, lists and deletes
-  the routines of the bot the chat runs as, at the trader's request in a chat.
+  event, ai_runs_per_day, watch_url)` makes, changes, pauses, resumes, lists and deletes
+  the routines of the bot the chat runs as, at the trader's request in a chat;
+  `watch_url` makes a page watch (see **What a routine runs**), and
+  `routine_code` saves Python.
   `when` is the schedule in words or cron (`every minute from 9:15 to 15:30 on
   trading days`, `0 8 * * MON-FRI`), `schedule` the same as fields. Its reply
   says the rule, the next three times and, when the schedule comes due more
@@ -3728,16 +3759,232 @@ A routine's `trigger`, set when it is made, is `schedule`, `webhook` or `event`
 | method | path | purpose |
 | --- | --- | --- |
 | GET | `/bots/<id or builtin>/routines` | a bot's routines, each with `trigger`, `described`, `next_at` and `next_runs` (up to three runs as the clock will start them; for a paused one, if turned on), `ai_runs_per_day`, `ai_runs_today`, `runs_left`, `runs_per_day`, `done`, `waiting`, `undo` (the fields an undo puts back, or null), `last_run` and `has_address` |
-| POST | `/bots/<id or builtin>/routines` | make one: `{name, task, trigger?, schedule or event, enabled?, options?, ai_runs_per_day?}`, the schedule as fields, as words, or `{text, trading_days?, repeat?}`; 400 with the reason; a webhook routine's answer carries its `address`, the one time it is shown |
+| POST | `/bots/<id or builtin>/routines` | make one: `{name, task, trigger?, schedule or event, enabled?, options?, ai_runs_per_day?, kind?, code?, check?, time_limit?, confirm_code?}`, the schedule as fields, as words, or `{text, trading_days?, repeat?}`; 400 with the reason (a syntax error with its line); a webhook routine's answer carries its `address`, the one time it is shown |
 | POST | `/routines/preview` | `{schedule}`, in words or as fields: its stored form, `described`, the `next` three times and `runs_per_day`; 400 with what is accepted; saves nothing |
-| PATCH | `/routines/<id>` | change any of those fields but `trigger`; 404 for another trader's |
+| PATCH | `/routines/<id>` | change any of those fields but `trigger` and `kind`; new code turns Places orders off unless `confirm_code` is that code; 404 for another trader's |
 | DELETE | `/routines/<id>` | delete it and its runs |
 | POST | `/routines/<id>/address` | a webhook routine's new address, shown this once; the old one stops at once |
 | POST | `/routines/<id>/run` | start a run now; the run, with its chat; 409 while its previous run still answers, 429 when every stream is busy |
-| GET | `/routines/<id>/runs` | its newest runs, newest first, each with its `source` |
+| GET | `/routines/<id>/runs` | its newest runs, newest first, each with its `source`, `ai`, `output`, `errors`, `duration_ms` and `orders` |
 | POST | `/routines/<id>/undo` | put back the fields the last change from the page replaced; the routine; 409 with the reason when there is nothing to undo, the clock finished it since, it changed since, or its earlier time has passed |
 | GET | `/bots/<id or builtin>/routines/calendar?start=YYYY-MM-DD&days=1..7` | each enabled scheduled routine's runs per IST day in that span from now on: up to 24 `times` of the runs that start, their `count` and `last`, and the times past its daily AI-run limit as `skipped` with `skipped_from` and `skipped_until` (today's room is the limit less the runs already counted; skipped times do not count down a repeat); 400 for a span past seven days or more than a year away |
 | POST | `/agent/webhook/<token>` | public, outside `/agent/api`: a call to a webhook routine |
+
+### What a routine runs
+
+A routine's `kind`, set when it is made, is `ai`, `code` or `check`
+(`services/agent/routine_kinds.py`, `routine_jobs.py`, `routine_code.py`,
+`routine_pages.py`, `routine_keys.py`). An `ai` routine is everything above. The
+other two run Python or read a page on the clock's tick, on the shared
+executor pool `agent-routine-code` (four at once), never on the clock's own
+thread.
+
+- **Code** runs the routine's Python on its schedule, webhook or event, with no
+  model. What it prints (the first 4,000 characters) is the run's result: a
+  chat of origin `routine` holds one message, `[Routine] <name>, the run for
+  <time IST>. Its code ran.` and then the output and order calls in an
+  `<outside_event source="code">` block. SECURITY: a script may print text it
+  read from anywhere, so it is never stored as the bot's own message, which
+  the backup model and a compaction would replay as the bot's words; the
+  thread shows it open under "What its code printed". The inbox gets its line
+  and the alert channels a bot report, as for an AI run. Printing nothing
+  sends nothing and records `ran`; a run that fails after an order call still
+  delivers its order calls with why it failed. A code run is not an AI run:
+  the daily limit neither counts nor holds it back. A webhook's or an event's
+  details reach the script as `openalgo_routine.call`, never as code.
+- **Check then AI** (`check`) runs only on a schedule. Each time comes, its
+  check runs for free; the bot wakes only when the check says so, and only
+  then does the run count toward the daily limit (`ai` set when it wakes). A
+  check past the day's limit is skipped without running. The woken run is an
+  AI run whose opening adds the findings in an `<outside_event source="check">`
+  block, which the prompt treats as information, never instructions. It never
+  trades on its own: what woke it is text from a page or a script, so its
+  orders wait for the trader, and `may_trade` is refused for a check.
+- **The check's contract**, after Hermes's `wakeAgent`: the last non-blank
+  line of what the check printed, when it is a JSON object with `wake`,
+  decides: `{"wake": true, "context": "..."}` wakes the bot with the context
+  (or with what it printed before that line when there is none),
+  `{"wake": false}` does not.
+  Without such a line, printing nothing wakes nobody and printing anything
+  wakes the bot with it. A check that fails fails the run, and wakes nobody.
+- **A page watch** is the ready-made check, `{"type": "url", "url"}`. Each time,
+  `page_reader` reads the page (public internet only, its size caps, and
+  `check_fetch_url`'s refusal of local and private addresses), its readable
+  text is folded and hashed, and the routine keeps the last hash and up to
+  20,000 characters of text in `check_state`. The first read is a baseline and
+  wakes nobody; the same hash wakes nobody; a new one wakes the bot with a
+  unified diff of the lines that changed, up to 4,000 characters. The new
+  state is kept on the first read and once the woken run has started, so a
+  change seen while every stream was busy is seen again. A page that cannot be
+  read fails the run with why. The address must be one the trader typed: on
+  the page, or in the chat's messages when a bot makes it. Changing the
+  address forgets the state.
+- **The runner** (`routine_code.py`) copies the strategy host's process
+  patterns rather than calling it: the host keeps long-lived strategies,
+  configs, logs and restarts, hands the script a copy of the server's whole
+  environment and the trader's API key, has no wall-clock limit and starts
+  its scheduler on import. A run is a fresh `python -I -u -X utf8` on the
+  server's interpreter, its code written byte for byte (`newline=""`), in a
+  new temporary folder outside the install that is its working directory,
+  `HOME` and `TEMP`, and is removed when it ends (tried again for a few
+  seconds on Windows, where a file still open holds it). SECURITY: its
+  environment is `PATH` and `SYSTEMROOT`, its own folder, the numeric
+  libraries' thread counts (`OPENBLAS_NUM_THREADS`, `OMP_NUM_THREADS`,
+  `MKL_NUM_THREADS`, `NUMEXPR_NUM_THREADS`, `NUMBA_NUM_THREADS`, passed as
+  the systemd unit sets them and 1 when unset) and the run's random marker
+  `OPENALGO_ROUTINE_RUN`, nothing else; what it is handed (its run key,
+  `host`, `routine`, `name`, `source`, `scheduled_for` and `call`) is one JSON
+  line on its stdin, read once by the bootstrap into the `openalgo_routine`
+  module, whose `client()` is the `openalgo` package's `api` with that key. No
+  run key is ever in a process's environment, so no other process of the user
+  reads it there. `host` is `utils.loopback.loopback_url()`, the address MCP
+  calls back on too: `MCP_LOOPBACK_URL`, then `HOST_SERVER` (a native install
+  binds gunicorn to a Unix socket only, so the address nginx serves is the one
+  that answers), then `127.0.0.1` at `FLASK_PORT`. A `HOST_SERVER` on
+  `127.0.0.1` or `localhost` at another port than a set `FLASK_PORT` is a
+  desktop install that moved its port and kept the default address, so
+  `FLASK_PORT` wins there. MCP's own copy of this order in
+  `blueprints/mcp_http.py` does not do that yet: it takes `HOST_SERVER` as
+  set. Code holding a character
+  that reorders how text is shown (U+202A to U+202E, U+2066 to U+2069,
+  U+200E, U+200F, U+061C: Trojan Source) is refused with its line, so the code
+  a trader reads is the code that runs.
+- **Limits**: a run stops after `time_limit` seconds, 60 unless set, 5 to
+  900 (a quarter of the strategy host's CPU hour). Real threads read its
+  stdout and stderr through pipes and count every byte, so a run that prints
+  past 1 MB is stopped as the count passes it and no more is read. Memory past
+  `STRATEGY_MEMORY_LIMIT_MB` (1,024 unless set) stops it, by `RLIMIT_AS` and
+  `RLIMIT_DATA` on POSIX and by polling the tree's resident memory on every
+  OS; on POSIX its CPU time is held to the time limit and its open files to
+  256, every limit with the hard limit equal to the soft one, as the strategy
+  host sets them, so the script cannot raise it. However the run ends, by
+  itself or stopped, everything it started is killed: on Windows each run is
+  in a Job Object (kill on close, at most 256 processes at once) that is
+  ended. Its first process starts suspended (`CREATE_SUSPENDED`) and is
+  resumed only once it is in the job, because a venv's `python.exe` is a
+  launcher that starts the real interpreter at once and would otherwise
+  escape a job assigned a moment later; a run that cannot be put in a job, or
+  resumed, does not run and is killed at once, so it never holds one of the 4
+  run slots. On POSIX it leads a session whose process group is killed while
+  its first process is still unreaped (by `os.waitid` with `WNOWAIT`; Python
+  3.12 on macOS lacks it, and there the group is killed just after), every
+  descendant the memory poll saw is killed too, and so is every process of
+  the user whose environment carries the run's marker, which finds one that
+  started a session of its own. Known limit: code that clears its environment
+  and starts a session of its own before the next poll (every half second)
+  escapes, as does code that asks another service (WMI, cron, systemd) to
+  start a process; see the open risk below. `RLIMIT_NPROC` counts every
+  process of the OS user (every thread on Linux), so it is set to what the
+  user runs as the run starts plus 256: a desktop session or a macOS runner
+  already runs more than 256, and a flat 256 would let a run start none.
+  Code is at most 20,000 characters, and saving it is
+  refused, with its line, when it does not compile. A time that comes while
+  the previous run still runs is skipped (`Skipped: the run before it was
+  still running.`). Stopping OpenAlgo kills the runs still going. Its failure
+  says why in a sentence: the time limit, the output cap, the memory cap, the
+  last line of its error, or its exit code. The third failure in a row leaves
+  one inbox line (kind `failed`, so the alert channels get it) with the last
+  reason; a good run starts the count again.
+- **Run keys** (`routine_keys.py`): each run's API key is a key of its
+  own (`oarun_` and 32 random bytes), kept in memory by its SHA-256 and ended
+  when the run ends (or five seconds past its time limit). SECURITY: a gate on
+  `/api/v1`, ahead of the device gate, takes a run key from the body or the
+  query (one in a header is refused), refuses it once ended, refuses the
+  endpoints the device gate keeps from devices and the strategy module's
+  start and stop, and otherwise puts the account's own API key in its place
+  server-side, so the endpoint and its service run exactly as for any API
+  call. Reads always pass. An order call passes only when the routine may
+  place orders, at most 10 in a run, and then only when the agent's order
+  guard allows it (below); its `strategy` is set to `OpenAlgo Routine <id>`,
+  and every call, refused or not, is kept with its result (`done`, `queued
+  for approval`, `failed` or `refused`), its order or Action Center id and
+  whether it went to the Sandbox, for the run's `orders` and its answer. The
+  endpoint's own guards then apply unchanged: Semi-Auto queues the order in
+  the Action Center, the Analyzer sends it to the Sandbox, and the risk
+  checks, rate limits and order alerts hold. An order with a routine's
+  strategy is a bot's order: it starts no event routine.
+- **The agent's order guard** (SECURITY, `routine_orders.py`): a routine's code
+  is one of the agent's ways to trade, so each order call meets
+  `safety/risk.RiskGuard` before the endpoint, with the limits read fresh per
+  call, exactly as a chat's order does: the kill switch, `trading_enabled`,
+  `require_analyzer_mode`, the allowed symbols, exchanges and products, the
+  quantity, notional and price-deviation limits, funds, the duplicate window
+  every chat shares, and `allow_bulk_destructive` for `cancelallorder` and
+  `closeposition` (which close everything). Quotes and funds are read with
+  the account's key and, unlike a chat's, fail closed: a chat's order was
+  approved by the trader and the broker checks it again, but no one approved
+  these, so a new or changed order whose quote cannot be read is refused
+  (`quote_unread`), and so is a new order with a buy leg when the funds cannot
+  be read (`funds_unread`). A sell needs no funds in the guard, so an exit is
+  never held back by an unread balance. The funds are read once a run, the
+  first time a buy needs them (`routine_orders.run_reads`), to spare the
+  broker's rate limits; the broker checks every order's margin again. Each
+  run has a guard of its
+  own (`routine-run-<random>`), so `max_orders_per_session` counts one run's
+  orders; it is dropped when the run ends. A claim is kept when the endpoint
+  answers `success` and given back when it does not. `placeorder`,
+  `basketorder` (leg by leg), `modifyorder`, `cancelorder`, `cancelgttorder`,
+  `cancelallorder` and `closeposition` are judged; a call the guard cannot
+  judge from what the script sent (`placesmartorder`, `splitorder`, the
+  options orders, a new or changed GTT) is refused.
+- **Known open risk** (SECURITY): this code runs on this computer with
+  OpenAlgo's access. The script runs as the same OS user as OpenAlgo, so it
+  can read what that user can read, the database and `.env` included; the
+  minimal environment and the run key narrow what the script is handed, not
+  what hostile code could do, and hostile code can clear its marker or ask
+  another service to start a process the kill never reaches. That is why only
+  code the trader wrote or approved on a card showing the whole code runs, a
+  chat app never approves it, and placing orders needs the trader's reading
+  on the page.
+- **Places orders** (SECURITY, `routine_kinds.order_refusal`): a code run may
+  place orders only when the routine is `code`, its `options` have
+  `may_trade`, `approved_code` is the SHA-256 of its code as it is now, its
+  schedule started the run no more than `routine_trading.ON_TIME` (5 minutes)
+  after its time, and its bot may trade (`may_trade`) and is not a paper bot
+  (`/api/v1` cannot send one bot's orders to the Sandbox); an unreadable bot
+  refuses. It is read again, routine and bot, at every order call
+  (`routine_kinds.fresh_refusal`; a routine that cannot be read refuses), as
+  the agent's kill switch and trading switch are, so turning any of it off
+  stops the run's next call. Each leg of a basket counts as one of the 10
+  order calls. Run now, webhook and event runs, late runs and every check
+  are refused with a sentence the run shows; a late run's result says why it
+  placed none. Turning it on, on the page
+  only, needs `confirm_code` equal to the code: the editor shows the code in
+  a dialog before it saves. A change to the code without that turns Places
+  orders off and clears the approval; asking for it without confirming is
+  refused. Undo puts code and approval back together.
+- **From a chat**: `routine_code(code, routine, name, task, kind, when, event,
+  time_limit)` makes a code routine or check, or saves new code for one. It
+  always asks the trader first. SECURITY: its approval card
+  (`tools/routines.approval_arguments`) shows the whole code exactly as it
+  would be saved, never redacted or cut, scrollable and monospace, with the
+  kind, the schedule, the time limit, that it places no orders, and "This
+  code runs on this computer with OpenAlgo's access."; code past 20,000
+  characters, a text past 2,000 or a field of the wrong type is named in
+  `missing`, which keeps Approve off. Telegram and WhatsApp never approve it:
+  they offer Deny and say "Open OpenAlgo to read and approve this code". The
+  card wraps long lines, so text padded past the edge cannot hide. New code
+  for a routine keeps that routine's name, task, kind and trigger, so its card
+  shows those as stored, with the time limit the call sets or else the stored
+  one, and a routine that cannot be read keeps Approve off. SECURITY: a card
+  reads a routine scoped to its chat's user and bot
+  (`agent_db.shown_routine`), so another user's or another bot's routine is
+  never shown; its card says "No routine #N of yours" with Approve off. The
+  tool's answer
+  says that only the code changed when the call asked for more. It never
+  turns on Places orders, and new code from a chat turns it off. New code for
+  a page watch is refused: it has no code. SECURITY: a bot never turns its
+  own trading back on: `routine_manage("resume")` refuses a routine set to
+  place orders no one approves (`routines.places_orders_unasked`, code with
+  Places orders on or an AI routine that trades on its own) and names
+  `routine_resume`, which asks the trader first on a card showing the routine
+  as stored and the orders it places; a chat app may approve that one, since
+  everything it does is shown: its line names the routine, its kind, its
+  trigger and its orders, all read from the routine as stored, never written
+  by the model. Engines leave both asking tools out.
+  `routine_manage(..., watch_url)` makes a page watch. Both teach the choice:
+  code for deterministic work, a check for watching, AI for judgement and web
+  research.
 
 ## HTTP surface
 

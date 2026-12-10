@@ -53,6 +53,7 @@ export const RUN_STATUS: Record<RoutineRunStatus, string> = {
   waiting: 'Waiting to start',
   starting: 'Starting',
   started: 'Ran',
+  ran: 'Ran',
   failed: 'Could not start',
   missed: 'Missed',
   skipped: 'Skipped',

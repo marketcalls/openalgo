@@ -23,6 +23,8 @@ export function codexSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSn
     sign_in_method: 'subscription',
     confinement: 'untested',
     changed_since_test: false,
+    retesting: false,
+    last_retest: null,
     confinement_reason: null,
     loads_personal_instructions: false,
     reason: null,

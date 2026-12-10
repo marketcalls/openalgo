@@ -37,6 +37,7 @@ from agent_engines_harness import (
 import blueprints.agent as agent_routes
 from database import agent_db, agent_engines_db
 from limiter import limiter
+from services.agent import settings as agent_settings
 from services.agent import stream as agent_stream
 from services.agent.engines import bridge_host, confinement, discovery, procs
 from services.agent.engines import chat as engine_chat
@@ -1317,6 +1318,7 @@ class TestChatTurns:
     def test_a_changed_program_refuses_the_next_turn_and_asks_for_a_test(
         self, client, engines, ready
     ):
+        agent_settings.update({agent_settings.KEY_ENGINE_RETEST: False})
         set_knobs(engines.home, "claude", version="2.1.301")
         refresh()
 

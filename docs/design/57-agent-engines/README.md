@@ -613,9 +613,9 @@ resolve the program, steps 5 and 6 probe it, and step 7 caches the result.
 7. **Snapshot and refresh.**
    - `EngineSnapshot`: `kind, installed, path, candidates, version, signed_in
      (true | false | null), account, sign_in_method (subscription | api_key |
-     null), confinement (untested | confined | cannot_confine), reason,
-     install_command, sign_in_command, docs_url, checked_at`. "Installed" and "signed in" stay
-     separate fields.
+     null), confinement (untested | confined | cannot_confine), retesting,
+     last_retest, reason, install_command, sign_in_command, docs_url,
+     checked_at`. "Installed" and "signed in" stay separate fields.
    - Held in memory for 60 s and published as a whole generation under a real
      lock.
    - `GET /engines` answers from it at once. When stale, it starts a
@@ -986,7 +986,76 @@ engines is new work, proven per engine by its batch spike.
      path, version, size and mtime. At every turn start a cheap `stat` is
      compared against it, and a mismatch refuses the turn with "<title> changed
      since its safety test. Run Test again". Auto-updaters are switched off in
-     the child environment so this stays rare.
+     the child environment, but a CLI the trader runs updates itself (Claude
+     Code does, often at night), so OpenAlgo also runs the Test again by
+     itself (below).
+   - **Testing again after an update** (`engines/retest.py`, setting
+     `engine_retest`, "Re-test engines automatically after they update", on
+     by default). Security invariant: a program answers chats only once the
+     program resolved now has passed the Test. The automatic Test does not
+     relax that; it only starts the Test sooner.
+     - **Due:** the setting is on; the engine is on for chats, `confined` and
+       has a saved fingerprint; discovery's program for it is installed,
+       current and signed in (`signed_in` true, not merely unreported), and
+       fingerprints differently; the engine is not kept off after using its
+       own tools (`engine_run.tripped`); no Test, the trader's or the
+       automatic one, has run on that fingerprint in this process; and the
+       admin account has an OpenAlgo API key for the Test's read tools. A Test
+       refused twice in a row for the same program (a 4xx from
+       `run_engine_test`, such as both slots busy) is not started for it again
+       for an hour.
+     - **Noticed** on every agent clock tick (15 s), which compares a `stat`
+       of the program with the saved fingerprint and so also reads what each
+       discovery refresh found, with no loop of its own; at start, where the
+       clock's first tick starts discovery's first check once when it has
+       none, and skips only an engine discovery has not checked yet; and when
+       a turn is refused for the change, which starts the Test at once and
+       answers "<title> was updated and is being safety-tested again. Try
+       again in a minute." in place of the changed sentence. When the Test is
+       due but cannot start yet (no engine slot free, another engine's Test
+       running), the turn is told "<title> was updated and waits for its
+       safety test, which OpenAlgo starts as soon as an engine is free" and
+       the engine stays `confined`, so the next tick starts it.
+     - **Run** on a background thread through `engine_chat.run_engine_test`,
+       the Test button's own path: the same single-flight claim, engine slot,
+       180-second limit, bridge, tools and sign-in. Once the cheap checks
+       above find it due and free, discovery looks again
+       (`request_refresh(rescan=False)`, queued after a check already
+       running, no search-path rebuild) and it waits for that, so the
+       fingerprint it saves holds the new version.
+       One engine at a time, and only while no turn or Test of that engine
+       runs and an engine slot is free; a busy engine waits for a later tick.
+       From start to its result it takes at most about six minutes: two
+       discovery waits of up to 60 seconds, the 180-second limit and the
+       engine's stop. The audit row carries `after_update: true`.
+     - **Pass:** the Test saves the fingerprint it read before it ran (a
+       program changed while it ran is inconclusive and not saved), chats
+       answer again, and the engine's card shows one quiet line.
+     - **Fail:** the Test switches the engine off with `cannot_confine`, as
+       a failed manual Test does, and one Inbox line (origin `engine`) says
+       so and links to the engines page.
+     - **Inconclusive or stopped at its limit:** the engine is saved
+       `untested`, so chats stay refused and the same program is not tested
+       again after a restart, and one Inbox line asks for Test. Inbox
+       subjects name the version the Test read (`SafetyTestResult.version`).
+       When the program installed now is not the one the Test read
+       (`SafetyTestResult.fingerprint`), nothing is left and the newer
+       program is due instead.
+     - **Ended by OpenAlgo stopping** (`engine_run.stop_all` at shutdown
+       cancels the run before its limit; `SafetyTestResult.interrupted`):
+       nothing is saved and no line is left, the program is not counted as
+       tested, and it is due again after the restart.
+     - **While it runs** the listing's `retesting` is true (pushed with
+       `agent_engines` when it starts and ends), the card reads "Testing after
+       an update" without a Test button, and the setup gate keeps an
+       engine-only install configured, since every turn on it is still
+       refused. `last_retest` is `{result, message, at}` of the last one in
+       this process, shown only while the program it tested is still the one
+       installed, and dropped when a Test the trader ran ends.
+     - **Telegram and WhatsApp** report its Inbox line under the title
+       "Engine Safety Test", from "Engine safety test" rather than a bot.
+     - **Off:** with the setting off, nothing above runs and a change is
+       refused as before, until the trader presses Test.
 
 **Answering ACP permission requests.** The default is reject, chosen by kind,
 never by position, or `cancelled` when no reject option exists. Bridge tools are pre-allowed in the
@@ -2625,7 +2694,9 @@ filled in, with its confinement verdict beside it; and these cases:
     the engine in this process before it writes, so one that cannot be saved
     keeps the engine refused until a later request saves it. Each Test writes an `ag_audit` `decision`
     row (`engine:<kind>`, `risk_verdict` `test:<result>`, the names of the
-    tools it called) and records the engine's state as the last test of each
+    tools it called, and `after_update` for one OpenAlgo started after an
+    update), books its turn in `ag_usage` as `safety_test` with no
+    conversation, and records the engine's state as the last test of each
     of its model rows. `POST /models/<id>/test` on an engine row runs the
     engine's Test, then the row's check; a 409 or 429 passes through, any
     other refusal is recorded as the row's failed test.

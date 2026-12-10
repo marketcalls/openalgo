@@ -123,6 +123,7 @@ from services.agent.engines import approvals as engine_approvals
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import confinement as engine_confinement
 from services.agent.engines import discovery as engine_discovery
+from services.agent.engines import retest as engine_retest
 from services.agent.engines import run as engine_run
 from services.agent.engines.chat import ENGINE_MODEL_REFUSED, ENGINE_PROVIDER_KIND
 from services.agent.engines.spec import EngineSpec, UnknownEngine, current_platform, get_spec
@@ -2359,10 +2360,6 @@ def _saved_engines() -> tuple[dict[str, dict[str, Any]] | None, Any]:
     return settings, None
 
 
-def _cli_paths(settings: Mapping[str, Mapping[str, Any]]) -> dict[str, str]:
-    return {kind: saved["cli_path"] for kind, saved in settings.items() if saved.get("cli_path")}
-
-
 def _account_label(account: Mapping[str, Any] | None) -> str | None:
     for key in ("email", "organization"):
         value = (account or {}).get(key)
@@ -2437,6 +2434,8 @@ def _engine_snapshot(
         "sign_in_method": _sign_in_method(row),
         "confinement": confinement,
         "changed_since_test": changed,
+        "retesting": engine_retest.running(spec.kind),
+        "last_retest": engine_retest.last_outcome(spec.kind),
         "confinement_reason": (
             saved.get("confinement_reason") if confinement == "cannot_confine" else None
         ),
@@ -2472,7 +2471,9 @@ def _engine_confinement(spec: EngineSpec, saved: Mapping[str, Any]) -> tuple[str
 def _engine_listing(settings: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
     """``EnginesListing``: every engine, whether a refresh runs, and who runs commands."""
     remote = _browser_is_remote()
-    data = engine_discovery.engine_rows(_cli_paths(settings), remote_client=remote)
+    data = engine_discovery.engine_rows(
+        engine_discovery.saved_cli_paths(settings), remote_client=remote
+    )
     ctx = engine_discovery.command_context(remote_client=remote)
     engines = [
         _engine_snapshot(get_spec(row["kind"]), row, settings.get(row["kind"]))
@@ -2611,7 +2612,7 @@ def refresh_engines():
     if refusal:
         return refusal
     try:
-        engine_discovery.request_refresh(_cli_paths(settings))
+        engine_discovery.request_refresh(engine_discovery.saved_cli_paths(settings))
     except Exception:
         logger.exception("Could not start an engine refresh")
         return _error("OpenAlgo could not start a new check. Try again.", 500)
@@ -2677,7 +2678,7 @@ def update_engine(kind: str):
 
     settings[kind] = {**settings.get(kind, {}), "cli_path": new_path}
     try:
-        engine_discovery.request_refresh(_cli_paths(settings), rescan=False)
+        engine_discovery.request_refresh(engine_discovery.saved_cli_paths(settings), rescan=False)
         snapshot = _one_engine(settings, kind)
     except Exception:
         logger.exception("Could not refresh the engines after a program path change")
@@ -2859,7 +2860,9 @@ def start_engine_sign_in(kind: str):
         return refusal
 
     try:
-        flow = _device_login().start(kind, force=force, cli_paths=_cli_paths(settings))
+        flow = _device_login().start(
+            kind, force=force, cli_paths=engine_discovery.saved_cli_paths(settings)
+        )
     except Exception as exc:
         refused = _refusal_response(exc)
         if refused:
@@ -2956,7 +2959,9 @@ def sign_out_engine(kind: str):
         return refusal
 
     try:
-        result = _device_login().sign_out(kind, cli_paths=_cli_paths(settings))
+        result = _device_login().sign_out(
+            kind, cli_paths=engine_discovery.saved_cli_paths(settings)
+        )
     except Exception as exc:
         refused = _refusal_response(exc)
         if refused:
@@ -4060,7 +4065,10 @@ def list_bot_routines(bot_ref: str):
 def create_bot_routine(bot_ref: str):
     """Make a routine for a bot: ``{name, task, trigger?, schedule or event, enabled?, options?}``.
 
-    A webhook routine's answer carries its ``address``, the one time it is shown.
+    ``kind`` is ``ai``, ``code`` or ``check``, with its ``code``, ``check`` and
+    ``time_limit``; ``confirm_code``, the code as the trader read it, lets a code
+    routine place orders. A webhook routine's answer carries its ``address``, the
+    one time it is shown.
     """
     username = _current_user()
     if not username:
@@ -4089,7 +4097,10 @@ def create_bot_routine(bot_ref: str):
 @check_session_validity
 @_api_limit
 def change_routine(routine_id: int):
-    """Change a routine's name, task, schedule or event, switch or options."""
+    """Change a routine's name, task, schedule or event, switch, options, code, check or time limit.
+
+    New code turns Places orders off unless ``confirm_code`` is that code.
+    """
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
@@ -5594,11 +5605,14 @@ def _engine_chat_ready() -> bool:
     """Whether a ready engine row lets the Agent chat answer with no API default.
 
     Its engine must run on this server, and its program must still be the one
-    that passed the safety Test.
+    that passed the safety Test, or be in its Test after an update, which the
+    turn is then told to wait for.
     """
     return any(
         engine_discovery.never_runs_here(get_spec(kind)) is None
-        and not engine_confinement.program_changed(kind, fingerprint)
+        and (
+            not engine_confinement.program_changed(kind, fingerprint) or engine_retest.running(kind)
+        )
         for kind, fingerprint in agent_db.ready_engine_fingerprints().items()
     )
 

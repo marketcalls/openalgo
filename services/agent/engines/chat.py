@@ -35,7 +35,7 @@ from services.agent import builder, prompts
 from services.agent import settings as agent_settings
 from services.agent import stream as agent_stream
 from services.agent.attachments import Attachment, with_text_files
-from services.agent.engines import bridge_host, confinement, discovery
+from services.agent.engines import bridge_host, confinement, discovery, retest
 from services.agent.engines import run as engine_run
 from services.agent.engines.approvals import RequestKind
 from services.agent.engines.spec import EngineSpec, UnknownEngine, get_spec
@@ -230,11 +230,16 @@ def _unconfined(spec: EngineSpec, switch: agent_engines_db.EngineSwitch) -> bool
 def _changed(spec: EngineSpec, switch: agent_engines_db.EngineSwitch) -> str | None:
     """The refusal for a program that is not the one that passed the Test, or None.
 
-    A mismatch sets the engine back to ``untested``, so the panel offers the
-    Test, and records that on its model rows.
+    While the Test runs again by itself after the update, or waits for an
+    engine to be free, the turn is told to wait for it. Otherwise a mismatch
+    sets the engine back to ``untested``, so the panel offers the Test, and
+    records that on its model rows.
     """
     if confinement.fingerprint_matches(spec.kind, switch.confined_fingerprint):
         return None
+    waiting = retest.after_change(spec, switch)
+    if waiting is not None:
+        return waiting
     if agent_engines_db.mark_untested(spec.kind):
         record_engine_rows(spec)
     return confinement.changed_sentence(spec.title)
@@ -330,14 +335,17 @@ def _refusal_kind(status: int) -> str:
 
 
 def run_engine_test(
-    kind: str, *, api_key: str, sign_in_command: str | None
+    kind: str, *, api_key: str, sign_in_command: str | None, after_update: bool = False
 ) -> confinement.SafetyTestResult:
     """Run the safety Test of ``kind`` and record what it means for its model rows.
+
+    The Test button and the Test started after an update both run it here.
 
     Args:
         kind: The engine kind.
         api_key: The trader's OpenAlgo API key, for the bridge's read tools.
         sign_in_command: The sign-in command Agent settings shows.
+        after_update: OpenAlgo started it after the program changed.
 
     Raises:
         UnknownEngine: ``kind`` names no engine.
@@ -358,11 +366,14 @@ def run_engine_test(
             api_key=api_key,
             sign_in_command=sign_in_command,
             confinement=switch.confinement,
+            after_update=after_update,
         )
     except confinement.SafetyTestRefused as exc:
         raise EngineRefusal(
             exc.sentence, status=exc.status, kind=_refusal_kind(exc.status)
         ) from None
+    if not after_update:
+        retest.forget_outcome(kind)
     record_engine_rows(spec)
     return result
 

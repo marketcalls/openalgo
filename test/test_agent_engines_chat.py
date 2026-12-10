@@ -861,6 +861,7 @@ def _untested(client, engines):
 
 
 def _changed(client, engines):
+    agent_settings.update({agent_settings.KEY_ENGINE_RETEST: False})
     set_knobs(engines.home, "claude", version="2.1.301")
     refresh()
 
@@ -966,6 +967,7 @@ def test_the_listing_reads_a_changed_program_as_untested(client, engines, ready)
 
 
 def test_the_listing_says_the_program_changed_until_a_turn_sets_it_untested(client, engines, ready):
+    agent_settings.update({agent_settings.KEY_ENGINE_RETEST: False})
     set_knobs(engines.home, "claude", version="2.1.301")
     refresh()
 
@@ -980,6 +982,7 @@ def test_the_listing_says_the_program_changed_until_a_turn_sets_it_untested(clie
 
 
 def test_a_turn_that_finds_the_program_changed_records_it_on_the_model_row(client, engines, ready):
+    agent_settings.update({agent_settings.KEY_ENGINE_RETEST: False})
     set_knobs(engines.home, "claude", version="2.1.301")
     refresh()
 

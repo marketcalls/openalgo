@@ -19,12 +19,12 @@ This document details all GitHub Actions workflows in the OpenAlgo CI/CD pipelin
 | Job | Purpose |
 |-----|---------|
 | backend-lint | Python Ruff checks (currently informational through `continue-on-error`) |
-| backend-test | Explicit credential-free pytest subset, including broker-key, transport, sandbox and regression tests |
+| backend-test | Explicit credential-free pytest subset, including broker-key, transport, sandbox and regression tests, in two parts per Python |
 | gunicorn-boot | Real launcher/server startup, polling/WebSocket/SSE, proxy topology and shutdown matrix |
 | eventlet-fallback | Eventlet compatibility tests with eventlet installed; verifies tests did not skip |
 | gthread-gates | Check-then-act and sleep source gates |
-| gthread-migration | Every `test/test_gthread_*.py` migration test under Linux |
-| gthread-platforms | Portable runtime/concurrency cases on Windows, macOS and Linux ARM64 |
+| gthread-migration | Every `test/test_gthread_*.py` migration test under Linux, in two parts |
+| gthread-platforms | Portable runtime/concurrency cases on Windows, macOS and Linux ARM64, in three parts per platform |
 | chart-indicator-skill | Pinned chart API export/reference and example coverage |
 | frontend-lint | TypeScript/React linting |
 | frontend-build | Production build and `frontend-dist` artifact |
@@ -65,6 +65,14 @@ uv run ruff format .
 ### backend-test
 
 Runs the explicit credential-free list in `.github/workflows/ci.yml`. The list includes auth/broker-key, transport, sandbox, calendar, logging, lifecycle and broker regression tests; it is larger than the original five-test subset. Read the workflow for the current file selection rather than copying that old list. The job uses a 60-second timeout.
+
+### Test jobs in parts
+
+`backend-test` (two parts per Python), `gthread-migration` (two parts) and `gthread-platforms` (three parts per platform) each run their list as parallel jobs, named for example `backend-test (3.13, part 1/2)`. The lists in `ci.yml` stay whole: the step runs `scripts/ci_part.py K/N` in front of the pytest command, and the script keeps only part K's test files and every other argument. Files are spread by their recorded seconds per platform in `scripts/ci_part_durations.json`; a file it does not list counts as the median, so a new test file needs no other change. Every file runs in exactly one part, the same part every time. When the parts drift apart, refresh the durations from finished runs:
+
+```bash
+uv run python scripts/ci_part.py --refresh <run-id> [<run-id> ...]
+```
 
 ### Production Worker Verification
 
@@ -118,12 +126,12 @@ steps:
 
 ### frontend-test
 
-Runs React unit tests with Vitest.
+Runs React unit tests with Vitest. `test:coverage` runs the same tests and fails on a failing test, so Node 22 runs the suite once, through it; Node 24 also runs `test:run` without coverage.
 
 ```yaml
 steps:
   - npm ci
-  - npm run test:run
+  - npm run test:run       # Node 24 only
   - npm run test:coverage
 ```
 

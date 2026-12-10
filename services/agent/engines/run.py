@@ -610,6 +610,11 @@ class EngineRun:
         return self._out_thread
 
     @property
+    def cancelled(self) -> bool:
+        """Stop was asked for: by the caller, a page that left, or OpenAlgo stopping."""
+        return self._cancel.is_set()
+
+    @property
     def finishing(self) -> bool:
         """Stop was asked for, or the last frame is sent: only the reap, and for a
         run claimed ``until_recorded`` storing the turn, are left."""

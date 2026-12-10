@@ -34,6 +34,123 @@ fix, live in [docs/releases](releases/).
 - **The model you last picked** in the Agent chat now decides only while no
   model, API or engine, is the default.
 
+### Agent automations: Code, AI, or Check then AI
+
+- **Choose what an automation runs.** A new automation asks first: Code, AI,
+  or Check then AI. AI is what automations did until now, a turn of the bot
+  each run with web search and fetch as its engine allows. The kind is set
+  when it is made.
+- **Code runs your Python with no AI at all.** Write it in the strategy pages'
+  editor. It runs on its schedule, its webhook or its event, and what it
+  prints is sent to you the way a routine's answer is: a chat, the inbox, and
+  your bot's Telegram or WhatsApp. Printing nothing sends nothing, and quiet
+  runs share one line in the run history. Code costs no AI run.
+  `openalgo_routine.client()` is the openalgo package's client with a key made
+  for the run, which stops working when it ends, so the script never sees
+  your API key. A webhook's or an event's details are in
+  `openalgo_routine.call`. The script gets no environment variables of
+  OpenAlgo's and runs in a temporary folder of its own. It reaches OpenAlgo
+  where the MCP server does (`MCP_LOOPBACK_URL`, then `HOST_SERVER`), so it
+  works on a native install, whose gunicorn listens on a Unix socket only.
+  What it printed is shown as the routine's output, never as the bot's own
+  words. Code holding an invisible character that reorders how text reads
+  (Trojan Source) is refused, with its line.
+- **Each run has limits.** It stops after 60 seconds unless you set 5 to 900,
+  and whenever it ends, everything it started stops with it. Output past 1 MB
+  stops it as soon as it passes, and so does memory past
+  `STRATEGY_MEMORY_LIMIT_MB` (1,024 MB unless set). A run still going makes
+  the next time skip. Saving code with a syntax error is
+  refused with its line number. After three failed runs in a row you get one
+  inbox line saying so, with the last reason.
+- **Code may place orders, only if you let it.** Turn on Places orders for a
+  scheduled code automation and the page shows you its code to read and
+  confirm first. Its orders then go through the same checks as every order
+  the bot places in a chat: agent trading must be on and the bot allowed to
+  place orders (a paper bot's code places none), and the agent's kill switch,
+  analyzer-only rule, allowed symbols, exchanges and products, quantity,
+  value and price limits, funds check, duplicate window and bulk-close switch
+  all apply, read again for every order. Then the usual API checks hold:
+  Semi-Auto holds each order in the Action Center for your approval, and the
+  Analyzer keeps them in the Sandbox. At most 10 order calls a run, each leg
+  of a basket counted as one, each tagged `OpenAlgo Routine <number>`, and
+  the run's result lists every one with what became of it, even when the run
+  then fails. Smart, split, options and new GTT orders are refused, because
+  the agent's limits cannot check them, and so is an order whose quote, or a
+  new order that buys when the funds, cannot be read; a sell is never held
+  back by an unread balance. The funds are read once a run. Without Places
+  orders, an order
+  call is refused and the run says why; turning it off stops a running run's
+  next order. Run now, webhook and event runs never place orders, and
+  neither does a run that starts more than 5 minutes after its time. Changing
+  the code turns Places orders off until you confirm the new code. A bot can
+  write code for you in a chat: its approval card shows the whole code, its
+  long lines wrapped, and only the page can approve it, never Telegram or
+  WhatsApp. New code for an automation is shown with its schedule, task and
+  time limit as saved. Only you can turn on Places orders, on this page, and a
+  bot cannot resume a paused automation that places orders on its own without
+  asking you first. This code runs on this computer with
+  OpenAlgo's access, so approve only code you have read.
+- **Check then AI wakes the bot only when there is something to see.** A
+  cheap check runs on each scheduled time for free, and the bot wakes, with
+  what the check found, only when it says so. Only woken runs count toward
+  the daily AI-run limit. A woken bot never trades on its own: its orders
+  wait for your approval. Its last printed line decides: `{"wake": true,
+  "context": "..."}` wakes the bot with the context and `{"wake": false}` does
+  not; without such a line, printing nothing wakes nobody and printing
+  anything wakes the bot with it.
+- **Watch a page.** A ready-made check reads a public web page on schedule and
+  wakes the bot only when its words change, with the lines that changed. The
+  first read is kept quietly. Addresses on your own network are refused, and
+  from a chat the bot can watch only an address you typed.
+- **The card shows the kind**, the code or the check, the last output with its
+  orders, and a Places orders badge.
+- **An AI routine that trades on its own asks when it starts late.** A run
+  that starts more than 5 minutes after its time, after a restart or a busy
+  moment, waits for your approval for each order, and its first message says
+  why.
+- **A card shows only your own automation.** A bot's card to replace an
+  automation's code or resume it shows one of yours made by that chat's bot;
+  any other says "No routine #N of yours" and cannot be approved. On Telegram
+  and WhatsApp a resume also names the automation's kind and schedule as
+  saved. A code run that cannot be started frees its slot at once, and a
+  desktop install that changed `FLASK_PORT` but kept `HOST_SERVER` at
+  `127.0.0.1:5000` sends its code runs to the right port.
+- **Upgrade:** run `cd upgrade && uv run migrate_all.py` as usual (Docker runs
+  it at start). `migrate_agent.py` adds `code`, `check_spec`, `check_state`,
+  `time_limit` and `approved_code` to `ag_routine`, and `ai`, `output`,
+  `errors`, `duration_ms` and `orders` to `ag_routine_run`. Existing routines
+  stay AI routines and their runs keep counting as AI runs.
+
+### Agent engines: safety-tested again by themselves after an update
+
+- **An engine that updated itself is tested again without you.** An engine
+  answers no chat once its program changes, until it passes the safety test
+  again, so a Claude Code that updated itself overnight used to wait for you
+  to press Test in the morning. OpenAlgo now notices the update within about
+  15 seconds, or at once when a chat is refused for it, and runs the same
+  test the Test button runs, on the engine's own sign-in. It runs only for an
+  engine that is on for chats, passed its test before and is signed in, one
+  engine at a time, never beside a chat on that engine, and at most once for
+  each new version.
+- **What you see.** While it runs, the engine's card reads "Testing after an
+  update", and a chat on it says "Claude Code was updated and is being
+  safety-tested again. Try again in a minute." A pass puts one quiet line on
+  the card and the engine answers again. A fail switches the engine off for
+  chats, as a failed Test does. A test that could not finish keeps chats
+  refused. Either leaves one Inbox line saying what to do, with a link to
+  the engine settings, and Telegram or WhatsApp show it as from the engine
+  safety test. A test cut short by OpenAlgo restarting leaves nothing and
+  runs again after the restart.
+- **Nothing is relaxed.** An engine still answers only once the program it
+  runs now has passed the test, the test has the same tools and limits as
+  the Test button's, and a program that changes while it is tested is not
+  saved as passed.
+- **The setting** "Re-test engines automatically after they update", under
+  Engines in Agent settings, is on by default. Off, an updated engine waits
+  for your Test, as before.
+- **Each safety test is counted in the month's usage**, the Test button's
+  too, as an engine safety test.
+
 ### Agent automations: one page for a bot's schedules, webhooks and events
 
 - **Routines move to an Automations page.** Open it from Automations in the

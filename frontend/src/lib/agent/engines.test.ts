@@ -65,6 +65,11 @@ describe('turnRefusal', () => {
       'Claude Code changed since its safety test. Run Test again in Agent settings.',
     ],
     [
+      'changed since its safety test and being tested again by OpenAlgo',
+      { confinement: 'untested', changed_since_test: true, retesting: true },
+      'Claude Code was updated and is being safety-tested again. Try again in a minute.',
+    ],
+    [
       'changed since its safety test and signed out, which the route names first',
       { confinement: 'untested', changed_since_test: true, signed_in: false },
       'Claude Code is signed out on the machine running OpenAlgo. Sign in to it as Agent settings shows, then choose Check again.',
@@ -79,9 +84,7 @@ describe('turnRefusal', () => {
   it.each(
     vectors
   )('refuses an engine that is %s, in the route sentence', (_name, overrides, sentence) => {
-    expect(
-      turnRefusal(claudeRow, readiness([readyClaude(overrides)]))
-    ).toBe(sentence)
+    expect(turnRefusal(claudeRow, readiness([readyClaude(overrides)]))).toBe(sentence)
   })
 
   it('names an engine whose chats are not in this release before anything else', () => {
@@ -106,10 +109,7 @@ describe('turnRefusal', () => {
       'Run the safety test for Codex in Agent settings, before chatting with it.'
     )
     expect(
-      turnRefusal(
-        codexRow,
-        readiness([codexSnapshot({ enabled: true, confinement: 'confined' })])
-      )
+      turnRefusal(codexRow, readiness([codexSnapshot({ enabled: true, confinement: 'confined' })]))
     ).toBeNull()
   })
 

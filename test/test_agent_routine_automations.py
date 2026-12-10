@@ -632,7 +632,10 @@ class TestNoTimeAlreadyPassed:
         tool().routine_manage("pause", routine=routine_id)
         at(monkeypatch, AFTERNOON)
 
-        tool().routine_manage("resume", routine=routine_id)
+        if trades:
+            tool().routine_resume(routine=routine_id)
+        else:
+            tool().routine_manage("resume", routine=routine_id)
 
         assert stored(routine_id)["enabled"] is True
         assert ticked(AFTERNOON) == []
