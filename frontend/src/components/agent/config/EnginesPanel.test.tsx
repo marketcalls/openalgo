@@ -852,6 +852,7 @@ describe('EnginesPanel safety test', () => {
 
     const claude = await row('Claude Code')
     expect(within(claude).getAllByText(/Testing after an update/)[0]).toBeVisible()
+    expect(within(claude).getByText(/at most about six minutes/)).toBeVisible()
     expect(within(claude).queryByText(/Run Test again in Agent settings/)).toBeNull()
     expect(within(claude).queryByRole('button', { name: /^Test/ })).toBeNull()
 

@@ -168,6 +168,24 @@ class TestTheWords:
 
         assert message.lines[:3] == ("Bot: A bot", "From: Watch", "Answer: NIFTY is at 24,452.")
 
+    def test_an_engine_report_is_from_the_safety_test_and_names_no_bot(self) -> None:
+        engine = report(
+            bot=inbox.ENGINE_SENDER,
+            origin=inbox.ENGINE_ORIGIN,
+            subject="Claude Code 2.1.341 needs its safety test",
+            text="Press Test in Agent settings, Engines.",
+        )
+
+        message = build_message(BOT_REPORT, engine, {}, now=AT)
+
+        assert message.title == "Engine Safety Test"
+        assert message.lines == (
+            "From: Engine safety test",
+            "Engine: Claude Code 2.1.341 needs its safety test",
+            "Details: Press Test in Agent settings, Engines.",
+            "Time: 09:15:30",
+        )
+
     def test_slack_and_discord_show_what_a_bot_wrote_literally(self) -> None:
         message = build_message(BOT_REPORT, report(text="<!channel> *sell* @everyone"), {}, now=AT)
 

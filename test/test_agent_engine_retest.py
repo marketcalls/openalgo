@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -76,8 +77,6 @@ def engines(monkeypatch, tmp_path, store):
     monkeypatch.setattr(retest, "find_user_by_username", lambda: SimpleNamespace(username=USER))
     monkeypatch.setattr(retest, "get_api_key_for_tradingview", lambda _user: "oa-test-key")
     engine_run.reset_state()
-    retest.reset_state()
-    confinement._tested.clear()
     stream_registry._reset_for_tests()
     bridge_host.stop()
     refresh()
@@ -85,7 +84,7 @@ def engines(monkeypatch, tmp_path, store):
     assert wait_until(lambda: not retest.running(KIND), 60)
     engine_run.reset_state()
     retest.reset_state()
-    confinement._tested.clear()
+    confinement.reset_tested()
     bridge_host.stop()
     discovery.reset_state()
     stream_registry._reset_for_tests()
@@ -153,6 +152,12 @@ def engine_lines() -> list[dict[str, Any]]:
 
 def safety_test_rows() -> list[agent_db.AgUsage]:
     return agent_db.db_session.query(agent_db.AgUsage).filter_by(kind="safety_test").all()
+
+
+def restart() -> None:
+    """What a restart forgets: everything this process remembered about Tests."""
+    retest.reset_state()
+    confinement.reset_tested()
 
 
 def listed(client) -> dict[str, Any]:
@@ -239,8 +244,7 @@ def test_an_inconclusive_test_keeps_chats_refused_and_is_not_repeated(client, en
     assert json.loads(text)["message"] == confinement.untested_turn_sentence(TITLE)
 
     assert retest.check() is None
-    retest.reset_state()
-    confinement._tested.clear()
+    restart()
     assert retest.check() is None
     assert len(turn_dumps(engines.home)) == 1
     assert len(engine_lines()) == 1
@@ -478,3 +482,181 @@ def test_with_no_account_to_run_it_for_nothing_is_tested(client, engines, ready,
 
     assert json.loads(text)["message"] == confinement.changed_sentence(TITLE)
     assert turn_dumps(engines.home) == []
+
+
+def test_a_manual_test_after_an_automatic_one_drops_its_line(client, engines, ready):
+    update(engines.home, turn="test-silent")
+    assert retest.check() == KIND
+    finished()
+    assert listed(client)["last_retest"]["result"] == "inconclusive"
+
+    set_knobs(engines.home, "claude", turn="test-report", version=UPDATED)
+    status, body = ask(client, "post", f"{ENGINES}/{KIND}/test")
+    assert status == 200 and body["data"]["result"] == "pass", body
+
+    row = listed(client)
+    assert row["confinement"] == "confined"
+    assert row["last_retest"] is None
+
+
+def test_the_line_is_shown_only_while_its_program_is_installed(client, engines, ready):
+    update(engines.home)
+    assert retest.check() == KIND
+    finished()
+    assert listed(client)["last_retest"]["result"] == "pass"
+
+    set_knobs(engines.home, "claude", turn="test-report", version="2.1.302")
+    refresh()
+
+    assert listed(client)["last_retest"] is None
+
+
+def test_a_tripped_engine_is_not_due_and_costs_no_check(engines, ready, monkeypatch):
+    update(engines.home)
+    looked: list[str] = []
+
+    def refresh_asked(*_args: Any, **_kwargs: Any) -> bool:
+        looked.append("refresh")
+        return False
+
+    monkeypatch.setattr(discovery, "invalidate", lambda: looked.append("invalidate"))
+    monkeypatch.setattr(discovery, "request_refresh", refresh_asked)
+    engine_run.trip(KIND, "a breach the database could not save yet")
+
+    assert [retest.check() for _ in range(3)] == [None, None, None]
+    assert looked == []
+    assert turn_dumps(engines.home) == []
+
+
+def test_a_test_refused_twice_for_the_same_program_waits_an_hour(engines, ready, monkeypatch):
+    update(engines.home)
+    asked: list[str] = []
+
+    def refuse(kind, **_kwargs):
+        asked.append(kind)
+        raise retest.engine_chat.EngineRefusal("Both engine slots are busy.", status=429)
+
+    monkeypatch.setattr(retest.engine_chat, "run_engine_test", refuse)
+
+    assert retest.check() == KIND
+    finished()
+    assert retest.check() == KIND
+    finished()
+    assert retest.check() is None
+    assert asked == [KIND, KIND]
+
+    an_hour_later = time.monotonic() + retest.REFUSED_RETRY_S + 1
+    monkeypatch.setattr(
+        retest, "time", SimpleNamespace(monotonic=lambda: an_hour_later, time=time.time)
+    )
+    assert retest.check() == KIND
+    finished()
+    assert asked == [KIND, KIND, KIND]
+    assert saved()["confinement"] == "confined"
+    assert engine_lines() == []
+
+
+def test_a_change_after_the_check_is_judged_on_the_program_tested(
+    client, engines, ready, monkeypatch
+):
+    real_run = retest.engine_chat.run_engine_test
+
+    def change_then_run(*args, **kwargs):
+        set_knobs(engines.home, "claude", turn="test-silent", version="2.1.302")
+        refresh()
+        return real_run(*args, **kwargs)
+
+    monkeypatch.setattr(retest.engine_chat, "run_engine_test", change_then_run)
+    update(engines.home, turn="test-silent")
+
+    assert retest.check() == KIND
+    finished()
+
+    assert saved()["confinement"] == "untested"
+    (line,) = engine_lines()
+    assert line["subject"] == f"{TITLE} 2.1.302 needs its safety test"
+    assert retest.check() is None
+    assert len(turn_dumps(engines.home)) == 1
+
+
+def test_each_new_program_costs_one_test_even_when_it_flips_back(engines, ready):
+    for version in (UPDATED, None, UPDATED):
+        if version is None:
+            set_knobs(engines.home, "claude", turn="test-report")
+            refresh()
+        else:
+            update(engines.home)
+        assert retest.check() == KIND
+        finished()
+
+    assert len(turn_dumps(engines.home)) == 3
+    assert saved()["confined_fingerprint"] == confinement.current_fingerprint(KIND)
+
+
+def test_a_test_ended_by_openalgo_stopping_is_run_again_after_the_restart(
+    client, engines, ready, monkeypatch
+):
+    monkeypatch.setattr(agent_stream, "HEARTBEAT_SECONDS", 0.2)
+    before = saved()["confined_fingerprint"]
+    update(engines.home, turn="test-hang")
+    assert retest.check() == KIND
+    assert wait_until(lambda: len(turn_dumps(engines.home)) == 1, 30)
+
+    engine_run.stop_all()
+    finished()
+
+    assert saved()["confinement"] == "confined"
+    assert saved()["confined_fingerprint"] == before
+    assert engine_lines() == []
+    assert retest.last_outcome(KIND) is None
+
+    restart()
+    set_knobs(engines.home, "claude", turn="test-report", version=UPDATED)
+    assert retest.check() == KIND
+    finished()
+    assert saved()["confined_fingerprint"] == confinement.current_fingerprint(KIND)
+    assert engine_lines() == []
+
+
+def test_an_engine_line_is_reported_from_the_safety_test_not_a_bot(engines, ready, monkeypatch):
+    reports: list[Any] = []
+    monkeypatch.setattr(inbox, "bus", SimpleNamespace(publish=reports.append))
+    update(engines.home, turn="test-shell")
+
+    assert retest.check() == KIND
+    finished()
+
+    (report,) = reports
+    assert report.origin == inbox.ENGINE_ORIGIN
+    assert report.bot == inbox.ENGINE_SENDER
+    assert report.subject == f"{TITLE} {UPDATED} is switched off for chats"
+
+
+def test_a_chat_while_the_test_cannot_start_yet_waits_and_keeps_the_engine_confined(
+    client, engines, ready, monkeypatch
+):
+    update(engines.home)
+    slots = engine_run.MAX_ENGINE_PROCESSES
+    monkeypatch.setattr(engine_run, "MAX_ENGINE_PROCESSES", 0)
+
+    status, text = send(client, ready["id"])
+
+    assert status == 400
+    assert json.loads(text)["message"] == confinement.retest_waits_sentence(TITLE)
+    assert not retest.running(KIND)
+    assert saved()["confinement"] == "confined"
+
+    monkeypatch.setattr(engine_run, "MAX_ENGINE_PROCESSES", slots)
+    assert retest.check() == KIND
+    finished()
+    assert saved()["confined_fingerprint"] == confinement.current_fingerprint(KIND)
+
+
+def test_an_engine_discovery_does_not_know_holds_no_other_back(engines, ready):
+    assert agent_engines_db.record_confined("retired_engine", "f" * 64)
+    agent_engines_db.set_enabled("retired_engine", True)
+    update(engines.home)
+
+    assert retest.check() == KIND
+    finished()
+    assert saved()["confined_fingerprint"] == confinement.current_fingerprint(KIND)

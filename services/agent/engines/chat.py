@@ -230,15 +230,16 @@ def _unconfined(spec: EngineSpec, switch: agent_engines_db.EngineSwitch) -> bool
 def _changed(spec: EngineSpec, switch: agent_engines_db.EngineSwitch) -> str | None:
     """The refusal for a program that is not the one that passed the Test, or None.
 
-    While the Test runs again by itself after the update, or is due to, the
-    turn is told to wait for it. Otherwise a mismatch sets the engine back to
-    ``untested``, so the panel offers the Test, and records that on its model
-    rows.
+    While the Test runs again by itself after the update, or waits for an
+    engine to be free, the turn is told to wait for it. Otherwise a mismatch
+    sets the engine back to ``untested``, so the panel offers the Test, and
+    records that on its model rows.
     """
     if confinement.fingerprint_matches(spec.kind, switch.confined_fingerprint):
         return None
-    if retest.after_change(spec.kind, switch):
-        return confinement.retesting_sentence(spec.title)
+    waiting = retest.after_change(spec, switch)
+    if waiting is not None:
+        return waiting
     if agent_engines_db.mark_untested(spec.kind):
         record_engine_rows(spec)
     return confinement.changed_sentence(spec.title)
@@ -371,6 +372,8 @@ def run_engine_test(
         raise EngineRefusal(
             exc.sentence, status=exc.status, kind=_refusal_kind(exc.status)
         ) from None
+    if not after_update:
+        retest.forget_outcome(kind)
     record_engine_rows(spec)
     return result
 

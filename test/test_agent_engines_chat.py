@@ -861,6 +861,7 @@ def _untested(client, engines):
 
 
 def _changed(client, engines):
+    agent_settings.update({agent_settings.KEY_ENGINE_RETEST: False})
     set_knobs(engines.home, "claude", version="2.1.301")
     refresh()
 

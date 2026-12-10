@@ -24,6 +24,8 @@ logger = get_logger(__name__)
 PREVIEW_CHARS = 600
 SUBJECT_CHARS = 200
 ENGINE_ORIGIN = "engine"
+#: Who an engine's line is from: no bot, but the engines' safety test.
+ENGINE_SENDER = "Engine safety test"
 NO_ANSWER = "The turn ended without an answer."
 WAITS = "It waits on your approval of a call in the chat."
 
@@ -60,10 +62,11 @@ def _add(
     if agent_db.add_inbox_line(user_id, bot_id, conversation_id, line) is None:
         return
     events.inbox_changed()
+    sender = ENGINE_SENDER if line.origin == ENGINE_ORIGIN else _bot_name(bot_id, user_id)
     bus.publish(
         BotReportEvent(
             username=user_id,
-            bot=_bot_name(bot_id, user_id),
+            bot=sender,
             kind=line.kind,
             origin=line.origin,
             subject=line.subject,

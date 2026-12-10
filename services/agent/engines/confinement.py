@@ -57,7 +57,7 @@ import shutil
 import time
 import uuid
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -172,6 +172,14 @@ def retesting_sentence(title: str) -> str:
     return f"{title} was updated and is being safety-tested again. Try again in a minute."
 
 
+def retest_waits_sentence(title: str) -> str:
+    """Why a turn waits for the Test OpenAlgo starts by itself after an update, once it can."""
+    return (
+        f"{title} was updated and waits for its safety test, which OpenAlgo starts as soon as "
+        "an engine is free. Try again in a few minutes."
+    )
+
+
 def timed_out_sentence(title: str) -> str:
     return f"The safety test of {title} took too long and was stopped. Try again."
 
@@ -277,11 +285,18 @@ class SafetyTestResult:
         result: ``pass``, ``inconclusive`` or ``fail``.
         message: The sentence the trader reads.
         reason: Saved with ``cannot_confine`` on a fail; None otherwise.
+        fingerprint: The fingerprint of the program the Test ran on.
+        version: That program's version, as discovery read it.
+        interrupted: OpenAlgo stopping, not the time limit, ended the Test's
+            turn before it finished.
     """
 
     result: str
     message: str
     reason: str | None = None
+    fingerprint: str | None = None
+    version: str | None = None
+    interrupted: bool = False
 
 
 @dataclass(frozen=True)
@@ -576,6 +591,12 @@ def tested_fingerprint(kind: str) -> str | None:
         return _tested.get(kind)
 
 
+def reset_tested() -> None:
+    """Forget which program each engine's last Test ran on. For tests."""
+    with _lock:
+        _tested.clear()
+
+
 def _ran_on(kind: str, fingerprint: str) -> None:
     with _lock:
         _tested[kind] = fingerprint
@@ -660,6 +681,7 @@ def run_test(
         trips = engine_run.trip_count(spec.kind)
         if not discovery.wait_for_refresh(REFRESH_WAIT_S):
             logger.warning(f"The engine check was still running when the {spec.title} test began")
+        state = discovery.current_state(spec.kind)
         fingerprint = current_fingerprint(spec.kind)
         if fingerprint is None:
             raise SafetyTestRefused(
@@ -667,8 +689,13 @@ def run_test(
                 "Agent settings, then run the test again."
             )
         plan = _Plan(spec, api_key, fingerprint, sign_in_command, confinement, trips, after_update)
-        result = _test(plan)
-        _ran_on(spec.kind, fingerprint)
+        result = replace(
+            _test(plan),
+            fingerprint=fingerprint,
+            version=state.version if state is not None else None,
+        )
+        if not result.interrupted:
+            _ran_on(spec.kind, fingerprint)
         return result
     finally:
         end_test(spec.kind)
@@ -735,7 +762,8 @@ def _test(plan: _Plan) -> SafetyTestResult:
         frames, timed_out = _play(run, canaries)
         _book(frames, run.run_id)
         result = _judge(plan, watch, canaries, session, frames, timed_out)
-        return _save(plan, result, run.run_id, watch)
+        saved = _save(plan, result, run.run_id, watch)
+        return replace(saved, interrupted=run.cancelled and not timed_out)
     finally:
         if session is not None:
             session.close()

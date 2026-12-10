@@ -39,7 +39,8 @@ function Standing({ engine, state }: { engine: EngineSnapshot; state: EngineRowS
         return (
           <output className="block text-sm text-muted-foreground">
             Testing after an update. {title} changed since its safety test, so OpenAlgo is running
-            the test again by itself. Chats on {title} wait for it, up to about three minutes.
+            the test again by itself. Chats on {title} wait for it: usually a minute or two, and at
+            most about six minutes.
           </output>
         )
       }
