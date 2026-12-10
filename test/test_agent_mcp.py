@@ -1504,6 +1504,16 @@ class TestThePrompt:
         assert "A server holds only what its line names" in body
         assert "do not call it or list its tools to look" in body
 
+    def test_an_address_in_an_answer_is_shown_only_by_the_bots_choice(self):
+        from services.agent import tool_directory
+
+        body = mcp_prompt_section(SURFACE_CHAT).body
+
+        assert "An address in\n  an answer's text shows nothing" in body
+        assert "call show_media with it" in body
+        assert "Never show an example, a sample or a\n  thumbnail" in body
+        assert "show_media" in tool_directory.NAMED_BY_PROMPT
+
     def test_the_prompt_text_has_no_dashes_a_trader_would_not_type(self):
         body = mcp_prompt_section(SURFACE_CHAT).render()
         assert "—" not in body and "–" not in body

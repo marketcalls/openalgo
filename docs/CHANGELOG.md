@@ -34,6 +34,75 @@ fix, live in [docs/releases](releases/).
 - **The model you last picked** in the Agent chat now decides only while no
   model, API or engine, is the default.
 
+### Remote MCP: new connectors wait for your approval, and order placement stays off until you turn it on
+
+- **Approval of new connectors is on by default.** A connector added in
+  Claude or ChatGPT waits under Admin > Remote MCP until you approve it.
+  Without approval, anyone could register a connector under any name, such as
+  "Claude", that sends the sign-in to their own site, then send you a link:
+  one click on Approve gave them a token for your account. Reconnecting a
+  connector you approved, with the same name and sign-in address, needs no
+  second approval, so Claude registering afresh on every connection does not
+  make you approve it again.
+- **The admin page shows where each connector sends the sign-in.** A pending
+  connector whose address is not Claude, ChatGPT, OpenAI or your own computer
+  carries a warning above Approve: "Approve only if you added this connector
+  yourself in the last few minutes."
+- **A sign-in link for a connector that is waiting** opens a page that says
+  so: approve it under Admin > Remote MCP if you added it yourself, otherwise
+  ignore the link. The page has no approve button.
+- **Order placement through Remote MCP is off by default.** Connected AI
+  clients can read quotes, holdings, positions and funds. While it is off,
+  order tools are refused on every call with a plain reason and leave the
+  tool list, even for a connector that was allowed to trade before; its
+  sign-in keeps refreshing for reading. Turn it back on and that connector
+  can place orders again within 15 minutes, without reconnecting.
+- **The installers ask before allowing orders.** When `install.sh`,
+  `install-multi.sh` or `install-docker.sh` enables Remote MCP, it asks
+  "Allow AI clients connected through Remote MCP to place, modify and cancel
+  live orders? (y/N)". Only a yes turns order placement on.
+- **Upgrade:** nothing rewrites your `.env`. A `.env` that sets
+  `MCP_OAUTH_REQUIRE_APPROVAL` and `MCP_OAUTH_WRITE_SCOPE_ENABLED` to `True`
+  or `False` keeps those settings; one copied from an earlier `.sample.env`
+  holds approval off and order placement on, and the startup log warns about
+  both. Turn approval on under Admin > Remote MCP if your server is reachable
+  from the internet. A `.env` without the keys, or with any other value, now
+  gets approval on and order placement off; connectors you already approved
+  stay approved. To let AI clients place orders, turn on **Allow order
+  placement** under Admin > Remote MCP and restart OpenAlgo.
+
+### Market timings: F&O closes at 15:45, an index contract at 15:30 on its expiry day
+
+- **NFO and BFO close at 15:45.** From 7 December 2026 (SEBI circular
+  HO/47/11/11(3)2025-MRD-POD2/I/23843/2026, NSE circular NSE/FAOP/77356, BSE
+  notice 20261125-25) index and stock futures and options trade to 15:45,
+  stock derivatives on their expiry day included. A new install seeds 15:45.
+  An existing install moves an NFO or BFO close still at 15:40, or at the
+  15:30 OpenAlgo seeded before August 2026, to 15:45 at startup and through
+  `upgrade/migrate_all.py` (`upgrade/migrate_fo_close_dec_2026.py`, which also
+  takes `--status`). A close an admin set under Admin, Market Timings stays as
+  it is.
+- **An index future or option stops at 15:30 on its own expiry day.** The
+  same index's later expiries trade to 15:45 that day. One helper,
+  `services/contract_session.py`, answers when a contract's session ends on a
+  day, from the market calendar and the symbol master's underlying,
+  instrument type and expiry. The sandbox settles an expiring index contract
+  at 15:30 and a stock contract at 15:45 when it settles on the expiry day,
+  and cancels open orders on the contract at the same time. The OpenScript
+  instrument record states the 15:30 window, marked special, for an index
+  contract on its expiry day.
+- **Checks that know only the exchange keep the exchange close.** Strategy
+  and flow schedules and the market status ask about NFO or BFO, not a
+  contract, so on an index expiry day they still run to 15:45.
+- **The cash closing auction runs from 15:30 to 15:45** for stocks with
+  derivatives, with the post-close session from 15:50 to 16:00. The NSE and
+  BSE close stays 15:30. The Admin, Market Timings page and the code comments
+  that described the old auction now give these times.
+- **Not changed:** the MIS square-off times, the option greeks expiry time of
+  15:30 (the end of the 15:00 to 15:30 VWAP that settles an expiring
+  contract), the unused session tables in the Zerodha and Paytm data modules,
+  and the 2026 Muhurat session.
+
 ### Agent automations: Code, AI, or Check then AI
 
 - **Choose what an automation runs.** A new automation asks first: Code, AI,
@@ -406,8 +475,18 @@ fix, live in [docs/releases](releases/).
   link.** When a connector such as fal makes a picture or a clip, the image
   appears under the answer as a preview you can click to open full size, and a
   video plays in place. Each has a Download link, and the same media shows in
-  the step of the call that made it, also when Claude Code or Codex runs
+  the step of the call that showed it, also when Claude Code or Codex runs
   several calls at once. It is still there after a reload.
+- **Only what you asked for is shown.** Media a connector returns as an image
+  or a media link shows by itself. A picture it names only as an address in
+  its text, as fal does for the images it makes, shows when the bot puts it in
+  the chat with its new `show_media` tool, which it does for what you asked
+  for. So a model's sample picture in fal's model details, a search result's
+  thumbnail or an old generation in a history never appears on its own, and
+  the bot says something is on screen only once it is. `show_media` shows
+  only an address a connector answered with in that chat, exactly as given,
+  and fetches it with every check below. Connector makers: see "Images and
+  videos" in `docs/mcp-connector-guide.md` for how to have an output shown.
 - **Telegram and WhatsApp get the media too.** After the answer, Telegram sends
   the photo or video, and WhatsApp the image, and a video as a file, each with
   a short caption. Up to four per answer; the rest are in OpenAlgo.
@@ -415,11 +494,11 @@ fix, live in [docs/releases](releases/).
   and keeps a copy in `db/attachments/agent_media/`, so your browser never
   contacts the connector's host. Only the signed-in owner of the chat can open
   it, and deleting the chat deletes its media.
-- **Safe by design.** Only media in the connector's own answer is shown, never
-  an address the model writes, and markdown images in the model's text still
-  show nothing. The fetch goes to public https addresses only, checks every
-  redirect, sends no cookie or key, and keeps a file only when its type and
-  its bytes say it is an image or video. An image over 20 MB or a video over
+- **Safe by design.** Only media from a connector's own answer is shown, never
+  an address the model writes or one the call itself sent, and markdown
+  images in the model's text still show nothing. The fetch goes to public
+  https addresses only, checks every redirect, sends no cookie or key, and
+  keeps a file only when its type and its bytes say it is an image or video. An image over 20 MB or a video over
   100 MB shows as too large; `AGENT_MEDIA_MAX_IMAGE_MB` and
   `AGENT_MEDIA_MAX_VIDEO_MB` in `.env` change those limits.
 

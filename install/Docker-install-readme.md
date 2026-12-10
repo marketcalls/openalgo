@@ -184,6 +184,7 @@ The script will ask you for:
 - Domain name (e.g., demo.openalgo.in)
 - Email for SSL certificate notifications
 - Whether to enable Remote MCP (optional)
+- Whether AI clients connected through Remote MCP may place, modify and cancel live orders (asked only when you enable it; defaults to No)
 - Whether to set up fail2ban (optional, default No)
 - Confirmation to proceed
 
