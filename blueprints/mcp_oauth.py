@@ -1026,8 +1026,7 @@ def _grant_authorization_code(client: OAuthClient):
         return _oauth_error("invalid_grant", "PKCE verification failed.", 400)
 
     # The refresh token keeps the grant the trader approved; each access token
-    # carries only what the server allows now, so order placement turned off
-    # reaches existing connectors at their next refresh.
+    # carries only what the server allows when it is issued.
     access_scope = " ".join(usable_scopes(entry.scope.split()))
     access, ttl, jti = issue_access_token(
         user_id=entry.user_id,
