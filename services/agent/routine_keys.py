@@ -5,7 +5,8 @@ API key. A run key works on ``/api/v1`` only, only while its run lasts, and
 only for what its run may do: reading the market and the account always;
 placing, changing and cancelling orders only when the routine may place them
 (``routine_kinds.order_refusal``), at most
-:data:`routine_trading.CALLS_PER_RUN` order calls in a run. Endpoints the
+:data:`routine_trading.CALLS_PER_RUN` order calls in a run, each one checked by
+the agent's order guard (``routine_orders``) first. Endpoints the
 device gate keeps from devices (the analyzer switch, alerts, bot settings) are
 refused, and so are the strategy module's start and stop.
 
@@ -23,8 +24,9 @@ Keys live in this process only, by their digest. OpenAlgo serves from one
 process, so the process that runs a script answers its calls.
 
 SECURITY: a run key never carries more than its run was given when it was
-issued, an order call is counted before it reaches the endpoint, and a key is
-refused once its run ends or its time passes, whichever is first.
+issued, an order call is counted and passes the agent's order guard before it
+reaches the endpoint, and a key is refused once its run ends or its time
+passes, whichever is first.
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ import hashlib
 import secrets
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -40,7 +43,7 @@ from flask import Flask, after_this_request, current_app, request
 from flask.wrappers import Response
 from werkzeug.datastructures import ImmutableMultiDict
 
-from services.agent import routine_trading
+from services.agent import routine_orders, routine_trading
 from utils.device_auth.api_scope_map import normalize_rule, required_scope
 from utils.device_auth.scopes import WRITE_ORDERS
 from utils.logging import get_logger
@@ -100,12 +103,14 @@ class RunKey:
         expires: ``time.monotonic()`` after which it is refused.
         calls_left: Order calls it may still make.
         orders: Each order call it made or was refused, oldest first.
+        run: The name of its run's order guard.
     """
 
     username: str
     routine_id: int
     refusal: str
     expires: float
+    run: str = field(default_factory=lambda: secrets.token_hex(8))
     calls_left: int = routine_trading.CALLS_PER_RUN
     orders: list[dict[str, Any]] = field(default_factory=list)
 
@@ -144,7 +149,10 @@ def end(key: str) -> list[dict[str, Any]]:
     """End a run's key at once; the order calls it made."""
     with _lock:
         held = _keys.pop(_digest(key), None)
-    return list(held.orders) if held is not None else []
+    if held is None:
+        return []
+    routine_orders.forget(held.run)
+    return list(held.orders)
 
 
 def holder(key: str) -> RunKey | None:
@@ -152,10 +160,13 @@ def holder(key: str) -> RunKey | None:
     digest = _digest(key)
     with _lock:
         held = _keys.get(digest)
-        if held is not None and time.monotonic() > held.expires:
+        expired = held is not None and time.monotonic() > held.expires
+        if expired:
             _keys.pop(digest, None)
-            return None
-        return held
+    if held is not None and expired:
+        routine_orders.forget(held.run)
+        return None
+    return held
 
 
 def install(bp: Any, app: Flask) -> None:
@@ -207,20 +218,32 @@ def _gate() -> Any:
     if request.method != "GET" and not isinstance(body, dict):
         return _refused(NOT_AN_OBJECT, 400)
     sent = body if isinstance(body, dict) else {}
-    strategy = None
     if scope == WRITE_ORDERS:
-        call = normalize_rule(rule or "").removeprefix(API_PREFIX)
-        if call not in ORDER_CALLS:
-            return _refused(NO_STRATEGIES)
-        refusal = _take_order_call(held, call, sent)
-        if refusal:
-            return _refused(refusal)
-        strategy = strategy_of(held.routine_id)
-        _keep_answer(held, call, sent)
+        return _order_call(held, normalize_rule(rule or "").removeprefix(API_PREFIX), sent)
     api_key = _account_api_key(held.username)
     if not api_key:
         return _refused(NO_API_KEY)
-    _substitute(api_key, sent, strategy)
+    _substitute(api_key, sent, None)
+    return None
+
+
+def _order_call(held: RunKey, call: str, sent: dict[str, Any]) -> Any:
+    """An order call: counted, then checked by the agent's order guard, then sent on."""
+    if call not in ORDER_CALLS:
+        return _refused(NO_STRATEGIES)
+    refusal = _take_order_call(held, call, sent)
+    if refusal:
+        return _refused(refusal)
+    api_key = _account_api_key(held.username)
+    if not api_key:
+        return _refused(NO_API_KEY)
+    guard = routine_orders.guard_of(held.run)
+    verdict = routine_orders.checked(call, sent, guard, routine_orders.account_reads(api_key))
+    if not verdict.allowed:
+        _note_refused(held, call, sent, verdict.as_message())
+        return _refused(verdict.as_message())
+    _keep_answer(held, call, sent, lambda taken: routine_orders.settle(guard, verdict, taken=taken))
+    _substitute(api_key, sent, strategy_of(held.routine_id))
     return None
 
 
@@ -240,12 +263,20 @@ def _take_order_call(held: RunKey, call: str, sent: dict[str, Any]) -> str:
             refusal = TOO_MANY
         if not refusal:
             held.calls_left -= 1
-        elif len(held.orders) < ORDERS_KEPT:
-            held.orders.append({**_order_of(call, sent), "result": "refused", "message": refusal})
+    if refusal:
+        _note_refused(held, call, sent, refusal)
     return refusal
 
 
-def _keep_answer(held: RunKey, call: str, sent: dict[str, Any]) -> None:
+def _note_refused(held: RunKey, call: str, sent: dict[str, Any], message: str) -> None:
+    with _lock:
+        if len(held.orders) < ORDERS_KEPT:
+            held.orders.append({**_order_of(call, sent), "result": "refused", "message": message})
+
+
+def _keep_answer(
+    held: RunKey, call: str, sent: dict[str, Any], settle: Callable[[bool], None]
+) -> None:
     order = _order_of(call, sent)
     order["sandbox"] = _sandbox()
 
@@ -253,6 +284,7 @@ def _keep_answer(held: RunKey, call: str, sent: dict[str, Any]) -> None:
     def _kept(response: Response) -> Response:
         answer = response.get_json(silent=True)
         answer = answer if isinstance(answer, dict) else {}
+        settle(answer.get("status") == "success")
         if answer.get("status") != "success":
             result = "failed"
         elif answer.get("mode") == "semi_auto" or answer.get("pending_order_id"):

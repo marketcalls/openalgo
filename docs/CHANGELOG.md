@@ -31,11 +31,17 @@ fix, live in [docs/releases](releases/).
   inbox line saying so, with the last reason.
 - **Code may place orders, only if you let it.** Turn on Places orders for a
   scheduled code automation and the page shows you its code to read and
-  confirm first. Its orders then go through the same checks as every other
-  API order: your risk limits apply, Semi-Auto holds each one in the Action
-  Center for your approval, and the Analyzer keeps them in the Sandbox. At
-  most 10 order calls a run, each tagged `OpenAlgo Routine <number>`, and
-  the run's result lists every one with what became of it. Without Places
+  confirm first. Its orders then go through the same checks as every order
+  the bot places in a chat: agent trading must be on and the bot allowed to
+  place orders (a paper bot's code places none), and the agent's kill switch,
+  analyzer-only rule, allowed symbols, exchanges and products, quantity,
+  value and price limits, funds check, duplicate window and bulk-close switch
+  all apply, read again for every order. Then the usual API checks hold:
+  Semi-Auto holds each order in the Action Center for your approval, and the
+  Analyzer keeps them in the Sandbox. At most 10 order calls a run, each
+  tagged `OpenAlgo Routine <number>`, and the run's result lists every one
+  with what became of it. Smart, split, options and new GTT orders are
+  refused, because the agent's limits cannot check them. Without Places
   orders, an order call is refused and the run says why. Run now, webhook and
   event runs never place orders. Changing the code turns Places orders off
   until you confirm the new code. A bot can write code for you in a chat, with

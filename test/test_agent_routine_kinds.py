@@ -18,6 +18,7 @@ from agent_engines_harness import scratch_agent_db
 
 from database import agent_db
 from services.agent import (
+    bots,
     page_reader,
     routine_calls,
     routine_code,
@@ -133,6 +134,10 @@ class TestTheRunner:
         )
         assert outcome.ok, outcome
         assert outcome.output == "Desk None http://here"
+
+    def test_its_lines_end_the_same_on_every_os(self) -> None:
+        outcome = routine_code.run("print('a')\nprint('b')\n", seconds=20, env={}, given={})
+        assert outcome.output == "a\nb"
 
     def test_a_run_past_its_time_is_stopped_with_everything_it_started(self) -> None:
         script = code(
@@ -410,6 +415,41 @@ class TestOrdersFromCode:
         changed = agent_db.routine_work(routine_id)
         assert changed is not None
         assert routine_kinds.order_refusal(changed, "schedule") == routine_kinds.NOT_CONFIRMED
+
+    def with_bot(self, **bot: Any) -> agent_db.RoutineWork:
+        created, failure = agent_db.create_bot(USER, {"name": "Desk bot", **bot})
+        assert created is not None, failure
+        routine_id = made("code", code=self.SCRIPT, options={"may_trade": True}, confirm=True)
+        agent_db.db_session.query(agent_db.AgRoutine).filter_by(id=routine_id).update(
+            {"bot_id": created["id"]}
+        )
+        agent_db.db_session.commit()
+        held = agent_db.routine_work(routine_id)
+        assert held is not None
+        return held
+
+    def test_a_bot_that_may_trade_lets_its_routine_place_orders(self) -> None:
+        held = self.with_bot(may_trade=True)
+        assert routine_kinds.order_refusal(held, "schedule") == ""
+
+    def test_a_bot_that_may_not_trade_refuses_its_routines_orders(self) -> None:
+        held = self.with_bot(may_trade=False)
+        assert routine_kinds.order_refusal(held, "schedule") == routine_kinds.BOT_MAY_NOT
+
+    def test_a_paper_bot_refuses_its_routines_orders(self) -> None:
+        held = self.with_bot(may_trade=True, paper=True)
+        assert routine_kinds.order_refusal(held, "schedule") == routine_kinds.PAPER_BOT
+
+    def test_a_bot_that_cannot_be_read_refuses_its_routines_orders(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        held = self.with_bot(may_trade=True)
+
+        def unreadable(_bot_id: int | None, _user_id: str) -> None:
+            raise bots.BotUnreadable("gone")
+
+        monkeypatch.setattr(bots, "by_id", unreadable)
+        assert routine_kinds.order_refusal(held, "schedule") == routine_kinds.BOT_UNREAD
 
     def test_a_webhook_code_routine_cannot_place_orders(self) -> None:
         with pytest.raises(routines.RoutineRefusal, match="Only a scheduled routine"):

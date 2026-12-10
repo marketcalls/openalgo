@@ -5201,6 +5201,7 @@ class RoutineWork:
 
     id: int
     user_id: str
+    bot_id: int | None
     kind: str
     code: str
     check_spec: dict[str, Any]
@@ -5219,6 +5220,7 @@ def routine_work(routine_id: int) -> RoutineWork | None:
         return RoutineWork(
             id=row.id,
             user_id=row.user_id,
+            bot_id=row.bot_id,
             kind=row.kind or "ai",
             code=row.code or "",
             check_spec=dict(row.check_spec or {}),

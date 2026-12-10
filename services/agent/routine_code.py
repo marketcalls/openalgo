@@ -395,9 +395,10 @@ def stop_all() -> None:
 def _read(path: Path) -> str:
     try:
         with path.open("rb") as handle:
-            return handle.read(OUTPUT_BYTES).decode("utf-8", errors="replace")
+            text = handle.read(OUTPUT_BYTES).decode("utf-8", errors="replace")
     except OSError:
         return ""
+    return text.replace("\r\n", "\n")
 
 
 def _shown(text: str, limit: int) -> str:

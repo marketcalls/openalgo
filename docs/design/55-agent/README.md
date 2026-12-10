@@ -3804,26 +3804,42 @@ thread.
   endpoints the device gate keeps from devices and the strategy module's
   start and stop, and otherwise puts the account's own API key in its place
   server-side, so the endpoint and its service run exactly as for any API
-  call. Reads always pass. An order call (`placeorder`, `placesmartorder`,
-  `modifyorder`, `cancelorder`, `closeposition`, `cancelallorder`,
-  `basketorder`, `splitorder`, the options and GTT order calls) passes only
-  when the routine may place orders, at most 10 in a run; its `strategy` is
-  set to `OpenAlgo Routine <id>`, and every call, refused or not, is kept
-  with its result (`done`, `queued for approval`, `failed` or `refused`), its
-  order or Action Center id and whether it went to the Sandbox, for the run's
-  `orders` and its answer. The endpoint's own guards then apply unchanged:
-  Semi-Auto queues the order in the Action Center, the Analyzer sends it to
-  the Sandbox, and the risk checks, rate limits and order alerts hold. An
-  order with a routine's strategy is a bot's order: it starts no event
-  routine. Open risk: the script runs as the same OS user as OpenAlgo, so it
+  call. Reads always pass. An order call passes only when the routine may
+  place orders, at most 10 in a run, and then only when the agent's order
+  guard allows it (below); its `strategy` is set to `OpenAlgo Routine <id>`,
+  and every call, refused or not, is kept with its result (`done`, `queued
+  for approval`, `failed` or `refused`), its order or Action Center id and
+  whether it went to the Sandbox, for the run's `orders` and its answer. The
+  endpoint's own guards then apply unchanged: Semi-Auto queues the order in
+  the Action Center, the Analyzer sends it to the Sandbox, and the risk
+  checks, rate limits and order alerts hold. An order with a routine's
+  strategy is a bot's order: it starts no event routine.
+- **The agent's order guard** (SECURITY, `routine_orders.py`): a routine's code
+  is one of the agent's ways to trade, so each order call meets
+  `safety/risk.RiskGuard` before the endpoint, with the limits read fresh per
+  call, exactly as a chat's order does: the kill switch, `trading_enabled`,
+  `require_analyzer_mode`, the allowed symbols, exchanges and products, the
+  quantity, notional and price-deviation limits, funds, the duplicate window
+  every chat shares, and `allow_bulk_destructive` for `cancelallorder` and
+  `closeposition` (which close everything). Quotes and funds are read with
+  the account's key and fail open, as in a chat. Each run has a guard of its
+  own (`routine-run-<random>`), so `max_orders_per_session` counts one run's
+  orders; it is dropped when the run ends. A claim is kept when the endpoint
+  answers `success` and given back when it does not. `placeorder`,
+  `basketorder` (leg by leg), `modifyorder`, `cancelorder`, `cancelgttorder`,
+  `cancelallorder` and `closeposition` are judged; a call the guard cannot
+  judge from what the script sent (`placesmartorder`, `splitorder`, the
+  options orders, a new or changed GTT) is refused. Open risk: the script runs as the same OS user as OpenAlgo, so it
   could read what that user can read; the run key narrows what the script is
   handed, not what hostile code could do, which is why only code the trader
   wrote or approved runs, and placing orders needs the trader's reading.
 - **Places orders** (SECURITY, `routine_kinds.order_refusal`): a code run may
   place orders only when the routine is `code`, its `options` have
-  `may_trade`, `approved_code` is the SHA-256 of its code as it is now, and
-  its schedule started the run; Run now, webhook and event runs and every
-  check are refused with a sentence the run shows. Turning it on, on the page
+  `may_trade`, `approved_code` is the SHA-256 of its code as it is now, its
+  schedule started the run, and its bot may trade (`may_trade`) and is not a
+  paper bot (`/api/v1` cannot send one bot's orders to the Sandbox); an
+  unreadable bot refuses. Run now, webhook and event runs and every check are
+  refused with a sentence the run shows. Turning it on, on the page
   only, needs `confirm_code` equal to the code: the editor shows the code in
   a dialog before it saves. A change to the code without that turns Places
   orders off and clears the approval; asking for it without confirming is

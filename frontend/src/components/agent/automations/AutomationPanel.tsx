@@ -152,9 +152,14 @@ function AiRunsNote({ routine }: { routine: Routine }) {
   return <p className="text-xs text-muted-foreground">Run now is not counted.</p>
 }
 
-function CodeBlock({ code }: { code: string }) {
+function CodeBlock({ code, wrap = false }: { code: string; wrap?: boolean }) {
   return (
-    <pre className="max-h-60 overflow-auto rounded-lg border bg-muted p-3 font-mono text-xs leading-relaxed whitespace-pre">
+    <pre
+      className={cn(
+        'max-h-60 overflow-auto rounded-lg border bg-muted p-3 font-mono text-xs leading-relaxed',
+        wrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre'
+      )}
+    >
       {code}
     </pre>
   )
@@ -216,7 +221,7 @@ function LastOutput({ run }: { run: RoutineRun | null }) {
     <section aria-label="Last output" className="space-y-2">
       <GroupHeading>{`Last output, ${istWhen(run.scheduled_for)}${took}`}</GroupHeading>
       {run.output ? (
-        <CodeBlock code={run.output} />
+        <CodeBlock code={run.output} wrap />
       ) : (
         <p className="text-sm text-muted-foreground">It printed nothing.</p>
       )}

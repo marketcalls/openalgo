@@ -190,6 +190,9 @@ class RoutinesToolkit(OpenAlgoToolkit):
         only while the run lasts. Its order calls are refused unless the trader turns on
         Places orders for the routine on the Automations page after reading its code;
         you cannot turn that on, and new code turns it off until they confirm again.
+        Even then each order call meets your own order limits, exactly as your order
+        tools do, and only placeorder, basketorder, modifyorder, cancelorder,
+        cancelgttorder, cancelallorder and closeposition are allowed.
         A run that started from an event or a webhook finds its details in the JSON file
         os.environ["OPENALGO_ROUTINE_INPUT"] names, under "call".
 

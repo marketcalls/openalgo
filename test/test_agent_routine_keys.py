@@ -1,12 +1,15 @@
 """A routine's run key at /api/v1: what it may read, and its orders through every order guard.
 
 The broker is never reached: each test fakes the service, the broker, the
-Action Center queue or the Sandbox at its edge.
+Action Center queue or the Sandbox at its edge, and the quote and funds reads
+the agent's order guard makes.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from dataclasses import replace
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -17,7 +20,10 @@ from sqlalchemy.orm import scoped_session, sessionmaker
 import database.auth_db as auth_db
 from database.engine_factory import create_db_engine
 from database.order_mode import OrderMode
-from services.agent import routine_keys, routine_trading
+from services.agent import routine_keys, routine_orders, routine_trading
+from services.agent.safety import risk
+from services.agent.safety.risk import RiskCode
+from services.agent.settings import default_risk_limits
 
 ACCOUNT_KEY = "a" * 24 + "-the-accounts-own-api-key-" + "b" * 14
 ROUTINE = 7
@@ -59,6 +65,38 @@ def account(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> Iterator[None]:
     session.remove()
     auth_db.Base.query = original_query
     engine.dispose()
+
+
+Limits = Callable[..., None]
+
+
+@pytest.fixture(autouse=True)
+def agent_limits(monkeypatch: pytest.MonkeyPatch) -> Iterator[Limits]:
+    """The agent's order limits with trading on, read fresh by the guard on every call."""
+    held = [replace(default_risk_limits(), trading_enabled=True, duplicate_order_window_seconds=0)]
+
+    def change(**changes: Any) -> None:
+        held[0] = replace(held[0], **changes)
+
+    monkeypatch.setattr(risk, "get_risk_limits", lambda: held[0])
+    risk.clear_guards()
+    yield change
+    risk.clear_guards()
+
+
+@pytest.fixture(autouse=True)
+def reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The guard's quote and funds reads, faked: SBIN at 800 and ten lakh free; the keys they used."""
+    used: list[str] = []
+
+    def account_reads(api_key: str | None) -> routine_orders.Reads:
+        used.append(str(api_key))
+        return routine_orders.Reads(
+            price=lambda _symbol, _exchange: Decimal("800"), funds=lambda: Decimal("1000000")
+        )
+
+    monkeypatch.setattr(routine_orders, "account_reads", account_reads)
+    return used
 
 
 @pytest.fixture
@@ -214,7 +252,7 @@ def test_in_semi_auto_the_order_waits_in_the_action_center(
 
 
 def test_in_the_analyzer_the_order_stays_in_the_sandbox(
-    client: FlaskClient, monkeypatch: pytest.MonkeyPatch
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch, agent_limits: Limits
 ) -> None:
     import database.settings_db as settings_db
     import services.order_router_service as router
@@ -230,6 +268,7 @@ def test_in_the_analyzer_the_order_stays_in_the_sandbox(
     def no_broker(_name: str) -> None:
         raise AssertionError("an order in the analyzer reached a broker")
 
+    agent_limits(require_analyzer_mode=True)
     monkeypatch.setattr(router, "order_mode_for_api_key", lambda _key: OrderMode.AUTO)
     monkeypatch.setattr(service, "get_analyze_mode", lambda: True)
     monkeypatch.setattr(settings_db, "get_analyze_mode", lambda: True)
@@ -246,6 +285,170 @@ def test_in_the_analyzer_the_order_stays_in_the_sandbox(
     assert order_data["strategy"] == TAG
     [order] = routine_keys.end(run_key)
     assert (order["result"], order["sandbox"]) == ("done", True)
+
+
+def place(client: FlaskClient, run_key: str, **order: Any) -> Any:
+    return client.post("/api/v1/placeorder", json={"apikey": run_key, **ORDER, **order})
+
+
+@pytest.mark.usefixtures("sandbox_off")
+@pytest.mark.parametrize(
+    ("changes", "code"),
+    [
+        ({"trading_enabled": False}, RiskCode.TRADING_DISABLED),
+        ({"kill_switch_engaged": True}, RiskCode.KILL_SWITCH),
+        ({"require_analyzer_mode": True}, RiskCode.ANALYZER_REQUIRED),
+        ({"symbol_blocklist": frozenset({"SBIN"})}, RiskCode.SYMBOL_BLOCKED),
+        ({"allowed_exchanges": frozenset({"BSE"})}, RiskCode.EXCHANGE_NOT_ALLOWED),
+        ({"allowed_products": frozenset({"CNC"})}, RiskCode.PRODUCT_NOT_ALLOWED),
+        ({"max_order_quantity": 1}, RiskCode.QUANTITY_EXCEEDED),
+        ({"max_order_value": Decimal("1000")}, RiskCode.NOTIONAL_EXCEEDED),
+    ],
+)
+def test_the_agents_order_guard_refuses_what_it_refuses_in_a_chat(
+    client: FlaskClient,
+    placed: list[dict[str, Any]],
+    agent_limits: Limits,
+    changes: dict[str, Any],
+    code: str,
+) -> None:
+    agent_limits(**changes)
+    run_key = key()
+
+    answer = place(client, run_key, quantity="2")
+
+    assert answer.status_code == 403
+    assert f"[{code}]" in answer.get_json()["message"]
+    assert placed == []
+    [order] = routine_keys.end(run_key)
+    assert order["result"] == "refused"
+    assert f"[{code}]" in order["message"]
+
+
+@pytest.mark.usefixtures("sandbox_off")
+def test_the_guard_reads_with_the_accounts_key(
+    client: FlaskClient, placed: list[dict[str, Any]], reads: list[str]
+) -> None:
+    assert place(client, key()).status_code == 200
+    assert reads == [ACCOUNT_KEY]
+
+
+@pytest.mark.usefixtures("sandbox_off")
+def test_turning_agent_trading_off_refuses_the_runs_next_order(
+    client: FlaskClient, placed: list[dict[str, Any]], agent_limits: Limits
+) -> None:
+    run_key = key()
+    assert place(client, run_key).status_code == 200
+
+    agent_limits(trading_enabled=False)
+
+    assert place(client, run_key, quantity="2").status_code == 403
+    assert len(placed) == 1
+
+
+@pytest.mark.usefixtures("sandbox_off")
+def test_a_repeat_inside_the_duplicate_window_is_refused_in_any_run(
+    client: FlaskClient, placed: list[dict[str, Any]], agent_limits: Limits
+) -> None:
+    agent_limits(duplicate_order_window_seconds=60)
+    first, second = key(), key()
+
+    assert place(client, first).status_code == 200
+    again = place(client, second)
+
+    assert again.status_code == 403
+    assert f"[{RiskCode.DUPLICATE_ORDER}]" in again.get_json()["message"]
+    assert len(placed) == 1
+
+
+@pytest.mark.usefixtures("sandbox_off")
+def test_the_session_cap_counts_one_runs_orders(
+    client: FlaskClient, placed: list[dict[str, Any]], agent_limits: Limits
+) -> None:
+    agent_limits(max_orders_per_session=1)
+    run_key = key()
+
+    assert place(client, run_key).status_code == 200
+    capped = place(client, run_key, quantity="2")
+    routine_keys.end(run_key)
+
+    assert f"[{RiskCode.SESSION_CAP_REACHED}]" in capped.get_json()["message"]
+    assert place(client, key(), quantity="3").status_code == 200
+    assert len(placed) == 2
+
+
+@pytest.mark.usefixtures("sandbox_off")
+def test_an_order_the_endpoint_did_not_take_gives_back_its_place(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch, agent_limits: Limits
+) -> None:
+    import restx_api.place_order as place_order_endpoint
+
+    answers = iter(
+        [
+            (False, {"status": "error", "message": "The broker said no"}, 400),
+            (True, {"status": "success", "orderid": "O2"}, 200),
+        ]
+    )
+    monkeypatch.setattr(place_order_endpoint, "place_order", lambda **_kw: next(answers))
+    agent_limits(max_orders_per_session=1)
+    run_key = key()
+
+    assert place(client, run_key).status_code == 400
+    assert place(client, run_key).status_code == 200
+    failed, done = routine_keys.end(run_key)
+    assert (failed["result"], failed["message"]) == ("failed", "The broker said no")
+    assert done["result"] == "done"
+
+
+@pytest.mark.usefixtures("sandbox_off")
+@pytest.mark.parametrize("path", ["/api/v1/cancelallorder", "/api/v1/closeposition"])
+def test_sweeping_the_account_needs_the_agents_bulk_switch(client: FlaskClient, path: str) -> None:
+    run_key = key()
+
+    answer = client.post(path, json={"apikey": run_key, "strategy": "x"})
+
+    assert answer.status_code == 403
+    assert f"[{RiskCode.BULK_NOT_ALLOWED}]" in answer.get_json()["message"]
+
+
+@pytest.mark.usefixtures("sandbox_off")
+@pytest.mark.parametrize(
+    ("path", "body", "code"),
+    [
+        (
+            "/api/v1/basketorder",
+            {"orders": [dict(ORDER), {**ORDER, "symbol": "BLOCKED"}]},
+            RiskCode.SYMBOL_BLOCKED,
+        ),
+        ("/api/v1/basketorder", {"orders": []}, RiskCode.EMPTY_BASKET),
+        ("/api/v1/placesmartorder", {**ORDER, "position_size": "5"}, RiskCode.UNKNOWN_OPERATION),
+        ("/api/v1/optionsorder", dict(ORDER), RiskCode.UNKNOWN_OPERATION),
+    ],
+)
+def test_a_call_the_guard_cannot_pass_never_reaches_its_endpoint(
+    client: FlaskClient,
+    agent_limits: Limits,
+    path: str,
+    body: dict[str, Any],
+    code: str,
+) -> None:
+    agent_limits(symbol_blocklist=frozenset({"BLOCKED"}))
+    run_key = key()
+
+    answer = client.post(path, json={"apikey": run_key, **body})
+
+    assert answer.status_code == 403
+    assert f"[{code}]" in answer.get_json()["message"]
+
+
+@pytest.mark.usefixtures("sandbox_off")
+def test_a_runs_guard_ends_with_its_run(client: FlaskClient, placed: list[dict[str, Any]]) -> None:
+    run_key = key()
+    assert place(client, run_key).status_code == 200
+
+    routine_keys.end(run_key)
+
+    assert not [name for name in risk._guards if name.startswith("routine-run-")]
 
 
 def test_an_ended_or_expired_key_is_refused(

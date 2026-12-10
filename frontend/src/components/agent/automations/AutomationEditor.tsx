@@ -674,7 +674,7 @@ function CodeOrders({ draft, set }: { draft: AutomationDraft; set: SetDraft }) {
       {draft.trigger === 'schedule' ? (
         <SwitchField
           label="Places orders"
-          hint="Its scheduled runs may place, change and cancel orders, up to 10 a run, once you read and confirm its code. Your risk limits, Semi-Auto and the Analyzer still apply."
+          hint="Its scheduled runs may place, change and cancel orders, up to 10 a run, once you read and confirm its code. Agent trading, the bot's May place orders, the agent's order limits, Semi-Auto and the Analyzer still apply."
           checked={draft.placesOrders}
           onChange={(on) => set('placesOrders', on)}
         />

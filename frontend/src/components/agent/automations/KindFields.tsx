@@ -244,9 +244,10 @@ export function ConfirmCodeDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>Let this code place orders?</AlertDialogTitle>
           <AlertDialogDescription>
-            Its scheduled runs place orders through the same checks as every other order: your risk
-            limits apply, Semi-Auto holds each one for your approval, and the Analyzer keeps them in
-            the Sandbox. Up to 10 order calls a run. Any change to the code turns this off until you
+            Its scheduled runs place orders through the same checks as every order the bot places:
+            agent trading must be on and the bot allowed to place orders, the agent's order limits
+            apply, Semi-Auto holds each one for your approval, and the Analyzer keeps them in the
+            Sandbox. Up to 10 order calls a run. Any change to the code turns this off until you
             confirm again.
           </AlertDialogDescription>
         </AlertDialogHeader>

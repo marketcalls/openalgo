@@ -22,10 +22,12 @@ schedule only.
 
 SECURITY: a code routine's run places orders only when :func:`order_refusal`
 is empty: the trader turned on Places orders on the Automations page after
-reading its code, the code is still the code they confirmed, and its schedule
-started the run. A check's Python never places orders. The refusal is the
-run key's (``routine_keys``), so the script's order calls are refused at the
-API whatever the script does.
+reading its code, the code is still the code they confirmed, its schedule
+started the run, and its bot may place orders and does not trade on paper. A
+check's Python never places orders. The refusal is the run key's
+(``routine_keys``), so the script's order calls are refused at the API
+whatever the script does; the calls it lets through still meet the agent's
+order guard (``routine_orders``).
 """
 
 from __future__ import annotations
@@ -36,7 +38,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from database import agent_db
-from services.agent import routine_code, routine_pages
+from services.agent import bots, routine_code, routine_pages
 
 KINDS = agent_db.ROUTINE_KINDS
 CHECK_TYPES = ("code", "url")
@@ -50,6 +52,9 @@ NOT_CONFIRMED = (
     "confirm the new code on the Automations page."
 )
 ONLY_SCHEDULED = "Only its scheduled runs place orders; this run ran without them."
+BOT_MAY_NOT = "Its bot may not place orders: turn on May place orders in the bot's details first."
+PAPER_BOT = "Its bot trades on paper, and a routine's code cannot send orders to the sandbox."
+BOT_UNREAD = "Its bot could not be read, so its orders are refused."
 CONFIRM = "Read its code and confirm it before it places orders."
 
 
@@ -200,7 +205,13 @@ def order_refusal(work: agent_db.RoutineWork, source: str) -> str:
         return NOT_CONFIRMED
     if source != "schedule":
         return ONLY_SCHEDULED
-    return ""
+    try:
+        bot = bots.by_id(work.bot_id, work.user_id)
+    except bots.BotUnreadable:
+        return BOT_UNREAD
+    if bot is None or not bot.may_trade:
+        return BOT_MAY_NOT
+    return PAPER_BOT if bot.paper else ""
 
 
 @dataclass(frozen=True)
