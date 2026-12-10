@@ -57,7 +57,7 @@ def store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     cleanup()
 
 
-def made(schedule: Any = None, user: str = USER, **values: Any) -> int:
+def made(schedule: Any = None, user: str = USER, bot_id: int | None = None, **values: Any) -> int:
     checked = routines.checked(
         {
             "name": "Open check",
@@ -68,7 +68,7 @@ def made(schedule: Any = None, user: str = USER, **values: Any) -> int:
         creating=True,
         now_utc=NOW - timedelta(days=1),
     )
-    routine, failure = agent_db.create_routine(user, None, checked)
+    routine, failure = agent_db.create_routine(user, bot_id, checked)
     assert routine is not None, failure
     return int(routine["id"])
 
@@ -101,9 +101,9 @@ def listed(routes: Any) -> dict[str, Any]:
     return view
 
 
-def made_days_ago(schedule: Any = None, **values: Any) -> int:
+def made_days_ago(schedule: Any = None, bot_id: int | None = None, **values: Any) -> int:
     """A routine made on the Friday before NOW, its 09:20 that day run."""
-    routine_id = made(schedule, **values)
+    routine_id = made(schedule, bot_id=bot_id, **values)
     agent_db.db_session.query(agent_db.AgRoutine).filter_by(id=routine_id).update(
         {"created_at": NOW - timedelta(days=3)}
     )
@@ -124,6 +124,10 @@ def ticked(moment: Any, outcome: TurnStart | None = None) -> list[str]:
 
 def at(monkeypatch: pytest.MonkeyPatch, moment: Any) -> None:
     monkeypatch.setattr(routines, "utcnow", lambda: moment)
+
+
+def archive(routes: Any, bot_id: int, archived: bool) -> int:
+    return bot_tests.call(routes, "patch", f"/bots/{bot_id}", {"archived": archived})[0]
 
 
 @pytest.mark.usefixtures("store")
@@ -632,6 +636,21 @@ class TestNoTimeAlreadyPassed:
 
         assert stored(routine_id)["enabled"] is True
         assert ticked(AFTERNOON) == []
+
+    def test_restoring_its_archived_bot_after_its_time_passed_runs_from_tomorrow(
+        self, routes: Any, monkeypatch: pytest.MonkeyPatch, trades: dict[str, Any]
+    ) -> None:
+        bot_id = bot_tests.new_bot()["id"]
+        routine_id = made_days_ago(bot_id=bot_id, **trades)
+        assert archive(routes, bot_id, True) == 200
+        assert ticked(MORNING) == []
+        monkeypatch.setattr(agent_db, "utcnow", lambda: AFTERNOON)
+
+        assert archive(routes, bot_id, False) == 200
+
+        assert stored(routine_id)["enabled"] is True
+        assert ticked(AFTERNOON) == []
+        assert len(ticked(NEXT_MORNING)) == 1
 
     def test_a_time_missed_while_openalgo_was_stopped_still_runs_once_late(
         self, routes: Any, monkeypatch: pytest.MonkeyPatch

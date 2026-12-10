@@ -753,9 +753,9 @@ class AgRoutine(Base):
     Automations page's last change replaced, ``{"before": {field: value},
     "at": updated_at, "on": enabled after it, "left": runs_left before it}``,
     until any other change clears it (see ``routine_undo``). ``due_from`` is
-    when a change last turned it on or changed its schedule: the clock runs no
-    time from before it, so such a change never brings back a time already
-    passed. None until the first such change.
+    when a change last turned it on, changed its schedule or restored its
+    archived bot: the clock runs no time from before it, so such a change never
+    brings back a time already passed. None until the first such change.
 
     SECURITY: ``search_words`` are the only words a run's web searches are
     built from, so they hold only what the trader typed: the task typed on the
@@ -2993,6 +2993,9 @@ def update_bot(
 ) -> tuple[dict | None, str | None]:
     """Change the fields of a bot named in ``values``, already checked.
 
+    Restoring an archived bot sets ``due_from`` on its routines that are on,
+    so none runs a time that passed while it was archived.
+
     Args:
         journal: Turns the bot before and after into the changes to keep, in
             the same transaction as the write.
@@ -3009,6 +3012,10 @@ def update_bot(
             if field in BOT_FIELDS:
                 setattr(row, field, value)
         row.updated_at = utcnow()
+        if before["archived"] and not row.archived:
+            db_session.query(AgRoutine).filter_by(
+                bot_id=bot_id, user_id=user_id, enabled=True
+            ).update({AgRoutine.due_from: row.updated_at}, synchronize_session=False)
         after = bot_to_dict(row)
         if journal is not None:
             changes = journal(before, after)

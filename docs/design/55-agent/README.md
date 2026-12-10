@@ -3506,9 +3506,11 @@ A bot does a task on a schedule, each run in a new chat of its own
   minute starts within 15 seconds of its minute) finds each enabled routine's
   newest due time after its last run, after it was made, and after
   `due_from`: the moment of the last change that turned it on or changed its
-  schedule (from the page, Undo, the chat tool or the API), so resuming it,
-  undoing a pause or a move, or editing it to an earlier time never starts a
-  time already passed, late; a routine that trades on its own included. The
+  schedule (from the page, Undo, the chat tool or the API), or that restored
+  its archived bot (set on the bot's routines that are on, in the restore's
+  transaction), so resuming it, undoing a pause or a move, editing it to an
+  earlier time or restoring its bot never starts a time already passed, late;
+  a routine that trades on its own included. The
   times before that are passed over: a stopped app runs one catch-up, not a
   burst, for a time that fell due while the routine was on and unchanged. The
   run row is inserted before anything starts, and its unique time makes a
@@ -3522,7 +3524,8 @@ A bot does a task on a schedule, each run in a new chat of its own
   was turned away, as when every stream was busy, and is tried each tick
   until 12 hours late); off after its time it reads `done`: it cannot be
   turned on again until its time is changed, and changing its time turns it
-  on. A routine of an archived bot waits.
+  on. A routine of an archived bot waits; restoring the bot runs none of the
+  times that passed meanwhile.
 - **The daily limit on AI runs** (`services/agent/routine_limits.py`): a
   routine starts at most `ai_runs_per_day` AI runs in an IST day, 24 unless the
   trader sets another (1 to 1,440), so a schedule every minute cannot run the

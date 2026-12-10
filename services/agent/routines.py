@@ -5,8 +5,8 @@ OpenAlgo (``services.agent.routine_calls`` takes those two). For a schedule,
 the clock finds each enabled routine's newest scheduled time that has no run
 yet and records a run for it before anything starts, so a time runs at most
 once. It looks only after the routine was made, its newest run, and the last
-change that turned it on or changed its schedule (``due_from``), so such a
-change never brings back a time already passed. The times before the newest
+change that turned it on, changed its schedule or restored its bot
+(``due_from``), so such a change never brings back a time already passed. The times before the newest
 are passed over, so a routine that came due many times while OpenAlgo was
 stopped runs once, late. A time found more than :data:`LATE_LIMIT` late is
 recorded as missed. One behind a run still starting

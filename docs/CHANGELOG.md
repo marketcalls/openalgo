@@ -36,11 +36,12 @@ fix, live in [docs/releases](releases/).
   says so and changes nothing. Saving without changing anything keeps what
   Undo can put back.
 - **Turning an automation on or moving it never runs a time already passed.**
-  Resume, the switch, Edit, Undo and a bot's change all count from the moment
-  you make them, so resuming at 13:00 a routine paused before its 09:20 runs
-  next tomorrow at 09:20, not at once and late. This matters most for one that
-  trades on its own. A time missed while OpenAlgo was stopped still runs
-  once, late, as before.
+  Resume, the switch, Edit, Undo, a bot's change and restoring an archived
+  bot all count from the moment you make them, so resuming at 13:00 a routine
+  paused before its 09:20 runs next tomorrow at 09:20, not at once and late,
+  and so do the automations of a bot archived before 09:20 and restored at
+  13:00. This matters most for one that trades on its own. A time missed while
+  OpenAlgo was stopped still runs once, late, as before.
 - **A calendar** shows the week's runs: each run at its time, and a busy day
   (every minute in market hours, say) as one band with its count. Runs past an
   automation's daily AI-run limit are drawn muted and labelled skipped, so a
