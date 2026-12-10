@@ -89,7 +89,10 @@ export interface AgentStatus {
   /** True only for an enabled default model whose credential test passed. */
   configured: boolean
   model_count: number
+  /** The model a request that names none runs on, or null when no model is the default. */
   default_model_id: number | null
+  /** The default is an engine row, which answers only in Agent chats. */
+  default_is_engine: boolean
   /** The operator's database setting, not a per-session request. */
   trading_enabled: boolean
   /** False when the optional agno package is not installed on the server. */

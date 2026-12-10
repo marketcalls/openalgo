@@ -620,8 +620,9 @@ def agent_status():
 
     ``configured`` is true for an enabled API-model default whose credential
     test passed, or an enabled engine row whose check passed, which is what
-    the chat route accepts. ``default_model_id``
-    is then null, and a surface engines do not answer on says so.
+    the chat route accepts. ``default_model_id`` is the model a request that
+    names none runs on, null when there is none; ``default_is_engine`` says it
+    is an engine row, which a surface engines do not answer on cannot use.
     """
     username = _current_user()
     if not username:
@@ -650,6 +651,7 @@ def agent_status():
             "configured": agent_db.is_configured() or _engine_chat_ready(),
             "model_count": len(agent_db.list_models(enabled_only=True)),
             "default_model_id": default_row.id if default_row is not None else None,
+            "default_is_engine": default_row is not None and engine_chat.is_engine_row(default_row),
             "trading_enabled": trading_enabled,
             # Two facts the setup screen needs to explain why chat is refused
             # even after a model has been added.
@@ -1129,8 +1131,21 @@ def set_default_model(model_id: int):
 
     Refused for an untested model. A model may be saved untested; it may not be
     the thing an unqualified request resolves to, because a failure there
-    surfaces mid-stream instead of at setup.
+    surfaces mid-stream instead of at setup. An enabled engine row's check runs
+    again first and is recorded, so an engine is made the default only while
+    the program installed now is the one that passed its safety Test.
     """
+    row, error = _model_or_404(model_id)
+    if error:
+        return error
+    if row.enabled and engine_chat.is_engine_row(row):
+        try:
+            ready, sentence = engine_chat.check_engine_model(row)
+        except Exception:
+            logger.exception("Could not check engine model %s before making it the default", row.id)
+            return _error("Could not set the default model", 500)
+        if not ready:
+            return _error(sentence, 409)
     ok, message = agent_db.set_default_model(model_id)
     if not ok:
         code = 404 if message == "Model not found" else 409
@@ -4747,6 +4762,12 @@ def compact_conversation(conversation_id: int):
         return _compact_engine_chat(conversation_id, engine_kind, model_id)
     try:
         builder.resolve_model(model_id)
+    except builder.EngineOnlyInChat:
+        return _error(
+            f"This chat runs on {engine_chat.API_MODELS}. Pick one of them, then compact.",
+            409,
+            {"kind": "input"},
+        )
     except builder.AgentBuildError as exc:
         return _build_error(exc)
     refusal = compaction.refusal_by_hand(conversation_id)
@@ -5591,17 +5612,23 @@ def _not_configured():
     )
 
 
-def _api_model_gate(surface: str):
-    """The 409 for an API-model turn with no API-model default, or None."""
+def _api_model_gate(surface: str, model_id: Any):
+    """The 409 for an API-model turn with no API-model default, or None.
+
+    A turn that names its model while an engine row is the default goes on:
+    the build resolves the model it names.
+    """
     if agent_db.is_configured():
+        return None
+    if model_id not in (None, "") and agent_db.get_default_model() is not None:
         return None
     if not _engine_chat_ready():
         return _not_configured()
     if surface == "chat":
         sentence = (
-            "No model is picked yet. Pick an engine in the Agent chat's model menu, and chats "
-            "from your chat apps and routines run on the one you picked last. Or add an API "
-            "model and make it the default."
+            "No model is picked yet. Make a model the default in Agent settings, and chats "
+            "from your chat apps and routines run on it. Or pick an engine in the Agent "
+            "chat's model menu, and they run on the one you picked last."
         )
     else:
         sentence = (
@@ -5619,7 +5646,8 @@ def _chat_preconditions(*, api_model: bool = True):
     so a client that skipped the gate gets an error it can read instead of an
     empty stream. A route that may serve an engine turn passes ``api_model``
     False and holds its API-model turns to :func:`_api_model_gate` itself,
-    because an engine row is never the default and has checks of its own.
+    because an engine turn, on the default or on a picked row, has checks of
+    its own.
     """
     username = _current_user()
     if not username:
@@ -6272,7 +6300,7 @@ def _start_chat_turn(
                 allowance=allowance,
             ),
         )
-    gate = _api_model_gate(surface)
+    gate = _api_model_gate(surface, body.get("model_id"))
     if gate is not None:
         return gate
     spend = _spend_verdict(body.get("model_id"))
@@ -6610,15 +6638,16 @@ def _remember_pick(model_id: Any) -> None:
 
 
 def _last_pick(username: str, conversation: Mapping[str, Any] | None) -> int | None:
-    """The engine row a chat turn with no model of its own runs on while no API model
-    is the default: the last pick in the Agent chat (:func:`_remember_pick`), and
+    """The engine row a chat turn with no model of its own runs on while no model is
+    the default: the last pick in the Agent chat (:func:`_remember_pick`), and
     before any is kept, the model of the newest conversation opened on one.
 
     A chat app's chat and a routine's run follow the last pick this way, and the
     conversation keeps it, so a later pick of another engine does not move a
-    conversation the first engine has already answered in.
+    conversation the first engine has already answered in. A default, an API
+    model or an engine row, comes first.
     """
-    if agent_db.is_configured():
+    if agent_db.get_default_model() is not None:
         return None
     kept = agent_db.get_setting(agent_db.SETTING_LAST_PICKED_MODEL)
     picked = next(
@@ -7249,7 +7278,7 @@ def _resume_paused_run(
         return _error("A run_id is required", 400)
     if engine_run.is_engine_run(run_id):
         return _error(ENGINE_RUN_HAS_NO_APPROVALS, 409, {"kind": "input"})
-    if not agent_db.is_configured():
+    if agent_db.get_default_model() is None:
         return _not_configured()
 
     try:

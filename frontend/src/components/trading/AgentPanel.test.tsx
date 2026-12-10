@@ -38,15 +38,23 @@ vi.mock('@/lib/agent/stream', async (importOriginal) => ({
 /** Whether this instance has a usable model, for the setup gate. */
 let configured = true
 
-/** The API model a request with none named runs on; null when only an engine is set up. */
+/** The model a request with none named runs on; null when no model is the default. */
 let defaultModelId: number | null = 1
+
+/** Whether that default is an engine row. */
+let defaultIsEngine = false
 
 /** The operator's trading switch, as the config page stores it. */
 let tradingOn = false
 
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
-  getStatus: async () => ({ configured, default_model_id: defaultModelId, model_count: 1 }),
+  getStatus: async () => ({
+    configured,
+    default_model_id: defaultModelId,
+    default_is_engine: defaultIsEngine,
+    model_count: 1,
+  }),
   // The composer asks which model the turn will run on so it knows whether a
   // file may be attached, and the picker lists them. Most tests configure
   // none, and no model means the question cannot be answered, which is not a
@@ -115,6 +123,7 @@ beforeEach(() => {
   replies = []
   configured = true
   defaultModelId = 1
+  defaultIsEngine = false
   tradingOn = false
   models = []
   localStorage.clear()
@@ -415,6 +424,48 @@ describe('AgentPanel setup gate', () => {
     expect(screen.queryByLabelText('Message the agent')).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Configure the agent/ })).toBeInTheDocument()
     expect(streams).toHaveLength(0)
+  })
+
+  it('says why when the default is an engine and no API model is chosen', async () => {
+    defaultModelId = 5
+    defaultIsEngine = true
+    models = [
+      model(1, 'gpt-4.1'),
+      model(5, 'claude_code/default', {
+        provider_kind: 'engine',
+        display_name: 'Claude Code: its default model',
+        is_default: true,
+      }),
+    ]
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+
+    expect(
+      await screen.findByText(
+        'Engines answer only in the Agent chat. To ask about charts here, add an API model and make it the default.'
+      )
+    ).toBeVisible()
+    expect(screen.queryByLabelText('Message the agent')).not.toBeInTheDocument()
+    expect(streams).toHaveLength(0)
+  })
+
+  it('runs on the API model chosen on /agent while the default is an engine', async () => {
+    defaultModelId = 5
+    defaultIsEngine = true
+    models = [
+      model(1, 'gpt-4.1'),
+      model(5, 'claude_code/default', {
+        provider_kind: 'engine',
+        display_name: 'Claude Code: its default model',
+        is_default: true,
+      }),
+    ]
+    localStorage.setItem('oa-agent-model', '1')
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+
+    await waitFor(() => expect(screen.getByLabelText('Message the agent')).toBeInTheDocument())
+    await userEvent.type(box(), 'read this chart{Enter}')
+    await waitFor(() => expect(streams).toHaveLength(1))
+    expect(streams[0].body.model_id).toBe(1)
   })
 
   it('shows the composer once one is', async () => {
