@@ -1,0 +1,587 @@
+import { Loader2 } from 'lucide-react'
+import { type FormEvent, useId, useState } from 'react'
+import type { Routine, RoutineTrigger, RoutineValues } from '@/api/agent'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Textarea } from '@/components/ui/textarea'
+import {
+  type AutomationDraft,
+  changesOf,
+  draftOf,
+  LAST_DAY,
+  MONTHS,
+  newDraft,
+  PRESETS,
+  recurs,
+  scheduleOf,
+  skipsShortMonths,
+  toggledDay,
+  tradesAlone,
+  valuesOf,
+} from '@/lib/agent/automationDraft'
+import { comesDueLine, istWhen, overLimit, runsPerDayLine } from '@/lib/agent/automations'
+import {
+  DAYS,
+  EVENTS,
+  MAX_AI_RUNS_PER_DAY,
+  MAX_EVERY,
+  MAX_REPEAT,
+  MIN_EVERY,
+  SCHEDULE_TEXT_CHARS,
+  useSchedulePreview,
+} from '@/lib/agent/routines'
+import { Field, GroupHeading } from './parts'
+
+const NAME_CHARS = 80
+const TASK_CHARS = 2000
+const SYMBOL_CHARS = 40
+const MONTH_DAYS = Array.from({ length: 31 }, (_, index) => String(index + 1))
+const TRIGGERS: { trigger: RoutineTrigger; label: string }[] = [
+  { trigger: 'schedule', label: 'Schedule' },
+  { trigger: 'webhook', label: 'Webhook' },
+  { trigger: 'event', label: 'Event' },
+]
+
+type SetDraft = <K extends keyof AutomationDraft>(key: K, value: AutomationDraft[K]) => void
+
+interface AutomationEditorProps {
+  /** The routine being changed; null to make one. */
+  routine: Routine | null
+  botName: string
+  saving: boolean
+  onSave: (values: RoutineValues, onError: (message: string) => void) => void
+  onClose: () => void
+}
+
+/** Makes or changes an automation: what it does, when, and what each run may do. */
+export function AutomationEditor({
+  routine,
+  botName,
+  saving,
+  onSave,
+  onClose,
+}: AutomationEditorProps) {
+  const [draft, setDraft] = useState<AutomationDraft>(() =>
+    routine ? draftOf(routine) : newDraft()
+  )
+  const [error, setError] = useState<string | null>(null)
+  const set: SetDraft = (key, value) => setDraft((current) => ({ ...current, [key]: value }))
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    setError(null)
+    const values = routine ? changesOf(routine, draft) : valuesOf(draft)
+    if (Object.keys(values).length === 0) {
+      onClose()
+      return
+    }
+    onSave(values, setError)
+  }
+  const title = routine ? `Edit ${routine.name}` : 'New automation'
+
+  return (
+    <Dialog open onOpenChange={(open) => (open ? null : onClose())}>
+      <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden rounded-xl p-0 sm:max-w-xl">
+        <DialogHeader className="border-b px-6 py-4">
+          <DialogTitle className="text-lg">{title}</DialogTitle>
+          <DialogDescription>
+            {`Each run is a turn of ${botName} in a new chat of its own. Times are IST.`}
+          </DialogDescription>
+        </DialogHeader>
+        <form aria-label={title} onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 py-4">
+            <WhatItDoes draft={draft} set={set} />
+            {routine ? null : (
+              <div className="space-y-2">
+                <p className="text-sm font-medium">Started by</p>
+                <Tabs
+                  value={draft.trigger}
+                  onValueChange={(value) => {
+                    const chosen = TRIGGERS.find(({ trigger }) => trigger === value)
+                    if (chosen) set('trigger', chosen.trigger)
+                  }}
+                >
+                  <TabsList aria-label="Started by" className="w-full">
+                    {TRIGGERS.map(({ trigger, label }) => (
+                      <TabsTrigger key={trigger} value={trigger}>
+                        {label}
+                      </TabsTrigger>
+                    ))}
+                  </TabsList>
+                </Tabs>
+              </div>
+            )}
+            {draft.trigger === 'schedule' ? <ScheduleSection draft={draft} set={set} /> : null}
+            {draft.trigger === 'event' ? <EventSection draft={draft} set={set} /> : null}
+            {draft.trigger === 'webhook' && !routine ? (
+              <p className="text-sm text-muted-foreground">
+                Its address is shown once you add it. Whatever the caller sends reaches the bot as
+                information only: the instructions above are always yours.
+              </p>
+            ) : null}
+            <Field label="AI runs a day, at most" hint="Run now is not counted.">
+              {(id) => (
+                <Input
+                  id={id}
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={MAX_AI_RUNS_PER_DAY}
+                  value={draft.aiRunsPerDay}
+                  required
+                  className="w-32"
+                  onChange={(event) => set('aiRunsPerDay', Number(event.target.value))}
+                />
+              )}
+            </Field>
+            <RunSwitches draft={draft} set={set} />
+            {error ? (
+              <Alert variant="destructive">
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            ) : null}
+          </div>
+          <DialogFooter className="border-t px-6 py-4">
+            <Button type="button" variant="outline" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={saving}>
+              {saving ? <Loader2 className="animate-spin" aria-hidden /> : null}
+              {routine ? 'Save' : 'Add automation'}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** The name, the instructions and what each run is; a run kind choice joins here when there is more than one. */
+function WhatItDoes({ draft, set }: { draft: AutomationDraft; set: SetDraft }) {
+  return (
+    <div className="space-y-4">
+      <Field label="Name">
+        {(id) => (
+          <Input
+            id={id}
+            value={draft.name}
+            maxLength={NAME_CHARS}
+            required
+            placeholder="Morning positions"
+            onChange={(event) => set('name', event.target.value)}
+          />
+        )}
+      </Field>
+      <Field label="What to do each run">
+        {(id) => (
+          <Textarea
+            id={id}
+            value={draft.task}
+            rows={3}
+            maxLength={TASK_CHARS}
+            required
+            placeholder="Check my open positions and tell me which are down more than 2%."
+            onChange={(event) => set('task', event.target.value)}
+          />
+        )}
+      </Field>
+    </div>
+  )
+}
+
+function TimeField({
+  label,
+  value,
+  onChange,
+}: {
+  label: string
+  value: string
+  onChange: (value: string) => void
+}) {
+  return (
+    <Field label={label}>
+      {(id) => (
+        <Input
+          id={id}
+          type="time"
+          value={value}
+          required
+          onChange={(event) => onChange(event.target.value)}
+        />
+      )}
+    </Field>
+  )
+}
+
+function DayButtons({ draft, set }: { draft: AutomationDraft; set: SetDraft }) {
+  return (
+    <fieldset className="space-y-2">
+      <legend className="text-sm font-medium">Days</legend>
+      <div className="grid grid-cols-7 gap-1">
+        {DAYS.map(({ day, name }) => {
+          const on = draft.days.includes(day)
+          return (
+            <Button
+              key={day}
+              type="button"
+              size="sm"
+              variant={on ? 'secondary' : 'outline'}
+              aria-pressed={on}
+              onClick={() => set('days', toggledDay(draft.days, day))}
+            >
+              {name}
+            </Button>
+          )
+        })}
+      </div>
+    </fieldset>
+  )
+}
+
+function MonthDaySelect({ draft, set }: { draft: AutomationDraft; set: SetDraft }) {
+  return (
+    <Field label="Day of the month">
+      {(id) => (
+        <Select value={draft.monthDay} onValueChange={(value) => set('monthDay', value)}>
+          <SelectTrigger id={id}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {MONTH_DAYS.map((day) => (
+              <SelectItem key={day} value={day}>
+                {day}
+              </SelectItem>
+            ))}
+            <SelectItem value={LAST_DAY}>Last day</SelectItem>
+          </SelectContent>
+        </Select>
+      )}
+    </Field>
+  )
+}
+
+function PresetFields({ draft, set }: { draft: AutomationDraft; set: SetDraft }) {
+  const at = (value: string) => set('time', value)
+  switch (draft.preset) {
+    case 'interval':
+      return (
+        <>
+          <Field label="Every, in minutes">
+            {(id) => (
+              <Input
+                id={id}
+                type="number"
+                inputMode="numeric"
+                min={MIN_EVERY}
+                max={MAX_EVERY}
+                value={draft.everyMinutes}
+                required
+                className="w-32"
+                onChange={(event) => set('everyMinutes', Number(event.target.value))}
+              />
+            )}
+          </Field>
+          <div className="flex gap-4">
+            <TimeField label="From" value={draft.time} onChange={at} />
+            <TimeField label="To" value={draft.until} onChange={(value) => set('until', value)} />
+          </div>
+          <DayButtons draft={draft} set={set} />
+        </>
+      )
+    case 'daily':
+      return <TimeField label="Time" value={draft.time} onChange={at} />
+    case 'weekly':
+      return (
+        <>
+          <TimeField label="Time" value={draft.time} onChange={at} />
+          <DayButtons draft={draft} set={set} />
+        </>
+      )
+    case 'monthly':
+      return (
+        <>
+          <div className="flex gap-4">
+            <MonthDaySelect draft={draft} set={set} />
+            <TimeField label="Time" value={draft.time} onChange={at} />
+          </div>
+          {skipsShortMonths(draft) ? (
+            <p className="text-xs text-muted-foreground">
+              {`Months without day ${draft.monthDay} are skipped. Choose Last day for the end of every month.`}
+            </p>
+          ) : null}
+        </>
+      )
+    case 'yearly':
+      return (
+        <div className="flex flex-wrap gap-4">
+          <Field label="Month">
+            {(id) => (
+              <Select
+                value={String(draft.month)}
+                onValueChange={(value) => set('month', Number(value))}
+              >
+                <SelectTrigger id={id}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {MONTHS.map((name, index) => (
+                    <SelectItem key={name} value={String(index + 1)}>
+                      {name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+          </Field>
+          <MonthDaySelect draft={draft} set={set} />
+          <TimeField label="Time" value={draft.time} onChange={at} />
+        </div>
+      )
+    case 'once':
+      return (
+        <div className="flex gap-4">
+          <Field label="Date">
+            {(id) => (
+              <Input
+                id={id}
+                type="date"
+                value={draft.date}
+                required
+                onChange={(event) => set('date', event.target.value)}
+              />
+            )}
+          </Field>
+          <TimeField label="Time" value={draft.time} onChange={at} />
+        </div>
+      )
+    case 'custom':
+      return (
+        <Field
+          label="When, in words or cron"
+          hint={
+            'Like "every 15m", "weekdays at 9:15", "every monday 9am", "in 30m", "2026-12-15 09:15" or a cron line "0 8 * * MON-FRI". L in the day of the month is its last day.'
+          }
+        >
+          {(id) => (
+            <Input
+              id={id}
+              value={draft.text}
+              maxLength={SCHEDULE_TEXT_CHARS}
+              required
+              placeholder="every minute from 9:15 to 15:30"
+              onChange={(event) => set('text', event.target.value)}
+            />
+          )}
+        </Field>
+      )
+  }
+}
+
+function ScheduleSection({ draft, set }: { draft: AutomationDraft; set: SetDraft }) {
+  return (
+    <section aria-label="When" className="space-y-4">
+      <Field label="Repeats">
+        {(id) => (
+          <Select
+            value={draft.preset}
+            onValueChange={(value) => {
+              const chosen = PRESETS.find(({ preset }) => preset === value)
+              if (chosen) set('preset', chosen.preset)
+            }}
+          >
+            <SelectTrigger id={id} className="w-full sm:w-56">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {PRESETS.map(({ preset, label }) => (
+                <SelectItem key={preset} value={preset}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+      </Field>
+      <PresetFields draft={draft} set={set} />
+      {recurs(draft.preset) ? (
+        <>
+          <SwitchField
+            label="Only on trading days"
+            hint="Skips the days NSE is closed. A monthly or yearly date that falls on one is skipped, not moved."
+            checked={draft.tradingDays}
+            onChange={(on) => set('tradingDays', on)}
+          />
+          <Field label="Stop after this many runs" hint="Leave it at 0 to keep it running.">
+            {(id) => (
+              <Input
+                id={id}
+                type="number"
+                inputMode="numeric"
+                min={0}
+                max={MAX_REPEAT}
+                value={draft.repeat}
+                className="w-32"
+                onChange={(event) => set('repeat', Number(event.target.value))}
+              />
+            )}
+          </Field>
+        </>
+      ) : null}
+      <SchedulePreviewNote draft={draft} />
+    </section>
+  )
+}
+
+function SchedulePreviewNote({ draft }: { draft: AutomationDraft }) {
+  const empty = draft.preset === 'custom' && !draft.text.trim()
+  const shown = useSchedulePreview(empty ? null : scheduleOf(draft))
+  if (shown.state === 'refused') {
+    return (
+      <p role="alert" className="text-sm text-destructive">
+        {shown.message}
+      </p>
+    )
+  }
+  if (shown.state === 'idle') return null
+  const { preview } = shown
+  const once = preview.schedule.kind === 'once'
+  const over = overLimit(preview.runs_per_day, once, draft.aiRunsPerDay)
+  return (
+    <div className="space-y-2">
+      <output aria-label="When it runs" className="block space-y-1 rounded-lg border bg-muted p-3">
+        <span className="block text-sm font-medium">{preview.described}</span>
+        <GroupHeading>Next runs</GroupHeading>
+        {preview.next.length > 0 ? (
+          <ol className="text-sm tabular-nums">
+            {preview.next.map((time) => (
+              <li key={time}>{istWhen(time)}</li>
+            ))}
+          </ol>
+        ) : (
+          <span className="block text-sm">Nothing ahead.</span>
+        )}
+        <span className="block text-xs text-muted-foreground">
+          {runsPerDayLine(preview.runs_per_day, once)}
+        </span>
+      </output>
+      {over ? (
+        <Alert variant="warning">
+          <AlertDescription className="text-sm">
+            {`It ${comesDueLine(preview.runs_per_day, draft.aiRunsPerDay)} Choose fewer runs, or a higher limit below.`}
+          </AlertDescription>
+        </Alert>
+      ) : null}
+    </div>
+  )
+}
+
+function EventSection({ draft, set }: { draft: AutomationDraft; set: SetDraft }) {
+  return (
+    <section aria-label="Event" className="space-y-4">
+      <Field label="When">
+        {(id) => (
+          <Select
+            value={draft.eventOn}
+            onValueChange={(value) => {
+              const chosen = EVENTS.find(({ on }) => on === value)
+              if (chosen) set('eventOn', chosen.on)
+            }}
+          >
+            <SelectTrigger id={id}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {EVENTS.map(({ on, label }) => (
+                <SelectItem key={on} value={on}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+      </Field>
+      <Field label="Only for this symbol" hint="The orders your bots place never start it.">
+        {(id) => (
+          <Input
+            id={id}
+            value={draft.symbol}
+            maxLength={SYMBOL_CHARS}
+            placeholder="Every symbol"
+            onChange={(event) => set('symbol', event.target.value.toUpperCase())}
+          />
+        )}
+      </Field>
+    </section>
+  )
+}
+
+function SwitchField({
+  label,
+  hint,
+  checked,
+  onChange,
+}: {
+  label: string
+  hint?: string
+  checked: boolean
+  onChange: (checked: boolean) => void
+}) {
+  const id = useId()
+  return (
+    <div className="flex items-start justify-between gap-4">
+      <div className="min-w-0 space-y-1">
+        <Label htmlFor={id}>{label}</Label>
+        {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
+      </div>
+      <Switch id={id} checked={checked} onCheckedChange={onChange} />
+    </div>
+  )
+}
+
+function RunSwitches({ draft, set }: { draft: AutomationDraft; set: SetDraft }) {
+  return (
+    <section aria-label="What each run may do" className="space-y-4">
+      <SwitchField
+        label="May search the web"
+        checked={draft.webSearch}
+        onChange={(on) => set('webSearch', on)}
+      />
+      <SwitchField
+        label="May offer orders"
+        hint={
+          tradesAlone(draft)
+            ? 'Run now still asks you to approve each one.'
+            : 'Every order still waits for you to approve it.'
+        }
+        checked={draft.trading}
+        onChange={(on) => set('trading', on)}
+      />
+      {draft.trigger === 'schedule' && draft.trading ? (
+        <SwitchField
+          label="May trade on its own"
+          hint="Its scheduled runs place, change and cancel orders without asking you, up to 10 a run. Your risk limits still apply."
+          checked={draft.tradesAlone}
+          onChange={(on) => set('tradesAlone', on)}
+        />
+      ) : null}
+    </section>
+  )
+}

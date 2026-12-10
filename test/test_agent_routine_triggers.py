@@ -203,12 +203,14 @@ class TestChecks:
 
     def test_a_routine_s_trigger_never_changes(self) -> None:
         with pytest.raises(routines.RoutineRefusal, match="set when it is made"):
-            routines.checked({"trigger": "webhook"}, creating=False, trigger="schedule")
+            routines.checked({"trigger": "webhook"}, creating=False, stored={"trigger": "schedule"})
         with pytest.raises(routines.RoutineRefusal, match="Only an event routine"):
-            routines.checked({"event": {"on": "order_filled"}}, creating=False, trigger="schedule")
+            routines.checked(
+                {"event": {"on": "order_filled"}}, creating=False, stored={"trigger": "schedule"}
+            )
 
         assert routines.checked(
-            {"event": {"on": "order_filled"}}, creating=False, trigger="event"
+            {"event": {"on": "order_filled"}}, creating=False, stored={"trigger": "event"}
         ) == {"event": {"on": "order_filled", "symbol": ""}}
 
 
@@ -823,7 +825,7 @@ class TestRunNow:
         assert wait_until(lambda: not live_turns.busy(chat, USER))
         (opening,) = [row for row in agent_db.list_messages(chat) if row["role"] == "user"]
         assert opening["content"].startswith(
-            "[Routine] Alert desk, a test run from the Routines page."
+            "[Routine] Alert desk, a test run from the Automations page."
         )
         assert "no webhook was called" in opening["content"]
         assert "Do not place, change or cancel any order" in opening["content"]

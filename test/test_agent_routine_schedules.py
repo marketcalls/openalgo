@@ -101,7 +101,9 @@ class TestCron:
             ("0 8 * *", "five fields"),
             ("0 8 * * * *", "five fields"),
             ("60 8 * * *", "minute of a cron line is 0 to 59"),
-            ("0 8 L * *", "not a day of the month"),
+            ("0 8 W * *", "not a day of the month"),
+            ("0 8 L-2 * *", "not a day of the month"),
+            ("0 8 * * L", "not a weekday"),
             ("0 8 * * MOX", "MOX is not a weekday"),
             ("*/0 8 * * *", "at least 1"),
             ("0 8 * * FRI-MON", "low to high"),
@@ -118,6 +120,21 @@ class TestCron:
             ist("2028-02-29 09:00"),
             ist("2032-02-29 09:00"),
         ]
+
+    def test_l_is_the_last_day_of_each_month_however_long(self) -> None:
+        last_day = routines.schedule_of("0 9 L * *", NOW)
+        february = routines.schedule_of("0 9 L FEB *", NOW)
+
+        assert schedules.upcoming(last_day, NOW, open_every_day, count=3) == [
+            ist("2026-12-31 09:00"),
+            ist("2027-01-31 09:00"),
+            ist("2027-02-28 09:00"),
+        ]
+        assert schedules.upcoming(february, NOW, open_every_day, count=2) == [
+            ist("2027-02-28 09:00"),
+            ist("2028-02-29 09:00"),
+        ]
+        assert routine_cron.parse("0 9 1,l * *").text == "0 9 1,L * *"
 
     @pytest.mark.parametrize(
         "line", ["0 9 31 2 *", "0 9 30 2 *", "0 9 31 4,6,9,11 *", "0 9 30 2 */2"]
@@ -142,6 +159,14 @@ class TestCron:
                 "Every 15 minutes from 09:05 to 15:50 IST, weekdays",
             ),
             ("0 9 1,15 * *", "Monthly on day 1 and 15 at 09:00 IST"),
+            ("0 9 L * *", "Monthly on the last day at 09:00 IST"),
+            ("0 9 1,L * *", "Monthly on day 1 and the last day at 09:00 IST"),
+            ("30 15 15 3 *", "Yearly on 15 Mar at 15:30 IST"),
+            ("0 9 L FEB *", "Yearly on the last day of Feb at 09:00 IST"),
+            ("0 9 30,L 2 *", "Yearly on the last day of Feb at 09:00 IST"),
+            ("0 9 29,30 2 *", "Yearly on 29 Feb at 09:00 IST"),
+            ("0 9 1 1,7 *", "Cron 0 9 1 1,7 *, in IST"),
+            ("0 9 L * MON", "Cron 0 9 L * MON, in IST"),
             ("0 9 */2 * *", "Cron 0 9 */2 * *, in IST"),
             ("0 9 * */2 *", "Cron 0 9 * */2 *, in IST"),
             ("0 9 1 * */2", "Cron 0 9 1 * */2, in IST"),
@@ -155,6 +180,27 @@ class TestCron:
         self, line: str, words: str
     ) -> None:
         assert schedules.describe(schedules.parsed(line, NOW)) == words
+
+    @pytest.mark.parametrize(
+        ("line", "words"),
+        [
+            (
+                "0 15 L * *",
+                "Monthly on the last day at 15:00 IST, skipped when the market is closed that day",
+            ),
+            (
+                "30 15 15 3 *",
+                "Yearly on 15 Mar at 15:30 IST, skipped when the market is closed that day",
+            ),
+            ("0 9 * * MON-FRI", "Weekdays at 09:00 IST, on trading days"),
+        ],
+    )
+    def test_a_date_on_trading_days_says_it_is_skipped_when_the_market_is_closed(
+        self, line: str, words: str
+    ) -> None:
+        schedule = schedules.parsed({"text": line, "trading_days": True}, NOW)
+
+        assert schedules.describe(schedule) == words
 
 
 class TestWords:
