@@ -8,6 +8,33 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: Claude Code and Codex draw payoffs, stream live quotes, build cards and set up routines
+
+- **Option charts on an engine.** On a chat answered by Claude Code or Codex,
+  asking for a strategy's payoff or a straddle's combined premium now draws
+  the chart in the chat, as it does on an API model, instead of the engine
+  saying it has no such tool.
+- **Live cards.** "Stream NIFTY", "show me the depth of SBIN" or "keep an eye
+  on this straddle" opens a live card that keeps updating while you watch.
+- **Interactive cards.** A request for a small table, form or set of buttons
+  is drawn as a card in the chat.
+- **Watches, check-backs and routines.** Ask the engine to tell you when a
+  price crosses a level or an order fills, to come back to the chat later, or
+  to make, pause or change a routine. A check-back it set can be cancelled
+  from the chat too.
+- **A routine's code waits for you, shown whole.** When the engine writes the
+  code of a routine, or resumes one, a card in the chat shows exactly what an
+  API model's approval card shows: the whole code, its kind, its schedule and
+  whether it places orders. Approve saves exactly that. If the routine changed
+  while the card waited, nothing is saved and the engine is told to ask again.
+  Reject, or no answer within five minutes, saves nothing.
+- **Code is approved on the page only.** On WhatsApp or Telegram you are told
+  to approve a routine's code on the page, and you can still reject it there.
+  Resuming a routine can be approved from the app, as before.
+- **Not changed:** every order still waits for your approval. Asking you a
+  question with answer buttons, reading skills, and saving a strategy, an
+  OpenScript or a flow still need an API model.
+
 ### Agent: replies on WhatsApp and Telegram read well on a phone
 
 - **Tables no longer arrive as rows of pipes.** On WhatsApp, a table narrow

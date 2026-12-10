@@ -541,6 +541,14 @@ engine. Each reader of the default with an engine row there:
   routine, a check-back or a watch) runs on the engine as a turn on a picked
   engine row does: the same check, approvals, bridge and conversation pin. The
   model last picked applies only while no model is the default.
+- **What an engine turn can do.** Through the bridge it reads the market and
+  the account, draws charts, payoffs and straddle premiums, opens live quote
+  and depth cards, renders OpenUI cards (reading the OpenUI and live guides
+  with `read_ui_guide`), sets watches and check-backs, and makes, pauses and
+  changes routines. A routine's code and its resume wait on a `confirmation`
+  card that shows what the API turn's confirm card shows, and orders wait on
+  their own card. It cannot ask questions with answer buttons, read skills or
+  save a strategy, an OpenScript or a flow: those need an API model.
 - **A failed engine check keeps the default.** The turn is refused with the
   check's sentence (switched off, signed out, changed since its safety Test),
   and passing the Test again lets the default answer with no other click. An
@@ -1272,7 +1280,10 @@ tool executes, so an approved call reaches it on resume like any other.
   Measured when set: chat 25,233, chart 18,132, voice 26,054; the engine prompt
   16,212 with tools and 13,596 without; tool definitions chat 58,561 as sent
   behind the tool directory (84,507 whole), chart 89,971, voice 79,905; Claude
-  Code 19,129 and Codex 56,379.
+  Code 19,129 and Codex 56,379. Raised when engines got the drawing, live and
+  routine tools: chat tool definitions 66,053, which now counts `routine_code`
+  and `routine_resume` (the chat always sent them, but the measure dropped tools
+  that ask the trader until the bridge could gate them), and Codex 84,491.
 
 **A long thread is condensed, not cut off** (`services/agent/compaction.py`).
 Agno replays at most `DEFAULT_NUM_HISTORY_RUNS` runs, so without a summary the
