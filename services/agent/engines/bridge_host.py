@@ -409,10 +409,10 @@ class BridgeSession:
         """Run a gated call the trader allowed, once trading or the connectors, read
         afresh, still allow it.
 
-        SECURITY: a confirmation runs under the card the trader approved
-        (``routines.approved_card``), and the tool refuses it unless the card it
-        builds from its own read of the routine, the one it writes from, is that
-        card.
+        SECURITY: a routine's confirmation runs under the card the trader
+        approved (``routines.approved_card``), and the tool refuses it unless the
+        card it builds from its own read of the routine, the one it writes from,
+        is that card. Any other confirmation runs the parked call as parked.
         """
         from services.agent import builder
 
@@ -421,9 +421,9 @@ class BridgeSession:
             return ToolOutcome(TRADING_OFF_TEXT, is_error=True)
         if request.kind is RequestKind.CONNECTOR and not switches.mcp:
             return ToolOutcome(CONNECTORS_OFF_TEXT, is_error=True)
-        if request.kind is RequestKind.CONFIRMATION:
-            from services.agent.tools.routines import approved_card
+        from services.agent.tools.routines import APPROVAL_VIEWS, approved_card
 
+        if request.kind is RequestKind.CONFIRMATION and call.tool in APPROVAL_VIEWS:
             with approved_card(request.args):
                 return self.run_call(call)
         return self.run_call(call)

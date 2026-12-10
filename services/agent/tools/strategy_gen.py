@@ -104,6 +104,7 @@ REQUIRED_ENV_VARS: tuple[str, ...] = ("OPENALGO_API_KEY", "HOST_SERVER", "WEBSOC
 #: never opens a socket, and refusing it for not reading the socket's address
 #: made the model add a read it then never used.
 WEBSOCKET_ENV_VAR = "WEBSOCKET_URL"
+SAVE_TOOL = "save_python_strategy"
 
 #: Modules whose import means the strategy opens a socket of its own.
 _WEBSOCKET_MODULES = frozenset({"websocket", "websockets", "socketio"})
@@ -395,7 +396,7 @@ class StrategyGenToolkit(OpenAlgoToolkit):
             context,
             name="strategy_gen",
             tools=[self.list_python_strategies, self.save_python_strategy],
-            requires_confirmation_tools=["save_python_strategy"],
+            requires_confirmation_tools=[SAVE_TOOL],
         )
 
     # -- tools ---------------------------------------------------------------

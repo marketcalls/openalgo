@@ -73,6 +73,7 @@ MAX_NAME_CHARS = 200
 #: The suffix ``/flow``'s own import endpoint appends, kept identical so an
 #: agent-imported workflow reads the same as a hand-imported one in the list.
 IMPORT_SUFFIX = " (imported)"
+SAVE_TOOL = "save_flow"
 
 #: Most validator errors handed back in one message. A graph with hundreds of
 #: errors has one root cause, and the first few carry it.
@@ -92,7 +93,7 @@ class FlowGenToolkit(OpenAlgoToolkit):
             context,
             name="flow_gen",
             tools=[self.validate_flow, self.save_flow],
-            requires_confirmation_tools=["save_flow"],
+            requires_confirmation_tools=[SAVE_TOOL],
         )
 
     # -- tools ---------------------------------------------------------------

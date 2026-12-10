@@ -102,7 +102,7 @@ from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from services.agent import chatgpt_oauth, tool_directory
+from services.agent import approval_views, chatgpt_oauth, tool_directory
 from services.agent.turn_watch import TurnWatch
 from services.agent.catalog import estimate_cost, input_window
 from services.agent.error_messages import plan_error_sentence, trader_message
@@ -1253,18 +1253,15 @@ def _display_args(
     """A paused call's arguments for the card, and the fields that cannot be sent.
 
     A connector call (``request_mcp_action``) is shown exactly as it would be
-    sent, so the trader approves what leaves the machine, a routine's code
-    (``routine_code``) exactly as it would be saved, and a routine's resume
-    (``routine_resume``) with the routine as stored; anything else is redacted
-    and bounded.
+    sent, so the trader approves what leaves the machine; any other through
+    the view an engine's card uses too (``approval_views``): a routine's code
+    exactly as it would be saved, a routine's resume with the routine as
+    stored, anything else redacted and bounded.
     """
     raw = getattr(execution, "tool_args", None)
     if name == MCP_ACTION_TOOL:
         return approval_arguments(raw)
-    view = routine_tools.APPROVAL_VIEWS.get(name)
-    if view is not None:
-        return view(raw, chat)
-    return _safe_args(raw), []
+    return approval_views.shown(name, raw, chat)
 
 
 def _requirement_kind(execution: Any) -> str:

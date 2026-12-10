@@ -82,7 +82,6 @@ __all__ = [
     "DEFAULT_NUM_HISTORY_RUNS",
     "DEFAULT_TOOL_CALL_LIMIT",
     "ENGINE_CHAT_ONLY",
-    "ENGINE_TOOLKITS",
     "AgentBuildError",
     "AgnoNotInstalled",
     "EngineOnlyInChat",
@@ -103,6 +102,7 @@ __all__ = [
     "run_toolkits",
     "session_db_path",
     "session_db",
+    "skill_prompt_sections",
     "tool_prompt_sections",
     "tool_factory",
 ]
@@ -1007,7 +1007,8 @@ def _mcp_section(
 def tool_prompt_sections(
     context: ToolContext, *, approvals: bool = True
 ) -> list[prompts.PromptSection]:
-    """The connector and web source sections a run with these tools is taught.
+    """The skills, connector and web source sections an engine turn with these tools
+    is taught.
 
     Args:
         context: The run's tool context, as the session asked.
@@ -1017,12 +1018,29 @@ def tool_prompt_sections(
     Returns:
         The sections for the toolkits the run is offered, in prompt order.
     """
-    return _tool_sections(
-        context.surface,
-        build_session_state(context),
-        approvals=approvals,
-        connectors=context.connectors,
-    )
+    return [
+        *skill_prompt_sections(context.surface),
+        *_tool_sections(
+            context.surface,
+            build_session_state(context),
+            approvals=approvals,
+            connectors=context.connectors,
+        ),
+    ]
+
+
+def skill_prompt_sections(surface: str) -> list[prompts.PromptSection]:
+    """The skills offered on ``surface``, read from disk on every build so an edited
+    SKILL.md applies on the next message. A skill that cannot be read costs its
+    own line, never the run."""
+    try:
+        from services.agent.skills.prompt import skills_section
+
+        section = skills_section(surface)
+    except Exception:
+        logger.exception("The agent skills section could not be built; continuing without it")
+        return []
+    return [section] if section is not None else []
 
 
 def _tool_sections(
@@ -1159,43 +1177,15 @@ def tool_factory(context: ToolContext) -> Callable[..., list[Any]]:
     return build_tools
 
 
-#: The toolkits an engine is offered through the bridge: reads, drawing, live
-#: cards, the connectors, watches, check-backs and routines, and, only for a
-#: turn that can ask the trader, the order tools and the routine tools that
-#: wait for the trader's approval. Each is built on the surfaces its spec
-#: declares.
-ENGINE_TOOLKITS: frozenset[str] = frozenset(
-    {
-        "orders",
-        "market",
-        "account",
-        "symbols",
-        "options",
-        "instrument",
-        "indicators",
-        "viz",
-        "option_viz",
-        "live",
-        "openui",
-        "sdk_guide",
-        "websearch",
-        "mcp",
-        "memory",
-        "watch",
-        "check_back",
-        "routines",
-    }
-)
-
-
 def run_toolkits(context: ToolContext, *, engine: bool = False, orders: bool = False) -> list[Any]:
     """Build the toolkits a run may use, once :func:`effective_tool_switches` has decided.
 
     The one place the agno tool factory and the engine bridge build toolkits.
     ``context`` carries what the run asked for; the switches AND it with the
-    database. An engine run is held to :data:`ENGINE_TOOLKITS`, and gets the
-    order tools only with ``orders``: its bridge can ask the trader and its CLI
-    waits long enough for the answer.
+    database. An engine run is held to the toolkits whose spec says
+    ``engines=True`` (``tools.engine_keys``), and gets the order tools only
+    with ``orders``: its bridge can ask the trader and its CLI waits long
+    enough for the answer.
 
     Args:
         context: The run's tool context.
@@ -1214,7 +1204,7 @@ def run_toolkits(context: ToolContext, *, engine: bool = False, orders: bool = F
         trading_enabled=switches.trading and (orders or not engine),
         mcp_enabled=switches.mcp,
     )
-    return agent_tools.build_toolkits(per_run, only=ENGINE_TOOLKITS if engine else None)
+    return agent_tools.build_toolkits(per_run, only=agent_tools.engine_keys() if engine else None)
 
 
 # ---------------------------------------------------------------------------
@@ -1290,20 +1280,7 @@ def build_agent(
 
     state = build_session_state(context)
 
-    # The skills offered on this surface, read from disk on every build so an
-    # edited SKILL.md applies on the next message. Placed before the caller's
-    # sections so one of theirs with the same key still wins. A skill that
-    # cannot be read costs its own line, never the run.
-    skill_sections: list[prompts.PromptSection] = []
-    try:
-        from services.agent.skills.prompt import skills_section
-
-        section = skills_section(context.surface)
-        if section is not None:
-            skill_sections.append(section)
-    except Exception:
-        logger.exception("The agent skills section could not be built; continuing without it")
-
+    skill_sections = skill_prompt_sections(context.surface)
     tool_sections = _tool_sections(context.surface, state, connectors=context.connectors)
 
     system_prompt = prompts.build_system_prompt(

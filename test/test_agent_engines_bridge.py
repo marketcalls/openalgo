@@ -25,7 +25,7 @@ from agent_connector_fakes import connector
 from agent_engines_harness import PICTURE, drawing_toolkit, wait_until
 
 from services.agent import prompts
-from services.agent.tools import TOOLKITS, ToolContext, agno_available
+from services.agent.tools import TOOLKITS, ToolContext, agno_available, engine_keys
 
 requires_agno = pytest.mark.skipif(not agno_available(), reason="the agno package is not installed")
 pytestmark = requires_agno
@@ -395,6 +395,26 @@ def test_an_engine_that_waits_is_offered_the_gated_tools_and_taught_them(
         tools.bridge.close()
 
 
+def test_an_engine_turn_is_taught_the_skills_it_can_read_and_a_bot_without_them_is_not(
+    bridge, switches
+):
+    from services.agent.engines import chat as engine_chat
+
+    tools = engine_chat.open_tools(_context(), CLAUDE_SPEC)
+    try:
+        assert "get_skill_instructions" in tools.bridge.tool_names
+        assert "skills" in {section.key for section in tools.sections}
+    finally:
+        tools.bridge.close()
+    without = engine_chat.open_tools(_context(toolkits=frozenset({"market"})), CLAUDE_SPEC)
+    try:
+        assert "get_skill_instructions" not in without.bridge.tool_names
+        prompt = engine_chat.system_prompt(tools=without)
+        assert "get_skill_instructions" not in prompt
+    finally:
+        without.bridge.close()
+
+
 def test_with_trading_off_an_engine_that_waits_gets_no_order_tool(bridge, switches):
     from services.agent.engines import chat as engine_chat
     from services.agent.tools.orders import MUTATING_TOOLS
@@ -415,16 +435,13 @@ def test_only_the_engine_toolkits_are_offered(bridge, switches):
     context = _context(trading_enabled=True, web_search_enabled=True)
     key_of = {spec.resolve(): spec.key for spec in TOOLKITS}
     by_key = {key_of[type(kit)]: set(kit.get_functions()) for kit in builder.run_toolkits(context)}
-    allowed = set().union(
-        *(names for key, names in by_key.items() if key in builder.ENGINE_TOOLKITS)
-    )
-    others = set().union(
-        *(names for key, names in by_key.items() if key not in builder.ENGINE_TOOLKITS)
-    )
+    allowed = set().union(*(names for key, names in by_key.items() if key in engine_keys()))
+    others = set().union(*(names for key, names in by_key.items() if key not in engine_keys()))
     gated = set(bridge_tools.gated_kinds())
     guide = {prompts.UI_GUIDE_TOOL}
-    assert {"render_ui", "routine_code", "place_order"} <= allowed
-    assert {"ask_trader", "save_python_strategy", "save_openscript", "save_flow"} <= others
+    saves = {"save_python_strategy", "save_openscript", "save_flow"}
+    assert {"render_ui", "routine_code", "place_order", "get_skill_instructions"} | saves <= allowed
+    assert "ask_trader" in others
     with bridge.open_session(context) as session:
         assert set(session.tool_names) == (allowed - gated) | guide
         assert not set(session.tool_names) & others
@@ -462,7 +479,7 @@ def test_engines_get_the_drawing_live_and_follow_up_toolkits_on_their_declared_s
         for kit in builder.run_toolkits(_context(surface=surface), engine=True, orders=True)
     }
 
-    assert set(DRAWING_AND_FOLLOW_UP) <= builder.ENGINE_TOOLKITS
+    assert set(DRAWING_AND_FOLLOW_UP) <= engine_keys()
     assert {key for key in DRAWING_AND_FOLLOW_UP if key in built} == keys
     for key in keys:
         assert built[key] == DRAWING_AND_FOLLOW_UP[key], key

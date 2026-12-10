@@ -59,6 +59,7 @@ MAX_LISTED_FILES = 200
 
 #: The extension every stored script carries.
 EXTENSION = ".oscript"
+SAVE_TOOL = "save_openscript"
 
 #: What the trader does next, stated in every successful save.
 NEXT_STEP = (
@@ -108,7 +109,7 @@ class OpenScriptToolkit(OpenAlgoToolkit):
             context,
             name="openscript_gen",
             tools=[self.list_openscripts, self.save_openscript],
-            requires_confirmation_tools=["save_openscript"],
+            requires_confirmation_tools=[SAVE_TOOL],
         )
 
     # -- tools ---------------------------------------------------------------

@@ -220,11 +220,13 @@ def ask_for(
     An order's arguments are redacted and bounded as the agno confirm card's
     are. A connector action's are shown exactly as they would be sent, so the
     trader approves what leaves the machine. A confirmation is shown through
-    the view the API-model card uses (``routines.APPROVAL_VIEWS``): a routine's
-    whole code as it would be saved, and a routine of ``chat``'s trader and bot
-    as stored; a field it cannot show whole is named in ``missing``. ``paper``
-    marks an order of a bot that trades on paper.
+    the view the API-model card uses (``approval_views.VIEWS``): a routine's
+    whole code as it would be saved, a routine of ``chat``'s trader and bot as
+    stored, a saved strategy, study or flow redacted and bounded; a field it
+    cannot show whole is named in ``missing``. ``paper`` marks an order of a
+    bot that trades on paper.
     """
+    from services.agent.approval_views import VIEWS
     from services.agent.engines.approvals import (
         confirmation_summary,
         connector_summary,
@@ -233,10 +235,9 @@ def ask_for(
     from services.agent.safety.audit import redact
     from services.agent.tool_guard import missing_arguments
     from services.agent.tools.mcp import approval_arguments
-    from services.agent.tools.routines import APPROVAL_VIEWS
 
     if kind is RequestKind.CONFIRMATION:
-        shown, unshown = APPROVAL_VIEWS[name](arguments, chat)
+        shown, unshown = VIEWS[name](arguments, chat)
         return Ask(
             kind=kind,
             tool=name,
@@ -282,17 +283,17 @@ def gated_kinds() -> dict[str, RequestKind]:
     """Every tool the bridge runs only once the trader allows it, with its request kind.
 
     SECURITY: a tool that asks for confirmation is gated only when its card can
-    show what approving runs (``routines.APPROVAL_VIEWS``); any other is left
-    out of the bridge by :func:`prepared_functions`.
+    show what approving runs (``approval_views.VIEWS``); any other is left out
+    of the bridge by :func:`prepared_functions`.
     """
+    from services.agent.approval_views import VIEWS
     from services.agent.tools.mcp import MCP_ACTION_TOOL
     from services.agent.tools.orders import MUTATING_TOOLS
-    from services.agent.tools.routines import APPROVAL_VIEWS
 
     return {
         **dict.fromkeys(MUTATING_TOOLS, RequestKind.ORDER),
         MCP_ACTION_TOOL: RequestKind.CONNECTOR,
-        **dict.fromkeys(APPROVAL_VIEWS, RequestKind.CONFIRMATION),
+        **dict.fromkeys(VIEWS, RequestKind.CONFIRMATION),
     }
 
 

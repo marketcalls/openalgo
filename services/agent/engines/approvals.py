@@ -437,12 +437,25 @@ def connector_summary(server: str, tool: str) -> str:
 
 
 def confirmation_summary(tool: str, shown: Mapping[str, Any]) -> str:
-    """One sentence saying what approving a routine's code or resume does, from its card."""
+    """One sentence saying what approving a confirmation does, from its card."""
+    from services.agent.tools import flow_gen, openscript_gen, strategy_gen
     from services.agent.tools.routines import CODE_TOOL, RESUME_TOOL
 
     name = str(shown.get("name") or "").strip()
     named = f": {name}" if name else ""
+    filename = str(shown.get("filename") or "").strip()
     number = shown.get("routine")
+    if tool == strategy_gen.SAVE_TOOL:
+        return f"Save the Python strategy {filename}." if filename else "Save a Python strategy."
+    if tool == openscript_gen.SAVE_TOOL:
+        verb = "Replace" if shown.get("replace") is True else "Save"
+        return (
+            f"{verb} the OpenScript study {filename}."
+            if filename
+            else f"{verb} an OpenScript study."
+        )
+    if tool == flow_gen.SAVE_TOOL:
+        return f"Save the flow{named}."
     if tool == CODE_TOOL and number:
         return f"Replace the code of routine #{number}{named}."
     if tool == CODE_TOOL:
