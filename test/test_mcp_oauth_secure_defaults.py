@@ -40,6 +40,7 @@ LOOKALIKE_CALLBACK = "https://claude-connector.example.net/callback"
 READ = "read:market read:account"
 READ_AND_ORDERS = "read:market read:account write:orders"
 CSRF_FIELD = re.compile(r'name="csrf_token" value="([^"]+)"')
+BROWSER_ACCEPT = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
 APPROVAL = "MCP_OAUTH_REQUIRE_APPROVAL"
 ORDERS = "MCP_OAUTH_WRITE_SCOPE_ENABLED"
 
@@ -252,7 +253,7 @@ def test_a_pending_connector_is_refused_with_what_to_do_and_no_way_to_approve(
 ) -> None:
     lookalike = server.registered(callbacks=(LOOKALIKE_CALLBACK,))
 
-    page, _, _ = server.authorize(lookalike["client_id"])
+    page, _, _ = server.authorize(lookalike["client_id"], Accept=BROWSER_ACCEPT)
 
     assert page.status_code == 403
     assert page.mimetype == "text/html"
@@ -267,10 +268,13 @@ def test_a_pending_connector_is_refused_with_what_to_do_and_no_way_to_approve(
     assert _approved(lookalike["client_id"]) is False
 
 
-def test_a_pending_connector_asked_for_json_gets_the_same_guidance(server: _Server) -> None:
+@pytest.mark.parametrize("accept", [{"Accept": "application/json"}, {"Accept": "*/*"}, {}])
+def test_a_pending_connector_not_opened_in_a_browser_gets_the_same_guidance(
+    server: _Server, accept: dict[str, str]
+) -> None:
     registration = server.registered()
 
-    reply, _, _ = server.authorize(registration["client_id"], Accept="application/json")
+    reply, _, _ = server.authorize(registration["client_id"], **accept)
 
     assert reply.status_code == 403
     assert reply.get_json() == {

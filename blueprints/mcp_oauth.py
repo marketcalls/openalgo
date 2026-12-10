@@ -683,8 +683,8 @@ _PENDING_TEMPLATE = """\
 
 def _pending_approval_response(client: OAuthClient) -> Any:
     """Refuse a client the admin has not approved, with what to do next."""
-    wanted = request.accept_mimetypes.best_match(["text/html", "application/json"])
-    if wanted == "application/json":
+    wanted = request.accept_mimetypes.best_match(["application/json", "text/html"])
+    if wanted != "text/html":
         return _oauth_error("unauthorized_client", PENDING_APPROVAL_MESSAGE, 403)
     try:
         uris = json.loads(client.redirect_uris) if client.redirect_uris else []
