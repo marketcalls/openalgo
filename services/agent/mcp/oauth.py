@@ -183,6 +183,10 @@ NO_SAVED_CLIENT = (
     "Set up Auto-connect again with the client ID and secret you created at the service."
 )
 UNREACHABLE_START = "Could not reach the sign-in server. Try again."
+SIGN_IN_CHANGED = (
+    "The sign-in was changed while this reconnect waited for the server, so the change was "
+    "kept. Reconnect again if you still need to."
+)
 FLOW_GONE = "This sign-in is no longer available in this browser. Start again."
 INVALID_CALLBACK = "Invalid sign-in callback. Return to OpenAlgo and try again."
 INVALID_OR_EXPIRED = "Invalid or expired sign-in. Return to OpenAlgo and try again."
@@ -1590,8 +1594,14 @@ def save_client_access(key: str, access: ClientAccess) -> None:
         StoreUnavailable: Nothing was saved.
         LockBusy: The sign-in is being saved and did not finish in time.
     """
+    record = _client_record(access)
+    with _write_locks.hold(key, timeout=LOCK_WAIT_S):
+        _put_client_record_locked(key, record)
+
+
+def _client_record(access: ClientAccess) -> Record:
     client = access.client
-    record = Record(
+    return Record(
         url=access.url,
         state=SIGNED_IN,
         issuer=access.meta.issuer,
@@ -1604,11 +1614,13 @@ def save_client_access(key: str, access: ClientAccess) -> None:
         revocation_endpoint=access.meta.revocation_endpoint,
         tokens=access.tokens,
     )
-    with _write_locks.hold(key, timeout=LOCK_WAIT_S):
-        with _lock:
-            _cancel_key_locked(key)
-            _flows.pop(key, None)
-        oauth_store.put(key, record, fresh=True)
+
+
+def _put_client_record_locked(key: str, record: Record) -> None:
+    with _lock:
+        _cancel_key_locked(key)
+        _flows.pop(key, None)
+    oauth_store.put(key, record, fresh=True)
     logger.info("MCP connector %s connected with its own client", key)
 
 
@@ -1616,7 +1628,8 @@ def reconnect_client(key: str, url: str) -> None:
     """Get connector ``key`` new access with the client ID and secret saved for it.
 
     Raises:
-        SignInError: No client is saved for it, or the server refused it.
+        SignInError: No client is saved for it, the server refused it, or the
+            sign-in changed while the server answered (nothing is saved then).
         StoreUnavailable: The sign-in could not be read or saved.
         LockBusy: The sign-in is being saved and did not finish in time.
     """
@@ -1630,7 +1643,11 @@ def reconnect_client(key: str, url: str) -> None:
         raise SignInError(NO_SAVED_CLIENT)
     client = OwnClient(id=record.client_id, secret=record.client_secret)
     access = _fetch_client_access(url, client, _SavedClient(client, record.issuer))
-    save_client_access(key, access)
+    fresh = _client_record(access)
+    with _write_locks.hold(key, timeout=LOCK_WAIT_S):
+        if not _current_is(key, record):
+            raise SignInError(SIGN_IN_CHANGED)
+        _put_client_record_locked(key, fresh)
 
 
 def reuses_client_document(key: str, url: str) -> bool:

@@ -21,6 +21,8 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -352,6 +354,38 @@ class TestAutoConnect:
             assert oauth.auth_state(KEY, server.url) == oauth.STATE_NEEDS_SIGN_IN
             oauth.reconnect_client(KEY, server.url)
             assert oauth.auth_state(KEY, server.url) == oauth.STATE_SIGNED_IN
+
+    def test_a_reconnect_overlapping_a_new_client_keeps_the_new_client(self, db) -> None:
+        gate = threading.Event()
+        with fakes.FakeOAuthServer(client_credentials=True) as server:
+            harness.add_connector(server.url)
+            connected(server)
+            server.add_client("replacement", "", "replacement-secret")
+            replacement = oauth.fetch_client_access(
+                server.url, OwnClient(id="replacement", secret="replacement-secret")
+            )
+            server.before_token = gate
+            asked = len(server.token_forms)
+            refused: list[SignInError] = []
+
+            def reconnect() -> None:
+                try:
+                    oauth.reconnect_client(KEY, server.url)
+                except SignInError as exc:
+                    refused.append(exc)
+
+            thread = threading.Thread(target=reconnect, daemon=True)
+            thread.start()
+            deadline = time.monotonic() + 10
+            while len(server.token_forms) == asked and time.monotonic() < deadline:
+                time.sleep(0.01)
+            oauth.save_client_access(KEY, replacement)
+            gate.set()
+            thread.join(15)
+
+            assert [str(exc) for exc in refused] == [oauth.SIGN_IN_CHANGED]
+            record = oauth_store.load(KEY, server.url)
+            assert record is not None and record.client_id == "replacement"
 
     def test_a_reconnect_without_a_saved_client_asks_to_set_it_up(self, db) -> None:
         with fakes.FakeOAuthServer(client_credentials=True) as server:
