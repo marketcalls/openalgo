@@ -134,6 +134,7 @@ cd frontend && npm run e2e
 .github/
   workflows/
     ci.yml              # Main CI workflow and conditional publish jobs
+    ci-runner-retry.yml # Re-runs CI jobs GitHub found no runner for
     security.yml        # Weekly security scan
   dependabot.yml        # Automated dependency updates
 

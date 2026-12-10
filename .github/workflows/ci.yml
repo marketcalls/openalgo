@@ -92,6 +92,7 @@ jobs:
           uv run pytest test/test_log_location.py test/test_navigation_update.py \
             test/test_lint_changed.py \
             test/test_ci_part.py \
+            test/test_ci_runner_retry.py \
             test/test_history_service_source_validation.py \
             test/test_historify_custom_timeframes.py \
             test/test_gthread_historify_writes.py \
@@ -852,7 +853,7 @@ jobs:
   # assembles them into a single Docker Hub manifest list under the
   # canonical tags (:latest, :<sha>).
   docker-build:
-    needs: [backend-lint, backend-lint-changed, backend-test, frontend-build, security-scan, gunicorn-boot, eventlet-fallback, gthread-gates, gthread-migration, gthread-platforms]
+    needs: backend-lint
     # Skip for fork PRs (secrets not available)
     if: github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'push'
     strategy:
@@ -966,7 +967,11 @@ jobs:
   # happens here.
   docker-manifest:
     runs-on: ubuntu-latest
-    needs: docker-build
+    # The release gate. docker-build pushes untagged digests while the tests
+    # still run; only this job tags them, and it needs the test jobs. With no
+    # always() or failure() in `if:`, a need that failed, was cancelled or was
+    # skipped skips this job, so no tag names an image those tests did not pass.
+    needs: [docker-build, backend-lint, backend-lint-changed, backend-test, frontend-build, security-scan, gunicorn-boot, eventlet-fallback, gthread-gates, gthread-migration, gthread-platforms]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     steps:
       - name: Download digests

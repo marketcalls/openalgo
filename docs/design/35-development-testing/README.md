@@ -55,7 +55,9 @@ Playwright starts Vite on port 5173. Its local configuration defines Chromium, F
 - Frontend Biome lint, TypeScript/Vite build, Vitest, coverage, and Chromium E2E.
 - Bandit and pip-audit (also continue-on-error in main CI).
 - Production frontend bundle upload and main-branch auto-commit.
-- Native amd64 and arm64 Docker builds, Kaleido/Chromium smoke test on PRs, manifest assembly and Trivy scan on main.
+- Native amd64 and arm64 Docker builds beside the tests, Kaleido/Chromium smoke test on PRs, and on main, once the test jobs pass, manifest assembly under `latest` and the commit SHA and a Trivy scan.
+
+`.github/workflows/ci-runner-retry.yml` re-runs the failed jobs of a CI run when every one of them was cancelled because GitHub found no runner for it (macOS arm64 capacity). A job that started and failed is never re-run.
 
 A green workflow does not prove the full backend suite, all broker adapters, or all security findings are clean because several checks are intentionally non-blocking.
 
