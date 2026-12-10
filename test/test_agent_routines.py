@@ -93,7 +93,7 @@ class TestSchedule:
     @pytest.mark.parametrize(
         ("raw", "says"),
         [
-            ({"kind": "weekly", "at": "09:20"}, "once, daily or interval"),
+            ({"kind": "weekly", "at": "09:20"}, "once, daily, interval or cron"),
             ({"kind": "daily", "at": "9.20"}, "HH:MM"),
             ({"kind": "daily", "at": "24:00"}, "HH:MM"),
             ({"kind": "daily", "at": "09:20", "days": "8"}, "weekday numbers"),
@@ -109,7 +109,17 @@ class TestSchedule:
                 "at least one day",
             ),
             ({"kind": "once", "at": "09:20"}, "YYYY-MM-DD HH:MM"),
-            ({"kind": "interval", "at": "09:15", "until": "15:30", "every_minutes": 2}, "5 to"),
+            ({"kind": "interval", "at": "09:15", "until": "15:30", "every_minutes": 0}, "1 to 720"),
+            (
+                {"kind": "interval", "at": "09:15", "until": "15:30", "every_minutes": "15"},
+                "1 to 720",
+            ),
+            ({**WEEKDAYS_0920, "trading_days": "false"}, "true or false"),
+            ({"kind": "cron", "cron": "0 8 * *"}, "five fields"),
+            ({"kind": "cron", "cron": "0 24 * * *"}, "hour of a cron line is 0 to 23"),
+            ({"kind": "cron", "cron": "0 8 L * *"}, "not a day of the month"),
+            ({"kind": "once", "at": "2026-12-09 15:20", "repeat": 3}, "runs once"),
+            ({**WEEKDAYS_0920, "repeat": True}, "how many runs"),
             ({"kind": "interval", "at": "15:30", "until": "09:15", "every_minutes": 15}, "later"),
         ],
     )

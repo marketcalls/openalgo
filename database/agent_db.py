@@ -81,9 +81,11 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    and_,
     cast,
     false,
     func,
+    not_,
     or_,
     true,
 )
@@ -726,6 +728,10 @@ class AgChannel(Base):
     )
 
 
+#: How many AI runs a routine may start in an IST day unless the trader sets another.
+ROUTINE_AI_RUNS_PER_DAY = 24
+
+
 class AgRoutine(Base):
     """A task a bot does each time its trigger comes, each run in a new chat of its own.
 
@@ -739,6 +745,11 @@ class AgRoutine(Base):
     None is the built-in bot. ``options`` holds the switches its turns ask
     for (``web_search``, ``trading_enabled``, and ``may_trade`` for a
     scheduled routine that trades on its own; see ``routine_trading``).
+    ``kind`` is what a run does: ``ai``, a turn of its bot.
+    ``ai_runs_per_day`` is how many AI runs it may start in an IST day, and
+    ``capped_on`` the IST day (``YYYY-MM-DD``) it last reached that, so the
+    trader is told once a day (see ``routine_limits``). ``runs_left`` counts
+    down a schedule's ``repeat``; None for no end.
 
     SECURITY: ``search_words`` are the only words a run's web searches are
     built from, so they hold only what the trader typed: the task typed on the
@@ -761,6 +772,15 @@ class AgRoutine(Base):
     webhook_hash = Column(String(64), nullable=True)
     enabled = Column(Boolean, nullable=False, default=True, server_default=true())
     options = Column(JSON, nullable=True)
+    kind = Column(String(10), nullable=False, default="ai", server_default="ai")
+    ai_runs_per_day = Column(
+        Integer,
+        nullable=False,
+        default=ROUTINE_AI_RUNS_PER_DAY,
+        server_default=str(ROUTINE_AI_RUNS_PER_DAY),
+    )
+    capped_on = Column(String(10), nullable=True)
+    runs_left = Column(Integer, nullable=True)
     failures = Column(Integer, nullable=False, default=0, server_default="0")
     failed_at = Column(DateTime, nullable=True)
     created_at = Column(
@@ -782,7 +802,9 @@ class AgRoutineRun(Base):
     ``manual``, ``webhook`` or ``event``. ``status``: ``waiting`` (a call or
     event the clock has yet to start), ``starting``, ``started``, ``failed``,
     ``missed`` or ``skipped``. ``opening`` is a waiting run's first message,
-    kept until it starts.
+    kept until it starts. ``times`` is how many scheduled times a skipped row
+    stands for: times skipped for the same reason one after another share one
+    row, ``first_for`` the first of them and ``scheduled_for`` the newest.
     """
 
     __tablename__ = "ag_routine_run"
@@ -803,6 +825,8 @@ class AgRoutineRun(Base):
     opening = Column(Text, nullable=True)
     conversation_id = Column(Integer, nullable=True)
     outcome = Column(String(300), nullable=True)
+    times = Column(Integer, nullable=False, default=1, server_default="1")
+    first_for = Column(DateTime, nullable=True)
     created_at = Column(
         DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
     )
@@ -4408,6 +4432,10 @@ ROUTINE_RUNS_KEPT = 200
 CALL_LIMIT_WINDOW = timedelta(hours=1)
 #: The runs not yet started; trimming the history never takes one.
 OPEN_RUN_STATUSES = ("waiting", "starting")
+#: The runs that count against a routine's daily limit on AI runs.
+AI_RUN_STATUSES = ("waiting", "starting", "started")
+#: How long a run the daily limit counts is kept from trimming: longer than an IST day.
+AI_RUN_WINDOW = timedelta(hours=24)
 
 
 def routine_to_dict(row: AgRoutine) -> dict:
@@ -4423,6 +4451,9 @@ def routine_to_dict(row: AgRoutine) -> dict:
         "has_address": row.webhook_hash is not None,
         "enabled": bool(row.enabled),
         "options": row.options or {},
+        "kind": row.kind or "ai",
+        "ai_runs_per_day": row.ai_runs_per_day or ROUTINE_AI_RUNS_PER_DAY,
+        "runs_left": row.runs_left,
         "failures": row.failures or 0,
         "created_at": _iso(row.created_at),
         "updated_at": _iso(row.updated_at),
@@ -4439,6 +4470,8 @@ def routine_run_to_dict(row: AgRoutineRun) -> dict:
         "source": row.source or ("manual" if row.manual else "schedule"),
         "conversation_id": row.conversation_id,
         "outcome": row.outcome,
+        "times": row.times or 1,
+        "first_for": _iso(row.first_for),
         "created_at": _iso(row.created_at),
     }
 
@@ -4486,8 +4519,9 @@ def create_routine(
 ) -> tuple[dict | None, str | None]:
     """Store a routine of ``values``, already checked.
 
-    ``values``: name, task, trigger, schedule or event, enabled, options, and
-    ``webhook_hash`` for a webhook routine.
+    ``values``: name, task, trigger, schedule or event, enabled, options,
+    ``ai_runs_per_day`` and ``runs_left``, and ``webhook_hash`` for a webhook
+    routine.
 
     Returns:
         ``(payload, error)``. Exactly one of the two is not None.
@@ -4512,6 +4546,8 @@ def create_routine(
             webhook_hash=values.get("webhook_hash"),
             enabled=bool(values.get("enabled", True)),
             options=dict(values.get("options") or {}) or None,
+            ai_runs_per_day=values.get("ai_runs_per_day", ROUTINE_AI_RUNS_PER_DAY),
+            runs_left=values.get("runs_left"),
         )
         db_session.add(row)
         db_session.commit()
@@ -4526,6 +4562,8 @@ def update_routine(
     routine_id: int, user_id: str, values: Mapping[str, Any]
 ) -> tuple[dict | None, str | None]:
     """Change a routine's fields in ``values``, already checked; any change ends a run of failures.
+
+    Turning on a routine whose schedule made all its runs starts them again.
 
     Returns:
         ``(payload, error)``: :data:`ROUTINE_NOT_FOUND` for no such routine.
@@ -4542,9 +4580,13 @@ def update_routine(
             "event",
             "enabled",
             "options",
+            "ai_runs_per_day",
+            "runs_left",
         ):
             if field in values:
                 setattr(row, field, values[field])
+        if values.get("enabled") is True and row.runs_left == 0 and "runs_left" not in values:
+            row.runs_left = (row.schedule or {}).get("repeat") or None
         row.failures = 0
         row.failed_at = None
         row.updated_at = utcnow()
@@ -4600,9 +4642,8 @@ class ScheduledRoutine:
     created_at: datetime
     #: The newest scheduled time it has a run for; None before its first.
     last_scheduled: datetime | None
-    #: The chat of its newest run that started, to keep two from overlapping.
-    last_chat: int | None
     search_words: str = ""
+    ai_runs_per_day: int = ROUTINE_AI_RUNS_PER_DAY
 
 
 def _live_bot() -> Any:
@@ -4631,6 +4672,7 @@ def scheduled_routines() -> list[ScheduledRoutine]:
             .filter(
                 AgRoutine.enabled.is_(True),
                 AgRoutine.trigger == "schedule",
+                or_(AgRoutine.runs_left.is_(None), AgRoutine.runs_left > 0),
                 _live_bot(),
             )
             .all()
@@ -4642,7 +4684,6 @@ def scheduled_routines() -> list[ScheduledRoutine]:
                 .filter(AgRoutineRun.routine_id == row.id, AgRoutineRun.manual.is_(False))
                 .scalar()
             )
-            chat = _last_chat(row.id)
             found.append(
                 ScheduledRoutine(
                     id=row.id,
@@ -4656,8 +4697,8 @@ def scheduled_routines() -> list[ScheduledRoutine]:
                     failed_at=row.failed_at,
                     created_at=row.created_at,
                     last_scheduled=last,
-                    last_chat=chat,
                     search_words=row.search_words or "",
+                    ai_runs_per_day=row.ai_runs_per_day or ROUTINE_AI_RUNS_PER_DAY,
                 )
             )
         return found
@@ -4748,22 +4789,28 @@ def _trim_runs(routine_id: int) -> None:
         )
         if kept is None:
             return
-        counted_since = datetime.now(UTC).replace(tzinfo=None) - CALL_LIMIT_WINDOW
+        now = datetime.now(UTC).replace(tzinfo=None)
         last_started = (
             db_session.query(func.max(AgRoutineRun.id))
             .filter(AgRoutineRun.routine_id == routine_id, AgRoutineRun.status == "started")
             .scalar()
+        )
+        counted_for_the_hour = and_(
+            AgRoutineRun.status != "skipped",
+            AgRoutineRun.source.in_(CALLED_SOURCES),
+            AgRoutineRun.created_at >= now - CALL_LIMIT_WINDOW,
+        )
+        counted_for_the_day = and_(
+            AgRoutineRun.status.in_(AI_RUN_STATUSES),
+            AgRoutineRun.source != "manual",
+            AgRoutineRun.created_at >= now - AI_RUN_WINDOW,
         )
         db_session.query(AgRoutineRun).filter(
             AgRoutineRun.routine_id == routine_id,
             AgRoutineRun.id <= kept,
             AgRoutineRun.id != (last_started or 0),
             AgRoutineRun.status.notin_(OPEN_RUN_STATUSES),
-            or_(
-                AgRoutineRun.status == "skipped",
-                AgRoutineRun.source.notin_(CALLED_SOURCES),
-                AgRoutineRun.created_at < counted_since,
-            ),
+            not_(or_(counted_for_the_hour, counted_for_the_day)),
         ).delete(synchronize_session=False)
         db_session.commit()
     except Exception:
@@ -4830,6 +4877,103 @@ def finish_once_routine(routine_id: int) -> None:
         logger.exception("Could not turn off routine %s", routine_id)
 
 
+def spend_routine_run(routine_id: int) -> None:
+    """Count down a routine's runs left after a scheduled run started; the last turns it off."""
+    try:
+        db_session.query(AgRoutine).filter(
+            AgRoutine.id == routine_id, AgRoutine.runs_left > 0
+        ).update({AgRoutine.runs_left: AgRoutine.runs_left - 1}, synchronize_session=False)
+        db_session.query(AgRoutine).filter(
+            AgRoutine.id == routine_id, AgRoutine.runs_left == 0
+        ).update({AgRoutine.enabled: False}, synchronize_session=False)
+        db_session.commit()
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not count down the runs of routine %s", routine_id)
+
+
+def skip_routine_time(
+    routine_id: int, user_id: str, scheduled_for: datetime, outcome: str
+) -> int | None:
+    """Record a scheduled time that did not run, and why.
+
+    When the routine's newest run is a scheduled time skipped for the same
+    reason, this time joins it: a routine every minute behind a long run, or
+    past its daily limit, adds one row and not hundreds.
+
+    Returns:
+        The run's id; None when the time could not be recorded.
+    """
+    outcome = outcome[:300]
+    try:
+        newest = (
+            db_session.query(AgRoutineRun)
+            .filter(AgRoutineRun.routine_id == routine_id)
+            .order_by(AgRoutineRun.id.desc())
+            .first()
+        )
+        joins = (
+            newest is not None
+            and newest.status == "skipped"
+            and newest.source == "schedule"
+            and newest.outcome == outcome
+            and newest.scheduled_for < scheduled_for
+        )
+        if not joins:
+            return claim_routine_run(routine_id, user_id, scheduled_for, "skipped", outcome=outcome)
+        newest.first_for = newest.first_for or newest.scheduled_for
+        newest.scheduled_for = scheduled_for
+        newest.times = (newest.times or 1) + 1
+        db_session.commit()
+        return int(newest.id)
+    except IntegrityError:
+        db_session.rollback()
+        return None
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not record a skipped time of routine %s", routine_id)
+        return None
+
+
+def ai_runs_since(routine_id: int, since: datetime) -> int | None:
+    """How many AI runs a routine started since ``since``, Run now aside; None when unread."""
+    try:
+        return int(
+            db_session.query(func.count(AgRoutineRun.id))
+            .filter(
+                AgRoutineRun.routine_id == routine_id,
+                AgRoutineRun.source != "manual",
+                AgRoutineRun.status.in_(AI_RUN_STATUSES),
+                AgRoutineRun.created_at >= since,
+            )
+            .scalar()
+            or 0
+        )
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not count the AI runs of routine %s", routine_id)
+        return None
+
+
+def mark_routine_capped(routine_id: int, day: str) -> bool:
+    """Note that a routine reached its daily limit on ``day``; True only for the first note that day."""
+    try:
+        noted = (
+            db_session.query(AgRoutine)
+            .filter(
+                AgRoutine.id == routine_id,
+                or_(AgRoutine.capped_on.is_(None), AgRoutine.capped_on != day),
+            )
+            .update({AgRoutine.capped_on: day}, synchronize_session=False)
+        )
+        db_session.commit()
+        return bool(noted)
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not note the daily limit of routine %s", routine_id)
+        return False
+
+
 def routine_runs(routine_id: int, user_id: str, limit: int = 50) -> list[dict] | None:
     """A routine's newest runs, newest first; None when the read failed."""
     try:
@@ -4891,6 +5035,7 @@ class CalledRoutine:
     trigger: str
     event: dict[str, Any]
     enabled: bool
+    ai_runs_per_day: int = ROUTINE_AI_RUNS_PER_DAY
 
 
 def _called(row: AgRoutine) -> CalledRoutine:
@@ -4903,6 +5048,7 @@ def _called(row: AgRoutine) -> CalledRoutine:
         trigger=row.trigger or "schedule",
         event=dict(row.event or {}),
         enabled=bool(row.enabled),
+        ai_runs_per_day=row.ai_runs_per_day or ROUTINE_AI_RUNS_PER_DAY,
     )
 
 
