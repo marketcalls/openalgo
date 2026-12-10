@@ -411,6 +411,32 @@ def subscribe() -> bool:
     return True
 
 
+def _past_limit_at_start(waiting: agent_db.WaitingRun, now: datetime) -> bool:
+    """Whether a waiting run does not start now because the day it starts on is full.
+
+    A run whose day cannot be counted goes back to wait, and fails once it has
+    waited too long.
+    """
+    owner = routine_limits.Owner(
+        waiting.routine_id, waiting.user_id, waiting.bot_id, waiting.name, waiting.ai_runs_per_day
+    )
+    room = routine_limits.room_to_start(owner, now)
+    if room is routine_limits.Limit.OPEN:
+        return False
+    if room is routine_limits.Limit.UNKNOWN:
+        agent_db.return_waiting_run(waiting.id)
+        return True
+    agent_db.settle_routine_run(
+        waiting.id,
+        waiting.routine_id,
+        "skipped",
+        outcome=routine_limits.reason(waiting.ai_runs_per_day),
+    )
+    events.routines_changed()
+    routine_limits.tell_once(owner, now, routines.ORIGIN)
+    return True
+
+
 def start_waiting(start_turn: TurnStarter, now_utc: datetime | None = None) -> int:
     """Start each call's and event's run waiting for the clock; how many started."""
     now = now_utc or routines.utcnow()
@@ -435,10 +461,12 @@ def start_waiting(start_turn: TurnStarter, now_utc: datetime | None = None) -> i
             routines.fail_run(run, TURNED_OFF)
         elif not waiting.bot_live:
             routines.fail_run(run, BOT_ARCHIVED)
-        elif now - waiting.created_at > WAIT_LIMIT:
+        elif now - waiting.scheduled_for > WAIT_LIMIT:
             routines.fail_run(run, NOT_STARTED)
         elif routines.last_run_answering(waiting.routine_id, waiting.user_id):
             agent_db.return_waiting_run(waiting.id)
+        elif _past_limit_at_start(waiting, now):
+            continue
         else:
             try:
                 started += routines.start_run(run, start_turn, now).started

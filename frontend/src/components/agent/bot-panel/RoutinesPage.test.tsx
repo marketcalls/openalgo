@@ -89,6 +89,7 @@ function run(values: Partial<RoutineRun> = {}): RoutineRun {
     outcome: null,
     times: 1,
     first_for: null,
+    started_at: '2026-12-07T03:50:02+00:00',
     created_at: '2026-12-07T03:50:02+00:00',
     ...values,
   }

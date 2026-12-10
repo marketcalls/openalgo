@@ -337,7 +337,7 @@ def test_routines_from_before_daily_limits_gain_them_and_keep_their_runs(tmp_pat
             )
             for column in ("kind", "ai_runs_per_day", "capped_on", "runs_left"):
                 connection.exec_driver_sql(f"ALTER TABLE ag_routine DROP COLUMN {column}")
-            for column in ("times", "first_for"):
+            for column in ("times", "first_for", "started_at"):
                 connection.exec_driver_sql(f"ALTER TABLE ag_routine_run DROP COLUMN {column}")
 
         assert migration.apply(engine)
@@ -347,10 +347,10 @@ def test_routines_from_before_daily_limits_gain_them_and_keep_their_runs(tmp_pat
                 "SELECT name, kind, ai_runs_per_day, capped_on, runs_left FROM ag_routine"
             ).all()
             run = connection.exec_driver_sql(
-                "SELECT status, times, first_for FROM ag_routine_run"
+                "SELECT status, times, first_for, started_at FROM ag_routine_run"
             ).all()
         assert routine == [("Open check", "ai", 24, None, None)]
-        assert run == [("started", 1, None)]
+        assert run == [("started", 1, None, None)]
         assert migration.schema_drift(engine) == ([], [], [])
     finally:
         engine.dispose()

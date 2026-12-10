@@ -805,6 +805,8 @@ class AgRoutineRun(Base):
     kept until it starts. ``times`` is how many scheduled times a skipped row
     stands for: times skipped for the same reason one after another share one
     row, ``first_for`` the first of them and ``scheduled_for`` the newest.
+    ``started_at`` is when a run started, the moment the daily limit charges
+    it to; None before, and for rows from before it was recorded.
     """
 
     __tablename__ = "ag_routine_run"
@@ -827,6 +829,7 @@ class AgRoutineRun(Base):
     outcome = Column(String(300), nullable=True)
     times = Column(Integer, nullable=False, default=1, server_default="1")
     first_for = Column(DateTime, nullable=True)
+    started_at = Column(DateTime, nullable=True)
     created_at = Column(
         DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
     )
@@ -4472,6 +4475,7 @@ def routine_run_to_dict(row: AgRoutineRun) -> dict:
         "outcome": row.outcome,
         "times": row.times or 1,
         "first_for": _iso(row.first_for),
+        "started_at": _iso(row.started_at),
         "created_at": _iso(row.created_at),
     }
 
@@ -4806,7 +4810,7 @@ def _trim_runs(routine_id: int) -> None:
         counted_for_the_day = and_(
             AgRoutineRun.status.in_(AI_RUN_STATUSES),
             AgRoutineRun.source != "manual",
-            AgRoutineRun.created_at >= now - AI_RUN_WINDOW,
+            _started_or_made() >= now - AI_RUN_WINDOW,
         )
         db_session.query(AgRoutineRun).filter(
             AgRoutineRun.routine_id == routine_id,
@@ -4828,6 +4832,7 @@ def settle_routine_run(
     *,
     conversation_id: int | None = None,
     outcome: str | None = None,
+    started_at: datetime | None = None,
 ) -> None:
     """Record how a run went, and keep its routine's count of failures in a row."""
     if status not in ROUTINE_RUN_STATUSES:
@@ -4839,6 +4844,7 @@ def settle_routine_run(
                 AgRoutineRun.conversation_id: conversation_id,
                 AgRoutineRun.outcome: outcome[:300] if outcome else None,
                 AgRoutineRun.opening: None,
+                AgRoutineRun.started_at: started_at,
             },
             synchronize_session=False,
         )
@@ -4938,16 +4944,29 @@ def skip_routine_time(
         return None
 
 
-def ai_runs_since(routine_id: int, since: datetime) -> int | None:
-    """How many AI runs a routine started since ``since``, Run now aside; None when unread."""
+def _started_or_made() -> Any:
+    return func.coalesce(AgRoutineRun.started_at, AgRoutineRun.created_at)
+
+
+def ai_runs_since(routine_id: int, since: datetime, *, waiting: bool = True) -> int | None:
+    """How many AI runs of a routine count against the day that began at ``since``.
+
+    A run counts on the day it started. With ``waiting``, so do the runs
+    waiting or starting, whenever they came: each holds its place until it
+    starts, and is then charged to the day it starts on. Run now never counts.
+
+    Returns:
+        The count; None when it could not be read.
+    """
+    started = and_(AgRoutineRun.status == "started", _started_or_made() >= since)
+    counted = or_(started, AgRoutineRun.status.in_(OPEN_RUN_STATUSES)) if waiting else started
     try:
         return int(
             db_session.query(func.count(AgRoutineRun.id))
             .filter(
                 AgRoutineRun.routine_id == routine_id,
                 AgRoutineRun.source != "manual",
-                AgRoutineRun.status.in_(AI_RUN_STATUSES),
-                AgRoutineRun.created_at >= since,
+                counted,
             )
             .scalar()
             or 0
@@ -5214,6 +5233,7 @@ class WaitingRun:
     bot_live: bool
     #: The routine's own, never words from the call or event.
     search_words: str = ""
+    ai_runs_per_day: int = ROUTINE_AI_RUNS_PER_DAY
 
 
 def waiting_routine_runs() -> list[WaitingRun]:
@@ -5249,6 +5269,7 @@ def waiting_routine_runs() -> list[WaitingRun]:
                 enabled=bool(routine.enabled),
                 bot_live=routine.bot_id not in archived,
                 search_words=routine.search_words or "",
+                ai_runs_per_day=routine.ai_runs_per_day or ROUTINE_AI_RUNS_PER_DAY,
             )
             for run, routine in rows
         ]

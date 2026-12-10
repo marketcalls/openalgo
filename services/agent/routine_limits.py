@@ -3,12 +3,17 @@
 A routine starts at most ``ai_runs_per_day`` AI runs in one IST day,
 :data:`DEFAULT` unless the trader sets another. Its schedule's, its webhook's
 and its events' runs count; the trader's own Run now neither counts nor is held
-back. A run past the limit is recorded as skipped, and the first one each day
-leaves one inbox line, which goes to the alert channels like any bot report.
+back. A run counts on the IST day it starts. A call's or an event's run waiting
+to start holds its place from the moment it is taken in, so one taken in just
+before midnight and started just after counts once, on the day it starts, and
+is skipped there if that day is already full. A run past the limit is recorded
+as skipped, and the first one each day leaves one inbox line, which goes to the
+alert channels like any bot report.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import UTC, datetime, time
 from enum import Enum
 from typing import Any, Protocol
@@ -53,6 +58,17 @@ class LimitedRoutine(Protocol):
     def ai_runs_per_day(self) -> int: ...
 
 
+@dataclass(frozen=True)
+class Owner:
+    """A routine as the limit reads it, for a run that carries its routine's fields."""
+
+    id: int
+    user_id: str
+    bot_id: int | None
+    name: str
+    ai_runs_per_day: int
+
+
 def checked(raw: Any) -> int:
     """``ai_runs_per_day`` as sent: a whole number from 1 to :data:`MOST`.
 
@@ -91,15 +107,25 @@ def notice(limit: int) -> str:
 
 
 def runs_today(routine_id: int, now_utc: datetime) -> int | None:
-    """How many AI runs the routine started today in IST; None when they could not be read."""
+    """The AI runs counted against today in IST, a waiting one included; None when unread."""
     return agent_db.ai_runs_since(routine_id, day_start(now_utc))
 
 
-def state(routine: LimitedRoutine, now_utc: datetime) -> Limit:
-    used = runs_today(routine.id, now_utc)
+def _limit_of(used: int | None, limit: int) -> Limit:
     if used is None:
         return Limit.UNKNOWN
-    return Limit.REACHED if used >= routine.ai_runs_per_day else Limit.OPEN
+    return Limit.REACHED if used >= limit else Limit.OPEN
+
+
+def state(routine: LimitedRoutine, now_utc: datetime) -> Limit:
+    """Whether the routine may take in or start another AI run today."""
+    return _limit_of(runs_today(routine.id, now_utc), routine.ai_runs_per_day)
+
+
+def room_to_start(routine: LimitedRoutine, now_utc: datetime) -> Limit:
+    """Whether today has room for a waiting run now starting: the runs started today, it aside."""
+    started = agent_db.ai_runs_since(routine.id, day_start(now_utc), waiting=False)
+    return _limit_of(started, routine.ai_runs_per_day)
 
 
 def tell_once(routine: LimitedRoutine, now_utc: datetime, origin: str) -> bool:

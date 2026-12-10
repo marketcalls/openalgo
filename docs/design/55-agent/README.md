@@ -336,7 +336,8 @@ same one; unique with `routine_id`), `opening` (a waiting run's first message,
 cleared once it settles), `conversation_id` (the run's chat), `outcome` (why it
 failed, was missed or was skipped), `times` and `first_for` (scheduled times
 skipped one after another for the same reason share one row: how many, and the
-first; `scheduled_for` is the newest), `created_at`. The newest 200 of a
+first; `scheduled_for` is the newest), `started_at` (when it started, the
+moment the daily limit charges it to), `created_at`. The newest 200 of a
 routine are kept, and so are the AI runs of the last day, which the daily
 limit counts.
 
@@ -3514,7 +3515,12 @@ A bot does a task on a schedule, each run in a new chat of its own
   routine starts at most `ai_runs_per_day` AI runs in an IST day, 24 unless the
   trader sets another (1 to 1,440), so a schedule every minute cannot run the
   model all day by mistake. Its schedule's, its webhook's and its events' runs
-  count; Run now neither counts nor is held back. A run past the limit is
+  count; Run now neither counts nor is held back. A run counts on the IST day
+  it started (`started_at`). A call's or an event's run waiting for the clock
+  holds its place from the moment it is taken in, on whichever day it is
+  read, so one taken in at 23:59 and started at 00:01 counts once, on the new
+  day; when it starts, the runs already started that day decide, and a full
+  day records it `skipped`. A run past the limit is
   `skipped` with why, and the first one each day leaves one inbox line (kind
   `failed`, so it goes to the alert channels as a bot report) saying the rest
   of the day is skipped and where to raise the limit; `capped_on` is set with

@@ -1999,6 +1999,8 @@ export interface RoutineRun {
   times: number
   /** UTC ISO of the first of those times when there are several; `scheduled_for` is the newest. */
   first_for: string | null
+  /** UTC ISO of when it started; the daily limit counts it on that IST day. */
+  started_at: string | null
   created_at: string
 }
 

@@ -326,7 +326,9 @@ def start_run(run: Run, start_turn: TurnStarter, now: datetime) -> TurnStart:
             agent_db.release_routine_run(run.id)
         return outcome
     if outcome.started and chat is not None:
-        agent_db.settle_routine_run(run.id, run.routine_id, "started", conversation_id=chat["id"])
+        agent_db.settle_routine_run(
+            run.id, run.routine_id, "started", conversation_id=chat["id"], started_at=now
+        )
         if run.source == "schedule":
             agent_db.spend_routine_run(run.routine_id)
         _settled(run)

@@ -107,6 +107,7 @@ describe('routine drafts', () => {
             outcome: null,
             times: 1,
             first_for: null,
+            started_at: null,
             created_at: '',
           },
         })

@@ -33,20 +33,22 @@ fix, live in [docs/releases](releases/).
   are skipped, and the first one leaves one inbox line, sent to your alert
   channels like other bot reports, saying the rest of the day is skipped and
   where to raise the limit. Its schedule, webhook and event runs count; your
-  own Run now is neither held back nor counted. A webhook past the limit
-  answers 429.
+  own Run now is neither held back nor counted. A run counts on the day it
+  starts: a webhook call taken in just before midnight that starts just after
+  counts once, on the new day, and holds its place there while it waits. A
+  webhook past the limit answers 429.
 - **Two runs of a routine never overlap.** A time that comes while the
   previous run is still starting or answering is skipped, and Run now asks you
-  to wait for it to finish. Times skipped one after another for the same reason share
-  one line in the run history ("Skipped 12 times in a row"), so a routine
-  every minute does not fill it.
+  to wait for it to finish. Times skipped one after another for the same
+  reason share one line in the run history ("Skipped 12 times in a row"), so a
+  routine every minute does not fill it.
 - **After OpenAlgo was stopped**, a routine that came due many times runs once,
   late; one found more than 12 hours late is still recorded as missed.
 - **Upgrade:** run `cd upgrade && uv run migrate_all.py` as usual (Docker
   runs it at start). `migrate_agent.py` adds `kind`, `ai_runs_per_day`,
-  `capped_on` and `runs_left` to `ag_routine`, and `times` and `first_for` to
-  `ag_routine_run`. Existing routines get the limit of 24 and keep their
-  schedules.
+  `capped_on` and `runs_left` to `ag_routine`, and `times`, `first_for` and
+  `started_at` to `ag_routine_run`. Existing routines get the limit of 24 and
+  keep their schedules.
 
 ### Remote MCP on Docker: ChatGPT finds the OAuth sign-in
 
