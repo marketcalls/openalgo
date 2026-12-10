@@ -16,18 +16,22 @@ fix, live in [docs/releases](releases/).
   saying it has no such tool.
 - **Live cards.** "Stream NIFTY", "show me the depth of SBIN" or "keep an eye
   on this straddle" opens a live card that keeps updating while you watch.
-- **Interactive cards.** A request for a small table, form or set of buttons
-  is drawn as a card in the chat.
+- **Cards in the chat.** A request for a summary card, a table, a small chart
+  or a list with sections you can open is drawn as a card in the chat.
 - **Watches, check-backs and routines.** Ask the engine to tell you when a
   price crosses a level or an order fills, to come back to the chat later, or
   to make, pause or change a routine. A check-back it set can be cancelled
-  from the chat too.
+  from the chat too. Changing the task, schedule or daily limit on AI runs of
+  a routine that trades on its own turns that off, on any model, until you
+  turn it back on.
 - **A routine's code waits for you, shown whole.** When the engine writes the
   code of a routine, or resumes one, a card in the chat shows exactly what an
   API model's approval card shows: the whole code, its kind, its schedule and
-  whether it places orders. Approve saves exactly that. If the routine changed
-  while the card waited, nothing is saved and the engine is told to ask again.
-  Reject, or no answer within five minutes, saves nothing.
+  whether it places orders once saved (the code a routine runs now keeps
+  Places orders on; other code turns it off). A resume also shows how many AI
+  runs a day the routine may start. Approve saves exactly that. If the routine
+  changed while the card waited, nothing is saved and the engine is told to
+  ask again. Reject, or no answer within five minutes, saves nothing.
 - **Code is approved on the page only.** On WhatsApp or Telegram you are told
   to approve a routine's code on the page, and you can still reject it there.
   Resuming a routine can be approved from the app, as before.

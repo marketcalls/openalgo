@@ -1366,18 +1366,27 @@ section is bookkeeping only (`CLAUDE.md:535`).
     reads too): `routine_code` shows the whole code as it would be saved, its
     kind, schedule, time limit and orders line, and `routine_resume` shows the
     routine as stored, with its kind, schedule and the orders it places.
+    - The code card's `orders` line says what saving does to Places orders,
+      worked out with `routine_kinds.approval` as the save works it out: the
+      code a routine runs now keeps it on, other code turns it off. The resume
+      card shows the routine's daily limit on AI runs (`ai_runs_per_day`, 0
+      for code).
     - A field the view cannot show whole (code over its cap, a routine of
       another chat, trader or bot) refuses the call at once with no card, and
       the engine reads which field to fix.
-    - On allow the view is built again from the parked call and the routine
-      as stored now. Any difference from the card the trader approved refuses
-      the call ("changed after the trader saw it"), so approving runs exactly
-      the arguments shown.
-    - A routine run never allows one on its own: `allow_for_routine` takes
-      only an order, and the routine tools refuse inside a routine run anyway.
+    - On allow the call runs under the approved card
+      (`routines.approved_card`). The tool builds its card again from the call
+      and from the routine it reads for the write, on that same read, and any
+      difference from the approved card refuses the call ("changed after the
+      trader saw it"), so approving runs exactly the arguments shown.
+    - Only a turn the trader started in the chat is offered the pair: a
+      routine run, a check-back or a watch (`turn_origin` set) is not, since
+      the tools refuse there. A routine run never allows one on its own
+      either: `allow_for_routine` takes only an order.
     - A chat app shows a code request with the "approve it on the page"
       wording and never approves it; it can deny it. A resume is shown as
-      stored and can be approved there, as an API turn's resume can.
+      stored and can be approved there, as an API turn's resume can. A
+      `confirmation` for any other tool is never approvable from a chat app.
   - **Frame order.** The run takes the bridge's request frames before the
     CLI's lines on each tick, so `engine_request_resolved` always comes before
     the `tool_end` of the call it decided. `engine_request` may come before or

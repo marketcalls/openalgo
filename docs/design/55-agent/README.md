@@ -1280,10 +1280,11 @@ tool executes, so an approved call reaches it on resume like any other.
   Measured when set: chat 25,233, chart 18,132, voice 26,054; the engine prompt
   16,212 with tools and 13,596 without; tool definitions chat 58,561 as sent
   behind the tool directory (84,507 whole), chart 89,971, voice 79,905; Claude
-  Code 19,129 and Codex 56,379. Raised when engines got the drawing, live and
-  routine tools: chat tool definitions 66,053, which now counts `routine_code`
+  Code 19,129 and Codex 56,379. Set again when engines got the drawing, live and
+  routine tools: chat tool definitions 64,706, which now counts `routine_code`
   and `routine_resume` (the chat always sent them, but the measure dropped tools
-  that ask the trader until the bridge could gate them), and Codex 84,491.
+  that ask the trader until the bridge could gate them), the engine prompt
+  16,985, Claude Code 21,852 and Codex 80,153.
 
 **A long thread is condensed, not cut off** (`services/agent/compaction.py`).
 Agno replays at most `DEFAULT_NUM_HISTORY_RUNS` runs, so without a summary the
@@ -3696,13 +3697,15 @@ A bot does a task on a schedule, each run in a new chat of its own
   in the chat where a bot set the task, never a task the model wrote nor the
   words of the webhook call or event that started the run. The run's first
   message stores them, so an approval resumes with the same words.
-- **The tool**: `routine_manage(action, routine, name, task, when, schedule,
-  event, ai_runs_per_day, watch_url)` makes, changes, pauses, resumes, lists and deletes
+- **The tool**: `routine_manage(action, routine, name, task, when, event,
+  ai_runs_per_day, watch_url)` makes, changes, pauses, resumes, lists and deletes
   the routines of the bot the chat runs as, at the trader's request in a chat;
   `watch_url` makes a page watch (see **What a routine runs**), and
   `routine_code` saves Python.
   `when` is the schedule in words or cron (`every minute from 9:15 to 15:30 on
-  trading days`, `0 8 * * MON-FRI`), `schedule` the same as fields. Its reply
+  trading days`, `0 8 * * MON-FRI`). An event is `{"on", "symbol"}`, both
+  text. Changing the task, the schedule or `ai_runs_per_day` of a routine that
+  trades on its own turns that off until the trader turns it back on. Its reply
   says the rule, the next three times and, when the schedule comes due more
   often in a day than the limit allows, that the rest are skipped. It makes
   scheduled and event routines, never a webhook routine.
@@ -4039,8 +4042,9 @@ thread.
   `routine_resume`, which asks the trader first on a card showing the routine
   as stored and the orders it places; a chat app may approve that one, since
   everything it does is shown: its line names the routine, its kind, its
-  trigger and its orders, all read from the routine as stored, never written
-  by the model. Engines leave both asking tools out.
+  trigger, its daily limit on AI runs and its orders, all read from the
+  routine as stored, never written by the model. On an engine both are
+  `confirmation` requests with the same cards (57-agent-engines).
   `routine_manage(..., watch_url)` makes a page watch. Both teach the choice:
   code for deterministic work, a check for watching, AI for judgement and web
   research.
