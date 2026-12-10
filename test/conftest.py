@@ -104,6 +104,21 @@ def _agent_turn_context_read_afresh():
     yield
 
 
+@pytest.fixture(autouse=True)
+def _agent_media_links_forgotten():
+    """No test's show_media finds an address another test's connector answered with.
+
+    Conversation ids restart in each test's database, so a recorded address
+    would be offered to the next test's chat. Only when a test has imported the module.
+    """
+    import sys
+
+    module = sys.modules.get("services.agent.media_links")
+    if module is not None:
+        module._reset_for_tests()
+    yield
+
+
 @pytest.fixture
 def rollover_half_a_day_away(monkeypatch):
     """The daily session rollover twelve hours from now, so a sign-in stamped

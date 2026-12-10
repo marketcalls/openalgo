@@ -879,13 +879,14 @@ class BrokerData:
                                 "high": hi,
                                 "low": lo,
                                 "close": cl,
-                                # During the NSE closing session (15:15-15:30)
-                                # Flattrade's cumulative 'v' switches to a separate
-                                # counter and back, so 'intv' (its bar-to-bar
-                                # difference) goes negative, e.g. INFY -13,357,992
-                                # at 15:20. A bar cannot trade negative volume and
-                                # the chart rejects the whole history on one, so
-                                # floor it at 0.
+                                # During NSE's closing auction (15:30-15:45 from
+                                # 7 December 2026) Flattrade's cumulative 'v'
+                                # switches to a separate counter and back, so
+                                # 'intv' (its bar-to-bar difference) goes
+                                # negative, e.g. INFY -13,357,992 at 15:20 when
+                                # the auction ran from 15:15. A bar cannot trade
+                                # negative volume and the chart rejects the
+                                # whole history on one, so floor it at 0.
                                 "volume": max(volume, 0),
                                 "oi": oi,
                             }
