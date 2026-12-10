@@ -63,7 +63,7 @@ There are two kinds of connector, and this guide is about the first:
 | Kind | Who adds it | Logo | Which tools run without approval |
 | --- | --- | --- | --- |
 | Module | A vendor, through a reviewed pull request | The vendor's own, if supplied | The tools the manifest marks `read`, unless the trader sets them to Ask first or Blocked |
-| Custom | The trader, from the connectors page | The icon its server sends, if it is an inline image | The tools the trader sets to Allow on the Permissions tab |
+| Custom | The trader, from the connectors page | The icon its server sends, if it is an inline image | Every tool, because a new connector starts on Allow, unless the trader sets it to Ask first or Blocked on the Permissions tab |
 
 NSE's two public servers ship as the first module, `mcp_connectors/nse/`. Read it
 as a working example.
@@ -251,7 +251,7 @@ A complete example for a fictional vendor:
 | `support_email` | yes | An address that answers questions about the connector. |
 | `terms_url` | yes | Your terms of use for this data. |
 | `privacy_url` | yes | What you log and keep from tool calls (see section 14). |
-| `data_disclaimer` | yes | One sentence shown on the connector row, such as delays or permitted use. |
+| `data_disclaimer` | yes | One sentence shown under "About the data" on the connector's page, such as delays or permitted use. |
 | `module_version` | yes | Semantic version of this module. Increase it in every pull request that changes the module. |
 | `default_enabled` | yes | Must be `false`. Vendor modules start switched off. |
 | `logo` | no | `logo.png` or `logo.webp`, the connector's icon on its card and page. Leave it out to show your name on a neutral tile. |
@@ -309,8 +309,11 @@ Two options:
 Never put a key, token or account id in the manifest, the readme or the fixture.
 Validation rejects anything that looks like one.
 
-OAuth sign-in for connectors is not supported yet. If your server needs per-user
-OAuth, issue the trader a long-lived API key for OpenAlgo instead.
+A module's manifest offers these two. A server that signs each user in with
+OAuth works today as a custom connector (section 13): OpenAlgo supports OAuth
+with dynamic client registration, or an OAuth client the trader registered with
+you in advance, and keeps and renews the tokens on the trader's own server.
+Client ID metadata documents are not supported yet.
 
 ---
 
@@ -337,7 +340,9 @@ Rules:
   (section 9) that the manifest does not name fails validation, and so does a
   manifest tool the recording lacks.
 - **Annotations are not used for trust.** OpenAlgo ignores `readOnlyHint` and
-  similar hints from your server. The manifest, after review, is the only source.
+  similar hints from your server when it decides what a tool may do. The
+  manifest, after review, is the only source. Before review, the hint only sorts
+  a custom connector's tools on the Permissions tab (section 13).
 - **Tool names are plain.** A name is a letter followed by up to 63 letters,
   digits, `_`, `.` or `-`. OpenAlgo never offers or calls a tool whose name has
   any other shape, from a module or from a custom connector.
@@ -382,8 +387,9 @@ OpenAlgo shows no logos for agent CLIs, models or vendors anywhere in its
 interface, with one exception: a vendor may supply its own logo for its own
 connector module. OpenAlgo never adds a third party's logo on its own initiative.
 
-**Where it appears.** Only on your connector's row and in its settings dialog on
-the connectors page, at 24 by 24 px, beside your plain-text title. It never
+**Where it appears.** Only on your connector's card on the connectors page, at
+24 by 24 px, and at the top of the connector's own page, at 40 by 40 px, beside
+your plain-text name. It never
 appears in the chat, the model picker, a tool card, the documentation or
 OpenAlgo's marketing.
 
@@ -411,7 +417,7 @@ OpenAlgo's AGPL-3.0 licence, unlike the rest of your module. To include it:
 
    > I confirm that <Vendor> owns the logo in this module, or is licensed to use
    > it, and permits the OpenAlgo project and its users to include it, unmodified,
-   > in OpenAlgo and to display it on this connector's row and settings dialog.
+   > in OpenAlgo and to display it on this connector's card and page.
    > <Vendor> may ask for it to be removed at any time.
 
 OpenAlgo's maintainers may remove a logo at any time, for example if it is
@@ -557,7 +563,7 @@ if OpenAlgo needs a change to support your server, open an issue first.
 **After merge:** your module ships in the next OpenAlgo release. Traders find it
 on the connectors page, switched off, with your disclaimer. Switching it on (and
 entering the key, if needed) runs a connection test first. If the test fails, the
-connector stays off and the row says why.
+connector stays off and its card says why.
 
 **Updates:** any change to a URL, a host, auth or the tool list needs a new pull
 request with a higher `module_version`. A new host is reviewed like a new module.
@@ -580,16 +586,21 @@ paste it, or just your server URL, into **Agent > Connectors > Add connector**.
 A connector added that way:
 
 - fills in the title, URL, header name and description from your manifest;
-- shows your `read` marks as suggestions, but runs no tool without asking
-  until the trader sets it to Allow;
-- sends any other tool only after the trader approves a card showing the exact
-  arguments;
+- sorts its tools on the Permissions tab by your server's `readOnlyHint`, not
+  by your manifest: a tool annotated `readOnlyHint: true` is listed under
+  Read-only tools and every other tool under Write/delete tools, and a setting
+  made for a group applies to every tool listed in it, so annotate each tool
+  that only reads;
+- starts, like any new connector, with every tool on Allow, and the trader can
+  set the default or any single tool to Ask first or Blocked;
+- sends a tool set to Ask first only after the trader approves a card showing
+  the exact arguments;
 - never offers a trading action (section 6), and once your module is
   released, no tool it marks `hidden` on the same host;
 - shows no logo of yours.
 
-Your logo and your manifest's `read` trust apply only once the module is merged
-and released.
+Your logo, your manifest's `read` trust and its `read` and `write` grouping
+apply only once the module is merged and released.
 
 ---
 
@@ -644,7 +655,7 @@ No. Only connectors the OpenAlgo maintainers choose to ship as part of OpenAlgo
 No. PNG or WebP only, committed in the module and served by OpenAlgo.
 
 **Will OpenAlgo use our logo anywhere else?**
-No. Only on your connector's row and settings dialog.
+No. Only on your connector's card and page.
 
 **How do traders report a problem with our data?**
 Through your `support_email`. Problems with OpenAlgo itself go to OpenAlgo's
