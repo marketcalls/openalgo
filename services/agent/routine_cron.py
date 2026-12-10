@@ -72,14 +72,14 @@ class CronRule:
 def looks_like_cron(text: str) -> bool:
     """Whether ``text`` has the shape of a cron line, before its fields are checked.
 
-    Five fields of cron characters, the first three numbers or ``*``; or three
-    to seven such fields with a ``*`` among them, so a line with a field too
-    many or too few is refused as a cron line rather than as words.
+    Five fields of cron characters, the minute and hour numbers or ``*``; or
+    three to seven such fields with a ``*`` among them, so a line with a field
+    too many or too few is refused as a cron line rather than as words.
     """
     fields = text.split()
     if not 3 <= len(fields) <= 7 or not all(_FIELD_TEXT.match(field) for field in fields):
         return False
-    if not all(re.match(r"^[0-9*]", field) for field in fields[:3]):
+    if not all(re.match(r"^[0-9*]", field) for field in fields[:2]):
         return False
     return len(fields) == len(FIELDS) or "*" in text
 

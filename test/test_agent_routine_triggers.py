@@ -21,7 +21,7 @@ from blueprints import agent as agent_routes
 from database import agent_db
 from events.order_events import OrderPlacedEvent, OrderUpdateEvent
 from events.position_events import PositionClosedEvent
-from services.agent import clock_bell, live_turns, routine_calls, routines
+from services.agent import clock_bell, live_turns, routine_calls, routine_limits, routines
 from services.agent import routine_triggers as triggers
 from services.agent.tools.orders import AGENT_STRATEGY
 from services.agent.unattended import TurnStart
@@ -334,6 +334,25 @@ class TestWebhookCalls:
         status, body = post(routes, token, {"n": 3})
 
         assert status == 429 and body["message"] == routine_calls.LIMITED
+
+    def test_calls_past_the_daily_limit_are_skipped_and_the_trader_is_told_once(
+        self, routes: Any
+    ) -> None:
+        routine, token = made("webhook")
+        agent_db.update_routine(routine, USER, {"ai_runs_per_day": 1})
+        post(routes, token, {"n": 1})
+        routine_calls.start_waiting(Starter())
+
+        first = post(routes, token, {"n": 2})
+        second = post(routes, token, {"n": 3})
+
+        assert first == (429, {"status": "skipped", "message": routine_limits.reason(1)})
+        assert second[0] == 429
+        listing = agent_db.inbox_of(USER)
+        assert listing is not None
+        assert [line["text"] for line in listing.rows if line["kind"] == "failed"] == [
+            routine_limits.notice(1)
+        ]
 
     def test_a_body_declared_too_large_is_refused_before_it_is_read(self, routes: Any) -> None:
         _routine, token = made("webhook")
