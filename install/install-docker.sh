@@ -1058,7 +1058,7 @@ log "Installation Path: $INSTALL_PATH" "$BLUE"
 log "Container: openalgo-web" "$BLUE"
 if [ "$ENABLE_REMOTE_MCP" = "true" ]; then
     log "Remote MCP: Enabled at https://$DOMAIN/mcp" "$BLUE"
-    if $SUDO grep -qiE "^[[:space:]]*MCP_OAUTH_WRITE_SCOPE_ENABLED[[:space:]]*=[[:space:]]*['\"]?true" "$INSTALL_PATH/.env"; then
+    if $SUDO grep -qiE "^[[:space:]]*MCP_OAUTH_WRITE_SCOPE_ENABLED[[:space:]]*=[[:space:]]*['\"]?true['\"]?[[:space:]]*$" "$INSTALL_PATH/.env"; then
         log "Remote MCP order placement: On" "$BLUE"
     else
         log "Remote MCP order placement: Off (turn it on under Admin > Remote MCP)" "$BLUE"

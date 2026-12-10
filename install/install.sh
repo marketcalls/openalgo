@@ -1462,7 +1462,7 @@ log_message "Nginx Config: $NGINX_CONFIG_FILE" "$BLUE"
 log_message "SSL: Enabled with Let's Encrypt" "$BLUE"
 if [ "$ENABLE_REMOTE_MCP" = "true" ]; then
     log_message "Remote MCP: Enabled at https://$DOMAIN/mcp" "$BLUE"
-    if sudo grep -qiE "^[[:space:]]*MCP_OAUTH_WRITE_SCOPE_ENABLED[[:space:]]*=[[:space:]]*['\"]?true" "$OPENALGO_PATH/.env"; then
+    if sudo grep -qiE "^[[:space:]]*MCP_OAUTH_WRITE_SCOPE_ENABLED[[:space:]]*=[[:space:]]*['\"]?true['\"]?[[:space:]]*$" "$OPENALGO_PATH/.env"; then
         log_message "Remote MCP order placement: On" "$BLUE"
     else
         log_message "Remote MCP order placement: Off (turn it on under Admin > Remote MCP)" "$BLUE"
