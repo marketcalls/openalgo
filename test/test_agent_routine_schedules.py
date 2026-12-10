@@ -273,6 +273,17 @@ class TestEveryMinute:
         assert resumed is not None and resumed["runs_left"] == 2
         assert len(routines.next_times(resumed, NOW, 3)) == 2
 
+    def test_saving_the_same_schedule_keeps_the_runs_left(self) -> None:
+        routine = made("every minute, 3 times")
+        routines.run_due(Starter(), minute(0))
+        same = routines.checked({"schedule": "every minute, 3 times"}, creating=False)
+        other = routines.checked({"schedule": "every 2 minutes, 3 times"}, creating=False)
+
+        kept, _error = agent_db.update_routine(routine, USER, same)
+        assert kept is not None and kept["runs_left"] == 2
+        changed, _error = agent_db.update_routine(routine, USER, other)
+        assert changed is not None and changed["runs_left"] == 3
+
 
 @pytest.mark.usefixtures("store")
 class TestDailyLimit:

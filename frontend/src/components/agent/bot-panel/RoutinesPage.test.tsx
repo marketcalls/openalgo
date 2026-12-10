@@ -1,7 +1,15 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Routine, RoutineBotRef, RoutineRun, RoutineValues } from '@/api/agent'
+import type {
+  Routine,
+  RoutineBotRef,
+  RoutineRun,
+  RoutineSchedule,
+  RoutineScheduleWords,
+  RoutineValues,
+  SchedulePreview,
+} from '@/api/agent'
 import { renderWithQuery } from '@/test/queryRender'
 import { RoutinesPage } from './RoutinesPage'
 
@@ -13,7 +21,25 @@ const server = vi.hoisted(() => ({
   ran: [] as number[],
   replaced: [] as number[],
   refuse: null as string | null,
+  previewed: [] as Array<Partial<RoutineSchedule> | RoutineScheduleWords>,
+  previewRefuse: null as string | null,
 }))
+
+const EVERY_MARKET_MINUTE: SchedulePreview = {
+  schedule: {
+    kind: 'interval',
+    at: '09:15',
+    days: '1234567',
+    every_minutes: 1,
+    until: '15:30',
+    trading_days: true,
+    cron: '',
+    repeat: 0,
+  },
+  described: 'Every minute from 09:15 to 15:30 IST, on trading days',
+  next: ['2026-12-08T03:46:00+00:00', '2026-12-08T03:47:00+00:00', '2026-12-08T03:48:00+00:00'],
+  runs_per_day: 376,
+}
 
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
@@ -44,6 +70,11 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     server.replaced.push(id)
     return 'https://algo.example.com/agent/webhook/oaar_second'
   },
+  previewSchedule: async (schedule: Partial<RoutineSchedule> | RoutineScheduleWords) => {
+    server.previewed.push(schedule)
+    if (server.previewRefuse) throw new Error(server.previewRefuse)
+    return EVERY_MARKET_MINUTE
+  },
 }))
 
 function run(values: Partial<RoutineRun> = {}): RoutineRun {
@@ -56,6 +87,8 @@ function run(values: Partial<RoutineRun> = {}): RoutineRun {
     source: 'schedule',
     conversation_id: 40,
     outcome: null,
+    times: 1,
+    first_for: null,
     created_at: '2026-12-07T03:50:02+00:00',
     ...values,
   }
@@ -80,6 +113,10 @@ function routine(id: number, values: Partial<Routine> = {}): Routine {
     },
     enabled: true,
     options: { web_search: true, trading_enabled: false },
+    kind: 'ai',
+    ai_runs_per_day: 24,
+    ai_runs_today: 1,
+    runs_left: null,
     failures: 0,
     described: 'Weekdays at 09:20 IST, on trading days',
     next_at: '2026-12-08T03:50:00+00:00',
@@ -98,6 +135,8 @@ beforeEach(() => {
   server.ran = []
   server.replaced = []
   server.refuse = null
+  server.previewed = []
+  server.previewRefuse = null
 })
 
 function webhookRoutine(values: Partial<Routine> = {}): Routine {
@@ -198,6 +237,7 @@ describe('RoutinesPage', () => {
         trading_days: true,
       },
       options: { web_search: true, trading_enabled: false },
+      ai_runs_per_day: 24,
     })
     await waitFor(() => expect(screen.queryByRole('form')).toBeNull())
   })
@@ -274,6 +314,7 @@ describe('RoutinesPage', () => {
       task: 'Read the alert',
       trigger: 'webhook',
       options: { web_search: true, trading_enabled: false },
+      ai_runs_per_day: 24,
     })
     const address = await screen.findByRole('textbox', { name: 'Webhook address' })
     expect(address).toHaveValue('https://algo.example.com/agent/webhook/oaar_first')
@@ -350,6 +391,114 @@ describe('RoutinesPage', () => {
     const card = await screen.findByRole('article', { name: 'Alert desk' })
     expect(card).toHaveTextContent('Last: Skipped, Mon 7 Dec, 09:20 IST, by its webhook')
     expect(card).toHaveTextContent('the run before it was still answering')
+  })
+
+  it('adds a routine typed in words, with a live preview of when it runs', async () => {
+    renderPage()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Add a routine' }))
+    const form = screen.getByRole('form', { name: 'New routine' })
+    await userEvent.type(within(form).getByLabelText('Name'), 'Tape')
+    await userEvent.type(within(form).getByLabelText('What to do each run'), 'Read the tape')
+    await userEvent.click(within(form).getByRole('button', { name: 'Custom' }))
+    expect(within(form).queryByRole('button', { name: 'Sat' })).toBeNull()
+    await userEvent.type(
+      within(form).getByLabelText('When, in words or cron, IST'),
+      'every minute from 9:15 to 15:30'
+    )
+
+    await waitFor(() =>
+      expect(server.previewed.at(-1)).toEqual({
+        text: 'every minute from 9:15 to 15:30',
+        trading_days: true,
+      })
+    )
+    const preview = await within(form).findByLabelText('When it runs')
+    expect(preview).toHaveTextContent('Every minute from 09:15 to 15:30 IST, on trading days')
+    expect(preview).toHaveTextContent('Next: Tue 8 Dec, 09:16 IST; Tue 8 Dec, 09:17 IST')
+    expect(preview).toHaveTextContent(
+      "Comes due up to 376 times a day, so after 24 AI runs a day the rest of that day's are skipped."
+    )
+    const limit = within(form).getByLabelText('AI runs a day, at most')
+    await userEvent.clear(limit)
+    await userEvent.type(limit, '400')
+    expect(preview).toHaveTextContent('Comes due up to 376 times a day.')
+    await userEvent.click(within(form).getByRole('button', { name: 'Add routine' }))
+
+    await waitFor(() => expect(server.created).toHaveLength(1))
+    expect(server.created[0][1]).toMatchObject({
+      schedule: { text: 'every minute from 9:15 to 15:30', trading_days: true },
+      ai_runs_per_day: 400,
+    })
+  })
+
+  it('says what it reads when the words are not a schedule', async () => {
+    server.previewRefuse = "That is not a schedule OpenAlgo reads: try 'every 15m'."
+    renderPage()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Add a routine' }))
+    const form = screen.getByRole('form', { name: 'New routine' })
+    await userEvent.click(within(form).getByRole('button', { name: 'Custom' }))
+    await userEvent.type(within(form).getByLabelText('When, in words or cron, IST'), 'soon')
+
+    expect(
+      await within(form).findByText("That is not a schedule OpenAlgo reads: try 'every 15m'.")
+    ).toBeInTheDocument()
+  })
+
+  it('opens a cron routine in words, with the runs it has left', async () => {
+    server.routines = [
+      routine(4, {
+        schedule: {
+          kind: 'cron',
+          at: '',
+          days: '',
+          every_minutes: 0,
+          until: '',
+          trading_days: false,
+          cron: '0 8 * * MON-FRI',
+          repeat: 5,
+        },
+        described: 'Weekdays at 08:00 IST, stops after 5 runs',
+        runs_left: 3,
+      }),
+    ]
+    renderPage()
+
+    const card = await screen.findByRole('article', { name: 'Open check' })
+    expect(card).toHaveTextContent('Next: Tue 8 Dec, 09:20 IST, 3 runs left')
+    await userEvent.click(within(card).getByRole('button', { name: 'Edit Open check' }))
+    const form = screen.getByRole('form', { name: 'Edit Open check' })
+
+    expect(within(form).getByRole('button', { name: 'Custom' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    expect(within(form).getByLabelText('When, in words or cron, IST')).toHaveValue(
+      '0 8 * * MON-FRI, 5 times'
+    )
+  })
+
+  it('says when the daily limit on AI runs was reached and how many times in a row were skipped', async () => {
+    server.routines = [
+      routine(1, {
+        ai_runs_today: 24,
+        last_run: run({
+          status: 'skipped',
+          outcome: 'Skipped: it reached its limit of 24 AI runs for today.',
+          conversation_id: null,
+          times: 5,
+          first_for: '2026-12-07T03:46:00+00:00',
+        }),
+      }),
+    ]
+    renderPage()
+
+    const card = await screen.findByRole('article', { name: 'Open check' })
+    expect(card).toHaveTextContent('Last: Skipped 5 times in a row, Mon 7 Dec, 09:20 IST')
+    expect(card).toHaveTextContent(
+      'Reached its limit of 24 AI runs today, so its other runs today are skipped.'
+    )
   })
 
   it('deletes a routine only after asking', async () => {

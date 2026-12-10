@@ -4563,7 +4563,8 @@ def update_routine(
 ) -> tuple[dict | None, str | None]:
     """Change a routine's fields in ``values``, already checked; any change ends a run of failures.
 
-    Turning on a routine whose schedule made all its runs starts them again.
+    A schedule sent unchanged keeps the runs it has left, and turning on a
+    routine whose schedule made all its runs starts them again.
 
     Returns:
         ``(payload, error)``: :data:`ROUTINE_NOT_FOUND` for no such routine.
@@ -4572,6 +4573,8 @@ def update_routine(
         row = _owned_routine(routine_id, user_id)
         if row is None:
             return None, ROUTINE_NOT_FOUND
+        if "schedule" in values and values["schedule"] == row.schedule:
+            values = {key: value for key, value in values.items() if key != "runs_left"}
         for field in (
             "name",
             "task",
