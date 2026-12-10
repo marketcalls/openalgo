@@ -16,7 +16,7 @@ from werkzeug.exceptions import NotFound
 
 from blueprints.react_app import react_bp
 from database import agent_db
-from services.agent import routine_calendar, routine_undo, routines
+from services.agent import routine_calendar, routine_limits, routine_undo, routines
 
 pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
 
@@ -27,6 +27,8 @@ NOW = routine_tests.NOW
 HOLIDAY = routine_tests.HOLIDAY
 WEEKDAYS_0920 = routine_tests.WEEKDAYS_0920
 tool = routine_tests.tool
+#: 11:00 IST on the day of NOW, the time LATER_ONCE runs.
+LATER_ONCE_AT = NOW + timedelta(minutes=60)
 #: 09:00 IST on the day of NOW, an hour before it.
 PASSED_ONCE = {"kind": "once", "at": "2026-12-07 09:00"}
 LATER_ONCE = {"kind": "once", "at": "2026-12-07 11:00"}
@@ -169,7 +171,9 @@ class TestUndo:
         assert stored(routine_id)["task"] == "Check my positions"
         assert agent_db.routine_search_words(routine_id, USER) == ""
 
-    def test_undo_of_a_switch_puts_back_the_runs_a_repeat_had_left(self, routes: Any) -> None:
+    def test_undo_of_a_switch_never_gives_a_used_up_repeat_its_runs_again(
+        self, routes: Any
+    ) -> None:
         routine_id = made({**WEEKDAYS_0920, "repeat": 3})
         agent_db.db_session.query(agent_db.AgRoutine).filter_by(id=routine_id).update(
             {"enabled": False, "runs_left": 0}
@@ -200,9 +204,9 @@ class TestUndo:
         patch(routes, routine_id, {"name": "Close check"})
         write = agent_db.undo_routine_change
 
-        def after_a_competing_change(*args: Any) -> Any:
+        def after_a_competing_change(*args: Any, **kwargs: Any) -> Any:
             agent_db.update_routine(routine_id, USER, {"task": "Check my orders"})
-            return write(*args)
+            return write(*args, **kwargs)
 
         monkeypatch.setattr(agent_db, "undo_routine_change", after_a_competing_change)
 
@@ -211,6 +215,105 @@ class TestUndo:
         assert status == 409 and body["message"] == agent_db.ROUTINE_CHANGED_SINCE
         kept = stored(routine_id)
         assert (kept["name"], kept["task"]) == ("Close check", "Check my orders")
+
+    def test_undo_after_a_run_of_a_repeat_never_gives_the_run_back(self, routes: Any) -> None:
+        routine_id = made({**WEEKDAYS_0920, "repeat": 3})
+        status, body = patch(
+            routes, routine_id, {"schedule": {**WEEKDAYS_0920, "at": "15:00", "repeat": 3}}
+        )
+        assert status == 200 and body["data"]["runs_left"] == 3
+        agent_db.spend_routine_run(routine_id)
+
+        assert undo(routes, routine_id)[0] == 200
+
+        kept = stored(routine_id)
+        assert (kept["schedule"]["at"], kept["runs_left"], kept["enabled"]) == ("09:20", 2, True)
+
+    def test_undo_never_gives_a_repeat_more_runs_than_it_had_before_the_change(
+        self, routes: Any
+    ) -> None:
+        routine_id = made({**WEEKDAYS_0920, "repeat": 3})
+        agent_db.spend_routine_run(routine_id)
+        agent_db.spend_routine_run(routine_id)
+        patch(routes, routine_id, {"schedule": {**WEEKDAYS_0920, "repeat": 5}})
+
+        assert undo(routes, routine_id)[0] == 200
+
+        kept = stored(routine_id)
+        assert (kept["schedule"]["repeat"], kept["runs_left"]) == (3, 1)
+
+    def test_undo_is_refused_once_the_clock_used_up_the_repeat(self, routes: Any) -> None:
+        routine_id = made({**WEEKDAYS_0920, "repeat": 2})
+        patch(routes, routine_id, {"name": "Close check"})
+        agent_db.spend_routine_run(routine_id)
+        agent_db.spend_routine_run(routine_id)
+
+        status, body = undo(routes, routine_id)
+
+        assert status == 409 and body["message"] == routine_undo.FINISHED
+        kept = stored(routine_id)
+        assert (kept["name"], kept["enabled"], kept["runs_left"]) == ("Close check", False, 0)
+
+    @pytest.mark.parametrize("settled", [True, False], ids=["ran", "running"])
+    def test_undo_is_refused_after_a_one_time_routine_ran(self, routes: Any, settled: bool) -> None:
+        routine_id = made(LATER_ONCE)
+        patch(routes, routine_id, {"name": "Expiry plan"})
+        claimed = agent_db.claim_routine_run(
+            routine_id, USER, LATER_ONCE_AT, "starting", source="schedule"
+        )
+        assert claimed is not None
+        if settled:
+            agent_db.settle_routine_run(claimed, routine_id, "started", started_at=LATER_ONCE_AT)
+            agent_db.finish_once_routine(routine_id)
+
+        status, body = undo(routes, routine_id)
+
+        assert status == 409 and body["message"] == routine_undo.FINISHED
+        assert stored(routine_id)["name"] == "Expiry plan"
+
+    def test_undo_after_the_limit_was_reached_today_keeps_the_day_counted(
+        self, routes: Any
+    ) -> None:
+        routine_id = made(ai_runs_per_day=5)
+        patch(routes, routine_id, {"ai_runs_per_day": 2})
+        for minute in (1, 2):
+            started = NOW - timedelta(minutes=minute)
+            claimed = agent_db.claim_routine_run(
+                routine_id, USER, started, "starting", source="schedule"
+            )
+            assert claimed is not None
+            agent_db.settle_routine_run(claimed, routine_id, "started", started_at=started)
+        assert agent_db.mark_routine_capped(routine_id, "2026-12-07")
+
+        assert undo(routes, routine_id)[0] == 200
+
+        assert stored(routine_id)["ai_runs_per_day"] == 5
+        capped_on = (
+            agent_db.db_session.query(agent_db.AgRoutine.capped_on)
+            .filter_by(id=routine_id)
+            .scalar()
+        )
+        assert capped_on == "2026-12-07"
+        assert routine_limits.runs_today(routine_id, NOW) == 2
+
+    def test_a_run_the_clock_counts_while_undo_checks_is_kept(
+        self, routes: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        routine_id = made({**WEEKDAYS_0920, "repeat": 3})
+        patch(routes, routine_id, {"name": "Close check"})
+        write = agent_db.undo_routine_change
+
+        def after_a_run(*args: Any, **kwargs: Any) -> Any:
+            agent_db.spend_routine_run(routine_id)
+            return write(*args, **kwargs)
+
+        monkeypatch.setattr(agent_db, "undo_routine_change", after_a_run)
+
+        status, body = undo(routes, routine_id)
+
+        assert status == 409 and body["message"] == agent_db.ROUTINE_CHANGED_SINCE
+        kept = stored(routine_id)
+        assert (kept["name"], kept["runs_left"]) == ("Close check", 2)
 
     def test_undo_never_brings_back_a_time_that_has_passed(self, routes: Any) -> None:
         routine_id = made(PASSED_ONCE)

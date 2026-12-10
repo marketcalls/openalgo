@@ -751,8 +751,8 @@ class AgRoutine(Base):
     trader is told once a day (see ``routine_limits``). ``runs_left`` counts
     down a schedule's ``repeat``; None for no end. ``undo`` holds what the
     Automations page's last change replaced, ``{"before": {field: value},
-    "at": updated_at}``, until any other change clears it (see
-    ``routine_undo``).
+    "at": updated_at, "on": enabled after it, "left": runs_left before it}``,
+    until any other change clears it (see ``routine_undo``).
 
     SECURITY: ``search_words`` are the only words a run's web searches are
     built from, so they hold only what the trader typed: the task typed on the
@@ -4579,6 +4579,16 @@ _ROUTINE_FIELDS = (
     "ai_runs_per_day",
     "runs_left",
 )
+_UNDOABLE_FIELDS = (
+    "name",
+    "task",
+    "search_words",
+    "schedule",
+    "event",
+    "enabled",
+    "options",
+    "ai_runs_per_day",
+)
 
 
 def update_routine(
@@ -4593,8 +4603,10 @@ def update_routine(
         routine_id: The routine.
         user_id: Its owner.
         values: The checked fields to set.
-        undoable: Keep the fields this change replaces, so the Automations
-            page can put them back; any other change forgets them.
+        undoable: Keep the fields this change replaces that a person edits,
+            so the Automations page can put them back, with whether the change
+            left the routine on and the runs it had left before it, which undo
+            compares and never writes back. Any other change forgets them.
 
     Returns:
         ``(payload, error)``: :data:`ROUTINE_NOT_FOUND` for no such routine.
@@ -4611,12 +4623,23 @@ def update_routine(
                 setattr(row, field, values[field])
         if values.get("enabled") is True and row.runs_left == 0 and "runs_left" not in values:
             row.runs_left = (row.schedule or {}).get("repeat") or None
-        replaced = {field: value for field, value in before.items() if getattr(row, field) != value}
+        replaced = {
+            field: before[field]
+            for field in _UNDOABLE_FIELDS
+            if getattr(row, field) != before[field]
+        }
         row.failures = 0
         row.failed_at = None
         row.updated_at = utcnow()
         row.undo = (
-            {"before": replaced, "at": _iso(row.updated_at)} if undoable and replaced else None
+            {
+                "before": replaced,
+                "at": _iso(row.updated_at),
+                "on": row.enabled,
+                "left": before["runs_left"],
+            }
+            if undoable and replaced
+            else None
         )
         db_session.commit()
         return routine_to_dict(row), None
@@ -4639,22 +4662,54 @@ def routine_undo(routine_id: int, user_id: str) -> tuple[dict | None, dict | Non
         return None, None
 
 
-def undo_routine_change(
-    routine_id: int, user_id: str, undo: Mapping[str, Any]
-) -> tuple[dict | None, str | None]:
-    """Put back the fields in ``undo``, only while the routine is as that change left it.
+def undoable_before(undo: Mapping[str, Any]) -> dict[str, Any]:
+    """The fields a page change replaced that undo may write back."""
+    return {field: value for field, value in undo["before"].items() if field in _UNDOABLE_FIELDS}
 
-    The write is one compare-and-set on ``updated_at`` and a kept ``undo``,
-    so a change that lands after ``undo`` was read is never overwritten.
+
+def scheduled_runs_since(routine_id: int, since: datetime) -> int | None:
+    """How many of a routine's due times the clock took since ``since``; None when unread."""
+    try:
+        return int(
+            db_session.query(func.count(AgRoutineRun.id))
+            .filter(
+                AgRoutineRun.routine_id == routine_id,
+                AgRoutineRun.source == "schedule",
+                AgRoutineRun.created_at >= since.astimezone(UTC).replace(tzinfo=None),
+            )
+            .scalar()
+            or 0
+        )
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not count the runs of routine %s", routine_id)
+        return None
+
+
+def undo_routine_change(
+    routine_id: int,
+    user_id: str,
+    undo: Mapping[str, Any],
+    values: Mapping[str, Any],
+    *,
+    enabled: bool,
+    runs_left: int | None,
+) -> tuple[dict | None, str | None]:
+    """Write ``values`` back, only while the routine is as ``undo``'s change left it.
+
+    The write is one compare-and-set on ``updated_at``, a kept ``undo`` and the
+    switch and runs left as the caller read them, so neither a change nor a run
+    the clock counts after the read is ever overwritten.
 
     Returns:
         ``(payload, error)``: :data:`ROUTINE_CHANGED_SINCE` when it changed since.
     """
     try:
-        before = {
-            field: value for field, value in undo["before"].items() if field in _ROUTINE_FIELDS
-        }
+        written = {field: value for field, value in values.items() if field in _ROUTINE_FIELDS}
         changed_at = datetime.fromisoformat(undo["at"]).replace(tzinfo=None)
+        left_as_read = (
+            AgRoutine.runs_left.is_(None) if runs_left is None else AgRoutine.runs_left == runs_left
+        )
         restored = (
             db_session.query(AgRoutine)
             .filter(
@@ -4662,10 +4717,12 @@ def undo_routine_change(
                 AgRoutine.user_id == user_id,
                 AgRoutine.undo.isnot(None),
                 AgRoutine.updated_at == changed_at,
+                AgRoutine.enabled.is_(enabled),
+                left_as_read,
             )
             .update(
                 {
-                    **{getattr(AgRoutine, field): value for field, value in before.items()},
+                    **{getattr(AgRoutine, field): value for field, value in written.items()},
                     AgRoutine.undo: None,
                     AgRoutine.failures: 0,
                     AgRoutine.failed_at: None,
