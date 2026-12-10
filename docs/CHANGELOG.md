@@ -23,8 +23,12 @@ fix, live in [docs/releases](releases/).
   for the run, which stops working when it ends, so the script never sees
   your API key. A webhook's or an event's details are in
   `openalgo_routine.call`. The script gets no environment variables of
-  OpenAlgo's and runs in a temporary folder of its own. What it printed is
-  shown as the routine's output, never as the bot's own words.
+  OpenAlgo's and runs in a temporary folder of its own. It reaches OpenAlgo
+  where the MCP server does (`MCP_LOOPBACK_URL`, then `HOST_SERVER`), so it
+  works on a native install, whose gunicorn listens on a Unix socket only.
+  What it printed is shown as the routine's output, never as the bot's own
+  words. Code holding an invisible character that reorders how text reads
+  (Trojan Source) is refused, with its line.
 - **Each run has limits.** It stops after 60 seconds unless you set 5 to 900,
   and whenever it ends, everything it started stops with it. Output past 1 MB
   stops it as soon as it passes, and so does memory past
@@ -46,14 +50,19 @@ fix, live in [docs/releases](releases/).
   the run's result lists every one with what became of it, even when the run
   then fails. Smart, split, options and new GTT orders are refused, because
   the agent's limits cannot check them, and so is an order whose quote, or a
-  new order when the funds, cannot be read. Without Places orders, an order
+  new order that buys when the funds, cannot be read; a sell is never held
+  back by an unread balance. The funds are read once a run. Without Places
+  orders, an order
   call is refused and the run says why; turning it off stops a running run's
   next order. Run now, webhook and event runs never place orders, and
   neither does a run that starts more than 5 minutes after its time. Changing
   the code turns Places orders off until you confirm the new code. A bot can
-  write code for you in a chat: its approval card shows the whole code, and
-  only the page can approve it, never Telegram or WhatsApp. Only you can turn
-  on Places orders, on this page. This code runs on this computer with
+  write code for you in a chat: its approval card shows the whole code, its
+  long lines wrapped, and only the page can approve it, never Telegram or
+  WhatsApp. New code for an automation is shown with its schedule, task and
+  time limit as saved. Only you can turn on Places orders, on this page, and a
+  bot cannot resume a paused automation that places orders on its own without
+  asking you first. This code runs on this computer with
   OpenAlgo's access, so approve only code you have read.
 - **Check then AI wakes the bot only when there is something to see.** A
   cheap check runs on each scheduled time for free, and the bot wakes, with

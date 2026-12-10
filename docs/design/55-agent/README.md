@@ -3790,12 +3790,22 @@ thread.
   new temporary folder outside the install that is its working directory,
   `HOME` and `TEMP`, and is removed when it ends (tried again for a few
   seconds on Windows, where a file still open holds it). SECURITY: its
-  environment is `PATH` and `SYSTEMROOT` and its own folder, nothing else;
-  what it is handed (its run key, `host`, `routine`, `name`, `source`,
-  `scheduled_for` and `call`) is one JSON line on its stdin, read once by the
-  bootstrap into the `openalgo_routine` module, whose `client()` is the
-  `openalgo` package's `api` with that key. No run key is ever in a process's
-  environment, so no other process of the user reads it there.
+  environment is `PATH` and `SYSTEMROOT`, its own folder, the numeric
+  libraries' thread counts (`OPENBLAS_NUM_THREADS`, `OMP_NUM_THREADS`,
+  `MKL_NUM_THREADS`, `NUMEXPR_NUM_THREADS`, `NUMBA_NUM_THREADS`, passed as
+  the systemd unit sets them and 1 when unset) and the run's random marker
+  `OPENALGO_ROUTINE_RUN`, nothing else; what it is handed (its run key,
+  `host`, `routine`, `name`, `source`, `scheduled_for` and `call`) is one JSON
+  line on its stdin, read once by the bootstrap into the `openalgo_routine`
+  module, whose `client()` is the `openalgo` package's `api` with that key. No
+  run key is ever in a process's environment, so no other process of the user
+  reads it there. `host` is `utils.loopback.loopback_url()`, the address MCP
+  calls back on too: `MCP_LOOPBACK_URL`, then `HOST_SERVER` (a native install
+  binds gunicorn to a Unix socket only, so the address nginx serves is the one
+  that answers), then `127.0.0.1` at `FLASK_PORT`. Code holding a character
+  that reorders how text is shown (U+202A to U+202E, U+2066 to U+2069,
+  U+200E, U+200F, U+061C: Trojan Source) is refused with its line, so the code
+  a trader reads is the code that runs.
 - **Limits**: a run stops after `time_limit` seconds, 60 unless set, 5 to
   900 (a quarter of the strategy host's CPU hour). Real threads read its
   stdout and stderr through pipes and count every byte, so a run that prints
@@ -3807,12 +3817,19 @@ thread.
   host sets them, so the script cannot raise it. However the run ends, by
   itself or stopped, everything it started is killed: on Windows each run is
   in a Job Object (kill on close, at most 256 processes at once) that is
-  ended; on POSIX it leads a session whose process group is killed while its
-  first process is still unreaped (by `os.waitid` with `WNOWAIT`; Python
-  3.12 on macOS lacks it, and there the group is killed just after), and
-  every descendant the memory poll saw is killed too. Known limit: on Linux
-  and macOS a process that starts a session of its own before the next poll
-  (every half second) leaves the group unseen. `RLIMIT_NPROC` counts every
+  ended. Its first process starts suspended (`CREATE_SUSPENDED`) and is
+  resumed only once it is in the job, because a venv's `python.exe` is a
+  launcher that starts the real interpreter at once and would otherwise
+  escape a job assigned a moment later; a run that cannot be put in a job does
+  not run. On POSIX it leads a session whose process group is killed while
+  its first process is still unreaped (by `os.waitid` with `WNOWAIT`; Python
+  3.12 on macOS lacks it, and there the group is killed just after), every
+  descendant the memory poll saw is killed too, and so is every process of
+  the user whose environment carries the run's marker, which finds one that
+  started a session of its own. Known limit: code that clears its environment
+  and starts a session of its own before the next poll (every half second)
+  escapes, as does code that asks another service (WMI, cron, systemd) to
+  start a process; see the open risk below. `RLIMIT_NPROC` counts every
   process of the OS user (every thread on Linux), so it is set to what the
   user runs as the run starts plus 256: a desktop session or a macOS runner
   already runs more than 256, and a flat 256 would let a run start none.
@@ -3824,7 +3841,7 @@ thread.
   last line of its error, or its exit code. The third failure in a row leaves
   one inbox line (kind `failed`, so the alert channels get it) with the last
   reason; a good run starts the count again.
-- **Run keys** (`routine_keys.py`): each run's `OPENALGO_API_KEY` is a key of its
+- **Run keys** (`routine_keys.py`): each run's API key is a key of its
   own (`oarun_` and 32 random bytes), kept in memory by its SHA-256 and ended
   when the run ends (or five seconds past its time limit). SECURITY: a gate on
   `/api/v1`, ahead of the device gate, takes a run key from the body or the
@@ -3853,8 +3870,12 @@ thread.
   the account's key and, unlike a chat's, fail closed: a chat's order was
   approved by the trader and the broker checks it again, but no one approved
   these, so a new or changed order whose quote cannot be read is refused
-  (`quote_unread`), and so is a new order when the funds cannot be read
-  (`funds_unread`). Each run has a guard of its
+  (`quote_unread`), and so is a new order with a buy leg when the funds cannot
+  be read (`funds_unread`). A sell needs no funds in the guard, so an exit is
+  never held back by an unread balance. The funds are read once a run, the
+  first time a buy needs them (`routine_orders.run_reads`), to spare the
+  broker's rate limits; the broker checks every order's margin again. Each
+  run has a guard of its
   own (`routine-run-<random>`), so `max_orders_per_session` counts one run's
   orders; it is dropped when the run ends. A claim is kept when the endpoint
   answers `success` and given back when it does not. `placeorder`,
@@ -3866,9 +3887,11 @@ thread.
   OpenAlgo's access. The script runs as the same OS user as OpenAlgo, so it
   can read what that user can read, the database and `.env` included; the
   minimal environment and the run key narrow what the script is handed, not
-  what hostile code could do. That is why only code the trader wrote or
-  approved on a card showing the whole code runs, a chat app never approves
-  it, and placing orders needs the trader's reading on the page.
+  what hostile code could do, and hostile code can clear its marker or ask
+  another service to start a process the kill never reaches. That is why only
+  code the trader wrote or approved on a card showing the whole code runs, a
+  chat app never approves it, and placing orders needs the trader's reading
+  on the page.
 - **Places orders** (SECURITY, `routine_kinds.order_refusal`): a code run may
   place orders only when the routine is `code`, its `options` have
   `may_trade`, `approved_code` is the SHA-256 of its code as it is now, its
@@ -3895,9 +3918,20 @@ thread.
   code runs on this computer with OpenAlgo's access."; code past 20,000
   characters, a text past 2,000 or a field of the wrong type is named in
   `missing`, which keeps Approve off. Telegram and WhatsApp never approve it:
-  they offer Deny and say "Open OpenAlgo to read and approve this code". It
-  never turns on Places orders, and new code from a chat turns it off. New
-  code for a page watch is refused: it has no code.
+  they offer Deny and say "Open OpenAlgo to read and approve this code". The
+  card wraps long lines, so text padded past the edge cannot hide. New code
+  for a routine keeps that routine's name, task, kind and trigger, so its card
+  shows those as stored, with the time limit the call sets or else the stored
+  one, and a routine that cannot be read keeps Approve off; the tool's answer
+  says that only the code changed when the call asked for more. It never
+  turns on Places orders, and new code from a chat turns it off. New code for
+  a page watch is refused: it has no code. SECURITY: a bot never turns its
+  own trading back on: `routine_manage("resume")` refuses a routine set to
+  place orders no one approves (`routines.places_orders_unasked`, code with
+  Places orders on or an AI routine that trades on its own) and names
+  `routine_resume`, which asks the trader first on a card showing the routine
+  as stored and the orders it places; a chat app may approve that one, since
+  everything it does is shown. Engines leave both asking tools out.
   `routine_manage(..., watch_url)` makes a page watch. Both teach the choice:
   code for deterministic work, a check for watching, AI for judgement and web
   research.
