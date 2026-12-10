@@ -3,14 +3,16 @@
 ``minute hour day-of-month month day-of-week``, as in a crontab. Each field is
 ``*``, a number, a range ``a-b``, a step ``*/n``, ``a-b/n`` or ``a/n``, or a
 comma list of those. Months take ``JAN`` to ``DEC`` and weekdays ``SUN`` to
-``SAT`` as well as numbers, where ``0`` and ``7`` are both Sunday. As in a
-crontab, when both the day of the month and the weekday are restricted a day
-that matches either runs. Seconds, years, ``L``, ``W``, ``#`` and ``@`` macros
-are refused, so the finest step is one minute.
+``SAT`` as well as numbers, where ``0`` and ``7`` are both Sunday. ``L`` in the
+day of the month, alone or in its list, is the month's last day, whatever its
+length. As in a crontab, when both the day of the month and the weekday are
+restricted a day that matches either runs. Seconds, years, ``W``, ``#`` and
+``@`` macros are refused, so the finest step is one minute.
 """
 
 from __future__ import annotations
 
+import calendar
 import re
 from dataclasses import dataclass
 from datetime import date, time
@@ -29,6 +31,8 @@ _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct",
 _WEEKDAYS = ("sun", "mon", "tue", "wed", "thu", "fri", "sat")
 _FIELD_TEXT = re.compile(r"^[A-Za-z0-9*,/-]+$")
 _ITEM = re.compile(r"^(?P<span>\*|[a-z0-9]+(?:-[a-z0-9]+)?)(?:/(?P<step>\d+))?$")
+_MONTH_DAY = 2
+_LAST_DAY = "l"
 
 
 class CronRefusal(ValueError):
@@ -48,6 +52,7 @@ class CronRule:
         weekdays: ISO weekdays, 1 Monday to 7 Sunday.
         any_month_day: Whether the day-of-month field starts with ``*``.
         any_weekday: Whether the weekday field starts with ``*``.
+        last_day: Whether the day-of-month field holds ``L``, the month's last day.
 
     As in a crontab, a day matches both day fields when either starts with
     ``*`` (``*/2`` included), and either of them otherwise.
@@ -61,6 +66,7 @@ class CronRule:
     weekdays: frozenset[int]
     any_month_day: bool
     any_weekday: bool
+    last_day: bool = False
 
     @property
     def both_days(self) -> bool:
@@ -71,11 +77,16 @@ class CronRule:
         """Whether the rule has times on ``day``."""
         if day.month not in self.months:
             return False
-        by_date = day.day in self.month_days
+        last = calendar.monthrange(day.year, day.month)[1]
+        by_date = day.day in self.month_days or (self.last_day and day.day == last)
         by_weekday = day.isoweekday() in self.weekdays
         if self.both_days:
             return by_date and by_weekday
         return by_date or by_weekday
+
+    def days_in(self, month: int) -> list[int]:
+        """The days of the month the rule names that ``month`` has in some year, earliest first."""
+        return sorted(day for day in self.month_days if day <= _LONGEST_MONTH[month - 1])
 
     def has_a_day(self) -> bool:
         """Whether some date, in some year, matches the rule; 31 February never does.
@@ -84,7 +95,7 @@ class CronRule:
         some year, 29 February included, so only the months and days of the
         month the rule allows can leave it no date.
         """
-        if not self.both_days:
+        if not self.both_days or (self.last_day and self.months):
             return True
         return any(
             day <= _LONGEST_MONTH[month - 1] for month in self.months for day in self.month_days
@@ -159,7 +170,8 @@ def _item(raw: str, index: int) -> set[int]:
 def _field(raw: str, index: int) -> frozenset[int]:
     values: set[int] = set()
     for item in raw.split(","):
-        values |= _item(item, index)
+        if index != _MONTH_DAY or item != _LAST_DAY:
+            values |= _item(item, index)
     return frozenset(values)
 
 
@@ -187,4 +199,5 @@ def parse(text: str) -> CronRule:
         weekdays=frozenset(7 if day in (0, 7) else day for day in weekdays),
         any_month_day=fields[2].startswith("*"),
         any_weekday=fields[4].startswith("*"),
+        last_day=_LAST_DAY in fields[_MONTH_DAY].split(","),
     )

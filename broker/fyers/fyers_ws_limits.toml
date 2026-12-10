@@ -1,0 +1,34 @@
+# Fyers market data WebSocket limits for each API plan.
+#
+# The plan is the one chosen on Broker Configuration (Standard until one is
+# chosen). Read by broker/fyers/streaming/fyers_plan_limits.py once per
+# websocket proxy process: restart the proxy (or the app) after editing.
+# A missing or invalid file stops the Fyers feed from starting, with the
+# problem named in the log, rather than streaming with guessed limits.
+#
+# Data Socket limits are per user, across all connections together (Fyers
+# Plans & Limits). max_connections is how many sockets the total may be
+# spread over. Fyers documents no number for it and says to keep one Data
+# Socket instance, so both plans ship with 1. Raising it never raises
+# total_symbols.
+#
+# The [plan.tbt] table is the 50-level depth (TBT) socket. Leave it out to
+# apply no TBT cap.
+
+schema_version = 1
+
+[standard]
+total_symbols = 100
+max_connections = 1
+
+[standard.tbt]
+max_connections = 1
+symbols_per_connection = 1
+
+[prime]
+total_symbols = 5000
+max_connections = 1
+
+[prime.tbt]
+max_connections = 3
+symbols_per_connection = 5

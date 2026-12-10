@@ -8,6 +8,185 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent automations: Code, AI, or Check then AI
+
+- **Choose what an automation runs.** A new automation asks first: Code, AI,
+  or Check then AI. AI is what automations did until now, a turn of the bot
+  each run with web search and fetch as its engine allows. The kind is set
+  when it is made.
+- **Code runs your Python with no AI at all.** Write it in the strategy pages'
+  editor. It runs on its schedule, its webhook or its event, and what it
+  prints is sent to you the way a routine's answer is: a chat, the inbox, and
+  your bot's Telegram or WhatsApp. Printing nothing sends nothing, and quiet
+  runs share one line in the run history. Code costs no AI run.
+  `openalgo_routine.client()` is the openalgo package's client with a key made
+  for the run, which stops working when it ends, so the script never sees
+  your API key. A webhook's or an event's details are in
+  `openalgo_routine.call`. The script gets no environment variables of
+  OpenAlgo's and runs in a temporary folder of its own. It reaches OpenAlgo
+  where the MCP server does (`MCP_LOOPBACK_URL`, then `HOST_SERVER`), so it
+  works on a native install, whose gunicorn listens on a Unix socket only.
+  What it printed is shown as the routine's output, never as the bot's own
+  words. Code holding an invisible character that reorders how text reads
+  (Trojan Source) is refused, with its line.
+- **Each run has limits.** It stops after 60 seconds unless you set 5 to 900,
+  and whenever it ends, everything it started stops with it. Output past 1 MB
+  stops it as soon as it passes, and so does memory past
+  `STRATEGY_MEMORY_LIMIT_MB` (1,024 MB unless set). A run still going makes
+  the next time skip. Saving code with a syntax error is
+  refused with its line number. After three failed runs in a row you get one
+  inbox line saying so, with the last reason.
+- **Code may place orders, only if you let it.** Turn on Places orders for a
+  scheduled code automation and the page shows you its code to read and
+  confirm first. Its orders then go through the same checks as every order
+  the bot places in a chat: agent trading must be on and the bot allowed to
+  place orders (a paper bot's code places none), and the agent's kill switch,
+  analyzer-only rule, allowed symbols, exchanges and products, quantity,
+  value and price limits, funds check, duplicate window and bulk-close switch
+  all apply, read again for every order. Then the usual API checks hold:
+  Semi-Auto holds each order in the Action Center for your approval, and the
+  Analyzer keeps them in the Sandbox. At most 10 order calls a run, each leg
+  of a basket counted as one, each tagged `OpenAlgo Routine <number>`, and
+  the run's result lists every one with what became of it, even when the run
+  then fails. Smart, split, options and new GTT orders are refused, because
+  the agent's limits cannot check them, and so is an order whose quote, or a
+  new order that buys when the funds, cannot be read; a sell is never held
+  back by an unread balance. The funds are read once a run. Without Places
+  orders, an order
+  call is refused and the run says why; turning it off stops a running run's
+  next order. Run now, webhook and event runs never place orders, and
+  neither does a run that starts more than 5 minutes after its time. Changing
+  the code turns Places orders off until you confirm the new code. A bot can
+  write code for you in a chat: its approval card shows the whole code, its
+  long lines wrapped, and only the page can approve it, never Telegram or
+  WhatsApp. New code for an automation is shown with its schedule, task and
+  time limit as saved. Only you can turn on Places orders, on this page, and a
+  bot cannot resume a paused automation that places orders on its own without
+  asking you first. This code runs on this computer with
+  OpenAlgo's access, so approve only code you have read.
+- **Check then AI wakes the bot only when there is something to see.** A
+  cheap check runs on each scheduled time for free, and the bot wakes, with
+  what the check found, only when it says so. Only woken runs count toward
+  the daily AI-run limit. A woken bot never trades on its own: its orders
+  wait for your approval. Its last printed line decides: `{"wake": true,
+  "context": "..."}` wakes the bot with the context and `{"wake": false}` does
+  not; without such a line, printing nothing wakes nobody and printing
+  anything wakes the bot with it.
+- **Watch a page.** A ready-made check reads a public web page on schedule and
+  wakes the bot only when its words change, with the lines that changed. The
+  first read is kept quietly. Addresses on your own network are refused, and
+  from a chat the bot can watch only an address you typed.
+- **The card shows the kind**, the code or the check, the last output with its
+  orders, and a Places orders badge.
+- **An AI routine that trades on its own asks when it starts late.** A run
+  that starts more than 5 minutes after its time, after a restart or a busy
+  moment, waits for your approval for each order, and its first message says
+  why.
+- **A card shows only your own automation.** A bot's card to replace an
+  automation's code or resume it shows one of yours made by that chat's bot;
+  any other says "No routine #N of yours" and cannot be approved. On Telegram
+  and WhatsApp a resume also names the automation's kind and schedule as
+  saved. A code run that cannot be started frees its slot at once, and a
+  desktop install that changed `FLASK_PORT` but kept `HOST_SERVER` at
+  `127.0.0.1:5000` sends its code runs to the right port.
+- **Upgrade:** run `cd upgrade && uv run migrate_all.py` as usual (Docker runs
+  it at start). `migrate_agent.py` adds `code`, `check_spec`, `check_state`,
+  `time_limit` and `approved_code` to `ag_routine`, and `ai`, `output`,
+  `errors`, `duration_ms` and `orders` to `ag_routine_run`. Existing routines
+  stay AI routines and their runs keep counting as AI runs.
+
+### Agent engines: safety-tested again by themselves after an update
+
+- **An engine that updated itself is tested again without you.** An engine
+  answers no chat once its program changes, until it passes the safety test
+  again, so a Claude Code that updated itself overnight used to wait for you
+  to press Test in the morning. OpenAlgo now notices the update within about
+  15 seconds, or at once when a chat is refused for it, and runs the same
+  test the Test button runs, on the engine's own sign-in. It runs only for an
+  engine that is on for chats, passed its test before and is signed in, one
+  engine at a time, never beside a chat on that engine, and at most once for
+  each new version.
+- **What you see.** While it runs, the engine's card reads "Testing after an
+  update", and a chat on it says "Claude Code was updated and is being
+  safety-tested again. Try again in a minute." A pass puts one quiet line on
+  the card and the engine answers again. A fail switches the engine off for
+  chats, as a failed Test does. A test that could not finish keeps chats
+  refused. Either leaves one Inbox line saying what to do, with a link to
+  the engine settings, and Telegram or WhatsApp show it as from the engine
+  safety test. A test cut short by OpenAlgo restarting leaves nothing and
+  runs again after the restart.
+- **Nothing is relaxed.** An engine still answers only once the program it
+  runs now has passed the test, the test has the same tools and limits as
+  the Test button's, and a program that changes while it is tested is not
+  saved as passed.
+- **The setting** "Re-test engines automatically after they update", under
+  Engines in Agent settings, is on by default. Off, an updated engine waits
+  for your Test, as before.
+- **Each safety test is counted in the month's usage**, the Test button's
+  too, as an engine safety test.
+
+### Agent automations: one page for a bot's schedules, webhooks and events
+
+- **Routines move to an Automations page.** Open it from Automations in the
+  chat sidebar or from the Automations row in a bot's details. It shows one
+  bot at a time, with a picker to switch, and lists every schedule, webhook
+  and event routine with its rule in words, its next time and an on/off
+  switch. A one-time routine whose time has passed reads Done and has no
+  switch; edit it to pick a new time and it turns on again. One whose time
+  came while it could not start (every stream busy, say) reads Waiting to
+  start, keeps its switch and Pause, and is tried until 12 hours after its
+  time. When OpenAlgo refuses a switch, the reason shows beside it, and a
+  switch or Pause cannot be pressed twice while its change is on its way.
+- **Each automation opens a card** with its rule, the next three times it
+  runs as the clock will start them (none past today's AI-run limit; for a
+  paused one, the runs it would start if turned on), its AI-run limit and
+  how many it used today (and a line when it reached the limit), its
+  settings, its webhook address or event, its instructions and its recent
+  runs with a link to each chat. Run now, Pause, Edit, Undo and Delete are on
+  the card.
+- **Undo** puts an automation back as it was before your last change on this
+  page, once: its name, instructions, schedule, trading days, repeat count,
+  AI-run limit, settings and switch. It never gives back runs already made:
+  a repeat keeps the runs it used, and today's AI runs still count. If it
+  changed since (in a chat, for example), it used its last run after your
+  change, or it is a one-time automation whose earlier time has passed, Undo
+  says so and changes nothing. Saving without changing anything keeps what
+  Undo can put back.
+- **Turning an automation on or moving it never runs a time already passed.**
+  Resume, the switch, Edit, Undo, a bot's change and restoring an archived
+  bot all count from the moment you make them, so resuming at 13:00 a routine
+  paused before its 09:20 runs next tomorrow at 09:20, not at once and late,
+  and so do the automations of a bot archived before 09:20 and restored at
+  13:00. This matters most for one that trades on its own. A time missed while
+  OpenAlgo was stopped still runs once, late, as before.
+- **A calendar** shows the week's runs: each run at its time, and a busy day
+  (every minute in market hours, say) as one band with its count. Runs past an
+  automation's daily AI-run limit are drawn muted and labelled skipped, so a
+  routine that reached its limit shows the rest of today as skipped. Each
+  entry's name says its day for a screen reader. Webhook and event
+  automations run when called, so they are not on it.
+- **The editor has presets**: every N minutes between two times, daily,
+  weekly on the days you pick, monthly on a day or the last day, yearly and
+  one time, plus Custom for words or a cron line. As you type it shows the
+  rule, the next three times and how often it comes due in a day, or one
+  sentence saying what it cannot read. It sets trading days only, a repeat
+  count and the AI-run limit. Renaming an automation or changing its
+  instructions keeps its schedule exactly as it was. With trading days only,
+  a monthly or yearly date that falls on a closed day is skipped, not moved,
+  and the rule says so: "Monthly on the last day at 15:00 IST, skipped when
+  the market is closed that day".
+- **Limit warnings** name an automation whose schedule comes due more often in
+  a day than its AI-run limit (how often, against the limit, and that runs past
+  it are skipped), or that reached its limit today, each with Edit so you can
+  choose fewer runs or type a higher limit yourself. Nothing raises the limit
+  for you, and the editor gives the same warning before you save.
+- **Cron lines read `L` as the last day of the month**, so `0 9 L * *` runs at
+  month end.
+- **Upgrade:** run `cd upgrade && uv run migrate_all.py` as usual (Docker runs
+  it at start). `migrate_agent.py` adds `undo` and `due_from` to
+  `ag_routine`; existing routines keep everything and start with nothing to
+  undo.
+
 ### Agent routines: schedules to the minute, in words or cron, with a daily limit on AI runs
 
 - **A routine can run every minute.** A repeating routine now runs every 1 to

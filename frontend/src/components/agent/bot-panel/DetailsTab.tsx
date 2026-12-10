@@ -12,6 +12,7 @@ import {
   SquarePen,
   Wrench,
 } from 'lucide-react'
+import { useNavigate } from 'react-router'
 import {
   type AgentSurface,
   agentQueryKeys,
@@ -28,6 +29,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { automationsPath } from '@/lib/agent/automations'
 import type { PanelPage } from '@/lib/agent/panelPages'
 import { formatRelative } from '@/lib/agent/relativeTime'
 import { useRoutinesOn } from '@/lib/agent/routines'
@@ -89,7 +91,7 @@ export function DetailsTab({
           onClick={() => onOpen('instructions')}
         />
       ) : null}
-      <RoutinesRow botId={bot?.id ?? null} onOpen={() => onOpen('routines')} />
+      <AutomationsRow botId={bot?.id ?? null} />
 
       {bot ? (
         <>
@@ -140,16 +142,18 @@ export function DetailsTab({
   )
 }
 
-function RoutinesRow({ botId, onOpen }: { botId: number | null; onOpen: () => void }) {
-  const on = useRoutinesOn(botId ?? 'builtin')
+function AutomationsRow({ botId }: { botId: number | null }) {
+  const bot = botId ?? 'builtin'
+  const on = useRoutinesOn(bot)
+  const navigate = useNavigate()
   return (
     <NavRow
       flat
       icon={Repeat2}
-      title="Routines"
-      hint="Tasks it does on a schedule"
+      title="Automations"
+      hint="Tasks it does on a schedule or when called"
       value={on === null ? undefined : on > 0 ? `${on} on` : 'None'}
-      onClick={onOpen}
+      onClick={() => navigate(automationsPath(bot))}
     />
   )
 }

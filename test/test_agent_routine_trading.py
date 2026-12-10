@@ -13,7 +13,7 @@ import threading
 import types
 from collections.abc import Iterator
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -113,20 +113,25 @@ class TestSwitch:
             routines.checked({"name": "Open", "task": "Buy SBIN", **asked}, creating=True)
 
     @pytest.mark.parametrize(
-        ("options", "source", "alone"),
+        ("options", "source", "kind", "late", "alone"),
         [
-            ({"trading_enabled": True, "may_trade": True}, "schedule", True),
-            ({"trading_enabled": True, "may_trade": True}, "manual", False),
-            ({"trading_enabled": True, "may_trade": True}, "webhook", False),
-            ({"trading_enabled": True, "may_trade": True}, "event", False),
-            ({"trading_enabled": False, "may_trade": True}, "schedule", False),
-            ({"trading_enabled": True, "may_trade": "yes"}, "schedule", False),
+            ({"trading_enabled": True, "may_trade": True}, "schedule", "ai", 0, True),
+            ({"trading_enabled": True, "may_trade": True}, "schedule", "ai", 5, True),
+            ({"trading_enabled": True, "may_trade": True}, "schedule", "ai", 6, False),
+            ({"trading_enabled": True, "may_trade": True}, "schedule", "check", 0, False),
+            ({"trading_enabled": True, "may_trade": True}, "schedule", "code", 0, False),
+            ({"trading_enabled": True, "may_trade": True}, "manual", "ai", 0, False),
+            ({"trading_enabled": True, "may_trade": True}, "webhook", "ai", 0, False),
+            ({"trading_enabled": True, "may_trade": True}, "event", "ai", 0, False),
+            ({"trading_enabled": False, "may_trade": True}, "schedule", "ai", 0, False),
+            ({"trading_enabled": True, "may_trade": "yes"}, "schedule", "ai", 0, False),
         ],
     )
-    def test_only_a_run_its_schedule_started_trades_on_its_own(
-        self, options: dict[str, Any], source: str, alone: bool
+    def test_only_an_ai_run_its_schedule_started_on_time_trades_on_its_own(
+        self, options: dict[str, Any], source: str, kind: str, late: int, alone: bool
     ) -> None:
-        assert routine_trading.trades_alone(options, source) is alone
+        late_by = timedelta(minutes=late)
+        assert routine_trading.trades_alone(options, source, kind=kind, late=late_by) is alone
 
 
 class TestCalls:
@@ -380,6 +385,23 @@ class TestRuns:
         assert "trade on its own" in scheduled[0]
         assert routine_trading.OPTION not in by_hand[1]
         assert "trade on its own" not in by_hand[0]
+
+    def test_a_run_that_starts_late_asks_for_its_orders_and_is_told_why(self, store: None) -> None:
+        asked: list[tuple[str, dict[str, Any]]] = []
+
+        def start(_user: str, _chat: int, message: str, options: dict, _origin: str) -> TurnStart:
+            asked.append((message, options))
+            return TurnStart(started=True)
+
+        options = {"web_search": True, "trading_enabled": True, "may_trade": True}
+        due = datetime(2026, 12, 8, 3, 50)
+        run = routines.Run(1, ROUTINE, USER, None, "Open", "Buy SBIN", options, due)
+        routines.start_run(run, start, due + routine_trading.ON_TIME + timedelta(minutes=1))
+
+        [(message, sent)] = asked
+        assert routine_trading.OPTION not in sent
+        assert "started 6 minutes after its time, more than 5 minutes late" in message
+        assert "every order call in it waits for the trader's approval" in message
 
 
 @pytest.fixture

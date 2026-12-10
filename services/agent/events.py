@@ -8,8 +8,8 @@ socket connects). The connection itself is signed in
 
 The events, and what each payload holds:
 
-- ``agent_engines`` ``{}``: an engine check finished, so the engine listing
-  changed.
+- ``agent_engines`` ``{}``: an engine check finished, or an engine's safety Test
+  after an update started or ended, so the engine listing changed.
 - ``agent_conversations`` ``{"conversation_id": int, "running": bool}``: a turn
   started or ended in that conversation.
 - ``agent_sign_in`` ``{"provider": str}``: a sign-in flow moved on;

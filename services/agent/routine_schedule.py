@@ -21,7 +21,7 @@ what a trader typed (a phrase, a cron line or a day and time, read by
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
@@ -48,6 +48,7 @@ UNREADABLE = (
 )
 
 _DAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+_MONTH_NAMES = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 #: The most times or dates a cron line's description lists before it shows the line instead.
 _FEW = 4
 _CLOCK = re.compile(r"^(\d{1,2}):(\d{2})$")
@@ -314,6 +315,22 @@ def upcoming(
     return found[:count]
 
 
+def only_day(schedule: Schedule) -> date | None:
+    """The IST day of a one-time schedule's time; None for one that recurs."""
+    return _once_at(schedule).date() if schedule.kind == "once" else None
+
+
+def days_of(
+    schedule: Schedule, first: date, last: date, trading_day: TradingDay
+) -> Iterator[tuple[date, list[datetime]]]:
+    """Each IST day from ``first`` to ``last`` with the schedule's times on it, as naive UTC."""
+    rule = _rule(schedule)
+    day = first
+    while day <= last:
+        yield day, _times_on(schedule, rule, day, trading_day)
+        day += timedelta(days=1)
+
+
 def has_dates(schedule: Schedule) -> bool:
     """Whether a recurring schedule matches some date; a cron line for 31 February never does."""
     rule = _rule(schedule)
@@ -394,12 +411,29 @@ def _describe_cron(rule: routine_cron.CronRule) -> str:
             f"{_every(step)} from {hours[0]:02d}:{first:02d} to {hours[-1]:02d}:{last:02d} IST, "
             f"{_day_list(weekdays)}"
         )
-    by_date_alone = rule.both_days and rule.weekdays == routine_cron.ALL_WEEKDAYS
-    few_dates = len(rule.month_days) <= _FEW
-    if by_date_alone and few_dates and len(times) == 1 and rule.months == routine_cron.ALL_MONTHS:
-        on = _and_list([str(day) for day in sorted(rule.month_days)])
-        return f"Monthly on day {on} at {times[0]:%H:%M} IST"
+    dates = _dates(rule) if len(times) == 1 else None
+    if dates:
+        return f"{dates} at {times[0]:%H:%M} IST"
     return f"Cron {rule.text}, in IST"
+
+
+def _dates(rule: routine_cron.CronRule) -> str | None:
+    """A few dates a cron line runs on, in words: monthly, or yearly in one month."""
+    numbers = [str(day) for day in sorted(rule.month_days)]
+    count = len(numbers) + int(rule.last_day)
+    by_date_alone = rule.both_days and rule.weekdays == routine_cron.ALL_WEEKDAYS
+    if not by_date_alone or not 0 < count <= _FEW:
+        return None
+    if rule.months == routine_cron.ALL_MONTHS:
+        days = [f"day {numbers[0]}", *numbers[1:]] if numbers else []
+        return f"Monthly on {_and_list([*days, *(['the last day'] if rule.last_day else [])])}"
+    if len(rule.months) != 1:
+        return None
+    month_number = min(rule.months)
+    month = _MONTH_NAMES[month_number - 1]
+    days = [f"{day} {month}" for day in rule.days_in(month_number)]
+    last = [f"the last day of {month}"] if rule.last_day else []
+    return f"Yearly on {_and_list([*days, *last])}"
 
 
 def _describe_recurring(schedule: Schedule) -> str:
@@ -418,7 +452,8 @@ def _describe_recurring(schedule: Schedule) -> str:
         if not (schedule.trading_days and schedule.days == EVERY_DAY):
             text = f"{text}, {_day_list(schedule.days)}"
     if schedule.trading_days:
-        text = f"{text}, on trading days"
+        by_date = rule is not None and not rule.any_month_day
+        text += ", skipped when the market is closed that day" if by_date else ", on trading days"
     if schedule.repeat:
         runs = "one run" if schedule.repeat == 1 else f"{schedule.repeat} runs"
         text = f"{text}, stops after {runs}"

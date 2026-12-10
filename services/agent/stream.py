@@ -124,6 +124,7 @@ from services.agent.frames import (
     sse,
 )
 from services.agent.safety.audit import redact
+from services.agent.tools import routines as routine_tools
 from services.agent.tools.mcp import MCP_ACTION_TOOL, approval_arguments
 from utils import real_threading, runtime, stream_registry
 from utils.db_sessions import remove_all_scoped_sessions
@@ -1051,7 +1052,7 @@ class EventTranslator:
         one: the turn has not finished, it is waiting for a human.
         """
         self._paused = True
-        requirements = _requirement_payloads(event)
+        requirements = _requirement_payloads(event, self.conversation_id)
         run_id = self.run_id or str(getattr(event, "run_id", "") or "")
         # Stamps the spoken approval window. Best effort and never fatal: a run
         # that cannot be registered simply cannot be approved by voice, and the
@@ -1190,7 +1191,7 @@ def _apply_reported_cost(frames: list[Frame], metrics: Any) -> list[Frame]:
     return patched
 
 
-def _requirement_payloads(event: Any) -> list[dict[str, Any]]:
+def _requirement_payloads(event: Any, chat: object = None) -> list[dict[str, Any]]:
     """Describe what a paused run is waiting for, in wire-safe dicts.
 
     Agno gives the same information two ways: `requirements`, each wrapping one
@@ -1200,6 +1201,8 @@ def _requirement_payloads(event: Any) -> list[dict[str, Any]]:
 
     Args:
         event: The `RunPaused` event.
+        chat: The conversation the run belongs to; a routine's card shows only
+            a routine of its trader and bot.
 
     Returns:
         One dict per pending decision, with the tool name and the arguments the
@@ -1213,7 +1216,9 @@ def _requirement_payloads(event: Any) -> list[dict[str, Any]]:
         execution = getattr(requirement, "tool_execution", None)
         if execution is None:
             continue
-        payloads.append(_requirement_payload(str(getattr(requirement, "id", "") or ""), execution))
+        payloads.append(
+            _requirement_payload(str(getattr(requirement, "id", "") or ""), execution, chat)
+        )
 
     if payloads:
         return payloads
@@ -1221,14 +1226,16 @@ def _requirement_payloads(event: Any) -> list[dict[str, Any]]:
     for execution in getattr(event, "tools", None) or ():
         if not getattr(execution, "is_paused", False):
             continue
-        payloads.append(_requirement_payload("", execution))
+        payloads.append(_requirement_payload("", execution, chat))
     return payloads
 
 
-def _requirement_payload(requirement_id: str, execution: Any) -> dict[str, Any]:
+def _requirement_payload(
+    requirement_id: str, execution: Any, chat: object = None
+) -> dict[str, Any]:
     """One pending decision for the confirm frame."""
     name = str(getattr(execution, "tool_name", "") or "")
-    args, unshown = _display_args(name, execution)
+    args, unshown = _display_args(name, execution, chat)
     missing = _missing_args(execution)
     return {
         "id": requirement_id,
@@ -1240,16 +1247,24 @@ def _requirement_payload(requirement_id: str, execution: Any) -> dict[str, Any]:
     }
 
 
-def _display_args(name: str, execution: Any) -> tuple[dict[str, Any], list[str]]:
+def _display_args(
+    name: str, execution: Any, chat: object = None
+) -> tuple[dict[str, Any], list[str]]:
     """A paused call's arguments for the card, and the fields that cannot be sent.
 
     A connector call (``request_mcp_action``) is shown exactly as it would be
-    sent, so the trader approves what leaves the machine; anything else is
-    redacted and bounded.
+    sent, so the trader approves what leaves the machine, a routine's code
+    (``routine_code``) exactly as it would be saved, and a routine's resume
+    (``routine_resume``) with the routine as stored; anything else is redacted
+    and bounded.
     """
     raw = getattr(execution, "tool_args", None)
     if name == MCP_ACTION_TOOL:
         return approval_arguments(raw)
+    if name == routine_tools.CODE_TOOL:
+        return routine_tools.approval_arguments(raw, chat)
+    if name == routine_tools.RESUME_TOOL:
+        return routine_tools.resume_arguments(raw, chat)
     return _safe_args(raw), []
 
 

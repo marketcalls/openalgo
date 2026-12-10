@@ -125,6 +125,8 @@ KEY_MONTHLY_SPEND_LIMIT_USD = "monthly_spend_limit_usd"
 KEY_MEMORY_NOTICE = "memory_notice"
 # Whether a chat shows each answer's tokens and cost, and the conversation's total.
 KEY_SHOW_USAGE = "show_usage"
+# Whether an engine whose program updated is safety-tested again without the trader.
+KEY_ENGINE_RETEST = "engine_retest"
 
 
 @dataclass(frozen=True)
@@ -233,6 +235,9 @@ _SPEC: Mapping[str, _Field] = MappingProxyType(
         # like an answer.
         KEY_MEMORY_NOTICE: _Field("bool", False),
         KEY_SHOW_USAGE: _Field("bool", False),
+        # On by default: it runs the Test the trader would otherwise press, on
+        # the same sign-in, and only for an engine that already passed it.
+        KEY_ENGINE_RETEST: _Field("bool", True),
     }
 )
 
@@ -2266,6 +2271,19 @@ def is_memory_notice_enabled(*, fresh: bool = False) -> bool:
     if values is _EMPTY:
         return False
     return bool(_typed(values, KEY_MEMORY_NOTICE))
+
+
+def retests_engines_after_update(*, fresh: bool = False) -> bool:
+    """Whether an engine whose program updated is safety-tested again without the trader.
+
+    Returns:
+        False when the store cannot be read: the engine then waits for the
+        trader's Test, as it does with the setting off.
+    """
+    values = _load_all(fresh=fresh)
+    if values is _EMPTY:
+        return False
+    return bool(_typed(values, KEY_ENGINE_RETEST))
 
 
 def get_monthly_spend_limit(*, fresh: bool = False) -> Decimal | None:

@@ -117,7 +117,7 @@ class TestSchedule:
             ({**WEEKDAYS_0920, "trading_days": "false"}, "true or false"),
             ({"kind": "cron", "cron": "0 8 * *"}, "five fields"),
             ({"kind": "cron", "cron": "0 24 * * *"}, "hour of a cron line is 0 to 23"),
-            ({"kind": "cron", "cron": "0 8 L * *"}, "not a day of the month"),
+            ({"kind": "cron", "cron": "0 8 W * *"}, "not a day of the month"),
             ({"kind": "once", "at": "2026-12-09 15:20", "repeat": 3}, "runs once"),
             ({**WEEKDAYS_0920, "repeat": True}, "how many runs"),
             ({"kind": "interval", "at": "15:30", "until": "09:15", "every_minutes": 15}, "later"),
