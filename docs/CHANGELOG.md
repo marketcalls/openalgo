@@ -19,8 +19,8 @@ fix, live in [docs/releases](releases/).
   15m", "every 2h", "every minute from 9:15 to 15:30 on trading days",
   "weekdays at 9:15", "every monday 9am", "daily at 7am", "monday, wednesday
   at 9am", "in 30m", "tomorrow at 9:15", "2026-12-15 09:15" or an ISO time,
-  and a cron line such as "0 8 * * MON-FRI" (weekday and month names read,
-  read in IST). End with "on trading days" to skip the days NSE is closed, and
+  and a cron line such as "0 8 * * MON-FRI" (names such as MON and JAN work,
+  and the line is read in IST). End with "on trading days" to skip the days NSE is closed, and
   a repeating schedule with "5 times" to stop after five runs. The bot's tool,
   the Routines page and the new preview all use one reader, and something it
   cannot read is refused with one sentence saying what it reads.
@@ -36,8 +36,8 @@ fix, live in [docs/releases](releases/).
   own Run now is neither held back nor counted. A webhook past the limit
   answers 429.
 - **Two runs of a routine never overlap.** A time that comes while the
-  previous run is still starting or answering is skipped, and Run now waits
-  for it to finish. Times skipped one after another for the same reason share
+  previous run is still starting or answering is skipped, and Run now asks you
+  to wait for it to finish. Times skipped one after another for the same reason share
   one line in the run history ("Skipped 12 times in a row"), so a routine
   every minute does not fill it.
 - **After OpenAlgo was stopped**, a routine that came due many times runs once,
