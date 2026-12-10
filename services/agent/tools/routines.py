@@ -6,10 +6,14 @@ credential, and a chat never sees it.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 from database import agent_db
-from services.agent import events, routines
+from services.agent import events, routine_limits, routines
+from services.agent import routine_schedule as schedules
+from services.agent.journal import DAY_ZONE as IST
 from services.agent.prompts import wrap_tool_result
 from services.agent.tools import ToolContext
 from services.agent.tools.base import OpenAlgoToolkit
@@ -36,14 +40,36 @@ class RoutinesToolkit(OpenAlgoToolkit):
             state += ", trades on its own"
         return f"#{routine['id']} {routine['name']} ({state}): {routines.described(routine)}"
 
+    def _when(self, routine: dict[str, Any]) -> str:
+        """A scheduled routine's next times and how often it runs the AI, for the reply."""
+        if routine.get("trigger") != "schedule":
+            return ""
+        now = routines.utcnow()
+        upcoming = routines.next_times(routine, now, routines.PREVIEW_TIMES)
+        text = (
+            f" Next: {', '.join(_ist(moment) for moment in upcoming)}."
+            if upcoming
+            else " It has no time ahead."
+        )
+        busiest = schedules.busiest_day(schedules.checked(routine["schedule"]))
+        limit = int(routine.get("ai_runs_per_day") or routine_limits.DEFAULT)
+        if busiest > limit:
+            text += (
+                f" It comes due up to {busiest} times a day and starts at most {limit} AI runs "
+                "a day, so the rest of each day's runs are skipped."
+            )
+        return text
+
     def routine_manage(
         self,
         action: str,
         routine: int = 0,
         name: str = "",
         task: str = "",
+        when: str = "",
         schedule: dict[str, Any] | None = None,
         event: dict[str, Any] | None = None,
+        ai_runs_per_day: int = 0,
     ) -> str:
         """Make a routine when the trader asks for a task on a schedule ("every weekday
         at 9:20, check my positions") or each time something happens ("whenever an order
@@ -57,19 +83,31 @@ class RoutinesToolkit(OpenAlgoToolkit):
             routine: The routine's number, for change, pause, resume and delete.
             name: A short name, for create or change.
             task: What to do each run, in the trader's words, for create or change.
-            schedule: For a scheduled routine. ``kind``: once, daily or
-                interval. ``at``, IST: YYYY-MM-DD HH:MM for once, HH:MM for daily,
-                the first HH:MM for interval. ``days``: weekday numbers, 1 Monday
-                to 7 Sunday, such as "12345". ``every_minutes`` (5 to 720) and
-                ``until`` (the last HH:MM) for interval. ``trading_days``: true
-                for only the days NSE trades.
+            when: The schedule in words or as a cron line, all in IST, for a
+                scheduled routine: "every 15m", "every minute from 9:15 to 15:30
+                on trading days", "weekdays at 9:15", "every monday 9am",
+                "monday, wednesday at 9am", "in 30m", "tomorrow at 9:15",
+                "2026-12-15 09:15", or a cron line "0 8 * * MON-FRI" (minute hour
+                day month weekday). End with "on trading days" for only the days
+                NSE trades, and with "5 times" to stop after five runs. The
+                finest step is one minute.
+            schedule: The same as fields, instead of ``when``. ``kind``: once,
+                daily, interval or cron. ``at``, IST: YYYY-MM-DD HH:MM for once,
+                HH:MM for daily, the first HH:MM for interval. ``days``: weekday
+                numbers, 1 Monday to 7 Sunday, such as "12345".
+                ``every_minutes`` (1 to 720) and ``until`` (the last HH:MM) for
+                interval. ``cron`` for cron. ``trading_days``: true for only the
+                days NSE trades. ``repeat``: how many runs before it stops.
             event: For an event routine, instead of a schedule. ``on``:
                 order_placed, order_filled, order_rejected, order_cancelled or
                 position_closed. ``symbol``: only that symbol, or empty for all.
                 The orders you place yourself never start one.
+            ai_runs_per_day: The most AI runs the routine may start in a day,
+                1 to 1440, only when the trader asks for another limit; 24
+                unless set. Runs past it that day are skipped.
 
         Returns:
-            What changed, or the bot's routines.
+            What changed with the rule and its next times, or the bot's routines.
         """
         if not self.user_id:
             return self._reply("This chat has no trader, so it has no routines.")
@@ -80,9 +118,12 @@ class RoutinesToolkit(OpenAlgoToolkit):
             return self._reply(f"{action!r} is not an action: {', '.join(ACTIONS)}.")
         if action == "list":
             return self._list()
+        if when and schedule is not None:
+            return self._reply("Give the schedule once: in words as when, or as schedule.")
+        asked = _Asked(name, task, when or schedule, event, ai_runs_per_day)
         if action == "create":
-            return self._create(name, task, schedule, event)
-        return self._change(action, int(routine or 0), name, task, schedule, event)
+            return self._create(asked)
+        return self._change(action, int(routine or 0), asked)
 
     def _list(self) -> str:
         found = agent_db.list_routines(str(self.user_id), self.bot_id)
@@ -97,27 +138,21 @@ class RoutinesToolkit(OpenAlgoToolkit):
             values, operator_message(self.context), operator_history(self.context)
         )
 
-    def _create(
-        self,
-        name: str,
-        task: str,
-        schedule: dict[str, Any] | None,
-        event: dict[str, Any] | None,
-    ) -> str:
-        if schedule is not None and event is not None:
+    def _create(self, asked: _Asked) -> str:
+        if asked.schedule is not None and asked.event is not None:
             return self._reply("Not made. Give a schedule or an event, not both.")
+        wanted: dict[str, Any] = {
+            "name": asked.name,
+            "task": asked.task,
+            "trigger": "event" if asked.event is not None else "schedule",
+            "schedule": asked.schedule,
+            "event": asked.event,
+            "options": {"web_search": self.web_search, "trading_enabled": False},
+        }
+        if asked.ai_runs_per_day:
+            wanted["ai_runs_per_day"] = asked.ai_runs_per_day
         try:
-            values = routines.checked(
-                {
-                    "name": name,
-                    "task": task,
-                    "trigger": "event" if event is not None else "schedule",
-                    "schedule": schedule,
-                    "event": event,
-                    "options": {"web_search": self.web_search, "trading_enabled": False},
-                },
-                creating=True,
-            )
+            values = routines.checked(wanted, creating=True)
         except routines.RoutineRefusal as refusal:
             return self._reply(f"Not made. {refusal}")
         made, error = agent_db.create_routine(
@@ -126,17 +161,11 @@ class RoutinesToolkit(OpenAlgoToolkit):
         if made is None:
             return self._reply(f"Not made. {error}")
         events.routines_changed()
-        return self._reply(f"Made {self._line(made)}. The trader can change it in your panel.")
+        return self._reply(
+            f"Made {self._line(made)}.{self._when(made)} The trader can change it in your panel."
+        )
 
-    def _change(
-        self,
-        action: str,
-        number: int,
-        name: str,
-        task: str,
-        schedule: dict[str, Any] | None,
-        event: dict[str, Any] | None,
-    ) -> str:
+    def _change(self, action: str, number: int, asked: _Asked) -> str:
         owned = agent_db.get_routine(number, str(self.user_id)) if number else None
         if owned is None or owned["bot_id"] != self.bot_id:
             return self._reply(f"No routine #{number} of yours. List them first.")
@@ -144,21 +173,13 @@ class RoutinesToolkit(OpenAlgoToolkit):
             agent_db.delete_routine(number, str(self.user_id))
             events.routines_changed()
             return self._reply(f"Deleted routine #{number}.")
-        asked: dict[str, Any] = {}
+        wanted = asked.changes()
         if action in ("pause", "resume"):
-            asked["enabled"] = action == "resume"
-        if name:
-            asked["name"] = name
-        if task:
-            asked["task"] = task
-        if schedule is not None:
-            asked["schedule"] = schedule
-        if event is not None:
-            asked["event"] = event
-        if not asked:
+            wanted["enabled"] = action == "resume"
+        if not wanted:
             return self._reply("Nothing to change: give a name, a task, a schedule or an event.")
         try:
-            values = routines.checked(asked, creating=False, trigger=owned["trigger"])
+            values = routines.checked(wanted, creating=False, trigger=owned["trigger"])
         except routines.RoutineRefusal as refusal:
             return self._reply(f"Not changed. {refusal}")
         stopped = bool((owned.get("options") or {}).get("may_trade")) and (
@@ -174,7 +195,38 @@ class RoutinesToolkit(OpenAlgoToolkit):
         events.routines_changed()
         if stopped:
             return self._reply(
-                f"Now {self._line(changed)}. It no longer trades on its own: the trader "
-                "turns that back on in the Routines page."
+                f"Now {self._line(changed)}.{self._when(changed)} It no longer trades on its "
+                "own: the trader turns that back on in the Routines page."
             )
-        return self._reply(f"Now {self._line(changed)}.")
+        return self._reply(f"Now {self._line(changed)}.{self._when(changed)}")
+
+
+def _ist(moment: datetime) -> str:
+    local = moment.replace(tzinfo=UTC).astimezone(IST)
+    return f"{local:%H:%M} IST on {local:%a} {local.day} {local:%b}"
+
+
+@dataclass(frozen=True)
+class _Asked:
+    """What a call asked to set on a routine."""
+
+    name: str
+    task: str
+    schedule: str | dict[str, Any] | None
+    event: dict[str, Any] | None
+    ai_runs_per_day: int
+
+    def changes(self) -> dict[str, Any]:
+        """The fields a change sets: the ones given."""
+        found: dict[str, Any] = {}
+        if self.name:
+            found["name"] = self.name
+        if self.task:
+            found["task"] = self.task
+        if self.schedule is not None:
+            found["schedule"] = self.schedule
+        if self.event is not None:
+            found["event"] = self.event
+        if self.ai_runs_per_day:
+            found["ai_runs_per_day"] = self.ai_runs_per_day
+        return found

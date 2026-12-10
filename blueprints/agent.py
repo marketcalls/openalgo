@@ -100,7 +100,7 @@ from services.agent import (
     providers,
     quick_model,
     routine_calls,
-    routine_schedule,
+    routine_limits,
     routine_trading,
     routine_triggers,
     routines,
@@ -3952,17 +3952,20 @@ def _routine_bot(username: str, bot_ref: str):
     return int(bot_ref), None
 
 
+def _utc_iso(moment: datetime) -> str:
+    return moment.replace(tzinfo=UTC).isoformat()
+
+
 def _routine_view(routine: dict, username: str) -> dict:
-    """A routine with its trigger in words, its next time and its newest run."""
-    upcoming = []
-    if routine["trigger"] == "schedule" and routine["enabled"]:
-        schedule = routine_schedule.checked(routine["schedule"])
-        upcoming = routine_schedule.upcoming(schedule, routines.utcnow(), routines.trading_day)
+    """A routine with its trigger in words, its next time, its AI runs today and its newest run."""
+    now = routines.utcnow()
+    upcoming = routines.next_times(routine, now)
     newest = agent_db.routine_runs(routine["id"], username, limit=1) or []
     return {
         **routine,
         "described": routines.described(routine),
-        "next_at": upcoming[0].replace(tzinfo=UTC).isoformat() if upcoming else None,
+        "next_at": _utc_iso(upcoming[0]) if upcoming else None,
+        "ai_runs_today": routine_limits.runs_today(routine["id"], now),
         "last_run": newest[0] if newest else None,
     }
 
@@ -3970,6 +3973,37 @@ def _routine_view(routine: dict, username: str) -> dict:
 def _routine_body() -> dict:
     body = request.get_json(silent=True)
     return body if isinstance(body, dict) else {}
+
+
+@agent_bp.route("/api/routines/preview", methods=["POST"])
+@check_session_validity
+@_api_limit
+def preview_routine_schedule():
+    """A schedule before it is saved: ``{schedule}``, in words or as fields.
+
+    Answers the stored form, the rule in words, the next three times and the
+    most times it comes due on one day, or 400 with what is accepted.
+    """
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return _error("Send the schedule as a JSON object: {schedule}.", 400)
+    try:
+        found = routines.preview(body.get("schedule"))
+    except routines.RoutineRefusal as refusal:
+        return _error(str(refusal), 400)
+    return _ok(
+        {
+            "data": {
+                "schedule": found.schedule.to_dict(),
+                "described": found.described,
+                "next": [_utc_iso(moment) for moment in found.upcoming],
+                "runs_per_day": found.runs_per_day,
+            }
+        }
+    )
 
 
 @agent_bp.route("/api/bots/<bot_ref>/routines", methods=["GET"])

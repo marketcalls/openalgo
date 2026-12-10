@@ -313,13 +313,17 @@ pairing again replaces either. Deleting the bot or the chat clears them. See
 One task a bot does each time its trigger comes: `user_id` (indexed), `bot_id`
 (null: the built-in bot), `name`, `task`, `search_words` (what the trader
 typed that its runs search with), `trigger` (`schedule`, `webhook` or
-`event`), `schedule` (JSON, for a scheduled routine: `kind` `once`, `daily` or
-`interval`, `at`, `days`, `every_minutes`, `until`, `trading_days`; empty for
-the others), `event` (JSON, for an event routine: `on`, `symbol`),
-`webhook_hash` (the SHA-256 of a webhook routine's address token; unique
-index), `enabled`, `options` (`web_search`, `trading_enabled`, `may_trade`), `failures`
-(runs in a row that could not start) and `failed_at`, `created_at`,
-`updated_at`. Deleting the bot deletes its routines. See **Routines**.
+`event`), `schedule` (JSON, for a scheduled routine: `kind` `once`, `daily`,
+`interval` or `cron`, `at`, `days`, `every_minutes`, `until`, `trading_days`,
+`cron`, `repeat`; empty for the others), `event` (JSON, for an event routine:
+`on`, `symbol`), `webhook_hash` (the SHA-256 of a webhook routine's address
+token; unique index), `enabled`, `options` (`web_search`, `trading_enabled`,
+`may_trade`), `kind` (what a run does: `ai`, a turn of its bot),
+`ai_runs_per_day` (24 unless the trader sets another) and `capped_on` (the IST
+day it last reached that, so the trader is told once a day), `runs_left` (a
+schedule's `repeat` counting down; null for no end), `failures` (runs in a row
+that could not start) and `failed_at`, `created_at`, `updated_at`. Deleting
+the bot deletes its routines. See **Routines**.
 
 ### `ag_routine_run`
 
@@ -330,8 +334,12 @@ One time a routine was due, called or met its event, or was run by hand:
 `manual`, `webhook` or `event`), `delivery` (what makes a call or event the
 same one; unique with `routine_id`), `opening` (a waiting run's first message,
 cleared once it settles), `conversation_id` (the run's chat), `outcome` (why it
-failed, was missed or was skipped), `created_at`. The newest 200 of a routine
-are kept.
+failed, was missed or was skipped), `times` and `first_for` (scheduled times
+skipped one after another for the same reason share one row: how many, and the
+first; `scheduled_for` is the newest), `started_at` (when it started, the
+moment the daily limit charges it to), `created_at`. The newest 200 of a
+routine are kept, and so are the AI runs of the last day, which the daily
+limit counts.
 
 Agno's own `SqliteDb` owns run/requirement state so a paused confirmation
 survives across requests. These tables own what the UI lists and renders.
@@ -3461,20 +3469,66 @@ A bot does a task on a schedule, each run in a new chat of its own
 (`services/agent/routines.py`, `services/agent/routine_schedule.py`, the
 `routines` toolkit, chat surface only). The built-in bot has routines too.
 
-- **The schedule**, all in IST: `once` at `YYYY-MM-DD HH:MM` (a time ahead);
-  `daily` at `HH:MM` on chosen weekdays; `interval` every 5 to 720 minutes from
-  `at` to `until` on chosen weekdays. Weekdays left out mean Monday to Friday;
-  an empty choice is refused. `trading_days` skips the days NSE is
-  closed, read from the market calendar (a failed read counts as open).
-- **The clock** (the check-backs' loop, every 15 seconds) finds each enabled
-  routine's newest due time after its last run and after it was made. The
-  times before that are passed over: a stopped app runs one catch-up, not a
-  burst. The run row is inserted before anything starts, and its unique time
-  makes a second claim fail, so a time runs at most once. A time more than 12
-  hours late is recorded `missed`; one behind a run still answering, `skipped`.
-  After three runs in a row that could not start, the next waits an hour, and
-  after more, four hours. A `once` routine turns off when its time is taken. A
-  routine of an archived bot waits.
+- **The schedule**, all in IST, to the minute: `once` at `YYYY-MM-DD HH:MM`
+  (a time ahead); `daily` at `HH:MM` on chosen weekdays; `interval` every 1 to
+  720 minutes from `at` to `until` on chosen weekdays; `cron`, a five-field
+  line (`minute hour day month weekday`, names such as `MON-FRI` and `JAN`
+  read, `0` and `7` both Sunday, a day of the month and a weekday both set
+  meaning either unless one starts with `*`, as in a crontab) read in IST
+  (`routine_cron.py`). Weekdays left out mean Monday to Friday; an empty
+  choice is refused. `trading_days` skips the days NSE is closed for every
+  recurring kind, cron included, read from the market calendar (a failed read
+  counts as open). `repeat` stops a
+  recurring schedule after that many runs: the routine's `runs_left` counts
+  down as each scheduled run starts, the last turns it off, and turning it on
+  again starts the count again. A cron line no date ever matches (`0 9 30 2 *`)
+  is refused; `0 9 29 2 *` is kept, and its next time is looked for up to
+  eight years ahead.
+- **In words** (`routine_phrases.py`): the tool, the page and the preview send
+  what the trader typed, and one parser reads it into the fields above or
+  refuses it with one sentence naming what it reads. It reads a cron line;
+  `in 30m` and `in 2h` (once, rounded up to the next minute); a day and time,
+  `2026-12-15 09:15`, an ISO timestamp (no zone means IST) or `tomorrow at
+  9:15`; a step, `every 15m`, `every 2h`, `every minute from 9:15 to 15:30`
+  (all day and every day unless it says otherwise); and a time on days,
+  `weekdays at 9:15`, `every monday 9am`, `daily at 7am`, `monday, wednesday
+  at 9am`. Any of them may end with `on trading days`, and a recurring one
+  with `5 times`. `describe()` says the stored schedule back (`Every minute
+  from 09:15 to 15:30 IST, on trading days`) and `upcoming()` gives its next
+  times.
+- **The preview**: `POST /routines/preview` with `{schedule}`, in words or as
+  fields, answers the stored form, the rule in words, the next three times and
+  how many times it comes due on a day it runs, or 400 with the
+  refusal. It saves nothing.
+- **The clock** (the check-backs' loop, every 15 seconds, so a routine every
+  minute starts within 15 seconds of its minute) finds each enabled routine's
+  newest due time after its last run and after it was made. The times before
+  that are passed over: a stopped app runs one catch-up, not a burst. The run
+  row is inserted before anything starts, and its unique time makes a second
+  claim fail, so a time runs at most once. A time more than 12 hours late is
+  recorded `missed`. Two runs of a routine never overlap: a time that comes
+  while its previous run is starting or answering is `skipped`. After three
+  runs in a row that could not start, the next waits an hour, and after more,
+  four hours. A `once` routine turns off when its time is taken. A routine of
+  an archived bot waits.
+- **The daily limit on AI runs** (`services/agent/routine_limits.py`): a
+  routine starts at most `ai_runs_per_day` AI runs in an IST day, 24 unless the
+  trader sets another (1 to 1,440), so a schedule every minute cannot run the
+  model all day by mistake. Its schedule's, its webhook's and its events' runs
+  count; Run now neither counts nor is held back. A run counts on the IST day
+  it started (`started_at`). A call's or an event's run waiting for the clock
+  holds its place from the moment it is taken in, on whichever day it is
+  read, so one taken in at 23:59 and started at 00:01 counts once, on the new
+  day; when it starts, the runs already started that day decide, and a full
+  day records it `skipped`. A run past the limit is
+  `skipped` with why, and the first one each day leaves one inbox line (kind
+  `failed`, so it goes to the alert channels as a bot report) saying the rest
+  of the day is skipped and where to raise the limit; `capped_on` is set with
+  a compare-and-set, so two ticks cannot both tell. When the day's runs cannot
+  be counted nothing starts on that tick and nothing is recorded; a call or
+  event is skipped. Times skipped for the same reason one after another,
+  behind a long run or past the limit, share one run row with a count, so a
+  routine every minute adds one row and not hundreds.
 - **The run** opens a chat under the routine's bot, titled with its name and
   time, and starts the unattended turn there with `origin` `routine`:
   `[Routine] <name>, the run for <time IST>. Task: <task>`. A run refused
@@ -3511,15 +3565,24 @@ A bot does a task on a schedule, each run in a new chat of its own
   in the chat where a bot set the task, never a task the model wrote nor the
   words of the webhook call or event that started the run. The run's first
   message stores them, so an approval resumes with the same words.
-- **The tool**: `routine_manage(action, routine, name, task, schedule, event)`
-  makes, changes, pauses, resumes, lists and deletes the routines of the bot
-  the chat runs as, at the trader's request in a chat. It makes scheduled and
-  event routines, never a webhook routine.
+- **The tool**: `routine_manage(action, routine, name, task, when, schedule,
+  event, ai_runs_per_day)` makes, changes, pauses, resumes, lists and deletes
+  the routines of the bot the chat runs as, at the trader's request in a chat.
+  `when` is the schedule in words or cron (`every minute from 9:15 to 15:30 on
+  trading days`, `0 8 * * MON-FRI`), `schedule` the same as fields. Its reply
+  says the rule, the next three times and, when the schedule comes due more
+  often in a day than the limit allows, that the rest are skipped. It makes
+  scheduled and event routines, never a webhook routine.
 - **The page**: a Routines row in the bot panel's details, with how many are
-  on, opens the list: each routine's trigger in words, its next time, its last
-  run with what brought it and a link to its chat, a switch, Run now (Test run
-  for a webhook or event routine, which opens the run's chat) and an editor;
-  read again on each `agent_routines` event.
+  on, opens the list: each routine's trigger in words, its next time and the
+  runs it has left, its last run with what brought it (and how many times in a
+  row, for skipped times that share a row) and a link to its chat, a line when
+  it reached its daily limit, a switch, Run now (Test run for a webhook or
+  event routine, which opens the run's chat; refused while its previous run
+  still answers) and an editor. The editor's Custom kind takes words or a
+  cron line, and every kind shows the server's preview as the trader types:
+  the rule, the next three times and how often it comes due against the AI
+  runs a day it may start. Read again on each `agent_routines` event.
 
 ### Routines started from outside
 
@@ -3553,9 +3616,10 @@ A routine's `trigger`, set when it is made, is `schedule`, `webhook` or `event`
   `Webhook-Id` or `X-GitHub-Delivery` header, else by the same body within a
   minute (TradingView resends an alert it thinks failed), and for an event by
   its order. One that comes while the routine's previous run waits or answers
-  is recorded `skipped`, and so is one past 30 in an hour. The webhook answers
-  202 when the run will start, 200 for a delivery already taken, 409 for a
-  skipped or paused one and 429 past the hourly limit.
+  is recorded `skipped`, and so is one past 30 in an hour or past the
+  routine's daily limit on AI runs. The webhook answers 202 when the run will
+  start, 200 for a delivery already taken, 409 for a skipped or paused one and
+  429 past the hourly or the daily limit.
 - **The run**: the clock starts each waiting run like a scheduled one. One
   refused because every stream is busy waits for the next tick; one not started
   within 10 minutes, or whose routine was paused or bot archived meanwhile,
@@ -3573,12 +3637,13 @@ A routine's `trigger`, set when it is made, is `schedule`, `webhook` or `event`
 
 | method | path | purpose |
 | --- | --- | --- |
-| GET | `/bots/<id or builtin>/routines` | a bot's routines, each with `trigger`, `described`, `next_at`, `last_run` and `has_address` |
-| POST | `/bots/<id or builtin>/routines` | make one: `{name, task, trigger?, schedule or event, enabled?, options?}`; 400 with the reason; a webhook routine's answer carries its `address`, the one time it is shown |
+| GET | `/bots/<id or builtin>/routines` | a bot's routines, each with `trigger`, `described`, `next_at`, `ai_runs_per_day`, `ai_runs_today`, `runs_left`, `last_run` and `has_address` |
+| POST | `/bots/<id or builtin>/routines` | make one: `{name, task, trigger?, schedule or event, enabled?, options?, ai_runs_per_day?}`, the schedule as fields, as words, or `{text, trading_days?, repeat?}`; 400 with the reason; a webhook routine's answer carries its `address`, the one time it is shown |
+| POST | `/routines/preview` | `{schedule}`, in words or as fields: its stored form, `described`, the `next` three times and `runs_per_day`; 400 with what is accepted; saves nothing |
 | PATCH | `/routines/<id>` | change any of those fields but `trigger`; 404 for another trader's |
 | DELETE | `/routines/<id>` | delete it and its runs |
 | POST | `/routines/<id>/address` | a webhook routine's new address, shown this once; the old one stops at once |
-| POST | `/routines/<id>/run` | start a run now; the run, with its chat; 429 when every stream is busy |
+| POST | `/routines/<id>/run` | start a run now; the run, with its chat; 409 while its previous run still answers, 429 when every stream is busy |
 | GET | `/routines/<id>/runs` | its newest runs, newest first, each with its `source` |
 | POST | `/agent/webhook/<token>` | public, outside `/agent/api`: a call to a webhook routine |
 

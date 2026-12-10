@@ -4,7 +4,8 @@ A call or an event only records a waiting run and rings the clock, so the
 caller has its answer at once and every run starts in one place. A delivery
 that comes again runs once. One that comes while the routine's previous run is
 still waiting or answering is recorded as skipped, and so is one past
-:data:`RUNS_PER_HOUR`. A waiting run not started within :data:`WAIT_LIMIT`
+:data:`RUNS_PER_HOUR` or past the routine's daily limit on AI runs
+(``routine_limits``). A waiting run not started within :data:`WAIT_LIMIT`
 fails.
 
 An order the run proposes waits for the trader's approval like any other, and
@@ -21,7 +22,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from database import agent_db
-from services.agent import clock_bell, events, live_turns, order_watches, routines
+from services.agent import clock_bell, events, order_watches, routine_limits, routines
 from services.agent import routine_triggers as triggers
 from services.agent.tools.orders import AGENT_STRATEGY
 from services.agent.unattended import TurnStarter
@@ -38,8 +39,9 @@ BOT_ORDERS_LOOKBACK = timedelta(days=30)
 BOT_ORDERS_REMEMBERED = 2000
 UNKNOWN_ADDRESS = "Unknown or replaced webhook address"
 PAUSED = "This routine is paused."
-BUSY = "Skipped: the run before it was still answering."
+BUSY = routines.BUSY
 LIMITED = f"Skipped: more than {RUNS_PER_HOUR} calls and events in an hour."
+UNCOUNTED = "Skipped: its runs today could not be counted against its daily limit."
 NOT_STARTED = "Not started within 10 minutes: every stream stayed busy."
 TURNED_OFF = "The routine was paused before this run started."
 BOT_ARCHIVED = "Its bot was archived before this run started."
@@ -65,19 +67,44 @@ class Admission:
         status: ``accepted``, ``duplicate`` or ``skipped``.
         run_id: The run it made, or the earlier run of the same delivery.
         reason: Why it was skipped.
+        limited: Whether it was skipped for a limit on how many runs, not for
+            a run still going.
     """
 
     status: str
     run_id: int | None = None
     reason: str = ""
+    limited: bool = False
 
 
-def _skip(routine: agent_db.CalledRoutine, source: str, now: datetime, reason: str) -> Admission:
+def _skip(
+    routine: agent_db.CalledRoutine,
+    source: str,
+    now: datetime,
+    reason: str,
+    *,
+    limited: bool = False,
+) -> Admission:
     run_id = agent_db.claim_routine_run(
         routine.id, routine.user_id, now, "skipped", source=source, outcome=reason
     )
     events.routines_changed()
-    return Admission("skipped", run_id, reason)
+    return Admission("skipped", run_id, reason, limited)
+
+
+def _past_daily_limit(
+    routine: agent_db.CalledRoutine, source: str, now: datetime
+) -> Admission | None:
+    limit = routine_limits.state(routine, now)
+    if limit is routine_limits.Limit.OPEN:
+        return None
+    if limit is routine_limits.Limit.UNKNOWN:
+        return _skip(routine, source, now, UNCOUNTED, limited=True)
+    admission = _skip(
+        routine, source, now, routine_limits.reason(routine.ai_runs_per_day), limited=True
+    )
+    routine_limits.tell_once(routine, now, routines.ORIGIN)
+    return admission
 
 
 def _same_body_run(routine_id: int, delivery: str) -> int | None:
@@ -111,11 +138,14 @@ def _admit(
     if earlier is not None:
         return Admission("duplicate", earlier)
     if agent_db.called_runs_since(routine.id, now - agent_db.CALL_LIMIT_WINDOW) >= RUNS_PER_HOUR:
-        return _skip(routine, source, now, LIMITED)
+        return _skip(routine, source, now, LIMITED, limited=True)
+    past_limit = _past_daily_limit(routine, source, now)
+    if past_limit is not None:
+        return past_limit
     if agent_db.routine_run_open(routine.id):
         return _skip(routine, source, now, BUSY)
     # Read after the open runs: a run leaves them only once its chat answers.
-    if _answering(routine.id, routine.user_id):
+    if routines.last_run_answering(routine.id, routine.user_id):
         return _skip(routine, source, now, BUSY)
     run_id = agent_db.claim_routine_run(
         routine.id,
@@ -160,7 +190,7 @@ def handle_webhook(
     admission = admit(routine, "webhook", triggers.delivery_of(headers, raw, now), opening, now)
     logger.info("A webhook call to routine %s was %s", routine.id, admission.status)
     if admission.status == "skipped":
-        status = 429 if admission.reason == LIMITED else 409
+        status = 429 if admission.limited else 409
         return {"status": "skipped", "message": admission.reason}, status
     code = 202 if admission.status == "accepted" else 200
     return {"status": admission.status, "run": admission.run_id}, code
@@ -381,10 +411,30 @@ def subscribe() -> bool:
     return True
 
 
-def _answering(routine_id: int, user_id: str) -> bool:
-    """Whether the chat of the routine's newest started run, a test's included, is answering."""
-    last_chat = agent_db.routine_last_chat(routine_id)
-    return last_chat is not None and live_turns.busy(last_chat, user_id)
+def _past_limit_at_start(waiting: agent_db.WaitingRun, now: datetime) -> bool:
+    """Whether a waiting run does not start now because the day it starts on is full.
+
+    A run whose day cannot be counted goes back to wait, and fails once it has
+    waited too long.
+    """
+    owner = routine_limits.Owner(
+        waiting.routine_id, waiting.user_id, waiting.bot_id, waiting.name, waiting.ai_runs_per_day
+    )
+    room = routine_limits.room_to_start(owner, now)
+    if room is routine_limits.Limit.OPEN:
+        return False
+    if room is routine_limits.Limit.UNKNOWN:
+        agent_db.return_waiting_run(waiting.id)
+        return True
+    agent_db.settle_routine_run(
+        waiting.id,
+        waiting.routine_id,
+        "skipped",
+        outcome=routine_limits.reason(waiting.ai_runs_per_day),
+    )
+    events.routines_changed()
+    routine_limits.tell_once(owner, now, routines.ORIGIN)
+    return True
 
 
 def start_waiting(start_turn: TurnStarter, now_utc: datetime | None = None) -> int:
@@ -411,10 +461,12 @@ def start_waiting(start_turn: TurnStarter, now_utc: datetime | None = None) -> i
             routines.fail_run(run, TURNED_OFF)
         elif not waiting.bot_live:
             routines.fail_run(run, BOT_ARCHIVED)
-        elif now - waiting.created_at > WAIT_LIMIT:
+        elif now - waiting.scheduled_for > WAIT_LIMIT:
             routines.fail_run(run, NOT_STARTED)
-        elif _answering(waiting.routine_id, waiting.user_id):
+        elif routines.last_run_answering(waiting.routine_id, waiting.user_id):
             agent_db.return_waiting_run(waiting.id)
+        elif _past_limit_at_start(waiting, now):
+            continue
         else:
             try:
                 started += routines.start_run(run, start_turn, now).started

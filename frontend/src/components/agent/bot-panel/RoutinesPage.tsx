@@ -1,31 +1,31 @@
 import { Loader2, Play, Plus, Repeat2 } from 'lucide-react'
 import { type FormEvent, type ReactNode, useId, useState } from 'react'
-import type {
-  Routine,
-  RoutineBotRef,
-  RoutineKind,
-  RoutineRun,
-  RoutineTrigger,
-  RoutineValues,
-} from '@/api/agent'
+import type { Routine, RoutineBotRef, RoutineRun, RoutineTrigger, RoutineValues } from '@/api/agent'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { istTime } from '@/lib/agent/istTime'
 import {
   DAYS,
+  type DraftKind,
   draftOf,
   EVENTS,
   idleLabel,
+  MAX_AI_RUNS_PER_DAY,
   MAX_EVERY,
   MIN_EVERY,
   newDraft,
   type RoutineDraft,
   RUN_SOURCE,
   RUN_STATUS,
+  reachedLimit,
+  runsPerDayLabel,
+  SCHEDULE_TEXT_CHARS,
+  scheduleOf,
   toggledDay,
   tradesAlone,
   useRoutines,
+  useSchedulePreview,
   valuesOf,
 } from '@/lib/agent/routines'
 import { cn } from '@/lib/utils'
@@ -36,10 +36,11 @@ const NAME_CHARS = 80
 const TASK_CHARS = 2000
 const FAILURES_BEFORE_SPACING = 3
 const SYMBOL_CHARS = 40
-const KINDS: { kind: RoutineKind; label: string }[] = [
+const KINDS: { kind: DraftKind; label: string }[] = [
   { kind: 'daily', label: 'Daily' },
   { kind: 'interval', label: 'Repeating' },
   { kind: 'once', label: 'Once' },
+  { kind: 'custom', label: 'Custom' },
 ]
 const TRIGGERS: { trigger: RoutineTrigger; label: string }[] = [
   { trigger: 'schedule', label: 'On a schedule' },
@@ -227,8 +228,14 @@ function RoutineCard({
       </div>
       <p className={cn('mt-2', QUIET)}>
         {routine.next_at ? `Next: ${istTime(routine.next_at)}` : idleLabel(routine)}
+        {routine.enabled && routine.runs_left !== null ? `, ${runsLeft(routine.runs_left)}` : null}
       </p>
       <LastRun run={routine.last_run} onOpenChat={onOpenChat} />
+      {reachedLimit(routine) ? (
+        <p className={cn('mt-1', QUIET)}>
+          {`Reached its limit of ${routine.ai_runs_per_day} AI runs today, so its other runs today are skipped.`}
+        </p>
+      ) : null}
       {routine.failures >= FAILURES_BEFORE_SPACING ? (
         <p className="mt-1 text-[13px] text-destructive">
           {`Could not start ${routine.failures} times in a row, so it now waits longer between tries.`}
@@ -288,6 +295,10 @@ function RoutineCard({
   )
 }
 
+function runsLeft(left: number): string {
+  return left === 1 ? 'its last run' : `${left} runs left`
+}
+
 function AddressPanel({ address, onDone }: { address: string; onDone: () => void }) {
   return (
     <div className="mt-2 space-y-2 rounded-lg bg-muted/60 p-2.5">
@@ -323,10 +334,12 @@ function LastRun({
   if (!run) return <p className={cn('mt-0.5', QUIET)}>Not run yet</p>
   const chat = run.conversation_id
   const failed = run.status === 'failed' || run.status === 'missed'
+  const status =
+    run.times > 1 ? `${RUN_STATUS[run.status]} ${run.times} times in a row` : RUN_STATUS[run.status]
   return (
     <div className="mt-0.5 flex items-start justify-between gap-2 text-[13px]">
       <span className={cn('min-w-0', failed ? 'text-destructive' : 'text-muted-foreground')}>
-        {`Last: ${RUN_STATUS[run.status]}, ${istTime(run.scheduled_for)}${RUN_SOURCE[run.source]}`}
+        {`Last: ${status}, ${istTime(run.scheduled_for)}${RUN_SOURCE[run.source]}`}
         {(run.status === 'failed' || run.status === 'skipped') && run.outcome ? (
           <span className="block">{run.outcome}</span>
         ) : null}
@@ -420,6 +433,7 @@ function RoutineEditor({ routine, color, saving, onSave, onCancel, onDelete }: R
             ))}
           </fieldset>
           <When draft={draft} set={set} />
+          <SchedulePreviewNote draft={draft} />
         </>
       ) : null}
       {draft.trigger === 'event' ? <OnEvent draft={draft} set={set} /> : null}
@@ -429,6 +443,19 @@ function RoutineEditor({ routine, color, saving, onSave, onCancel, onDelete }: R
           information only: the task above is always yours.
         </p>
       ) : null}
+      <Field label="AI runs a day, at most">
+        {(id) => (
+          <Input
+            id={id}
+            type="number"
+            min={1}
+            max={MAX_AI_RUNS_PER_DAY}
+            value={draft.aiRunsPerDay}
+            required
+            onChange={(e) => set('aiRunsPerDay', Number(e.target.value))}
+          />
+        )}
+      </Field>
       <RunSwitches draft={draft} set={set} color={color} />
       {error ? (
         <p role="alert" className="text-[13px] text-destructive">
@@ -522,9 +549,55 @@ function RunSwitches({
   )
 }
 
+function SchedulePreviewNote({ draft }: { draft: RoutineDraft }) {
+  const typing = draft.kind === 'custom'
+  const shown = useSchedulePreview(typing && !draft.text.trim() ? null : scheduleOf(draft))
+  if (shown.state === 'refused') {
+    return typing ? <p className="text-[13px] text-destructive">{shown.message}</p> : null
+  }
+  if (shown.state === 'idle') return null
+  const { preview } = shown
+  return (
+    <output
+      aria-label="When it runs"
+      className="block space-y-0.5 rounded-lg bg-muted/60 p-2.5 text-[13px] leading-normal"
+    >
+      <span className="block font-medium">{preview.described}</span>
+      <span className="block text-muted-foreground">
+        {preview.next.length > 0
+          ? `Next: ${preview.next.map(istTime).join('; ')}`
+          : 'Nothing ahead'}
+      </span>
+      <span className="block text-muted-foreground">
+        {runsPerDayLabel(preview, draft.aiRunsPerDay)}
+      </span>
+    </output>
+  )
+}
+
 function When({ draft, set }: { draft: RoutineDraft; set: SetDraft }) {
   return (
     <div className="space-y-2">
+      {draft.kind === 'custom' ? (
+        <Field label="When, in words or cron, IST">
+          {(id) => (
+            <Input
+              id={id}
+              value={draft.text}
+              maxLength={SCHEDULE_TEXT_CHARS}
+              required
+              placeholder="every minute from 9:15 to 15:30"
+              onChange={(e) => set('text', e.target.value)}
+            />
+          )}
+        </Field>
+      ) : null}
+      {draft.kind === 'custom' ? (
+        <p className={cn('leading-normal', QUIET)}>
+          Like "every 15m", "weekdays at 9:15", "every monday 9am", "in 30m", "2026-12-15 09:15" or
+          a cron line "0 8 * * MON-FRI". End with "5 times" to stop after five runs.
+        </p>
+      ) : null}
       {draft.kind === 'once' ? (
         <div className="flex gap-2">
           <Field label="Date">
@@ -605,7 +678,7 @@ function When({ draft, set }: { draft: RoutineDraft; set: SetDraft }) {
           </div>
         </>
       ) : null}
-      {draft.kind === 'once' ? null : (
+      {draft.kind === 'once' || draft.kind === 'custom' ? null : (
         <fieldset aria-label="Days" className={CHIPS}>
           {DAYS.map(({ day, name }) => (
             <Chip

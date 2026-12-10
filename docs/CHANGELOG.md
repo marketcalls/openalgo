@@ -8,6 +8,48 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent routines: schedules to the minute, in words or cron, with a daily limit on AI runs
+
+- **A routine can run every minute.** A repeating routine now runs every 1 to
+  720 minutes (it was 5), still between a from and an until time on the days
+  you choose. The clock looks every 15 seconds, so a routine every minute
+  starts within 15 seconds of its minute. Anything faster belongs in Flows or
+  a Python strategy.
+- **Schedules can be typed in words or as a cron line**, all in IST: "every
+  15m", "every 2h", "every minute from 9:15 to 15:30 on trading days",
+  "weekdays at 9:15", "every monday 9am", "daily at 7am", "monday, wednesday
+  at 9am", "in 30m", "tomorrow at 9:15", "2026-12-15 09:15" or an ISO time,
+  and a cron line such as "0 8 * * MON-FRI" (names such as MON and JAN work,
+  and the line is read in IST). End with "on trading days" to skip the days NSE is closed, and
+  a repeating schedule with "5 times" to stop after five runs. The bot's tool,
+  the Routines page and the new preview all use one reader, and something it
+  cannot read is refused with one sentence saying what it reads.
+- **See a schedule before you save it.** The Routines editor has a Custom
+  kind for words and cron, and every kind shows, as you type, the rule in
+  words, the next three times and how often it comes due in a day. A bot that
+  makes or changes a routine says the same in its reply.
+- **Each routine starts at most 24 AI runs a day** unless you set another
+  limit (1 to 1,440) in its editor or ask the bot. Runs past it that IST day
+  are skipped, and the first one leaves one inbox line, sent to your alert
+  channels like other bot reports, saying the rest of the day is skipped and
+  where to raise the limit. Its schedule, webhook and event runs count; your
+  own Run now is neither held back nor counted. A run counts on the day it
+  starts: a webhook call taken in just before midnight that starts just after
+  counts once, on the new day, and holds its place there while it waits. A
+  webhook past the limit answers 429.
+- **Two runs of a routine never overlap.** A time that comes while the
+  previous run is still starting or answering is skipped, and Run now asks you
+  to wait for it to finish. Times skipped one after another for the same
+  reason share one line in the run history ("Skipped 12 times in a row"), so a
+  routine every minute does not fill it.
+- **After OpenAlgo was stopped**, a routine that came due many times runs once,
+  late; one found more than 12 hours late is still recorded as missed.
+- **Upgrade:** run `cd upgrade && uv run migrate_all.py` as usual (Docker
+  runs it at start). `migrate_agent.py` adds `kind`, `ai_runs_per_day`,
+  `capped_on` and `runs_left` to `ag_routine`, and `times`, `first_for` and
+  `started_at` to `ag_routine_run`. Existing routines get the limit of 24 and
+  keep their schedules.
+
 ### Agent connectors: Auto-connect, and OpenAlgo's own published client
 
 - **Auto-connect: no one signs in.** A service that gives an app its own
