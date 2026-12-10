@@ -13,7 +13,8 @@ recorded as missed. One behind a run still starting
 or answering is skipped, so two runs of a routine never overlap, and so is one
 past the routine's daily limit on AI runs (``routine_limits``); times skipped
 for one reason in a row share a row. Three runs in a row that fail to start
-space out the next.
+space out the next. A code routine's run and a check run on the shared runner
+(``routine_jobs``) rather than as a turn; see ``routine_kinds``.
 """
 
 from __future__ import annotations
@@ -25,7 +26,14 @@ from functools import cache
 from typing import Any
 
 from database import agent_db
-from services.agent import events, inbox, live_turns, routine_limits, routine_trading
+from services.agent import (
+    events,
+    inbox,
+    live_turns,
+    routine_kinds,
+    routine_limits,
+    routine_trading,
+)
 from services.agent import routine_schedule as schedules
 from services.agent import routine_triggers as triggers
 from services.agent.journal import DAY_ZONE as IST
@@ -45,6 +53,7 @@ FIRST_SPACING = timedelta(hours=1)
 LATER_SPACING = timedelta(hours=4)
 INTERRUPTED = "OpenAlgo stopped while starting this run."
 BUSY = "Skipped: the run before it was still answering."
+STILL_GOING = "Skipped: the run before it was still running."
 STILL_RUNNING = "The run before is still answering: wait for it to finish, then run it again."
 EXCHANGE = "NSE"
 #: How many next times a preview shows.
@@ -214,12 +223,25 @@ def _limit(values: Mapping[str, Any], creating: bool) -> dict[str, Any]:
         raise RoutineRefusal(str(refusal)) from None
 
 
+def _task(values: Mapping[str, Any], creating: bool, kind: str) -> dict[str, Any]:
+    """The task: a code routine's is what it does in words, and may be left empty."""
+    if not creating and "task" not in values:
+        return {}
+    if kind == "code":
+        task = str(values.get("task") or "").strip()
+        if len(task) > TASK_CHARS:
+            raise RoutineRefusal(f"A routine's task is at most {TASK_CHARS} characters.")
+        return {"task": task}
+    return {"task": _text(values.get("task"), "task", TASK_CHARS)}
+
+
 def checked(
     values: Mapping[str, Any],
     *,
     creating: bool,
     stored: Mapping[str, Any] | None = None,
     now_utc: datetime | None = None,
+    typed: str | None = None,
 ) -> dict[str, Any]:
     """The fields of ``values`` a routine stores, checked; creating needs them all.
 
@@ -230,23 +252,38 @@ def checked(
         now_utc: Now, for a one-time routine's time, for ``in 30m``, and for
             ``due_from``, which a change that may turn the routine on or
             change its schedule carries (see ``agent_db.update_routine``).
+        typed: What the trader typed in the chat that asks for it, which the
+            address of a page it watches must be in; None from the page,
+            where the trader typed the address itself.
 
     Raises:
         RoutineRefusal: A field is missing or out of range, a one-time
-            routine's time has passed, or a field belongs to another trigger.
+            routine's time has passed, a field belongs to another trigger or
+            kind, its code does not compile, or orders are asked for code
+            the trader has not confirmed.
     """
     now = now_utc or utcnow()
     found: dict[str, Any] = {}
     if creating or "name" in values:
         found["name"] = " ".join(_text(values.get("name"), "name", NAME_CHARS).split())
-    if creating or "task" in values:
-        found["task"] = _text(values.get("task"), "task", TASK_CHARS)
-    kind = _trigger(values, None if creating or stored is None else stored["trigger"])
-    found.update(_when(values, creating, kind, now))
-    if "enabled" in values:
-        found["enabled"] = _switch(values, None if creating else stored, now)
-    if creating or "options" in values:
-        found["options"] = _options(values.get("options"), kind)
+    trigger = _trigger(values, None if creating or stored is None else stored["trigger"])
+    try:
+        found.update(
+            routine_kinds.checked(
+                values, creating=creating, stored=stored, trigger=trigger, typed=typed
+            )
+        )
+        kind = found.get("kind") or (stored or {}).get("kind") or "ai"
+        found.update(_task(values, creating, kind))
+        found.update(_when(values, creating, trigger, now))
+        if "enabled" in values:
+            found["enabled"] = _switch(values, None if creating else stored, now)
+        if creating or "options" in values:
+            asked = routine_kinds.options_asked(kind, values.get("options"))
+            found["options"] = _options(asked, trigger)
+        found.update(routine_kinds.approval(values, found, None if creating else stored))
+    except routine_kinds.KindRefusal as refusal:
+        raise RoutineRefusal(str(refusal)) from None
     found.update(_limit(values, creating))
     if not creating and ("schedule" in found or found.get("enabled") is True):
         found["due_from"] = now
@@ -261,7 +298,8 @@ def described(routine: Mapping[str, Any]) -> str:
     return schedules.describe(schedules.checked(routine["schedule"]))
 
 
-def _ist_label(when_utc: datetime) -> str:
+def ist_label(when_utc: datetime) -> str:
+    """A moment as the run's opening says it: ``09:20 IST on Mon 7 Dec``."""
     local = when_utc.replace(tzinfo=UTC).astimezone(IST)
     return f"{local:%H:%M} IST on {local:%a} {local.day} {local:%b}"
 
@@ -270,7 +308,7 @@ def opening(
     name: str, task: str, scheduled_for: datetime, now_utc: datetime, *, alone: bool = False
 ) -> str:
     """The message a run's turn starts with; ``alone`` for a run that trades on its own."""
-    text = f"[Routine] {name}, the run for {_ist_label(scheduled_for)}. Task: {task}"
+    text = f"[Routine] {name}, the run for {ist_label(scheduled_for)}. Task: {task}"
     late = now_utc - scheduled_for
     if late > timedelta(minutes=2):
         minutes = int(late.total_seconds() // 60)
@@ -318,6 +356,7 @@ class Run:
     search_words: str = ""
     source: str = "schedule"
     opening: str = ""
+    kind: str = "ai"
 
 
 def with_search_words(values: Mapping[str, Any], *typed: str) -> dict[str, Any]:
@@ -332,7 +371,8 @@ def with_search_words(values: Mapping[str, Any], *typed: str) -> dict[str, Any]:
     return {**values, "search_words": words[:SEARCH_WORDS_CHARS]}
 
 
-def _settled(run: Run) -> None:
+def settled(run: Run) -> None:
+    """Turn off a one-time routine its run took, and tell the page its routines changed."""
     if run.once is not None:
         agent_db.finish_once_routine(run.routine_id, run.once)
     events.routines_changed()
@@ -349,7 +389,7 @@ def fail_run(run: Run, reason: str) -> None:
         reason,
         bot_id=run.bot_id,
     )
-    _settled(run)
+    settled(run)
 
 
 def start_run(run: Run, start_turn: TurnStarter, now: datetime) -> TurnStart:
@@ -389,10 +429,19 @@ def start_run(run: Run, start_turn: TurnStarter, now: datetime) -> TurnStart:
         )
         if run.source == "schedule":
             agent_db.spend_routine_run(run.routine_id)
-        _settled(run)
+        settled(run)
     else:
         fail_run(run, outcome.reason)
     return outcome
+
+
+def start(run: Run, start_turn: TurnStarter, now: datetime) -> TurnStart:
+    """Start a run of any kind: a turn, or a code run or a check on the shared runner."""
+    if run.kind == "ai":
+        return start_run(run, start_turn, now)
+    from services.agent import routine_jobs
+
+    return routine_jobs.start(run, start_turn, now)
 
 
 def last_run_answering(routine_id: int, user_id: str) -> bool:
@@ -423,12 +472,14 @@ def _held(routine: agent_db.ScheduledRoutine, due: datetime, now: datetime, once
     """Whether a due time does not run now: recorded missed or skipped, or left for the next tick."""
     if now - due > LATE_LIMIT:
         _pass_by(
-            routine, due, once, "missed", f"Missed: OpenAlgo was not running at {_ist_label(due)}."
+            routine, due, once, "missed", f"Missed: OpenAlgo was not running at {ist_label(due)}."
         )
         return True
     if _running(routine.id, routine.user_id):
-        _pass_by(routine, due, once, "skipped", BUSY)
+        _pass_by(routine, due, once, "skipped", BUSY if routine.kind == "ai" else STILL_GOING)
         return True
+    if routine.kind == "code":
+        return False
     limit = routine_limits.state(routine, now)
     if limit is routine_limits.Limit.REACHED:
         _pass_by(routine, due, once, "skipped", routine_limits.reason(routine.ai_runs_per_day))
@@ -456,7 +507,9 @@ def _run_one(routine: agent_db.ScheduledRoutine, start_turn: TurnStarter, now: d
     once = schedule.kind == "once"
     if _held(routine, due, now, once):
         return False
-    run_id = agent_db.claim_routine_run(routine.id, routine.user_id, due, "starting")
+    run_id = agent_db.claim_routine_run(
+        routine.id, routine.user_id, due, "starting", ai=routine.kind == "ai"
+    )
     if run_id is None:
         return False
     run = Run(
@@ -470,8 +523,9 @@ def _run_one(routine: agent_db.ScheduledRoutine, start_turn: TurnStarter, now: d
         due,
         once=routine.schedule if once else None,
         search_words=routine.search_words,
+        kind=routine.kind,
     )
-    return start_run(run, start_turn, now).started
+    return start(run, start_turn, now).started
 
 
 def run_due(start_turn: TurnStarter, now_utc: datetime | None = None) -> int:
@@ -505,7 +559,9 @@ def run_now(
     if _running(routine_id, user_id):
         return None, STILL_RUNNING
     now = utcnow()
-    run_id = agent_db.claim_routine_run(routine_id, user_id, now, "starting", manual=True)
+    run_id = agent_db.claim_routine_run(
+        routine_id, user_id, now, "starting", manual=True, ai=routine["kind"] == "ai"
+    )
     if run_id is None:
         return None, "A run of this routine is starting now."
     trigger = routine.get("trigger") or "schedule"
@@ -522,11 +578,12 @@ def run_now(
         source="manual",
         opening=(
             ""
-            if trigger == "schedule"
+            if trigger == "schedule" or routine["kind"] != "ai"
             else triggers.trial_opening(routine["name"], routine["task"], trigger)
         ),
+        kind=routine["kind"],
     )
-    return start_run(run, start_turn, now), None
+    return start(run, start_turn, now), None
 
 
 @dataclass(frozen=True)

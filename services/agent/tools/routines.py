@@ -2,6 +2,12 @@
 
 A webhook routine is made on the Automations page only: its address is a
 credential, and a chat never sees it.
+
+Python the bot writes for a routine is saved only through ``routine_code``,
+which waits for the trader's approval with the code shown, and it never places
+orders: the trader turns that on, after reading the code, on the Automations
+page. A page a check watches must be one the trader typed in the chat
+(``routine_pages``).
 """
 
 from __future__ import annotations
@@ -20,7 +26,9 @@ from services.agent.tools.base import OpenAlgoToolkit
 from services.agent.tools.websearch import operator_history, operator_message
 
 TOOL = "routine_manage"
+CODE_TOOL = "routine_code"
 ACTIONS = ("list", "create", "change", "pause", "resume", "delete")
+KIND_WORDS = {"ai": "", "code": ", runs code", "check": ", checks first"}
 
 
 class RoutinesToolkit(OpenAlgoToolkit):
@@ -29,16 +37,30 @@ class RoutinesToolkit(OpenAlgoToolkit):
     def __init__(self, context: ToolContext) -> None:
         self.bot_id = context.bot_id
         self.web_search = bool(context.web_search_enabled)
-        super().__init__(context, name=routines.TOOLKIT, tools=[self.routine_manage])
+        super().__init__(
+            context,
+            name=routines.TOOLKIT,
+            tools=[self.routine_manage, self.routine_code],
+            requires_confirmation_tools=[CODE_TOOL],
+        )
 
-    def _reply(self, text: str) -> str:
-        return wrap_tool_result(TOOL, text)
+    def _reply(self, text: str, tool: str = TOOL) -> str:
+        return wrap_tool_result(tool, text)
 
     def _line(self, routine: dict[str, Any]) -> str:
         state = "on" if routine["enabled"] else "paused"
+        state += KIND_WORDS.get(routine.get("kind") or "ai", "")
         if (routine.get("options") or {}).get("may_trade"):
-            state += ", trades on its own"
+            state += ", places orders" if routine.get("kind") == "code" else ", trades on its own"
         return f"#{routine['id']} {routine['name']} ({state}): {routines.described(routine)}"
+
+    def _refused(self, tool: str) -> str:
+        """Why the call cannot change routines here; empty when it can."""
+        if not self.user_id:
+            return self._reply("This chat has no trader, so it has no routines.", tool)
+        if self.context.turn_origin is not None:
+            return self._reply("Routines change only when the trader asks in a chat.", tool)
+        return ""
 
     def _when(self, routine: dict[str, Any]) -> str:
         """A scheduled routine's next times and how often it runs the AI, for the reply."""
@@ -53,7 +75,7 @@ class RoutinesToolkit(OpenAlgoToolkit):
         )
         busiest = schedules.busiest_day(schedules.checked(routine["schedule"]))
         limit = int(routine.get("ai_runs_per_day") or routine_limits.DEFAULT)
-        if busiest > limit:
+        if busiest > limit and routine.get("kind", "ai") == "ai":
             text += (
                 f" It comes due up to {busiest} times a day and starts at most {limit} AI runs "
                 "a day, so the rest of each day's runs are skipped."
@@ -70,6 +92,7 @@ class RoutinesToolkit(OpenAlgoToolkit):
         schedule: dict[str, Any] | None = None,
         event: dict[str, Any] | None = None,
         ai_runs_per_day: int = 0,
+        watch_url: str = "",
     ) -> str:
         """Make a routine when the trader asks for a task on a schedule ("every weekday
         at 9:20, check my positions") or each time something happens ("whenever an order
@@ -77,6 +100,14 @@ class RoutinesToolkit(OpenAlgoToolkit):
         with the task. Only on the trader's own request in this chat. A routine started
         by a webhook (TradingView, Chartink and the like) is made on the Automations page,
         never here.
+
+        Pick what runs. An AI routine (this tool) is a turn of yours each run: for
+        judgement, reading the news, web research. To watch something, a check
+        then AI routine is cheaper: give ``watch_url`` and you wake, with what changed
+        on the page, only when it changes; a check written as Python goes through
+        routine_code. For deterministic work (a fixed calculation, a report from the
+        API, an order rule) write a code routine with routine_code instead: it runs
+        no model at all.
 
         Args:
             action: list, create, change, pause, resume or delete.
@@ -105,14 +136,17 @@ class RoutinesToolkit(OpenAlgoToolkit):
             ai_runs_per_day: The most AI runs the routine may start in a day,
                 1 to 1440, only when the trader asks for another limit; 24
                 unless set. Runs past it that day are skipped.
+            watch_url: For create only: the address of a page to watch, which
+                the trader typed in this chat. The routine reads it on its
+                schedule and wakes you with the task and what changed only
+                when its words change. Needs a schedule.
 
         Returns:
             What changed with the rule and its next times, or the bot's routines.
         """
-        if not self.user_id:
-            return self._reply("This chat has no trader, so it has no routines.")
-        if self.context.turn_origin is not None:
-            return self._reply("Routines change only when the trader asks in a chat.")
+        refused = self._refused(TOOL)
+        if refused:
+            return refused
         action = str(action or "").strip().lower()
         if action not in ACTIONS:
             return self._reply(f"{action!r} is not an action: {', '.join(ACTIONS)}.")
@@ -122,8 +156,94 @@ class RoutinesToolkit(OpenAlgoToolkit):
             return self._reply("Give the schedule once: in words as when, or as schedule.")
         asked = _Asked(name, task, when or schedule, event, ai_runs_per_day)
         if action == "create":
-            return self._create(asked)
+            check = {"type": "url", "url": watch_url} if watch_url else None
+            return self._create(asked, kind="check" if check else "ai", check=check)
+        if watch_url:
+            return self._reply("A routine's page is set when it is made: make a new routine.")
         return self._change(action, int(routine or 0), asked)
+
+    def routine_code(
+        self,
+        code: str,
+        routine: int = 0,
+        name: str = "",
+        task: str = "",
+        kind: str = "code",
+        when: str = "",
+        event: dict[str, Any] | None = None,
+        time_limit: int = 0,
+    ) -> str:
+        """Save Python for a routine: a new code routine or check, or new code for one.
+        The trader approves this call with the code shown before anything is saved.
+
+        A code routine runs your Python on its schedule or event, with no model: what
+        it prints is sent to the trader as a run's answer (the chat, the inbox, their
+        alert channels), and printing nothing sends nothing. Use it for deterministic
+        work. A check (kind "check") runs the Python first on each scheduled time, free,
+        and wakes you with the task only when it says so: its last printed line
+        {"wake": true, "context": "what it found"} wakes you with the context, and
+        {"wake": false} wakes nobody. Without such a line, printing nothing wakes nobody
+        and printing anything wakes you with it.
+
+        The script reads OpenAlgo with the openalgo package: api(api_key=
+        os.environ["OPENALGO_API_KEY"], host=os.environ["OPENALGO_HOST"]). The key works
+        only while the run lasts. Its order calls are refused unless the trader turns on
+        Places orders for the routine on the Automations page after reading its code;
+        you cannot turn that on, and new code turns it off until they confirm again.
+        A run that started from an event or a webhook finds its details in the JSON file
+        os.environ["OPENALGO_ROUTINE_INPUT"] names, under "call".
+
+        Args:
+            code: The whole Python script.
+            routine: The routine's number, to replace its code; 0 to make one.
+            name: A short name, to make one.
+            task: For a check, what to do when it wakes you; for code, what it does in
+                a sentence.
+            kind: code or check, to make one.
+            when: The schedule in words or as a cron line, as routine_manage takes it.
+            event: For a code routine started by an event, as routine_manage takes it.
+            time_limit: Seconds a run may take, 5 to 900; 60 unless set.
+
+        Returns:
+            What was saved, or why not.
+        """
+        refused = self._refused(CODE_TOOL)
+        if refused:
+            return refused
+        if routine:
+            return self._new_code(int(routine), code, time_limit)
+        asked = _Asked(name, task, when or None, event, 0)
+        kind = str(kind or "code").strip().lower()
+        extra: dict[str, Any] = {"code": code}
+        if time_limit:
+            extra["time_limit"] = time_limit
+        check = {"type": "code"} if kind == "check" else None
+        return self._create(asked, kind=kind, check=check, extra=extra, tool=CODE_TOOL)
+
+    def _new_code(self, number: int, code: str, time_limit: int) -> str:
+        owned = agent_db.get_routine(number, str(self.user_id)) if number else None
+        if owned is None or owned["bot_id"] != self.bot_id:
+            return self._reply(f"No routine #{number} of yours. List them first.", CODE_TOOL)
+        wanted: dict[str, Any] = {"code": code}
+        if time_limit:
+            wanted["time_limit"] = time_limit
+        try:
+            values = routines.checked(wanted, creating=False, stored=owned)
+        except routines.RoutineRefusal as refusal:
+            return self._reply(f"Not saved. {refusal}", CODE_TOOL)
+        changed, error = agent_db.update_routine(number, str(self.user_id), values)
+        if changed is None:
+            return self._reply(f"Not saved. {error}", CODE_TOOL)
+        events.routines_changed()
+        text = f"Saved new code for {self._line(changed)}."
+        if (owned.get("options") or {}).get("may_trade") and not (changed.get("options") or {}).get(
+            "may_trade"
+        ):
+            text += (
+                " It no longer places orders: the trader reads the new code and turns that "
+                "back on in the Automations page."
+            )
+        return self._reply(text, CODE_TOOL)
 
     def _list(self) -> str:
         found = agent_db.list_routines(str(self.user_id), self.bot_id)
@@ -138,9 +258,17 @@ class RoutinesToolkit(OpenAlgoToolkit):
             values, operator_message(self.context), operator_history(self.context)
         )
 
-    def _create(self, asked: _Asked) -> str:
+    def _create(
+        self,
+        asked: _Asked,
+        *,
+        kind: str = "ai",
+        check: dict[str, Any] | None = None,
+        extra: dict[str, Any] | None = None,
+        tool: str = TOOL,
+    ) -> str:
         if asked.schedule is not None and asked.event is not None:
-            return self._reply("Not made. Give a schedule or an event, not both.")
+            return self._reply("Not made. Give a schedule or an event, not both.", tool)
         wanted: dict[str, Any] = {
             "name": asked.name,
             "task": asked.task,
@@ -148,21 +276,26 @@ class RoutinesToolkit(OpenAlgoToolkit):
             "schedule": asked.schedule,
             "event": asked.event,
             "options": {"web_search": self.web_search, "trading_enabled": False},
+            "kind": kind,
+            "check": check,
+            **(extra or {}),
         }
         if asked.ai_runs_per_day:
             wanted["ai_runs_per_day"] = asked.ai_runs_per_day
+        typed = "\n".join((operator_message(self.context), operator_history(self.context)))
         try:
-            values = routines.checked(wanted, creating=True)
+            values = routines.checked(wanted, creating=True, typed=typed)
         except routines.RoutineRefusal as refusal:
-            return self._reply(f"Not made. {refusal}")
+            return self._reply(f"Not made. {refusal}", tool)
         made, error = agent_db.create_routine(
             str(self.user_id), self.bot_id, self._with_search_words(values)
         )
         if made is None:
-            return self._reply(f"Not made. {error}")
+            return self._reply(f"Not made. {error}", tool)
         events.routines_changed()
         return self._reply(
-            f"Made {self._line(made)}.{self._when(made)} The trader can change it on the Automations page."
+            f"Made {self._line(made)}.{self._when(made)} The trader can change it on the Automations page.",
+            tool,
         )
 
     def _change(self, action: str, number: int, asked: _Asked) -> str:
