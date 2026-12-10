@@ -21,6 +21,7 @@ import { cn } from '@/lib/utils'
 const WEEK = 7
 const HOUR_HEIGHT = 48
 const MARK_HEIGHT = 20
+const BAND_HEIGHT = 36
 const TINTS = [
   'border-l-chart-1 bg-chart-1/10',
   'border-l-chart-2 bg-chart-2/10',
@@ -261,19 +262,27 @@ interface RoutineMarksProps {
 
 /** One routine's day: a mark per run, or one band for a busy day, then its runs past the limit. */
 function RoutineMarks({ day, routine, tint, place, top, onOpen }: RoutineMarksProps) {
-  const span = (from: string, until: string) => {
-    const at = top(istMinutes(from))
-    return { ...place, top: at, height: Math.max(top(istMinutes(until)) - at, MARK_HEIGHT) }
+  const span = (from: string, until: string, least: number, below = 0) => {
+    const at = Math.max(top(istMinutes(from)), below)
+    return { ...place, top: at, height: Math.max(top(istMinutes(until)) - at, least) }
   }
   const first = day.times[0]
+  const banded = day.last !== null && first !== undefined && day.count > MARKS_PER_DAY
+  const band = banded ? span(first, day.last ?? first, BAND_HEIGHT) : null
+  const lastMark = day.times.at(-1)
+  const drawnUntil = band
+    ? band.top + band.height
+    : lastMark
+      ? top(istMinutes(lastMark)) + MARK_HEIGHT
+      : 0
   return (
     <>
-      {day.last !== null && first !== undefined && day.count > MARKS_PER_DAY ? (
+      {band && first !== undefined && day.last !== null ? (
         <Mark
           label={`${routine.name}, ${day.count} runs from ${istClock(first)} to ${istClock(day.last)}`}
           tint={tint}
           onClick={onOpen}
-          style={span(first, day.last)}
+          style={band}
         >
           <span className="block truncate font-medium">{routine.name}</span>
           <span className="block truncate text-muted-foreground tabular-nums">
@@ -300,7 +309,7 @@ function RoutineMarks({ day, routine, tint, place, top, onOpen }: RoutineMarksPr
           label={skippedLabel(routine.name, day.skipped, day.skipped_from, day.skipped_until)}
           tint={SKIPPED}
           onClick={onOpen}
-          style={span(day.skipped_from, day.skipped_until)}
+          style={span(day.skipped_from, day.skipped_until, BAND_HEIGHT, drawnUntil + 2)}
         >
           <span className="block truncate">{routine.name}</span>
           <span className="block truncate tabular-nums">
