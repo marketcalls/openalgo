@@ -96,7 +96,7 @@ Every interval on every exchange is too many to click (TradeSmart: 17 intervals 
 ## Known to be fine (do not report)
 
 - Volume on the bar still forming stays 0 until the chart's history refresh: the depth stream carries none (`terminal.ts` reconciles on refresh). The forming bar's open can jump once at that refresh.
-- NSE and BSE cash and index bars go flat from 15:15 to 15:30 (closing session). NFO and BFO run to 15:40 in `market_timings`.
+- NSE and BSE cash and index bars go flat from 15:15 to 15:30 on days up to 4 December 2026 (the closing session then); from 7 December 2026 cash trades continuously to 15:30. NFO and BFO run to 15:45 in `market_timings`, and an index future or option stops at 15:30 on its expiry day, so its bars that day end there.
 - "No data for X on 1m" for a contract with zero volume and OI. The runner records it as the overlay's text; judge it against the contract.
 - W, M, Q and Y of a recently listed futures contract have only a few bars; an equity's monthly chart can show an unadjusted bonus or split.
 
