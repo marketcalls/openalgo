@@ -749,11 +749,17 @@ class AgRoutine(Base):
     ``ai_runs_per_day`` is how many AI runs it may start in an IST day, and
     ``capped_on`` the IST day (``YYYY-MM-DD``) it last reached that, so the
     trader is told once a day (see ``routine_limits``). ``runs_left`` counts
-    down a schedule's ``repeat``; None for no end.
+    down a schedule's ``repeat``; None for no end. ``undo`` holds what the
+    Automations page's last change replaced, ``{"before": {field: value},
+    "at": updated_at, "on": enabled after it, "left": runs_left before it}``,
+    until any other change clears it (see ``routine_undo``). ``due_from`` is
+    when a change last turned it on, changed its schedule or restored its
+    archived bot: the clock runs no time from before it, so such a change never
+    brings back a time already passed. None until the first such change.
 
     SECURITY: ``search_words`` are the only words a run's web searches are
     built from, so they hold only what the trader typed: the task typed on the
-    Routines page, or the trader's messages in the chat where a bot set the
+    Automations page, or the trader's messages in the chat where a bot set the
     task. Never a task a model wrote, nor the words of a webhook call or an
     event that started a run.
     """
@@ -783,6 +789,8 @@ class AgRoutine(Base):
     runs_left = Column(Integer, nullable=True)
     failures = Column(Integer, nullable=False, default=0, server_default="0")
     failed_at = Column(DateTime, nullable=True)
+    undo = Column(JSON, nullable=True)
+    due_from = Column(DateTime, nullable=True)
     created_at = Column(
         DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
     )
@@ -2985,6 +2993,9 @@ def update_bot(
 ) -> tuple[dict | None, str | None]:
     """Change the fields of a bot named in ``values``, already checked.
 
+    Restoring an archived bot sets ``due_from`` on its routines that are on,
+    so none runs a time that passed while it was archived.
+
     Args:
         journal: Turns the bot before and after into the changes to keep, in
             the same transaction as the write.
@@ -3001,6 +3012,10 @@ def update_bot(
             if field in BOT_FIELDS:
                 setattr(row, field, value)
         row.updated_at = utcnow()
+        if before["archived"] and not row.archived:
+            db_session.query(AgRoutine).filter_by(
+                bot_id=bot_id, user_id=user_id, enabled=True
+            ).update({AgRoutine.due_from: row.updated_at}, synchronize_session=False)
         after = bot_to_dict(row)
         if journal is not None:
             changes = journal(before, after)
@@ -4424,6 +4439,7 @@ def fail_interrupted_check_backs(outcome: str) -> int:
 
 ROUTINES_PER_BOT = 20
 ROUTINE_NOT_FOUND = "Routine not found"
+ROUTINE_CHANGED_SINCE = "It changed since, so it can't be undone here."
 ROUTINE_RUN_STATUSES = ("waiting", "starting", "started", "failed", "missed", "skipped")
 ROUTINE_TRIGGERS = ("schedule", "webhook", "event")
 ROUTINE_RUN_SOURCES = ("schedule", "manual", "webhook", "event")
@@ -4458,6 +4474,7 @@ def routine_to_dict(row: AgRoutine) -> dict:
         "ai_runs_per_day": row.ai_runs_per_day or ROUTINE_AI_RUNS_PER_DAY,
         "runs_left": row.runs_left,
         "failures": row.failures or 0,
+        "undo": sorted(row.undo["before"]) if row.undo else None,
         "created_at": _iso(row.created_at),
         "updated_at": _iso(row.updated_at),
     }
@@ -4562,13 +4579,48 @@ def create_routine(
         return None, "Could not store the routine"
 
 
+_ROUTINE_FIELDS = (
+    "name",
+    "task",
+    "search_words",
+    "schedule",
+    "event",
+    "enabled",
+    "options",
+    "ai_runs_per_day",
+    "runs_left",
+)
+_UNDOABLE_FIELDS = (
+    "name",
+    "task",
+    "search_words",
+    "schedule",
+    "event",
+    "enabled",
+    "options",
+    "ai_runs_per_day",
+)
+
+
 def update_routine(
-    routine_id: int, user_id: str, values: Mapping[str, Any]
+    routine_id: int, user_id: str, values: Mapping[str, Any], *, undoable: bool = False
 ) -> tuple[dict | None, str | None]:
     """Change a routine's fields in ``values``, already checked; any change ends a run of failures.
 
     A schedule sent unchanged keeps the runs it has left, and turning on a
-    routine whose schedule made all its runs starts them again.
+    routine whose schedule made all its runs starts them again. A request that
+    changes nothing writes nothing, so what undo holds stays.
+
+    Args:
+        routine_id: The routine.
+        user_id: Its owner.
+        values: The checked fields to set, and ``due_from``, the moment the
+            change is asked, kept when it turns the routine on or changes its
+            schedule.
+        undoable: Keep the fields this change replaces that a person edits,
+            so the Automations page can put them back, with whether the change
+            left the routine on and the runs it had left before it, which undo
+            compares and never writes back. Any other change forgets them.
 
     Returns:
         ``(payload, error)``: :data:`ROUTINE_NOT_FOUND` for no such routine.
@@ -4579,30 +4631,136 @@ def update_routine(
             return None, ROUTINE_NOT_FOUND
         if "schedule" in values and values["schedule"] == row.schedule:
             values = {key: value for key, value in values.items() if key != "runs_left"}
-        for field in (
-            "name",
-            "task",
-            "search_words",
-            "schedule",
-            "event",
-            "enabled",
-            "options",
-            "ai_runs_per_day",
-            "runs_left",
-        ):
+        before = {field: getattr(row, field) for field in _ROUTINE_FIELDS}
+        for field in _ROUTINE_FIELDS:
             if field in values:
                 setattr(row, field, values[field])
         if values.get("enabled") is True and row.runs_left == 0 and "runs_left" not in values:
             row.runs_left = (row.schedule or {}).get("repeat") or None
+        changed = {field for field in _ROUTINE_FIELDS if getattr(row, field) != before[field]}
+        if not changed:
+            db_session.rollback()
+            return routine_to_dict(row), None
+        if row.enabled and (not before["enabled"] or "schedule" in changed):
+            row.due_from = values.get("due_from") or utcnow()
+        replaced = {field: before[field] for field in _UNDOABLE_FIELDS if field in changed}
         row.failures = 0
         row.failed_at = None
         row.updated_at = utcnow()
+        row.undo = (
+            {
+                "before": replaced,
+                "at": _iso(row.updated_at),
+                "on": row.enabled,
+                "left": before["runs_left"],
+            }
+            if undoable and replaced
+            else None
+        )
         db_session.commit()
         return routine_to_dict(row), None
     except Exception:
         db_session.rollback()
         logger.exception("Could not change routine %s", routine_id)
         return None, "Could not change the routine"
+
+
+def routine_undo(routine_id: int, user_id: str) -> tuple[dict | None, dict | None]:
+    """``(routine, undo)``: the routine and what the page's last change replaced, or None."""
+    try:
+        row = _owned_routine(routine_id, user_id)
+        if row is None:
+            return None, None
+        return routine_to_dict(row), row.undo
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read routine %s", routine_id)
+        return None, None
+
+
+def undoable_before(undo: Mapping[str, Any]) -> dict[str, Any]:
+    """The fields a page change replaced that undo may write back."""
+    return {field: value for field, value in undo["before"].items() if field in _UNDOABLE_FIELDS}
+
+
+def scheduled_runs_since(routine_id: int, since: datetime) -> int | None:
+    """How many of a routine's due times the clock took since ``since``; None when unread."""
+    try:
+        return int(
+            db_session.query(func.count(AgRoutineRun.id))
+            .filter(
+                AgRoutineRun.routine_id == routine_id,
+                AgRoutineRun.source == "schedule",
+                AgRoutineRun.created_at >= since.astimezone(UTC).replace(tzinfo=None),
+            )
+            .scalar()
+            or 0
+        )
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not count the runs of routine %s", routine_id)
+        return None
+
+
+def undo_routine_change(
+    routine_id: int,
+    user_id: str,
+    undo: Mapping[str, Any],
+    values: Mapping[str, Any],
+    *,
+    enabled: bool,
+    runs_left: int | None,
+) -> tuple[dict | None, str | None]:
+    """Write ``values`` back, only while the routine is as ``undo``'s change left it.
+
+    The write is one compare-and-set on ``updated_at``, a kept ``undo`` and the
+    switch and runs left as the caller read them, so neither a change nor a run
+    the clock counts after the read is ever overwritten. ``values`` may carry
+    ``due_from``, the moment undo is asked, kept when it turns the routine on
+    or puts back a schedule.
+
+    Returns:
+        ``(payload, error)``: :data:`ROUTINE_CHANGED_SINCE` when it changed since.
+    """
+    try:
+        written = {field: value for field, value in values.items() if field in _ROUTINE_FIELDS}
+        if "schedule" in written or written.get("enabled") is True:
+            written["due_from"] = values.get("due_from") or utcnow()
+        changed_at = datetime.fromisoformat(undo["at"]).replace(tzinfo=None)
+        left_as_read = (
+            AgRoutine.runs_left.is_(None) if runs_left is None else AgRoutine.runs_left == runs_left
+        )
+        restored = (
+            db_session.query(AgRoutine)
+            .filter(
+                AgRoutine.id == routine_id,
+                AgRoutine.user_id == user_id,
+                AgRoutine.undo.isnot(None),
+                AgRoutine.updated_at == changed_at,
+                AgRoutine.enabled.is_(enabled),
+                left_as_read,
+            )
+            .update(
+                {
+                    **{getattr(AgRoutine, field): value for field, value in written.items()},
+                    AgRoutine.undo: None,
+                    AgRoutine.failures: 0,
+                    AgRoutine.failed_at: None,
+                    AgRoutine.updated_at: utcnow(),
+                },
+                synchronize_session=False,
+            )
+        )
+        if restored != 1:
+            db_session.rollback()
+            return None, ROUTINE_CHANGED_SINCE
+        db_session.commit()
+        row = _owned_routine(routine_id, user_id)
+        return (routine_to_dict(row), None) if row is not None else (None, ROUTINE_NOT_FOUND)
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not undo the change to routine %s", routine_id)
+        return None, "Could not undo the change"
 
 
 def routine_search_words(routine_id: int, user_id: str) -> str:
@@ -4651,6 +4809,8 @@ class ScheduledRoutine:
     last_scheduled: datetime | None
     search_words: str = ""
     ai_runs_per_day: int = ROUTINE_AI_RUNS_PER_DAY
+    #: When a change last turned it on or changed its schedule; see :class:`AgRoutine`.
+    due_from: datetime | None = None
 
 
 def _live_bot() -> Any:
@@ -4706,6 +4866,7 @@ def scheduled_routines() -> list[ScheduledRoutine]:
                     last_scheduled=last,
                     search_words=row.search_words or "",
                     ai_runs_per_day=row.ai_runs_per_day or ROUTINE_AI_RUNS_PER_DAY,
+                    due_from=row.due_from,
                 )
             )
         return found
@@ -4874,16 +5035,39 @@ def release_routine_run(run_id: int) -> None:
         logger.exception("Could not give back run %s", run_id)
 
 
-def finish_once_routine(routine_id: int) -> None:
-    """Turn off a one-time routine once its time has had its run."""
+_FINISH_TRIES = 3
+
+
+def finish_once_routine(routine_id: int, ran: Mapping[str, Any]) -> bool:
+    """Turn off a one-time routine once its time has had its run, while ``ran`` is still its schedule.
+
+    A change that gives it a new time while that run starts is kept: the
+    switch is written by a compare-and-set on ``updated_at`` with the schedule
+    as read, and read again when a change lands in between.
+
+    Returns:
+        Whether it was turned off.
+    """
     try:
-        db_session.query(AgRoutine).filter(AgRoutine.id == routine_id).update(
-            {AgRoutine.enabled: False}, synchronize_session=False
-        )
-        db_session.commit()
+        for _ in range(_FINISH_TRIES):
+            row = db_session.query(AgRoutine).filter(AgRoutine.id == routine_id).first()
+            if row is None or row.schedule != ran:
+                db_session.rollback()
+                return False
+            turned_off = (
+                db_session.query(AgRoutine)
+                .filter(AgRoutine.id == routine_id, AgRoutine.updated_at == row.updated_at)
+                .update({AgRoutine.enabled: False}, synchronize_session=False)
+            )
+            db_session.commit()
+            if turned_off == 1:
+                return True
+        logger.warning("Routine %s kept changing, so its run left it on", routine_id)
+        return False
     except Exception:
         db_session.rollback()
         logger.exception("Could not turn off routine %s", routine_id)
+        return False
 
 
 def spend_routine_run(routine_id: int) -> None:
@@ -5134,6 +5318,7 @@ def set_routine_webhook(routine_id: int, user_id: str, digest: str) -> tuple[boo
             return False, "Only a webhook routine has an address."
         row.webhook_hash = digest
         row.updated_at = utcnow()
+        row.undo = None
         db_session.commit()
         return True, None
     except Exception:

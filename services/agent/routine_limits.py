@@ -101,7 +101,7 @@ def notice(limit: int) -> str:
     """The inbox line the first skipped run of a day leaves."""
     return (
         f"It reached its limit of {limit} AI runs for today, so its other runs today are "
-        "skipped and it runs again tomorrow. Raise the limit on its Routines page if it "
+        "skipped and it runs again tomorrow. Raise the limit on its Automations page if it "
         "needs more."
     )
 

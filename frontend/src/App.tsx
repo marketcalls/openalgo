@@ -45,6 +45,7 @@ const Search = lazy(() => import('@/pages/Search'))
 const ApiKey = lazy(() => import('@/pages/ApiKey'))
 const AgentIndex = lazy(() => import('@/pages/agent/AgentIndex'))
 const AgentConfig = lazy(() => import('@/pages/agent/AgentConfig'))
+const AgentAutomations = lazy(() => import('@/pages/agent/AgentAutomations'))
 const Profile = lazy(() => import('@/pages/Profile'))
 const MasterContract = lazy(() => import('@/pages/MasterContract'))
 const ActionCenter = lazy(() => import('@/pages/ActionCenter'))
@@ -348,6 +349,7 @@ function App() {
                     changing under them. */}
                 <Route path="/agent/config/:section?" element={<AgentConfig />} />
                 <Route path="/agent/config/connectors/:kind/:name" element={<AgentConfig />} />
+                <Route path="/agent/automations/:bot?" element={<AgentAutomations />} />
                 <Route path="/historify" element={<Historify />} />
                 <Route path="/historify/charts" element={<HistorifyCharts />} />
                 <Route path="/historify/charts/:symbol" element={<HistorifyCharts />} />

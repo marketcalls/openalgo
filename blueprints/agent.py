@@ -99,10 +99,12 @@ from services.agent import (
     prompts,
     providers,
     quick_model,
+    routine_calendar,
     routine_calls,
     routine_limits,
     routine_trading,
     routine_triggers,
+    routine_undo,
     routines,
     spend_cap,
     turn_context,
@@ -3957,15 +3959,29 @@ def _utc_iso(moment: datetime) -> str:
 
 
 def _routine_view(routine: dict, username: str) -> dict:
-    """A routine with its trigger in words, its next time, its AI runs today and its newest run."""
+    """A routine with its trigger in words, its next runs, its AI runs today and its newest run.
+
+    ``next_runs`` are the runs the clock will start, or for a routine that is
+    off the runs it would start if turned on now; ``next_at`` is the first
+    while it is on. ``done`` marks a one-time routine that is off after its
+    time, ``waiting`` one still on after its time whose run has yet to start,
+    and ``runs_per_day`` is how often a scheduled one comes due on a day it runs.
+    """
     now = routines.utcnow()
-    upcoming = routines.next_times(routine, now)
+    used = routine_limits.runs_today(routine["id"], now)
+    upcoming = routines.next_times(
+        routine, now, routines.PREVIEW_TIMES, as_if_on=True, used_today=lambda: used or 0
+    )
     newest = agent_db.routine_runs(routine["id"], username, limit=1) or []
     return {
         **routine,
         "described": routines.described(routine),
-        "next_at": _utc_iso(upcoming[0]) if upcoming else None,
-        "ai_runs_today": routine_limits.runs_today(routine["id"], now),
+        "next_at": _utc_iso(upcoming[0]) if routine["enabled"] and upcoming else None,
+        "next_runs": [_utc_iso(moment) for moment in upcoming],
+        "done": routines.done(routine, now),
+        "waiting": routines.waiting(routine, now),
+        "runs_per_day": routines.runs_per_day(routine),
+        "ai_runs_today": used,
         "last_run": newest[0] if newest else None,
     }
 
@@ -4066,15 +4082,58 @@ def change_routine(routine_id: int):
     if stored is None:
         return _error(agent_db.ROUTINE_NOT_FOUND, 404)
     try:
-        values = routines.checked(_routine_body(), creating=False, trigger=stored["trigger"])
+        values = routines.checked(_routine_body(), creating=False, stored=stored)
     except routines.RoutineRefusal as refusal:
         return _error(str(refusal), 400)
-    changed, message = agent_db.update_routine(routine_id, username, _typed_task(values))
+    changed, message = agent_db.update_routine(
+        routine_id, username, _typed_task(values), undoable=True
+    )
     if changed is None:
         missing = message == agent_db.ROUTINE_NOT_FOUND
         return _error(message or "Could not change the routine", 404 if missing else 500)
     agent_events.routines_changed()
     return _ok({"data": _routine_view(changed, username)})
+
+
+@agent_bp.route("/api/routines/<int:routine_id>/undo", methods=["POST"])
+@check_session_validity
+@_api_limit
+def undo_routine_change(routine_id: int):
+    """Put a routine back as it was before the Automations page's last change to it."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    try:
+        restored = routine_undo.undo(routine_id, username)
+    except routine_undo.UndoRefusal as refusal:
+        return _error(str(refusal), refusal.status)
+    agent_events.routines_changed()
+    return _ok({"data": _routine_view(restored, username)})
+
+
+@agent_bp.route("/api/bots/<bot_ref>/routines/calendar", methods=["GET"])
+@check_session_validity
+@_api_limit
+def bot_routines_calendar(bot_ref: str):
+    """Where a bot's scheduled routines fall on up to seven IST days: ``?start=YYYY-MM-DD&days=7``."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot_id, error = _routine_bot(username, bot_ref)
+    if error:
+        return error
+    now = routines.utcnow()
+    try:
+        start, days = routine_calendar.span(
+            request.args.get("start"), request.args.get("days", "7"), now
+        )
+    except routine_calendar.CalendarRefusal as refusal:
+        return _error(str(refusal), 400)
+    found = agent_db.list_routines(username, bot_id)
+    if found is None:
+        return _error("Could not read the routines", 500)
+    days_found = routine_calendar.days_ahead(found, start, days, now)
+    return _ok({"data": [day.to_dict() for day in days_found]})
 
 
 @agent_bp.route("/api/routines/<int:routine_id>", methods=["DELETE"])
