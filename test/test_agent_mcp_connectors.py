@@ -23,9 +23,12 @@ What is pinned, and why:
   ``request_mcp_action``, which needs the trader's confirmation and then sends
   the exact arguments; a blocked one is never listed or sent. A module's write
   tool and a tool named for an action can never be allowed.
-* **Media from the answer only.** An image block, a resource link or an https
-  address in the answer is kept on this server and sent to the chat beside the
-  call; an address the call itself sent is never fetched.
+* **Media from the answer only, and only what was asked for.** An image block
+  or a resource link is kept on this server and sent to the chat beside the
+  call. An https address in the answer's text is shown only when the bot calls
+  ``show_media`` with it, so a model's sample image in its schema never
+  shows; an address no connector answered with, or one the call itself sent,
+  is refused without a fetch.
 """
 
 from __future__ import annotations
@@ -1302,7 +1305,7 @@ class TestThePermissionsOnTheApiModelPath:
 
     def test_with_only_nse_there_is_no_approval_tool(self, connectors):
         kit = toolkit()
-        assert set(kit.functions) == {"list_mcp_tools", "call_mcp_tool"}
+        assert set(kit.functions) == {"list_mcp_tools", "call_mcp_tool", "show_media"}
         assert not list(getattr(kit, "requires_confirmation_tools", None) or [])
 
 
@@ -1945,11 +1948,65 @@ class TestTheRealTransport:
 
 MP4 = b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 64
 FAL_IMAGE = "https://v3b.fal.media/files/b/0ab5adce/C4Uw4mvV2SREl1EiIJfrx_xgrbUqpn.png"
+FAL_SAMPLE = "https://v3b.fal.media/files/b/example/nano-banana-3/black-labrador-swimming.png"
+FAL_ENDPOINT = "google/nano-banana-3"
+FAL_PROMPT = "A clean table titled NSE Top Gainers, NIFTY 50, with symbol, price and change"
+FAL_REQUEST = "019b2f6e-4c1d-7a51-9e0e-5d3f7c2a8b10"
 CHAT = 7
 
 
+def fal_schema_answer() -> str:
+    """fal's get_model_schema answer: a text block of JSON naming the model's sample output."""
+    return json.dumps(
+        {
+            "endpoint_id": FAL_ENDPOINT,
+            "display_name": "Nano Banana 3",
+            "category": "text-to-image",
+            "input_params": [
+                {"name": "prompt", "type": "string", "required": True},
+                {"name": "num_images", "type": "integer", "default": 1},
+                {"name": "aspect_ratio", "type": "string", "default": "1:1"},
+                {"name": "output_format", "type": "string", "default": "png"},
+            ],
+            "example": {
+                "input": {"prompt": "A black Labrador swimming with a tennis ball"},
+                "output": {"images": [{"url": FAL_SAMPLE, "content_type": "image/png"}]},
+            },
+            "pages": {"current": 1, "total": 3},
+        },
+        indent=2,
+    )
+
+
+def fal_run_arguments(**extra: Any) -> dict[str, Any]:
+    return {"endpoint_id": FAL_ENDPOINT, "input": {"prompt": FAL_PROMPT, **extra}}
+
+
+def fal_run_answer(*also: str) -> str:
+    """fal's run_model answer: status, request ids, queue URLs, the recipe and the result."""
+    queue = f"https://queue.fal.run/{FAL_ENDPOINT}/requests/{FAL_REQUEST}"
+    return json.dumps(
+        {
+            "status": "COMPLETED",
+            "request_id": FAL_REQUEST,
+            "response_url": queue,
+            "status_url": f"{queue}/status",
+            "cancel_url": f"{queue}/cancel",
+            "recipe": {"endpoint_id": FAL_ENDPOINT, "input": {"prompt": FAL_PROMPT}},
+            "result": {
+                "images": [
+                    {"url": FAL_IMAGE, "content_type": "image/png", "width": 1024},
+                    *({"url": url, "content_type": "image/png"} for url in also),
+                ],
+                "description": "",
+            },
+        }
+    ).replace("/", "\\/")
+
+
 class TestConnectorMedia:
-    """What a connector's answer carries reaches the chat as a ``media`` frame, kept here."""
+    """What a connector's answer marks as media reaches the chat by itself; an address in its
+    text only when the bot shows it with show_media."""
 
     @pytest.fixture
     def kept(self, monkeypatch, tmp_path):
@@ -1999,18 +2056,34 @@ class TestConnectorMedia:
             fake.close()
 
     @staticmethod
-    def call(arguments: dict[str, Any] | None = None, chat: int | None = CHAT):
+    def _context(chat: int | None):
         from services.agent import viz_sink
-        from services.agent.tools.mcp import McpToolkit
 
         sink = viz_sink.new_sink()
         context = ToolContext(
             api_key="k", surface="chat", conversation_id=chat, extras={viz_sink.SINK_KEY: sink}
         )
+        return context, sink
+
+    @classmethod
+    def call(cls, arguments: dict[str, Any] | None = None, chat: int | None = CHAT):
+        from services.agent import viz_sink
+        from services.agent.tools.mcp import McpToolkit
+
+        context, sink = cls._context(chat)
         text = McpToolkit(context).call_mcp_tool(
             "acme", "search_notes", arguments or {"query": "a red candle chart"}
         )
         return unwrap(text), viz_sink.drain(sink)
+
+    @classmethod
+    def show(cls, url: str, caption: str = "", chat: int | None = CHAT):
+        from services.agent import viz_sink
+        from services.agent.tools.mcp import McpToolkit
+
+        context, sink = cls._context(chat)
+        said = McpToolkit(context).show_media(url, caption)
+        return said, viz_sink.drain(sink)
 
     @staticmethod
     def items(frames: list[Any]) -> list[dict[str, Any]]:
@@ -2034,6 +2107,7 @@ class TestConnectorMedia:
         assert item["alt"] == "Image from Acme research"
         assert (kept / str(CHAT) / f"{item['id']}.png").read_bytes() == PNG
         assert "The operator sees 1 image" in answer["note"]
+        assert "do not call show_media" in answer["note"]
         assert encoded not in json.dumps(answer)
 
     def test_a_resource_link_is_fetched(self, answering, fetched):
@@ -2045,21 +2119,102 @@ class TestConnectorMedia:
         [item] = self.items(frames)
         assert (item["kind"], item["mime"]) == ("video", "video/mp4")
 
-    def test_an_address_in_a_json_answer_is_fetched(self, answering, fetched):
-        escaped = json.dumps({"images": [{"url": FAL_IMAGE}]}).replace("/", "\\/")
-        answering([{"type": "text", "text": escaped}])
-        _answer, frames = self.call()
+    def test_a_resource_link_typed_as_an_image_is_shown_by_itself(self, answering, fetched):
+        output = "https://v3b.fal.media/files/b/0ab5adce/output"
+        answering(
+            [{"type": "resource_link", "uri": output, "name": "out", "mimeType": "image/png"}]
+        )
+        answer, frames = self.call()
+
+        assert fetched == [output]
+        [item] = self.items(frames)
+        assert (item["kind"], item["mime"], item["state"]) == ("image", "image/png", "ready")
+        assert "The operator sees 1 image" in answer["note"]
+
+    def test_a_models_sample_image_in_its_schema_answer_shows_nothing(self, answering, fetched):
+        answering([{"type": "text", "text": fal_schema_answer()}])
+        answer, frames = self.call({"endpoint_id": FAL_ENDPOINT})
+
+        assert (fetched, self.items(frames)) == ([], [])
+        assert "operator sees" not in json.dumps(answer)
+        assert answer["note"].startswith("Nothing from this answer is in the chat.")
+        assert "Never show an example, a sample or a thumbnail" in answer["note"]
+
+    def test_a_generated_image_shows_only_once_the_bot_shows_it(self, answering, fetched, kept):
+        fake = answering([{"type": "text", "text": fal_schema_answer()}])
+        self.call({"endpoint_id": FAL_ENDPOINT})
+        fake.result_content = [{"type": "text", "text": fal_run_answer()}]
+        answer, frames = self.call(fal_run_arguments())
+
+        assert (fetched, self.items(frames)) == ([], [])
+        assert answer["note"].startswith("Nothing from this answer is in the chat.")
+        assert "call show_media with that address" in answer["note"]
+
+        said, frames = self.show(FAL_IMAGE)
 
         assert fetched == [FAL_IMAGE]
-        assert [item["kind"] for item in self.items(frames)] == ["image"]
+        [frame] = frames
+        [item] = self.items([frame])
+        assert (item["kind"], item["state"], item["alt"]) == ("image", "ready", FAL_PROMPT)
+        assert (kept / str(CHAT) / f"{item['id']}.png").read_bytes() == PNG
+        assert said.startswith("Shown in the chat: the image")
+        assert "do not call show_media for it again" in said
 
-    def test_an_address_the_call_sent_is_never_fetched(self, answering, fetched):
-        sent = "https://v3b.fal.media/files/b/in/source.png"
-        answering(
-            [{"type": "text", "text": json.dumps({"input": f"{sent}?w=2", "image": FAL_IMAGE})}]
+    def test_the_bots_caption_describes_what_it_shows(self, answering, fetched):
+        answering([{"type": "text", "text": fal_run_answer()}])
+        self.call(fal_run_arguments())
+
+        _said, frames = self.show(f"  {FAL_IMAGE} ", "NSE top gainers,\n 10 Dec")
+
+        [item] = self.items(frames)
+        assert item["alt"] == "NSE top gainers, 10 Dec"
+
+    def test_an_address_no_connector_answered_with_is_refused_unfetched(
+        self, answering, fetched, kept
+    ):
+        answering([{"type": "text", "text": fal_run_answer()}])
+        self.call(fal_run_arguments())
+        made_up = (
+            "https://v3b.fal.media/files/b/0ab5adce/made-up.png",
+            f"{FAL_IMAGE}?download=1",
+            FAL_IMAGE.replace("https://", "http://"),
+            "",
         )
-        self.call({"query": f"restyle {sent}"})
 
+        for url in made_up:
+            said, frames = self.show(url)
+            assert said.startswith("Not shown: show_media shows only"), url
+            assert frames == []
+        said, frames = self.show(FAL_IMAGE, chat=CHAT + 1)
+        assert said.startswith("Not shown: show_media shows only") and frames == []
+        assert fetched == []
+        assert not (kept / str(CHAT)).exists()
+
+    def test_an_address_the_call_sent_is_never_fetched_or_shown(self, answering, fetched):
+        sent = "https://v3b.fal.media/files/b/in/source.png"
+        answering([{"type": "text", "text": fal_run_answer(f"{sent}?w=2")}])
+        answer, frames = self.call(fal_run_arguments(image_url=sent))
+
+        assert (fetched, self.items(frames)) == ([], [])
+        assert "names 1 image by address" in answer["note"]
+        for url in (sent, f"{sent}?w=2"):
+            said, frames = self.show(url)
+            assert said.startswith("Not shown: show_media shows only") and frames == []
+        assert fetched == []
+
+    def test_show_media_keeps_the_chats_limit(self, answering, fetched, monkeypatch):
+        from services.agent import media_store
+
+        second = "https://v3b.fal.media/files/b/0ab5adce/second.png"
+        answering([{"type": "text", "text": fal_run_answer(second)}])
+        self.call(fal_run_arguments())
+        monkeypatch.setattr(media_store, "MAX_PER_CONVERSATION", 1)
+
+        first, _frames = self.show(FAL_IMAGE)
+        refused, frames = self.show(second)
+
+        assert first.startswith("Shown in the chat")
+        assert refused.startswith("Not shown: this chat already holds") and frames == []
         assert fetched == [FAL_IMAGE]
 
     def test_without_a_chat_nothing_is_kept_and_nothing_is_claimed(self, answering, fetched, kept):
@@ -2068,6 +2223,9 @@ class TestConnectorMedia:
 
         assert (fetched, self.items(frames)) == ([], [])
         assert "operator sees" not in json.dumps(answer)
+        assert "show_media" not in json.dumps(answer)
+        said, frames = self.show(FAL_IMAGE, chat=None)
+        assert said.startswith("Not shown: this conversation has no chat") and frames == []
         assert not kept.exists()
 
 

@@ -40,6 +40,11 @@ _RULES = """
   and sql, one SELECT over the table result, instead of reading every page.
 - If a server fails, say the source is unavailable right now and answer from
   the broker tools where you can. Do not retry it more than once.
+- Media a server returns as an image, audio or media link shows in the chat by
+  itself, and its answer says so. An address in an answer's text shows
+  nothing: when it is the output the operator asked for, call show_media with
+  it. Never show an example, a sample or a thumbnail. Say something is on
+  screen only when the answer or show_media says it is.
 """
 
 

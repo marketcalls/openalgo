@@ -15,7 +15,9 @@
 * :mod:`services.agent.mcp.prompt` writes the prompt section from the registry.
 * ``services/agent/tools/mcp.py`` is the one toolkit that exposes every server
   to the model through ``list_mcp_tools``, ``call_mcp_tool`` and, for a tool
-  that needs the trader's approval, ``request_mcp_action``.
+  that needs the trader's approval, ``request_mcp_action``; its ``show_media``
+  shows in the chat a media address a server answered with, once the bot
+  chooses it.
 
 Importing this package does no network work and needs no agno.
 """
