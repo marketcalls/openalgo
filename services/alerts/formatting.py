@@ -65,6 +65,7 @@ REPORT_ORIGINS: dict[str, str] = {
     "check_back": "Check-back",
     "routine": "Routine",
     "watch": "Watch",
+    "engine": "Engine safety test",
 }
 
 LIVE_BANNER = "LIVE MODE - Real Order"
