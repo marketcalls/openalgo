@@ -8,6 +8,32 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: Claude Code or Codex can be the default model
+
+- **An engine model can now be the default.** With Claude Code or Codex as
+  your only models, every Default button under Models in Agent settings was
+  greyed out, so no model could be the default. Choose Default on an engine
+  row once its Test has passed: a new chat, a WhatsApp or Telegram message, a
+  routine, a check-back and a watch that name no model of their own then run
+  on it, exactly as a chat you start on that engine does, with its safety
+  rules and approvals.
+- **It has to pass for the program installed now.** Making an engine the
+  default checks it again. If Claude Code or Codex updated itself since its
+  safety test, is switched off or is signed out, its row says why and
+  nothing changes.
+- **A failed check later keeps it the default.** Its messages are refused with
+  the reason (run Test again, sign in, turn it on) until the check passes, and
+  then it answers again. Your chats, chat apps and routines are never moved to
+  another model without you. Testing an API model never takes the default
+  from an engine; only choosing Default does.
+- **The chart assistant and voice still need an API model.** With an engine as
+  the default, the chart panel says so unless you picked an API model in the
+  Agent chat. "Notice lasting facts in chats" skips while an engine is the
+  default, as it does with no API model as the default. A chat on an API model
+  still answers on it, and approving an order it is waiting on still works.
+- **The model you last picked** in the Agent chat now decides only while no
+  model, API or engine, is the default.
+
 ### Agent automations: one page for a bot's schedules, webhooks and events
 
 - **Routines move to an Automations page.** Open it from Automations in the
@@ -448,7 +474,7 @@ fix, live in [docs/releases](releases/).
 ### Agent: a new chat starts on the model you last picked
 
 - **When no model is the default**, as when your only models are Claude Code
-  or Codex (an engine is never the default), a new chat now starts on the
+  or Codex and none of them is set as the default, a new chat now starts on the
   model you last picked in the Agent chat instead of on "Select a model".
   A default model, or a bot's own model, still comes first.
 
