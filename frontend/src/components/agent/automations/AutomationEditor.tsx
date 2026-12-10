@@ -56,9 +56,9 @@ const TASK_CHARS = 2000
 const SYMBOL_CHARS = 40
 const MONTH_DAYS = Array.from({ length: 31 }, (_, index) => String(index + 1))
 const TRIGGERS: { trigger: RoutineTrigger; label: string }[] = [
-  { trigger: 'schedule', label: 'On a schedule' },
-  { trigger: 'webhook', label: 'From a webhook' },
-  { trigger: 'event', label: 'On an event' },
+  { trigger: 'schedule', label: 'Schedule' },
+  { trigger: 'webhook', label: 'Webhook' },
+  { trigger: 'event', label: 'Event' },
 ]
 
 type SetDraft = <K extends keyof AutomationDraft>(key: K, value: AutomationDraft[K]) => void
@@ -111,7 +111,7 @@ export function AutomationEditor({
             <WhatItDoes draft={draft} set={set} />
             {routine ? null : (
               <div className="space-y-2">
-                <p className="text-sm font-medium">Starts</p>
+                <p className="text-sm font-medium">Started by</p>
                 <Tabs
                   value={draft.trigger}
                   onValueChange={(value) => {
@@ -119,7 +119,7 @@ export function AutomationEditor({
                     if (chosen) set('trigger', chosen.trigger)
                   }}
                 >
-                  <TabsList aria-label="Starts" className="w-full">
+                  <TabsList aria-label="Started by" className="w-full">
                     {TRIGGERS.map(({ trigger, label }) => (
                       <TabsTrigger key={trigger} value={trigger}>
                         {label}

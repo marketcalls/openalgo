@@ -76,11 +76,11 @@ function runsLeft(left: number): string {
 
 /** What it waits for when nothing is scheduled: a call or its event. */
 export function waitsFor(routine: Routine): string | null {
-  if (routine.trigger === 'webhook') return 'Waits for a call to its address'
+  if (routine.trigger === 'webhook') return 'It runs each time its address is called.'
   if (routine.trigger === 'event') {
-    const label = EVENTS.find(({ on }) => on === routine.event?.on)?.label ?? 'Its event'
-    const only = routine.event?.symbol ? `, ${routine.event.symbol} only` : ''
-    return `Waits for: ${label.charAt(0).toLowerCase()}${label.slice(1)}${only}`
+    const label = EVENTS.find(({ on }) => on === routine.event?.on)?.label ?? 'Its event happens'
+    const only = routine.event?.symbol ? `, for ${routine.event.symbol} only` : ''
+    return `It runs each time ${lowerFirst(label)}${only}.`
   }
   return null
 }
@@ -91,8 +91,8 @@ export function statusLine(routine: Routine): string {
   const parts: string[] = [STATE_WORD[state]]
   if (state === 'on' || state === 'needs-you') {
     if (routine.next_at) parts.push(`next ${istWhen(routine.next_at)}`)
-    else if (routine.trigger !== 'schedule') parts.push(lowerFirst(waitsFor(routine) ?? ''))
-    else parts.push('nothing ahead')
+    else if (routine.trigger === 'schedule') parts.push('nothing ahead')
+    else if (routine.last_run) parts.push(`last ${istWhen(routine.last_run.scheduled_for)}`)
     if (routine.runs_left !== null) parts.push(runsLeft(routine.runs_left))
   }
   if (reachedLimit(routine)) parts.push('reached its AI run limit today')

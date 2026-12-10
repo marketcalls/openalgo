@@ -44,8 +44,11 @@ describe('automations', () => {
       'reached its AI run limit today'
     )
     expect(statusLine(routine(1, { trigger: 'webhook', schedule: null, next_at: null }))).toBe(
-      'On · waits for a call to its address'
+      'On · last Mon 07 Dec 2026, 09:20'
     )
+    expect(
+      statusLine(routine(1, { trigger: 'webhook', schedule: null, next_at: null, last_run: null }))
+    ).toBe('On')
     expect(statusLine(routine(1, { enabled: false, next_at: null }))).toBe('Paused')
   })
 

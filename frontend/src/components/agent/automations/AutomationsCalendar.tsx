@@ -132,18 +132,14 @@ export function AutomationsCalendar({
         <Skeleton className="h-96 w-full" />
       ) : (
         <div className="overflow-hidden rounded-xl border bg-card">
-          <div className="grid grid-cols-[48px_1fr] border-b md:grid-cols-[48px_repeat(7,1fr)]">
+          <div className="hidden grid-cols-[48px_repeat(7,1fr)] border-b md:grid">
             <span />
             {dates.map((date) => {
               const { weekday, day } = dayLabel(date)
               return (
                 <div
                   key={date}
-                  className={cn(
-                    'border-l px-2 py-2 text-center',
-                    date !== shownDay && 'hidden md:block',
-                    date === today && 'bg-muted'
-                  )}
+                  className={cn('border-l px-2 py-2 text-center', date === today && 'bg-muted')}
                 >
                   <span className="block text-xs text-muted-foreground">{weekday}</span>
                   <span className={cn('text-sm tabular-nums', date === today && 'font-semibold')}>

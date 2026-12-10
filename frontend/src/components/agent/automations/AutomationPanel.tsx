@@ -269,7 +269,7 @@ function RecentRuns({
           {runs.slice(0, RUNS_SHOWN).map((run) => {
             const chat = run.conversation_id
             return (
-              <li key={run.id} className="flex items-start justify-between gap-2 text-sm">
+              <li key={run.id} className="flex items-center justify-between gap-2 text-sm">
                 <span className={cn('min-w-0', runFailed(run) && 'text-destructive')}>
                   {runLine(run)}
                   {run.outcome && run.status !== 'started' ? (
