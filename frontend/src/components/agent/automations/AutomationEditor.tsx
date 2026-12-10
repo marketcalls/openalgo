@@ -38,7 +38,7 @@ import {
   tradesAlone,
   valuesOf,
 } from '@/lib/agent/automationDraft'
-import { istWhen, overLimit, runsPerDayLine } from '@/lib/agent/automations'
+import { comesDueLine, istWhen, overLimit, runsPerDayLine } from '@/lib/agent/automations'
 import {
   DAYS,
   EVENTS,
@@ -445,12 +445,12 @@ function ScheduleSection({ draft, set }: { draft: AutomationDraft; set: SetDraft
           </Field>
         </>
       ) : null}
-      <SchedulePreviewNote draft={draft} set={set} />
+      <SchedulePreviewNote draft={draft} />
     </section>
   )
 }
 
-function SchedulePreviewNote({ draft, set }: { draft: AutomationDraft; set: SetDraft }) {
+function SchedulePreviewNote({ draft }: { draft: AutomationDraft }) {
   const empty = draft.preset === 'custom' && !draft.text.trim()
   const shown = useSchedulePreview(empty ? null : scheduleOf(draft))
   if (shown.state === 'refused') {
@@ -464,7 +464,6 @@ function SchedulePreviewNote({ draft, set }: { draft: AutomationDraft; set: SetD
   const { preview } = shown
   const once = preview.schedule.kind === 'once'
   const over = overLimit(preview.runs_per_day, once, draft.aiRunsPerDay)
-  const raiseTo = Math.min(preview.runs_per_day, MAX_AI_RUNS_PER_DAY)
   return (
     <div className="space-y-2">
       <output aria-label="When it runs" className="block space-y-1 rounded-lg border bg-muted p-3">
@@ -485,20 +484,8 @@ function SchedulePreviewNote({ draft, set }: { draft: AutomationDraft; set: SetD
       </output>
       {over ? (
         <Alert variant="warning">
-          <AlertDescription className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <span className="min-w-0 flex-1 text-sm">
-              {`It comes due up to ${preview.runs_per_day} times a day, more than its limit of ${draft.aiRunsPerDay} AI runs. After ${draft.aiRunsPerDay}, the rest of that day's runs are skipped.`}
-            </span>
-            {raiseTo > draft.aiRunsPerDay ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => set('aiRunsPerDay', raiseTo)}
-              >
-                {`Raise the limit to ${raiseTo}`}
-              </Button>
-            ) : null}
+          <AlertDescription className="text-sm">
+            {`It ${comesDueLine(preview.runs_per_day, draft.aiRunsPerDay)} Choose fewer runs, or a higher limit below.`}
           </AlertDescription>
         </Alert>
       ) : null}

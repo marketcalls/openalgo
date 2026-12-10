@@ -108,12 +108,7 @@ export function AutomationsPage({ bot, bots, onChangeBot, onOpenChat }: Automati
               view === 'list' ? 'max-w-3xl' : 'max-w-6xl'
             )}
           >
-            <LimitWarnings
-              routines={listed}
-              refusals={routines.refusals}
-              saving={routines.limiting}
-              onRaise={routines.setLimit}
-            />
+            <LimitWarnings routines={listed} onEdit={(routine) => setEditing({ routine })} />
             <Body
               bot={bot}
               botName={botName}

@@ -188,8 +188,6 @@ export interface UseRoutinesResult {
   /** The routine's switch as asked while the change is on its way, else as stored. */
   switchOf: (routine: Routine) => boolean
   setEnabled: (routine: Routine, enabled: boolean) => void
-  setLimit: (routine: Routine, aiRunsPerDay: number) => void
-  limiting: boolean
   remove: (routine: Routine, onDone: () => void) => void
   save: (routine: Routine | null, values: RoutineValues, handlers: SaveHandlers) => void
   saving: boolean
@@ -219,13 +217,6 @@ export function useRoutines(bot: RoutineBotRef): UseRoutinesResult {
       updateRoutine(routine.id, { enabled }),
     onMutate: ({ routine }) => clear(routine),
     onError: (failure, { routine }) => refused('Could not change it')(failure, routine),
-    onSettled: refresh,
-  })
-  const cap = useMutation({
-    mutationFn: ({ routine, limit }: { routine: Routine; limit: number }) =>
-      updateRoutine(routine.id, { ai_runs_per_day: limit }),
-    onMutate: ({ routine }) => clear(routine),
-    onError: (failure, { routine }) => refused('Could not raise its limit')(failure, routine),
     onSettled: refresh,
   })
   const drop = useMutation({
@@ -271,8 +262,6 @@ export function useRoutines(bot: RoutineBotRef): UseRoutinesResult {
         ? toggle.variables.enabled
         : routine.enabled,
     setEnabled: (routine, enabled) => toggle.mutate({ routine, enabled }),
-    setLimit: (routine, limit) => cap.mutate({ routine, limit }),
-    limiting: cap.isPending,
     remove: (routine, onDone) => drop.mutate(routine, { onSuccess: onDone }),
     save: (routine, values, { onSaved, onError }) =>
       store.mutate(

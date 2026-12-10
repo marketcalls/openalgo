@@ -59,21 +59,29 @@ describe('automations', () => {
     expect(nextTimes(routine(1, { runs_left: 1 }), times)).toEqual(['a'])
   })
 
-  it('warns of a routine that comes due more often than its limit, with the limit that fits', () => {
+  it('warns of a routine that comes due more often than its limit, and offers no raise', () => {
     const busy = routine(1, { name: 'Tape', runs_per_day: 376, ai_runs_per_day: 24 })
     const capped = routine(2, { name: 'Open', ai_runs_today: 24, ai_runs_per_day: 24 })
-    const paused = routine(3, { runs_per_day: 376, enabled: false })
+    const both = routine(3, { name: 'Scan', runs_per_day: 376, ai_runs_today: 24 })
+    const paused = routine(4, { runs_per_day: 376, enabled: false })
 
-    const warnings = limitWarnings([busy, capped, paused], 1440)
+    const warnings = limitWarnings([busy, capped, both, paused])
 
-    expect(warnings.map(({ routine: { id }, raiseTo }) => [id, raiseTo])).toEqual([
-      [1, 376],
-      [2, 48],
+    expect(warnings.map(({ routine: { id }, reason }) => [id, reason])).toEqual([
+      [1, 'comes-due'],
+      [2, 'reached'],
+      [3, 'comes-due'],
     ])
     expect(warnings[0]?.message).toBe(
-      "Tape comes due up to 376 times a day but may start 24 AI runs a day, so after 24 the rest of that day's runs are skipped."
+      'Tape comes due up to 376 times a day, more than its limit of 24 AI runs a day, so runs past the limit are skipped.'
     )
-    expect(warnings[1]?.message).toContain('reached its limit of 24 AI runs today')
+    expect(warnings[1]?.message).toBe(
+      'Open reached its limit of 24 AI runs today, so its other runs today are skipped. It runs again tomorrow.'
+    )
+    expect(warnings[2]?.message).toMatch(
+      /runs past the limit are skipped\. It reached the limit today\.$/
+    )
+    expect(warnings.every((warning) => !('raiseTo' in warning))).toBe(true)
   })
 
   it('counts weeks from Monday and names a week across months', () => {

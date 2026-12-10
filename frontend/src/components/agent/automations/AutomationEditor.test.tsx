@@ -111,7 +111,6 @@ describe('AutomationEditor', () => {
 
   it('previews the next three runs, and warns before saving a schedule past its limit', async () => {
     server.preview = EVERY_MARKET_MINUTE
-    const user = userEvent.setup()
     renderEditor()
 
     await choose('Repeats', 'Every N minutes')
@@ -121,11 +120,12 @@ describe('AutomationEditor', () => {
     expect(within(shown).getAllByRole('listitem')).toHaveLength(3)
     expect(shown).toHaveTextContent('Comes due up to 376 times a day.')
     expect(
-      screen.getByText(/more than its limit of 24 AI runs\. After 24, the rest of that day's runs/)
+      screen.getByText(
+        'It comes due up to 376 times a day, more than its limit of 24 AI runs a day, so runs past the limit are skipped. Choose fewer runs, or a higher limit below.'
+      )
     ).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Raise the limit to 376' }))
-
-    expect(screen.getByLabelText('AI runs a day, at most')).toHaveValue(376)
+    expect(screen.queryByRole('button', { name: /Raise/ })).toBeNull()
+    expect(screen.getByLabelText('AI runs a day, at most')).toHaveValue(24)
   })
 
   it('says plainly why the server cannot read a schedule', async () => {

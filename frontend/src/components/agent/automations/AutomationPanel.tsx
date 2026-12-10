@@ -17,6 +17,8 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   aiRunsLine,
+  comesDueLine,
+  comesDuePastLimit,
   istWhen,
   nextTimes,
   nextTimesLabel,
@@ -86,14 +88,7 @@ export function AutomationPanel(props: AutomationPanelProps) {
         <section aria-label="AI runs" className="space-y-1">
           <GroupHeading>AI runs</GroupHeading>
           <p className="text-sm tabular-nums">{aiRunsLine(routine)}</p>
-          {reachedLimit(routine) ? (
-            <p className="text-xs text-destructive">
-              It reached its limit today, so its other runs today are skipped. It runs again
-              tomorrow.
-            </p>
-          ) : (
-            <p className="text-xs text-muted-foreground">Run now is not counted.</p>
-          )}
+          <AiRunsNote routine={routine} />
         </section>
         <Settings routine={routine} />
         {routine.trigger === 'webhook' ? (
@@ -118,6 +113,24 @@ export function AutomationPanel(props: AutomationPanelProps) {
       <Actions {...props} state={state} />
     </div>
   )
+}
+
+function AiRunsNote({ routine }: { routine: Routine }) {
+  if (reachedLimit(routine)) {
+    return (
+      <p className="text-xs text-destructive">
+        It reached its limit today, so its other runs today are skipped. It runs again tomorrow.
+      </p>
+    )
+  }
+  if (routine.runs_per_day !== null && comesDuePastLimit(routine)) {
+    return (
+      <p className="text-xs text-muted-foreground">
+        {`It ${comesDueLine(routine.runs_per_day, routine.ai_runs_per_day)}`}
+      </p>
+    )
+  }
+  return <p className="text-xs text-muted-foreground">Run now is not counted.</p>
 }
 
 function When({ routine }: { routine: Routine }) {

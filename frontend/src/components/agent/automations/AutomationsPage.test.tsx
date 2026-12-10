@@ -228,7 +228,7 @@ describe('AutomationsPage', () => {
     expect(onOpenChat).toHaveBeenCalledWith(40)
   })
 
-  it('warns of a schedule that comes due more often than its limit, and raises it', async () => {
+  it('warns of a schedule that comes due more often than its limit, and opens its editor', async () => {
     server.routines = [
       routine(1, {
         name: 'Tape',
@@ -240,10 +240,15 @@ describe('AutomationsPage', () => {
     renderPage()
 
     const limits = await screen.findByRole('region', { name: 'Limits' })
-    expect(limits).toHaveTextContent('Tape comes due up to 376 times a day but may start 24')
-    await user.click(within(limits).getByRole('button', { name: 'Raise the limit to 376' }))
+    expect(limits).toHaveTextContent(
+      'Tape comes due up to 376 times a day, more than its limit of 24 AI runs a day, so runs past the limit are skipped.'
+    )
+    expect(within(limits).queryByRole('button', { name: /Raise/ })).toBeNull()
+    await user.click(within(limits).getByRole('button', { name: 'Edit Tape' }))
 
-    await waitFor(() => expect(server.updated).toEqual([[1, { ai_runs_per_day: 376 }]]))
+    const editor = await screen.findByRole('dialog', { name: 'Edit Tape' })
+    expect(within(editor).getByLabelText('AI runs a day, at most')).toHaveValue(24)
+    expect(server.updated).toEqual([])
   })
 
   it('invites a first automation when there is none', async () => {

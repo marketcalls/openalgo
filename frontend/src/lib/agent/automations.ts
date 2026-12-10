@@ -127,37 +127,44 @@ export function nextTimes(routine: Routine, upcoming: readonly string[]): string
   return routine.runs_left === null ? [...upcoming] : upcoming.slice(0, routine.runs_left)
 }
 
-/** The limit that lets a routine run every time it comes due, or doubles a limit it reached. */
-export function raisedLimit(routine: Routine, most: number): number {
-  const wanted = Math.max(routine.runs_per_day ?? 0, routine.ai_runs_per_day * 2)
-  return Math.min(most, wanted)
-}
+/** Why a routine's daily limit on AI runs holds it back. */
+export type LimitReason = 'comes-due' | 'reached'
 
 export interface LimitWarning {
   routine: Routine
+  reason: LimitReason
   message: string
-  raiseTo: number | null
 }
 
-/** Routines held back by their daily limit on AI runs: those that reached it today, then those that always will. */
-export function limitWarnings(routines: readonly Routine[], most: number): LimitWarning[] {
+/** Whether a routine's schedule comes due more often in a day than its limit lets it start AI runs. */
+export function comesDuePastLimit(routine: Routine): boolean {
+  return routine.runs_per_day !== null && routine.runs_per_day > routine.ai_runs_per_day
+}
+
+/** How often a schedule comes due against its limit, and that the runs past it are skipped. */
+export function comesDueLine(runsPerDay: number, limit: number): string {
+  return `comes due up to ${runsPerDay} times a day, more than its limit of ${limit} AI runs a day, so runs past the limit are skipped.`
+}
+
+/** Routines held back by their daily limit on AI runs. */
+export function limitWarnings(routines: readonly Routine[]): LimitWarning[] {
   const warnings: LimitWarning[] = []
   for (const routine of routines) {
     if (!routine.enabled || routine.kind !== 'ai') continue
     const limit = routine.ai_runs_per_day
-    const raiseTo = raisedLimit(routine, most)
-    const fix = raiseTo > limit ? raiseTo : null
-    if (reachedLimit(routine)) {
+    const reached = reachedLimit(routine)
+    if (routine.runs_per_day !== null && comesDuePastLimit(routine)) {
+      const today = reached ? ' It reached the limit today.' : ''
       warnings.push({
         routine,
-        message: `${routine.name} reached its limit of ${limit} AI runs today, so its other runs today are skipped. It runs again tomorrow.`,
-        raiseTo: fix,
+        reason: 'comes-due',
+        message: `${routine.name} ${comesDueLine(routine.runs_per_day, limit)}${today}`,
       })
-    } else if (routine.runs_per_day !== null && routine.runs_per_day > limit) {
+    } else if (reached) {
       warnings.push({
         routine,
-        message: `${routine.name} comes due up to ${routine.runs_per_day} times a day but may start ${limit} AI runs a day, so after ${limit} the rest of that day's runs are skipped.`,
-        raiseTo: fix,
+        reason: 'reached',
+        message: `${routine.name} reached its limit of ${limit} AI runs today, so its other runs today are skipped. It runs again tomorrow.`,
       })
     }
   }
