@@ -910,7 +910,10 @@ export interface ConfirmRequirement {
   id: string
   tool_call_id: string
   tool_name: string
-  /** Model supplied and already redacted by the server. */
+  /**
+   * Model supplied, redacted by the server, except a connector call's and a
+   * routine's code (`routine_code`), which are shown exactly as they would go.
+   */
   args: Record<string, unknown>
   /**
    * Required arguments the call does not carry, named by the server from the

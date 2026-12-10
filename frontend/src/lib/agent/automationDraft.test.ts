@@ -10,6 +10,7 @@ import {
   scheduleOf,
   skipsShortMonths,
   toggledDay,
+  tradesAlone,
   valuesOf,
 } from './automationDraft'
 import { istToday } from './routines'
@@ -171,6 +172,13 @@ describe('automation drafts', () => {
     })
     expect(valuesOf({ ...draft, trigger: 'event' }).options).not.toHaveProperty('may_trade')
     expect(valuesOf({ ...draft, trading: false }).options).not.toHaveProperty('may_trade')
+  })
+
+  it('never lets the turn a check wakes trade on its own', () => {
+    const check = { ...newDraft(), runKind: 'check' as const, trading: true, tradesAlone: true }
+
+    expect(tradesAlone(check)).toBe(false)
+    expect(valuesOf(check).options).toEqual({ web_search: true, trading_enabled: true })
   })
 
   it('keeps the chosen weekdays in order', () => {

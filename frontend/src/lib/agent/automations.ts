@@ -1,4 +1,5 @@
 import type {
+  ConfirmRequirement,
   Routine,
   RoutineBotRef,
   RoutineCalendarDay,
@@ -304,11 +305,28 @@ export function hourSpan(days: readonly RoutineCalendarDay[]): { first: number; 
   return { first, last: Math.min(last, 24) }
 }
 
+/** The bot's tool that saves a routine's code, approved only with the whole code shown. */
+export const ROUTINE_CODE_TOOL = 'routine_code'
+
+export function isRoutineCodeRequirement(requirement: ConfirmRequirement): boolean {
+  return requirement.tool_name === ROUTINE_CODE_TOOL
+}
+
 /** What a routine's runs are, in a word or three. */
 export const KIND_WORD: Record<RoutineRunKind, string> = {
   ai: 'AI',
   code: 'Code',
   check: 'Check then AI',
+}
+
+/** Whether a routine's scheduled runs trade on their own: an AI routine allowed to, that may offer orders. */
+export function tradesOnItsOwn(routine: Routine): boolean {
+  return (
+    routine.kind === 'ai' &&
+    routine.trigger === 'schedule' &&
+    routine.options.may_trade === true &&
+    routine.options.trading_enabled
+  )
 }
 
 /** Whether a code routine's scheduled runs place orders: on, and its code as confirmed. */
@@ -361,5 +379,5 @@ export function ruleLine(routine: Routine): string {
     return placesOrders(routine) ? `${line}. Places orders` : line
   }
   if (routine.kind === 'check') return `Check then AI, ${lowerFirst(routine.described)}`
-  return routine.options.may_trade ? `${routine.described}. Trades on its own` : routine.described
+  return tradesOnItsOwn(routine) ? `${routine.described}. Trades on its own` : routine.described
 }

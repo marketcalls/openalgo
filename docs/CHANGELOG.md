@@ -18,15 +18,18 @@ fix, live in [docs/releases](releases/).
   editor. It runs on its schedule, its webhook or its event, and what it
   prints is sent to you the way a routine's answer is: a chat, the inbox, and
   your bot's Telegram or WhatsApp. Printing nothing sends nothing, and quiet
-  runs share one line in the run history. Code costs no AI run. The openalgo
-  package is ready to use with `OPENALGO_API_KEY` and `OPENALGO_HOST`; that
-  key is made for the run and stops working when it ends, so the script never
-  sees your API key. A webhook's or an event's details are in the JSON file
-  `OPENALGO_ROUTINE_INPUT` names.
+  runs share one line in the run history. Code costs no AI run.
+  `openalgo_routine.client()` is the openalgo package's client with a key made
+  for the run, which stops working when it ends, so the script never sees
+  your API key. A webhook's or an event's details are in
+  `openalgo_routine.call`. The script gets no environment variables of
+  OpenAlgo's and runs in a temporary folder of its own. What it printed is
+  shown as the routine's output, never as the bot's own words.
 - **Each run has limits.** It stops after 60 seconds unless you set 5 to 900,
-  and everything it started stops with it. Output past 1 MB stops it, and so
-  does memory past `STRATEGY_MEMORY_LIMIT_MB` (1,024 MB unless set). A run
-  still going makes the next time skip. Saving code with a syntax error is
+  and whenever it ends, everything it started stops with it. Output past 1 MB
+  stops it as soon as it passes, and so does memory past
+  `STRATEGY_MEMORY_LIMIT_MB` (1,024 MB unless set). A run still going makes
+  the next time skip. Saving code with a syntax error is
   refused with its line number. After three failed runs in a row you get one
   inbox line saying so, with the last reason.
 - **Code may place orders, only if you let it.** Turn on Places orders for a
@@ -38,19 +41,25 @@ fix, live in [docs/releases](releases/).
   value and price limits, funds check, duplicate window and bulk-close switch
   all apply, read again for every order. Then the usual API checks hold:
   Semi-Auto holds each order in the Action Center for your approval, and the
-  Analyzer keeps them in the Sandbox. At most 10 order calls a run, each
-  tagged `OpenAlgo Routine <number>`, and the run's result lists every one
-  with what became of it. Smart, split, options and new GTT orders are
-  refused, because the agent's limits cannot check them. Without Places
-  orders, an order call is refused and the run says why. Run now, webhook and
-  event runs never place orders. Changing the code turns Places orders off
-  until you confirm the new code. A bot can write code for you in a chat, with
-  the code shown on its approval card, but only you can turn on Places orders,
-  on this page.
+  Analyzer keeps them in the Sandbox. At most 10 order calls a run, each leg
+  of a basket counted as one, each tagged `OpenAlgo Routine <number>`, and
+  the run's result lists every one with what became of it, even when the run
+  then fails. Smart, split, options and new GTT orders are refused, because
+  the agent's limits cannot check them, and so is an order whose quote, or a
+  new order when the funds, cannot be read. Without Places orders, an order
+  call is refused and the run says why; turning it off stops a running run's
+  next order. Run now, webhook and event runs never place orders, and
+  neither does a run that starts more than 5 minutes after its time. Changing
+  the code turns Places orders off until you confirm the new code. A bot can
+  write code for you in a chat: its approval card shows the whole code, and
+  only the page can approve it, never Telegram or WhatsApp. Only you can turn
+  on Places orders, on this page. This code runs on this computer with
+  OpenAlgo's access, so approve only code you have read.
 - **Check then AI wakes the bot only when there is something to see.** A
   cheap check runs on each scheduled time for free, and the bot wakes, with
   what the check found, only when it says so. Only woken runs count toward
-  the daily AI-run limit. Its last printed line decides: `{"wake": true,
+  the daily AI-run limit. A woken bot never trades on its own: its orders
+  wait for your approval. Its last printed line decides: `{"wake": true,
   "context": "..."}` wakes the bot with the context and `{"wake": false}` does
   not; without such a line, printing nothing wakes nobody and printing
   anything wakes the bot with it.
@@ -60,6 +69,10 @@ fix, live in [docs/releases](releases/).
   from a chat the bot can watch only an address you typed.
 - **The card shows the kind**, the code or the check, the last output with its
   orders, and a Places orders badge.
+- **An AI routine that trades on its own asks when it starts late.** A run
+  that starts more than 5 minutes after its time, after a restart or a busy
+  moment, waits for your approval for each order, and its first message says
+  why.
 - **Upgrade:** run `cd upgrade && uv run migrate_all.py` as usual (Docker runs
   it at start). `migrate_agent.py` adds `code`, `check_spec`, `check_state`,
   `time_limit` and `approved_code` to `ag_routine`, and `ai`, `output`,

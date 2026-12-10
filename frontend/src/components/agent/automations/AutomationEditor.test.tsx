@@ -321,6 +321,18 @@ describe('AutomationEditor', () => {
       })
     })
 
+    it('never offers a check to trade on its own', async () => {
+      const user = userEvent.setup()
+      renderEditor()
+      await user.click(screen.getByLabelText('May offer orders'))
+      expect(screen.getByLabelText('May trade on its own')).toBeInTheDocument()
+
+      await user.click(screen.getByRole('radio', { name: 'Check then AI' }))
+
+      expect(screen.getByLabelText('May offer orders')).toBeChecked()
+      expect(screen.queryByLabelText('May trade on its own')).toBeNull()
+    })
+
     it('makes a check that runs code', async () => {
       const user = userEvent.setup()
       const { onSave } = renderEditor()

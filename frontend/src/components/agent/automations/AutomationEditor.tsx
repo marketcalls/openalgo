@@ -29,6 +29,8 @@ import {
   LAST_DAY,
   MONTHS,
   newDraft,
+  ON_TIME_MINUTES,
+  ORDER_CALLS,
   PRESETS,
   type RunKind,
   recurs,
@@ -183,7 +185,7 @@ function EditorFields({
 const WEBHOOK_NOTE: Record<RunKind, string> = {
   ai: 'Its address is shown once you add it. Whatever the caller sends reaches the bot as information only: the instructions above are always yours.',
   check: '',
-  code: 'Its address is shown once you add it. What the caller sends reaches your code in the JSON file OPENALGO_ROUTINE_INPUT names.',
+  code: 'Its address is shown once you add it. What the caller sends reaches your code as openalgo_routine.call.',
 }
 
 function StartedBy({ draft, set }: { draft: AutomationDraft; set: SetDraft }) {
@@ -655,10 +657,10 @@ function RunSwitches({ draft, set }: { draft: AutomationDraft; set: SetDraft }) 
         checked={draft.trading}
         onChange={(on) => set('trading', on)}
       />
-      {triggerOf(draft) === 'schedule' && draft.trading ? (
+      {draft.runKind === 'ai' && triggerOf(draft) === 'schedule' && draft.trading ? (
         <SwitchField
           label="May trade on its own"
-          hint="Its scheduled runs place, change and cancel orders without asking you, up to 10 a run. Your risk limits still apply."
+          hint={`Its scheduled runs place, change and cancel orders without asking you, up to ${ORDER_CALLS} a run. A run that starts more than ${ON_TIME_MINUTES} minutes late asks you for each one. Your risk limits still apply.`}
           checked={draft.tradesAlone}
           onChange={(on) => set('tradesAlone', on)}
         />
@@ -674,7 +676,7 @@ function CodeOrders({ draft, set }: { draft: AutomationDraft; set: SetDraft }) {
       {draft.trigger === 'schedule' ? (
         <SwitchField
           label="Places orders"
-          hint="Its scheduled runs may place, change and cancel orders, up to 10 a run, once you read and confirm its code. Agent trading, the bot's May place orders, the agent's order limits, Semi-Auto and the Analyzer still apply."
+          hint={`Its scheduled runs may place, change and cancel orders once you read and confirm its code: up to ${ORDER_CALLS} order calls a run, each leg of a basket counted as one, and none from a run that starts more than ${ON_TIME_MINUTES} minutes late. Agent trading, the bot's May place orders, the agent's order limits, Semi-Auto and the Analyzer still apply.`}
           checked={draft.placesOrders}
           onChange={(on) => set('placesOrders', on)}
         />

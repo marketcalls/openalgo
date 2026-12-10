@@ -23,11 +23,13 @@ schedule only.
 SECURITY: a code routine's run places orders only when :func:`order_refusal`
 is empty: the trader turned on Places orders on the Automations page after
 reading its code, the code is still the code they confirmed, its schedule
-started the run, and its bot may place orders and does not trade on paper. A
-check's Python never places orders. The refusal is the run key's
-(``routine_keys``), so the script's order calls are refused at the API
-whatever the script does; the calls it lets through still meet the agent's
-order guard (``routine_orders``).
+started the run no more than ``routine_trading.ON_TIME`` late, and its bot
+may place orders and does not trade on paper. It is read again for every
+order call (:func:`fresh_refusal`), so turning any of it off stops the next
+call. A check's Python never places orders, and the turn a check wakes never
+trades on its own. The refusal is the run key's (``routine_keys``), so the
+script's order calls are refused at the API whatever the script does; the
+calls it lets through still meet the agent's order guard (``routine_orders``).
 """
 
 from __future__ import annotations
@@ -35,10 +37,11 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 
 from database import agent_db
-from services.agent import bots, routine_code, routine_pages
+from services.agent import bots, routine_code, routine_pages, routine_trading
 
 KINDS = agent_db.ROUTINE_KINDS
 CHECK_TYPES = ("code", "url")
@@ -55,6 +58,10 @@ ONLY_SCHEDULED = "Only its scheduled runs place orders; this run ran without the
 BOT_MAY_NOT = "Its bot may not place orders: turn on May place orders in the bot's details first."
 PAPER_BOT = "Its bot trades on paper, and a routine's code cannot send orders to the sandbox."
 BOT_UNREAD = "Its bot could not be read, so its orders are refused."
+ROUTINE_UNREAD = "The routine could not be read, so its orders are refused."
+PAGE_HAS_NO_CODE = (
+    "This routine watches a page, so it has no code to change: make a new routine for code."
+)
 CONFIRM = "Read its code and confirm it before it places orders."
 
 
@@ -121,6 +128,8 @@ def checked(
     if kind == "check" and (creating or "check" in values):
         found["check_spec"] = _check_spec(values.get("check"), typed)
     spec = found.get("check_spec") or (stored or {}).get("check") or {}
+    if spec.get("type") == "url" and values.get("code") is not None:
+        raise KindRefusal(PAGE_HAS_NO_CODE)
     with_code = kind == "code" or spec.get("type") == "code"
     try:
         if with_code and (creating or "code" in values or "check_spec" in found):
@@ -195,8 +204,25 @@ def _without_orders(options: Mapping[str, Any]) -> dict[str, Any]:
     return {**options, "trading_enabled": False, "may_trade": False}
 
 
-def order_refusal(work: agent_db.RoutineWork, source: str) -> str:
-    """Why a run's order calls are refused; empty when it may place orders."""
+def late_refusal(late: timedelta) -> str:
+    """Why the order calls of a run that started ``late`` are refused."""
+    return (
+        f"This run started {routine_trading.minutes_late(late)} minutes after its time, and a "
+        f"run more than {routine_trading.ON_TIME_MINUTES} minutes late "
+        "places no orders."
+    )
+
+
+def order_refusal(
+    work: agent_db.RoutineWork, source: str, late: timedelta = routine_trading.NOT_LATE
+) -> str:
+    """Why a run's order calls are refused; empty when it may place orders.
+
+    Args:
+        work: The routine as it is now.
+        source: What started the run.
+        late: How long after its time the run started.
+    """
     if work.kind != "code":
         return CHECKS_READ
     if not work.options.get("may_trade"):
@@ -205,6 +231,8 @@ def order_refusal(work: agent_db.RoutineWork, source: str) -> str:
         return NOT_CONFIRMED
     if source != "schedule":
         return ONLY_SCHEDULED
+    if late > routine_trading.ON_TIME:
+        return late_refusal(late)
     try:
         bot = bots.by_id(work.bot_id, work.user_id)
     except bots.BotUnreadable:
@@ -212,6 +240,14 @@ def order_refusal(work: agent_db.RoutineWork, source: str) -> str:
     if bot is None or not bot.may_trade:
         return BOT_MAY_NOT
     return PAPER_BOT if bot.paper else ""
+
+
+def fresh_refusal(routine_id: int, source: str, late: timedelta) -> str:
+    """:func:`order_refusal` with the routine and its bot read again now; refused when unread."""
+    work = agent_db.routine_work(routine_id)
+    if work is None:
+        return ROUTINE_UNREAD
+    return order_refusal(work, source, late)
 
 
 @dataclass(frozen=True)

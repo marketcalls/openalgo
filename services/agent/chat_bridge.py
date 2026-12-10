@@ -27,6 +27,7 @@ from services.agent import bots, channel_approvals, live_turns, media_store
 from services.agent.channel_approvals import Waiting
 from services.agent.engines import approvals as engine_approvals
 from services.agent.tools.mcp import MCP_ACTION_TOOL
+from services.agent.tools.routines import CODE_TOOL
 from services.agent.unattended import (
     ChannelResume,
     ChannelResumeStarter,
@@ -58,6 +59,11 @@ TOO_LONG = (
     "Your bot asks to:\n{what}\n\nIt is too long to show here in full, so it cannot be "
     "approved here. Deny it, or answer it in the chat in OpenAlgo."
 )
+READ_CODE = (
+    "Your bot asks to:\n{what}\n\nOpen OpenAlgo to read and approve this code. "
+    "You can deny it here."
+)
+SAVES_CODE = "Save Python code for a routine"
 MORE_MEDIA = "More images or videos from this answer are in the chat in OpenAlgo."
 MEDIA_NOT_SENT = (
     "Some images or videos from this answer could not be sent here. "
@@ -180,10 +186,15 @@ def question_lines(frame: dict[str, Any]) -> str:
 
 @dataclass(frozen=True)
 class Shown:
-    """What a waiting call says to the trader, and whether that is all of it."""
+    """What a waiting call says to the trader, and whether that is all of it.
+
+    Attributes:
+        code: It saves a routine's code, which is approved in OpenAlgo only.
+    """
 
     text: str
     whole: bool = True
+    code: bool = False
 
 
 def _shown_args(args: Any) -> Shown:
@@ -197,6 +208,11 @@ def _call_line(tool: str, args: dict[str, Any]) -> Shown:
     if tool == MCP_ACTION_TOOL:
         shown = _shown_args(args)
         return Shown(f"Send this to a connector: {shown.text}", shown.whole)
+    if tool == CODE_TOOL:
+        name = str(args.get("name") or "").strip()
+        number = args.get("routine")
+        about = f" #{number}" if number else f": {name}" if name else ""
+        return Shown(f"{SAVES_CODE}{about}.", whole=False, code=True)
     return Shown(engine_approvals.order_summary(tool, args))
 
 
@@ -207,8 +223,11 @@ class Offer:
     waiting: Waiting
     missing: list[str]
     whole: bool
+    code: bool = False
 
     def text(self) -> str:
+        if self.code:
+            return READ_CODE.format(what=self.waiting.text)
         if self.missing:
             return LACKS.format(what=self.waiting.text, missing=", ".join(self.missing))
         if not self.whole:
@@ -220,7 +239,8 @@ def offer_of(frame: dict[str, Any], turn: Turn) -> Offer:
     """A ``confirm`` or ``engine_request`` frame as a call held for buttons.
 
     SECURITY: a call is approved here only when every argument it sends was
-    shown, so an argument past :data:`ARGS_CHARS` is approved in OpenAlgo only.
+    shown, so an argument past :data:`ARGS_CHARS` is approved in OpenAlgo only,
+    and so is a routine's code (``routine_code``), whatever its length.
     """
     run_id = str(frame.get("run_id") or "")
     if frame.get("type") == "engine_request":
@@ -267,6 +287,7 @@ def offer_of(frame: dict[str, Any], turn: Turn) -> Offer:
         ),
         missing,
         whole,
+        code=any(line.code for line in lines),
     )
 
 

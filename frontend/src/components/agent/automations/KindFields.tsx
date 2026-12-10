@@ -18,6 +18,8 @@ import {
   type CheckType,
   MAX_TIME_LIMIT,
   MIN_TIME_LIMIT,
+  ON_TIME_MINUTES,
+  ORDER_CALLS,
   RUN_KINDS,
   type RunKind,
   runsCode,
@@ -36,10 +38,9 @@ const CHECK_TYPES: { type: CheckType; label: string }[] = [
   { type: 'url', label: 'Watch a page' },
   { type: 'code', label: 'Run code' },
 ]
-const CODE_PLACEHOLDER = `import os
-from openalgo import api
+const CODE_PLACEHOLDER = `import openalgo_routine
 
-client = api(api_key=os.environ["OPENALGO_API_KEY"], host=os.environ["OPENALGO_HOST"])
+client = openalgo_routine.client()
 print(client.funds())`
 const CHECK_PLACEHOLDER = `import json
 # The last line decides: wake the bot with what was found, or not.
@@ -141,7 +142,7 @@ export function CodeFields({ draft, set }: { draft: AutomationDraft; set: SetDra
         hint={
           check
             ? 'Its last printed line decides: {"wake": true, "context": "..."} wakes the bot with the context, {"wake": false} does not. Printing nothing wakes nobody.'
-            : 'What it prints is sent to you; printing nothing sends nothing. The openalgo package is ready, with a key that works only while the run lasts.'
+            : 'What it prints is sent to you; printing nothing sends nothing. openalgo_routine.client() reads OpenAlgo with a key that works only while the run lasts.'
         }
         code={draft.code}
         placeholder={check ? CHECK_PLACEHOLDER : CODE_PLACEHOLDER}
@@ -149,7 +150,7 @@ export function CodeFields({ draft, set }: { draft: AutomationDraft; set: SetDra
       />
       <Field
         label="Time limit, in seconds"
-        hint={`It is stopped, with everything it started, after this long. ${MIN_TIME_LIMIT} to ${MAX_TIME_LIMIT}.`}
+        hint={`It is stopped after this long, or once it prints 1 MB. However it ends, everything it started ends with it. ${MIN_TIME_LIMIT} to ${MAX_TIME_LIMIT}.`}
       >
         {(id) => (
           <Input
@@ -247,8 +248,10 @@ export function ConfirmCodeDialog({
             Its scheduled runs place orders through the same checks as every order the bot places:
             agent trading must be on and the bot allowed to place orders, the agent's order limits
             apply, Semi-Auto holds each one for your approval, and the Analyzer keeps them in the
-            Sandbox. Up to 10 order calls a run. Any change to the code turns this off until you
-            confirm again.
+            Sandbox. Up to {ORDER_CALLS} order calls a run, each leg of a basket counted as one, and
+            none from a run that starts more than {ON_TIME_MINUTES} minutes late. Any change to the
+            code turns this off until you confirm again. This code runs on this computer with
+            OpenAlgo's access.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <pre className="max-h-80 overflow-auto rounded-md border bg-muted p-3 font-mono text-xs leading-relaxed whitespace-pre">

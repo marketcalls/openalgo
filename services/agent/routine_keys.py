@@ -1,12 +1,13 @@
 """The key a routine's code calls OpenAlgo's API with: one per run, ended with it.
 
-A run's script gets ``OPENALGO_API_KEY`` set to a run key, never the account's
-API key. A run key works on ``/api/v1`` only, only while its run lasts, and
-only for what its run may do: reading the market and the account always;
-placing, changing and cancelling orders only when the routine may place them
-(``routine_kinds.order_refusal``), at most
-:data:`routine_trading.CALLS_PER_RUN` order calls in a run, each one checked by
-the agent's order guard (``routine_orders``) first. Endpoints the
+A run's script is handed a run key (``openalgo_routine.api_key``), never the
+account's API key. A run key works on ``/api/v1`` only, only while its run
+lasts, and only for what its run may do: reading the market and the account
+always; placing, changing and cancelling orders only when the routine may place
+them, read again at each order call (``routine_kinds.fresh_refusal``), at most
+:data:`routine_trading.CALLS_PER_RUN` order calls in a run with each leg of a
+basket counted as one, each one checked by the agent's order guard
+(``routine_orders``) first. Endpoints the
 device gate keeps from devices (the analyzer switch, alerts, bot settings) are
 refused, and so are the strategy module's start and stop.
 
@@ -85,11 +86,16 @@ IN_HEADER = "Send the routine's key as apikey in the body or the query, not in a
 NOT_AN_OBJECT = "Send the request body as a JSON object."
 NO_API_KEY = "Create your API key on the API Key page; a routine's code calls with it."
 TOO_MANY = (
-    f"A run makes at most {routine_trading.CALLS_PER_RUN} order calls, so this one was refused."
+    f"A run makes at most {routine_trading.CALLS_PER_RUN} order calls, each leg of a basket "
+    "counted as one, so this one was refused."
 )
 
 _keys: dict[str, RunKey] = {}
 _lock = threading.Lock()
+
+
+def _allowed() -> str:
+    return ""
 
 
 @dataclass
@@ -99,8 +105,9 @@ class RunKey:
     Attributes:
         username: The trader the run belongs to.
         routine_id: Its routine.
-        refusal: Why its order calls are refused; empty when it may place orders.
+        refusal: Why its order calls are refused; empty when :attr:`recheck` decides.
         expires: ``time.monotonic()`` after which it is refused.
+        recheck: Why an order call is refused, read at the call; empty to allow it.
         calls_left: Order calls it may still make.
         orders: Each order call it made or was refused, oldest first.
         run: The name of its run's order guard.
@@ -110,6 +117,7 @@ class RunKey:
     routine_id: int
     refusal: str
     expires: float
+    recheck: Callable[[], str] = field(default=_allowed, repr=False)
     run: str = field(default_factory=lambda: secrets.token_hex(8))
     calls_left: int = routine_trading.CALLS_PER_RUN
     orders: list[dict[str, Any]] = field(default_factory=list)
@@ -129,17 +137,31 @@ def _digest(key: str) -> str:
     return hashlib.sha256(key.encode("utf-8")).hexdigest()
 
 
-def issue(username: str, routine_id: int, *, seconds: float, refusal: str) -> str:
+def issue(
+    username: str,
+    routine_id: int,
+    *,
+    seconds: float,
+    refusal: str,
+    recheck: Callable[[], str] | None = None,
+) -> str:
     """A new run key for ``seconds`` and :data:`GRACE_SECONDS` more.
 
     Args:
         username: The trader.
         routine_id: The routine.
         seconds: The run's time limit.
-        refusal: Why its order calls are refused; empty to let it place orders.
+        refusal: Why its order calls are refused; empty to let ``recheck`` decide.
+        recheck: Why an order call is refused, asked at each one; None allows them.
     """
     key = f"{PREFIX}{secrets.token_urlsafe(32)}"
-    held = RunKey(username, routine_id, refusal, time.monotonic() + seconds + GRACE_SECONDS)
+    held = RunKey(
+        username,
+        routine_id,
+        refusal,
+        time.monotonic() + seconds + GRACE_SECONDS,
+        recheck=recheck or _allowed,
+    )
     with _lock:
         _keys[_digest(key)] = held
     return key
@@ -255,14 +277,20 @@ def _order_of(call: str, sent: dict[str, Any]) -> dict[str, Any]:
     return found
 
 
+def _calls_in(call: str, sent: dict[str, Any]) -> int:
+    legs = sent.get("orders") if call == "basketorder" else None
+    return len(legs) if isinstance(legs, list) and legs else 1
+
+
 def _take_order_call(held: RunKey, call: str, sent: dict[str, Any]) -> str:
-    """Count one order call against the run; why it is refused, or empty."""
-    refusal = held.refusal
+    """Count an order call, each basket leg as one, against the run; why it is refused, or empty."""
+    refusal = held.refusal or held.recheck()
+    count = _calls_in(call, sent)
     with _lock:
-        if not refusal and held.calls_left <= 0:
+        if not refusal and held.calls_left < count:
             refusal = TOO_MANY
         if not refusal:
-            held.calls_left -= 1
+            held.calls_left -= count
     if refusal:
         _note_refused(held, call, sent, refusal)
     return refusal

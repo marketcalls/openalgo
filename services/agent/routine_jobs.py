@@ -8,14 +8,20 @@ and is tried on the next tick.
 
 - A code run (``routine_code``) calls OpenAlgo's API with a key of its own
   that ends with it (``routine_keys``). What it prints, with its order calls,
-  is delivered as a turn's answer: a chat of the run's own under the bot, a
-  line in the inbox, and the bot's alert channels. A run that prints nothing
-  and makes no order call is recorded quietly and delivers nothing.
+  is delivered in a chat of the run's own under the bot, a line in the inbox,
+  and the bot's alert channels. A run that prints nothing and makes no order
+  call is recorded quietly and delivers nothing; a run that fails after an
+  order call still delivers its order calls.
 - A check runs its Python, or reads its page (``routine_pages``). One that
   finds nothing is recorded quietly; one that finds something wakes the bot
   with the task and the findings, as a turn of the routine that the daily
   limit counts. A page's new text is kept once the woken turn starts or fails,
   so a turn put off for a busy stream sees the same change on the next tick.
+
+SECURITY: what a script printed may be text it read from anywhere, so it is
+stored as the routine's outside text (``wrap_outside_event``) on the run's
+opening, never as the bot's own answer. The turn a check wakes never trades on
+its own: its orders wait for the trader, as a webhook's do.
 
 Quiet runs one after another share a row. A run that fails (an exit code
 other than 0, its time limit, its output or memory cap, a page that cannot be
@@ -48,7 +54,6 @@ from services.agent import (
     routine_keys,
     routine_kinds,
     routine_pages,
-    routine_trading,
     routines,
 )
 from services.agent.prompts import wrap_outside_event
@@ -66,6 +71,7 @@ FULL = "Every place for a routine's code is taken; it runs on the next tick."
 STOPPING = "OpenAlgo is stopping, so the run did not start."
 BROKE = "The run broke inside OpenAlgo; its log says why."
 PRINTED_NOTHING = "Printed nothing, so nothing was sent."
+CODE_OUTPUT = "code"
 FOUND_NOTHING = "The check found nothing to wake the bot for."
 NOTHING_SAID = "(the check said nothing more)"
 
@@ -154,14 +160,23 @@ def _work(run: routines.Run, start_turn: TurnStarter, now: datetime) -> None:
 
 
 def _code(run: routines.Run, held: agent_db.RoutineWork, now: datetime) -> None:
-    outcome, report = _execute(run, held, routine_kinds.order_refusal(held, run.source))
+    late = now - run.scheduled_for
+    refusal = routine_kinds.order_refusal(held, run.source, late)
+    outcome, report = _execute(
+        run, held, refusal, lambda: routine_kinds.fresh_refusal(run.routine_id, run.source, late)
+    )
     if not outcome.ok:
-        _failed(run, outcome.failure(), report, now)
+        reason = outcome.failure()
+        chat = (
+            _deliver(run, answer(outcome.output, report.orders, reason)) if report.orders else None
+        )
+        _failed(run, reason, report, now, conversation_id=chat)
         return
     if not outcome.output.strip() and not report.orders:
         _quiet(run, PRINTED_NOTHING, report, now)
         return
-    chat = _deliver(run, answer(outcome.output, report.orders))
+    late_note = refusal if refusal == routine_kinds.late_refusal(late) else ""
+    chat = _deliver(run, answer(outcome.output, report.orders, late_note))
     agent_db.settle_routine_run(
         run.id, run.routine_id, "ran", conversation_id=chat, started_at=now, report=report
     )
@@ -171,7 +186,7 @@ def _code(run: routines.Run, held: agent_db.RoutineWork, now: datetime) -> None:
 def _check(
     run: routines.Run, held: agent_db.RoutineWork, start_turn: TurnStarter, now: datetime
 ) -> None:
-    outcome, report = _execute(run, held, routine_kinds.CHECKS_READ)
+    outcome, report = _execute(run, held, routine_kinds.CHECKS_READ, None)
     if not outcome.ok:
         _failed(run, outcome.failure(), report, now)
         return
@@ -203,22 +218,24 @@ def _page(
 
 
 def _execute(
-    run: routines.Run, held: agent_db.RoutineWork, refusal: str
+    run: routines.Run,
+    held: agent_db.RoutineWork,
+    refusal: str,
+    recheck: Callable[[], str] | None,
 ) -> tuple[routine_code.Outcome, agent_db.RunReport]:
-    """Run the routine's Python with a key of the run's own; what it did."""
+    """Run the routine's Python with a key of the run's own; what it did.
+
+    Args:
+        refusal: Why its order calls are refused; empty to let ``recheck`` decide.
+        recheck: Why an order call is refused, asked at each one.
+    """
     seconds = held.time_limit or routine_code.TIME_LIMIT
-    key = routine_keys.issue(run.user_id, run.routine_id, seconds=seconds, refusal=refusal)
+    key = routine_keys.issue(
+        run.user_id, run.routine_id, seconds=seconds, refusal=refusal, recheck=recheck
+    )
     try:
         outcome = routine_code.run(
-            held.code,
-            seconds=seconds,
-            env={
-                "OPENALGO_API_KEY": key,
-                "OPENALGO_HOST": openalgo_host(),
-                "OPENALGO_ROUTINE_ID": str(run.routine_id),
-                "OPENALGO_ROUTINE_NAME": run.name,
-            },
-            given=_given(run),
+            held.code, seconds=seconds, handed={"api_key": key, **handed(run)}
         )
     finally:
         orders = routine_keys.end(key)
@@ -242,8 +259,8 @@ def openalgo_host() -> str:
     return f"http://{host}:{os.getenv('FLASK_PORT', '5000').strip() or '5000'}"
 
 
-def _given(run: routines.Run) -> dict[str, Any]:
-    """What the script reads from ``OPENALGO_ROUTINE_INPUT``: the run, and its call or event."""
+def handed(run: routines.Run) -> dict[str, Any]:
+    """What the script finds in ``openalgo_routine`` besides its key: the run, and its call or event."""
     call = None
     if run.source in agent_db.CALLED_SOURCES and run.opening:
         try:
@@ -251,6 +268,7 @@ def _given(run: routines.Run) -> dict[str, Any]:
         except ValueError:
             call = None
     return {
+        "host": openalgo_host(),
         "routine": run.routine_id,
         "name": run.name,
         "source": run.source,
@@ -259,11 +277,13 @@ def _given(run: routines.Run) -> dict[str, Any]:
     }
 
 
-def answer(output: str, orders: tuple[dict[str, Any], ...]) -> str:
-    """What a code run's chat and inbox line say: what it printed, then its order calls."""
+def answer(output: str, orders: tuple[dict[str, Any], ...], note: str = "") -> str:
+    """What a code run's chat and inbox line say: what it printed, its order calls, then a note."""
     parts = [output.strip()] if output.strip() else []
     if orders:
         parts.append("Order calls:\n" + "\n".join(f"- {order_line(order)}" for order in orders))
+    if note:
+        parts.append(note)
     return "\n\n".join(parts)
 
 
@@ -291,7 +311,7 @@ def _opening(run: routines.Run) -> str:
 
 
 def _deliver(run: routines.Run, text: str) -> int | None:
-    """Open the run's chat with what it said, and leave its inbox line; the chat's id."""
+    """Open the run's chat with what it said, as the routine's outside text, and leave its inbox line."""
     chat, error = agent_db.create_conversation(
         run.user_id, title=routines.chat_title(run.name, run.scheduled_for), bot_id=run.bot_id
     )
@@ -299,8 +319,8 @@ def _deliver(run: routines.Run, text: str) -> int | None:
         logger.warning("Could not open the chat of run %s: %s", run.id, error)
         return None
     opening = _opening(run)
-    agent_db.add_message(chat["id"], "user", opening, origin=routines.ORIGIN)
-    agent_db.add_message(chat["id"], "assistant", text)
+    said = wrap_outside_event(CODE_OUTPUT, text, routine=run.name)
+    agent_db.add_message(chat["id"], "user", f"{opening}\n\n{said}", origin=routines.ORIGIN)
     inbox.turn_ended(run.user_id, chat["id"], routines.ORIGIN, opening, paused=False, answer=text)
     events.turn_ended(chat["id"])
     return int(chat["id"])
@@ -313,10 +333,9 @@ def _wake(
     found: str,
     report: agent_db.RunReport,
 ) -> TurnStart:
-    """Start the bot's turn with the task and what the check found."""
-    alone = routine_trading.trades_alone(run.options, run.source)
+    """Start the bot's turn with the task and what the check found; its orders wait for the trader."""
     opening = (
-        routines.opening(run.name, run.task, run.scheduled_for, now, alone=alone)
+        routines.opening(run.name, run.task, run.scheduled_for, now)
         + "\n\n"
         + wrap_outside_event("check", found or NOTHING_SAID, routine=run.name)
     )
@@ -332,9 +351,22 @@ def _quiet(run: routines.Run, outcome: str, report: agent_db.RunReport, now: dat
     _spent(run)
 
 
-def _failed(run: routines.Run, reason: str, report: agent_db.RunReport, now: datetime) -> None:
+def _failed(
+    run: routines.Run,
+    reason: str,
+    report: agent_db.RunReport,
+    now: datetime,
+    *,
+    conversation_id: int | None = None,
+) -> None:
     failures = agent_db.settle_routine_run(
-        run.id, run.routine_id, "failed", outcome=reason, started_at=now, report=report
+        run.id,
+        run.routine_id,
+        "failed",
+        conversation_id=conversation_id,
+        outcome=reason,
+        started_at=now,
+        report=report,
     )
     if failures == FAILURES_TOLD:
         inbox.start_failed(

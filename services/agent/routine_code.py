@@ -1,24 +1,39 @@
 """A routine's Python, run in a process of its own with a time limit, an output cap and a memory cap.
 
 The shape is the strategy host's (``blueprints/python_strategy.py``): a child
-process in a group of its own, its output written to files rather than a pipe,
-resource limits set inside the child before the script runs, every wait a
-poll with a sleep between, and the whole tree killed when it must stop. It is
-copied rather than imported: that host keeps long-lived strategies with their
-own registry, configs, market-hours enforcer and scheduler, and hands each one
-a copy of the server's environment and the account's API key, none of which a
-run that lasts seconds should have.
+process in a group of its own, resource limits set inside the child before the
+script runs, every wait a poll with a sleep between, and the whole tree killed
+when it must stop. It is copied rather than imported: that host keeps
+long-lived strategies with their own registry, configs, market-hours enforcer
+and scheduler, and hands each one a copy of the server's environment and the
+account's API key, none of which a run that lasts seconds should have.
 
-A run gets a folder of its own as its working directory and its temp folder,
-removed when it ends. It stops when it runs past its time limit, writes more
-than :data:`OUTPUT_BYTES`, or holds more than :data:`MEMORY_MB` of memory;
-the memory cap is also set as ``RLIMIT_AS`` where the OS has it.
+A run gets a folder of its own as its working directory, its home and its temp
+folder, removed when it ends. Its stdout and stderr come through pipes that
+real threads read and count, so it is stopped as soon as the two together pass
+:data:`OUTPUT_BYTES`, and no more than that is ever read. It is also stopped
+past its time limit, or past :data:`MEMORY_MB` of memory, which is also set as
+``RLIMIT_AS`` and ``RLIMIT_DATA`` where the OS has them, hard limit equal to
+soft. Whether it ends by itself or is stopped, everything it started is killed
+with it: on Windows every process it starts is in a Job Object that is ended
+then and lets it run at most :data:`PROCESSES` at once; elsewhere it leads a
+session of its own whose process group is killed, while its first process is
+still unreaped where the OS can wait without reaping (``os.waitid``, which
+Python 3.12 lacks on macOS) so the group's id cannot have passed to another,
+and so is every descendant seen while it ran.
 
-SECURITY: the script runs as the OpenAlgo user, so it can read what that user
-can read. It is handed no secret of the server: its environment is built from
-:data:`PASSED_ENV` and what the caller adds, never a copy of ``os.environ``,
-and the caller adds a key that works only for this run (``routine_keys``),
-never the account's API key.
+``RLIMIT_NPROC`` counts every process of the OS user, and on Linux every
+thread, not the run's own: a desktop session or a macOS runner already has
+more than :data:`PROCESSES`, so a run could start none. It is set to what the
+user runs as the run starts plus :data:`PROCESSES`.
+
+SECURITY: this code runs on this computer with OpenAlgo's access: as the
+OpenAlgo user, it can read what that user can read. It is handed no secret of
+the server: its environment holds only :data:`PASSED_ENV` and its own folder,
+never a copy of ``os.environ``. What the run hands it, the run's own key among
+it (``routine_keys``) and never the account's API key, is read once from its
+standard input into the ``openalgo_routine`` module, so the key is in no
+process's environment, and the run is in its Job Object before it is written.
 """
 
 from __future__ import annotations
@@ -30,20 +45,18 @@ import signal
 import subprocess
 import sys
 import tempfile
-import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import psutil
 
+from utils import real_threading, runtime
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
-
-IS_WINDOWS = os.name == "nt"
 
 #: Seconds a run may take unless the trader sets another: within a minute, so
 #: a routine every minute finishes before its next time.
@@ -54,9 +67,12 @@ LONGEST = 900
 CODE_CHARS = 20_000
 #: What a run may write to stdout and stderr together before it is stopped.
 OUTPUT_BYTES = 1_000_000
+READ_BYTES = 65_536
 #: What is kept and delivered of its output: a Telegram message holds 4096.
 SHOWN_OUTPUT = 4000
 SHOWN_ERRORS = 1000
+KEPT_OUTPUT_BYTES = SHOWN_OUTPUT * 4
+KEPT_ERROR_BYTES = SHOWN_ERRORS * 4
 #: The strategy host's memory limit, read from the same setting.
 MEMORY_MB = int(os.getenv("STRATEGY_MEMORY_LIMIT_MB", "1024") or 1024)
 FILES_OPEN = 256
@@ -64,46 +80,28 @@ PROCESSES = 256
 POLL_SECONDS = 0.1
 MEMORY_EVERY_SECONDS = 0.5
 KILL_WAIT_SECONDS = 5.0
+FOLDER_TRIES = 30
 
-PASSED_ENV = (
-    "PATH",
-    "SYSTEMROOT",
-    "SYSTEMDRIVE",
-    "WINDIR",
-    "COMSPEC",
-    "PATHEXT",
-    "LANG",
-    "LC_ALL",
-    "TZ",
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "NO_PROXY",
-    "http_proxy",
-    "https_proxy",
-    "no_proxy",
-    "SSL_CERT_FILE",
-    "SSL_CERT_DIR",
-    "REQUESTS_CA_BUNDLE",
-)
-
-INPUT_FILE = "input.json"
+PASSED_ENV = ("PATH", "SYSTEMROOT")
+OWN_FOLDER_ENV = ("TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE")
+MODULE = "openalgo_routine"
 SCRIPT_FILE = "routine.py"
 
 CHILD_BOOTSTRAP = """
-import runpy, sys
+import json, os, runpy, sys, types
 script, seconds, megabytes, files, processes = sys.argv[1], *map(int, sys.argv[2:6])
 try:
     import resource
 except ImportError:
     resource = None
 if resource is not None:
-    wanted = (
+    for name, value in (
         ("RLIMIT_AS", megabytes * 1024 * 1024),
+        ("RLIMIT_DATA", megabytes * 1024 * 1024),
         ("RLIMIT_CPU", seconds),
         ("RLIMIT_NOFILE", files),
         ("RLIMIT_NPROC", processes),
-    )
-    for name, value in wanted:
+    ):
         limit = getattr(resource, name, None)
         if limit is None:
             continue
@@ -111,9 +109,20 @@ if resource is not None:
             hard = resource.getrlimit(limit)[1]
             if hard != resource.RLIM_INFINITY:
                 value = min(value, hard)
-            resource.setrlimit(limit, (value, hard))
+            resource.setrlimit(limit, (value, value))
         except (ValueError, OSError):
             pass
+routine = types.ModuleType("openalgo_routine")
+routine.__dict__.update(json.loads(sys.stdin.buffer.readline() or b"{}"))
+sys.stdin.close()
+sys.stdin = open(os.devnull, encoding="utf-8")
+
+def client():
+    from openalgo import api
+    return api(api_key=routine.api_key, host=routine.host)
+
+routine.client = client
+sys.modules["openalgo_routine"] = routine
 sys.argv = [script]
 runpy.run_path(script, run_name="__main__")
 """
@@ -122,9 +131,6 @@ STOPPED_FOR_TIME = "time"
 STOPPED_FOR_OUTPUT = "output"
 STOPPED_FOR_MEMORY = "memory"
 NOT_STARTED = "Its Python process could not start."
-
-_live: set[subprocess.Popen[bytes]] = set()
-_live_lock = threading.Lock()
 
 
 class CodeRefusal(ValueError):
@@ -178,6 +184,7 @@ class Outcome:
         stopped: Why it was stopped, or empty when it ended by itself.
         limit: Its time limit in seconds.
         not_started: Why it could not start; empty when it did.
+        written: The bytes of stdout and stderr read, never much past :data:`OUTPUT_BYTES`.
     """
 
     exit_code: int | None
@@ -187,6 +194,7 @@ class Outcome:
     stopped: str = ""
     limit: int = TIME_LIMIT
     not_started: str = ""
+    written: int = 0
 
     @property
     def ok(self) -> bool:
@@ -211,65 +219,79 @@ class Outcome:
         return f"It ended with exit code {self.exit_code}."
 
 
-def run(
-    code: str,
-    *,
-    seconds: int,
-    env: Mapping[str, str],
-    given: Mapping[str, Any],
-) -> Outcome:
+def run(code: str, *, seconds: int, handed: Mapping[str, Any]) -> Outcome:
     """Run ``code`` to its end or its limit; blocks the caller until then.
 
     Args:
         code: The script, already checked.
         seconds: Its time limit.
-        env: What its environment adds to :data:`PASSED_ENV`.
-        given: What the run hands the script, written as JSON to the file
-            ``OPENALGO_ROUTINE_INPUT`` names.
+        handed: What the script finds in the ``openalgo_routine`` module, as
+            JSON values: ``api_key`` and ``host`` for its ``client()`` among them.
     """
     folder = Path(tempfile.mkdtemp(prefix="openalgo-routine-"))
     started = time.monotonic()
     try:
-        (folder / SCRIPT_FILE).write_text(code, encoding="utf-8")
-        (folder / INPUT_FILE).write_text(json.dumps(dict(given), default=str), encoding="utf-8")
-        with (
-            (folder / "stdout.txt").open("wb") as out,
-            (folder / "stderr.txt").open("wb") as err,
-        ):
-            process = _spawn(folder, seconds, _environment(folder, env), out, err)
-        if process is None:
-            return Outcome(None, "", "", 0.0, limit=seconds, not_started=NOT_STARTED)
-        stopped = _watch(process, folder, started + seconds)
-        return Outcome(
-            exit_code=process.returncode,
-            output=_shown(_read(folder / "stdout.txt"), SHOWN_OUTPUT),
-            errors=_read(folder / "stderr.txt")[-SHOWN_ERRORS:].strip(),
-            seconds=time.monotonic() - started,
-            stopped=stopped,
-            limit=seconds,
-        )
+        (folder / SCRIPT_FILE).write_text(code, encoding="utf-8", newline="")
+        return _run_in(folder, seconds, handed, started)
     finally:
-        shutil.rmtree(folder, ignore_errors=True)
+        _remove(folder)
 
 
-def _environment(folder: Path, added: Mapping[str, str]) -> dict[str, str]:
-    env = {name: os.environ[name] for name in PASSED_ENV if name in os.environ}
-    env.update(
-        {
-            "TEMP": str(folder),
-            "TMP": str(folder),
-            "TMPDIR": str(folder),
-            "HOME": str(folder),
-            "USERPROFILE": str(folder),
-            "OPENALGO_ROUTINE_INPUT": str(folder / INPUT_FILE),
-        }
+def _run_in(folder: Path, seconds: int, handed: Mapping[str, Any], started: float) -> Outcome:
+    output = _Output()
+    given_read, given_write = os.pipe()
+    process = _spawn(folder, seconds, output, given_read)
+    os.close(given_read)
+    if process is None:
+        output.discard()
+        os.close(given_write)
+        return Outcome(None, "", "", 0.0, limit=seconds, not_started=NOT_STARTED)
+    tree = _Tree(process)
+    with _live_lock:
+        _live.add(tree)
+    try:
+        output.start()
+        _give(given_write, handed)
+        stopped = _watch(tree, output, started + seconds)
+    finally:
+        tree.kill()
+        with _live_lock:
+            _live.discard(tree)
+        output.finish()
+    return Outcome(
+        exit_code=process.returncode,
+        output=output.shown(),
+        errors=output.errors(),
+        seconds=time.monotonic() - started,
+        stopped=stopped,
+        limit=seconds,
+        written=output.total,
     )
-    env.update(added)
+
+
+def _user_tasks() -> int:
+    """What ``RLIMIT_NPROC`` counts for the OS user now: its processes, on Linux their threads."""
+    if sys.platform == "win32":
+        return 0
+    user = os.getuid()
+    threads = sys.platform.startswith("linux")
+    count = 0
+    for process in psutil.process_iter(["uids", "num_threads"]):
+        uids = process.info.get("uids")
+        if uids is None or uids.real != user:
+            continue
+        count += (process.info.get("num_threads") or 1) if threads else 1
+    return count
+
+
+def _environment(folder: Path) -> dict[str, str]:
+    env = {name: os.environ[name] for name in PASSED_ENV if name in os.environ}
+    env.update(dict.fromkeys(OWN_FOLDER_ENV, str(folder)))
     return env
 
 
 def _spawn(
-    folder: Path, seconds: int, env: dict[str, str], out: Any, err: Any
+    folder: Path, seconds: int, output: _Output, given: int
 ) -> subprocess.Popen[bytes] | None:
     command = [
         sys.executable,
@@ -283,126 +305,334 @@ def _spawn(
         str(seconds),
         str(MEMORY_MB),
         str(FILES_OPEN),
-        str(PROCESSES),
+        str(PROCESSES + _user_tasks()),
     ]
     extra: dict[str, Any] = {}
-    if IS_WINDOWS:
+    if sys.platform == "win32":
         extra["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
     else:
         extra["start_new_session"] = True
     try:
-        process = subprocess.Popen(
+        return subprocess.Popen(
             command,
             cwd=folder,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=out,
-            stderr=err,
+            env=_environment(folder),
+            stdin=given,
+            stdout=output.out_write,
+            stderr=output.err_write,
             **extra,
         )
     except OSError:
         logger.exception("Could not start a routine's Python")
         return None
-    with _live_lock:
-        _live.add(process)
-    return process
 
 
-def _watch(process: subprocess.Popen[bytes], folder: Path, deadline: float) -> str:
-    """Wait for the run to end, polling; kill its tree when it passes a limit. Why it was stopped."""
-    stopped = ""
-    weighed = 0.0
-    try:
-        while process.poll() is None:
-            now = time.monotonic()
-            if now >= deadline:
-                stopped = STOPPED_FOR_TIME
-            elif _written(folder) > OUTPUT_BYTES:
-                stopped = STOPPED_FOR_OUTPUT
-            elif now - weighed >= MEMORY_EVERY_SECONDS:
-                weighed = now
-                if _memory_mb(process.pid) > MEMORY_MB:
-                    stopped = STOPPED_FOR_MEMORY
-            if stopped:
-                kill_tree(process)
-                break
+def _give(fd: int, handed: Mapping[str, Any]) -> None:
+    """Write what the run is handed to its standard input from a real thread, then close it."""
+    payload = (json.dumps(dict(handed), default=str) + "\n").encode("utf-8")
+
+    def write() -> None:
+        real_os = runtime.original("os")
+        rest = memoryview(payload)
+        try:
+            while rest:
+                rest = rest[real_os.write(fd, rest) :]
+        except OSError:
+            logger.warning("A routine's run ended before it read what it was handed")
+        finally:
+            real_os.close(fd)
+
+    real_threading.Thread(target=write, name="openalgo-routine-input", daemon=True).start()
+
+
+class _Output:
+    """A run's stdout and stderr, read by real threads that count every byte.
+
+    A reader stops, and closes its pipe, once the two together pass
+    :data:`OUTPUT_BYTES`; until then the start of stdout and the end of stderr
+    are kept.
+    """
+
+    def __init__(self) -> None:
+        self._lock = real_threading.Lock()
+        self.over = real_threading.Event()
+        self.total = 0
+        self.printed = 0
+        self._out = bytearray()
+        self._err = bytearray()
+        self._readers: list[Any] = []
+        self.out_read, self.out_write = os.pipe()
+        self.err_read, self.err_write = os.pipe()
+
+    def discard(self) -> None:
+        for fd in (self.out_read, self.out_write, self.err_read, self.err_write):
+            os.close(fd)
+
+    def start(self) -> None:
+        """Read both pipes, whose other ends only the run holds now."""
+        os.close(self.out_write)
+        os.close(self.err_write)
+        for fd, keep in ((self.out_read, self._keep_out), (self.err_read, self._keep_err)):
+            reader = real_threading.Thread(
+                target=self._read, args=(fd, keep), name="openalgo-routine-output", daemon=True
+            )
+            reader.start()
+            self._readers.append(reader)
+
+    def _read(self, fd: int, keep: Callable[[bytes], None]) -> None:
+        real_os = runtime.original("os")
+        try:
+            while True:
+                chunk = real_os.read(fd, READ_BYTES)
+                if not chunk:
+                    return
+                with self._lock:
+                    self.total += len(chunk)
+                    if self.total > OUTPUT_BYTES:
+                        self.over.set()
+                        return
+                    keep(chunk)
+        except OSError:
+            return
+        finally:
+            real_os.close(fd)
+
+    def _keep_out(self, chunk: bytes) -> None:
+        self.printed += len(chunk)
+        room = KEPT_OUTPUT_BYTES - len(self._out)
+        if room > 0:
+            self._out += chunk[:room]
+
+    def _keep_err(self, chunk: bytes) -> None:
+        self._err += chunk
+        del self._err[:-KEPT_ERROR_BYTES]
+
+    def finish(self) -> None:
+        """Wait for both readers to reach the end of their pipes."""
+        for reader in self._readers:
+            if not real_threading.join(reader, KILL_WAIT_SECONDS):
+                logger.warning("A routine's output pipe stayed open after its run was killed")
+
+    def shown(self) -> str:
+        with self._lock:
+            text = _text(self._out)
+            printed = self.printed
+        text = text.rstrip()
+        if len(text) <= SHOWN_OUTPUT and printed <= KEPT_OUTPUT_BYTES:
+            return text
+        return f"{text[:SHOWN_OUTPUT].rstrip()}\n(cut: it printed {printed:,} bytes)"
+
+    def errors(self) -> str:
+        with self._lock:
+            return _text(self._err)[-SHOWN_ERRORS:].strip()
+
+
+def _text(raw: bytearray) -> str:
+    return bytes(raw).decode("utf-8", errors="replace").replace("\r\n", "\n")
+
+
+class _Tree:
+    """A run's process and every process it starts, killed together."""
+
+    def __init__(self, process: subprocess.Popen[bytes]) -> None:
+        self.process = process
+        self.job = _job_for(process.pid)
+        self.seen: dict[int, psutil.Process] = {}
+
+    def ended(self) -> bool:
+        """Whether its first process ended, left unreaped where the OS can wait without reaping."""
+        if sys.platform == "win32" or not hasattr(os, "waitid"):
+            return self.process.poll() is not None
+        try:
+            ended = os.waitid(os.P_PID, self.process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+        except ChildProcessError:
+            return True
+        return ended is not None
+
+    def weigh(self) -> float:
+        """Its memory in MB, noting each process in it so the kill reaches it."""
+        try:
+            parent = psutil.Process(self.process.pid)
+            family = [parent, *parent.children(recursive=True)]
+        except psutil.Error:
+            return 0.0
+        total = 0
+        for member in family:
+            self.seen.setdefault(member.pid, member)
+            try:
+                total += member.memory_info().rss
+            except psutil.Error:
+                continue
+        return total / (1024 * 1024)
+
+    def kill(self) -> bool:
+        """Kill the run and everything it started, ended by itself or not; True once it is gone."""
+        if self.job is not None:
+            _end_job(self.job)
+            self.job = None
+        if sys.platform != "win32":
+            try:
+                os.killpg(self.process.pid, signal.SIGKILL)
+            except OSError:
+                logger.debug("The process group of %s was already gone", self.process.pid)
+        try:
+            family = psutil.Process(self.process.pid).children(recursive=True)
+        except psutil.Error:
+            family = []
+        for member in [*family, *self.seen.values()]:
+            if member.pid == self.process.pid:
+                continue
+            try:
+                member.kill()
+            except psutil.Error:
+                continue
+        try:
+            self.process.kill()
+        except OSError:
+            logger.debug("Process %s was already gone", self.process.pid)
+        deadline = time.monotonic() + KILL_WAIT_SECONDS
+        while self.process.poll() is None and time.monotonic() < deadline:
             time.sleep(POLL_SECONDS)
-    finally:
-        with _live_lock:
-            _live.discard(process)
-    return stopped
+        return self.process.poll() is not None
 
 
-def _written(folder: Path) -> int:
-    total = 0
-    for name in ("stdout.txt", "stderr.txt"):
-        try:
-            total += (folder / name).stat().st_size
-        except OSError:
-            continue
-    return total
-
-
-def _memory_mb(pid: int) -> float:
-    try:
-        parent = psutil.Process(pid)
-        family = [parent, *parent.children(recursive=True)]
-    except psutil.Error:
-        return 0.0
-    total = 0
-    for member in family:
-        try:
-            total += member.memory_info().rss
-        except psutil.Error:
-            continue
-    return total / (1024 * 1024)
-
-
-def kill_tree(process: subprocess.Popen[bytes]) -> bool:
-    """Kill a run and every process it started; True once it is gone."""
-    try:
-        family = psutil.Process(process.pid).children(recursive=True)
-    except psutil.Error:
-        family = []
-    if sys.platform != "win32":
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except OSError:
-            logger.debug("The process group of %s was already gone", process.pid)
-    for member in family:
-        try:
-            member.kill()
-        except psutil.Error:
-            continue
-    try:
-        process.kill()
-    except OSError:
-        logger.debug("Process %s was already gone", process.pid)
-    deadline = time.monotonic() + KILL_WAIT_SECONDS
-    while process.poll() is None and time.monotonic() < deadline:
+def _watch(tree: _Tree, output: _Output, deadline: float) -> str:
+    """Wait for the run to end, polling; why it must be stopped, or empty when it ended."""
+    weighed = 0.0
+    while not tree.ended():
+        now = time.monotonic()
+        if now >= deadline:
+            return STOPPED_FOR_TIME
+        if output.over.is_set():
+            return STOPPED_FOR_OUTPUT
+        if now - weighed >= MEMORY_EVERY_SECONDS:
+            weighed = now
+            if tree.weigh() > MEMORY_MB:
+                return STOPPED_FOR_MEMORY
         time.sleep(POLL_SECONDS)
-    return process.poll() is not None
+    return STOPPED_FOR_OUTPUT if output.over.is_set() else ""
+
+
+def _remove(folder: Path) -> None:
+    for _ in range(FOLDER_TRIES):
+        shutil.rmtree(folder, ignore_errors=True)
+        if not folder.exists():
+            return
+        time.sleep(POLL_SECONDS)
+    logger.warning("Could not remove the run folder %s", folder)
+
+
+_live: set[_Tree] = set()
+_live_lock = real_threading.Lock()
 
 
 def stop_all() -> None:
     """Kill every run still going, as OpenAlgo stops."""
     with _live_lock:
         running = list(_live)
-    for process in running:
-        kill_tree(process)
+    for tree in running:
+        tree.kill()
 
 
-def _read(path: Path) -> str:
-    try:
-        with path.open("rb") as handle:
-            text = handle.read(OUTPUT_BYTES).decode("utf-8", errors="replace")
-    except OSError:
-        return ""
-    return text.replace("\r\n", "\n")
+if sys.platform == "win32":
+    import ctypes
+    from ctypes import wintypes
 
+    _JOB_KILL_ON_CLOSE = 0x2000
+    _JOB_ACTIVE_PROCESSES = 0x0008
+    _JOB_EXTENDED_LIMITS = 9
+    _PROCESS_SET_QUOTA = 0x0100
+    _PROCESS_TERMINATE = 0x0001
 
-def _shown(text: str, limit: int) -> str:
-    text = text.rstrip()
-    if len(text) <= limit:
-        return text
-    return f"{text[:limit].rstrip()}\n(cut: it printed {len(text):,} characters)"
+    class _BasicLimits(ctypes.Structure):
+        _fields_ = (
+            ("PerProcessUserTimeLimit", ctypes.c_int64),
+            ("PerJobUserTimeLimit", ctypes.c_int64),
+            ("LimitFlags", wintypes.DWORD),
+            ("MinimumWorkingSetSize", ctypes.c_size_t),
+            ("MaximumWorkingSetSize", ctypes.c_size_t),
+            ("ActiveProcessLimit", wintypes.DWORD),
+            ("Affinity", ctypes.c_size_t),
+            ("PriorityClass", wintypes.DWORD),
+            ("SchedulingClass", wintypes.DWORD),
+        )
+
+    class _IoCounters(ctypes.Structure):
+        _fields_ = (
+            ("ReadOperationCount", ctypes.c_uint64),
+            ("WriteOperationCount", ctypes.c_uint64),
+            ("OtherOperationCount", ctypes.c_uint64),
+            ("ReadTransferCount", ctypes.c_uint64),
+            ("WriteTransferCount", ctypes.c_uint64),
+            ("OtherTransferCount", ctypes.c_uint64),
+        )
+
+    class _ExtendedLimits(ctypes.Structure):
+        _fields_ = (
+            ("BasicLimitInformation", _BasicLimits),
+            ("IoInfo", _IoCounters),
+            ("ProcessMemoryLimit", ctypes.c_size_t),
+            ("JobMemoryLimit", ctypes.c_size_t),
+            ("PeakProcessMemoryUsed", ctypes.c_size_t),
+            ("PeakJobMemoryUsed", ctypes.c_size_t),
+        )
+
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+    _kernel32.CreateJobObjectW.argtypes = (wintypes.LPVOID, wintypes.LPCWSTR)
+    _kernel32.SetInformationJobObject.restype = wintypes.BOOL
+    _kernel32.SetInformationJobObject.argtypes = (
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.POINTER(_ExtendedLimits),
+        wintypes.DWORD,
+    )
+    _kernel32.OpenProcess.restype = wintypes.HANDLE
+    _kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    _kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
+    _kernel32.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+    _kernel32.TerminateJobObject.restype = wintypes.BOOL
+    _kernel32.TerminateJobObject.argtypes = (wintypes.HANDLE, wintypes.UINT)
+    _kernel32.CloseHandle.restype = wintypes.BOOL
+    _kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+
+    def _job_for(pid: int) -> int | None:
+        """A Job Object holding process ``pid``, which kills all it holds when closed; None when not made."""
+        job = _kernel32.CreateJobObjectW(None, None)
+        if not job:
+            logger.warning("Could not make a Job Object for a routine's run")
+            return None
+        limits = _ExtendedLimits()
+        limits.BasicLimitInformation.LimitFlags = _JOB_KILL_ON_CLOSE | _JOB_ACTIVE_PROCESSES
+        limits.BasicLimitInformation.ActiveProcessLimit = PROCESSES
+        process = _kernel32.OpenProcess(_PROCESS_SET_QUOTA | _PROCESS_TERMINATE, False, pid)
+        try:
+            held = bool(
+                process
+                and _kernel32.SetInformationJobObject(
+                    job, _JOB_EXTENDED_LIMITS, ctypes.byref(limits), ctypes.sizeof(limits)
+                )
+                and _kernel32.AssignProcessToJobObject(job, process)
+            )
+        finally:
+            if process:
+                _kernel32.CloseHandle(process)
+        if not held:
+            logger.warning(
+                "Could not put a routine's run in a Job Object (error %s)", ctypes.get_last_error()
+            )
+            _kernel32.CloseHandle(job)
+            return None
+        return int(job)
+
+    def _end_job(job: int) -> None:
+        _kernel32.TerminateJobObject(job, 1)
+        _kernel32.CloseHandle(job)
+
+else:
+
+    def _job_for(pid: int) -> int | None:
+        return None
+
+    def _end_job(job: int) -> None:
+        return None

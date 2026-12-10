@@ -124,6 +124,7 @@ from services.agent.frames import (
     sse,
 )
 from services.agent.safety.audit import redact
+from services.agent.tools import routines as routine_tools
 from services.agent.tools.mcp import MCP_ACTION_TOOL, approval_arguments
 from utils import real_threading, runtime, stream_registry
 from utils.db_sessions import remove_all_scoped_sessions
@@ -1244,12 +1245,15 @@ def _display_args(name: str, execution: Any) -> tuple[dict[str, Any], list[str]]
     """A paused call's arguments for the card, and the fields that cannot be sent.
 
     A connector call (``request_mcp_action``) is shown exactly as it would be
-    sent, so the trader approves what leaves the machine; anything else is
-    redacted and bounded.
+    sent, so the trader approves what leaves the machine, and a routine's code
+    (``routine_code``) exactly as it would be saved; anything else is redacted
+    and bounded.
     """
     raw = getattr(execution, "tool_args", None)
     if name == MCP_ACTION_TOOL:
         return approval_arguments(raw)
+    if name == routine_tools.CODE_TOOL:
+        return routine_tools.approval_arguments(raw)
     return _safe_args(raw), []
 
 

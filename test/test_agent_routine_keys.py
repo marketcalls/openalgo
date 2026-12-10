@@ -514,3 +514,95 @@ def test_the_gate_is_installed_once(client: FlaskClient) -> None:
     routine_keys.install(api_v1_bp, app)
     hooks = app.before_request_funcs[api_v1_bp.name]
     assert hooks.count(routine_keys._gate) == 1
+
+
+@pytest.mark.usefixtures("sandbox_off")
+def test_each_leg_of_a_basket_counts_as_an_order_call(
+    client: FlaskClient, placed: list[dict[str, Any]]
+) -> None:
+    run_key = key()
+    legs = [dict(ORDER)] * (routine_trading.CALLS_PER_RUN + 1)
+
+    too_many = client.post("/api/v1/basketorder", json={"apikey": run_key, "orders": legs})
+    singles = [place(client, run_key).status_code for _ in range(routine_trading.CALLS_PER_RUN - 1)]
+    two_legs = client.post("/api/v1/basketorder", json={"apikey": run_key, "orders": legs[:2]})
+
+    assert too_many.status_code == 403
+    assert too_many.get_json()["message"] == routine_keys.TOO_MANY
+    assert singles == [200] * (routine_trading.CALLS_PER_RUN - 1)
+    assert two_legs.status_code == 403
+    assert two_legs.get_json()["message"] == routine_keys.TOO_MANY
+
+
+@pytest.mark.usefixtures("sandbox_off")
+def test_places_orders_is_asked_again_at_each_order_call(
+    client: FlaskClient, placed: list[dict[str, Any]]
+) -> None:
+    now: list[str] = [""]
+    run_key = routine_keys.issue("trader", ROUTINE, seconds=30, refusal="", recheck=lambda: now[0])
+    assert place(client, run_key).status_code == 200
+
+    now[0] = "Places orders was turned off."
+    answer = place(client, run_key, quantity="2")
+
+    assert answer.status_code == 403
+    assert answer.get_json()["message"] == "Places orders was turned off."
+    assert len(placed) == 1
+
+
+@pytest.mark.usefixtures("sandbox_off")
+@pytest.mark.parametrize(
+    ("price", "funds", "path", "body", "code"),
+    [
+        (None, Decimal("1000000"), "/api/v1/placeorder", dict(ORDER), routine_orders.QUOTE_UNREAD),
+        (Decimal("800"), None, "/api/v1/placeorder", dict(ORDER), routine_orders.FUNDS_UNREAD),
+        (
+            Decimal("800"),
+            None,
+            "/api/v1/placeorder",
+            {**ORDER, "action": "SELL"},
+            routine_orders.FUNDS_UNREAD,
+        ),
+        (
+            None,
+            Decimal("1000000"),
+            "/api/v1/basketorder",
+            {"orders": [dict(ORDER)]},
+            routine_orders.QUOTE_UNREAD,
+        ),
+        (
+            None,
+            Decimal("1000000"),
+            "/api/v1/modifyorder",
+            {**ORDER, "orderid": "O1", "price": "0"},
+            routine_orders.QUOTE_UNREAD,
+        ),
+    ],
+)
+def test_an_order_whose_quote_or_funds_cannot_be_read_is_refused(
+    client: FlaskClient,
+    placed: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    price: Decimal | None,
+    funds: Decimal | None,
+    path: str,
+    body: dict[str, Any],
+    code: str,
+) -> None:
+    monkeypatch.setattr(
+        routine_orders,
+        "account_reads",
+        lambda _api_key: routine_orders.Reads(
+            price=lambda _symbol, _exchange: price, funds=lambda: funds
+        ),
+    )
+    run_key = key()
+
+    answer = client.post(path, json={"apikey": run_key, **body})
+
+    assert answer.status_code == 403
+    assert f"[{code}]" in answer.get_json()["message"]
+    assert placed == []
+    held = routine_keys.holder(run_key)
+    assert held is not None
+    assert routine_orders.guard_of(held.run).orders_claimed == 0

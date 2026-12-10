@@ -145,6 +145,9 @@ describe('automations', () => {
     expect(ruleLine(routine(2, { described: 'Daily', options: trading }))).toBe(
       'Daily. Trades on its own'
     )
+    expect(
+      ruleLine(routine(3, { described: 'Daily', options: { ...trading, trading_enabled: false } }))
+    ).toBe('Daily')
   })
 
   it('names a code or check change that undo puts back', () => {

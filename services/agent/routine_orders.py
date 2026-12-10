@@ -11,6 +11,11 @@ account. Each run has a guard of its own, so the session order cap counts a
 run's orders. A call the guard cannot judge from what the script sent (a
 smart, split, options order or a new or changed GTT) is refused, never sent
 unchecked.
+
+Where a chat's order fails open on a quote or funds read that failed, because
+the trader approved that order and the broker checks it again, these calls
+fail closed: no one approved them. A new or changed order whose quote cannot
+be read is refused, and so is a new order when the funds cannot be read.
 """
 
 from __future__ import annotations
@@ -35,6 +40,8 @@ NOT_GUARDED = (
     "check {call} from what the script sent, so it is refused."
 )
 NO_LEGS = "A basket order needs its legs in orders."
+QUOTE_UNREAD = "quote_unread"
+FUNDS_UNREAD = "funds_unread"
 MARKET = "MARKET"
 PRODUCT = "MIS"
 
@@ -91,6 +98,38 @@ def _priced(order: dict[str, Any], reads: Reads) -> dict[str, Any]:
     return {**order, "ltp": reads.price(symbol, exchange) if known else None}
 
 
+def _unread(
+    orders: list[dict[str, Any]], funds: Decimal | None, *, new: bool
+) -> risk.Verdict | None:
+    """The refusal of orders no one approved whose quote, or for ``new`` ones the funds, went unread."""
+    for order in orders:
+        if order["ltp"] is None:
+            return risk.Verdict(
+                False,
+                f"The quote for {order['symbol']} on {order['exchange']} could not be read, and "
+                "an order no one approved is not sent without it.",
+                QUOTE_UNREAD,
+            )
+    if new and funds is None:
+        return risk.Verdict(
+            False,
+            "The account's funds could not be read, and an order no one approved is not sent "
+            "without them.",
+            FUNDS_UNREAD,
+        )
+    return None
+
+
+def _failing_closed(
+    guard: risk.RiskGuard, verdict: risk.Verdict, unread: risk.Verdict | None
+) -> risk.Verdict:
+    """The guard's refusal first; then, for what it allowed, the refusal of an unread read."""
+    if not verdict.allowed or unread is None:
+        return verdict
+    guard.release(verdict)
+    return unread
+
+
 def checked(
     call: str, sent: Mapping[str, Any], guard: risk.RiskGuard, reads: Reads
 ) -> risk.Verdict:
@@ -101,14 +140,22 @@ def checked(
         named = {name: sent[name] for name in ("orderid", "trigger_id") if name in sent}
         return guard.check_destructive(DESTRUCTIVE[call], **named)
     if call == "modifyorder":
-        return guard.check_modify(orderid=sent.get("orderid"), **_priced(_order(sent), reads))
+        changed = _priced(_order(sent), reads)
+        verdict = guard.check_modify(orderid=sent.get("orderid"), **changed)
+        return _failing_closed(guard, verdict, _unread([changed], None, new=False))
     if call == "basketorder":
         legs = sent.get("orders")
         if not isinstance(legs, list) or not legs:
             return risk.Verdict(False, NO_LEGS, risk.RiskCode.EMPTY_BASKET)
         orders = [_priced(_order(leg if isinstance(leg, Mapping) else {}), reads) for leg in legs]
-        return guard.check_basket(orders, available_funds=reads.funds())
-    return guard.check_order(**_priced(_order(sent), reads), available_funds=reads.funds())
+    else:
+        orders = [_priced(_order(sent), reads)]
+    funds = reads.funds()
+    if call == "basketorder":
+        verdict = guard.check_basket(orders, available_funds=funds)
+    else:
+        verdict = guard.check_order(**orders[0], available_funds=funds)
+    return _failing_closed(guard, verdict, _unread(orders, funds, new=True))
 
 
 def settle(guard: risk.RiskGuard, verdict: risk.Verdict, *, taken: bool) -> None:

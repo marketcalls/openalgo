@@ -50,6 +50,10 @@ export type CheckType = RoutineCheck['type']
 export const TIME_LIMIT = 60
 export const MIN_TIME_LIMIT = 5
 export const MAX_TIME_LIMIT = 900
+/** Order calls one run may make, each leg of a basket counted as one. */
+export const ORDER_CALLS = 10
+/** How late a scheduled run may start and still trade on its own, or place orders from its code. */
+export const ON_TIME_MINUTES = 5
 
 export const EVERY_DAY = '1234567'
 /** A cron line's day of the month for the month's last day, whatever its length. */
@@ -243,13 +247,13 @@ export function confirmsCode(routine: Routine | null, draft: AutomationDraft): b
   return !routine || !routine.code_approved || routine.code !== draft.code
 }
 
-/** Whether the draft's runs would trade on their own: a scheduled routine that may offer orders. */
+/**
+ * Whether the draft's runs would trade on their own: a scheduled AI routine
+ * that may offer orders. The turn a check wakes never does; its orders wait for you.
+ */
 export function tradesAlone(draft: AutomationDraft): boolean {
   return (
-    draft.runKind !== 'code' &&
-    triggerOf(draft) === 'schedule' &&
-    draft.trading &&
-    draft.tradesAlone
+    draft.runKind === 'ai' && triggerOf(draft) === 'schedule' && draft.trading && draft.tradesAlone
   )
 }
 

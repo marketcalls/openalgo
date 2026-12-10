@@ -55,6 +55,9 @@ INTERRUPTED = "OpenAlgo stopped while starting this run."
 BUSY = "Skipped: the run before it was still answering."
 STILL_GOING = "Skipped: the run before it was still running."
 STILL_RUNNING = "The run before is still answering: wait for it to finish, then run it again."
+CHECK_WAITS = (
+    "A check never trades on its own: the orders of the turn it wakes wait for your approval."
+)
 EXCHANGE = "NSE"
 #: How many next times a preview shows.
 PREVIEW_TIMES = 3
@@ -169,7 +172,7 @@ def _switch(values: Mapping[str, Any], stored: Mapping[str, Any] | None, now: da
     return switch
 
 
-def _options(raw: Any, kind: str) -> dict[str, Any]:
+def _options(raw: Any, trigger: str, kind: str) -> dict[str, Any]:
     options = raw if isinstance(raw, Mapping) else {}
     trading = bool(options.get("trading_enabled", False))
     found: dict[str, Any] = {
@@ -177,7 +180,9 @@ def _options(raw: Any, kind: str) -> dict[str, Any]:
         "trading_enabled": trading,
     }
     if options.get("may_trade") is True:
-        if kind != "schedule":
+        if kind == "check":
+            raise RoutineRefusal(CHECK_WAITS)
+        if trigger != "schedule":
             raise RoutineRefusal("Only a scheduled routine may trade on its own.")
         if not trading:
             raise RoutineRefusal("A routine trades on its own only when it may offer orders.")
@@ -280,7 +285,7 @@ def checked(
             found["enabled"] = _switch(values, None if creating else stored, now)
         if creating or "options" in values:
             asked = routine_kinds.options_asked(kind, values.get("options"))
-            found["options"] = _options(asked, trigger)
+            found["options"] = _options(asked, trigger, kind)
         found.update(routine_kinds.approval(values, found, None if creating else stored))
     except routine_kinds.KindRefusal as refusal:
         raise RoutineRefusal(str(refusal)) from None
@@ -305,19 +310,36 @@ def ist_label(when_utc: datetime) -> str:
 
 
 def opening(
-    name: str, task: str, scheduled_for: datetime, now_utc: datetime, *, alone: bool = False
+    name: str,
+    task: str,
+    scheduled_for: datetime,
+    now_utc: datetime,
+    *,
+    alone: bool = False,
+    held_back: bool = False,
 ) -> str:
-    """The message a run's turn starts with; ``alone`` for a run that trades on its own."""
+    """The message a run's turn starts with.
+
+    Args:
+        alone: The run trades on its own.
+        held_back: The routine trades on its own, but this run started too late to.
+    """
     text = f"[Routine] {name}, the run for {ist_label(scheduled_for)}. Task: {task}"
     late = now_utc - scheduled_for
+    minutes = routine_trading.minutes_late(late)
     if late > timedelta(minutes=2):
-        minutes = int(late.total_seconds() // 60)
         text += f" (started {minutes} minutes after its time)"
     if alone:
         text += (
             f"\nThe trader lets this routine trade on its own: up to "
             f"{routine_trading.CALLS_PER_RUN} order calls in this run go through without "
             "waiting for their approval, and the risk limits still apply."
+        )
+    elif held_back:
+        text += (
+            f"\nThe trader lets this routine trade on its own, but this run started {minutes} "
+            f"minutes after its time, more than {routine_trading.ON_TIME_MINUTES} minutes "
+            "late, so every order call in it waits for the trader's approval."
         )
     return text
 
@@ -405,8 +427,14 @@ def start_run(run: Run, start_turn: TurnStarter, now: datetime) -> TurnStart:
     if chat is None:
         outcome = TurnStart(reason=error or "Could not open the run's chat.")
     else:
-        alone = routine_trading.trades_alone(run.options, run.source)
-        message = run.opening or opening(run.name, run.task, run.scheduled_for, now, alone=alone)
+        late = now - run.scheduled_for
+        alone = routine_trading.trades_alone(run.options, run.source, kind=run.kind, late=late)
+        held_back = not alone and routine_trading.trades_alone(
+            run.options, run.source, kind=run.kind
+        )
+        message = run.opening or opening(
+            run.name, run.task, run.scheduled_for, now, alone=alone, held_back=held_back
+        )
         options = {**run.options, "search_words": run.search_words}
         if alone:
             options[routine_trading.OPTION] = run.routine_id

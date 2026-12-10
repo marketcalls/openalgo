@@ -8,16 +8,23 @@ which waits for the trader's approval with the code shown, and it never places
 orders: the trader turns that on, after reading the code, on the Automations
 page. A page a check watches must be one the trader typed in the chat
 (``routine_pages``).
+
+SECURITY: the trader approves exactly the code that is saved. Its approval
+card shows the whole code as the call carries it, never redacted or cut
+(:func:`approval_arguments`); a field it cannot show whole keeps Approve
+disabled, and a chat app never approves it.
 """
 
 from __future__ import annotations
 
+import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
 from database import agent_db
-from services.agent import events, routine_limits, routines
+from services.agent import events, routine_code, routine_limits, routines
 from services.agent import routine_schedule as schedules
 from services.agent.journal import DAY_ZONE as IST
 from services.agent.prompts import wrap_tool_result
@@ -29,6 +36,7 @@ TOOL = "routine_manage"
 CODE_TOOL = "routine_code"
 ACTIONS = ("list", "create", "change", "pause", "resume", "delete")
 KIND_WORDS = {"ai": "", "code": ", runs code", "check": ", checks first"}
+SHOWN_TEXT_CHARS = routines.TASK_CHARS
 
 
 class RoutinesToolkit(OpenAlgoToolkit):
@@ -185,16 +193,18 @@ class RoutinesToolkit(OpenAlgoToolkit):
         {"wake": false} wakes nobody. Without such a line, printing nothing wakes nobody
         and printing anything wakes you with it.
 
-        The script reads OpenAlgo with the openalgo package: api(api_key=
-        os.environ["OPENALGO_API_KEY"], host=os.environ["OPENALGO_HOST"]). The key works
-        only while the run lasts. Its order calls are refused unless the trader turns on
-        Places orders for the routine on the Automations page after reading its code;
-        you cannot turn that on, and new code turns it off until they confirm again.
-        Even then each order call meets your own order limits, exactly as your order
-        tools do, and only placeorder, basketorder, modifyorder, cancelorder,
-        cancelgttorder, cancelallorder and closeposition are allowed.
-        A run that started from an event or a webhook finds its details in the JSON file
-        os.environ["OPENALGO_ROUTINE_INPUT"] names, under "call".
+        The script reads OpenAlgo through the openalgo_routine module: client =
+        openalgo_routine.client() is the openalgo package's api, with a key that works
+        only while the run lasts. The run gets no environment variables of OpenAlgo's.
+        Its order calls are refused unless the trader turns on Places orders for the
+        routine on the Automations page after reading its code; you cannot turn that
+        on, and new code turns it off until they confirm again. Even then each order
+        call meets your own order limits, exactly as your order tools do, a basket's
+        legs count one each toward 10 order calls a run, a run that starts more than 5
+        minutes late places none, and only placeorder, basketorder, modifyorder,
+        cancelorder, cancelgttorder, cancelallorder and closeposition are allowed.
+        A run that started from an event or a webhook finds its details in
+        openalgo_routine.call.
 
         Args:
             code: The whole Python script.
@@ -366,3 +376,76 @@ class _Asked:
         if self.ai_runs_per_day:
             found["ai_runs_per_day"] = self.ai_runs_per_day
         return found
+
+
+def _shown_text(value: Any, name: str, missing: list[str]) -> str:
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        missing.append(name)
+        return ""
+    if len(value) > SHOWN_TEXT_CHARS:
+        missing.append(name)
+        return value[:SHOWN_TEXT_CHARS]
+    return value
+
+
+def _shown_number(value: Any, name: str, missing: list[str]) -> int:
+    if value is None:
+        return 0
+    if isinstance(value, bool) or not isinstance(value, int):
+        missing.append(name)
+        return 0
+    return value
+
+
+def _shown_event(value: Any, missing: list[str]) -> str:
+    if value is None:
+        return ""
+    if not isinstance(value, Mapping):
+        missing.append("event")
+        return ""
+    text = json.dumps(value, ensure_ascii=False, default=str)
+    if len(text) > SHOWN_TEXT_CHARS:
+        missing.append("event")
+        return text[:SHOWN_TEXT_CHARS]
+    return text
+
+
+def approval_arguments(tool_args: Any) -> tuple[dict[str, Any], list[str]]:
+    """What the approval card shows for one ``routine_code`` call, and what it could not show.
+
+    SECURITY: the code is shown exactly as it would be saved, never redacted.
+    Code past ``routine_code.CODE_CHARS``, a text past
+    :data:`SHOWN_TEXT_CHARS`, or a field of the wrong type is named in the
+    second value, which keeps Approve disabled; the tool refuses such a call
+    after any approval too.
+
+    Args:
+        tool_args: The paused call's arguments as the model wrote them.
+
+    Returns:
+        ``({"code", "routine", "name", "task", "kind", "when", "event", "time_limit"},
+        the fields that cannot be shown whole)``.
+    """
+    raw = tool_args if isinstance(tool_args, Mapping) else {}
+    missing: list[str] = []
+    code = raw.get("code")
+    if not isinstance(code, str) or not code.strip():
+        missing.append("code")
+        code = code if isinstance(code, str) else ""
+    elif len(code) > routine_code.CODE_CHARS:
+        missing.append("code")
+        code = code[: routine_code.CODE_CHARS]
+    shown = {
+        "code": code,
+        "routine": _shown_number(raw.get("routine"), "routine", missing),
+        "name": _shown_text(raw.get("name"), "name", missing),
+        "task": _shown_text(raw.get("task"), "task", missing),
+        "kind": _shown_text(raw.get("kind"), "kind", missing) or "code",
+        "when": _shown_text(raw.get("when"), "when", missing),
+        "event": _shown_event(raw.get("event"), missing),
+        "time_limit": _shown_number(raw.get("time_limit"), "time_limit", missing)
+        or routine_code.TIME_LIMIT,
+    }
+    return shown, missing

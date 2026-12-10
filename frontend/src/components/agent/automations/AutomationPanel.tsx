@@ -31,6 +31,7 @@ import {
   runLine,
   STATE_WORD,
   stateOf,
+  tradesOnItsOwn,
   undoneFields,
   WAITING_LINE,
   waitsFor,
@@ -278,7 +279,7 @@ function settingWords(routine: Routine): string[] {
   return [
     options.web_search ? 'Searches the web' : 'No web search',
     options.trading_enabled ? 'May offer orders' : 'Offers no orders',
-    ...(options.may_trade ? ['Trades on its own'] : []),
+    ...(tradesOnItsOwn(routine) ? ['Trades on its own'] : []),
   ]
 }
 
