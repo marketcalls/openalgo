@@ -96,9 +96,9 @@ export function useModelChoice(
 }
 
 /**
- * The model a chat follows when its bot has no model of its own and no model
- * is the default (an engine never is): the one last picked, so a new chat
- * starts on it rather than on nothing. Null otherwise, and the chat follows its
+ * The model a chat follows when its bot has no model of its own and no model,
+ * API or engine, is the default: the one last picked, so a new chat starts on
+ * it rather than on nothing. Null otherwise, and the chat follows its
  * bot or the default as before, and while the bot is not known yet
  * (`botModelId` undefined). The second value remembers a pick.
  */

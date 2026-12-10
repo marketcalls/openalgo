@@ -384,7 +384,7 @@ def resolve_model(model_id: int | str | None = None) -> ResolvedModel:
         ModelNotFound: The named model is not registered.
         ModelDisabled: The named model is registered but switched off.
         ModelNotConfigured: No model was named and no enabled default exists.
-        EngineOnlyInChat: The model runs on an engine.
+        EngineOnlyInChat: The model, named or the default, runs on an engine.
         MissingCredential: The provider needs a key and none is stored.
         InvalidModelConfig: The row does not describe a usable model.
     """

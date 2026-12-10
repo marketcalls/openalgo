@@ -531,6 +531,32 @@ that is missing or disabled is an error, never a silent fall-through to the
 default. Resolution happens **before any stream byte is written**, so a bad
 model id fails as a clean HTTP error rather than mid-stream.
 
+The default may be an engine row (Claude Code or Codex), set from the models
+table once its check passes for the program installed now; the route runs the
+check again before it saves. Only the trader makes an engine the default: a
+passing test promotes an API model alone, and never takes the default from an
+engine. Each reader of the default with an engine row there:
+
+- **An Agent chat turn with no model** (a new chat, a chat app's message, a
+  routine, a check-back or a watch) runs on the engine as a turn on a picked
+  engine row does: the same check, approvals, bridge and conversation pin. The
+  model last picked applies only while no model is the default.
+- **A failed engine check keeps the default.** The turn is refused with the
+  check's sentence (switched off, signed out, changed since its safety Test),
+  and passing the Test again lets the default answer with no other click. An
+  API model's failed test still drops its default, as before.
+- **Readers that need an API model** never run the engine through LiteLLM:
+  `builder.resolve_model(None)` refuses an engine row with `EngineOnlyInChat`.
+  The chart assistant asks for an API model (its panel shows why before a
+  question is sent) and voice is refused like a picked engine. An API turn's
+  summary and quick model come from the model the turn names, and an engine
+  turn's quick model is the engine's own, as on a picked row. Noticing uses the
+  default API model, so it skips. Compacting by hand in an API chat with no
+  model of its own asks for one of its models. The backup model is its own
+  chosen row, never the default.
+- **A turn that names an API model**, and the resume of a paused API run, runs
+  on that model while an engine is the default.
+
 ## The ChatGPT subscription
 
 A ChatGPT Plus or Pro plan is a **second billing path, not a second key**.
@@ -733,7 +759,9 @@ each component.
 `/agent` is unusable until a model is configured and tested.
 
 - `GET /agent/api/status` returns `{configured, model_count, default_model_id,
-  trading_enabled, agent_available, has_openalgo_api_key, chatgpt_authorised}`.
+  default_is_engine, trading_enabled, agent_available, has_openalgo_api_key,
+  chatgpt_authorised}`. `default_is_engine` tells a surface engines do not
+  answer on that the default cannot serve it.
   It carries a count and not a model list: the picker fetches `/models`, and a
   gate that ships the registry makes every page load pay for it.
 - `agent_available` and `has_openalgo_api_key` are reported rather than folded
@@ -3147,9 +3175,9 @@ switches it off like any other tool.
   `Noticed:` in the changes, so Undo takes it back. The chat is marked read
   only once the model has answered, without moving it in the sidebar. An
   engine chat has no API model of its own, so its pass uses the default API
-  model, or does not run; nor does it run for a bot without the `memory`
-  toolkit, over the monthly spend limit, or while a pass runs for that chat. Its
-  tokens are booked as `memory`.
+  model, or does not run (as while an engine row is the default); nor does it
+  run for a bot without the `memory` toolkit, over the monthly spend limit, or
+  while a pass runs for that chat. Its tokens are booked as `memory`.
 - **The prompt.** A `MEMORY` section (order 14) says what belongs in memory,
   that an entry is a statement of fact and never an instruction, that a price, a
   position or a balance never does, and that only what the trader said or
@@ -3995,7 +4023,7 @@ limit, CSRF on by default.
 | GET/POST | `/models` | list, create |
 | PATCH/DELETE | `/models/<id>` | update, remove |
 | POST | `/models/<id>/test` | validate credentials |
-| POST | `/models/<id>/default` | make default, refused if untested |
+| POST | `/models/<id>/default` | make default, refused if untested; an engine row's check runs again first |
 | GET/PUT | `/settings` | agent settings |
 | GET/PUT | `/websearch` | web-search settings |
 | PUT/DELETE | `/websearch/providers/<provider>/key` | store, remove a search key |

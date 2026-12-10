@@ -1384,12 +1384,11 @@ def test_a_refused_claim_stores_no_question(app, client, engines, ready):
 # ---------------------------------------------------------------------------
 
 
-def test_an_engine_row_never_becomes_the_default(client, engines, ready):
+def test_an_engine_row_becomes_the_default_only_when_the_trader_makes_it_one(
+    client, engines, ready
+):
     set_knobs(engines.home, "claude", turn="test-report")
     assert agent_db.get_default_model() is None
-
-    status, body = ask(client, "post", f"{API}/models/{ready['id']}/default")
-    assert status == 409 and body["message"] == agent_db.ENGINE_NOT_DEFAULT
 
     status, body = ask(client, "post", f"{API}/models/{ready['id']}/test")
     assert status == 200 and body["ok"] is True

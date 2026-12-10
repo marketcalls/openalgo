@@ -2106,6 +2106,8 @@ either.
   - The `/trading` `AgentPanel` picker hides engine rows. The model choice is
     shared through `frontend/src/lib/agent/useModelChoice.ts`, so an engine
     picked in `/agent` falls back to the default model there, with a note.
+    While no API model is the default (none, or an engine row) and no API
+    model is chosen, the panel shows why instead of a box to ask in.
   - `EngineRequestCard` reuses `PendingConfirm`'s layout for `kind: order`,
     including the live-mode warning and the `missing` guard
     (`Message.tsx:337-399`), adds a countdown, and posts to the requests route.
@@ -2448,12 +2450,16 @@ filled in, with its confinement verdict beside it; and these cases:
     default model"). The preview must be on (a 400 before any row is written
     otherwise, even for an engine still saved as on), the engine on and the
     model in its list; a second add of the same model is a 409. The row's
-    check runs at once and is recorded as its test, but an engine row never
-    becomes the default: the default is what every surface runs on, and an
-    engine answers only in the Agent chat. Setting one is a 409, and a
-    passing check promotes nothing. A surface other than the Agent chat, the
-    confirm route and anything else that builds an agno agent refuse an
-    engine row through `builder.EngineOnlyInChat`.
+    check runs at once and is recorded as its test, and a passing check
+    promotes nothing. The trader may make an engine row the default from the
+    models table: the route runs its check again and refuses with the
+    check's sentence unless the program installed now passed the safety
+    Test. An Agent chat turn with no model then runs on it, and an engine
+    default whose check later fails stays the default, its turns refused
+    with the reason until the Test passes again. A surface other than the
+    Agent chat, the confirm route and anything else that builds an agno
+    agent refuse an engine row, named or the default, through
+    `builder.EngineOnlyInChat`.
   - **`POST /models/<id>/test` on an engine row** checks the preview, the
     switch, the install, the version and the sign-in, until M4's Test.
     `PATCH /models/<id>` on an engine row changes only `enabled`,
@@ -2499,11 +2505,14 @@ filled in, with its confinement verdict beside it; and these cases:
     500 "OpenAlgo could not save your message. Try again." No CLI is started.
   - **The setup gate opens for an engine.** With the preview on, an enabled
     engine row whose check passed opens `/agent` (`GET /status` reports
-    `configured` with `default_model_id` null), while the row's engine is
-    still switched on and not `cannot_confine`. An API-model turn still needs
-    an API-model default, and its 409 says to pick the engine in the Agent
-    chat or, on the chart panel, that engines answer only there. The OpenAlgo
-    API key the M4 bridge will need is still required.
+    `configured`, with `default_model_id` null until a model is the default
+    and `default_is_engine` true while an engine row is), while the row's
+    engine is still switched on and not `cannot_confine`. An API-model turn
+    that names no model needs an API-model default, and its 409 says to make
+    a model the default or pick the engine in the Agent chat or, on the chart
+    panel, that engines answer only there; one that names its API model runs
+    on it while an engine is the default. The OpenAlgo API key the M4 bridge
+    will need is still required.
   - **Floor 2.1.299.** `CLAUDE_CODE_DISABLE_FILE_MENTIONS`, which keeps an
     `@path` in the trader's message from being read into the prompt, needs
     2.1.299; an older CLI ignores it, so an older install is outdated.

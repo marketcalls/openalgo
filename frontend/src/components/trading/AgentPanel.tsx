@@ -111,7 +111,7 @@ const ENGINE_ONLY =
   'Engines answer only in the Agent chat. To ask about charts here, add an API model and make it the default.'
 
 export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: AgentPanelProps) {
-  const { configured, loading, defaultModelId } = useAgentConfigured()
+  const { configured, loading, apiDefault } = useAgentConfigured()
   const threadRef = useRef<HTMLDivElement>(null)
 
   // The same model as /agent, remembered in this browser, except an engine,
@@ -119,7 +119,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
   // turn and not remembered.
   const [modelId, setModelId, engineSetAside] = useModelChoice({ engines: false })
   const [effort, setEffort] = useState<ReasoningEffort>('off')
-  const engineOnly = configured && defaultModelId === null && modelId === null
+  const engineOnly = configured && !apiDefault && modelId === null
 
   // The trading switch lives on the config page; the panel only reads it, and
   // shares the cache entry the chat page reads, so both agree.
