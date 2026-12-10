@@ -233,6 +233,7 @@ jobs:
             test/test_agent_routine_trading.py \
             test/test_agent_routine_trading_engine.py \
             test/test_agent_routine_schedules.py \
+            test/test_agent_routine_automations.py \
             test/test_apikey_session_identity.py \
             test/test_identity_from_request_guard.py \
             test/test_order_mode_fails_closed.py \
@@ -560,6 +561,7 @@ jobs:
           test/test_agent_routine_trading.py
           test/test_agent_routine_trading_engine.py
           test/test_agent_routine_schedules.py
+          test/test_agent_routine_automations.py
           -o addopts="" --timeout=120 -rs
 
   # Frontend linting

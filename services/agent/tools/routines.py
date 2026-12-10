@@ -1,6 +1,6 @@
 """The bot's routines: tasks it does on a schedule or on an event, each run in a new chat of its own.
 
-A webhook routine is made on the Routines page only: its address is a
+A webhook routine is made on the Automations page only: its address is a
 credential, and a chat never sees it.
 """
 
@@ -75,8 +75,8 @@ class RoutinesToolkit(OpenAlgoToolkit):
         at 9:20, check my positions") or each time something happens ("whenever an order
         of mine is rejected, tell me why"). Each run is a new chat of yours that starts
         with the task. Only on the trader's own request in this chat. A routine started
-        by a webhook (TradingView, Chartink and the like) is made on the Routines page
-        in your panel, never here.
+        by a webhook (TradingView, Chartink and the like) is made on the Automations page,
+        never here.
 
         Args:
             action: list, create, change, pause, resume or delete.
@@ -162,7 +162,7 @@ class RoutinesToolkit(OpenAlgoToolkit):
             return self._reply(f"Not made. {error}")
         events.routines_changed()
         return self._reply(
-            f"Made {self._line(made)}.{self._when(made)} The trader can change it in your panel."
+            f"Made {self._line(made)}.{self._when(made)} The trader can change it on the Automations page."
         )
 
     def _change(self, action: str, number: int, asked: _Asked) -> str:
@@ -179,7 +179,7 @@ class RoutinesToolkit(OpenAlgoToolkit):
         if not wanted:
             return self._reply("Nothing to change: give a name, a task, a schedule or an event.")
         try:
-            values = routines.checked(wanted, creating=False, trigger=owned["trigger"])
+            values = routines.checked(wanted, creating=False, stored=owned)
         except routines.RoutineRefusal as refusal:
             return self._reply(f"Not changed. {refusal}")
         stopped = bool((owned.get("options") or {}).get("may_trade")) and (
@@ -196,7 +196,7 @@ class RoutinesToolkit(OpenAlgoToolkit):
         if stopped:
             return self._reply(
                 f"Now {self._line(changed)}.{self._when(changed)} It no longer trades on its "
-                "own: the trader turns that back on in the Routines page."
+                "own: the trader turns that back on in the Automations page."
             )
         return self._reply(f"Now {self._line(changed)}.{self._when(changed)}")
 

@@ -45,6 +45,7 @@ STILL_RUNNING = "The run before is still answering: wait for it to finish, then 
 EXCHANGE = "NSE"
 #: How many next times a preview shows.
 PREVIEW_TIMES = 3
+PASSED = "Its time has passed. Edit it to pick a new time."
 
 
 class RoutineRefusal(ValueError):
@@ -109,6 +110,25 @@ def schedule_of(raw: Any, now_utc: datetime | None = None) -> schedules.Schedule
     return schedule
 
 
+def done(routine: Mapping[str, Any], now_utc: datetime) -> bool:
+    """Whether ``routine`` is a one-time routine whose time has passed: it has nothing left to run."""
+    schedule = routine.get("schedule")
+    if routine.get("trigger", "schedule") != "schedule" or not isinstance(schedule, Mapping):
+        return False
+    if schedule.get("kind") != "once":
+        return False
+    return not schedules.upcoming(schedules.checked(schedule), now_utc, _every_day)
+
+
+def _switch(values: Mapping[str, Any], stored: Mapping[str, Any] | None, now: datetime) -> bool:
+    switch = values["enabled"]
+    if not isinstance(switch, bool):
+        raise RoutineRefusal("enabled is true or false.")
+    if switch and stored is not None and "schedule" not in values and done(stored, now):
+        raise RoutineRefusal(PASSED)
+    return switch
+
+
 def _options(raw: Any, kind: str) -> dict[str, Any]:
     options = raw if isinstance(raw, Mapping) else {}
     trading = bool(options.get("trading_enabled", False))
@@ -167,7 +187,7 @@ def checked(
     values: Mapping[str, Any],
     *,
     creating: bool,
-    trigger: str | None = None,
+    stored: Mapping[str, Any] | None = None,
     now_utc: datetime | None = None,
 ) -> dict[str, Any]:
     """The fields of ``values`` a routine stores, checked; creating needs them all.
@@ -175,7 +195,7 @@ def checked(
     Args:
         values: The fields asked for.
         creating: Whether the routine is being made.
-        trigger: A stored routine's trigger, when changing one.
+        stored: The routine as stored, when changing one.
         now_utc: Now, for a one-time routine's time and for ``in 30m``.
 
     Raises:
@@ -187,10 +207,10 @@ def checked(
         found["name"] = " ".join(_text(values.get("name"), "name", NAME_CHARS).split())
     if creating or "task" in values:
         found["task"] = _text(values.get("task"), "task", TASK_CHARS)
-    kind = _trigger(values, None if creating else trigger)
+    kind = _trigger(values, None if creating or stored is None else stored["trigger"])
     found.update(_when(values, creating, kind, now_utc))
     if "enabled" in values:
-        found["enabled"] = bool(values["enabled"])
+        found["enabled"] = _switch(values, None if creating else stored, now_utc or utcnow())
     if creating or "options" in values:
         found["options"] = _options(values.get("options"), kind)
     found.update(_limit(values, creating))

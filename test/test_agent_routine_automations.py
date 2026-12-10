@@ -1,0 +1,294 @@
+"""The Automations page: a one-time routine that is done, undo of the page's last change, and the calendar."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+import test_agent_bots as bot_tests
+import test_agent_routines as routine_tests
+from agent_engines_harness import scratch_agent_db
+
+from database import agent_db
+from services.agent import routine_calendar, routine_undo, routines
+
+pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
+
+USER = bot_tests.USER
+OTHER = bot_tests.OTHER
+routes = bot_tests.routes
+NOW = routine_tests.NOW
+HOLIDAY = routine_tests.HOLIDAY
+WEEKDAYS_0920 = routine_tests.WEEKDAYS_0920
+tool = routine_tests.tool
+#: 09:00 IST on the day of NOW, an hour before it.
+PASSED_ONCE = {"kind": "once", "at": "2026-12-07 09:00"}
+LATER_ONCE = {"kind": "once", "at": "2026-12-07 11:00"}
+TRADING_DAYS_0920 = {**WEEKDAYS_0920, "trading_days": True}
+
+
+@pytest.fixture
+def store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
+    _session, cleanup = scratch_agent_db(monkeypatch, tmp_path)
+    monkeypatch.setattr(routines, "trading_day", lambda day: day != HOLIDAY)
+    monkeypatch.setattr(routines, "utcnow", lambda: NOW)
+    yield
+    cleanup()
+
+
+def made(schedule: Any = None, user: str = USER, **values: Any) -> int:
+    checked = routines.checked(
+        {
+            "name": "Open check",
+            "task": "Check my positions",
+            "schedule": WEEKDAYS_0920 if schedule is None else schedule,
+            **values,
+        },
+        creating=True,
+        now_utc=NOW - timedelta(days=1),
+    )
+    routine, failure = agent_db.create_routine(user, None, checked)
+    assert routine is not None, failure
+    return int(routine["id"])
+
+
+def patch(routes: Any, routine_id: int, body: Any) -> Any:
+    return bot_tests.call(routes, "patch", f"/routines/{routine_id}", body)
+
+
+def undo(routes: Any, routine_id: int) -> Any:
+    return bot_tests.call(routes, "post", f"/routines/{routine_id}/undo")
+
+
+def calendar(routes: Any, query: str = "start=2026-12-07&days=7", bot: str = "builtin") -> Any:
+    response = routes.client.get(f"{bot_tests.API}/bots/{bot}/routines/calendar?{query}")
+    return response.status_code, response.get_json(silent=True)
+
+
+def stored(routine_id: int, user: str = USER) -> dict[str, Any]:
+    routine = agent_db.get_routine(routine_id, user)
+    assert routine is not None
+    return routine
+
+
+def lasting(routine: dict[str, Any]) -> dict[str, Any]:
+    return {field: value for field, value in routine.items() if field != "updated_at"}
+
+
+@pytest.mark.usefixtures("store")
+class TestDone:
+    def test_a_one_time_routine_whose_time_passed_is_done_and_stays_off(self, routes: Any) -> None:
+        routine_id = made(PASSED_ONCE)
+
+        (view,) = bot_tests.call(routes, "get", "/bots/builtin/routines")[1]["data"]
+        assert view["done"] is True and view["next_at"] is None
+        assert patch(routes, routine_id, {"enabled": False})[0] == 200
+
+        status, body = patch(routes, routine_id, {"enabled": True})
+
+        assert status == 400 and body["message"] == routines.PASSED
+        assert stored(routine_id)["enabled"] is False
+
+    def test_a_new_time_turns_a_done_routine_back_on(self, routes: Any) -> None:
+        routine_id = made(PASSED_ONCE)
+        patch(routes, routine_id, {"enabled": False})
+
+        status, body = patch(routes, routine_id, {"schedule": LATER_ONCE, "enabled": True})
+
+        assert status == 200, body
+        assert (body["data"]["done"], body["data"]["enabled"]) == (False, True)
+        assert body["data"]["next_at"] == "2026-12-07T05:30:00+00:00"
+
+    def test_a_bot_cannot_resume_a_one_time_routine_whose_time_passed(self) -> None:
+        routine_id = made(PASSED_ONCE)
+        agent_db.update_routine(routine_id, USER, {"enabled": False})
+
+        reply = tool().routine_manage("resume", routine=routine_id)
+
+        assert routines.PASSED in reply
+        assert stored(routine_id)["enabled"] is False
+
+    @pytest.mark.parametrize("switch", ["true", 1, None])
+    def test_a_switch_that_is_not_true_or_false_is_refused(self, routes: Any, switch: Any) -> None:
+        routine_id = made()
+
+        status, body = patch(routes, routine_id, {"enabled": switch})
+
+        assert status == 400 and "true or false" in body["message"]
+        assert stored(routine_id)["enabled"] is True
+
+
+@pytest.mark.usefixtures("store")
+class TestUndo:
+    def test_undo_puts_back_what_the_page_changed_and_only_once(self, routes: Any) -> None:
+        routine_id = made(ai_runs_per_day=5)
+        before = stored(routine_id)
+
+        status, body = patch(
+            routes, routine_id, {"name": "Close check", "schedule": "0 15 * * MON-FRI"}
+        )
+        assert status == 200 and body["data"]["undo"] == ["name", "schedule"]
+
+        status, body = undo(routes, routine_id)
+
+        assert status == 200, body
+        assert body["data"]["described"] == "Weekdays at 09:20 IST"
+        assert lasting(stored(routine_id)) == lasting(before)
+        status, body = undo(routes, routine_id)
+        assert status == 409 and body["message"] == routine_undo.NOTHING
+
+    def test_undo_of_a_task_puts_back_the_words_its_runs_search_with(self, routes: Any) -> None:
+        routine_id = made()
+        patch(routes, routine_id, {"task": "Read INFY news"})
+        assert agent_db.routine_search_words(routine_id, USER) == "Read INFY news"
+
+        assert undo(routes, routine_id)[0] == 200
+
+        assert stored(routine_id)["task"] == "Check my positions"
+        assert agent_db.routine_search_words(routine_id, USER) == ""
+
+    def test_undo_of_a_switch_puts_back_the_runs_a_repeat_had_left(self, routes: Any) -> None:
+        routine_id = made({**WEEKDAYS_0920, "repeat": 3})
+        agent_db.db_session.query(agent_db.AgRoutine).filter_by(id=routine_id).update(
+            {"enabled": False, "runs_left": 0}
+        )
+        agent_db.db_session.commit()
+
+        status, body = patch(routes, routine_id, {"enabled": True})
+        assert status == 200 and body["data"]["runs_left"] == 3
+
+        assert undo(routes, routine_id)[0] == 200
+
+        assert (stored(routine_id)["enabled"], stored(routine_id)["runs_left"]) == (False, 0)
+
+    def test_a_change_from_a_chat_leaves_nothing_to_undo(self, routes: Any) -> None:
+        routine_id = made()
+        patch(routes, routine_id, {"enabled": False})
+
+        tool().routine_manage("change", routine=routine_id, name="Renamed")
+        status, body = undo(routes, routine_id)
+
+        assert status == 409 and body["message"] == routine_undo.NOTHING
+        assert (stored(routine_id)["name"], stored(routine_id)["enabled"]) == ("Renamed", False)
+
+    def test_a_change_that_lands_while_undo_checks_is_kept(
+        self, routes: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        routine_id = made()
+        patch(routes, routine_id, {"name": "Close check"})
+        write = agent_db.undo_routine_change
+
+        def after_a_competing_change(*args: Any) -> Any:
+            agent_db.update_routine(routine_id, USER, {"task": "Check my orders"})
+            return write(*args)
+
+        monkeypatch.setattr(agent_db, "undo_routine_change", after_a_competing_change)
+
+        status, body = undo(routes, routine_id)
+
+        assert status == 409 and body["message"] == agent_db.ROUTINE_CHANGED_SINCE
+        kept = stored(routine_id)
+        assert (kept["name"], kept["task"]) == ("Close check", "Check my orders")
+
+    def test_undo_never_brings_back_a_time_that_has_passed(self, routes: Any) -> None:
+        routine_id = made(PASSED_ONCE)
+        patch(routes, routine_id, {"schedule": LATER_ONCE})
+
+        status, body = undo(routes, routine_id)
+
+        assert status == 409 and body["message"] == routine_undo.PASSED
+        assert stored(routine_id)["schedule"]["at"] == "2026-12-07 11:00"
+
+    def test_a_new_address_leaves_nothing_to_undo(self, routes: Any) -> None:
+        status, body = bot_tests.call(
+            routes,
+            "post",
+            "/bots/builtin/routines",
+            {"name": "Alerts", "task": "Read the alert", "trigger": "webhook"},
+        )
+        assert status == 201, body
+        routine_id = body["data"]["id"]
+        patch(routes, routine_id, {"enabled": False})
+
+        assert bot_tests.call(routes, "post", f"/routines/{routine_id}/address")[0] == 200
+
+        assert stored(routine_id)["undo"] is None
+        assert undo(routes, routine_id)[0] == 409
+
+    def test_someone_else_s_routine_is_not_undone(self, routes: Any) -> None:
+        routine_id = made(user=OTHER)
+        agent_db.update_routine(routine_id, OTHER, {"name": "Theirs"}, undoable=True)
+
+        status, _body = undo(routes, routine_id)
+
+        assert status == 404
+        assert stored(routine_id, OTHER)["name"] == "Theirs"
+
+
+@pytest.mark.usefixtures("store")
+class TestCalendar:
+    def test_a_week_shows_each_time_ahead_and_skips_a_holiday(self, routes: Any) -> None:
+        routine_id = made(TRADING_DAYS_0920)
+
+        status, body = calendar(routes)
+
+        assert status == 200, body
+        assert [(day["routine_id"], day["date"], day["count"]) for day in body["data"]] == [
+            (routine_id, "2026-12-09", 1),
+            (routine_id, "2026-12-10", 1),
+            (routine_id, "2026-12-11", 1),
+        ]
+        assert body["data"][0]["times"] == ["2026-12-09T03:50:00+00:00"]
+
+    def test_paused_webhook_and_runs_past_a_repeat_are_left_out(self, routes: Any) -> None:
+        paused = made()
+        patch(routes, paused, {"enabled": False})
+        bot_tests.call(
+            routes,
+            "post",
+            "/bots/builtin/routines",
+            {"name": "Alerts", "task": "Read the alert", "trigger": "webhook"},
+        )
+        twice = made({"kind": "daily", "at": "09:20", "repeat": 2})
+
+        week = calendar(routes)[1]["data"]
+        later = calendar(routes, "start=2026-12-10&days=7")[1]["data"]
+
+        assert [(day["routine_id"], day["date"]) for day in week] == [
+            (twice, "2026-12-08"),
+            (twice, "2026-12-09"),
+        ]
+        assert later == []
+
+    def test_a_routine_every_minute_is_one_band_with_its_count(self, routes: Any) -> None:
+        made({"kind": "interval", "at": "09:15", "until": "15:30", "every_minutes": 1})
+
+        (today,) = calendar(routes, "start=2026-12-07&days=1")[1]["data"]
+
+        assert today["count"] == 330
+        assert len(today["times"]) == routine_calendar.TIMES_SHOWN
+        assert today["times"][0] == "2026-12-07T04:31:00+00:00"
+        assert today["last"] == "2026-12-07T10:00:00+00:00"
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            "start=2026-12-07&days=8",
+            "start=2026-12-07&days=0",
+            "start=2026-12-07&days=-1",
+            "start=07-12-2026",
+            "days=7",
+            "start=2028-01-01",
+            "start=2026-11-01",
+        ],
+    )
+    def test_days_it_cannot_show_are_refused(self, routes: Any, query: str) -> None:
+        status, body = calendar(routes, query)
+
+        assert status == 400 and body["message"] == routine_calendar.WHEN
+
+    def test_a_bot_that_is_not_yours_has_no_calendar(self, routes: Any) -> None:
+        assert calendar(routes, bot="999")[0] == 404

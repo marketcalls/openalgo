@@ -356,6 +356,31 @@ def test_routines_from_before_daily_limits_gain_them_and_keep_their_runs(tmp_pat
         engine.dispose()
 
 
+def test_routines_from_before_undo_gain_it_empty_and_keep_their_fields(tmp_path):
+    engine = _engine(tmp_path, "undo.db")
+    try:
+        assert migration.apply(engine)
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO ag_routine (id, user_id, name, task, schedule, enabled, failures, "
+                "created_at, updated_at) VALUES (1, 'trader', 'Open check', 'Check', "
+                '\'{"kind": "daily", "at": "09:20"}\', 0, 0, \'2026-12-01 00:00:00\', '
+                "'2026-12-01 00:00:00')"
+            )
+            connection.exec_driver_sql("ALTER TABLE ag_routine DROP COLUMN undo")
+
+        assert migration.apply(engine)
+
+        with engine.connect() as connection:
+            routine = connection.exec_driver_sql(
+                "SELECT name, enabled, schedule, undo FROM ag_routine"
+            ).all()
+        assert routine == [("Open check", 0, '{"kind": "daily", "at": "09:20"}', None)]
+        assert migration.schema_drift(engine) == ([], [], [])
+    finally:
+        engine.dispose()
+
+
 def test_a_store_from_before_learned_skills_gains_them_and_keeps_its_memory(tmp_path):
     engine = _engine(tmp_path, "skills.db")
     try:
