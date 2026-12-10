@@ -3590,28 +3590,40 @@ A bot does a task on a schedule, each run in a new chat of its own
   webhook address or event, its instructions, its recent runs with a link to
   each chat, and Run now (Test run for a webhook or event routine), Pause or
   Resume, Edit, Undo and Delete. A Calendar view shows the week's runs from
-  `GET /bots/<id>/routines/calendar`: each run as a mark at its time, and a
-  day with many runs as one band from its first to its last. Limit warnings
-  above the list name a routine whose schedule comes due more often in a day
-  than its AI-run limit (from the listing's `runs_per_day`) or that reached its
-  limit today, each with a button to raise it. The editor has presets (every N
+  `GET /bots/<id>/routines/calendar`: each run as a mark at its time, a day
+  with many runs as one band from its first to its last, and the runs past
+  the daily AI-run limit as a muted band labelled skipped (today, every run
+  after the limit was reached). Limit warnings above the list name a routine
+  whose schedule comes due more often in a day than its AI-run limit (from the
+  listing's `runs_per_day`), saying how often against the limit and that runs
+  past it are skipped, or that reached its limit today; each offers Edit and
+  none raises the limit itself, which stays the trader's safeguard. The
+  editor has presets (every N
   minutes from a time to a time, daily, weekly on chosen days, monthly on a
   day or the last day, yearly, one time) and Custom, a phrase or cron line;
   every preset shows the server's preview as the trader types: the rule, the
   next three times, how often it comes due in a day against its AI-run limit
-  (with a button to raise it before saving) or the server's one-sentence
+  (with the same warning before saving) or the server's one-sentence
   refusal. It sets trading days, a repeat count and the AI-run limit. Saving
   sends only the fields that changed, so renaming a routine or editing its
   instructions keeps its exact schedule. Read again on each `agent_routines`
   event.
 - **Undo** (`services/agent/routine_undo.py`): a change saved on the page keeps
-  the fields it replaced in the routine's `undo`, with the time of the change.
-  Undo puts them back (the switch and the runs a repeat had left too, when
-  the change set them), clears the failure count and clears `undo`. It is a
-  compare-and-set on that time, so a change made in between (from a chat, a
-  new webhook address, a second undo) refuses it with 409 and the reason, and
-  so does putting an enabled one-time routine back to a time that has passed.
-  Only the last change from the page can be undone, once.
+  the fields it replaced that a person edits (name, task and its search
+  words, schedule with its trading days and repeat, event, settings, AI-run
+  limit, switch) in the routine's `undo`, with the time of the change, whether
+  it left the routine on, and the runs it had left before it. Undo puts the
+  fields back, clears the failure count and clears `undo`; it never writes
+  back what the clock owns: `capped_on` and the day's runs stay, and the runs
+  a repeat has left are never more than it has now nor more than it had
+  before the change. It is refused with 409 and a sentence when the clock
+  finished the routine after the change (it was left on and is now off, or a
+  one-time routine's time was taken), when putting an enabled one-time
+  routine back to a time that has passed, and when a change was made in
+  between (from a chat, a new webhook address, a second undo). The write is a
+  compare-and-set on that time and on the switch and runs left as read, so a
+  run the clock counts while undo checks is kept. Only the last change from
+  the page can be undone, once.
 
 ### Routines started from outside
 
@@ -3674,8 +3686,8 @@ A routine's `trigger`, set when it is made, is `schedule`, `webhook` or `event`
 | POST | `/routines/<id>/address` | a webhook routine's new address, shown this once; the old one stops at once |
 | POST | `/routines/<id>/run` | start a run now; the run, with its chat; 409 while its previous run still answers, 429 when every stream is busy |
 | GET | `/routines/<id>/runs` | its newest runs, newest first, each with its `source` |
-| POST | `/routines/<id>/undo` | put back the fields the last change from the page replaced; the routine; 409 with the reason when there is nothing to undo, it changed since, or its earlier time has passed |
-| GET | `/bots/<id or builtin>/routines/calendar?start=YYYY-MM-DD&days=1..7` | each enabled scheduled routine's runs per IST day in that span from now on: up to 24 `times`, the day's `count` and its `last` time; 400 for a span past seven days or more than a year away |
+| POST | `/routines/<id>/undo` | put back the fields the last change from the page replaced; the routine; 409 with the reason when there is nothing to undo, the clock finished it since, it changed since, or its earlier time has passed |
+| GET | `/bots/<id or builtin>/routines/calendar?start=YYYY-MM-DD&days=1..7` | each enabled scheduled routine's runs per IST day in that span from now on: up to 24 `times` of the runs that start, their `count` and `last`, and the times past its daily AI-run limit as `skipped` with `skipped_from` and `skipped_until` (today's room is the limit less the runs already counted; skipped times do not count down a repeat); 400 for a span past seven days or more than a year away |
 | POST | `/agent/webhook/<token>` | public, outside `/agent/api`: a call to a webhook routine |
 
 ## HTTP surface

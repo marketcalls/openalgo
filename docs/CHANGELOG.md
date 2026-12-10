@@ -23,12 +23,17 @@ fix, live in [docs/releases](releases/).
   instructions and its recent runs with a link to each chat. Run now, Pause,
   Edit, Undo and Delete are on the card.
 - **Undo** puts an automation back as it was before your last change on this
-  page, once. If it changed since (in a chat, for example), or it is a
-  one-time automation whose earlier time has passed, Undo says so and
-  changes nothing.
+  page, once: its name, instructions, schedule, trading days, repeat count,
+  AI-run limit, settings and switch. It never gives back runs already made:
+  a repeat keeps the runs it used, and today's AI runs still count. If it
+  changed since (in a chat, for example), it used its last run after your
+  change, or it is a one-time automation whose earlier time has passed, Undo
+  says so and changes nothing.
 - **A calendar** shows the week's runs: each run at its time, and a busy day
-  (every minute in market hours, say) as one band with its count. Webhook and
-  event automations run when called, so they are not on it.
+  (every minute in market hours, say) as one band with its count. Runs past an
+  automation's daily AI-run limit are drawn muted and labelled skipped, so a
+  routine that reached its limit shows the rest of today as skipped. Webhook
+  and event automations run when called, so they are not on it.
 - **The editor has presets**: every N minutes between two times, daily,
   weekly on the days you pick, monthly on a day or the last day, yearly and
   one time, plus Custom for words or a cron line. As you type it shows the
@@ -37,8 +42,10 @@ fix, live in [docs/releases](releases/).
   count and the AI-run limit. Renaming an automation or changing its
   instructions keeps its schedule exactly as it was.
 - **Limit warnings** name an automation whose schedule comes due more often in
-  a day than its AI-run limit, or that reached its limit today, with a button
-  to raise it, and the editor warns before you save one.
+  a day than its AI-run limit (how often, against the limit, and that runs past
+  it are skipped), or that reached its limit today, each with Edit so you can
+  choose fewer runs or type a higher limit yourself. Nothing raises the limit
+  for you, and the editor gives the same warning before you save.
 - **Cron lines read `L` as the last day of the month**, so `0 9 L * *` runs at
   month end.
 - **Upgrade:** run `cd upgrade && uv run migrate_all.py` as usual (Docker runs
