@@ -8,6 +8,34 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent engines: safety-tested again by themselves after an update
+
+- **An engine that updated itself is tested again without you.** An engine
+  answers no chat once its program changes, until it passes the safety test
+  again, so a Claude Code that updated itself overnight used to wait for you
+  to press Test in the morning. OpenAlgo now notices the update within about
+  15 seconds, or at once when a chat is refused for it, and runs the same
+  test the Test button runs, on the engine's own sign-in. It runs only for an
+  engine that is on for chats, passed its test before and is signed in, one
+  engine at a time, never beside a chat on that engine, and at most once for
+  each new version.
+- **What you see.** While it runs, the engine's card reads "Testing after an
+  update", and a chat on it says "Claude Code was updated and is being
+  safety-tested again. Try again in a minute." A pass puts one quiet line on
+  the card and the engine answers again. A fail switches the engine off for
+  chats, as a failed Test does. A test that could not finish keeps chats
+  refused. Either leaves one Inbox line saying what to do, with a link to
+  the engine settings.
+- **Nothing is relaxed.** An engine still answers only once the program it
+  runs now has passed the test, the test has the same tools and limits as
+  the Test button's, and a program that changes while it is tested is not
+  saved as passed.
+- **The setting** "Re-test engines automatically after they update", under
+  Engines in Agent settings, is on by default. Off, an updated engine waits
+  for your Test, as before.
+- **Each safety test is counted in the month's usage**, the Test button's
+  too, as an engine safety test.
+
 ### Agent automations: one page for a bot's schedules, webhooks and events
 
 - **Routines move to an Automations page.** Open it from Automations in the
