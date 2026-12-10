@@ -1,4 +1,12 @@
-import type { Routine, RoutineBotRef, RoutineCalendarDay, RoutineRun } from '@/api/agent'
+import type {
+  ConfirmRequirement,
+  Routine,
+  RoutineBotRef,
+  RoutineCalendarDay,
+  RoutineOrderCall,
+  RoutineRun,
+  RoutineRunKind,
+} from '@/api/agent'
 import { formatDateTimeIst } from '@/lib/trading/format'
 import {
   EVENTS,
@@ -195,6 +203,9 @@ const UNDONE_FIELD: Record<string, string> = {
   enabled: 'switch',
   options: 'settings',
   ai_runs_per_day: 'AI run limit',
+  code: 'code',
+  check_spec: 'check',
+  time_limit: 'time limit',
 }
 
 /** What undo puts back, in words: `its schedule and name`. */
@@ -292,4 +303,88 @@ export function hourSpan(days: readonly RoutineCalendarDay[]): { first: number; 
     }
   }
   return { first, last: Math.min(last, 24) }
+}
+
+/** The bot's tool that saves a routine's code, approved only with the whole code shown. */
+export const ROUTINE_CODE_TOOL = 'routine_code'
+
+export function isRoutineCodeRequirement(requirement: ConfirmRequirement): boolean {
+  return requirement.tool_name === ROUTINE_CODE_TOOL
+}
+
+/** The bot's tool that resumes a routine placing orders on its own, only once the trader approves. */
+export const ROUTINE_RESUME_TOOL = 'routine_resume'
+
+export function isRoutineResumeRequirement(requirement: ConfirmRequirement): boolean {
+  return requirement.tool_name === ROUTINE_RESUME_TOOL
+}
+
+/** What a routine's runs are, in a word or three. */
+export const KIND_WORD: Record<RoutineRunKind, string> = {
+  ai: 'AI',
+  code: 'Code',
+  check: 'Check then AI',
+}
+
+/** Whether a routine's scheduled runs trade on their own: an AI routine allowed to, that may offer orders. */
+export function tradesOnItsOwn(routine: Routine): boolean {
+  return (
+    routine.kind === 'ai' &&
+    routine.trigger === 'schedule' &&
+    routine.options.may_trade === true &&
+    routine.options.trading_enabled
+  )
+}
+
+/** Whether a code routine's scheduled runs place orders: on, and its code as confirmed. */
+export function placesOrders(routine: Routine): boolean {
+  return routine.kind === 'code' && routine.options.may_trade === true && routine.code_approved
+}
+
+/** What a check routine checks, in words. */
+export function checkLine(routine: Routine): string | null {
+  const { check } = routine
+  if (!check) return null
+  return check.type === 'url' ? `Watches ${check.url}` : 'Its code checks first'
+}
+
+/** One order call a code run made: `placeorder BUY 1 SBIN: done, order 123`. */
+export function orderLine(order: RoutineOrderCall): string {
+  const what = [order.action, order.quantity, order.symbol].filter(Boolean).join(' ')
+  const parts = [`${`${order.call} ${what}`.trim()}: ${order.result}`]
+  if (order.orderid) parts.push(`order ${order.orderid}`)
+  if (order.pending_order_id)
+    parts.push(`waiting in the Action Center as ${order.pending_order_id}`)
+  if (order.sandbox) parts.push('in the Sandbox')
+  const line = parts.join(', ')
+  return order.message ? `${line}. ${order.message}` : line
+}
+
+/** A run's order calls in words, each with a key that stays its own when two say the same. */
+export function orderLines(
+  orders: readonly RoutineOrderCall[]
+): { key: string; line: string; refused: boolean }[] {
+  const seen = new Map<string, number>()
+  return orders.map((order) => {
+    const line = orderLine(order)
+    const before = seen.get(line) ?? 0
+    seen.set(line, before + 1)
+    return { key: `${line}#${before}`, line, refused: order.result === 'refused' }
+  })
+}
+
+/** How long a run's code took: `0.4 s`, `12 s`. */
+export function durationLabel(ms: number): string {
+  const seconds = ms / 1000
+  return seconds < 10 ? `${seconds.toFixed(1)} s` : `${Math.round(seconds)} s`
+}
+
+/** A routine's rule in the list: what runs, when, and whether it trades on its own. */
+export function ruleLine(routine: Routine): string {
+  if (routine.kind === 'code') {
+    const line = `Code, ${lowerFirst(routine.described)}`
+    return placesOrders(routine) ? `${line}. Places orders` : line
+  }
+  if (routine.kind === 'check') return `Check then AI, ${lowerFirst(routine.described)}`
+  return tradesOnItsOwn(routine) ? `${routine.described}. Trades on its own` : routine.described
 }

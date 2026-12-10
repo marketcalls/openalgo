@@ -9,20 +9,30 @@ still waiting or answering is recorded as skipped, and so is one past
 fails.
 
 An order the run proposes waits for the trader's approval like any other, and
-the run cannot change routines or set check-backs: its turn is a routine's.
+the run cannot change routines or set check-backs: its turn is a routine's. A
+code routine's run is handed the call's body or the event's details as data
+(``routine_jobs``), is no AI run, and places no order.
 """
 
 from __future__ import annotations
 
+import json
 import threading
 from collections import OrderedDict
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from database import agent_db
-from services.agent import clock_bell, events, order_watches, routine_limits, routines
+from services.agent import (
+    clock_bell,
+    events,
+    order_watches,
+    routine_keys,
+    routine_limits,
+    routines,
+)
 from services.agent import routine_triggers as triggers
 from services.agent.tools.orders import AGENT_STRATEGY
 from services.agent.unattended import TurnStarter
@@ -139,7 +149,7 @@ def _admit(
         return Admission("duplicate", earlier)
     if agent_db.called_runs_since(routine.id, now - agent_db.CALL_LIMIT_WINDOW) >= RUNS_PER_HOUR:
         return _skip(routine, source, now, LIMITED, limited=True)
-    past_limit = _past_daily_limit(routine, source, now)
+    past_limit = None if routine.kind == "code" else _past_daily_limit(routine, source, now)
     if past_limit is not None:
         return past_limit
     if agent_db.routine_run_open(routine.id):
@@ -155,6 +165,7 @@ def _admit(
         source=source,
         delivery=delivery,
         opening=opening,
+        ai=routine.kind != "code",
     )
     if run_id is None:
         return Admission("duplicate", agent_db.routine_run_for_delivery(routine.id, delivery))
@@ -186,7 +197,10 @@ def handle_webhook(
     if payload is None:
         return {"status": "error", "message": refusal}, 400
     now = now_utc or routines.utcnow()
-    opening = triggers.webhook_opening(routine.name, routine.task, now, payload)
+    if routine.kind == "code":
+        opening = json.dumps({"webhook": payload, "at": _iso(now)})
+    else:
+        opening = triggers.webhook_opening(routine.name, routine.task, now, payload)
     admission = admit(routine, "webhook", triggers.delivery_of(headers, raw, now), opening, now)
     logger.info("A webhook call to routine %s was %s", routine.id, admission.status)
     if admission.status == "skipped":
@@ -251,8 +265,17 @@ def _order(event: Any) -> Happening | None:
     )
 
 
+def _iso(moment: datetime) -> str:
+    return moment.replace(tzinfo=UTC).isoformat()
+
+
+def _a_bots_strategy(name: Any) -> bool:
+    """Whether an order's strategy names a bot's own order or a routine's code."""
+    return name == AGENT_STRATEGY or routine_keys.is_routine_strategy(name)
+
+
 def _placed(event: Any) -> Happening | None:
-    if getattr(event, "strategy", "") == AGENT_STRATEGY:
+    if _a_bots_strategy(getattr(event, "strategy", "")):
         return None
     orderid = triggers.plain(getattr(event, "orderid", ""), 60)
     if not orderid:
@@ -335,16 +358,16 @@ def trader_of(event: Any) -> str:
 
 def _asked_by_a_bot(event: Any) -> bool:
     """Whether the request behind ``event`` came from a bot, with an order id or none."""
-    if getattr(event, "strategy", "") == AGENT_STRATEGY:
+    if _a_bots_strategy(getattr(event, "strategy", "")):
         return True
     asked = getattr(event, "request_data", None)
-    return isinstance(asked, Mapping) and asked.get("strategy") == AGENT_STRATEGY
+    return isinstance(asked, Mapping) and _a_bots_strategy(asked.get("strategy"))
 
 
 def _note_bot_order(event: Any) -> None:
     if getattr(event, "topic", "") != "order.placed":
         return
-    if getattr(event, "strategy", "") != AGENT_STRATEGY:
+    if not _a_bots_strategy(getattr(event, "strategy", "")):
         return
     orderid = str(getattr(event, "orderid", "") or "")
     if not orderid:
@@ -388,8 +411,20 @@ def on_event(event: Any, now_utc: datetime | None = None) -> int:
                 wanted = str(routine.event.get("symbol") or "")
                 if wanted and wanted != happening.symbol:
                     continue
-                opening = triggers.event_opening(
-                    routine.name, routine.task, happening.happened, now, happening.details
+                opening = (
+                    json.dumps(
+                        {
+                            "event": happening.on,
+                            "happened": happening.happened,
+                            "details": happening.details,
+                            "at": _iso(now),
+                        },
+                        default=str,
+                    )
+                    if routine.kind == "code"
+                    else triggers.event_opening(
+                        routine.name, routine.task, happening.happened, now, happening.details
+                    )
                 )
                 admission = admit(routine, "event", happening.delivery, opening, now)
                 accepted += admission.status == "accepted"
@@ -454,6 +489,7 @@ def start_waiting(start_turn: TurnStarter, now_utc: datetime | None = None) -> i
             search_words=waiting.search_words,
             source=waiting.source,
             opening=waiting.opening,
+            kind=waiting.kind,
         )
         if not agent_db.take_waiting_run(waiting.id):
             continue
@@ -465,11 +501,11 @@ def start_waiting(start_turn: TurnStarter, now_utc: datetime | None = None) -> i
             routines.fail_run(run, NOT_STARTED)
         elif routines.last_run_answering(waiting.routine_id, waiting.user_id):
             agent_db.return_waiting_run(waiting.id)
-        elif _past_limit_at_start(waiting, now):
+        elif waiting.kind != "code" and _past_limit_at_start(waiting, now):
             continue
         else:
             try:
-                started += routines.start_run(run, start_turn, now).started
+                started += routines.start(run, start_turn, now).started
             except Exception:
                 logger.exception("Could not start run %s", waiting.id)
     return started

@@ -25,18 +25,21 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import {
   type AutomationDraft,
-  changesOf,
   draftOf,
   LAST_DAY,
   MONTHS,
   newDraft,
+  ON_TIME_MINUTES,
+  ORDER_CALLS,
   PRESETS,
+  type RunKind,
   recurs,
+  saveStep,
   scheduleOf,
   skipsShortMonths,
   toggledDay,
   tradesAlone,
-  valuesOf,
+  triggerOf,
 } from '@/lib/agent/automationDraft'
 import { comesDueLine, istWhen, overLimit, runsPerDayLine } from '@/lib/agent/automations'
 import {
@@ -49,6 +52,7 @@ import {
   SCHEDULE_TEXT_CHARS,
   useSchedulePreview,
 } from '@/lib/agent/routines'
+import { CheckFields, CodeFields, ConfirmCodeDialog, KindChoice } from './KindFields'
 import { Field, GroupHeading } from './parts'
 
 const NAME_CHARS = 80
@@ -62,6 +66,15 @@ const TRIGGERS: { trigger: RoutineTrigger; label: string }[] = [
 ]
 
 type SetDraft = <K extends keyof AutomationDraft>(key: K, value: AutomationDraft[K]) => void
+
+function introOf(kind: RunKind, botName: string): string {
+  if (kind === 'code')
+    return 'Its Python runs on its own, with no AI and no AI runs used. Times are IST.'
+  if (kind === 'check') {
+    return `A free check runs each time; ${botName} wakes in a new chat only when it finds something. Times are IST.`
+  }
+  return `Each run is a turn of ${botName} in a new chat of its own. Times are IST.`
+}
 
 interface AutomationEditorProps {
   /** The routine being changed; null to make one. */
@@ -84,16 +97,19 @@ export function AutomationEditor({
     routine ? draftOf(routine) : newDraft()
   )
   const [error, setError] = useState<string | null>(null)
+  const [confirming, setConfirming] = useState<RoutineValues | null>(null)
   const set: SetDraft = (key, value) => setDraft((current) => ({ ...current, [key]: value }))
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    setError(null)
-    const values = routine ? changesOf(routine, draft) : valuesOf(draft)
-    if (Object.keys(values).length === 0) {
-      onClose()
-      return
-    }
-    onSave(values, setError)
+    const step = saveStep(routine, draft)
+    setError(step.step === 'refuse' ? step.message : null)
+    if (step.step === 'nothing') onClose()
+    if (step.step === 'confirm') setConfirming(step.values)
+    if (step.step === 'save') onSave(step.values, setError)
+  }
+  const confirmed = () => {
+    if (confirming) onSave({ ...confirming, confirm_code: draft.code }, setError)
+    setConfirming(null)
   }
   const title = routine ? `Edit ${routine.name}` : 'New automation'
 
@@ -102,57 +118,11 @@ export function AutomationEditor({
       <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden rounded-xl p-0 sm:max-w-xl">
         <DialogHeader className="border-b px-6 py-4">
           <DialogTitle className="text-lg">{title}</DialogTitle>
-          <DialogDescription>
-            {`Each run is a turn of ${botName} in a new chat of its own. Times are IST.`}
-          </DialogDescription>
+          <DialogDescription>{introOf(draft.runKind, botName)}</DialogDescription>
         </DialogHeader>
         <form aria-label={title} onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
           <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 py-4">
-            <WhatItDoes draft={draft} set={set} />
-            {routine ? null : (
-              <div className="space-y-2">
-                <p className="text-sm font-medium">Started by</p>
-                <Tabs
-                  value={draft.trigger}
-                  onValueChange={(value) => {
-                    const chosen = TRIGGERS.find(({ trigger }) => trigger === value)
-                    if (chosen) set('trigger', chosen.trigger)
-                  }}
-                >
-                  <TabsList aria-label="Started by" className="w-full">
-                    {TRIGGERS.map(({ trigger, label }) => (
-                      <TabsTrigger key={trigger} value={trigger}>
-                        {label}
-                      </TabsTrigger>
-                    ))}
-                  </TabsList>
-                </Tabs>
-              </div>
-            )}
-            {draft.trigger === 'schedule' ? <ScheduleSection draft={draft} set={set} /> : null}
-            {draft.trigger === 'event' ? <EventSection draft={draft} set={set} /> : null}
-            {draft.trigger === 'webhook' && !routine ? (
-              <p className="text-sm text-muted-foreground">
-                Its address is shown once you add it. Whatever the caller sends reaches the bot as
-                information only: the instructions above are always yours.
-              </p>
-            ) : null}
-            <Field label="AI runs a day, at most" hint="Run now is not counted.">
-              {(id) => (
-                <Input
-                  id={id}
-                  type="number"
-                  inputMode="numeric"
-                  min={1}
-                  max={MAX_AI_RUNS_PER_DAY}
-                  value={draft.aiRunsPerDay}
-                  required
-                  className="w-32"
-                  onChange={(event) => set('aiRunsPerDay', Number(event.target.value))}
-                />
-              )}
-            </Field>
-            <RunSwitches draft={draft} set={set} />
+            <EditorFields draft={draft} set={set} creating={routine === null} />
             {error ? (
               <Alert variant="destructive">
                 <AlertDescription>{error}</AlertDescription>
@@ -169,13 +139,126 @@ export function AutomationEditor({
             </Button>
           </DialogFooter>
         </form>
+        <ConfirmCodeDialog
+          code={draft.code}
+          open={confirming !== null}
+          onConfirm={confirmed}
+          onCancel={() => setConfirming(null)}
+        />
       </DialogContent>
     </Dialog>
   )
 }
 
-/** The name, the instructions and what each run is; a run kind choice joins here when there is more than one. */
+/** Every field of the form, for the kind chosen; a stored routine keeps its kind and trigger. */
+function EditorFields({
+  draft,
+  set,
+  creating,
+}: {
+  draft: AutomationDraft
+  set: SetDraft
+  creating: boolean
+}) {
+  const startedBy = triggerOf(draft)
+  const code = draft.runKind === 'code'
+  return (
+    <>
+      {creating ? (
+        <KindChoice value={draft.runKind} onChange={(kind) => set('runKind', kind)} />
+      ) : null}
+      <WhatItDoes draft={draft} set={set} />
+      {code ? <CodeFields draft={draft} set={set} /> : null}
+      {draft.runKind === 'check' ? <CheckFields draft={draft} set={set} fixed={!creating} /> : null}
+      {creating && draft.runKind !== 'check' ? <StartedBy draft={draft} set={set} /> : null}
+      {startedBy === 'schedule' ? <ScheduleSection draft={draft} set={set} /> : null}
+      {startedBy === 'event' ? <EventSection draft={draft} set={set} /> : null}
+      {startedBy === 'webhook' && creating ? (
+        <p className="text-sm text-muted-foreground">{WEBHOOK_NOTE[draft.runKind]}</p>
+      ) : null}
+      {code ? null : <AiRunLimit draft={draft} set={set} />}
+      {code ? <CodeOrders draft={draft} set={set} /> : <RunSwitches draft={draft} set={set} />}
+    </>
+  )
+}
+
+const WEBHOOK_NOTE: Record<RunKind, string> = {
+  ai: 'Its address is shown once you add it. Whatever the caller sends reaches the bot as information only: the instructions above are always yours.',
+  check: '',
+  code: 'Its address is shown once you add it. What the caller sends reaches your code as openalgo_routine.call.',
+}
+
+function StartedBy({ draft, set }: { draft: AutomationDraft; set: SetDraft }) {
+  return (
+    <div className="space-y-2">
+      <p className="text-sm font-medium">Started by</p>
+      <Tabs
+        value={draft.trigger}
+        onValueChange={(value) => {
+          const chosen = TRIGGERS.find(({ trigger }) => trigger === value)
+          if (chosen) set('trigger', chosen.trigger)
+        }}
+      >
+        <TabsList aria-label="Started by" className="w-full">
+          {TRIGGERS.map(({ trigger, label }) => (
+            <TabsTrigger key={trigger} value={trigger}>
+              {label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
+    </div>
+  )
+}
+
+function AiRunLimit({ draft, set }: { draft: AutomationDraft; set: SetDraft }) {
+  return (
+    <Field
+      label="AI runs a day, at most"
+      hint={
+        draft.runKind === 'check'
+          ? 'Only runs where the check wakes the bot count; the check itself is free. Run now is not counted.'
+          : 'Run now is not counted.'
+      }
+    >
+      {(id) => (
+        <Input
+          id={id}
+          type="number"
+          inputMode="numeric"
+          min={1}
+          max={MAX_AI_RUNS_PER_DAY}
+          value={draft.aiRunsPerDay}
+          required
+          className="w-32"
+          onChange={(event) => set('aiRunsPerDay', Number(event.target.value))}
+        />
+      )}
+    </Field>
+  )
+}
+
+const TASK_FIELD: Record<RunKind, { label: string; placeholder: string; rows: number }> = {
+  ai: {
+    label: 'What to do each run',
+    placeholder: 'Check my open positions and tell me which are down more than 2%.',
+    rows: 3,
+  },
+  code: {
+    label: 'What it is for (optional)',
+    placeholder: 'Sends my open positions at 9:20.',
+    rows: 2,
+  },
+  check: {
+    label: 'What the bot does when the check wakes it',
+    placeholder: 'Read what changed and tell me if it matters for my positions.',
+    rows: 3,
+  },
+}
+
+/** The name, and the instructions a run's bot is given. */
 function WhatItDoes({ draft, set }: { draft: AutomationDraft; set: SetDraft }) {
+  const task = TASK_FIELD[draft.runKind]
   return (
     <div className="space-y-4">
       <Field label="Name">
@@ -190,15 +273,15 @@ function WhatItDoes({ draft, set }: { draft: AutomationDraft; set: SetDraft }) {
           />
         )}
       </Field>
-      <Field label="What to do each run">
+      <Field label={task.label}>
         {(id) => (
           <Textarea
             id={id}
             value={draft.task}
-            rows={3}
+            rows={task.rows}
             maxLength={TASK_CHARS}
-            required
-            placeholder="Check my open positions and tell me which are down more than 2%."
+            required={draft.runKind !== 'code'}
+            placeholder={task.placeholder}
             onChange={(event) => set('task', event.target.value)}
           />
         )}
@@ -463,7 +546,7 @@ function SchedulePreviewNote({ draft }: { draft: AutomationDraft }) {
   if (shown.state === 'idle') return null
   const { preview } = shown
   const once = preview.schedule.kind === 'once'
-  const over = overLimit(preview.runs_per_day, once, draft.aiRunsPerDay)
+  const over = draft.runKind === 'ai' && overLimit(preview.runs_per_day, once, draft.aiRunsPerDay)
   return (
     <div className="space-y-2">
       <output aria-label="When it runs" className="block space-y-1 rounded-lg border bg-muted p-3">
@@ -574,14 +657,35 @@ function RunSwitches({ draft, set }: { draft: AutomationDraft; set: SetDraft }) 
         checked={draft.trading}
         onChange={(on) => set('trading', on)}
       />
-      {draft.trigger === 'schedule' && draft.trading ? (
+      {draft.runKind === 'ai' && triggerOf(draft) === 'schedule' && draft.trading ? (
         <SwitchField
           label="May trade on its own"
-          hint="Its scheduled runs place, change and cancel orders without asking you, up to 10 a run. Your risk limits still apply."
+          hint={`Its scheduled runs place, change and cancel orders without asking you, up to ${ORDER_CALLS} a run. A run that starts more than ${ON_TIME_MINUTES} minutes late asks you for each one. Your risk limits still apply.`}
           checked={draft.tradesAlone}
           onChange={(on) => set('tradesAlone', on)}
         />
       ) : null}
+    </section>
+  )
+}
+
+/** A code routine's one trading switch, for its scheduled runs. */
+function CodeOrders({ draft, set }: { draft: AutomationDraft; set: SetDraft }) {
+  return (
+    <section aria-label="What each run may do" className="space-y-4">
+      {draft.trigger === 'schedule' ? (
+        <SwitchField
+          label="Places orders"
+          hint={`Its scheduled runs may place, change and cancel orders once you read and confirm its code: up to ${ORDER_CALLS} order calls a run, each leg of a basket counted as one, and none from a run that starts more than ${ON_TIME_MINUTES} minutes late. Agent trading, the bot's May place orders, the agent's order limits, Semi-Auto and the Analyzer still apply.`}
+          checked={draft.placesOrders}
+          onChange={(on) => set('placesOrders', on)}
+        />
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          Only scheduled code places orders: the order calls of a webhook's or an event's runs are
+          refused.
+        </p>
+      )}
     </section>
   )
 }

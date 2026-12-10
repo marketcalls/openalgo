@@ -915,7 +915,10 @@ export interface ConfirmRequirement {
   id: string
   tool_call_id: string
   tool_name: string
-  /** Model supplied and already redacted by the server. */
+  /**
+   * Model supplied, redacted by the server, except a connector call's and a
+   * routine's code (`routine_code`), which are shown exactly as they would go.
+   */
   args: Record<string, unknown>
   /**
    * Required arguments the call does not carry, named by the server from the
@@ -1991,8 +1994,41 @@ export interface RoutineOptions {
   may_trade?: boolean
 }
 
-/** `waiting`: a call's or an event's run the clock has yet to start. */
-export type RoutineRunStatus = 'waiting' | 'starting' | 'started' | 'failed' | 'missed' | 'skipped'
+/**
+ * `waiting`: a call's or an event's run the clock has yet to start. `ran`: a
+ * code run or a check that finished without waking the bot.
+ */
+export type RoutineRunStatus =
+  | 'waiting'
+  | 'starting'
+  | 'started'
+  | 'ran'
+  | 'failed'
+  | 'missed'
+  | 'skipped'
+
+/** What a routine's run does: a turn of its bot, its own Python, or a check that wakes the bot. */
+export type RoutineRunKind = 'ai' | 'code' | 'check'
+
+/** A check routine's check: its Python, or a page whose words it watches. */
+export type RoutineCheck = { type: 'code' } | { type: 'url'; url: string }
+
+/** One order call a code run made, or that was refused. */
+export interface RoutineOrderCall {
+  /** The endpoint: `placeorder`, `cancelorder` and the like. */
+  call: string
+  symbol?: string
+  exchange?: string
+  action?: string
+  quantity?: string
+  /** `done`, `queued for approval`, `failed` or `refused`. */
+  result: string
+  orderid?: string
+  pending_order_id?: string
+  /** Whether it went to the Sandbox. */
+  sandbox?: boolean
+  message?: string
+}
 
 /** What brought a run: its schedule, Run now, a webhook call or an event. */
 export type RoutineRunSource = 'schedule' | 'manual' | 'webhook' | 'event'
@@ -2015,6 +2051,14 @@ export interface RoutineRun {
   first_for: string | null
   /** UTC ISO of when it started; the daily limit counts it on that IST day. */
   started_at: string | null
+  /** Whether it is a turn of the bot, which the daily limit counts. */
+  ai: boolean
+  /** What a code run or a check printed, cut to 4,000 characters. */
+  output: string | null
+  /** The end of what it wrote to stderr. */
+  errors: string | null
+  duration_ms: number | null
+  orders: RoutineOrderCall[]
   created_at: string
 }
 
@@ -2034,8 +2078,18 @@ export interface Routine {
   address?: string
   enabled: boolean
   options: RoutineOptions
-  /** What a run does: a turn of its bot. */
-  kind: 'ai'
+  /** What a run does; set when it is made. */
+  kind: RoutineRunKind
+  /** The Python of a code routine or of a check that runs code. */
+  code: string | null
+  /** Null unless the kind is `check`. */
+  check: RoutineCheck | null
+  /** UTC ISO of when a watched page was last kept; null before its first read. */
+  check_read_at: string | null
+  /** Seconds its Python may run; null for 60. */
+  time_limit: number | null
+  /** Whether the trader confirmed the code as it is now, for placing orders. */
+  code_approved: boolean
   /** The most AI runs it starts in an IST day; Run now is not counted. */
   ai_runs_per_day: number
   /** AI runs it started today in IST; null when they could not be read. */
@@ -2097,6 +2151,12 @@ export interface RoutineValues {
   enabled?: boolean
   options?: RoutineOptions
   ai_runs_per_day?: number
+  kind?: RoutineRunKind
+  code?: string
+  check?: RoutineCheck
+  time_limit?: number | null
+  /** The code exactly as the trader read it, to let a code routine place orders. */
+  confirm_code?: string
 }
 
 /** A bot named in a routine route: its id, or `builtin`. */

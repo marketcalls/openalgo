@@ -12,8 +12,10 @@ import {
   mondayOf,
   ordered,
   rangeLabel,
+  ruleLine,
   stateOf,
   statusLine,
+  undoneFields,
 } from './automations'
 
 describe('automations', () => {
@@ -128,5 +130,27 @@ describe('automations', () => {
     expect(botOfAddress('builtin')).toBe('builtin')
     expect(botOfAddress('7')).toBe(7)
     expect(botOfAddress('seven')).toBeNull()
+  })
+
+  it('names what runs in the list, and a code routine that places orders', () => {
+    const trading = { web_search: false, trading_enabled: true, may_trade: true }
+    const code = routine(1, { kind: 'code', code: 'print(1)', described: 'Weekdays at 09:20 IST' })
+
+    expect(ruleLine(code)).toBe('Code, weekdays at 09:20 IST')
+    expect(ruleLine({ ...code, code_approved: true, options: trading })).toBe(
+      'Code, weekdays at 09:20 IST. Places orders'
+    )
+    expect(ruleLine({ ...code, options: trading })).toBe('Code, weekdays at 09:20 IST')
+    expect(ruleLine({ ...code, kind: 'check' })).toBe('Check then AI, weekdays at 09:20 IST')
+    expect(ruleLine(routine(2, { described: 'Daily', options: trading }))).toBe(
+      'Daily. Trades on its own'
+    )
+    expect(
+      ruleLine(routine(3, { described: 'Daily', options: { ...trading, trading_enabled: false } }))
+    ).toBe('Daily')
+  })
+
+  it('names a code or check change that undo puts back', () => {
+    expect(undoneFields(['code', 'check_spec', 'approved_code'])).toBe('its code and check')
   })
 })

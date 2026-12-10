@@ -307,6 +307,9 @@ def create_app():
     from utils.device_auth.startup import init_device_auth
     init_device_auth(app, csrf, api_v1_bp)
 
+    from services.agent.routine_keys import install as install_routine_keys
+    install_routine_keys(api_v1_bp, app)
+
     # Initialize security middleware before traffic logging
     init_security_middleware(app)
 
