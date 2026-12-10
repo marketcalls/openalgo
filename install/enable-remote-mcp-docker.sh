@@ -329,7 +329,7 @@ $(printf '%b' "${GREEN}=========================================================
     4. Sign in to OpenAlgo when prompted to authorize the requested scopes
 
   Order placement is OFF by default. To enable on this instance:
-    sudo sed -i "s|MCP_OAUTH_WRITE_SCOPE_ENABLED.*|MCP_OAUTH_WRITE_SCOPE_ENABLED = 'True'|" $ENV_FILE
+    sudo sed -i "s|^MCP_OAUTH_WRITE_SCOPE_ENABLED *=.*|MCP_OAUTH_WRITE_SCOPE_ENABLED = 'True'|" $ENV_FILE
     cd $STACK_DIR && docker compose restart
     Then re-authorize the client (OAuth tokens don't grow scope on refresh).
 

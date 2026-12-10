@@ -31,6 +31,69 @@ fix, live in [docs/releases](releases/).
   written, so you approve what you read. The Agent page's inbox still shows
   each answer on one line.
 
+### Agent: Claude Code or Codex can be the default model
+
+- **An engine model can now be the default.** With Claude Code or Codex as
+  your only models, every Default button under Models in Agent settings was
+  greyed out, so no model could be the default. Choose Default on an engine
+  row once its Test has passed: a new chat, a WhatsApp or Telegram message, a
+  routine, a check-back and a watch that name no model of their own then run
+  on it, exactly as a chat you start on that engine does, with its safety
+  rules and approvals.
+- **It has to pass for the program installed now.** Making an engine the
+  default checks it again. If Claude Code or Codex updated itself since its
+  safety test, is switched off or is signed out, its row says why and
+  nothing changes.
+- **A failed check later keeps it the default.** Its messages are refused with
+  the reason (run Test again, sign in, turn it on) until the check passes, and
+  then it answers again. Your chats, chat apps and routines are never moved to
+  another model without you. Testing an API model never takes the default
+  from an engine; only choosing Default does.
+- **The chart assistant and voice still need an API model.** With an engine as
+  the default, the chart panel says so unless you picked an API model in the
+  Agent chat. "Notice lasting facts in chats" skips while an engine is the
+  default, as it does with no API model as the default. A chat on an API model
+  still answers on it, and approving an order it is waiting on still works.
+- **The model you last picked** in the Agent chat now decides only while no
+  model, API or engine, is the default.
+
+### Remote MCP: new connectors wait for your approval, and order placement stays off until you turn it on
+
+- **Approval of new connectors is on by default.** A connector added in
+  Claude or ChatGPT waits under Admin > Remote MCP until you approve it.
+  Without approval, anyone could register a connector under any name, such as
+  "Claude", that sends the sign-in to their own site, then send you a link:
+  one click on Approve gave them a token for your account. Reconnecting a
+  connector you approved, with the same name and sign-in address, needs no
+  second approval, so Claude registering afresh on every connection does not
+  make you approve it again.
+- **The admin page shows where each connector sends the sign-in.** A pending
+  connector whose address is not Claude, ChatGPT, OpenAI or your own computer
+  carries a warning above Approve: "Approve only if you added this connector
+  yourself in the last few minutes."
+- **A sign-in link for a connector that is waiting** opens a page that says
+  so: approve it under Admin > Remote MCP if you added it yourself, otherwise
+  ignore the link. The page has no approve button.
+- **Order placement through Remote MCP is off by default.** Connected AI
+  clients can read quotes, holdings, positions and funds. While it is off,
+  order tools are refused on every call with a plain reason and leave the
+  tool list, even for a connector that was allowed to trade before; its
+  sign-in keeps refreshing for reading. Turn it back on and that connector
+  can place orders again within 15 minutes, without reconnecting.
+- **The installers ask before allowing orders.** When `install.sh`,
+  `install-multi.sh` or `install-docker.sh` enables Remote MCP, it asks
+  "Allow AI clients connected through Remote MCP to place, modify and cancel
+  live orders? (y/N)". Only a yes turns order placement on.
+- **Upgrade:** nothing rewrites your `.env`. A `.env` that sets
+  `MCP_OAUTH_REQUIRE_APPROVAL` and `MCP_OAUTH_WRITE_SCOPE_ENABLED` to `True`
+  or `False` keeps those settings; one copied from an earlier `.sample.env`
+  holds approval off and order placement on, and the startup log warns about
+  both. Turn approval on under Admin > Remote MCP if your server is reachable
+  from the internet. A `.env` without the keys, or with any other value, now
+  gets approval on and order placement off; connectors you already approved
+  stay approved. To let AI clients place orders, turn on **Allow order
+  placement** under Admin > Remote MCP and restart OpenAlgo.
+
 ### Market timings: F&O closes at 15:45, an index contract at 15:30 on its expiry day
 
 - **NFO and BFO close at 15:45.** From 7 December 2026 (SEBI circular
@@ -630,7 +693,7 @@ fix, live in [docs/releases](releases/).
 ### Agent: a new chat starts on the model you last picked
 
 - **When no model is the default**, as when your only models are Claude Code
-  or Codex (an engine is never the default), a new chat now starts on the
+  or Codex and none of them is set as the default, a new chat now starts on the
   model you last picked in the Agent chat instead of on "Select a model".
   A default model, or a bot's own model, still comes first.
 

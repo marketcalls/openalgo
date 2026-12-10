@@ -137,10 +137,6 @@ PROVIDER_KINDS = ("openai", "anthropic", "ollama", "openai_compatible", "litellm
 #: A model row that runs on a coding-agent CLI engine rather than through LiteLLM.
 #: Only the Engines section creates one; ``model_name`` is ``<kind>/<model id>``.
 ENGINE_PROVIDER_KIND = "engine"
-ENGINE_NOT_DEFAULT = (
-    "An engine answers only in the Agent chat, so it cannot be the default model. Pick it "
-    "in the Agent chat instead."
-)
 
 # Kinds that address a private endpoint and therefore cannot work without one.
 PROVIDER_KINDS_REQUIRING_BASE_URL = ("ollama", "openai_compatible")
@@ -1455,11 +1451,13 @@ def _clear_other_defaults(model_id: int | None) -> None:
 
 
 def _promote_replacement_default(excluded_id: int) -> None:
-    """Hand the default to another tested, enabled model. Does not commit.
+    """Hand the default to another tested, enabled API model. Does not commit.
 
     Called when the current default is deleted or disabled. A default must be
     tested, so an untested model is never promoted and the agent correctly falls
-    back to reporting itself unconfigured until the operator tests one.
+    back to reporting itself unconfigured until the operator tests one. An
+    engine row is never promoted: it runs the trader's own CLI on their own
+    plan, so it becomes the default only when the trader makes it one.
     """
     replacement = (
         db_session.query(AgProviderModel.id)
@@ -1709,9 +1707,10 @@ def get_default_model() -> AgProviderModel | None:
     The ``enabled`` filter is part of the query rather than a caller's
     responsibility: a disabled default is a contradiction the store already
     prevents, and reading it back would resolve a run onto a model the operator
-    switched off. An engine row is never the default: every surface resolves
-    a request without a model to it, and an engine answers only in the Agent
-    chat.
+    switched off. The row may be an engine row: a chat turn with no model runs
+    on its engine as a turn on a picked engine row does, checked when it
+    starts, and a reader that needs an API model is refused it by
+    ``builder.resolve_model``.
     """
     try:
         return (
@@ -1719,7 +1718,6 @@ def get_default_model() -> AgProviderModel | None:
             .filter(
                 AgProviderModel.is_default.is_(True),
                 AgProviderModel.enabled.is_(True),
-                AgProviderModel.provider_kind != ENGINE_PROVIDER_KIND,
             )
             .order_by(AgProviderModel.id.asc())
             .first()
@@ -1761,7 +1759,8 @@ def set_default_model(model_id: int) -> tuple[bool, str | None]:
     Refuses an untested model. A model may be saved untested; it may not be made
     the default untested, because the default is what an unqualified request
     resolves to and a failure there surfaces mid-stream instead of at setup.
-    Refuses an engine row too, which answers only in the Agent chat.
+    An engine row's test is its engine's check, which says whether the program
+    installed now is the one that passed the safety Test; run it again first.
 
     Args:
         model_id: The model to promote.
@@ -1775,8 +1774,6 @@ def set_default_model(model_id: int) -> tuple[bool, str | None]:
             return False, "Model not found"
         if not row.enabled:
             return False, "Enable the model before making it the default"
-        if row.provider_kind == ENGINE_PROVIDER_KIND:
-            return False, ENGINE_NOT_DEFAULT
         if not row.last_test_ok:
             return False, "Test the model's credentials before making it the default"
 
@@ -1801,11 +1798,17 @@ def record_model_test(model_id: int, ok: bool, error: str | None = None) -> tupl
     they meant to use, and leaving the platform unconfigured after a passing
     test is a dead end with no obvious next click. Promotion happens in this
     transaction, so there is never a committed state with two defaults. An
-    engine row is never promoted.
+    engine row is never promoted, and an engine row that is the default is
+    never replaced this way.
 
-    On failure the provider's own message is stored verbatim, and a model that
-    was the default loses it: resolution must not send a run to credentials that
-    are known not to work.
+    On failure the provider's own message is stored verbatim, and an API model
+    that was the default loses it: resolution must not send a run to
+    credentials that are known not to work. An engine row keeps it. Its check
+    fails for reasons outside these settings (its CLI updated itself, signed
+    out, or was switched off), every turn on it runs the check again and is
+    refused with the reason until it passes, and passing its safety Test again
+    brings the default back without another click. Handing the default on
+    would move chat apps and routines to a model the trader did not choose.
 
     Args:
         model_id: The model that was tested.
@@ -1832,7 +1835,6 @@ def record_model_test(model_id: int, ok: bool, error: str | None = None) -> tupl
                         AgProviderModel.is_default.is_(True),
                         AgProviderModel.enabled.is_(True),
                         AgProviderModel.id != model_id,
-                        AgProviderModel.provider_kind != ENGINE_PROVIDER_KIND,
                     )
                     .first()
                     is not None
@@ -1840,7 +1842,7 @@ def record_model_test(model_id: int, ok: bool, error: str | None = None) -> tupl
                 if not has_default:
                     _clear_other_defaults(model_id)
                     row.is_default = True
-        elif row.is_default:
+        elif row.is_default and row.provider_kind != ENGINE_PROVIDER_KIND:
             row.is_default = False
             db_session.flush()
             _promote_replacement_default(model_id)
@@ -1860,7 +1862,8 @@ def is_configured() -> bool:
     True only for an enabled API-model default whose last credential test
     passed. Every chat route returns 409 while this is False, so the frontend
     is not the only thing enforcing it; the Agent chat also accepts a ready
-    engine row (:func:`ready_engine_fingerprints`).
+    engine row (:func:`ready_engine_fingerprints`), and while an engine row is
+    the default, a turn that names an API model.
     """
     try:
         return (

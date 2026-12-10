@@ -31,12 +31,14 @@ export interface AgentStatusGate {
   configured: boolean
   /** True while the answer is unknown. Render nothing rather than guessing. */
   loading: boolean
-  /**
-   * The model a request that names none resolves to. Null when only an engine
-   * is set up, because an engine is never the default: it answers only in the
-   * Agent chat.
-   */
+  /** The model a request that names none resolves to, or null when none is the default. */
   defaultModelId: number | null
+  /**
+   * An API model is the default, so a surface engines do not answer on has a
+   * model to run on with none picked. False with no default, or an engine row
+   * as the default: an engine answers only in Agent chats.
+   */
+  apiDefault: boolean
 }
 
 /**
@@ -53,7 +55,12 @@ export function useAgentConfigured(): AgentStatusGate {
         return await getStatus()
       } catch {
         // See the module docstring: unanswerable is treated as unconfigured.
-        return { configured: false, default_model_id: null, model_count: 0 }
+        return {
+          configured: false,
+          default_model_id: null,
+          default_is_engine: false,
+          model_count: 0,
+        }
       }
     },
     staleTime: 30_000,
@@ -62,6 +69,7 @@ export function useAgentConfigured(): AgentStatusGate {
     configured: Boolean(data?.configured),
     loading: isLoading,
     defaultModelId: data?.default_model_id ?? null,
+    apiDefault: data?.default_model_id != null && data.default_is_engine !== true,
   }
 }
 

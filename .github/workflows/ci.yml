@@ -124,6 +124,8 @@ jobs:
             test/test_docker_nginx_oauth_discovery.py \
             test/test_mcp_oauth_duplicate_clients.py \
             test/test_mcp_oauth_totp_consent.py \
+            test/test_mcp_oauth_secure_defaults.py \
+            test/test_install_remote_mcp_orders.py \
             test/test_broker_callback_logging.py \
             test/test_dhan_sandbox_reconnect.py \
             test/test_flow_scheduler_resilience.py \
@@ -149,6 +151,7 @@ jobs:
             test/test_agent_engines_steer.py \
             test/test_agent_engines_egress.py \
             test/test_agent_backup_model.py \
+            test/test_agent_engine_default.py \
             test/test_gthread_agent_engine_pins.py \
             test/test_agent_engines_eventlet.py \
             test/test_migrate_agent_engines.py \
@@ -487,6 +490,8 @@ jobs:
           test/test_docker_nginx_oauth_discovery.py
           test/test_mcp_oauth_duplicate_clients.py
           test/test_mcp_oauth_totp_consent.py
+          test/test_mcp_oauth_secure_defaults.py
+          test/test_install_remote_mcp_orders.py
           test/test_gthread_agent_engines.py
           test/test_gthread_agent_engine_pins.py
           test/test_gthread_agent_mcp_store.py
@@ -507,6 +512,7 @@ jobs:
           test/test_agent_engines_steer.py
           test/test_agent_engines_egress.py
           test/test_agent_backup_model.py
+          test/test_agent_engine_default.py
           test/test_agent_engines_eventlet.py
           test/test_migrate_agent_engines.py
           test/test_agent_chatgpt_models.py
