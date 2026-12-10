@@ -67,7 +67,7 @@ def test_mcp_discovery_still_lists_exactly_its_own_scopes(monkeypatch):
     from blueprints.mcp_oauth import mcp_wellknown_bp
 
     monkeypatch.setenv("MCP_PUBLIC_URL", "https://mcp.example.invalid")
-    monkeypatch.delenv("MCP_OAUTH_WRITE_SCOPE_ENABLED", raising=False)
+    monkeypatch.setenv("MCP_OAUTH_WRITE_SCOPE_ENABLED", "True")
     app = Flask(__name__)
     app.register_blueprint(mcp_wellknown_bp)
 
@@ -76,7 +76,7 @@ def test_mcp_discovery_still_lists_exactly_its_own_scopes(monkeypatch):
     assert metadata["scopes_supported"] == ["read:market", "read:account", "write:orders"]
     assert "read:charts" not in metadata["scopes_supported"]
 
-    monkeypatch.setenv("MCP_OAUTH_WRITE_SCOPE_ENABLED", "False")
+    monkeypatch.delenv("MCP_OAUTH_WRITE_SCOPE_ENABLED")
     metadata = app.test_client().get("/.well-known/oauth-authorization-server").get_json()
     assert metadata["scopes_supported"] == ["read:market", "read:account"]
 

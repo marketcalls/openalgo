@@ -447,14 +447,17 @@ def create_app():
         # Boot warnings for non-default security postures so an admin
         # who flipped these months ago and forgot is reminded on every
         # restart (security review finding L-3).
-        if os.getenv("MCP_OAUTH_WRITE_SCOPE_ENABLED", "True").lower() == "true":
+        from utils.mcp_oauth_policy import approval_required, order_placement_allowed
+
+        if order_placement_allowed():
             logger.warning(
-                "[MCP] write:orders scope is ENABLED — MCP clients can place real orders."
+                "[MCP] Order placement is ON: connected AI clients can place, modify "
+                "and cancel real orders. Turn it off under Admin > Remote MCP."
             )
-        if os.getenv("MCP_OAUTH_REQUIRE_APPROVAL", "False").lower() != "true":
+        if not approval_required():
             logger.warning(
-                "[MCP] DCR auto-approval is ENABLED — any DCR registration "
-                "can immediately complete OAuth without admin review."
+                "[MCP] Approval of new connectors is OFF: any registration can complete "
+                "sign-in without admin review. Turn it on under Admin > Remote MCP."
             )
 
         logger.info("Remote MCP blueprints registered (OAuth + JSON-RPC dispatch + SSE).")

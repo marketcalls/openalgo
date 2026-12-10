@@ -26,6 +26,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from database.oauth_db import (
     OAuthClient,
+    approved_twin_exists,
     db_session,
     forget_unused_twins,
     get_client,
@@ -36,6 +37,7 @@ from database.oauth_db import (
 from database.user_db import User, find_user_by_exact_username
 from limiter import limiter
 from utils.logging import get_logger
+from utils.mcp_oauth_policy import approval_required, redirect_host, usable_scopes
 from utils.oauth_codes import consume as consume_code
 from utils.oauth_codes import discard as discard_code
 from utils.oauth_codes import is_live_for as code_is_live_for
@@ -130,19 +132,12 @@ def _public_url() -> str:
 def _supported_scopes() -> list[str]:
     """Scopes we are willing to advertise + grant.
 
-    ``write:orders`` is opt-in via MCP_OAUTH_WRITE_SCOPE_ENABLED. While
-    that flag is False the scope is not advertised in discovery and any
-    DCR or token request that asks for it returns ``invalid_scope``.
+    ``write:orders`` is opt-in via MCP_OAUTH_WRITE_SCOPE_ENABLED (off unless
+    set to True). While it is off the scope is not advertised in discovery,
+    any DCR or authorize request that asks for it returns ``invalid_scope``,
+    and the token endpoint leaves it out of the access tokens it issues.
     """
-    scopes = [SCOPE_READ_MARKET, SCOPE_READ_ACCOUNT]
-    if os.getenv("MCP_OAUTH_WRITE_SCOPE_ENABLED", "True").lower() == "true":
-        scopes.append(SCOPE_WRITE_ORDERS)
-    return scopes
-
-
-def _require_approval() -> bool:
-    """Whether DCR-registered clients must be approved by the admin first."""
-    return os.getenv("MCP_OAUTH_REQUIRE_APPROVAL", "False").lower() == "true"
+    return usable_scopes([SCOPE_READ_MARKET, SCOPE_READ_ACCOUNT, SCOPE_WRITE_ORDERS])
 
 
 def _oauth_error(error_code: str, description: str, status: int):
@@ -297,11 +292,12 @@ def register_client():
     - ``token_endpoint_auth_method`` must be one of the three we
       explicitly support; default ``client_secret_basic``
 
-    When ``MCP_OAUTH_REQUIRE_APPROVAL=True`` the new client lands with
-    ``approved=False`` and the OAuth flow at ``/oauth/authorize`` must
-    reject it until the admin approves at /admin/remote-mcp. The default
-    is False (auto-approve) on single-trader self-hosted installs; flip
-    the env var on shared / public deployments.
+    While MCP_OAUTH_REQUIRE_APPROVAL is on (the default) the new client
+    lands with ``approved=False`` and ``/oauth/authorize`` refuses it until
+    the admin approves it at /admin/remote-mcp. A registration with the same
+    name and redirect URIs as an approved client is approved with it:
+    Claude registers anew on every connection, and its codes can only reach
+    an address the admin already approved.
     """
     data = request.get_json(silent=True) or {}
     if not isinstance(data, dict):
@@ -353,14 +349,16 @@ def register_client():
 
     client_id = secrets.token_urlsafe(24)
     client_secret = None if is_public else secrets.token_urlsafe(32)
+    stored_redirect_uris = json.dumps(redirect_uris)
 
     new_client = OAuthClient(
         client_id=client_id,
         client_name=client_name,
-        redirect_uris=json.dumps(redirect_uris),
+        redirect_uris=stored_redirect_uris,
         client_secret_hash=hash_secret(client_secret) if client_secret else None,
         scopes_requested=" ".join(requested_scopes),
-        approved=not _require_approval(),
+        approved=not approval_required()
+        or approved_twin_exists(client_name, stored_redirect_uris),
     )
     db_session.add(new_client)
     db_session.commit()
@@ -635,6 +633,70 @@ def _csrf_token_value() -> str:
         return ""
 
 
+PENDING_APPROVAL_MESSAGE = (
+    "This connector is waiting for approval. If you added it yourself in the last "
+    "few minutes, approve it under Admin > Remote MCP on your OpenAlgo dashboard and "
+    "connect again. If you did not add it, ignore this link."
+)
+
+# Security invariant: this page offers no way to approve. A link that lands
+# here may come from someone who registered a connector that sends the sign-in
+# to their own site, so approval happens only on the admin page.
+_PENDING_TEMPLATE = """\
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Connector waiting for approval: OpenAlgo</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #f9fafb;
+           color: #111827; margin: 0; padding: 0; min-height: 100vh; display: flex;
+           align-items: center; justify-content: center; }
+    .card { background: white; border-radius: 12px; padding: 32px;
+            box-shadow: 0 4px 24px rgba(0,0,0,0.08); max-width: 480px; width: 92%; }
+    h1 { margin: 0 0 12px; font-size: 22px; }
+    p { color: #4b5563; line-height: 1.5; }
+    .host { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 15px;
+            font-weight: 600; color: #111827; word-break: break-all; }
+    .warn { margin-top: 16px; padding: 12px; background: #fef3c7;
+            border-left: 4px solid #f59e0b; border-radius: 4px; color: #78350f; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>This connector is waiting for approval</h1>
+    <p>A connector that calls itself <strong>{{ client_name }}</strong> asked to
+       connect to your OpenAlgo account. It sends the sign-in back to:</p>
+    {% for host in hosts %}<p class="host">{{ host }}</p>{% endfor %}
+    <p>If you added this connector yourself in the last few minutes, open
+       <strong>Admin &gt; Remote MCP</strong> on your OpenAlgo dashboard, check that
+       address, approve the connector there, and then connect again from your AI app.</p>
+    <p class="warn">If you did not add it, ignore this link and close this page.
+       Nothing has been shared.</p>
+  </div>
+</body>
+</html>
+"""
+
+
+def _pending_approval_response(client: OAuthClient) -> Any:
+    """Refuse a client the admin has not approved, with what to do next."""
+    wanted = request.accept_mimetypes.best_match(["text/html", "application/json"])
+    if wanted == "application/json":
+        return _oauth_error("unauthorized_client", PENDING_APPROVAL_MESSAGE, 403)
+    try:
+        uris = json.loads(client.redirect_uris) if client.redirect_uris else []
+    except json.JSONDecodeError:
+        uris = []
+    hosts = sorted({redirect_host(uri) for uri in uris if isinstance(uri, str)} - {""})
+    body = render_template_string(
+        _PENDING_TEMPLATE, client_name=client.client_name, hosts=hosts
+    )
+    return Response(body, status=403, mimetype="text/html")
+
+
 def _render_consent(**ctx):
     """Render the consent page with a CSP that permits the OAuth redirect.
 
@@ -712,11 +774,7 @@ def authorize_endpoint():
     if client is None or client.revoked_at is not None:
         return _oauth_error("invalid_client", "Unknown or revoked client.", 400)
     if not client.approved:
-        return _oauth_error(
-            "unauthorized_client",
-            "This client is registered but not yet approved by the admin.",
-            403,
-        )
+        return _pending_approval_response(client)
     if not redirect_uri or not _client_redirect_uri_allowed(client, redirect_uri):
         return _oauth_error("invalid_request", "redirect_uri is not registered.", 400)
 
@@ -967,17 +1025,21 @@ def _grant_authorization_code(client: OAuthClient):
     if not _verify_pkce_s256(code_verifier, entry.code_challenge):
         return _oauth_error("invalid_grant", "PKCE verification failed.", 400)
 
+    # The refresh token keeps the grant the trader approved; each access token
+    # carries only what the server allows now, so order placement turned off
+    # reaches existing connectors at their next refresh.
+    access_scope = " ".join(usable_scopes(entry.scope.split()))
     access, ttl, jti = issue_access_token(
         user_id=entry.user_id,
         client_id=client.client_id,
-        scope=entry.scope,
+        scope=access_scope,
     )
     refresh = issue_initial_refresh_token(client_id=client.client_id, scope=entry.scope)
     _forget_unused_twins(client)
 
     logger.info(
         f"[OAuth /token] code-grant ok client_id={client.client_id} "
-        f"jti={jti} scope='{entry.scope}'"
+        f"jti={jti} scope='{access_scope}'"
     )
 
     return jsonify(
@@ -986,7 +1048,7 @@ def _grant_authorization_code(client: OAuthClient):
             "token_type": "Bearer",
             "expires_in": ttl,
             "refresh_token": refresh.plaintext,
-            "scope": entry.scope,
+            "scope": access_scope,
         }
     )
 
@@ -1021,7 +1083,7 @@ def _grant_refresh(client: OAuthClient):
             )
         granted_scopes = narrowed
 
-    scope_str = " ".join(sorted(granted_scopes))
+    scope_str = " ".join(usable_scopes(sorted(granted_scopes)))
     access, ttl, jti = issue_access_token(
         user_id=0,  # refresh path doesn't carry user; sub left blank intentionally
         client_id=client.client_id,
