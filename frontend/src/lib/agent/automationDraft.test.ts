@@ -3,8 +3,10 @@ import type { RoutineSchedule } from '@/api/agent'
 import { routine } from '@/test/automationFixtures'
 import {
   changesOf,
+  confirmsCode,
   draftOf,
   newDraft,
+  placesOrders,
   scheduleOf,
   skipsShortMonths,
   toggledDay,
@@ -182,5 +184,104 @@ describe('automation drafts', () => {
     expect(skipsShortMonths({ ...monthly, monthDay: '31' })).toBe(true)
     expect(skipsShortMonths({ ...monthly, monthDay: '28' })).toBe(false)
     expect(skipsShortMonths({ ...monthly, monthDay: 'L' })).toBe(false)
+  })
+
+  describe('kinds', () => {
+    const code = 'print("hello")\n'
+    const scripted = { ...newDraft(), name: 'Positions', runKind: 'code' as const, code }
+
+    it('sends a code routine its code and no web search or orders unless it places them', () => {
+      expect(valuesOf(scripted)).toMatchObject({
+        kind: 'code',
+        code,
+        time_limit: null,
+        options: { web_search: false, trading_enabled: false },
+      })
+      expect(valuesOf({ ...scripted, timeLimit: 120 }).time_limit).toBe(120)
+      expect(valuesOf({ ...scripted, placesOrders: true }).options).toEqual({
+        web_search: false,
+        trading_enabled: true,
+        may_trade: true,
+      })
+    })
+
+    it('lets only scheduled code place orders', () => {
+      expect(placesOrders({ ...scripted, placesOrders: true })).toBe(true)
+      expect(placesOrders({ ...scripted, placesOrders: true, trigger: 'webhook' })).toBe(false)
+      expect(placesOrders({ ...newDraft(), placesOrders: true })).toBe(false)
+    })
+
+    it('runs a check on a schedule, with the page it watches and no code', () => {
+      const watching = {
+        ...newDraft(),
+        runKind: 'check' as const,
+        trigger: 'webhook' as const,
+        checkType: 'url' as const,
+        url: ' https://example.com/notices ',
+        code: 'left over',
+      }
+
+      const values = valuesOf(watching)
+
+      expect(values).toMatchObject({
+        kind: 'check',
+        trigger: 'schedule',
+        check: { type: 'url', url: 'https://example.com/notices' },
+      })
+      expect(values).not.toHaveProperty('code')
+      expect(values.schedule).toBeDefined()
+      expect(valuesOf({ ...watching, checkType: 'code', code })).toMatchObject({
+        check: { type: 'code' },
+        code,
+      })
+    })
+
+    it('reads a stored routine of each kind back unchanged', () => {
+      const approved = routine(2, {
+        kind: 'code',
+        code,
+        time_limit: 30,
+        code_approved: true,
+        options: { web_search: false, trading_enabled: true, may_trade: true },
+      })
+      const watcher = routine(3, { kind: 'check', check: { type: 'url', url: 'https://a.in/x' } })
+
+      expect(changesOf(approved, draftOf(approved))).toEqual({})
+      expect(changesOf(watcher, draftOf(watcher))).toEqual({})
+      expect(draftOf(approved)).toMatchObject({
+        runKind: 'code',
+        placesOrders: true,
+        timeLimit: 30,
+      })
+      expect(draftOf(watcher)).toMatchObject({ checkType: 'url', url: 'https://a.in/x' })
+    })
+
+    it('sends only the new code or address of a stored routine', () => {
+      const scriptedRoutine = routine(2, { kind: 'code', code })
+      const watcher = routine(3, { kind: 'check', check: { type: 'url', url: 'https://a.in/x' } })
+
+      expect(changesOf(scriptedRoutine, { ...draftOf(scriptedRoutine), code: 'print(2)' })).toEqual(
+        { code: 'print(2)' }
+      )
+      expect(changesOf(watcher, { ...draftOf(watcher), url: 'https://a.in/y' })).toEqual({
+        check: { type: 'url', url: 'https://a.in/y' },
+      })
+    })
+
+    it('asks to confirm the code when it would place orders with code not yet confirmed', () => {
+      const trading = { ...scripted, placesOrders: true }
+      const approved = routine(2, {
+        kind: 'code',
+        code,
+        code_approved: true,
+        options: { web_search: false, trading_enabled: true, may_trade: true },
+      })
+
+      expect(confirmsCode(null, trading)).toBe(true)
+      expect(confirmsCode(null, scripted)).toBe(false)
+      expect(confirmsCode(approved, draftOf(approved))).toBe(false)
+      expect(confirmsCode(approved, { ...draftOf(approved), code: 'print(2)' })).toBe(true)
+      expect(confirmsCode({ ...approved, code_approved: false }, draftOf(approved))).toBe(true)
+    })
   })
 })

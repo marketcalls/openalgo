@@ -1,7 +1,7 @@
 import type { Routine } from '@/api/agent'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
-import { problemOf, stateOf, statusLine } from '@/lib/agent/automations'
+import { problemOf, ruleLine, stateOf, statusLine } from '@/lib/agent/automations'
 import { cn } from '@/lib/utils'
 import { StatusMark } from './parts'
 
@@ -59,11 +59,7 @@ export function AutomationList({
                   {routine.name}
                 </span>
               </Button>
-              <p className="text-sm text-foreground">
-                {routine.options.may_trade
-                  ? `${routine.described}. Trades on its own`
-                  : routine.described}
-              </p>
+              <p className="text-sm text-foreground">{ruleLine(routine)}</p>
               <p className="text-xs text-muted-foreground">{statusLine(routine)}</p>
               {problem ? <p className="mt-1 text-xs text-destructive">{problem}</p> : null}
               {refusal ? (

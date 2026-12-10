@@ -1,6 +1,6 @@
 import { Loader2, Pause, Pencil, Play, RotateCcw, Trash2, X } from 'lucide-react'
 import { useState } from 'react'
-import type { Routine } from '@/api/agent'
+import type { Routine, RoutineOrderCall, RoutineRun } from '@/api/agent'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -17,10 +17,15 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   aiRunsLine,
+  checkLine,
   comesDueLine,
   comesDuePastLimit,
+  durationLabel,
   istWhen,
+  KIND_WORD,
   nextTimesLabel,
+  orderLines,
+  placesOrders,
   problemOf,
   runFailed,
   runLine,
@@ -36,6 +41,7 @@ import { CopyButton } from '../config/CopyButton'
 import { GroupHeading, StatusMark } from './parts'
 
 const RUNS_SHOWN = 10
+const DEFAULT_TIME_LIMIT = 60
 
 export interface PanelActions {
   /** Its switch, as asked while a change is on its way. */
@@ -63,7 +69,7 @@ interface AutomationPanelProps extends PanelActions {
   onClose?: () => void
 }
 
-/** One automation's card: its rule, next runs, AI runs today, address, recent runs and actions. */
+/** One automation's card: its rule, what runs, next runs, AI runs today, address, last output, recent runs and actions. */
 export function AutomationPanel(props: AutomationPanelProps) {
   const { routine, address, onAddressDone, onClose } = props
   const state = stateOf(routine)
@@ -86,13 +92,17 @@ export function AutomationPanel(props: AutomationPanelProps) {
           <StatusMark state={state} />
           <span className="font-medium">{STATE_WORD[state]}</span>
           {problem ? <span className="text-destructive">{problem}</span> : null}
+          <Badge variant="outline">{KIND_WORD[routine.kind]}</Badge>
+          {placesOrders(routine) ? <Badge variant="outline">Places orders</Badge> : null}
         </div>
         <When routine={routine} />
-        <section aria-label="AI runs" className="space-y-1">
-          <GroupHeading>AI runs</GroupHeading>
-          <p className="text-sm tabular-nums">{aiRunsLine(routine)}</p>
-          <AiRunsNote routine={routine} />
-        </section>
+        {routine.kind === 'code' ? null : (
+          <section aria-label="AI runs" className="space-y-1">
+            <GroupHeading>AI runs</GroupHeading>
+            <p className="text-sm tabular-nums">{aiRunsLine(routine)}</p>
+            <AiRunsNote routine={routine} />
+          </section>
+        )}
         <Settings routine={routine} />
         {routine.trigger === 'webhook' ? (
           <AddressSection
@@ -102,10 +112,8 @@ export function AutomationPanel(props: AutomationPanelProps) {
             onReplace={props.onReplaceAddress}
           />
         ) : null}
-        <section aria-label="Instructions" className="space-y-1">
-          <GroupHeading>Each run is asked</GroupHeading>
-          <p className="text-sm leading-relaxed break-words whitespace-pre-wrap">{routine.task}</p>
-        </section>
+        <WhatRuns routine={routine} />
+        {routine.kind === 'ai' ? null : <LastOutput run={routine.last_run} />}
         <RecentRuns routineId={routine.id} onOpenChat={props.onOpenChat} />
         {props.refusal ? (
           <p role="alert" className="text-sm text-destructive">
@@ -133,7 +141,93 @@ function AiRunsNote({ routine }: { routine: Routine }) {
       </p>
     )
   }
+  if (routine.kind === 'check') {
+    return (
+      <p className="text-xs text-muted-foreground">
+        Only runs where its check wakes the bot count; the check itself is free. Run now is not
+        counted.
+      </p>
+    )
+  }
   return <p className="text-xs text-muted-foreground">Run now is not counted.</p>
+}
+
+function CodeBlock({ code }: { code: string }) {
+  return (
+    <pre className="max-h-60 overflow-auto rounded-lg border bg-muted p-3 font-mono text-xs leading-relaxed whitespace-pre">
+      {code}
+    </pre>
+  )
+}
+
+/** The code it runs, the check it makes, and what its bot is asked. */
+function WhatRuns({ routine }: { routine: Routine }) {
+  const task = routine.task ? (
+    <p className="text-sm leading-relaxed break-words whitespace-pre-wrap">{routine.task}</p>
+  ) : null
+  if (routine.kind === 'code') {
+    return (
+      <section aria-label="Its code" className="space-y-2">
+        <GroupHeading>Its code</GroupHeading>
+        {task}
+        <CodeBlock code={routine.code ?? ''} />
+      </section>
+    )
+  }
+  return (
+    <>
+      {routine.kind === 'check' ? (
+        <section aria-label="Its check" className="space-y-2">
+          <GroupHeading>Its check</GroupHeading>
+          <p className="text-sm break-words">{checkLine(routine)}</p>
+          {routine.check?.type === 'code' ? <CodeBlock code={routine.code ?? ''} /> : null}
+        </section>
+      ) : null}
+      <section aria-label="Instructions" className="space-y-1">
+        <GroupHeading>
+          {routine.kind === 'check'
+            ? 'When the check wakes it, the bot is asked'
+            : 'Each run is asked'}
+        </GroupHeading>
+        {task}
+      </section>
+    </>
+  )
+}
+
+function OrderList({ orders }: { orders: readonly RoutineOrderCall[] }) {
+  return (
+    <ul aria-label="Orders" className="space-y-1">
+      {orderLines(orders).map(({ key, line, refused }) => (
+        <li key={key} className={cn('text-xs break-words', refused && 'text-destructive')}>
+          {line}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** What its newest run printed, wrote to stderr, took and ordered. */
+function LastOutput({ run }: { run: RoutineRun | null }) {
+  if (!run) return null
+  if (!run.output && !run.errors && run.orders.length === 0 && run.duration_ms === null) return null
+  const took = run.duration_ms === null ? '' : `, in ${durationLabel(run.duration_ms)}`
+  return (
+    <section aria-label="Last output" className="space-y-2">
+      <GroupHeading>{`Last output, ${istWhen(run.scheduled_for)}${took}`}</GroupHeading>
+      {run.output ? (
+        <CodeBlock code={run.output} />
+      ) : (
+        <p className="text-sm text-muted-foreground">It printed nothing.</p>
+      )}
+      {run.errors ? (
+        <pre className="max-h-40 overflow-auto rounded-lg border p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap text-destructive">
+          {run.errors}
+        </pre>
+      ) : null}
+      {run.orders.length > 0 ? <OrderList orders={run.orders} /> : null}
+    </section>
+  )
 }
 
 function When({ routine }: { routine: Routine }) {
@@ -168,13 +262,23 @@ function NextTimes({ times }: { times: readonly string[] }) {
   )
 }
 
-function Settings({ routine }: { routine: Routine }) {
+function settingWords(routine: Routine): string[] {
   const { options } = routine
-  const shown = [
+  if (routine.kind === 'code') {
+    return [
+      ...(placesOrders(routine) ? [] : ['Places no orders']),
+      `Stops after ${routine.time_limit ?? DEFAULT_TIME_LIMIT} s`,
+    ]
+  }
+  return [
     options.web_search ? 'Searches the web' : 'No web search',
     options.trading_enabled ? 'May offer orders' : 'Offers no orders',
     ...(options.may_trade ? ['Trades on its own'] : []),
   ]
+}
+
+function Settings({ routine }: { routine: Routine }) {
+  const shown = settingWords(routine)
   return (
     <section aria-label="Settings" className="space-y-2">
       <GroupHeading>Settings</GroupHeading>
@@ -281,12 +385,13 @@ function RecentRuns({
             const chat = run.conversation_id
             return (
               <li key={run.id} className="flex items-center justify-between gap-2 text-sm">
-                <span className={cn('min-w-0', runFailed(run) && 'text-destructive')}>
+                <div className={cn('min-w-0', runFailed(run) && 'text-destructive')}>
                   {runLine(run)}
                   {run.outcome && run.status !== 'started' ? (
                     <span className="block text-xs text-muted-foreground">{run.outcome}</span>
                   ) : null}
-                </span>
+                  {run.orders.length > 0 ? <OrderList orders={run.orders} /> : null}
+                </div>
                 {chat !== null ? (
                   <Button
                     type="button"

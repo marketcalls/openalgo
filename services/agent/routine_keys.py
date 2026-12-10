@@ -4,7 +4,7 @@ A run's script gets ``OPENALGO_API_KEY`` set to a run key, never the account's
 API key. A run key works on ``/api/v1`` only, only while its run lasts, and
 only for what its run may do: reading the market and the account always;
 placing, changing and cancelling orders only when the routine may place them
-(``routine_kinds.may_place_orders``), at most
+(``routine_kinds.order_refusal``), at most
 :data:`routine_trading.CALLS_PER_RUN` order calls in a run. Endpoints the
 device gate keeps from devices (the analyzer switch, alerts, bot settings) are
 refused, and so are the strategy module's start and stop.

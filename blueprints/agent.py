@@ -4045,7 +4045,10 @@ def list_bot_routines(bot_ref: str):
 def create_bot_routine(bot_ref: str):
     """Make a routine for a bot: ``{name, task, trigger?, schedule or event, enabled?, options?}``.
 
-    A webhook routine's answer carries its ``address``, the one time it is shown.
+    ``kind`` is ``ai``, ``code`` or ``check``, with its ``code``, ``check`` and
+    ``time_limit``; ``confirm_code``, the code as the trader read it, lets a code
+    routine place orders. A webhook routine's answer carries its ``address``, the
+    one time it is shown.
     """
     username = _current_user()
     if not username:
@@ -4074,7 +4077,10 @@ def create_bot_routine(bot_ref: str):
 @check_session_validity
 @_api_limit
 def change_routine(routine_id: int):
-    """Change a routine's name, task, schedule or event, switch or options."""
+    """Change a routine's name, task, schedule or event, switch, options, code, check or time limit.
+
+    New code turns Places orders off unless ``confirm_code`` is that code.
+    """
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)

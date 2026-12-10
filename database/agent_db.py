@@ -775,7 +775,7 @@ class AgRoutine(Base):
     SECURITY: a code routine's run may place orders only while ``options``
     has ``may_trade`` and ``approved_code`` is the digest of ``code`` as it is
     now, so a change to the code stops its orders until the trader reads the
-    new code and confirms it (``routine_kinds.may_place_orders``).
+    new code and confirms it (``routine_kinds.order_refusal``).
     """
 
     __tablename__ = "ag_routine"
