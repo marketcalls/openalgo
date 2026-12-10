@@ -69,12 +69,16 @@ jobs:
 
   # Backend tests (CI-safe subset - no broker credentials needed)
   # Matrixed across every Python the project supports (pyproject requires-python >=3.12).
+  # The whole list takes about 15 minutes in one job, so each Python runs it
+  # in parts at once; scripts/ci_part.py picks each part's files.
   backend-test:
+    name: backend-test (${{ matrix.python-version }}, part ${{ matrix.part }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.12", "3.13", "3.14"]
+        part: ["1/2", "2/2"]
     steps:
       - uses: actions/checkout@v6
       - uses: astral-sh/setup-uv@v7
@@ -84,8 +88,10 @@ jobs:
       - run: uv sync
       - name: Run CI-safe tests
         run: |
+          uv run python scripts/ci_part.py "${{ matrix.part }}" \
           uv run pytest test/test_log_location.py test/test_navigation_update.py \
             test/test_lint_changed.py \
+            test/test_ci_part.py \
             test/test_history_service_source_validation.py \
             test/test_historify_custom_timeframes.py \
             test/test_gthread_historify_writes.py \
@@ -398,9 +404,14 @@ jobs:
   # Eventlet is installed here too so the lifecycle and compatibility proofs
   # execute rather than skip on the default production worker.
   gthread-migration:
+    name: gthread-migration (part ${{ matrix.part }})
     needs: backend-lint
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["1/2", "2/2"]
     steps:
       - uses: actions/checkout@v6
       - uses: astral-sh/setup-uv@v7
@@ -410,7 +421,9 @@ jobs:
       - run: uv sync
       - run: uv pip install "gunicorn>=25.0,<26" "eventlet==0.41.2"
       - name: Run every gthread migration test file
-        run: .venv/bin/python -m pytest test/test_gthread_*.py -o addopts="" --timeout=120 -rs
+        run: >-
+          .venv/bin/python scripts/ci_part.py "${{ matrix.part }}"
+          .venv/bin/python -m pytest test/test_gthread_*.py -o addopts="" --timeout=120 -rs
 
   # Windows (development installs), macOS and native Linux ARM64 run the
   # portable runtime, lifecycle, session, shutdown and sandbox money tests,
@@ -419,6 +432,7 @@ jobs:
   # each. Shell launcher/systemd/Docker tests stay in the Linux migration job.
   # The ARM64 cell installs eventlet so the default-worker cases run.
   gthread-platforms:
+    name: gthread-platforms (${{ matrix.runner }}, part ${{ matrix.part }})
     needs: backend-lint
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -426,12 +440,16 @@ jobs:
       fail-fast: false
       matrix:
         runner: [windows-latest, macos-latest, ubuntu-24.04-arm]
+        part: ["1/3", "2/3", "3/3"]
     steps:
       - uses: actions/checkout@v6
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
           python-version: "3.12"
+          # Downloading the wheels a pruned cache leaves out sometimes takes
+          # the Windows runner over two minutes; restoring them takes seconds.
+          prune-cache: ${{ runner.os != 'Windows' }}
       - run: uv sync
       - name: Install the default worker on Linux ARM64
         if: runner.os == 'Linux'
@@ -446,6 +464,7 @@ jobs:
           [tiktoken.get_encoding(name) for name in ('p50k_base', 'cl100k_base', 'o200k_base')]"
       - name: Portable runtime and concurrency tests
         run: >-
+          uv run --no-sync python scripts/ci_part.py "${{ matrix.part }}"
           uv run --no-sync python -m pytest
           test/test_gthread_foundation_runtime.py
           test/test_gthread_foundation_lifecycle.py
@@ -715,7 +734,10 @@ jobs:
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
+      # test:coverage runs the same tests and fails on a failing one, so Node
+      # 22 runs them once. Node 24 also runs them without coverage.
       - run: npm run test:run
+        if: matrix.node-version != '22'
       - run: npm run test:coverage
       - uses: actions/upload-artifact@v6
         with:
