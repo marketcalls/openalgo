@@ -871,6 +871,11 @@ def _paths_key(cli_paths: Mapping[str, str] | None) -> tuple[tuple[str, str], ..
     return tuple(sorted((kind, path) for kind, path in (cli_paths or {}).items() if path))
 
 
+def saved_cli_paths(settings: Mapping[str, Mapping[str, Any]]) -> dict[str, str]:
+    """``{kind: path}`` for the engines whose ``agent_db.engine_settings`` row saves a path."""
+    return {kind: saved["cli_path"] for kind, saved in settings.items() if saved.get("cli_path")}
+
+
 def unavailable_reason(spec: EngineSpec, platform: str | None = None) -> str | None:
     """Why ``spec`` cannot run on this platform at all (no vendor installer), or None."""
     if spec.install.step_for(platform or current_platform()) is not None:

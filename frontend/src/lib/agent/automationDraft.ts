@@ -1,5 +1,6 @@
 import type {
   Routine,
+  RoutineCheck,
   RoutineEventName,
   RoutineSchedule,
   RoutineScheduleWords,
@@ -21,8 +22,38 @@ export const PRESETS: ReadonlyArray<{ preset: Preset; label: string }> = [
   { preset: 'custom', label: 'Custom' },
 ]
 
-/** What each run does. A turn of its bot is the only kind so far. */
+/** What each run does: a turn of its bot, its own Python, or a check that wakes the bot. */
 export type RunKind = Routine['kind']
+
+export const RUN_KINDS: ReadonlyArray<{ kind: RunKind; label: string; hint: string }> = [
+  {
+    kind: 'code',
+    label: 'Code',
+    hint: 'Python runs on its own, no AI. What it prints is sent to you.',
+  },
+  {
+    kind: 'ai',
+    label: 'AI',
+    hint: 'The bot does the task each run: judgement, news, web research.',
+  },
+  {
+    kind: 'check',
+    label: 'Check then AI',
+    hint: 'A free check runs first; the bot wakes only when it finds something.',
+  },
+]
+
+/** What a check runs: Python, or a page whose words it watches. */
+export type CheckType = RoutineCheck['type']
+
+/** Seconds a run's Python may take when none is set, and the most the server allows. */
+export const TIME_LIMIT = 60
+export const MIN_TIME_LIMIT = 5
+export const MAX_TIME_LIMIT = 900
+/** Order calls one run may make, each leg of a basket counted as one. */
+export const ORDER_CALLS = 10
+/** How late a scheduled run may start and still trade on its own, or place orders from its code. */
+export const ON_TIME_MINUTES = 5
 
 export const EVERY_DAY = '1234567'
 /** A cron line's day of the month for the month's last day, whatever its length. */
@@ -74,6 +105,15 @@ export interface AutomationDraft {
   webSearch: boolean
   trading: boolean
   tradesAlone: boolean
+  /** The Python of a code routine, or of a check that runs code. */
+  code: string
+  checkType: CheckType
+  /** The page a check watches. */
+  url: string
+  /** Seconds its Python may run; 0 for {@link TIME_LIMIT}. */
+  timeLimit: number
+  /** A code routine's one trading switch: its scheduled runs place orders. */
+  placesOrders: boolean
 }
 
 export function newDraft(now: Date = new Date()): AutomationDraft {
@@ -99,6 +139,11 @@ export function newDraft(now: Date = new Date()): AutomationDraft {
     webSearch: true,
     trading: false,
     tradesAlone: false,
+    code: '',
+    checkType: 'url',
+    url: '',
+    timeLimit: 0,
+    placesOrders: false,
   }
 }
 
@@ -169,13 +214,47 @@ export function draftOf(routine: Routine, now: Date = new Date()): AutomationDra
     trading: options.trading_enabled,
     tradesAlone: options.may_trade === true,
     aiRunsPerDay: routine.ai_runs_per_day,
+    code: routine.code ?? '',
+    checkType: routine.check?.type ?? fresh.checkType,
+    url: routine.check?.type === 'url' ? routine.check.url : '',
+    timeLimit: routine.time_limit ?? 0,
+    placesOrders: routine.kind === 'code' && options.may_trade === true,
     ...(schedule ? scheduleDraft(schedule, now) : {}),
   }
 }
 
-/** Whether the draft's runs would trade on their own: a scheduled routine that may offer orders. */
+/** When the draft's runs start: a check runs on a schedule only. */
+export function triggerOf(draft: AutomationDraft): RoutineTrigger {
+  return draft.runKind === 'check' ? 'schedule' : draft.trigger
+}
+
+/** Whether the draft's runs run Python: a code routine, or a check that runs code. */
+export function runsCode(draft: AutomationDraft): boolean {
+  return draft.runKind === 'code' || (draft.runKind === 'check' && draft.checkType === 'code')
+}
+
+/** Whether the draft's code would place orders: a scheduled code routine with Places orders on. */
+export function placesOrders(draft: AutomationDraft): boolean {
+  return draft.runKind === 'code' && draft.trigger === 'schedule' && draft.placesOrders
+}
+
+/**
+ * Whether saving needs the trader to confirm the code first: it would place
+ * orders, and the code is new or not yet confirmed as it is.
+ */
+export function confirmsCode(routine: Routine | null, draft: AutomationDraft): boolean {
+  if (!placesOrders(draft)) return false
+  return !routine || !routine.code_approved || routine.code !== draft.code
+}
+
+/**
+ * Whether the draft's runs would trade on their own: a scheduled AI routine
+ * that may offer orders. The turn a check wakes never does; its orders wait for you.
+ */
 export function tradesAlone(draft: AutomationDraft): boolean {
-  return draft.trigger === 'schedule' && draft.trading && draft.tradesAlone
+  return (
+    draft.runKind === 'ai' && triggerOf(draft) === 'schedule' && draft.trading && draft.tradesAlone
+  )
 }
 
 function cronOf(draft: AutomationDraft, month: string): string {
@@ -219,23 +298,41 @@ export function scheduleOf(
   }
 }
 
+function optionsOf(draft: AutomationDraft): RoutineValues['options'] {
+  if (draft.runKind === 'code') {
+    const places = placesOrders(draft)
+    return { web_search: false, trading_enabled: places, ...(places ? { may_trade: true } : {}) }
+  }
+  return {
+    web_search: draft.webSearch,
+    trading_enabled: draft.trading,
+    ...(tradesAlone(draft) ? { may_trade: true } : {}),
+  }
+}
+
+function kindValues(draft: AutomationDraft): RoutineValues {
+  const timeLimit = draft.timeLimit > 0 ? draft.timeLimit : null
+  if (draft.runKind === 'code') return { code: draft.code, time_limit: timeLimit }
+  if (draft.runKind !== 'check') return {}
+  if (draft.checkType === 'url') return { check: { type: 'url', url: draft.url.trim() } }
+  return { check: { type: 'code' }, code: draft.code, time_limit: timeLimit }
+}
+
 /** Everything the draft saves, as a new routine is made. */
 export function valuesOf(draft: AutomationDraft): RoutineValues {
   const values: RoutineValues = {
     name: draft.name.trim(),
     task: draft.task.trim(),
-    trigger: draft.trigger,
-    options: {
-      web_search: draft.webSearch,
-      trading_enabled: draft.trading,
-      ...(tradesAlone(draft) ? { may_trade: true } : {}),
-    },
+    trigger: triggerOf(draft),
+    kind: draft.runKind,
+    ...kindValues(draft),
+    options: optionsOf(draft),
     ai_runs_per_day: draft.aiRunsPerDay,
   }
-  if (draft.trigger === 'event') {
+  if (values.trigger === 'event') {
     return { ...values, event: { on: draft.eventOn, symbol: draft.symbol.trim().toUpperCase() } }
   }
-  if (draft.trigger === 'webhook') return values
+  if (values.trigger === 'webhook') return values
   return { ...values, schedule: scheduleOf(draft) }
 }
 
@@ -256,11 +353,30 @@ export function changesOf(routine: Routine, draft: AutomationDraft): RoutineValu
   if (!same(after.schedule, before.schedule)) changes.schedule = after.schedule
   if (!same(after.event, before.event)) changes.event = after.event
   if (!same(after.options, before.options)) changes.options = after.options
+  if (after.code !== before.code) changes.code = after.code
+  if (!same(after.check, before.check)) changes.check = after.check
+  if (after.time_limit !== before.time_limit) changes.time_limit = after.time_limit
   if (after.ai_runs_per_day !== routine.ai_runs_per_day) {
     changes.ai_runs_per_day = after.ai_runs_per_day
   }
   if (changes.schedule && routine.done) changes.enabled = true
   return changes
+}
+
+const NO_CODE = 'Write the code it runs.'
+
+/** What saving the draft does: refuse it, close with nothing to save, ask to confirm its code, or save. */
+export type SaveStep =
+  | { step: 'refuse'; message: string }
+  | { step: 'nothing' }
+  | { step: 'confirm'; values: RoutineValues }
+  | { step: 'save'; values: RoutineValues }
+
+export function saveStep(routine: Routine | null, draft: AutomationDraft): SaveStep {
+  if (runsCode(draft) && !draft.code.trim()) return { step: 'refuse', message: NO_CODE }
+  const values = routine ? changesOf(routine, draft) : valuesOf(draft)
+  if (Object.keys(values).length === 0) return { step: 'nothing' }
+  return { step: confirmsCode(routine, draft) ? 'confirm' : 'save', values }
 }
 
 /** Turns weekday `day` (`1` Monday to `7` Sunday) on or off in `days`, kept in order. */

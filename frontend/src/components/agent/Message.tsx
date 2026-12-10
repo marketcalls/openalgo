@@ -62,10 +62,11 @@ import type { ConfirmRequirement, MessageOrigin } from '@/api/agent'
 import { isMcpActionRequirement } from '@/api/agentMcp'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { isRoutineCodeRequirement, isRoutineResumeRequirement } from '@/lib/agent/automations'
 import type { AgentEngineRequest } from '@/lib/agent/engineRequests'
 import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
 import { turnMedia } from '@/lib/agent/media'
-import { openingParts } from '@/lib/agent/openings'
+import { CODE_OUTPUT, openingParts } from '@/lib/agent/openings'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { cn } from '@/lib/utils'
@@ -80,6 +81,7 @@ import { MediaItems } from './MediaItems'
 import { MessageActions } from './MessageActions'
 import { MessageEditor } from './MessageEditor'
 import { QuestionCard } from './QuestionCard'
+import { RoutineCodeRequest, RoutineResumeRequest } from './RoutineCodeRequest'
 import { ToolTimeline } from './ToolTimeline'
 import { UsageBadge } from './UsageBadge'
 import { VizBlock } from './viz/VizBlock'
@@ -444,6 +446,18 @@ function PendingConfirm({
               key={requirement.id || requirement.tool_call_id}
               args={requirement.args ?? {}}
             />
+          ) : isRoutineCodeRequirement(requirement) ? (
+            <RoutineCodeRequest
+              key={requirement.id || requirement.tool_call_id}
+              args={requirement.args ?? {}}
+              missing={requirement.missing ?? []}
+            />
+          ) : isRoutineResumeRequirement(requirement) ? (
+            <RoutineResumeRequest
+              key={requirement.id || requirement.tool_call_id}
+              args={requirement.args ?? {}}
+              missing={requirement.missing ?? []}
+            />
           ) : (
             <RequestedCall
               key={requirement.id || requirement.tool_call_id}
@@ -540,7 +554,8 @@ export const Message = memo(function Message({
 
   if (message.role === 'user' && message.origin) {
     const Icon = OPENING_ICONS[message.origin]
-    const { line, detail } = openingParts(message.origin, message.content)
+    const { line, detail, source } = openingParts(message.origin, message.content)
+    const printed = source === CODE_OUTPUT
     return (
       <div
         className={cn('px-4 text-xs text-muted-foreground', className)}
@@ -551,8 +566,10 @@ export const Message = memo(function Message({
           <span className="min-w-0 break-words">{line}</span>
         </div>
         {detail ? (
-          <details className="mx-auto mt-1 max-w-[85%]">
-            <summary className="cursor-pointer text-center">What started it</summary>
+          <details className="mx-auto mt-1 max-w-[85%]" open={printed}>
+            <summary className="cursor-pointer text-center">
+              {printed ? 'What its code printed' : 'What started it'}
+            </summary>
             <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted/60 p-2 font-mono text-[11px]">
               {detail}
             </pre>

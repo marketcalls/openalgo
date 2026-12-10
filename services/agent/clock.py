@@ -5,9 +5,10 @@ lost when OpenAlgo stops; a row it was starting when OpenAlgo stopped is failed
 at the next start, never started twice. Each tick checks the price watches
 first, so a watch met now starts its turn in the same tick. A webhook call or
 an event that records a routine run rings the bell, so that run starts at once
-rather than on the next tick. At start it also listens for order updates and
-the events routines wait on, and settles the watches on orders that ended while
-OpenAlgo was not running.
+rather than on the next tick. Each tick also starts the safety Test of an engine
+whose program changed since it passed (``services.agent.engines.retest``). At
+start it also listens for order updates and the events routines wait on, and
+settles the watches on orders that ended while OpenAlgo was not running.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from services.agent import (
     routines,
     watches,
 )
+from services.agent.engines import retest as engine_retest
 from services.agent.unattended import TurnStarter
 from utils.db_sessions import session_cleanup
 from utils.logging import get_logger
@@ -54,6 +56,10 @@ def tick(
             work(start_turn, now_utc)
         except Exception:
             logger.exception("The agent clock's tick failed")
+    try:
+        engine_retest.check()
+    except Exception:
+        logger.exception("The agent clock's engine check failed")
 
 
 def start(app: Flask, start_turn: TurnStarter) -> bool:

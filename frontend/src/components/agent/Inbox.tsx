@@ -8,6 +8,7 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 import type { BotListing, InboxLine } from '@/api/agent'
 import { isConnectorPage } from '@/components/agent/config/mcpConnectors'
+import { sectionPath } from '@/components/agent/config/sections'
 import { Button } from '@/components/ui/button'
 import {
   Sheet,
@@ -24,6 +25,15 @@ const KIND_LABELS: Record<InboxLine['kind'], string | null> = {
   result: null,
   approval: 'Waits on you',
   failed: 'Could not start',
+}
+
+const ENGINES_PAGE = sectionPath('engines')
+
+/** The OpenAlgo page a line links to and what the link says, for the pages a line may name. */
+function pageLink(link: string | null | undefined): { to: string; text: string } | null {
+  if (link === ENGINES_PAGE) return { to: link, text: 'Open the engine settings' }
+  if (isConnectorPage(link)) return { to: link, text: "Open the connector's page" }
+  return null
 }
 
 interface InboxButtonProps {
@@ -155,6 +165,7 @@ interface InboxRowProps {
 
 function InboxRow({ line, sender, busy, onOpen, onFollow, onClear }: InboxRowProps) {
   const label = KIND_LABELS[line.kind]
+  const page = pageLink(line.link)
   const unread = line.read_at === null
   const chat = line.conversation_id
   const body = (
@@ -205,13 +216,13 @@ function InboxRow({ line, sender, busy, onOpen, onFollow, onClear }: InboxRowPro
           {body}
         </button>
       )}
-      {isConnectorPage(line.link) ? (
+      {page ? (
         <Link
-          to={line.link}
+          to={page.to}
           onClick={onFollow}
           className="mx-4 -mt-1 mb-2.5 ml-7 inline-block text-xs font-medium underline underline-offset-4"
         >
-          Open the connector's page
+          {page.text}
         </Link>
       ) : null}
       <Button

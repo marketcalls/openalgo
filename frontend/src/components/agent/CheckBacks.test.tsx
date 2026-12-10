@@ -112,4 +112,24 @@ describe('an opening the server wrote, in the thread', () => {
     ).toBeInTheDocument()
     expect(screen.queryByRole('button')).toBeNull()
   })
+
+  it("shows what a code run printed open, as the routine's text and not the bot's", () => {
+    const run = createAgentMessage(
+      'user',
+      [
+        '[Routine] Desk, the run for 15:35 IST on Mon 7 Dec. Its code ran.',
+        '',
+        '<outside_event source="code" trust="outside" routine="Desk">',
+        'NIFTY closed above 24000',
+        '</outside_event>',
+      ].join('\n'),
+      { origin: 'routine' }
+    )
+    render(<Message message={run} onEdit={vi.fn()} />)
+
+    const printed = screen.getByText('NIFTY closed above 24000')
+    expect(printed).toBeVisible()
+    expect(printed.closest('details')).toHaveAttribute('open')
+    expect(screen.getByText('What its code printed')).toBeInTheDocument()
+  })
 })
