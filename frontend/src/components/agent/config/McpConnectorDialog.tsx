@@ -45,7 +45,14 @@ import {
   type SkippedServer,
   sameConnectorAddress,
 } from './mcpPaste'
-import { ownClientOf, type SignInDraft, signInDraftProblem } from './mcpSignInDraft'
+import {
+  type ClientOffer,
+  defaultClient,
+  ownClientOf,
+  type SignInDraft,
+  signInDraftProblem,
+  usesClientDocument,
+} from './mcpSignInDraft'
 import { useSignInTold } from './mcpSignInTold'
 
 const MAX_TITLE = 80
@@ -154,15 +161,24 @@ function headerValues(rows: HeaderDraft[]): Record<string, string> {
   )
 }
 
+function offerOf(probe: McpProbe): ClientOffer {
+  return {
+    registration: probe.registration,
+    clientDocument: probe.client_id_metadata_document,
+    clientDocumentReady: probe.client_document_ready,
+  }
+}
+
 function detailsFrom(probe: McpProbe, pasted: PastedConnector | null): Details {
   const headers = pasted ? headersFromPaste(pasted.headers) : []
-  const method = headers.length > 0 && probe.detected !== 'oauth' ? 'header' : probe.detected
+  const signsIn = probe.detected === 'oauth' || probe.detected === 'auto'
+  const method = headers.length > 0 && !signsIn ? 'header' : probe.detected
   return {
     title: (pasted?.title || probe.name).slice(0, MAX_TITLE),
     useFor: pasted?.useFor ?? '',
     signIn: {
       method,
-      client: probe.registration ? 'register' : 'own',
+      client: defaultClient(offerOf(probe)),
       clientId: '',
       clientSecret: '',
       headers,
@@ -182,6 +198,7 @@ function bodyOf(probe: McpProbe, details: Details): McpConnectorAdd {
     auth_method: signIn.method,
     ...(signIn.method === 'oauth' && details.later ? { sign_in_later: true } : {}),
     ...(client ? { client } : {}),
+    ...(usesClientDocument(signIn) ? { client_id_metadata_document: true } : {}),
   }
 }
 
@@ -474,7 +491,8 @@ function StepTwo({
         draft={details.signIn}
         update={(patch) => update({ signIn: { ...details.signIn, ...patch } })}
         host={probe.host}
-        registration={probe.registration}
+        offer={offerOf(probe)}
+        autoConnect={probe.client_credentials}
         disabled={busy}
         detected={probe.detected}
       />

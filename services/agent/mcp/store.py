@@ -62,6 +62,7 @@ from utils.logging import get_logger
 logger = get_logger(__name__)
 
 __all__ = [
+    "AUTH_AUTO",
     "AUTH_HEADER",
     "AUTH_METHODS",
     "AUTH_NONE",
@@ -123,7 +124,10 @@ KEY_PATTERN = re.compile(r"\A[a-z][a-z0-9_]{1,31}\Z")
 AUTH_OAUTH = "oauth"
 AUTH_HEADER = "header"
 AUTH_NONE = "none"
-AUTH_METHODS: tuple[str, ...] = (AUTH_OAUTH, AUTH_HEADER, AUTH_NONE)
+#: Auto-connect: OpenAlgo gets its own access with a client ID and secret the
+#: trader created at the service. No one signs in.
+AUTH_AUTO = "auto"
+AUTH_METHODS: tuple[str, ...] = (AUTH_OAUTH, AUTH_HEADER, AUTH_NONE, AUTH_AUTO)
 
 #: Keys no custom connector may take: OpenAlgo's own MCP server and NSE's two.
 #: Every loaded module server key is refused too, by :func:`_taken_keys`.
@@ -187,14 +191,14 @@ class ConnectorRow:
 
     @property
     def signs_in(self) -> bool:
-        """Whether the connector may sign in with OAuth once its server asks.
+        """Whether the connector sends OAuth access it holds: a sign-in or Auto-connect.
 
         Security invariant: never while one of its own headers carries a key,
         so a bearer token is never sent beside a key the trader saved.
         """
         keyed = any(is_credential_header(name) for name in self.header_names)
         if self.auth_method is not None:
-            return self.auth_method == AUTH_OAUTH and not keyed
+            return self.auth_method in (AUTH_OAUTH, AUTH_AUTO) and not keyed
         return not keyed
 
     @property
@@ -574,16 +578,22 @@ def _check_header_value(name: str, value: Any) -> str:
     return value
 
 
-#: Why a connector that signs in with OAuth takes no header that carries a key.
+#: Why a connector that sends OAuth access takes no header that carries a key.
 KEY_WITH_OAUTH = (
     "This connector signs in with OAuth, so it sends no key of its own. To use an API key "
     "instead, switch to API key on its Configuration tab."
 )
+KEY_WITH_AUTO = (
+    "This connector gets its own access with Auto-connect, so it sends no key of its own. To "
+    "use an API key instead, switch to API key on its Configuration tab."
+)
 
 
 def _refuse_key_with_oauth(method: str | None, names: Iterable[str]) -> None:
-    if method == AUTH_OAUTH and any(is_credential_header(name) for name in names):
-        raise StoreError(KEY_WITH_OAUTH, 409)
+    if method not in (AUTH_OAUTH, AUTH_AUTO):
+        return
+    if any(is_credential_header(name) for name in names):
+        raise StoreError(KEY_WITH_OAUTH if method == AUTH_OAUTH else KEY_WITH_AUTO, 409)
 
 
 def check_headers(raw: Any, *, saved: Sequence[str] = ()) -> dict[str, str | None]:
@@ -809,7 +819,7 @@ def _check_auth_method(raw: Any) -> str | None:
     if raw is None:
         return None
     if raw not in AUTH_METHODS:
-        raise StoreError("The sign-in method must be oauth, header or none.")
+        raise StoreError("The sign-in method must be oauth, auto, header or none.")
     return str(raw)
 
 
