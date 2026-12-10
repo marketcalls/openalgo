@@ -49,6 +49,22 @@ FNO_EXCHANGES: set[str] = {
     EXCHANGE_NCO,
 } | CRYPTO_EXCHANGES
 
+# The underlyings of the index futures and options listed on NFO and BFO, as the
+# master contract names them. Every other contract there is a stock derivative.
+INDEX_DERIVATIVE_UNDERLYINGS: frozenset[str] = frozenset(
+    {
+        "NIFTY",
+        "BANKNIFTY",
+        "FINNIFTY",
+        "MIDCPNIFTY",
+        "NIFTYNXT50",
+        "NIFTYFPI",
+        "SENSEX",
+        "BANKEX",
+        "SENSEX50",
+    }
+)
+
 VALID_EXCHANGES = [
     EXCHANGE_NSE,
     EXCHANGE_NFO,

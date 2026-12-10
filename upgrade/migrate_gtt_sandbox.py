@@ -1,8 +1,8 @@
 #!/usr/bin/env python
 """
-Sandbox GTT + CAS Close Migration Script for OpenAlgo
+Sandbox GTT Migration Script for OpenAlgo
 
-Covers three schema changes that ship together with sandbox GTT support:
+Covers two schema changes that ship together with sandbox GTT support:
 
 1. ``sandbox_gtt_legs.trigger_direction`` - which way the market must move for
    a leg to fire. Direction is a property of the trigger's role, not of the
@@ -18,18 +18,14 @@ Covers three schema changes that ship together with sandbox GTT support:
    so a process that dies between the two cannot re-arm a GTT that already
    fired. The index is unique so a replayed claim cannot create a second order.
 
-3. NFO/BFO market close 15:30 -> 15:40. SEBI's Closing Auction Session
-   (circular HO/47/11/11(3)2025-MRD-POD2/I/2765/2026, effective 2026-08-03)
-   pauses continuous trading in the equity cash segment at 15:15 and derives
-   its close by auction, while the derivatives segment keeps trading to roughly
-   15:40. Only rows still holding the old 15:30 close are moved, so an
-   administrator who has set their own timing is not overwritten.
-
-All three are also applied automatically at startup, so an installation that
+Both are also applied automatically at startup, so an installation that
 simply restarts is upgraded. This script exists so the change can be applied
 and inspected on its own, the way the rest of the upgrade tooling works.
 
 Every step is idempotent: running it twice changes nothing the second time.
+
+The NFO and BFO close is not moved here: migrate_fo_close_dec_2026.py moves
+every close OpenAlgo has seeded before, 15:30 included, to the current one.
 
 Usage:
     cd upgrade
@@ -55,11 +51,6 @@ from sqlalchemy import create_engine, text  # noqa: E402
 load_dotenv()
 
 SANDBOX_DATABASE_URL = os.getenv("SANDBOX_DATABASE_URL", "sqlite:///db/sandbox.db")
-DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///db/openalgo.db")
-
-OLD_FO_CLOSE_MS = (15 * 3600 + 30 * 60) * 1000  # 15:30
-NEW_FO_CLOSE_MS = (15 * 3600 + 40 * 60) * 1000  # 15:40
-FO_EXCHANGES = ("NFO", "BFO")
 
 
 def _columns(conn, table):
@@ -78,7 +69,7 @@ def _table_exists(conn, table):
 
 def check_status():
     """Report what is already applied, without changing anything."""
-    print("\nSandbox GTT + CAS close migration status\n" + "=" * 44)
+    print("\nSandbox GTT migration status\n" + "=" * 44)
     applied = True
 
     sandbox = create_engine(SANDBOX_DATABASE_URL)
@@ -96,22 +87,6 @@ def check_status():
             has = "gtt_leg_id" in _columns(conn, "sandbox_orders")
             print(f"  gtt_leg_id            : {'present' if has else 'MISSING'}")
             applied = applied and has
-
-    main = create_engine(DATABASE_URL)
-    with main.connect() as conn:
-        if not _table_exists(conn, "market_timings"):
-            print("  market_timings        : table absent (seeded on first startup)")
-        else:
-            rows = conn.execute(
-                text(
-                    "SELECT exchange_code, end_time, end_offset FROM market_timings "
-                    "WHERE exchange_code IN ('NFO','BFO') ORDER BY exchange_code"
-                )
-            ).fetchall()
-            for code, end_time, end_offset in rows:
-                state = "old 15:30" if int(end_offset or 0) == OLD_FO_CLOSE_MS else "ok"
-                print(f"  {code} close            : {end_time} ({state})")
-                applied = applied and int(end_offset or 0) != OLD_FO_CLOSE_MS
 
     print("=" * 44)
     print("All changes applied." if applied else "Migration needed.")
@@ -175,45 +150,8 @@ def migrate_sandbox_columns():
     return changed
 
 
-def migrate_fo_close():
-    """Move the NFO/BFO close to 15:40, leaving customised rows alone."""
-    engine = create_engine(DATABASE_URL)
-    changed = False
-
-    with engine.connect() as conn:
-        if not _table_exists(conn, "market_timings"):
-            print("  market_timings absent; it is seeded with 15:40 on first startup")
-            return False
-
-        for code in FO_EXCHANGES:
-            row = conn.execute(
-                text(
-                    "SELECT end_offset FROM market_timings WHERE exchange_code = :c"
-                ),
-                {"c": code},
-            ).fetchone()
-            if row is None:
-                print(f"  {code}: no row; seeded on first startup")
-                continue
-            if int(row[0] or 0) != OLD_FO_CLOSE_MS:
-                print(f"  {code}: not on the old 15:30 close, left unchanged")
-                continue
-            conn.execute(
-                text(
-                    "UPDATE market_timings SET end_time = '15:40', end_offset = :e "
-                    "WHERE exchange_code = :c AND end_offset = :old"
-                ),
-                {"e": NEW_FO_CLOSE_MS, "c": code, "old": OLD_FO_CLOSE_MS},
-            )
-            conn.commit()
-            changed = True
-            print(f"  {code}: close moved 15:30 -> 15:40")
-
-    return changed
-
-
 def main():
-    parser = argparse.ArgumentParser(description="Sandbox GTT + CAS close migration")
+    parser = argparse.ArgumentParser(description="Sandbox GTT migration")
     parser.add_argument(
         "--status", action="store_true", help="Report status without changing anything"
     )
@@ -222,19 +160,17 @@ def main():
     if args.status:
         return check_status()
 
-    print("\nSandbox GTT + CAS close migration\n" + "=" * 44)
-    print(f"  Sandbox DB : {SANDBOX_DATABASE_URL}")
-    print(f"  Main DB    : {DATABASE_URL}\n")
+    print("\nSandbox GTT migration\n" + "=" * 44)
+    print(f"  Sandbox DB : {SANDBOX_DATABASE_URL}\n")
 
     try:
-        a = migrate_sandbox_columns()
-        b = migrate_fo_close()
+        changed = migrate_sandbox_columns()
     except Exception as e:
         print(f"\nMigration failed: {e}")
         return False
 
     print("=" * 44)
-    print("Migration complete." if (a or b) else "Nothing to do; already up to date.")
+    print("Migration complete." if changed else "Nothing to do; already up to date.")
     return True
 
 

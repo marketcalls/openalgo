@@ -8,6 +8,38 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Market timings: F&O closes at 15:45, an index contract at 15:30 on its expiry day
+
+- **NFO and BFO close at 15:45.** From 7 December 2026 (SEBI circular
+  HO/47/11/11(3)2025-MRD-POD2/I/23843/2026, NSE circular NSE/FAOP/77356, BSE
+  notice 20261125-25) index and stock futures and options trade to 15:45,
+  stock derivatives on their expiry day included. A new install seeds 15:45.
+  An existing install moves an NFO or BFO close still at 15:40, or at the
+  15:30 OpenAlgo seeded before August 2026, to 15:45 at startup and through
+  `upgrade/migrate_all.py` (`upgrade/migrate_fo_close_dec_2026.py`, which also
+  takes `--status`). A close an admin set under Admin, Market Timings stays as
+  it is.
+- **An index future or option stops at 15:30 on its own expiry day.** The
+  same index's later expiries trade to 15:45 that day. One helper,
+  `services/contract_session.py`, answers when a contract's session ends on a
+  day, from the market calendar and the symbol master's underlying,
+  instrument type and expiry. The sandbox settles an expiring index contract
+  at 15:30 and a stock contract at 15:45 when it settles on the expiry day,
+  and cancels open orders on the contract at the same time. The OpenScript
+  instrument record states the 15:30 window, marked special, for an index
+  contract on its expiry day.
+- **Checks that know only the exchange keep the exchange close.** Strategy
+  and flow schedules and the market status ask about NFO or BFO, not a
+  contract, so on an index expiry day they still run to 15:45.
+- **The cash closing auction runs from 15:30 to 15:45** for stocks with
+  derivatives, with the post-close session from 15:50 to 16:00. The NSE and
+  BSE close stays 15:30. The Admin, Market Timings page and the code comments
+  that described the old auction now give these times.
+- **Not changed:** the MIS square-off times, the option greeks expiry time of
+  15:30 (the end of the 15:00 to 15:30 VWAP that settles an expiring
+  contract), the unused session tables in the Zerodha and Paytm data modules,
+  and the 2026 Muhurat session.
+
 ### Agent automations: Code, AI, or Check then AI
 
 - **Choose what an automation runs.** A new automation asks first: Code, AI,

@@ -77,7 +77,7 @@ export default function NewPythonStrategy() {
   // When exchange changes, prefill the schedule with that exchange's session
   // window from the market calendar DB. Never hardcode a window here: a stale
   // constant would silently cut a strategy short (an NFO script stopped at
-  // 15:30 misses the last ten minutes of the F&O session, which runs to 15:40).
+  // 15:30 misses the last fifteen minutes of the F&O session, which runs to 15:45).
   const applyExchange = (value: string) => {
     setExchange(value)
     const session = getWindow(value)
