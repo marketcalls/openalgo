@@ -111,6 +111,7 @@ jobs:
             test/test_qty_freeze_unknown_default.py \
             test/test_migrate_qty_freeze_nov_2026.py \
             test/test_migrate_muhurat_2026.py \
+            test/test_fo_close_dec_2026.py \
             test/test_migrate_market_holidays.py \
             test/test_broker_keys.py \
             test/test_docker_nginx_oauth_discovery.py \

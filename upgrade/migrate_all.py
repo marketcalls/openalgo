@@ -82,7 +82,7 @@ MIGRATIONS = [
     ("migrate_samco_auth.py", "Samco 2FA Authentication"),
     ("migrate_zerodha_new_exchanges.py", "Zerodha NCO/GLOBAL_INDEX & GIFTNIFTY Cleanup"),
     ("add_totp_purpose_flags.py", "Per-Purpose 2FA Flags (login/MCP/reset)"),
-    ("migrate_gtt_sandbox.py", "Sandbox GTT Support & CAS F&O Close (15:40)"),
+    ("migrate_gtt_sandbox.py", "Sandbox GTT Support"),
     ("migrate_historify_drop_indexes.py", "Historify Unused Index Removal (#1779)"),
     ("migrate_historify_sequences.py", "Historify ID Sequences"),
     ("migrate_watchlist.py", "Charting Terminal Watchlists"),
@@ -106,6 +106,7 @@ MIGRATIONS = [
     ("migrate_sandbox_charges.py", "Sandbox Brokerage and Statutory Charges"),
     ("migrate_device_auth.py", "Device Sign-in (mobile and TV apps; off until Admin turns it on)"),
     ("migrate_chart_sync.py", "Chart Sync (web chart setup for devices)"),
+    ("migrate_fo_close_dec_2026.py", "NFO and BFO Close at 15:45 (7 December 2026)"),
 ]
 
 # Legacy migrations historically used non-zero exits for best-effort warnings,
