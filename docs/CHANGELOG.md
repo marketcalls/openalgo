@@ -8,6 +8,43 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent automations: one page for a bot's schedules, webhooks and events
+
+- **Routines move to an Automations page.** Open it from Automations in the
+  chat sidebar or from the Automations row in a bot's details. It shows one
+  bot at a time, with a picker to switch, and lists every schedule, webhook
+  and event routine with its rule in words, its next time and an on/off
+  switch. A one-time routine whose time has passed reads Done and has no
+  switch; edit it to pick a new time and it turns on again. When OpenAlgo
+  refuses a switch, the reason shows beside it.
+- **Each automation opens a card** with its rule, the next three times it
+  runs, its AI-run limit and how many it used today (and a line when it
+  reached the limit), its settings, its webhook address or event, its
+  instructions and its recent runs with a link to each chat. Run now, Pause,
+  Edit, Undo and Delete are on the card.
+- **Undo** puts an automation back as it was before your last change on this
+  page, once. If it changed since (in a chat, for example), or it is a
+  one-time automation whose earlier time has passed, Undo says so and
+  changes nothing.
+- **A calendar** shows the week's runs: each run at its time, and a busy day
+  (every minute in market hours, say) as one band with its count. Webhook and
+  event automations run when called, so they are not on it.
+- **The editor has presets**: every N minutes between two times, daily,
+  weekly on the days you pick, monthly on a day or the last day, yearly and
+  one time, plus Custom for words or a cron line. As you type it shows the
+  rule, the next three times and how often it comes due in a day, or one
+  sentence saying what it cannot read. It sets trading days only, a repeat
+  count and the AI-run limit. Renaming an automation or changing its
+  instructions keeps its schedule exactly as it was.
+- **Limit warnings** name an automation whose schedule comes due more often in
+  a day than its AI-run limit, or that reached its limit today, with a button
+  to raise it, and the editor warns before you save one.
+- **Cron lines read `L` as the last day of the month**, so `0 9 L * *` runs at
+  month end.
+- **Upgrade:** run `cd upgrade && uv run migrate_all.py` as usual (Docker runs
+  it at start). `migrate_agent.py` adds `undo` to `ag_routine`; existing
+  routines keep everything and start with nothing to undo.
+
 ### Agent routines: schedules to the minute, in words or cron, with a daily limit on AI runs
 
 - **A routine can run every minute.** A repeating routine now runs every 1 to

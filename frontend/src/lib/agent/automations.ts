@@ -164,6 +164,25 @@ export function limitWarnings(routines: readonly Routine[], most: number): Limit
   return warnings
 }
 
+const UNDONE_FIELD: Record<string, string> = {
+  name: 'name',
+  task: 'instructions',
+  schedule: 'schedule',
+  event: 'event',
+  enabled: 'switch',
+  options: 'settings',
+  ai_runs_per_day: 'AI run limit',
+}
+
+/** What undo puts back, in words: `its schedule and name`. */
+export function undoneFields(fields: readonly string[]): string {
+  const words = fields.flatMap((field) => UNDONE_FIELD[field] ?? [])
+  if (words.length === 0) return 'its last change'
+  const listed =
+    words.length === 1 ? words[0] : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`
+  return `its ${listed}`
+}
+
 /** How often a schedule comes due on a day it runs, before it is saved. */
 export function runsPerDayLine(runsPerDay: number, once: boolean): string {
   if (once) return 'Runs once.'
