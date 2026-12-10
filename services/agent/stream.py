@@ -1261,10 +1261,9 @@ def _display_args(
     raw = getattr(execution, "tool_args", None)
     if name == MCP_ACTION_TOOL:
         return approval_arguments(raw)
-    if name == routine_tools.CODE_TOOL:
-        return routine_tools.approval_arguments(raw, chat)
-    if name == routine_tools.RESUME_TOOL:
-        return routine_tools.resume_arguments(raw, chat)
+    view = routine_tools.APPROVAL_VIEWS.get(name)
+    if view is not None:
+        return view(raw, chat)
     return _safe_args(raw), []
 
 

@@ -25,7 +25,7 @@ through ``routine_resume``, which waits for the trader's approval
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -574,3 +574,11 @@ def resume_arguments(tool_args: Any, chat: object = None) -> tuple[dict[str, Any
         "orders": orders,
     }
     return shown, missing
+
+
+#: What the approval card of each tool here that waits for the trader shows, on
+#: an API turn's confirm card and an engine's request card alike.
+APPROVAL_VIEWS: Mapping[str, Callable[[Any, object], tuple[dict[str, Any], list[str]]]] = {
+    CODE_TOOL: approval_arguments,
+    RESUME_TOOL: resume_arguments,
+}
