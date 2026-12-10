@@ -445,8 +445,8 @@ jobs:
         with:
           enable-cache: true
           python-version: "3.12"
-          # On the Windows runner uv takes about 160 s to download and unpack
-          # the wheels a pruned cache leaves out; Linux and macOS take seconds.
+          # Downloading the wheels a pruned cache leaves out sometimes takes
+          # the Windows runner over two minutes; restoring them takes seconds.
           prune-cache: ${{ runner.os != 'Windows' }}
       - run: uv sync
       - name: Install the default worker on Linux ARM64
