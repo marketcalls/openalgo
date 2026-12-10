@@ -834,6 +834,41 @@ ENGINE_ORDER: dict[str, Any] = {
     "paper": True,
 }
 
+ENGINE_CODE: dict[str, Any] = {
+    **ENGINE_ORDER,
+    "request_id": "req-code",
+    "kind": "confirmation",
+    "tool": "routine_code",
+    "args": {
+        "code": "print('the close')\n",
+        "routine": 0,
+        "name": "Close report",
+        "task": "",
+        "kind": "code",
+        "when": "weekdays at 15:35",
+        "event": "",
+        "time_limit": 60,
+    },
+    "summary": "Save a new code routine: Close report.",
+    "paper": False,
+}
+
+ENGINE_RESUME: dict[str, Any] = {
+    **ENGINE_ORDER,
+    "request_id": "req-resume",
+    "kind": "confirmation",
+    "tool": "routine_resume",
+    "args": {
+        "routine": 3,
+        "name": "Desk",
+        "kind": "code",
+        "when": "Weekdays at 09:20 IST",
+        "orders": "Its code places orders without asking you: Places orders is on.",
+    },
+    "summary": "Resume routine #3: Desk.",
+    "paper": False,
+}
+
 PAUSED_ORDER: dict[str, Any] = {
     "type": "confirm",
     "run_id": "api-run",
@@ -886,6 +921,55 @@ class TestDeciding:
         assert said == chat_bridge.APPROVED
         assert answered == [("engine-run", "req-1", USER, True)]
         assert chat_bridge.decide(link(), token, True, Messages()) == chat_bridge.ENDED
+
+    def test_an_engines_code_is_never_approved_from_the_app(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paired()
+        answered: list[tuple[Any, ...]] = []
+        monkeypatch.setattr(
+            chat_bridge.engine_approvals,
+            "answer",
+            lambda run_id, request_id, *, user_id, allow: answered.append((request_id, allow)),
+        )
+        bridge.chunks = [data(ENGINE_CODE), DONE]
+        app = Messages()
+
+        chat_bridge.answer(account(), "Write me a close report", app)
+
+        ((text, token, can_approve),) = app.asked
+        assert text == chat_bridge.READ_CODE.format(what=f"{chat_bridge.SAVES_CODE}: Close report.")
+        assert not can_approve
+        assert chat_bridge.decide(link(), token, True, Messages()) == chat_bridge.ENDED
+        assert answered == []
+
+        assert chat_bridge.decide(link(), offered(ENGINE_CODE), False, Messages()) == (
+            chat_bridge.DENIED
+        )
+        assert answered == [("req-code", False)]
+
+    def test_an_engines_resume_is_shown_as_stored_and_can_be_approved(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paired()
+        answered: list[tuple[Any, ...]] = []
+        monkeypatch.setattr(
+            chat_bridge.engine_approvals,
+            "answer",
+            lambda run_id, request_id, *, user_id, allow: answered.append((request_id, allow)),
+        )
+        app = Messages()
+
+        chat_bridge.offer(ENGINE_RESUME, chat_bridge.Turn(USER, 7, True), app)
+
+        ((text, token, can_approve),) = app.asked
+        assert text == chat_bridge.ASKS.format(
+            what="Resume routine #3: Desk\nKind: Code\nRuns: Weekdays at 09:20 IST\n"
+            "Its code places orders without asking you: Places orders is on."
+        )
+        assert can_approve
+        assert chat_bridge.decide(link(), token, True, Messages()) == chat_bridge.APPROVED
+        assert answered == [("req-resume", True)]
 
     def test_a_request_answered_elsewhere_has_ended(
         self, bridge: Any, monkeypatch: pytest.MonkeyPatch

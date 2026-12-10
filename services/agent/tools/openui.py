@@ -14,7 +14,8 @@ the model is taught both come from one place,
 ``frontend/src/lib/agent/openuiLibrary.ts``, which is the same library object
 the browser renders with; ``docs/prompt/openui-lang.md`` is generated from it
 and injected by :data:`services.agent.prompts.OPENUI_LANG_SECTION` on the chat
-surface. The model therefore cannot be taught a component the renderer lacks.
+surface, or read by an engine through :data:`services.agent.prompts.UI_GUIDE_TOOL`.
+The model therefore cannot be taught a component the renderer lacks.
 
 What this file enforces, and why each check is here rather than only in the
 prompt
@@ -152,8 +153,10 @@ class OpenUiToolkit(OpenAlgoToolkit):
         wrapper around every reply.
 
         Args:
-            markup: The whole OpenUI Lang program, as described in the OPENUI
-                LANG section of your instructions. It must bind ``root``, as in
+            markup: The whole OpenUI Lang program, written the way the OpenUI
+                Lang reference shows: the OPENUI LANG section of your
+                instructions, or the guide that section tells you to read. It
+                must bind ``root``, as in
                 ``root = Card([title, chart])`` on the first line, and every
                 name it defines must be reachable from ``root`` or it is
                 silently dropped. Send the program alone, with no code fence

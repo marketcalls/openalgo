@@ -25,9 +25,9 @@ from services.agent.tools import ToolContext
 PROMPT_CEILINGS = {"chat": 26_000, "chart": 19_000, "voice": 27_000}
 ENGINE_PROMPT_CEILING = 17_000
 ENGINE_PROMPT_WITHOUT_TOOLS_CEILING = 14_500
-TOOL_CEILINGS = {"chat": 65_000, "chart": 93_000, "voice": 82_500}
+TOOL_CEILINGS = {"chat": 68_500, "chart": 93_000, "voice": 82_500}
 CLAUDE_CODE_TOOLS_CEILING = 22_000
-CODEX_TOOLS_CEILING = 60_500
+CODEX_TOOLS_CEILING = 87_500
 
 
 @pytest.fixture
@@ -100,8 +100,7 @@ def test_the_bridge_tools_an_engine_is_sent_stay_under_their_ceilings() -> None:
         mcp_enabled=False,
     )
     toolkits = agent_tools.build_toolkits(context, only=builder.ENGINE_TOOLKITS)
-    functions, gated = bridge_tools.prepared_functions(toolkits, approvals=True)
-    tools = bridge_tools.BridgeTools(functions, (), gated, toolkits)
+    tools = bridge_tools.tools_of(toolkits, approvals=True)
     deferred = tools.listing(defer=True)
     claude_code = chars(
         [entry for entry in deferred if "_meta" not in entry]

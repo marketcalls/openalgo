@@ -245,18 +245,12 @@ def offer_of(frame: dict[str, Any], turn: Turn) -> Offer:
 
     SECURITY: a call is approved here only when every argument it sends was
     shown, so an argument past :data:`ARGS_CHARS` is approved in OpenAlgo only,
-    and so is a routine's code (``routine_code``), whatever its length.
+    and so is a routine's code (``routine_code``), whatever its length, from an
+    API turn and an engine alike.
     """
     run_id = str(frame.get("run_id") or "")
     if frame.get("type") == "engine_request":
-        shown = Shown(
-            str(frame.get("summary") or engine_approvals.order_summary(str(frame.get("tool")), {}))
-        )
-        if frame.get("kind") == "connector":
-            args = _shown_args(frame.get("args") or {})
-            shown = Shown(f"{shown.text}\n{args.text}", args.whole)
-        if frame.get("paper"):
-            shown = Shown(f"{shown.text} (paper)", shown.whole)
+        shown = _engine_line(frame)
         missing = [str(name) for name in frame.get("missing") or ()]
         return Offer(
             Waiting(
@@ -270,6 +264,7 @@ def offer_of(frame: dict[str, Any], turn: Turn) -> Offer:
             ),
             missing,
             shown.whole,
+            code=shown.code,
         )
     asked = [item for item in frame.get("requirements") or () if isinstance(item, dict)]
     missing = [str(name) for item in asked for name in item.get("missing") or ()]
@@ -294,6 +289,21 @@ def offer_of(frame: dict[str, Any], turn: Turn) -> Offer:
         whole,
         code=any(line.code for line in lines),
     )
+
+
+def _engine_line(frame: dict[str, Any]) -> Shown:
+    """What an ``engine_request`` frame asks, as the app shows it."""
+    tool = str(frame.get("tool") or "")
+    args = frame.get("args") if isinstance(frame.get("args"), dict) else {}
+    if frame.get("kind") == "confirmation":
+        return _call_line(tool, args)
+    shown = Shown(str(frame.get("summary") or engine_approvals.order_summary(tool, {})))
+    if frame.get("kind") == "connector":
+        sent = _shown_args(args)
+        shown = Shown(f"{shown.text}\n{sent.text}", sent.whole)
+    if frame.get("paper"):
+        shown = Shown(f"{shown.text} (paper)", shown.whole)
+    return shown
 
 
 def offer(frame: dict[str, Any], turn: Turn, messenger: Messenger) -> None:

@@ -19,13 +19,13 @@ by the shutdown hook:
   agno run. One session runs at most :data:`MAX_CALLS_IN_FLIGHT` at once, so
   another turn always finds a free worker.
 
-A gated call, an order tool or ``request_mcp_action``, is parked instead of run:
-the worker opens an ``approvals`` request, queues its ``engine_request`` frame
-for the turn, and goes back to the pool. The trader's answer, the request's
-expiry (checked by ``engine-bridge`` on every tick) or the session closing
-queues the call again with its decision, and a worker writes the audit row and
-then runs the tool on allow or answers the denial. One request may wait per
-session at a time.
+A gated call, an order tool, ``request_mcp_action``, ``routine_code`` or
+``routine_resume``, is parked instead of run: the worker opens an ``approvals``
+request, queues its ``engine_request`` frame for the turn, and goes back to the
+pool. The trader's answer, the request's expiry (checked by ``engine-bridge``
+on every tick) or the session closing queues the call again with its decision,
+and a worker writes the audit row and then runs the tool on allow or answers
+the denial. One request may wait per session at a time.
 
 Security invariant: any local process can connect to the port, so nothing a
 peer sends before it proves a token may cost more than one small frame, and no
@@ -116,9 +116,15 @@ MISSING_TEXT = (
     "{name} is missing {missing}, so the trader was not asked. Call it again with every "
     "required argument."
 )
+UNSHOWN_TEXT = (
+    "{name} was not run and the trader was not asked: its {missing} cannot be shown to the "
+    "trader whole (missing, too long, of the wrong type, or a routine this chat does not "
+    "own). Call it again with that fixed."
+)
 ONE_AT_A_TIME_TEXT = {
     RequestKind.ORDER: "Wait for the trader to answer the order already waiting.",
     RequestKind.CONNECTOR: "Wait for the trader to answer the connector request already waiting.",
+    RequestKind.CONFIRMATION: "Wait for the trader to answer the request already waiting.",
 }
 NO_TRADER_TEXT = "OpenAlgo cannot ask the trader here, so {name} was not run."
 TRADING_OFF_TEXT = (
@@ -126,6 +132,10 @@ TRADING_OFF_TEXT = (
 )
 CONNECTORS_OFF_TEXT = (
     "The connectors were switched off in OpenAlgo before this could run, so nothing was sent."
+)
+CHANGED_TEXT = (
+    "What {name} would do changed after the trader saw it, so nothing was changed. Call it "
+    "again so the trader sees it as it is now."
 )
 
 _HEADER = struct.Struct(">I")
@@ -399,17 +409,32 @@ class BridgeSession:
             self._calls += 1
             return self._calls, None
 
-    def run_allowed(self, call: BridgeCall, kind: RequestKind) -> ToolOutcome:
+    def run_allowed(self, call: BridgeCall, request: approvals.PendingRequest) -> ToolOutcome:
         """Run a gated call the trader allowed, once trading or the connectors, read
-        afresh, still allow it."""
+        afresh, still allow it, and a confirmation still shows what was approved.
+
+        SECURITY: a confirmation's card is built again from the parked call and
+        the routine as stored now; any difference from the card the trader
+        approved refuses the call, so approving runs exactly what was shown.
+        """
         from services.agent import builder
 
         switches = builder.effective_tool_switches(self._context)
-        if kind is RequestKind.ORDER and not switches.trading:
+        if request.kind is RequestKind.ORDER and not switches.trading:
             return ToolOutcome(TRADING_OFF_TEXT, is_error=True)
-        if kind is RequestKind.CONNECTOR and not switches.mcp:
+        if request.kind is RequestKind.CONNECTOR and not switches.mcp:
             return ToolOutcome(CONNECTORS_OFF_TEXT, is_error=True)
+        if request.kind is RequestKind.CONFIRMATION and not self._still_shown(call, request):
+            logger.warning(
+                "Engine request %s was not run: its call no longer shows what was approved",
+                request.request_id,
+            )
+            return ToolOutcome(CHANGED_TEXT.format(name=call.tool[:80]), is_error=True)
         return self.run_call(call)
+
+    def _still_shown(self, call: BridgeCall, request: approvals.PendingRequest) -> bool:
+        now = ask_for(call.tool, request.kind, call.arguments, chat=self.conversation_id)
+        return not now.missing and dict(now.args) == dict(request.args)
 
     def run_call(self, call: BridgeCall) -> ToolOutcome:
         """Run ``call`` on the calling worker, with the hooks around it."""
@@ -1075,10 +1100,13 @@ def _park(host: _Host, job: _Job, kind: RequestKind) -> ToolOutcome | None:
     Returns None once parked, or the refusal the engine reads instead.
     """
     session, call = job.session, job.call
-    ask = ask_for(call.tool, kind, call.arguments, paper=session.paper)
+    ask = ask_for(
+        call.tool, kind, call.arguments, paper=session.paper, chat=session.conversation_id
+    )
     if ask.missing:
+        refusal = UNSHOWN_TEXT if kind is RequestKind.CONFIRMATION else MISSING_TEXT
         return ToolOutcome(
-            MISSING_TEXT.format(name=call.tool[:80], missing=", ".join(ask.missing)),
+            refusal.format(name=call.tool[:80], missing=", ".join(ask.missing)),
             is_error=True,
         )
     with _lock:
@@ -1141,7 +1169,7 @@ def _finish_decided(host: _Host, decided: _Decided) -> None:
         if job is None:
             return
         if decision.allow:
-            outcome = job.session.run_allowed(job.call, decision.request.kind)
+            outcome = job.session.run_allowed(job.call, decision.request)
         else:
             outcome = ToolOutcome(approvals.denial_text(decision), is_error=True)
     except Exception:

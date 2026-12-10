@@ -1159,8 +1159,11 @@ def tool_factory(context: ToolContext) -> Callable[..., list[Any]]:
     return build_tools
 
 
-#: The toolkits an engine is offered through the bridge: reads, drawing, the
-#: connectors and, only for a turn that can ask the trader, the order tools.
+#: The toolkits an engine is offered through the bridge: reads, drawing, live
+#: cards, the connectors, watches, check-backs and routines, and, only for a
+#: turn that can ask the trader, the order tools and the routine tools that
+#: wait for the trader's approval. Each is built on the surfaces its spec
+#: declares.
 ENGINE_TOOLKITS: frozenset[str] = frozenset(
     {
         "orders",
@@ -1171,10 +1174,16 @@ ENGINE_TOOLKITS: frozenset[str] = frozenset(
         "instrument",
         "indicators",
         "viz",
+        "option_viz",
+        "live",
+        "openui",
         "sdk_guide",
         "websearch",
         "mcp",
         "memory",
+        "watch",
+        "check_back",
+        "routines",
     }
 )
 
