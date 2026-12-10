@@ -476,7 +476,14 @@ def _resource(issuer: str | None, resource: str) -> dict[str, str]:
     return {} if oauth_discovery.is_microsoft_identity_issuer(issuer) else {"resource": resource}
 
 
-def _tokens_from(body: Mapping[str, Any], previous: Tokens | None = None) -> Tokens | None:
+def _tokens_from(
+    body: Mapping[str, Any], previous: Tokens | None = None, *, requested: str | None = None
+) -> Tokens | None:
+    """The tokens in a token reply, or None when it holds no usable access token.
+
+    A reply without ``scope`` granted the scope ``requested``, or on a refresh
+    the scope held before (RFC 6749 sections 5.1 and 6).
+    """
     access = body.get("access_token")
     if not isinstance(access, str) or not _TOKEN_CHARS.fullmatch(access):
         return None
@@ -488,12 +495,9 @@ def _tokens_from(body: Mapping[str, Any], previous: Tokens | None = None) -> Tok
     if isinstance(expires_in, (int, float)) and not isinstance(expires_in, bool) and expires_in > 0:
         expires_at = _now() + float(expires_in)
     scope = body.get("scope")
-    return Tokens(
-        access=access,
-        refresh=refresh,
-        expires_at=expires_at,
-        scope=scope if isinstance(scope, str) and len(scope) <= 4096 else None,
-    )
+    if not isinstance(scope, str) or len(scope) > 4096:
+        scope = requested if requested is not None else (previous.scope if previous else None)
+    return Tokens(access=access, refresh=refresh, expires_at=expires_at, scope=scope)
 
 
 def _revoke(
@@ -995,7 +999,8 @@ def _complete(flow: _Flow, args: Mapping[str, Sequence[str]]) -> tuple[str | Non
         )
     except (NotSent, NoAnswer):
         return "Could not reach the sign-in server. Start again.", False
-    tokens = _tokens_from(answer.body) if answer.ok else None
+    requested = " ".join(flow.meta.scopes) or None
+    tokens = _tokens_from(answer.body, requested=requested) if answer.ok else None
     if tokens is None:
         return "The server did not accept this sign-in. Start again.", False
     record = Record(
@@ -1354,7 +1359,7 @@ def _fetch_again(key: str, record: Record, kept: str | None) -> tuple[str | None
     with _write_locks.hold(key, timeout=LOCK_WAIT_S):
         if not _current_is(key, record):
             return None, None
-        fresh = _tokens_from(answer.body) if answer.ok else None
+        fresh = _tokens_from(answer.body, requested=scope) if answer.ok else None
         if fresh is None:
             if _left_unspent(answer):
                 return kept, UNREACHABLE
@@ -1572,7 +1577,7 @@ def _fetch_client_access(url: str, client: OwnClient, saved: _SavedClient | None
         )
     except (NotSent, NoAnswer):
         raise SignInError(UNREACHABLE_START, 502) from None
-    tokens = _tokens_from(answer.body) if answer.ok else None
+    tokens = _tokens_from(answer.body, requested=scope) if answer.ok else None
     if tokens is None:
         raise SignInError(_client_credentials_refusal(answer), 422)
     return ClientAccess(url=url, meta=meta, client=own, tokens=replace(tokens, refresh=None))

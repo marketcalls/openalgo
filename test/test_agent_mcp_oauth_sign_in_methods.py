@@ -302,6 +302,15 @@ class TestAutoConnect:
             assert server.counts["client_credentials"] == 2
             assert server.counts["refresh"] == 0
 
+    def test_a_renewal_asks_for_the_scope_a_reply_without_scope_granted(self, db, clock) -> None:
+        with fakes.FakeOAuthServer(client_credentials=True, expires_in=60) as server:
+            harness.add_connector(server.url)
+            connected(server)
+            oauth.access_token(KEY, server.url)
+            grants = [f for f in server.token_forms if f.get("grant_type") == "client_credentials"]
+            first, renewal = [f.get("scope") for f in grants]
+            assert first and renewal == first
+
     def test_a_refused_token_is_fetched_again_once(self, db) -> None:
         with fakes.FakeOAuthServer(client_credentials=True) as server:
             harness.add_connector(server.url)
