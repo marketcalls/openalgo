@@ -2034,9 +2034,28 @@ export interface Routine {
   described: string
   /** UTC ISO of the next run; null when paused or finished. */
   next_at: string | null
+  /** A one-time routine whose time has passed: nothing is left to turn on. */
+  done: boolean
+  /** How many times a scheduled routine comes due on an IST day it runs; null for the others. */
+  runs_per_day: number | null
+  /** The fields the Automations page's last change replaced, which undo puts back; null for none. */
+  undo: string[] | null
   last_run: RoutineRun | null
   created_at: string
   updated_at: string
+}
+
+/** One routine's times on one IST day, for the calendar. */
+export interface RoutineCalendarDay {
+  routine_id: number
+  /** The IST day, `YYYY-MM-DD`. */
+  date: string
+  /** UTC ISO of its first times that day after now, at most 24. */
+  times: string[]
+  /** How many times it has that day after now. */
+  count: number
+  /** UTC ISO of its last time that day. */
+  last: string
 }
 
 export interface RoutineValues {
@@ -2097,6 +2116,33 @@ export async function previewSchedule(
     { schedule }
   )
   return response.data.data
+}
+
+/** Put a routine back as it was before the Automations page's last change to it. */
+export async function undoRoutineChange(id: number): Promise<Routine> {
+  const response = await webClient.post<{ data: Routine }>(`${AGENT_API_BASE}/routines/${id}/undo`)
+  return response.data.data
+}
+
+/** A routine's newest runs, newest first. */
+export async function listRoutineRuns(id: number): Promise<RoutineRun[]> {
+  const response = await webClient.get<{ data: RoutineRun[] }>(
+    `${AGENT_API_BASE}/routines/${id}/runs`
+  )
+  return response.data.data ?? []
+}
+
+/** Where a bot's scheduled routines fall on `days` IST days from `start`, `YYYY-MM-DD`. */
+export async function routineCalendar(
+  bot: RoutineBotRef,
+  start: string,
+  days: number
+): Promise<RoutineCalendarDay[]> {
+  const response = await webClient.get<{ data: RoutineCalendarDay[] }>(
+    `${AGENT_API_BASE}/bots/${bot}/routines/calendar`,
+    { params: { start, days } }
+  )
+  return response.data.data ?? []
 }
 
 /** Start a run now, outside the schedule: the run, with its chat. */
@@ -2554,6 +2600,9 @@ export const agentQueryKeys = {
   channels: () => [...agentQueryKeys.all, 'channels'] as const,
   routines: () => [...agentQueryKeys.all, 'routines'] as const,
   botRoutines: (bot: RoutineBotRef) => [...agentQueryKeys.routines(), bot] as const,
+  routineRuns: (id: number) => [...agentQueryKeys.routines(), 'runs', id] as const,
+  routineCalendar: (bot: RoutineBotRef, start: string, days: number) =>
+    [...agentQueryKeys.routines(), 'calendar', bot, start, days] as const,
   schedulePreview: (schedule: string) =>
     [...agentQueryKeys.all, 'schedule-preview', schedule] as const,
 }

@@ -3961,7 +3961,8 @@ def _utc_iso(moment: datetime) -> str:
 def _routine_view(routine: dict, username: str) -> dict:
     """A routine with its trigger in words, its next time, its AI runs today and its newest run.
 
-    ``done`` marks a one-time routine whose time has passed.
+    ``done`` marks a one-time routine whose time has passed, and
+    ``runs_per_day`` is how often a scheduled one comes due on a day it runs.
     """
     now = routines.utcnow()
     upcoming = routines.next_times(routine, now)
@@ -3971,6 +3972,7 @@ def _routine_view(routine: dict, username: str) -> dict:
         "described": routines.described(routine),
         "next_at": _utc_iso(upcoming[0]) if upcoming else None,
         "done": routines.done(routine, now),
+        "runs_per_day": routines.runs_per_day(routine),
         "ai_runs_today": routine_limits.runs_today(routine["id"], now),
         "last_run": newest[0] if newest else None,
     }

@@ -237,13 +237,14 @@ describe('BotSidePanel', () => {
     expect(screen.getByRole('tab', { name: 'Details' })).toHaveAttribute('aria-selected', 'true')
   })
 
-  it("opens the built-in bot's routines from its details, and says how many are on", async () => {
+  it("opens the built-in bot's Automations page from its details, and says how many are on", async () => {
     server.routines = [
       {
         id: 1,
         bot_id: null,
         name: 'Open check',
         task: 'Check my positions',
+        trigger: 'schedule',
         schedule: {
           kind: 'daily',
           at: '09:20',
@@ -252,11 +253,20 @@ describe('BotSidePanel', () => {
           until: null,
           trading_days: true,
         },
+        event: null,
+        has_address: false,
         enabled: true,
         options: { web_search: true, trading_enabled: false },
+        kind: 'ai',
+        ai_runs_per_day: 24,
+        ai_runs_today: 0,
+        runs_left: null,
         failures: 0,
         described: 'Weekdays at 09:20 IST, on trading days',
         next_at: null,
+        done: false,
+        runs_per_day: 1,
+        undo: null,
         last_run: null,
         created_at: '',
         updated_at: '',
@@ -265,12 +275,11 @@ describe('BotSidePanel', () => {
     const user = userEvent.setup()
     renderPanel({ botId: null })
 
-    const row = await screen.findByRole('button', { name: /^Routines/ })
+    const row = await screen.findByRole('button', { name: /^Automations/ })
     await waitFor(() => expect(row).toHaveTextContent('1 on'))
     await user.click(row)
 
-    expect(await screen.findByRole('article', { name: 'Open check' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Routines' })).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/agent/automations/builtin')
     expect(server.routinesOf).toContain('builtin')
   })
 

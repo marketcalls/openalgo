@@ -11,7 +11,10 @@ import pytest
 import test_agent_bots as bot_tests
 import test_agent_routines as routine_tests
 from agent_engines_harness import scratch_agent_db
+from flask import Flask
+from werkzeug.exceptions import NotFound
 
+from blueprints.react_app import react_bp
 from database import agent_db
 from services.agent import routine_calendar, routine_undo, routines
 
@@ -110,6 +113,22 @@ class TestDone:
 
         assert routines.PASSED in reply
         assert stored(routine_id)["enabled"] is False
+
+    def test_a_routine_says_how_often_it_comes_due_on_a_day(self, routes: Any) -> None:
+        made({"kind": "interval", "at": "09:15", "until": "15:30", "every_minutes": 5})
+        bot_tests.call(
+            routes,
+            "post",
+            "/bots/builtin/routines",
+            {"name": "Alerts", "task": "Read the alert", "trigger": "webhook"},
+        )
+
+        listed = bot_tests.call(routes, "get", "/bots/builtin/routines")[1]["data"]
+
+        assert sorted((routine["trigger"], routine["runs_per_day"]) for routine in listed) == [
+            ("schedule", 76),
+            ("webhook", None),
+        ]
 
     @pytest.mark.parametrize("switch", ["true", 1, None])
     def test_a_switch_that_is_not_true_or_false_is_refused(self, routes: Any, switch: Any) -> None:
@@ -292,3 +311,30 @@ class TestCalendar:
 
     def test_a_bot_that_is_not_yours_has_no_calendar(self, routes: Any) -> None:
         assert calendar(routes, bot="999")[0] == 404
+
+
+class TestPage:
+    @pytest.mark.parametrize(
+        ("path", "values"),
+        [
+            ("/agent/automations", {}),
+            ("/agent/automations/builtin", {"bot": "builtin"}),
+            ("/agent/automations/7", {"bot": 7}),
+        ],
+    )
+    def test_a_bot_s_automations_page_is_served(self, path: str, values: dict[str, Any]) -> None:
+        app = Flask(__name__)
+        app.register_blueprint(react_bp)
+
+        assert app.url_map.bind("localhost").match(path) == (
+            "react.react_agent_automations",
+            values,
+        )
+
+    @pytest.mark.parametrize("bot", ["nobody", "-1", "7x"])
+    def test_an_automations_page_of_no_bot_is_not_served(self, bot: str) -> None:
+        app = Flask(__name__)
+        app.register_blueprint(react_bp)
+
+        with pytest.raises(NotFound):
+            app.url_map.bind("localhost").match(f"/agent/automations/{bot}")

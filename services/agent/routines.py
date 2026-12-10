@@ -120,6 +120,13 @@ def done(routine: Mapping[str, Any], now_utc: datetime) -> bool:
     return not schedules.upcoming(schedules.checked(schedule), now_utc, _every_day)
 
 
+def runs_per_day(routine: Mapping[str, Any]) -> int | None:
+    """How many times a scheduled routine comes due on an IST day it runs; None for the others."""
+    if routine.get("trigger", "schedule") != "schedule":
+        return None
+    return schedules.busiest_day(schedules.checked(routine["schedule"]))
+
+
 def _switch(values: Mapping[str, Any], stored: Mapping[str, Any] | None, now: datetime) -> bool:
     switch = values["enabled"]
     if not isinstance(switch, bool):

@@ -1,0 +1,105 @@
+import { describe, expect, it } from 'vitest'
+import { routine } from '@/test/automationFixtures'
+import {
+  addDays,
+  botOfAddress,
+  hourSpan,
+  istClock,
+  istWhen,
+  limitWarnings,
+  mondayOf,
+  nextTimes,
+  ordered,
+  rangeLabel,
+  stateOf,
+  statusLine,
+} from './automations'
+
+describe('automations', () => {
+  it('reads a stored time on the Indian clock whatever the device zone', () => {
+    expect(istWhen('2026-12-08T03:50:00+00:00')).toBe('Tue 08 Dec 2026, 09:20')
+    expect(istClock('2026-12-07T18:45:00+00:00')).toBe('00:15')
+  })
+
+  it('says done for a one-time routine whose time passed, and puts it last', () => {
+    const done = routine(1, { name: 'Expiry', done: true, enabled: false, next_at: null })
+    const paused = routine(2, { name: 'Close', enabled: false, next_at: null })
+    const failing = routine(3, { name: 'Tape', failures: 3 })
+    const on = routine(4, { name: 'Open' })
+
+    expect([done, paused, failing, on].map(stateOf)).toEqual(['done', 'paused', 'needs-you', 'on'])
+    expect(ordered([done, paused, failing, on]).map(({ name }) => name)).toEqual([
+      'Tape',
+      'Open',
+      'Close',
+      'Expiry',
+    ])
+  })
+
+  it('says when it runs next, how many runs are left and that it reached its limit', () => {
+    expect(statusLine(routine(1, { runs_left: 2 }))).toBe(
+      'On · next Tue 08 Dec 2026, 09:20 · 2 runs left'
+    )
+    expect(statusLine(routine(1, { ai_runs_today: 24 }))).toContain(
+      'reached its AI run limit today'
+    )
+    expect(statusLine(routine(1, { trigger: 'webhook', schedule: null, next_at: null }))).toBe(
+      'On · waits for a call to its address'
+    )
+    expect(statusLine(routine(1, { enabled: false, next_at: null }))).toBe('Paused')
+  })
+
+  it('shows no more next times than the runs it has left', () => {
+    const times = ['a', 'b', 'c']
+
+    expect(nextTimes(routine(1), times)).toEqual(times)
+    expect(nextTimes(routine(1, { runs_left: 1 }), times)).toEqual(['a'])
+  })
+
+  it('warns of a routine that comes due more often than its limit, with the limit that fits', () => {
+    const busy = routine(1, { name: 'Tape', runs_per_day: 376, ai_runs_per_day: 24 })
+    const capped = routine(2, { name: 'Open', ai_runs_today: 24, ai_runs_per_day: 24 })
+    const paused = routine(3, { runs_per_day: 376, enabled: false })
+
+    const warnings = limitWarnings([busy, capped, paused], 1440)
+
+    expect(warnings.map(({ routine: { id }, raiseTo }) => [id, raiseTo])).toEqual([
+      [1, 376],
+      [2, 48],
+    ])
+    expect(warnings[0]?.message).toBe(
+      "Tape comes due up to 376 times a day but may start 24 AI runs a day, so after 24 the rest of that day's runs are skipped."
+    )
+    expect(warnings[1]?.message).toContain('reached its limit of 24 AI runs today')
+  })
+
+  it('counts weeks from Monday and names a week across months', () => {
+    expect(mondayOf('2026-12-10')).toBe('2026-12-07')
+    expect(mondayOf('2026-12-07')).toBe('2026-12-07')
+    expect(addDays('2026-12-28', 6)).toBe('2027-01-03')
+    expect(rangeLabel('2026-12-07', '2026-12-13')).toBe('7 to 13 Dec 2026')
+    expect(rangeLabel('2026-12-28', '2027-01-03')).toBe('28 Dec 2026 to 3 Jan 2027')
+  })
+
+  it('shows the trading session at least, widened to every time in view', () => {
+    expect(hourSpan([])).toEqual({ first: 9, last: 16 })
+    expect(
+      hourSpan([
+        {
+          routine_id: 1,
+          date: '2026-12-08',
+          times: ['2026-12-08T01:30:00+00:00'],
+          count: 2,
+          last: '2026-12-08T15:00:00+00:00',
+        },
+      ])
+    ).toEqual({ first: 7, last: 21 })
+  })
+
+  it('reads the bot an address names', () => {
+    expect(botOfAddress(undefined)).toBe('builtin')
+    expect(botOfAddress('builtin')).toBe('builtin')
+    expect(botOfAddress('7')).toBe(7)
+    expect(botOfAddress('seven')).toBeNull()
+  })
+})
