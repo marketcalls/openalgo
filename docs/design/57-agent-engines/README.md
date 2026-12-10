@@ -997,23 +997,37 @@ engines is new work, proven per engine by its batch spike.
      - **Due:** the setting is on; the engine is on for chats, `confined` and
        has a saved fingerprint; discovery's program for it is installed,
        current and signed in (`signed_in` true, not merely unreported), and
-       fingerprints differently; no Test, the trader's or the automatic one,
-       has run on that fingerprint in this process; and the admin account
-       has an OpenAlgo API key for the Test's read tools.
+       fingerprints differently; the engine is not kept off after using its
+       own tools (`engine_run.tripped`); no Test, the trader's or the
+       automatic one, has run on that fingerprint in this process; and the
+       admin account has an OpenAlgo API key for the Test's read tools. A Test
+       refused twice in a row for the same program (a 4xx from
+       `run_engine_test`, such as both slots busy) is not started for it again
+       for an hour.
      - **Noticed** on every agent clock tick (15 s), which compares a `stat`
        of the program with the saved fingerprint and so also reads what each
        discovery refresh found, with no loop of its own; at start, where the
        clock's first tick starts discovery's first check once when it has
-       none; and when a turn is refused for the change, which starts the Test
-       at once and answers "<title> was updated and is being safety-tested
-       again. Try again in a minute." in place of the changed sentence.
+       none, and skips only an engine discovery has not checked yet; and when
+       a turn is refused for the change, which starts the Test at once and
+       answers "<title> was updated and is being safety-tested again. Try
+       again in a minute." in place of the changed sentence. When the Test is
+       due but cannot start yet (no engine slot free, another engine's Test
+       running), the turn is told "<title> was updated and waits for its
+       safety test, which OpenAlgo starts as soon as an engine is free" and
+       the engine stays `confined`, so the next tick starts it.
      - **Run** on a background thread through `engine_chat.run_engine_test`,
        the Test button's own path: the same single-flight claim, engine slot,
-       180-second limit, bridge, tools and sign-in. It first asks discovery to
-       look again and waits for it, so the fingerprint it saves holds the new
-       version. One engine at a time, and only while no turn or Test of that
-       engine runs and an engine slot is free; a busy engine waits for a
-       later tick. The audit row carries `after_update: true`.
+       180-second limit, bridge, tools and sign-in. Once the cheap checks
+       above find it due and free, discovery looks again
+       (`request_refresh(rescan=False)`, queued after a check already
+       running, no search-path rebuild) and it waits for that, so the
+       fingerprint it saves holds the new version.
+       One engine at a time, and only while no turn or Test of that engine
+       runs and an engine slot is free; a busy engine waits for a later tick.
+       From start to its result it takes at most about six minutes: two
+       discovery waits of up to 60 seconds, the 180-second limit and the
+       engine's stop. The audit row carries `after_update: true`.
      - **Pass:** the Test saves the fingerprint it read before it ran (a
        program changed while it ran is inconclusive and not saved), chats
        answer again, and the engine's card shows one quiet line.
@@ -1022,15 +1036,24 @@ engines is new work, proven per engine by its batch spike.
        so and links to the engines page.
      - **Inconclusive or stopped at its limit:** the engine is saved
        `untested`, so chats stay refused and the same program is not tested
-       again after a restart, and one Inbox line asks for Test. When the
-       program changed again meanwhile, nothing is left and the newer program
-       is due instead.
+       again after a restart, and one Inbox line asks for Test. Inbox
+       subjects name the version the Test read (`SafetyTestResult.version`).
+       When the program installed now is not the one the Test read
+       (`SafetyTestResult.fingerprint`), nothing is left and the newer
+       program is due instead.
+     - **Ended by OpenAlgo stopping** (`engine_run.stop_all` at shutdown
+       cancels the run before its limit; `SafetyTestResult.interrupted`):
+       nothing is saved and no line is left, the program is not counted as
+       tested, and it is due again after the restart.
      - **While it runs** the listing's `retesting` is true (pushed with
        `agent_engines` when it starts and ends), the card reads "Testing after
        an update" without a Test button, and the setup gate keeps an
        engine-only install configured, since every turn on it is still
        refused. `last_retest` is `{result, message, at}` of the last one in
-       this process.
+       this process, shown only while the program it tested is still the one
+       installed, and dropped when a Test the trader ran ends.
+     - **Telegram and WhatsApp** report its Inbox line under the title
+       "Engine Safety Test", from "Engine safety test" rather than a bot.
      - **Off:** with the setting off, nothing above runs and a change is
        refused as before, until the trader presses Test.
 

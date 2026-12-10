@@ -25,7 +25,9 @@ fix, live in [docs/releases](releases/).
   the card and the engine answers again. A fail switches the engine off for
   chats, as a failed Test does. A test that could not finish keeps chats
   refused. Either leaves one Inbox line saying what to do, with a link to
-  the engine settings.
+  the engine settings, and Telegram or WhatsApp show it as from the engine
+  safety test. A test cut short by OpenAlgo restarting leaves nothing and
+  runs again after the restart.
 - **Nothing is relaxed.** An engine still answers only once the program it
   runs now has passed the test, the test has the same tools and limits as
   the Test button's, and a program that changes while it is tested is not
