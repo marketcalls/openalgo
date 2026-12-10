@@ -1,7 +1,7 @@
 """External data over MCP: one toolkit for every enabled connector.
 
-Three tools, whatever the number of servers
--------------------------------------------
+Four tools, whatever the number of servers
+------------------------------------------
 
 Each server's own tools are not registered with agno one by one. Twenty-one NSE
 end-of-day tools plus fifteen live ones would put three dozen schemas into every
@@ -17,7 +17,9 @@ Instead the model sees these:
   runs only a tool that needs no approval;
 * ``request_mcp_action(server, tool, arguments)`` runs any other tool the
   connector offers, after the trader approves the exact call. It is offered
-  only when some connector here has such a tool.
+  only when some connector here has such a tool;
+* ``show_media(url, caption)`` shows in the chat an image, video or audio clip
+  a connector answered with by address, once the bot has chosen it.
 
 Arguments are not checked against the schema here. NSE's schemas mark every
 argument required, strict-mode style, while accepting an omitted one with its
@@ -70,12 +72,12 @@ snapshot is never served from memory.
 Media
 -----
 
-Images, videos and audio an answer carries (a base64 block, a resource or
-resource link, or an https address ending in a known type) are kept on this
-server by :mod:`services.agent.media_store` and shown in the chat beside the
-call, as a ``media`` frame on the run's sink, never through the model. The
-model is told they are on screen. Only the answer is read, and an address the
-call's own arguments name is not taken back (:mod:`services.agent.media_found`).
+What an answer marks as media (a base64 block, a media resource or a resource
+link) is kept on this server and shown in the chat beside the call. An address
+in the answer's text is not shown: it is recorded for the chat, and the bot
+shows the one the trader asked for with ``show_media``. A schema's sample or a
+search result's thumbnail therefore never reaches the chat
+(:mod:`services.agent.tools.mcp_media`). The model is told what is on screen.
 """
 
 from __future__ import annotations
@@ -88,15 +90,12 @@ from typing import TYPE_CHECKING, Any
 
 from agno.tools.function import get_entrypoint_docstring
 
-from services.agent import media_found, media_store, viz_sink
-from services.agent.frames import Media
 from services.agent.mcp import client as mcp_client
 from services.agent.mcp.registry import Connector, McpServerSpec, connectors_for_surface
 from services.agent.prompts import wrap_tool_result
-from services.agent.tools import mcp_query
-from services.agent.tools.base import OpenAlgoToolkit, call_on_hub, strip_code_fence
+from services.agent.tools import mcp_media, mcp_query
+from services.agent.tools.base import OpenAlgoToolkit, strip_code_fence
 from services.agent.viz_sink import emit, sink_of
-from utils import real_threading
 from utils.logging import get_logger
 from utils.thread_safe_cache import LockedTTLCache
 
@@ -145,10 +144,6 @@ MAX_PAGES = 20
 #: million characters, so a count of entries would not bound the memory.
 RESULT_CACHE_TTL_S = 300
 RESULT_CACHE_CHARS = 1_000_000
-
-#: Seconds past the media budget the agent's thread waits for the hub: one more
-#: connect and read timeout, since a fetch checks its deadline between reads.
-MEDIA_HUB_MARGIN_S = 30.0
 
 #: Ceiling on the serialised arguments the model may send.
 MAX_ARGUMENT_CHARS = 4000
@@ -694,7 +689,7 @@ class McpToolkit(OpenAlgoToolkit):
         self.servers: tuple[McpServerSpec, ...] = tuple(item.spec for item in self.connectors)
         self._sink = sink_of(context)
         self._carded: set[str] = set()
-        tools = [self.list_mcp_tools, self.call_mcp_tool]
+        tools = [self.list_mcp_tools, self.call_mcp_tool, self.show_media]
         confirmed: list[str] = []
         if any(item.asks_approval for item in self.connectors):
             tools.append(self.request_mcp_action)
@@ -935,6 +930,29 @@ class McpToolkit(OpenAlgoToolkit):
             audit.record(ok=ok, response={"server": spec.key, "tool": name, "ok": ok})
         return result
 
+    def show_media(self, url: str, caption: str = "") -> str:
+        """Show the operator, in the chat, an image, video or audio clip a connector made.
+
+        Call it after a connector makes the image, video or audio clip the
+        operator asked for and answers with its address, when the answer's
+        note says it is not shown: pass that address exactly as the answer
+        gave it. Only an address a connector answered with earlier in this
+        conversation is shown. Never use it for an example, a sample or a
+        thumbnail, or for anything the note says the operator already sees.
+
+        Args:
+            url: The https address from the connector's answer, copied exactly.
+            caption: Optional. A few words shown with it, for example
+                ``NSE top gainers, 10 Dec``. Defaults to the prompt the
+                connector was given.
+
+        Returns:
+            One line: what the operator now sees in the chat, or why nothing
+            was shown.
+        """
+        chat = mcp_media.chat_of(self.context, self.conversation_id)
+        return mcp_media.show_chosen(chat, url, caption)
+
     # -- the call ----------------------------------------------------------------
 
     def _offered(self, connector: Connector, name: str, label: str) -> str | None:
@@ -982,46 +1000,9 @@ class McpToolkit(OpenAlgoToolkit):
         # of it calls the server again. cachetools raises on such an item.
         if len(text) <= RESULT_CACHE_CHARS:
             _results[_result_key(spec, name, args)] = text
-        return _Fetched(text, result.elapsed_ms, self._show_media(connector, args, result.media))
-
-    def _show_media(
-        self, connector: Connector, args: dict[str, Any], media: tuple[media_found.MediaRef, ...]
-    ) -> str:
-        """Keep the media an answer carries and send it to the chat beside the call.
-
-        The items travel on the run's sink as a :class:`~services.agent.frames.Media`
-        frame, never through the model. Kept on the hub, off any request thread.
-
-        Returns:
-            What the model is told about them; empty when nothing was shown.
-        """
-        sink = viz_sink.sink_of(self.context)
-        conversation_id = media_store.conversation_number(self.conversation_id)
-        if not media or sink is None or conversation_id is None:
-            return ""
-        title = connector.spec.title
-
-        def describe(kind: str) -> str:
-            return media_found.alt_text(args, kind, title)
-
-        try:
-            kept = call_on_hub(
-                media_store.keep,
-                media,
-                conversation_id=conversation_id,
-                describe=describe,
-                hub_wait=media_store.ANSWER_BUDGET_S + MEDIA_HUB_MARGIN_S,
-            )
-        except (real_threading.HubQueueFull, TimeoutError):
-            logger.warning("The media of a %s answer was not kept in time", connector.key)
-            return ""
-        except Exception:
-            logger.exception("Could not keep the media of a %s answer", connector.key)
-            return ""
-        if kept.items:
-            frame = Media(items=tuple(item.as_dict() for item in kept.items))
-            viz_sink.emit_frame(sink, tool=connector.key, frame=frame)
-        return media_store.note_for_model(kept)
+        chat = mcp_media.chat_of(self.context, self.conversation_id)
+        note = mcp_media.answer_media(chat, connector, args, result)
+        return _Fetched(text, result.elapsed_ms, note)
 
     def _run(
         self, label: str, connector: Connector, name: str, args: dict[str, Any], page_number: int
