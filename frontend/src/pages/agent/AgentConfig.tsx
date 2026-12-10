@@ -33,6 +33,7 @@ import { BackupModelRow } from '@/components/agent/config/BackupModelRow'
 import { ChatAppsGroup } from '@/components/agent/config/ChatAppsGroup'
 import { ChatGptSubscriptionPanel } from '@/components/agent/config/ChatGptSubscriptionPanel'
 import { chatGptPanelState } from '@/components/agent/config/chatGptSignIn'
+import { EngineRetestRow } from '@/components/agent/config/EngineRetestRow'
 import { EngineRows } from '@/components/agent/config/EnginesPanel'
 import { McpConnectorPage } from '@/components/agent/config/McpConnectorPage'
 import { McpPanel } from '@/components/agent/config/McpPanel'
@@ -188,6 +189,7 @@ function SectionBody({
       return (
         <SettingsGroup label="Engines">
           <EngineRows />
+          <EngineRetestRow />
           <BackupModelRow />
         </SettingsGroup>
       )

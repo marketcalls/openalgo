@@ -96,6 +96,34 @@ describe('InboxList', () => {
     expect(onLeave).toHaveBeenCalled()
   })
 
+  it('shows an engine line as from the safety test, linked to the engine settings', async () => {
+    const onLeave = vi.fn()
+    const state = inbox([
+      line(1, {
+        origin: 'engine',
+        bot_id: null,
+        conversation_id: null,
+        subject: 'Claude Code 2.1.341 needs its safety test',
+        text: 'OpenAlgo ran the safety test again by itself after the update.',
+        link: '/agent/config/engines',
+      }),
+    ])
+    render(
+      <MemoryRouter>
+        <InboxList inbox={state} bots={BOTS} onOpenChat={vi.fn()} onLeave={onLeave} />
+      </MemoryRouter>
+    )
+
+    const [engine] = screen.getAllByRole('listitem')
+    expect(within(engine).getByText('Engine safety test')).toBeInTheDocument()
+    expect(within(engine).queryByText('OpenAlgo')).toBeNull()
+    const link = within(engine).getByRole('link', { name: 'Open the engine settings' })
+    expect(link).toHaveAttribute('href', '/agent/config/engines')
+    await userEvent.click(link)
+    expect(state.markRead).toHaveBeenCalledWith({ id: 1 })
+    expect(onLeave).toHaveBeenCalled()
+  })
+
   it('marks every line read, and clears one', async () => {
     const state = inbox([line(1), line(2, { read_at: '2026-12-07T04:00:00+00:00' })])
     render(<InboxList inbox={state} bots={BOTS} onOpenChat={vi.fn()} />)

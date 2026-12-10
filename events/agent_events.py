@@ -20,7 +20,8 @@ class BotReportEvent(Event):
         bot: The bot's name.
         kind: ``result``, ``approval`` (waits on the trader) or ``failed``
             (could not start).
-        origin: ``check_back``, ``routine`` or ``watch``.
+        origin: ``check_back``, ``routine``, ``watch``, or ``engine`` for an
+            engine's safety Test after an update.
         subject: What the turn was asked, without its marker.
         text: What the bot found, or why the turn could not start.
     """
