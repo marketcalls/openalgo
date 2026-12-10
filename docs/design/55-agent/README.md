@@ -1281,10 +1281,12 @@ tool executes, so an approved call reaches it on resume like any other.
   16,212 with tools and 13,596 without; tool definitions chat 58,561 as sent
   behind the tool directory (84,507 whole), chart 89,971, voice 79,905; Claude
   Code 19,129 and Codex 56,379. Set again when engines got the drawing, live and
-  routine tools: chat tool definitions 64,706, which now counts `routine_code`
-  and `routine_resume` (the chat always sent them, but the measure dropped tools
-  that ask the trader until the bridge could gate them), the engine prompt
-  16,985, Claude Code 21,852 and Codex 80,153.
+  routine tools, then skills and the strategy, OpenScript and flow saves: chat
+  tool definitions 69,992 and chart 88,671, which now count the tools that ask
+  the trader (the chat always sent them, but the measure dropped them until the
+  bridge could gate them), the engine prompt 17,027 (without the skills
+  section, as the API prompts are measured), Claude Code 22,012 and Codex
+  89,114.
 
 **A long thread is condensed, not cut off** (`services/agent/compaction.py`).
 Agno replays at most `DEFAULT_NUM_HISTORY_RUNS` runs, so without a summary the

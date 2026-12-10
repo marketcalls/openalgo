@@ -8,7 +8,7 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
-### Agent: Claude Code and Codex draw payoffs, stream live quotes, build cards and set up routines
+### Agent: Claude Code and Codex draw payoffs, stream live quotes, build cards, set up routines and save strategies
 
 - **Option charts on an engine.** On a chat answered by Claude Code or Codex,
   asking for a strategy's payoff or a straddle's combined premium now draws
@@ -35,9 +35,13 @@ fix, live in [docs/releases](releases/).
 - **Code is approved on the page only.** On WhatsApp or Telegram you are told
   to approve a routine's code on the page, and you can still reject it there.
   Resuming a routine can be approved from the app, as before.
+- **Skills and saves on an engine.** The engine reads the skills, and saving a
+  Python strategy, an OpenScript study or a flow shows the same approval card
+  as on an API model; nothing is saved until you approve, and a strategy is
+  never started.
 - **Not changed:** every order still waits for your approval. Asking you a
-  question with answer buttons, reading skills, and saving a strategy, an
-  OpenScript or a flow still need an API model.
+  question with answer buttons, and the chart panel's own tools, still need an
+  API model.
 
 ### Agent: replies on WhatsApp and Telegram read well on a phone
 
