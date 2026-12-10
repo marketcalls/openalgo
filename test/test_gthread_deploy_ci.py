@@ -114,12 +114,30 @@ def test_every_agent_engine_test_runs_in_the_backend_job_and_on_every_platform()
         assert not missing, (job_name, missing)
 
 
-def test_images_are_built_only_after_the_new_jobs_pass():
-    needs = set(_jobs()["docker-build"]["needs"])
+def test_images_are_tagged_only_after_the_test_jobs_pass():
+    jobs = _jobs()
+    manifest = jobs["docker-manifest"]
     assert {
+        "docker-build",
+        "backend-lint",
+        "backend-lint-changed",
+        "backend-test",
+        "frontend-build",
+        "security-scan",
         "gunicorn-boot",
         "eventlet-fallback",
         "gthread-gates",
         "gthread-migration",
         "gthread-platforms",
-    } <= needs
+    } <= set(manifest["needs"])
+    assert not any(check in manifest["if"] for check in ("always()", "failure()", "cancelled()"))
+
+    pushes = []
+    for step in jobs["docker-build"]["steps"]:
+        options = step.get("with", {})
+        if "push=true" in str(options.get("outputs", "")) or options.get("push"):
+            pushes.append(options)
+    assert pushes
+    for options in pushes:
+        assert "push-by-digest=true" in options["outputs"]
+        assert "tags" not in options

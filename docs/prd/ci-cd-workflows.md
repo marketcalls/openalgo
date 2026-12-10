@@ -32,8 +32,8 @@ This document details all GitHub Actions workflows in the OpenAlgo CI/CD pipelin
 | frontend-e2e | Chromium Playwright checks |
 | security-scan | Informational Bandit and pip-audit checks |
 | commit-dist | Rebuild and commit `frontend/dist` on main pushes |
-| docker-build | Native amd64/arm64 image builds and PR smoke tests |
-| docker-manifest | Main-push multi-arch manifest assembly and Trivy scan |
+| docker-build | Native amd64/arm64 image builds and PR smoke tests, beside the tests |
+| docker-manifest | Main-push multi-arch manifest assembly and Trivy scan, once the test jobs pass |
 
 ---
 
@@ -183,6 +183,8 @@ steps:
   - run informational Trivy CRITICAL/HIGH scanning on the assembled image
 ```
 
+**Order:** `docker-build` needs only `backend-lint`, so it runs beside the tests; the Dockerfile builds the frontend itself and does not use the `frontend-build` artifact. The tests gate the tags instead: `docker-manifest` needs `docker-build` and the test jobs (`backend-lint`, `backend-lint-changed`, `backend-test`, `frontend-build`, `security-scan`, `gunicorn-boot`, `eventlet-fallback`, `gthread-gates`, `gthread-migration`, `gthread-platforms`). Its `if:` has no status function, so a need that failed, was cancelled or was skipped skips it. On main, an image whose tests fail stays an untagged digest on Docker Hub, and `latest` and the commit SHA tag never point at it.
+
 **Caching:**
 - Uses GitHub Actions cache (`type=gha`)
 - Layer caching for fast rebuilds
@@ -218,6 +220,18 @@ security-audit:
 
 **Artifacts:**
 - `security-reports` - Bandit SARIF + pip-audit JSON (30-day retention)
+
+---
+
+## CI Runner Retry Workflow
+
+**File:** `.github/workflows/ci-runner-retry.yml`
+
+**Trigger:** `workflow_run`, when a `CI` run completes.
+
+GitHub-hosted macOS arm64 runners sometimes run out of capacity. A job no runner picks up ends cancelled with the annotation "The job was not acquired by Runner of type hosted even after multiple attempts", and the run fails although no test failed. When a `CI` run fails on attempt 1 or 2, this workflow re-runs its failed jobs, but only if every job that failed or was cancelled never started (no steps) and carries that annotation, and no newer `CI` run exists for the same branch and event. A job that started and failed is never re-run, so a flaky test still fails the run.
+
+`workflow_run` runs the copy on the default branch with a write token, so the job checks out nothing and runs no code from the triggering branch, reads only numeric ids from the event (through `env`), and holds only `actions: write` and `checks: read`. Being a `workflow_run` workflow, it takes effect only once it is on `main`.
 
 ---
 
