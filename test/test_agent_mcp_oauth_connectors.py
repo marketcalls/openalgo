@@ -21,6 +21,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+import threading
 import time
 from collections.abc import Iterator
 from datetime import datetime
@@ -1112,6 +1113,35 @@ class TestAutoConnect:
             assert found["detected"] == "auto" and found["client_credentials"] is True
             assert found["registration"] is False
             assert _nothing_saved()
+
+    def test_an_add_holds_its_name_until_it_is_saved(self, app, browser) -> None:
+        gate = threading.Event()
+        with fakes.FakeOAuthServer(client_credentials=True, browser=False) as fake:
+            client = _machine(fake)
+            fake.before_token = gate
+            first: list[tuple[int, dict[str, Any]]] = []
+            other = _browser(app)
+            thread = threading.Thread(
+                target=lambda: first.append(_add_with(other, fake.url, "auto", client=client)),
+                daemon=True,
+            )
+            thread.start()
+            deadline = time.monotonic() + 10
+            while not fake.token_forms and time.monotonic() < deadline:
+                time.sleep(0.01)
+
+            status, body = _add_with(browser, fake.url, "auto", client=client)
+            assert status == 409 and "being saved" in body["message"]
+            gate.set()
+            thread.join(15)
+            assert first and first[0][0] == 201, first
+            assert row(browser)["oauth"]["state"] == "signed_in"
+
+            grants = fake.counts["client_credentials"]
+            status, body = _add_with(browser, fake.url, "auto", client=client)
+            assert status == 409 and "already exists" in body["message"]
+            assert fake.counts["client_credentials"] == grants
+            assert row(browser)["oauth"]["state"] == "signed_in"
 
     def test_adds_a_connector_once_its_own_access_works(self, browser) -> None:
         with fakes.FakeOAuthServer(client_credentials=True, browser=False) as fake:

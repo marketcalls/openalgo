@@ -37,7 +37,8 @@ Security invariants
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
@@ -258,23 +259,25 @@ def _add_auto(body: Mapping[str, Any]) -> store.ConnectorRow:
     client = oauth.own_client(body.get("client"))
     if client is None or not client.secret:
         raise StoreError(oauth.NEEDS_SECRET)
-    _clean_slate(draft.key)
-    access = oauth.fetch_client_access(draft.url, client)
-    headers = {**draft.headers, "Authorization": access.authorization}
-    check = _check(draft.key, draft.title, draft.url, oauth_on=False, headers=headers)
-    if not check.ok:
-        raise StoreError(check.message or NOT_MCP, 422)
-    try:
-        oauth.save_client_access(draft.key, access)
-    except (StoreUnavailable, TimeoutError):
-        raise StoreError(
-            "OpenAlgo could not save the connector just now. Try again.", 503
-        ) from None
-    try:
-        return _save_tested(draft, check)
-    except StoreError:
-        oauth_store.delete(draft.key)
-        raise
+    with _holding(draft.key):
+        if store.get_row(draft.key) is not None:
+            raise StoreError(f"A connector called {draft.key} already exists.", 409)
+        access = oauth.fetch_client_access(draft.url, client)
+        headers = {**draft.headers, "Authorization": access.authorization}
+        check = _check(draft.key, draft.title, draft.url, oauth_on=False, headers=headers)
+        if not check.ok:
+            raise StoreError(check.message or NOT_MCP, 422)
+        try:
+            oauth.save_client_access(draft.key, access)
+        except (StoreUnavailable, TimeoutError):
+            raise StoreError(
+                "OpenAlgo could not save the connector just now. Try again.", 503
+            ) from None
+        try:
+            return _save_tested(draft, check)
+        except StoreError:
+            oauth_store.delete(draft.key)
+            raise
 
 
 def add(body: Mapping[str, Any]) -> store.ConnectorRow:
@@ -393,6 +396,16 @@ def _waiting_locked(key: str) -> bool:
 
 def _clean_slate(key: str) -> None:
     """Drop a sign-in left under a key no connector holds, such as one a restart cut short."""
+    with _holding(key):
+        pass
+
+
+@contextmanager
+def _holding(key: str) -> Iterator[None]:
+    """Hold ``key`` against every other add until the block ends.
+
+    A sign-in left under ``key`` by no connector is dropped first.
+    """
     _forget_where(_cannot_finish)
     with _lock:
         if key in _finishing:
@@ -408,6 +421,7 @@ def _clean_slate(key: str) -> None:
     try:
         if store.get_row(key) is None:
             oauth_store.delete(key)
+        yield
     finally:
         with _lock:
             _finishing.discard(key)
