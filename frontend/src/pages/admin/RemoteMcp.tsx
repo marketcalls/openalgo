@@ -83,8 +83,8 @@ function UnknownAddressWarning({ client }: { client: OAuthClient }) {
     <Alert variant="warning">
       <AlertTitle>Not the address of a known AI app</AlertTitle>
       <AlertDescription>
-        {client.unknown_redirect_hosts.join(', ')} is not Claude, ChatGPT or a tool on your own
-        computer. Approve only if you added this connector yourself in the last few minutes.
+        {client.unknown_redirect_hosts.join(', ')} is not Claude, ChatGPT, OpenAI or a tool on your
+        own computer. Approve only if you added this connector yourself in the last few minutes.
       </AlertDescription>
     </Alert>
   )
