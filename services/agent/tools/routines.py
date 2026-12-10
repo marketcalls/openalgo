@@ -51,9 +51,7 @@ class RoutinesToolkit(OpenAlgoToolkit):
             if upcoming
             else " It has no time ahead."
         )
-        busiest = schedules.busiest_day(
-            schedules.checked(routine["schedule"]), now, routines.trading_day
-        )
+        busiest = schedules.busiest_day(schedules.checked(routine["schedule"]))
         limit = int(routine.get("ai_runs_per_day") or routine_limits.DEFAULT)
         if busiest > limit:
             text += (

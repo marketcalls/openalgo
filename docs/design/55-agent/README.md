@@ -3473,14 +3473,16 @@ A bot does a task on a schedule, each run in a new chat of its own
   720 minutes from `at` to `until` on chosen weekdays; `cron`, a five-field
   line (`minute hour day month weekday`, names such as `MON-FRI` and `JAN`
   read, `0` and `7` both Sunday, a day of the month and a weekday both set
-  meaning either, as in a crontab) read in IST (`routine_cron.py`). Weekdays
-  left out mean Monday to Friday; an empty choice is refused. `trading_days`
-  skips the days NSE is closed for every recurring kind, cron included, read
-  from the market calendar (a failed read counts as open). `repeat` stops a
+  meaning either unless one starts with `*`, as in a crontab) read in IST
+  (`routine_cron.py`). Weekdays left out mean Monday to Friday; an empty
+  choice is refused. `trading_days` skips the days NSE is closed for every
+  recurring kind, cron included, read from the market calendar (a failed read
+  counts as open). `repeat` stops a
   recurring schedule after that many runs: the routine's `runs_left` counts
   down as each scheduled run starts, the last turns it off, and turning it on
-  again starts the count again. A schedule that never comes due (`0 9 30 2 *`)
-  is refused.
+  again starts the count again. A cron line no date ever matches (`0 9 30 2 *`)
+  is refused; `0 9 29 2 *` is kept, and its next time is looked for up to
+  eight years ahead.
 - **In words** (`routine_phrases.py`): the tool, the page and the preview send
   what the trader typed, and one parser reads it into the fields above or
   refuses it with one sentence naming what it reads. It reads a cron line;
@@ -3495,7 +3497,7 @@ A bot does a task on a schedule, each run in a new chat of its own
   times.
 - **The preview**: `POST /routines/preview` with `{schedule}`, in words or as
   fields, answers the stored form, the rule in words, the next three times and
-  the most times it comes due on one IST day in the next week, or 400 with the
+  how many times it comes due on a day it runs, or 400 with the
   refusal. It saves nothing.
 - **The clock** (the check-backs' loop, every 15 seconds, so a routine every
   minute starts within 15 seconds of its minute) finds each enabled routine's

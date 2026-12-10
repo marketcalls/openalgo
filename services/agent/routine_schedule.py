@@ -39,10 +39,8 @@ MAX_REPEAT = 1000
 TEXT_CHARS = 200
 #: How far back a due time is looked for; a routine later than this is missed anyway.
 LOOKBACK_DAYS = 8
-#: How far ahead the next time is looked for.
-LOOKAHEAD_DAYS = 400
-#: How many days ahead :func:`busiest_day` looks.
-ESTIMATE_DAYS = 7
+#: How far ahead the next time is looked for: eight years, as 29 February can be.
+LOOKAHEAD_DAYS = 8 * 366
 UNREADABLE = (
     "That is not a schedule OpenAlgo reads: try 'every 15m', 'every minute from 9:15 to "
     "15:30 on trading days', 'weekdays at 9:15', 'every monday 9am', 'in 30m', "
@@ -50,6 +48,8 @@ UNREADABLE = (
 )
 
 _DAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+#: The most times or dates a cron line's description lists before it shows the line instead.
+_FEW = 4
 _CLOCK = re.compile(r"^(\d{1,2}):(\d{2})$")
 _DAY_AND_CLOCK = re.compile(r"^(\d{4}-\d{2}-\d{2})[ T](\d{1,2}):(\d{2})$")
 
@@ -314,16 +314,22 @@ def upcoming(
     return found[:count]
 
 
-def busiest_day(schedule: Schedule, after_utc: datetime, trading_day: TradingDay) -> int:
-    """The most times the schedule comes due on one IST day in the next :data:`ESTIMATE_DAYS`."""
-    if schedule.kind == "once":
-        return 1
+def has_dates(schedule: Schedule) -> bool:
+    """Whether a recurring schedule matches some date; a cron line for 31 February never does."""
     rule = _rule(schedule)
-    first = _ist_day(after_utc)
-    return max(
-        len(_times_on(schedule, rule, first + timedelta(days=ahead), trading_day))
-        for ahead in range(ESTIMATE_DAYS)
-    )
+    return rule is None or rule.has_a_day()
+
+
+def busiest_day(schedule: Schedule) -> int:
+    """How many times the schedule comes due on an IST day it runs."""
+    rule = _rule(schedule)
+    if rule is not None:
+        return len(rule.times())
+    if schedule.kind != "interval":
+        return 1
+    start, end = _clock(schedule.at, "at"), _clock(schedule.until, "until")
+    span = (end.hour - start.hour) * 60 + end.minute - start.minute
+    return span // schedule.every_minutes + 1
 
 
 def _day_list(days: str) -> str:
@@ -353,29 +359,44 @@ def _and_list(items: list[str]) -> str:
 
 
 def _step_of(minutes: frozenset[int]) -> int | None:
-    """The step of minutes that run through the hour evenly, such as ``*/15``."""
+    """The step of minutes that run evenly through every hour, such as ``*/15``."""
     ordered = sorted(minutes)
-    step = ordered[1] - ordered[0] if len(ordered) > 1 else 60
-    whole = ordered == list(range(ordered[0], 60, step))
-    return step if whole and ordered[0] < step and len(ordered) > 1 else None
+    if len(ordered) < 2:
+        return None
+    step = ordered[1] - ordered[0]
+    even = 60 % step == 0 and ordered[0] < step
+    return step if even and ordered == list(range(ordered[0], 60, step)) else None
+
+
+def _weekdays_alone(rule: routine_cron.CronRule) -> str | None:
+    """The weekday digits a cron line runs on when its weekdays alone decide its days."""
+    if rule.months != routine_cron.ALL_MONTHS:
+        return None
+    every_date = rule.month_days == routine_cron.ALL_MONTH_DAYS
+    if not rule.both_days and (every_date or rule.weekdays == routine_cron.ALL_WEEKDAYS):
+        return EVERY_DAY
+    if rule.both_days and every_date:
+        return "".join(str(day) for day in sorted(rule.weekdays))
+    return None
 
 
 def _describe_cron(rule: routine_cron.CronRule) -> str:
-    every_month = len(rule.months) == 12 and rule.any_month_day
-    days = _day_list("".join(str(day) for day in sorted(rule.weekdays)))
+    weekdays = _weekdays_alone(rule)
     hours = sorted(rule.hours)
     times = rule.times()
-    if every_month and len(rule.minutes) == 1 and len(times) <= 4:
-        return f"{_capital(days)} at {_and_list([f'{at:%H:%M}' for at in times])} IST"
+    if weekdays and len(rule.minutes) == 1 and len(times) <= _FEW:
+        at = _and_list([f"{moment:%H:%M}" for moment in times])
+        return f"{_capital(_day_list(weekdays))} at {at} IST"
     step = _step_of(rule.minutes)
-    if every_month and step and hours == list(range(hours[0], hours[-1] + 1)):
+    if weekdays and step and hours == list(range(hours[0], hours[-1] + 1)):
         first, last = min(rule.minutes), max(rule.minutes)
         return (
             f"{_every(step)} from {hours[0]:02d}:{first:02d} to {hours[-1]:02d}:{last:02d} IST, "
-            f"{days}"
+            f"{_day_list(weekdays)}"
         )
-    single_time = len(times) == 1 and len(rule.months) == 12
-    if single_time and rule.any_weekday and not rule.any_month_day:
+    by_date_alone = rule.both_days and rule.weekdays == routine_cron.ALL_WEEKDAYS
+    few_dates = len(rule.month_days) <= _FEW
+    if by_date_alone and few_dates and len(times) == 1 and rule.months == routine_cron.ALL_MONTHS:
         on = _and_list([str(day) for day in sorted(rule.month_days)])
         return f"Monthly on day {on} at {times[0]:%H:%M} IST"
     return f"Cron {rule.text}, in IST"

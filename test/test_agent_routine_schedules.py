@@ -111,6 +111,51 @@ class TestCron:
         with pytest.raises(schedules.ScheduleRefusal, match=says):
             schedules.parsed(line, NOW)
 
+    def test_a_leap_day_is_kept_and_its_next_time_found_years_ahead(self) -> None:
+        leap_day = routines.schedule_of("0 9 29 2 *", NOW)
+
+        assert schedules.upcoming(leap_day, NOW, open_every_day, count=2) == [
+            ist("2028-02-29 09:00"),
+            ist("2032-02-29 09:00"),
+        ]
+
+    @pytest.mark.parametrize(
+        "line", ["0 9 31 2 *", "0 9 30 2 *", "0 9 31 4,6,9,11 *", "0 9 30 2 */2"]
+    )
+    def test_a_date_no_month_has_is_refused(self, line: str) -> None:
+        with pytest.raises(routines.RoutineRefusal, match="never comes due"):
+            routines.schedule_of(line, NOW)
+
+    @pytest.mark.parametrize("line", ["0 9 31 2 MON", "0 9 31 */2 *", "0 9 30 2 MON,FRI"])
+    def test_a_rule_another_field_lets_run_is_kept(self, line: str) -> None:
+        assert schedules.upcoming(routines.schedule_of(line, NOW), NOW, open_every_day)
+
+    @pytest.mark.parametrize(
+        ("line", "words"),
+        [
+            ("0 9 * * *", "Every day at 09:00 IST"),
+            ("0 9 1-31 * MON", "Every day at 09:00 IST"),
+            ("0 9 * * */2", "Tue, Thu, Sat, Sun at 09:00 IST"),
+            ("30 */6 * * *", "Every day at 00:30, 06:30, 12:30 and 18:30 IST"),
+            (
+                "5-50/15 9-15 * * MON-FRI",
+                "Every 15 minutes from 09:05 to 15:50 IST, weekdays",
+            ),
+            ("0 9 1,15 * *", "Monthly on day 1 and 15 at 09:00 IST"),
+            ("0 9 */2 * *", "Cron 0 9 */2 * *, in IST"),
+            ("0 9 * */2 *", "Cron 0 9 * */2 *, in IST"),
+            ("0 9 1 * */2", "Cron 0 9 1 * */2, in IST"),
+            ("0 9 1 * MON", "Cron 0 9 1 * MON, in IST"),
+            ("0 */2 * * *", "Cron 0 */2 * * *, in IST"),
+            ("*/15 */2 * * *", "Cron */15 */2 * * *, in IST"),
+            ("*/25 9-10 * * *", "Cron */25 9-10 * * *, in IST"),
+        ],
+    )
+    def test_a_line_is_said_plainly_only_when_its_fields_allow_it(
+        self, line: str, words: str
+    ) -> None:
+        assert schedules.describe(schedules.parsed(line, NOW)) == words
+
 
 class TestWords:
     @pytest.mark.parametrize(
@@ -184,11 +229,13 @@ class TestWords:
 
     def test_the_busiest_day_counts_a_day_s_times(self) -> None:
         def runs_a_day(text: str) -> int:
-            return schedules.busiest_day(schedules.parsed(text, NOW), NOW, open_every_day)
+            return schedules.busiest_day(schedules.parsed(text, NOW))
 
         assert runs_a_day(MARKET_MINUTES) == 376
         assert runs_a_day("every 15m") == 96
         assert runs_a_day("0 8 * * MON-FRI") == 1
+        assert runs_a_day("0 9,17 * * 1-5") == 2
+        assert runs_a_day("30 8 1 * *") == 1
         assert runs_a_day("in 30m") == 1
 
 

@@ -102,9 +102,9 @@ def schedule_of(raw: Any, now_utc: datetime | None = None) -> schedules.Schedule
         schedule = schedules.parsed(raw, now)
     except schedules.ScheduleRefusal as refusal:
         raise RoutineRefusal(str(refusal)) from None
-    if not schedules.upcoming(schedule, now, _every_day):
-        if schedule.kind == "once":
-            raise RoutineRefusal("That time has passed: choose one ahead.")
+    if schedule.kind == "once" and not schedules.upcoming(schedule, now, _every_day):
+        raise RoutineRefusal("That time has passed: choose one ahead.")
+    if not schedules.has_dates(schedule):
         raise RoutineRefusal("That schedule never comes due: check its days and months.")
     return schedule
 
@@ -482,7 +482,7 @@ class Preview:
         schedule: The stored form.
         described: The rule in words.
         upcoming: The next :data:`PREVIEW_TIMES` times, naive UTC.
-        runs_per_day: The most times it comes due on one IST day in the next week.
+        runs_per_day: How many times it comes due on an IST day it runs.
     """
 
     schedule: schedules.Schedule
@@ -504,5 +504,5 @@ def preview(raw: Any, now_utc: datetime | None = None) -> Preview:
         schedule=schedule,
         described=schedules.describe(schedule),
         upcoming=schedules.upcoming(schedule, now, trading_day, count),
-        runs_per_day=schedules.busiest_day(schedule, now, trading_day),
+        runs_per_day=schedules.busiest_day(schedule),
     )

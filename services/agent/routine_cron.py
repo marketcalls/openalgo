@@ -17,6 +17,13 @@ from datetime import date, time
 
 FIELDS = ("minute", "hour", "day of the month", "month", "weekday")
 EXAMPLE = "0 8 * * MON-FRI"
+ALL_MINUTES = frozenset(range(60))
+ALL_HOURS = frozenset(range(24))
+ALL_MONTH_DAYS = frozenset(range(1, 32))
+ALL_MONTHS = frozenset(range(1, 13))
+ALL_WEEKDAYS = frozenset(range(1, 8))
+#: The most days each month has, February's in a leap year.
+_LONGEST_MONTH = (31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
 _BOUNDS = ((0, 59), (0, 23), (1, 31), (1, 12), (0, 7))
 _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 _WEEKDAYS = ("sun", "mon", "tue", "wed", "thu", "fri", "sat")
@@ -39,8 +46,11 @@ class CronRule:
         month_days: Days of the month, 1 to 31.
         months: Months, 1 to 12.
         weekdays: ISO weekdays, 1 Monday to 7 Sunday.
-        any_month_day: Whether the day-of-month field is unrestricted (``*``).
-        any_weekday: Whether the weekday field is unrestricted (``*``).
+        any_month_day: Whether the day-of-month field starts with ``*``.
+        any_weekday: Whether the weekday field starts with ``*``.
+
+    As in a crontab, a day matches both day fields when either starts with
+    ``*`` (``*/2`` included), and either of them otherwise.
     """
 
     text: str
@@ -52,15 +62,33 @@ class CronRule:
     any_month_day: bool
     any_weekday: bool
 
+    @property
+    def both_days(self) -> bool:
+        """Whether a day must match the day of the month and the weekday, not either."""
+        return self.any_month_day or self.any_weekday
+
     def runs_on(self, day: date) -> bool:
         """Whether the rule has times on ``day``."""
         if day.month not in self.months:
             return False
         by_date = day.day in self.month_days
         by_weekday = day.isoweekday() in self.weekdays
-        if self.any_month_day or self.any_weekday:
+        if self.both_days:
             return by_date and by_weekday
         return by_date or by_weekday
+
+    def has_a_day(self) -> bool:
+        """Whether some date, in some year, matches the rule; 31 February never does.
+
+        Every month has every weekday, and every date falls on every weekday in
+        some year, 29 February included, so only the months and days of the
+        month the rule allows can leave it no date.
+        """
+        if not self.both_days:
+            return True
+        return any(
+            day <= _LONGEST_MONTH[month - 1] for month in self.months for day in self.month_days
+        )
 
     def times(self) -> list[time]:
         """The rule's times on a day it runs, earliest first."""

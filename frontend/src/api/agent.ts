@@ -1966,7 +1966,7 @@ export interface SchedulePreview {
   described: string
   /** UTC ISO of the next three times. */
   next: string[]
-  /** The most times it comes due on one IST day in the next week. */
+  /** How many times it comes due on an IST day it runs. */
   runs_per_day: number
 }
 
