@@ -4051,9 +4051,13 @@ def test_a_plan_the_broker_does_not_offer_is_refused(stores, environment):
     assert bad.status_code == 400 and none.status_code == 400
     assert bad.get_json()["message"] == "Fyers has no API plan called gold."
     assert keys_db.get_rate_plan("fyers") is None and keys_db.get_rate_plan("zerodha") is None
-    assert _app().test_client().put(
-        "/api/broker/rate-plan/fyers", json={"plan": "prime"}, headers=JSON
-    ).status_code == 401
+    assert (
+        _app()
+        .test_client()
+        .put("/api/broker/rate-plan/fyers", json={"plan": "prime"}, headers=JSON)
+        .status_code
+        == 401
+    )
 
 
 def test_a_plan_for_an_env_broker_is_kept_in_a_row_without_keys(stores, environment):
