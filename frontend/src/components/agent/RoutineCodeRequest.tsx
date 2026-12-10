@@ -53,7 +53,7 @@ export function RoutineCodeRequest({
       <p className="text-xs font-medium text-foreground">{headline(kind, routine, name)}</p>
       {routine > 0 && missing.includes('routine') ? (
         <p className="mt-1 text-xs text-amber-900 dark:text-amber-200">
-          This routine could not be read, so its code cannot be replaced from here.
+          No routine #{routine} of yours, so its code cannot be replaced from here.
         </p>
       ) : null}
       <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-xs">
@@ -113,7 +113,7 @@ export function RoutineResumeRequest({
       </p>
       {unread ? (
         <p className="mt-1 text-xs text-amber-900 dark:text-amber-200">
-          This routine could not be read, so it cannot be resumed from here.
+          No routine #{routine} of yours, so it cannot be resumed from here.
         </p>
       ) : (
         <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-xs">

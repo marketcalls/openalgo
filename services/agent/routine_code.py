@@ -295,13 +295,15 @@ def _run_in(folder: Path, seconds: int, handed: Mapping[str, Any], started: floa
     try:
         output.start()
         _give(given_write, handed)
-        tree.resume()
-        stopped = _watch(tree, output, started + seconds)
+        resumed = tree.resume()
+        stopped = _watch(tree, output, started + seconds) if resumed else ""
     finally:
         tree.kill()
         with _live_lock:
             _live.discard(tree)
         output.finish()
+    if not resumed:
+        return Outcome(None, "", "", 0.0, limit=seconds, not_started=NOT_HELD)
     return Outcome(
         exit_code=process.returncode,
         output=output.shown(),
@@ -489,14 +491,20 @@ class _Tree:
         self.held = sys.platform != "win32" or self.job is not None
         self.seen: dict[int, psutil.Process] = {}
 
-    def resume(self) -> None:
-        """Let its first process run, started suspended on Windows until it is in its job."""
+    def resume(self) -> bool:
+        """Let its first process run, started suspended on Windows until it is in its job.
+
+        False when it could not be resumed: the run is killed then, rather than
+        held suspended in a slot until its time limit.
+        """
         if sys.platform != "win32":
-            return
+            return True
         try:
             psutil.Process(self.process.pid).resume()
         except psutil.Error:
             logger.warning("Could not resume a routine's run %s", self.process.pid)
+            return False
+        return True
 
     def ended(self) -> bool:
         """Whether its first process ended, left unreaped where the OS can wait without reaping."""

@@ -458,7 +458,7 @@ def _shown_event(value: Any, missing: list[str]) -> str:
     return text
 
 
-def approval_arguments(tool_args: Any) -> tuple[dict[str, Any], list[str]]:
+def approval_arguments(tool_args: Any, chat: object = None) -> tuple[dict[str, Any], list[str]]:
     """What the approval card shows for one ``routine_code`` call, and what it could not show.
 
     SECURITY: the code is shown exactly as it would be saved, never redacted.
@@ -470,10 +470,13 @@ def approval_arguments(tool_args: Any) -> tuple[dict[str, Any], list[str]]:
     New code for a routine (``routine`` set) keeps that routine's name, task,
     kind and trigger, whatever else the call carries, so those are shown as
     stored, with the time limit the call sets or else the stored one; a
-    routine that cannot be read is named in the second value.
+    routine that is not the chat's trader's and bot's, or cannot be read, is
+    named in the second value.
 
     Args:
         tool_args: The paused call's arguments as the model wrote them.
+        chat: The conversation the card is for; its trader and bot own the
+            routines it may show.
 
     Returns:
         ``({"code", "routine", "name", "task", "kind", "when", "event", "time_limit"},
@@ -499,14 +502,19 @@ def approval_arguments(tool_args: Any) -> tuple[dict[str, Any], list[str]]:
         "time_limit": _shown_number(raw.get("time_limit"), "time_limit", missing),
     }
     if shown["routine"]:
-        return _as_stored(shown, missing)
+        return _as_stored(shown, missing, chat)
     shown["time_limit"] = shown["time_limit"] or routine_code.TIME_LIMIT
     return shown, missing
 
 
-def _stored(number: int) -> tuple[dict[str, Any] | None, str]:
-    """A routine as a card names it, and its trigger in words; None when it cannot be read."""
-    stored = agent_db.shown_routine(number)
+def _stored(number: int, chat: object) -> tuple[dict[str, Any] | None, str]:
+    """A routine of the chat's trader and bot as a card names it, and its trigger in words.
+
+    None when it is not theirs or cannot be read.
+    """
+    if number <= 0:
+        return None, ""
+    stored = agent_db.shown_routine(number, *agent_db.chat_owner(chat))
     if stored is None:
         return None, ""
     try:
@@ -515,8 +523,10 @@ def _stored(number: int) -> tuple[dict[str, Any] | None, str]:
         return None, ""
 
 
-def _as_stored(shown: dict[str, Any], missing: list[str]) -> tuple[dict[str, Any], list[str]]:
-    stored, when = _stored(shown["routine"])
+def _as_stored(
+    shown: dict[str, Any], missing: list[str], chat: object
+) -> tuple[dict[str, Any], list[str]]:
+    stored, when = _stored(shown["routine"], chat)
     if stored is None:
         return shown, [*missing, "routine"]
     return {
@@ -530,16 +540,24 @@ def _as_stored(shown: dict[str, Any], missing: list[str]) -> tuple[dict[str, Any
     }, missing
 
 
-def resume_arguments(tool_args: Any) -> tuple[dict[str, Any], list[str]]:
+def resume_arguments(tool_args: Any, chat: object = None) -> tuple[dict[str, Any], list[str]]:
     """What the approval card shows for one ``routine_resume`` call, and what it could not show.
 
+    Everything but the routine's number is read from the routine as stored,
+    written by the server, never by the model.
+
+    Args:
+        tool_args: The paused call's arguments as the model wrote them.
+        chat: The conversation the card is for, as :func:`approval_arguments` takes it.
+
     Returns:
-        ``({"routine", "name", "kind", "when", "orders"}, ["routine"] when it cannot be read)``.
+        ``({"routine", "name", "kind", "when", "orders"}, ["routine"] when it is not
+        the chat's or cannot be read)``.
     """
     raw = tool_args if isinstance(tool_args, Mapping) else {}
     missing: list[str] = []
     number = _shown_number(raw.get("routine"), "routine", missing)
-    stored, when = _stored(number) if number > 0 else (None, "")
+    stored, when = _stored(number, chat)
     if stored is None:
         return {"routine": number, "name": "", "kind": "", "when": "", "orders": ""}, ["routine"]
     if not routines.places_orders_unasked(stored):

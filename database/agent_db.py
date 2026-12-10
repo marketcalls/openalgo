@@ -4589,19 +4589,30 @@ def get_routine(routine_id: int, user_id: str) -> dict | None:
         return None
 
 
-def shown_routine(routine_id: int) -> dict | None:
-    """A routine as an approval card names it, whoever owns it; None when it is gone or unread.
+def shown_routine(routine_id: int, user_id: str | None, bot_id: int | None) -> dict | None:
+    """A routine of ``user_id``'s bot ``bot_id`` as an approval card names it.
 
-    The card has no user to scope by; the tool it approves reads the routine
-    again scoped to the trader and the bot, and refuses one not theirs.
+    None when it is another user's or another bot's, gone, or unread, or when
+    the owner is unknown, so a card never shows a routine the chat may not touch.
     """
+    if not user_id:
+        return None
     try:
-        row = db_session.query(AgRoutine).filter(AgRoutine.id == routine_id).first()
-        return routine_to_dict(row) if row is not None else None
+        row = _owned_routine(routine_id, user_id)
+        if row is None or row.bot_id != bot_id:
+            return None
+        return routine_to_dict(row)
     except Exception:
         db_session.rollback()
         logger.exception("Could not read routine %s for its approval card", routine_id)
         return None
+
+
+def chat_owner(conversation_id: object) -> tuple[str | None, int | None]:
+    """The user and bot of a chat; ``(None, None)`` when it is gone or cannot be read."""
+    if isinstance(conversation_id, str) and conversation_id.isdigit():
+        conversation_id = int(conversation_id)
+    return _owner(conversation_id)
 
 
 def create_routine(
