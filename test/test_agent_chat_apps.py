@@ -834,6 +834,10 @@ ENGINE_ORDER: dict[str, Any] = {
     "paper": True,
 }
 
+NEW_CODE_ORDERS = (
+    "It places no orders. Only you can turn that on, on the Automations page, after "
+    "reading it; new code turns it off until you confirm again."
+)
 ENGINE_CODE: dict[str, Any] = {
     **ENGINE_ORDER,
     "request_id": "req-code",
@@ -848,6 +852,7 @@ ENGINE_CODE: dict[str, Any] = {
         "when": "weekdays at 15:35",
         "event": "",
         "time_limit": 60,
+        "orders": NEW_CODE_ORDERS,
     },
     "summary": "Save a new code routine: Close report.",
     "paper": False,
@@ -864,9 +869,24 @@ ENGINE_RESUME: dict[str, Any] = {
         "kind": "code",
         "when": "Weekdays at 09:20 IST",
         "orders": "Its code places orders without asking you: Places orders is on.",
+        "ai_runs_per_day": 0,
     },
     "summary": "Resume routine #3: Desk.",
     "paper": False,
+}
+
+ENGINE_AI_RESUME: dict[str, Any] = {
+    **ENGINE_RESUME,
+    "request_id": "req-ai-resume",
+    "args": {
+        "routine": 4,
+        "name": "Open",
+        "kind": "ai",
+        "when": "Weekdays at 09:20 IST",
+        "orders": "It trades on its own: its orders go out without asking you.",
+        "ai_runs_per_day": 30,
+    },
+    "summary": "Resume routine #4: Open.",
 }
 
 PAUSED_ORDER: dict[str, Any] = {
@@ -938,7 +958,9 @@ class TestDeciding:
         chat_bridge.answer(account(), "Write me a close report", app)
 
         ((text, token, can_approve),) = app.asked
-        assert text == chat_bridge.READ_CODE.format(what=f"{chat_bridge.SAVES_CODE}: Close report.")
+        assert text == chat_bridge.READ_CODE.format(
+            what=f"{chat_bridge.SAVES_CODE}: Close report.\n{NEW_CODE_ORDERS}"
+        )
         assert not can_approve
         assert chat_bridge.decide(link(), token, True, Messages()) == chat_bridge.ENDED
         assert answered == []
@@ -970,6 +992,41 @@ class TestDeciding:
         assert can_approve
         assert chat_bridge.decide(link(), token, True, Messages()) == chat_bridge.APPROVED
         assert answered == [("req-resume", True)]
+
+    def test_an_engines_resume_of_a_routine_that_trades_alone_shows_its_ai_run_limit(
+        self, bridge: Any
+    ) -> None:
+        paired()
+        app = Messages()
+
+        chat_bridge.offer(ENGINE_AI_RESUME, chat_bridge.Turn(USER, 7, True), app)
+
+        ((text, _token, can_approve),) = app.asked
+        assert text == chat_bridge.ASKS.format(
+            what="Resume routine #4: Open\nKind: AI\nRuns: Weekdays at 09:20 IST\n"
+            "AI runs: at most 30 a day\n"
+            "It trades on its own: its orders go out without asking you."
+        )
+        assert can_approve
+
+    def test_an_engines_request_of_a_tool_the_app_cannot_show_is_never_approved_here(
+        self, bridge: Any
+    ) -> None:
+        paired()
+        unknown = {
+            **ENGINE_CODE,
+            "request_id": "req-other",
+            "tool": "routine_delete_all",
+            "args": {"everything": True},
+            "summary": "Run routine_delete_all.",
+        }
+        app = Messages()
+
+        chat_bridge.offer(unknown, chat_bridge.Turn(USER, 7, True), app)
+
+        ((text, _token, can_approve),) = app.asked
+        assert text == chat_bridge.TOO_LONG.format(what="Run routine_delete_all.")
+        assert not can_approve
 
     def test_a_request_answered_elsewhere_has_ended(
         self, bridge: Any, monkeypatch: pytest.MonkeyPatch

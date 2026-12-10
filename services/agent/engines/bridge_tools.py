@@ -297,7 +297,7 @@ def gated_kinds() -> dict[str, RequestKind]:
 
 
 def prepared_functions(
-    toolkits: Iterable[Any], *, approvals: bool = False
+    toolkits: Iterable[Any], *, approvals: bool = False, confirmations: bool = True
 ) -> tuple[dict[str, Function], dict[str, RequestKind]]:
     """The toolkits' functions, prepared as agno prepares them for a model.
 
@@ -306,7 +306,8 @@ def prepared_functions(
     the function sets it, and the agent's ``tool_hooks``. A function that
     would ask a person (confirmation, user input, external execution) is left
     out, except, with ``approvals``, the gated tools of :func:`gated_kinds`,
-    which the bridge asks the trader about itself.
+    which the bridge asks the trader about itself. Without ``confirmations``
+    the gated tools of kind ``confirmation`` are left out too.
 
     Returns:
         ``(functions, gated)``: every offered function by name, and the gated
@@ -317,7 +318,10 @@ def prepared_functions(
     gated: dict[str, RequestKind] = {}
     for toolkit in toolkits:
         for name, function in toolkit.get_functions().items():
+            confirmation = kinds.get(name) is RequestKind.CONFIRMATION
             if name in functions or (name in kinds and not approvals):
+                continue
+            if confirmation and not confirmations:
                 continue
             prepared = prepare(function)
             if name in kinds:
@@ -387,12 +391,18 @@ def guide_tool(toolkits: Iterable[Any]) -> ExtraTool | None:
 
 
 def tools_of(
-    toolkits: Iterable[Any], extra_tools: Iterable[ExtraTool] = (), *, approvals: bool = False
+    toolkits: Iterable[Any],
+    extra_tools: Iterable[ExtraTool] = (),
+    *,
+    approvals: bool = False,
+    confirmations: bool = True,
 ) -> BridgeTools:
     """The bridge's tools for ``toolkits``: their functions, the guide to the drawing
     tools among them, and ``extra_tools``."""
     toolkits = tuple(toolkits)
-    functions, gated = prepared_functions(toolkits, approvals=approvals)
+    functions, gated = prepared_functions(
+        toolkits, approvals=approvals, confirmations=confirmations
+    )
     guide = guide_tool(toolkits)
     extras = (guide, *extra_tools) if guide is not None else tuple(extra_tools)
     return BridgeTools(functions, extras, gated, toolkits)
@@ -411,7 +421,8 @@ def engine_tools(
         extra_tools: Offered beside the toolkits.
         approvals: The turn can ask the trader, so the order tools (while
             trading is on), ``request_mcp_action``, ``routine_code`` and
-            ``routine_resume`` are offered, gated.
+            ``routine_resume`` are offered, gated. The routine pair only in a
+            turn the trader started in the chat: they refuse any other.
 
     Raises:
         RuntimeError: agno is not installed.
@@ -419,4 +430,9 @@ def engine_tools(
     from services.agent import builder
 
     toolkits = builder.run_toolkits(context, engine=True, orders=approvals)
-    return tools_of(toolkits, extra_tools, approvals=approvals)
+    return tools_of(
+        toolkits,
+        extra_tools,
+        approvals=approvals,
+        confirmations=context.turn_origin is None,
+    )

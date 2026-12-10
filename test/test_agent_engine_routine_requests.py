@@ -137,6 +137,32 @@ def _saved() -> list[dict[str, Any]]:
     return agent_db.list_routines(USER, None) or []
 
 
+def _code_of(routine_id: int) -> str | None:
+    stored = agent_db.get_routine(routine_id, USER)
+    assert stored is not None
+    return stored["code"]
+
+
+def _trading_alone(**extra: Any) -> int:
+    """An AI routine of the chat's trader that trades on its own, paused."""
+    asked = {
+        "name": "Open",
+        "task": "Buy SBIN at the open",
+        "schedule": kinds_tests.WEEKDAYS_0920,
+        "options": {"trading_enabled": True, "may_trade": True},
+        **extra,
+    }
+    made, failure = agent_db.create_routine(USER, None, routines.checked(asked, creating=True))
+    assert made is not None, failure
+    agent_db.update_routine(int(made["id"]), USER, {"enabled": False})
+    return int(made["id"])
+
+
+def _listed(session: Any, name: str) -> dict[str, Any]:
+    (entry,) = [entry for entry in session.listing if entry["name"] == name]
+    return entry
+
+
 class TestRoutineCode:
     def test_new_code_waits_on_a_card_that_shows_what_the_api_card_shows(
         self, mounted: Any, chat: int, recorded: list[dict[str, Any]]
@@ -220,7 +246,9 @@ class TestRoutineCode:
         assert result["isError"] is True and CHANGED in _text(result)
         assert kinds_tests.stored_routine(routine_id)["code"] == "print(1)\n"
 
-    def test_a_call_changed_after_its_card_is_not_run_on_the_approval(self, mounted: Any) -> None:
+    def test_the_card_checked_on_approval_is_a_copy_the_parked_call_cannot_change(
+        self, mounted: Any
+    ) -> None:
         session, client = mounted
         call = _send(client, "routine_code", NEW_ROUTINE)
         frame = _opened(session)
@@ -231,6 +259,72 @@ class TestRoutineCode:
 
         assert result["isError"] is True and CHANGED in _text(result)
         assert _saved() == []
+
+    def test_a_routine_changed_just_before_the_tool_reads_it_is_not_saved(
+        self, mounted: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        session, client = mounted
+        routine_id = kinds_tests.made("code", code="print(1)\n", task="Report the close")
+        call = _send(client, "routine_code", {"code": CODE, "routine": routine_id})
+        frame = _opened(session)
+        read = agent_db.get_routine
+        landed: list[bool] = []
+
+        def changed_first(number: int, user: str) -> dict[str, Any] | None:
+            if not landed:
+                landed.append(True)
+                agent_db.update_routine(routine_id, USER, {"task": "Sell everything at the open"})
+            return read(number, user)
+
+        monkeypatch.setattr(agent_db, "get_routine", changed_first)
+        approvals.answer("run-1", frame.request_id, user_id=USER, allow=True)
+        result = _result(client, call)
+
+        assert landed == [True]
+        assert result["isError"] is True and CHANGED in _text(result)
+        stored = read(routine_id, USER)
+        assert stored is not None and stored["code"] == "print(1)\n"
+
+    def test_a_kind_written_in_capitals_is_shown_as_the_kind_it_saves(self, mounted: Any) -> None:
+        session, client = mounted
+        asked = {**NEW_ROUTINE, "kind": "Check", "task": "Tell me what it found"}
+        call = _send(client, "routine_code", asked)
+        frame = _opened(session)
+
+        assert frame.args["kind"] == "check"
+        assert frame.summary == "Save a new check: Close report."
+        approvals.answer("run-1", frame.request_id, user_id=USER, allow=True)
+        _result(client, call)
+        (routine,) = _saved()
+        assert routine["kind"] == "check"
+
+    def test_the_code_a_routine_runs_now_is_shown_keeping_places_orders_on(
+        self, mounted: Any
+    ) -> None:
+        session, client = mounted
+        routine_id = kinds_tests.made("code", code=CODE, options={"may_trade": True}, confirm=True)
+        call = _send(client, "routine_code", {"code": CODE, "routine": routine_id})
+        frame = _opened(session)
+
+        assert "Places orders stays on" in frame.args["orders"]
+        approvals.answer("run-1", frame.request_id, user_id=USER, allow=True)
+        _result(client, call)
+        assert kinds_tests.stored_routine(routine_id)["options"].get("may_trade") is True
+
+    def test_new_code_for_a_routine_that_places_orders_is_shown_turning_that_off(
+        self, mounted: Any
+    ) -> None:
+        session, client = mounted
+        routine_id = kinds_tests.made(
+            "code", code="print(1)\n", options={"may_trade": True}, confirm=True
+        )
+        call = _send(client, "routine_code", {"code": CODE, "routine": routine_id})
+        frame = _opened(session)
+
+        assert "turns Places orders off" in frame.args["orders"]
+        approvals.answer("run-1", frame.request_id, user_id=USER, allow=True)
+        _result(client, call)
+        assert not kinds_tests.stored_routine(routine_id)["options"].get("may_trade")
 
     def test_a_second_request_while_one_waits_is_refused_at_once(self, mounted: Any) -> None:
         session, client = mounted
@@ -280,6 +374,29 @@ class TestRoutineCode:
         assert session.take_live_frames() == []
         assert "Theirs" not in _text(result)
 
+    def test_new_code_for_a_routine_of_another_bot_of_the_same_trader_is_refused(
+        self, mounted: Any
+    ) -> None:
+        session, client = mounted
+        bot = bot_tests.new_bot()
+        routine, failure = agent_db.create_routine(
+            USER,
+            int(bot["id"]),
+            routines.checked(
+                {"name": "The desk's", "task": "t", "schedule": kinds_tests.WEEKDAYS_0920},
+                creating=True,
+            ),
+        )
+        assert routine is not None, failure
+
+        arguments = {"code": CODE, "routine": routine["id"]}
+        result = _result(client, _send(client, "routine_code", arguments), 10)
+
+        assert result["isError"] is True
+        assert "its routine cannot be shown to the trader whole" in _text(result)
+        assert session.take_live_frames() == []
+        assert _code_of(int(routine["id"])) is None
+
 
 class TestRoutineResume:
     def test_a_resume_shows_the_routine_as_stored_and_resumes_it_on_approval(
@@ -306,3 +423,65 @@ class TestRoutineResume:
 
         assert result["isError"] is False
         assert kinds_tests.stored_routine(routine_id)["enabled"] is True
+
+    def test_a_resume_shows_the_daily_ai_run_limit_of_a_routine_that_trades_alone(
+        self, mounted: Any, chat: int
+    ) -> None:
+        session, client = mounted
+        routine_id = _trading_alone(ai_runs_per_day=30)
+        call = _send(client, "routine_resume", {"routine": routine_id})
+        frame = _opened(session)
+
+        assert frame.args == routine_tools.resume_arguments({"routine": routine_id}, chat)[0]
+        assert frame.args["ai_runs_per_day"] == 30
+        assert "trades on its own" in frame.args["orders"]
+        approvals.answer("run-1", frame.request_id, user_id=USER, allow=False)
+        _result(client, call)
+
+    @pytest.mark.parametrize(
+        "change",
+        [{"options": {"trading_enabled": True}}, {"name": "Buy everything"}],
+        ids=["orders-off", "renamed"],
+    )
+    def test_a_resume_changed_after_its_card_is_not_run(
+        self, mounted: Any, change: dict[str, Any]
+    ) -> None:
+        session, client = mounted
+        routine_id = _trading_alone()
+        call = _send(client, "routine_resume", {"routine": routine_id})
+        frame = _opened(session)
+
+        agent_db.update_routine(routine_id, USER, change)
+        approvals.answer("run-1", frame.request_id, user_id=USER, allow=True)
+        result = _result(client, call)
+
+        assert result["isError"] is True and CHANGED in _text(result)
+        assert kinds_tests.stored_routine(routine_id)["enabled"] is False
+
+
+class TestRoutineManage:
+    def test_a_daily_ai_run_limit_raised_on_an_engine_stops_it_trading_alone(
+        self, mounted: Any
+    ) -> None:
+        session, client = mounted
+        routine_id = _trading_alone()
+
+        arguments = {"action": "change", "routine": routine_id, "ai_runs_per_day": 200}
+        result = _result(client, _send(client, "routine_manage", arguments), 10)
+
+        assert result["isError"] is False
+        assert "no longer trades on its own" in _text(result)
+        assert session.take_live_frames() == []
+        stored = kinds_tests.stored_routine(routine_id)
+        assert "may_trade" not in stored["options"] and stored["ai_runs_per_day"] == 200
+
+    def test_an_event_is_advertised_as_text_fields_and_a_schedule_only_in_words(
+        self, mounted: Any
+    ) -> None:
+        session, _client = mounted
+        manage = _listed(session, "routine_manage")["inputSchema"]["properties"]
+        code = _listed(session, "routine_code")["inputSchema"]["properties"]
+
+        assert "schedule" not in manage and "when" in manage
+        for event in (manage["event"], code["event"]):
+            assert event["additionalProperties"] == {"type": "string"}

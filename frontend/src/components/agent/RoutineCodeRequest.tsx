@@ -22,6 +22,14 @@ function headline(kind: string, routine: number, name: string): string {
   return name ? `Save ${what}: ${name}` : `Save ${what}`
 }
 
+/** What saving leaves Places orders at: the server's words, or what new code always does. */
+function ordersLine(orders: string, kind: string, routine: number): string {
+  if (orders) return orders
+  return kind === 'check' && routine === 0
+    ? "A check's code places no orders."
+    : 'It places no orders. Only you can turn that on, on the Automations page, after reading it; new code turns it off until you confirm again.'
+}
+
 function runsLine(when: string, event: string): string {
   if (when) return when
   if (event) return `On an event: ${event}`
@@ -70,11 +78,7 @@ export function RoutineCodeRequest({
           </>
         ) : null}
         <dt className="text-muted-foreground">Orders</dt>
-        <dd>
-          {kind === 'check' && routine === 0
-            ? "A check's code places no orders."
-            : 'It places no orders. Only you can turn that on, on the Automations page, after reading it; new code turns it off until you confirm again.'}
-        </dd>
+        <dd>{ordersLine(text(args.orders), kind, routine)}</dd>
       </dl>
       <p className="mt-2 text-xs font-medium text-foreground">
         This code runs on this computer with OpenAlgo's access.
@@ -92,8 +96,8 @@ export function RoutineCodeRequest({
 }
 
 /**
- * One pending `routine_resume` call: the routine as stored, and that it places
- * orders without asking once it runs again.
+ * One pending `routine_resume` call: the routine as stored, how many AI runs a
+ * day it may start, and that it places orders without asking once it runs again.
  */
 export function RoutineResumeRequest({
   args,
@@ -104,6 +108,7 @@ export function RoutineResumeRequest({
 }) {
   const routine = count(args.routine)
   const name = text(args.name)
+  const aiRuns = count(args.ai_runs_per_day)
   const unread = missing.includes('routine')
 
   return (
@@ -121,6 +126,12 @@ export function RoutineResumeRequest({
           <dd>{kindWord(text(args.kind))}</dd>
           <dt className="text-muted-foreground">Runs</dt>
           <dd className="break-words">{text(args.when)}</dd>
+          {aiRuns > 0 ? (
+            <>
+              <dt className="text-muted-foreground">AI runs</dt>
+              <dd>At most {aiRuns} a day</dd>
+            </>
+          ) : null}
           <dt className="text-muted-foreground">Orders</dt>
           <dd className="font-medium text-foreground">{text(args.orders)}</dd>
         </dl>

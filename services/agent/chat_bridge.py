@@ -199,7 +199,9 @@ def _call_line(tool: str, args: dict[str, Any]) -> Shown:
         name = str(args.get("name") or "").strip()
         number = args.get("routine")
         about = f" #{number}" if number else f": {name}" if name else ""
-        return Shown(f"{SAVES_CODE}{about}.", whole=False, code=True)
+        orders = str(args.get("orders") or "").strip()
+        text = f"{SAVES_CODE}{about}." + (f"\n{orders}" if orders else "")
+        return Shown(text, whole=False, code=True)
     if tool == RESUME_TOOL:
         return Shown(_resume_line(args))
     return Shown(engine_approvals.order_summary(tool, args))
@@ -215,6 +217,9 @@ def _resume_line(args: dict[str, Any]) -> str:
     when = str(args.get("when") or "").strip()
     if when:
         lines.append(f"Runs: {when}")
+    ai_runs = args.get("ai_runs_per_day")
+    if isinstance(ai_runs, int) and not isinstance(ai_runs, bool) and ai_runs > 0:
+        lines.append(f"AI runs: at most {ai_runs} a day")
     orders = str(args.get("orders") or "").strip()
     if orders:
         lines.append(orders)
@@ -295,8 +300,10 @@ def _engine_line(frame: dict[str, Any]) -> Shown:
     """What an ``engine_request`` frame asks, as the app shows it."""
     tool = str(frame.get("tool") or "")
     args = frame.get("args") if isinstance(frame.get("args"), dict) else {}
-    if frame.get("kind") == "confirmation":
+    if frame.get("kind") == "confirmation" and tool in (CODE_TOOL, RESUME_TOOL):
         return _call_line(tool, args)
+    if frame.get("kind") == "confirmation":
+        return Shown(str(frame.get("summary") or f"Run {tool}."), whole=False)
     shown = Shown(str(frame.get("summary") or engine_approvals.order_summary(tool, {})))
     if frame.get("kind") == "connector":
         sent = _shown_args(args)

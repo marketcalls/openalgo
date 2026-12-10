@@ -133,10 +133,6 @@ TRADING_OFF_TEXT = (
 CONNECTORS_OFF_TEXT = (
     "The connectors were switched off in OpenAlgo before this could run, so nothing was sent."
 )
-CHANGED_TEXT = (
-    "What {name} would do changed after the trader saw it, so nothing was changed. Call it "
-    "again so the trader sees it as it is now."
-)
 
 _HEADER = struct.Struct(">I")
 _TOKEN_HEX_CHARS = 64
@@ -411,11 +407,12 @@ class BridgeSession:
 
     def run_allowed(self, call: BridgeCall, request: approvals.PendingRequest) -> ToolOutcome:
         """Run a gated call the trader allowed, once trading or the connectors, read
-        afresh, still allow it, and a confirmation still shows what was approved.
+        afresh, still allow it.
 
-        SECURITY: a confirmation's card is built again from the parked call and
-        the routine as stored now; any difference from the card the trader
-        approved refuses the call, so approving runs exactly what was shown.
+        SECURITY: a confirmation runs under the card the trader approved
+        (``routines.approved_card``), and the tool refuses it unless the card it
+        builds from its own read of the routine, the one it writes from, is that
+        card.
         """
         from services.agent import builder
 
@@ -424,17 +421,12 @@ class BridgeSession:
             return ToolOutcome(TRADING_OFF_TEXT, is_error=True)
         if request.kind is RequestKind.CONNECTOR and not switches.mcp:
             return ToolOutcome(CONNECTORS_OFF_TEXT, is_error=True)
-        if request.kind is RequestKind.CONFIRMATION and not self._still_shown(call, request):
-            logger.warning(
-                "Engine request %s was not run: its call no longer shows what was approved",
-                request.request_id,
-            )
-            return ToolOutcome(CHANGED_TEXT.format(name=call.tool[:80]), is_error=True)
-        return self.run_call(call)
+        if request.kind is RequestKind.CONFIRMATION:
+            from services.agent.tools.routines import approved_card
 
-    def _still_shown(self, call: BridgeCall, request: approvals.PendingRequest) -> bool:
-        now = ask_for(call.tool, request.kind, call.arguments, chat=self.conversation_id)
-        return not now.missing and dict(now.args) == dict(request.args)
+            with approved_card(request.args):
+                return self.run_call(call)
+        return self.run_call(call)
 
     def run_call(self, call: BridgeCall) -> ToolOutcome:
         """Run ``call`` on the calling worker, with the hooks around it."""

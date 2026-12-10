@@ -479,6 +479,15 @@ def test_an_engine_that_waits_gets_the_routine_tools_that_ask_the_trader(bridge,
         assert session.gate(prompts.UI_GUIDE_TOOL) is None
 
 
+@pytest.mark.parametrize("origin", ["routine", "check_back", "watch"])
+def test_a_turn_no_one_started_in_the_chat_is_not_offered_the_routine_tools_that_ask(
+    bridge, switches, origin
+):
+    with bridge.open_session(_context(turn_origin=origin), ask_trader=True) as session:
+        assert "routine_manage" in session.tool_names
+        assert not {"routine_code", "routine_resume"} & set(session.tool_names)
+
+
 def test_the_guide_tool_answers_the_openui_reference_and_the_live_guidance(bridge):
     with bridge.open_session(_context()) as session:
         (guide,) = [tool for tool in session.listing if tool["name"] == prompts.UI_GUIDE_TOOL]
