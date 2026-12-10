@@ -175,7 +175,7 @@ Bandit results are uploaded to GitHub's Security tab via SARIF format:
    - Test before merging major updates
 
 3. **Monitor Docker image:**
-   - Review Trivy output in docker-build job
+   - Review Trivy output in docker-manifest job
    - Update base image regularly
 
 ---
@@ -186,9 +186,9 @@ The following secrets must be configured in GitHub repository settings:
 
 | Secret | Purpose | Required For |
 |--------|---------|--------------|
-| `DOCKERHUB_USERNAME` | Docker Hub login | docker-build job |
-| `DOCKERHUB_TOKEN` | Docker Hub access token | docker-build job |
-| `GITHUB_TOKEN` | Auto-provided by GitHub | SARIF upload, auto-commit |
+| `DOCKERHUB_USERNAME` | Docker Hub login | docker-build and docker-manifest jobs |
+| `DOCKERHUB_TOKEN` | Docker Hub access token | docker-build and docker-manifest jobs |
+| `GITHUB_TOKEN` | Auto-provided by GitHub | SARIF upload, auto-commit, CI runner retry (`actions: write`, `checks: read`) |
 
 **Setting up Docker Hub token:**
 1. Go to Docker Hub > Account Settings > Security
