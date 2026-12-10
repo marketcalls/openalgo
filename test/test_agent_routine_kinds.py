@@ -1,0 +1,696 @@
+"""Routine kinds: code that runs on its own, a check that wakes the bot, and the runner under both."""
+
+from __future__ import annotations
+
+import json
+import sys
+import textwrap
+from collections.abc import Iterator
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+import psutil
+import pytest
+import test_agent_bots as bot_tests
+import test_agent_routines as routine_tests
+from agent_engines_harness import scratch_agent_db
+
+from database import agent_db
+from services.agent import (
+    page_reader,
+    routine_calls,
+    routine_code,
+    routine_jobs,
+    routine_keys,
+    routine_kinds,
+    routine_pages,
+    routines,
+)
+from services.agent import routine_triggers as triggers
+from services.agent.tools import ToolContext
+from services.agent.tools.routines import RoutinesToolkit
+from services.agent.unattended import TurnStart
+
+pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
+
+USER = bot_tests.USER
+NOW = routine_tests.NOW
+MORNING = routine_tests.MORNING
+WEEKDAYS_0920 = routine_tests.WEEKDAYS_0920
+Starter = routine_tests.Starter
+PAGE = "https://example.com/results"
+
+
+@pytest.fixture
+def store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
+    _session, cleanup = scratch_agent_db(monkeypatch, tmp_path)
+    monkeypatch.setattr(routines, "trading_day", lambda _day: True)
+    monkeypatch.setattr(routine_jobs, "submit", lambda work, *args: work(*args))
+    yield
+    cleanup()
+
+
+def made(
+    kind: str,
+    *,
+    code: str | None = None,
+    check: dict | None = None,
+    task: str = "Tell me what changed",
+    trigger: str = "schedule",
+    options: dict | None = None,
+    confirm: bool = False,
+) -> int:
+    asked: dict[str, Any] = {
+        "name": "Desk",
+        "task": task,
+        "kind": kind,
+        "code": code,
+        "check": check,
+        "trigger": trigger,
+        "schedule": WEEKDAYS_0920 if trigger == "schedule" else None,
+        "options": options,
+    }
+    if confirm:
+        asked["confirm_code"] = code
+    values = routines.checked(asked, creating=True, now_utc=NOW - timedelta(days=3))
+    if trigger == "webhook":
+        values["webhook_hash"] = triggers.digest(TOKEN)
+    routine, failure = agent_db.create_routine(USER, None, values)
+    assert routine is not None, failure
+    agent_db.db_session.query(agent_db.AgRoutine).filter_by(id=routine["id"]).update(
+        {"created_at": NOW - timedelta(days=3)}
+    )
+    agent_db.db_session.commit()
+    return int(routine["id"])
+
+
+TOKEN = triggers.new_token()
+
+
+def stored_routine(routine_id: int) -> dict[str, Any]:
+    found = agent_db.get_routine(routine_id, USER)
+    assert found is not None
+    return found
+
+
+def runs(routine_id: int) -> list[dict[str, Any]]:
+    return agent_db.routine_runs(routine_id, USER) or []
+
+
+def inbox() -> list[dict[str, Any]]:
+    listing = agent_db.inbox_of(USER)
+    assert listing is not None
+    return listing.rows
+
+
+def chats() -> int:
+    return agent_db.db_session.query(agent_db.AgConversation).count()
+
+
+def ai_runs(routine_id: int) -> int | None:
+    return agent_db.ai_runs_since(routine_id, NOW - timedelta(days=1))
+
+
+def code(text: str) -> str:
+    return textwrap.dedent(text).strip() + "\n"
+
+
+class TestTheRunner:
+    def test_it_runs_the_script_with_its_input_and_none_of_the_servers_secrets(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("APP_KEY", "the-servers-own-secret")
+        script = code(
+            """
+            import json, os
+            given = json.load(open(os.environ["OPENALGO_ROUTINE_INPUT"]))
+            print(given["name"], os.environ.get("APP_KEY"), os.environ["OPENALGO_HOST"])
+            """
+        )
+        outcome = routine_code.run(
+            script, seconds=20, env={"OPENALGO_HOST": "http://here"}, given={"name": "Desk"}
+        )
+        assert outcome.ok, outcome
+        assert outcome.output == "Desk None http://here"
+
+    def test_a_run_past_its_time_is_stopped_with_everything_it_started(self) -> None:
+        script = code(
+            """
+            import subprocess, sys, time
+            child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+            print(child.pid, flush=True)
+            time.sleep(120)
+            """
+        )
+        outcome = routine_code.run(script, seconds=3, env={}, given={})
+        assert outcome.stopped == routine_code.STOPPED_FOR_TIME
+        assert outcome.seconds < 20
+        assert outcome.failure() == "It ran past its time limit of 3 seconds, so it was stopped."
+        child = int(outcome.output.split()[0])
+        assert routine_tests_wait(lambda: not _alive(child))
+
+    def test_a_run_that_prints_too_much_is_stopped(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(routine_code, "OUTPUT_BYTES", 50_000)
+        script = "import time\nwhile True:\n    print('x' * 1000)\n    time.sleep(0.001)\n"
+        outcome = routine_code.run(script, seconds=30, env={}, given={})
+        assert outcome.stopped == routine_code.STOPPED_FOR_OUTPUT
+        assert "printed more than" in outcome.failure()
+        assert len(outcome.output) < routine_code.SHOWN_OUTPUT + 100
+
+    def test_a_run_that_holds_too_much_memory_is_stopped(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(routine_code, "MEMORY_MB", 64)
+        script = "import time\nheld = b'x' * (400 * 1024 * 1024)\ntime.sleep(30)\n"
+        outcome = routine_code.run(script, seconds=20, env={}, given={})
+        assert not outcome.ok
+        assert outcome.stopped == routine_code.STOPPED_FOR_MEMORY or "Memory" in outcome.errors
+
+    def test_an_error_is_told_by_its_last_line(self) -> None:
+        outcome = routine_code.run("1 / 0\n", seconds=20, env={}, given={})
+        assert outcome.failure() == "It stopped with an error: ZeroDivisionError: division by zero"
+
+    @pytest.mark.parametrize(
+        ("raw", "says"),
+        [
+            ("print('a'\n", "syntax error on line 1"),
+            ("x = 1\nif x:\nprint(x)\n", "syntax error on line 3"),
+            ("", "needs its Python code"),
+            ("x" * (routine_code.CODE_CHARS + 1), "at most"),
+        ],
+    )
+    def test_code_that_cannot_run_is_refused_on_save(self, raw: str, says: str) -> None:
+        with pytest.raises(routine_code.CodeRefusal, match=says):
+            routine_code.checked_code(raw)
+
+    @pytest.mark.parametrize("raw", [0, 4, 901, "60", True])
+    def test_a_time_limit_is_5_to_900_seconds(self, raw: Any) -> None:
+        with pytest.raises(routine_code.CodeRefusal, match="5 to 900"):
+            routine_code.checked_time_limit(raw)
+
+
+def _alive(pid: int) -> bool:
+    try:
+        return psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
+    except psutil.Error:
+        return False
+
+
+def routine_tests_wait(check: Any, seconds: float = 10) -> bool:
+    import time
+
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if check():
+            return True
+        time.sleep(0.05)
+    return check()
+
+
+@pytest.mark.usefixtures("store")
+class TestCodeRoutines:
+    def test_a_code_routine_runs_on_its_schedule_and_sends_what_it_prints(self) -> None:
+        routine_id = made("code", code="print('NIFTY closed above 24000')\n")
+        starter = Starter()
+
+        routines.run_due(starter, NOW)
+
+        assert starter.asked == []
+        [run] = runs(routine_id)
+        assert run["status"] == "ran"
+        assert run["ai"] is False
+        assert run["output"] == "NIFTY closed above 24000"
+        assert run["duration_ms"] is not None
+        messages = agent_db.list_messages(run["conversation_id"])
+        assert [m["role"] for m in messages] == ["user", "assistant"]
+        assert messages[1]["content"] == "NIFTY closed above 24000"
+        [line] = inbox()
+        assert line["kind"] == "result"
+        assert "NIFTY closed above 24000" in line["text"]
+        assert ai_runs(routine_id) == 0
+
+    def test_a_code_routine_that_prints_nothing_says_nothing(self) -> None:
+        routine_id = made("code", code="x = 1\n")
+
+        routines.run_due(Starter(), NOW)
+        routines.run_due(Starter(), NOW + timedelta(days=1))
+
+        [run] = runs(routine_id)
+        assert run["status"] == "ran"
+        assert run["outcome"] == routine_jobs.PRINTED_NOTHING
+        assert run["conversation_id"] is None
+        assert run["times"] == 2
+        assert inbox() == []
+        assert chats() == 0
+
+    def test_a_code_run_never_counts_against_the_daily_limit(self) -> None:
+        routine_id = made("code", code="print(1)\n")
+        agent_db.db_session.query(agent_db.AgRoutine).filter_by(id=routine_id).update(
+            {"ai_runs_per_day": 1}
+        )
+        agent_db.db_session.commit()
+
+        routines.run_due(Starter(), NOW)
+        routines.run_due(Starter(), NOW + timedelta(days=1))
+
+        assert [run["status"] for run in runs(routine_id)] == ["ran", "ran"]
+
+    def test_the_next_time_is_skipped_while_a_run_still_runs(self) -> None:
+        routine_id = made("code", code="print(1)\n")
+        agent_db.claim_routine_run(routine_id, USER, MORNING, "starting", ai=False)
+
+        routines.run_due(Starter(), NOW + timedelta(days=1))
+
+        assert runs(routine_id)[0]["outcome"] == routines.STILL_GOING
+
+    def test_three_failures_in_a_row_tell_the_trader_once(self) -> None:
+        routine_id = made("code", code="raise SystemExit(2)\n")
+
+        for _ in range(4):
+            outcome, error = routines.run_now(routine_id, USER, Starter())
+            assert error is None and outcome is not None and outcome.started
+
+        assert [run["status"] for run in runs(routine_id)] == ["failed"] * 4
+        assert runs(routine_id)[0]["outcome"] == "It ended with exit code 2."
+        [told] = inbox()
+        assert told["kind"] == "failed"
+        assert told["text"].startswith("It failed 3 times in a row.")
+
+    def test_a_good_run_starts_the_count_again(self) -> None:
+        routine_id = made("code", code="raise SystemExit(2)\n")
+        for _ in range(2):
+            routines.run_now(routine_id, USER, Starter())
+        stored = agent_db.get_routine(routine_id, USER)
+        values = routines.checked({"code": "print('ok')\n"}, creating=False, stored=stored)
+        agent_db.update_routine(routine_id, USER, values)
+        routines.run_now(routine_id, USER, Starter())
+
+        assert stored_routine(routine_id)["failures"] == 0
+        assert [line["kind"] for line in inbox()] == ["result"]
+
+    def test_the_run_key_works_only_while_its_run_lasts(self) -> None:
+        routine_id = made("code", code="import os\nprint(os.environ['OPENALGO_API_KEY'])\n")
+
+        routines.run_now(routine_id, USER, Starter())
+
+        key = runs(routine_id)[0]["output"]
+        assert key.startswith(routine_keys.PREFIX)
+        assert routine_keys.holder(key) is None
+
+    def test_a_webhook_hands_the_script_its_body(self) -> None:
+        script = code(
+            """
+            import json, os
+            given = json.load(open(os.environ["OPENALGO_ROUTINE_INPUT"]))
+            print(given["source"], json.loads(given["call"]["webhook"])["signal"])
+            """
+        )
+        routine_id = made("code", code=script, trigger="webhook")
+
+        answer, status = routine_calls.handle_webhook(
+            TOKEN, b'{"signal": "BUY"}', "application/json", {}, NOW
+        )
+        assert status == 202, answer
+        routine_calls.start_waiting(Starter(), NOW)
+
+        [run] = runs(routine_id)
+        assert run["status"] == "ran"
+        assert run["output"] == "webhook BUY"
+
+    def test_a_code_routines_order_never_starts_an_event_routine(self) -> None:
+        placed = bot_tests_event(strategy=routine_keys.strategy_of(4))
+        assert routine_calls.on_event(placed, NOW) == 0
+
+
+def bot_tests_event(strategy: str) -> Any:
+    from events.order_events import OrderPlacedEvent
+
+    return OrderPlacedEvent(
+        mode="live",
+        api_type="placeorder",
+        strategy=strategy,
+        symbol="SBIN",
+        exchange="NSE",
+        action="BUY",
+        quantity=1,
+        pricetype="MARKET",
+        product="MIS",
+        orderid="O1",
+        request_data={"strategy": strategy},
+        response_data={"status": "success"},
+        api_key="k",
+    )
+
+
+@pytest.mark.usefixtures("store")
+class TestOrdersFromCode:
+    SCRIPT = "print('buy')\n"
+
+    def stored(self, routine_id: int) -> dict[str, Any]:
+        found = agent_db.get_routine(routine_id, USER)
+        assert found is not None
+        return found
+
+    def test_places_orders_needs_the_trader_to_confirm_the_code(self) -> None:
+        with pytest.raises(routines.RoutineRefusal, match="confirm it"):
+            made("code", code=self.SCRIPT, options={"may_trade": True})
+
+        routine_id = made("code", code=self.SCRIPT, options={"may_trade": True}, confirm=True)
+
+        routine = self.stored(routine_id)
+        assert routine["options"]["may_trade"] is True
+        assert routine["code_approved"] is True
+
+    def test_a_confirmation_of_other_code_is_refused(self) -> None:
+        routine_id = made("code", code=self.SCRIPT)
+        with pytest.raises(routines.RoutineRefusal, match="confirm it"):
+            routines.checked(
+                {"options": {"may_trade": True}, "confirm_code": "print('other')\n"},
+                creating=False,
+                stored=self.stored(routine_id),
+            )
+
+    def test_new_code_turns_places_orders_off_until_confirmed_again(self) -> None:
+        routine_id = made("code", code=self.SCRIPT, options={"may_trade": True}, confirm=True)
+        values = routines.checked(
+            {"code": "print('sell')\n"}, creating=False, stored=self.stored(routine_id)
+        )
+        agent_db.update_routine(routine_id, USER, values)
+
+        routine = self.stored(routine_id)
+        assert routine["options"]["may_trade"] is False
+        assert routine["code_approved"] is False
+        held = agent_db.routine_work(routine_id)
+        assert held is not None
+        assert routine_kinds.order_refusal(held, "schedule") == routine_kinds.NOT_ALLOWED
+
+    def test_new_code_confirmed_in_the_same_change_keeps_orders_on(self) -> None:
+        routine_id = made("code", code=self.SCRIPT, options={"may_trade": True}, confirm=True)
+        new = "print('sell')\n"
+        values = routines.checked(
+            {"code": new, "confirm_code": new}, creating=False, stored=self.stored(routine_id)
+        )
+        agent_db.update_routine(routine_id, USER, values)
+
+        assert self.stored(routine_id)["code_approved"] is True
+
+    def test_only_a_confirmed_scheduled_run_may_place_orders(self) -> None:
+        routine_id = made("code", code=self.SCRIPT, options={"may_trade": True}, confirm=True)
+        held = agent_db.routine_work(routine_id)
+        assert held is not None
+
+        assert routine_kinds.order_refusal(held, "schedule") == ""
+        assert routine_kinds.order_refusal(held, "manual") == routine_kinds.ONLY_SCHEDULED
+
+        agent_db.db_session.query(agent_db.AgRoutine).filter_by(id=routine_id).update(
+            {"code": "print('changed behind its back')\n"}
+        )
+        agent_db.db_session.commit()
+        changed = agent_db.routine_work(routine_id)
+        assert changed is not None
+        assert routine_kinds.order_refusal(changed, "schedule") == routine_kinds.NOT_CONFIRMED
+
+    def test_a_webhook_code_routine_cannot_place_orders(self) -> None:
+        with pytest.raises(routines.RoutineRefusal, match="Only a scheduled routine"):
+            made(
+                "code",
+                code=self.SCRIPT,
+                trigger="webhook",
+                options={"may_trade": True},
+                confirm=True,
+            )
+
+    def test_the_run_key_carries_the_refusal(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        issued: list[str] = []
+        real = routine_keys.issue
+
+        def issue(username: str, routine_id: int, *, seconds: float, refusal: str) -> str:
+            issued.append(refusal)
+            return real(username, routine_id, seconds=seconds, refusal=refusal)
+
+        monkeypatch.setattr(routine_keys, "issue", issue)
+        routine_id = made("code", code=self.SCRIPT)
+        routines.run_due(Starter(), NOW)
+        allowed = made("code", code=self.SCRIPT, options={"may_trade": True}, confirm=True)
+        routines.run_due(Starter(), NOW)
+
+        assert issued == [routine_kinds.NOT_ALLOWED, ""]
+        assert runs(routine_id) and runs(allowed)
+
+
+@pytest.mark.usefixtures("store")
+class TestChecks:
+    def test_a_check_that_wakes_starts_the_bot_with_what_it_found(self) -> None:
+        script = 'print("RSI read")\nprint(\'{"wake": true, "context": "RSI 28 on SBIN"}\')\n'
+        routine_id = made("check", code=script, check={"type": "code"})
+        starter = Starter()
+
+        routines.run_due(starter, NOW)
+
+        [(_, _, message, _, _)] = starter.asked
+        assert "Task: Tell me what changed" in message
+        assert '<outside_event source="check" trust="outside" routine="Desk">' in message
+        assert "RSI 28 on SBIN" in message
+        [run] = runs(routine_id)
+        assert run["status"] == "started"
+        assert run["ai"] is True
+        assert ai_runs(routine_id) == 1
+
+    def test_a_check_that_does_not_wake_costs_no_ai_run(self) -> None:
+        routine_id = made("check", code="print('{\"wake\": false}')\n", check={"type": "code"})
+        starter = Starter()
+
+        routines.run_due(starter, NOW)
+        routines.run_due(starter, NOW + timedelta(days=1))
+
+        assert starter.asked == []
+        [run] = runs(routine_id)
+        assert (run["status"], run["outcome"], run["times"]) == (
+            "ran",
+            routine_jobs.FOUND_NOTHING,
+            2,
+        )
+        assert ai_runs(routine_id) == 0
+        assert inbox() == []
+
+    @pytest.mark.parametrize(
+        ("printed", "wakes", "context"),
+        [
+            ("", False, ""),
+            ("price 101\n", True, "price 101"),
+            ('notes\n{"wake": true}\n', True, "notes"),
+            ('{"wake": false, "context": "x"}\n', False, "x"),
+            ('{"wake": "yes"}\n', False, ""),
+            ("[1, 2]\n", True, "[1, 2]"),
+        ],
+    )
+    def test_the_check_contract(self, printed: str, wakes: bool, context: str) -> None:
+        assert routine_kinds.verdict(printed) == routine_kinds.Verdict(wakes, context)
+
+    def test_a_check_runs_on_a_schedule_only(self) -> None:
+        with pytest.raises(routines.RoutineRefusal, match="runs on a schedule"):
+            made("check", code="print(1)\n", check={"type": "code"}, trigger="webhook")
+
+    def test_a_check_past_its_daily_limit_does_not_run(self) -> None:
+        routine_id = made("check", code="print('found')\n", check={"type": "code"})
+        agent_db.db_session.query(agent_db.AgRoutine).filter_by(id=routine_id).update(
+            {"ai_runs_per_day": 1}
+        )
+        agent_db.db_session.commit()
+        starter = Starter()
+
+        routines.run_due(starter, NOW)
+        routines.run_due(starter, NOW + timedelta(minutes=5))
+
+        assert len(starter.asked) == 1
+
+
+class Pages:
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, *texts: str | Exception) -> None:
+        self.texts = list(texts)
+        self.read: list[str] = []
+        monkeypatch.setattr(routine_pages.page_reader, "read", self)
+
+    def __call__(self, url: str) -> page_reader.Page:
+        self.read.append(url)
+        text = self.texts.pop(0)
+        if isinstance(text, Exception):
+            raise text
+        return page_reader.Page(text=text, title="Results", final_url=url)
+
+
+@pytest.mark.usefixtures("store")
+class TestPageWatch:
+    def watched(self) -> int:
+        return made("check", check={"type": "url", "url": PAGE})
+
+    def test_it_wakes_the_bot_only_when_the_page_changes_with_what_changed(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        routine_id = self.watched()
+        pages = Pages(
+            monkeypatch,
+            "Results\nQ2 profit 100 crore",
+            "Results\n  Q2 profit   100 crore\n\n",
+            "Results\nQ2 profit 120 crore",
+        )
+        starter = Starter()
+
+        for day in range(3):
+            routines.run_due(starter, NOW + timedelta(days=day))
+
+        assert pages.read == [PAGE] * 3
+        [(_, _, message, _, _)] = starter.asked
+        assert "-Q2 profit 100 crore" in message
+        assert "+Q2 profit 120 crore" in message
+        assert f"The page {PAGE} changed" in message
+        statuses = [(run["status"], run["outcome"]) for run in runs(routine_id)]
+        assert statuses == [
+            ("started", None),
+            ("ran", routine_pages.SAME),
+            ("ran", routine_pages.FIRST_READ),
+        ]
+        held = agent_db.routine_work(routine_id)
+        assert held is not None and "120 crore" in held.check_state["text"]
+        assert ai_runs(routine_id) == 1
+
+    def test_a_page_that_cannot_be_read_fails_and_is_no_change(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        routine_id = self.watched()
+        Pages(
+            monkeypatch,
+            "Results",
+            page_reader.PageUnreadable("That address is private."),
+            "Results",
+        )
+        starter = Starter()
+
+        for day in range(3):
+            routines.run_due(starter, NOW + timedelta(days=day))
+
+        assert starter.asked == []
+        assert (
+            runs(routine_id)[1]["outcome"] == "The page could not be read: That address is private."
+        )
+
+    def test_a_turn_put_off_for_a_busy_stream_sees_the_change_again(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        routine_id = self.watched()
+        Pages(monkeypatch, "old", "new", "new")
+        routines.run_due(Starter(), NOW)
+        busy = Starter(TurnStart(busy=True))
+
+        routines.run_due(busy, NOW + timedelta(days=1))
+        starter = Starter()
+        routines.run_due(starter, NOW + timedelta(days=1))
+
+        assert len(busy.asked) == 1 and len(starter.asked) == 1
+        assert "+new" in starter.asked[0][2]
+        assert runs(routine_id)[0]["status"] == "started"
+
+    @pytest.mark.parametrize(
+        "address",
+        [
+            "http://127.0.0.1/admin",
+            "http://localhost:5000/api",
+            "http://192.168.1.10/",
+            "https://example.com:8443/",
+            "ftp://example.com/file",
+        ],
+    )
+    def test_a_private_or_odd_address_is_refused(self, address: str) -> None:
+        with pytest.raises(routines.RoutineRefusal, match="cannot be watched"):
+            made("check", check={"type": "url", "url": address})
+
+    def test_an_http_address_keeps_its_scheme(self) -> None:
+        routine_id = made("check", check={"type": "url", "url": "http://example.com/a"})
+        assert stored_routine(routine_id)["check"] == {
+            "type": "url",
+            "url": "http://example.com/a",
+        }
+
+    def test_changing_the_address_forgets_the_page(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        routine_id = self.watched()
+        Pages(monkeypatch, "Results")
+        routines.run_due(Starter(), NOW)
+        stored = agent_db.get_routine(routine_id, USER)
+        values = routines.checked(
+            {"check": {"type": "url", "url": "https://example.com/other"}},
+            creating=False,
+            stored=stored,
+        )
+        agent_db.update_routine(routine_id, USER, values)
+
+        held = agent_db.routine_work(routine_id)
+        assert held is not None and held.check_state == {}
+
+
+def tool(message: str = "", **values: Any) -> RoutinesToolkit:
+    return RoutinesToolkit(
+        ToolContext(
+            api_key="k",
+            conversation_id=1,
+            user_id=USER,
+            extras={"operator_message": message} if message else {},
+            **values,
+        )
+    )
+
+
+@pytest.mark.usefixtures("store")
+class TestTheBotsTools:
+    def test_a_page_watch_from_chat_needs_the_address_the_trader_typed(self) -> None:
+        refused = tool("watch the results page").routine_manage(
+            "create", name="Results", task="Summarise", when="every 15m", watch_url=PAGE
+        )
+        assert "did not type that address" in refused
+
+        made_one = tool(f"watch {PAGE} every 15 minutes").routine_manage(
+            "create", name="Results", task="Summarise", when="every 15m", watch_url=PAGE
+        )
+        assert "checks first" in made_one
+
+    def test_code_from_chat_waits_for_the_traders_approval(self) -> None:
+        kit = tool()
+        assert "routine_code" in kit.requires_confirmation_tools
+
+        reply = kit.routine_code("print(1)\n", name="Report", when="weekdays at 15:35")
+        assert "runs code" in reply
+        [routine] = agent_db.list_routines(USER, None) or []
+        assert routine["kind"] == "code"
+        assert not routine["options"].get("may_trade")
+
+    def test_new_code_from_chat_turns_orders_off(self) -> None:
+        routine_id = made("code", code="print(1)\n", options={"may_trade": True}, confirm=True)
+        reply = tool().routine_code("print(2)\n", routine=routine_id)
+        assert "no longer places orders" in reply
+        assert stored_routine(routine_id)["options"]["may_trade"] is False
+
+    def test_a_server_started_turn_cannot_save_code(self) -> None:
+        reply = tool(turn_origin="routine").routine_code("print(1)\n", name="x", when="every 15m")
+        assert "only when the trader asks" in reply
+        assert agent_db.list_routines(USER, None) == []
+
+    def test_the_tool_refuses_code_that_does_not_compile(self) -> None:
+        reply = tool().routine_code("print(\n", name="x", when="every 15m")
+        assert "syntax error on line 1" in reply
+
+
+def test_run_report_json_is_plain() -> None:
+    line = routine_jobs.order_line(
+        {
+            "call": "placeorder",
+            "action": "BUY",
+            "quantity": "1",
+            "symbol": "SBIN",
+            "result": "done",
+            "orderid": "O1",
+            "sandbox": True,
+        }
+    )
+    assert line == "placeorder BUY 1 SBIN: done, order O1, in the Sandbox"
+    assert json.dumps(routine_jobs.answer("", ())) == '""'
+    assert sys.executable
