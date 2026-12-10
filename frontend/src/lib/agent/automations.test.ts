@@ -102,9 +102,12 @@ describe('automations', () => {
           times: ['2026-12-08T01:30:00+00:00'],
           count: 2,
           last: '2026-12-08T15:00:00+00:00',
+          skipped: 3,
+          skipped_from: '2026-12-08T15:30:00+00:00',
+          skipped_until: '2026-12-08T16:30:00+00:00',
         },
       ])
-    ).toEqual({ first: 7, last: 21 })
+    ).toEqual({ first: 7, last: 23 })
   })
 
   it('reads the bot an address names', () => {

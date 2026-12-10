@@ -28,6 +28,7 @@ const TINTS = [
   'border-l-chart-4 bg-chart-4/10',
   'border-l-chart-5 bg-chart-5/10',
 ] as const
+const SKIPPED = 'border-dashed border-l-muted-foreground/50 bg-muted/60 text-muted-foreground'
 
 interface AutomationsCalendarProps {
   bot: RoutineBotRef
@@ -96,7 +97,8 @@ export function AutomationsCalendar({
         </Button>
         <h2 className="text-sm font-medium">{rangeLabel(start, addDays(start, WEEK - 1))}</h2>
         <p className="ml-auto text-xs text-muted-foreground">
-          IST. Webhook and event automations run when called, so they are not shown.
+          IST. Runs past an automation's daily AI limit show as skipped. Webhook and event
+          automations run when called, so they are not shown.
         </p>
       </div>
       <fieldset className="m-0 grid grid-cols-7 gap-1 border-0 p-0 md:hidden">
@@ -229,37 +231,62 @@ function DayColumn({
           style={{ top: top(nowMinutes) }}
         />
       ) : null}
-      {lanes(days).flatMap(({ day, lane, lanes: count }) => {
+      {lanes(days).map(({ day, lane, lanes: count }) => {
         const routine = byId.get(day.routine_id)
-        if (!routine) return []
-        const place = { left: `${(lane / count) * 100}%`, width: `${100 / count}%` }
-        const tint = tints.get(routine.id)
-        if (day.count > MARKS_PER_DAY) {
-          const first = day.times[0] ?? day.last
-          const from = top(istMinutes(first))
-          const height = Math.max(top(istMinutes(day.last)) - from, MARK_HEIGHT)
-          const label = `${routine.name}, ${day.count} runs from ${istClock(first)} to ${istClock(day.last)}`
-          return [
-            <Mark
-              key={`${day.routine_id}-band`}
-              label={label}
-              tint={tint}
-              onClick={() => onOpen(routine)}
-              style={{ ...place, top: from, height }}
-            >
-              <span className="block truncate font-medium">{routine.name}</span>
-              <span className="block truncate text-muted-foreground tabular-nums">
-                {`${day.count} runs, ${istClock(first)} to ${istClock(day.last)}`}
-              </span>
-            </Mark>,
-          ]
-        }
-        return day.times.map((time) => (
+        if (!routine) return null
+        return (
+          <RoutineMarks
+            key={day.routine_id}
+            day={day}
+            routine={routine}
+            tint={tints.get(routine.id)}
+            place={{ left: `${(lane / count) * 100}%`, width: `${100 / count}%` }}
+            top={top}
+            onOpen={() => onOpen(routine)}
+          />
+        )
+      })}
+    </div>
+  )
+}
+
+interface RoutineMarksProps {
+  day: RoutineCalendarDay
+  routine: Routine
+  tint: string | undefined
+  place: CSSProperties
+  top: (minutes: number) => number
+  onOpen: () => void
+}
+
+/** One routine's day: a mark per run, or one band for a busy day, then its runs past the limit. */
+function RoutineMarks({ day, routine, tint, place, top, onOpen }: RoutineMarksProps) {
+  const span = (from: string, until: string) => {
+    const at = top(istMinutes(from))
+    return { ...place, top: at, height: Math.max(top(istMinutes(until)) - at, MARK_HEIGHT) }
+  }
+  const first = day.times[0]
+  return (
+    <>
+      {day.last !== null && first !== undefined && day.count > MARKS_PER_DAY ? (
+        <Mark
+          label={`${routine.name}, ${day.count} runs from ${istClock(first)} to ${istClock(day.last)}`}
+          tint={tint}
+          onClick={onOpen}
+          style={span(first, day.last)}
+        >
+          <span className="block truncate font-medium">{routine.name}</span>
+          <span className="block truncate text-muted-foreground tabular-nums">
+            {`${day.count} runs, ${istClock(first)} to ${istClock(day.last)}`}
+          </span>
+        </Mark>
+      ) : (
+        day.times.map((time) => (
           <Mark
-            key={`${day.routine_id}-${time}`}
+            key={time}
             label={`${routine.name}, ${istClock(time)}`}
             tint={tint}
-            onClick={() => onOpen(routine)}
+            onClick={onOpen}
             style={{ ...place, top: top(istMinutes(time)), height: MARK_HEIGHT }}
           >
             <span className="block truncate">
@@ -267,9 +294,32 @@ function DayColumn({
             </span>
           </Mark>
         ))
-      })}
-    </div>
+      )}
+      {day.skipped_from !== null && day.skipped_until !== null ? (
+        <Mark
+          label={skippedLabel(routine.name, day.skipped, day.skipped_from, day.skipped_until)}
+          tint={SKIPPED}
+          onClick={onOpen}
+          style={span(day.skipped_from, day.skipped_until)}
+        >
+          <span className="block truncate">{routine.name}</span>
+          <span className="block truncate tabular-nums">
+            {day.skipped === 1
+              ? `${istClock(day.skipped_from)} skipped`
+              : `${day.skipped} skipped, ${istClock(day.skipped_from)} to ${istClock(day.skipped_until)}`}
+          </span>
+        </Mark>
+      ) : null}
+    </>
   )
+}
+
+function skippedLabel(name: string, skipped: number, from: string, until: string): string {
+  const when =
+    skipped === 1
+      ? `${istClock(from)}`
+      : `${skipped} runs from ${istClock(from)} to ${istClock(until)}`
+  return `${name}, ${when}, skipped: past its daily limit on AI runs`
 }
 
 function Mark({

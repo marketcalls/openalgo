@@ -250,7 +250,8 @@ export function hourSpan(days: readonly RoutineCalendarDay[]): { first: number; 
   let first = 9
   let last = 16
   for (const day of days) {
-    for (const iso of [...day.times, day.last]) {
+    for (const iso of [...day.times, day.last, day.skipped_from, day.skipped_until]) {
+      if (iso === null) continue
       const minutes = istMinutes(iso)
       first = Math.min(first, Math.floor(minutes / 60))
       last = Math.max(last, Math.floor(minutes / 60) + 1)

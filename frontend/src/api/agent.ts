@@ -2050,12 +2050,17 @@ export interface RoutineCalendarDay {
   routine_id: number
   /** The IST day, `YYYY-MM-DD`. */
   date: string
-  /** UTC ISO of its first times that day after now, at most 24. */
+  /** UTC ISO of the first of its runs that day after now, at most 24. */
   times: string[]
-  /** How many times it has that day after now. */
+  /** How many runs it starts that day after now. */
   count: number
-  /** UTC ISO of its last time that day. */
-  last: string
+  /** UTC ISO of the last of those, or null when it starts none. */
+  last: string | null
+  /** How many of its times that day after now come past its daily limit on AI runs, so are skipped. */
+  skipped: number
+  /** UTC ISO of the first and last of those, or null when there are none. */
+  skipped_from: string | null
+  skipped_until: string | null
 }
 
 export interface RoutineValues {

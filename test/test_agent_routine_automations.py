@@ -33,6 +33,7 @@ LATER_ONCE_AT = NOW + timedelta(minutes=60)
 PASSED_ONCE = {"kind": "once", "at": "2026-12-07 09:00"}
 LATER_ONCE = {"kind": "once", "at": "2026-12-07 11:00"}
 TRADING_DAYS_0920 = {**WEEKDAYS_0920, "trading_days": True}
+EVERY_MARKET_MINUTE = {"kind": "interval", "at": "09:15", "until": "15:30", "every_minutes": 1}
 
 
 @pytest.fixture
@@ -386,7 +387,7 @@ class TestCalendar:
         assert later == []
 
     def test_a_routine_every_minute_is_one_band_with_its_count(self, routes: Any) -> None:
-        made({"kind": "interval", "at": "09:15", "until": "15:30", "every_minutes": 1})
+        made(EVERY_MARKET_MINUTE, ai_runs_per_day=1440)
 
         (today,) = calendar(routes, "start=2026-12-07&days=1")[1]["data"]
 
@@ -394,6 +395,47 @@ class TestCalendar:
         assert len(today["times"]) == routine_calendar.TIMES_SHOWN
         assert today["times"][0] == "2026-12-07T04:31:00+00:00"
         assert today["last"] == "2026-12-07T10:00:00+00:00"
+        assert (today["skipped"], today["skipped_from"]) == (0, None)
+
+    def test_runs_past_the_daily_limit_are_given_as_skipped(self, routes: Any) -> None:
+        made(EVERY_MARKET_MINUTE)
+
+        (wednesday,) = calendar(routes, "start=2026-12-09&days=1")[1]["data"]
+
+        assert (wednesday["count"], wednesday["skipped"]) == (24, 376 - 24)
+        assert wednesday["last"] == "2026-12-09T04:08:00+00:00"
+        assert wednesday["skipped_from"] == "2026-12-09T04:09:00+00:00"
+        assert wednesday["skipped_until"] == "2026-12-09T10:00:00+00:00"
+
+    def test_today_s_runs_after_the_limit_was_reached_are_all_skipped(self, routes: Any) -> None:
+        routine_id = made(EVERY_MARKET_MINUTE, ai_runs_per_day=2)
+        for minute in (1, 2):
+            started = NOW - timedelta(minutes=minute)
+            claimed = agent_db.claim_routine_run(
+                routine_id, USER, started, "starting", source="schedule"
+            )
+            assert claimed is not None
+            agent_db.settle_routine_run(claimed, routine_id, "started", started_at=started)
+
+        today, tomorrow = calendar(routes, "start=2026-12-07&days=2")[1]["data"]
+
+        assert (today["date"], today["count"], today["last"], today["skipped"]) == (
+            "2026-12-07",
+            0,
+            None,
+            330,
+        )
+        assert (tomorrow["date"], tomorrow["count"]) == ("2026-12-08", 2)
+
+    def test_skipped_runs_do_not_count_down_a_repeat(self, routes: Any) -> None:
+        made({**EVERY_MARKET_MINUTE, "repeat": 3}, ai_runs_per_day=2)
+
+        days = calendar(routes)[1]["data"]
+
+        assert [(day["date"], day["count"], day["skipped"] > 0) for day in days] == [
+            ("2026-12-07", 2, True),
+            ("2026-12-08", 1, False),
+        ]
 
     @pytest.mark.parametrize(
         "query",

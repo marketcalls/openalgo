@@ -274,7 +274,7 @@ describe('AutomationsPage', () => {
   it("shows the week's runs on the calendar, a busy day as one band", async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2026-12-08T04:30:00Z'))
-    server.routines = [routine(1), routine(2, { name: 'Tape' })]
+    server.routines = [routine(1), routine(2, { name: 'Tape', ai_runs_per_day: 1440 })]
     server.calendar = [
       {
         routine_id: 1,
@@ -282,6 +282,9 @@ describe('AutomationsPage', () => {
         times: ['2026-12-09T03:50:00+00:00'],
         count: 1,
         last: '2026-12-09T03:50:00+00:00',
+        skipped: 0,
+        skipped_from: null,
+        skipped_until: null,
       },
       {
         routine_id: 2,
@@ -289,6 +292,9 @@ describe('AutomationsPage', () => {
         times: ['2026-12-08T04:31:00+00:00', '2026-12-08T04:32:00+00:00'],
         count: 330,
         last: '2026-12-08T10:00:00+00:00',
+        skipped: 0,
+        skipped_from: null,
+        skipped_until: null,
       },
     ]
     const user = userEvent.setup()
@@ -304,5 +310,51 @@ describe('AutomationsPage', () => {
     expect(screen.getByRole('heading', { name: '7 to 13 Dec 2026' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Next week' }))
     await waitFor(() => expect(server.calendars.at(-1)).toEqual([7, '2026-12-14', 7]))
+  })
+
+  it('draws the runs past the daily limit as skipped, apart from the runs that start', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-08T04:30:00Z'))
+    server.routines = [routine(2, { name: 'Tape', ai_runs_today: 24 })]
+    server.calendar = [
+      {
+        routine_id: 2,
+        date: '2026-12-08',
+        times: [],
+        count: 0,
+        last: null,
+        skipped: 330,
+        skipped_from: '2026-12-08T04:31:00+00:00',
+        skipped_until: '2026-12-08T10:00:00+00:00',
+      },
+      {
+        routine_id: 2,
+        date: '2026-12-09',
+        times: ['2026-12-09T03:45:00+00:00', '2026-12-09T03:46:00+00:00'],
+        count: 2,
+        last: '2026-12-09T03:46:00+00:00',
+        skipped: 374,
+        skipped_from: '2026-12-09T03:47:00+00:00',
+        skipped_until: '2026-12-09T10:00:00+00:00',
+      },
+    ]
+    const user = userEvent.setup()
+    renderPage()
+
+    await user.click(await screen.findByRole('tab', { name: 'Calendar' }))
+
+    expect(
+      await screen.findByRole('button', {
+        name: 'Tape, 330 runs from 10:01 to 15:30, skipped: past its daily limit on AI runs',
+      })
+    ).toHaveTextContent('330 skipped, 10:01 to 15:30')
+    expect(screen.getByRole('button', { name: 'Tape, 09:15' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Tape, 09:16' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', {
+        name: 'Tape, 374 runs from 09:17 to 15:30, skipped: past its daily limit on AI runs',
+      })
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Tape, \d+ runs from .* to [^,]*$/ })).toBeNull()
   })
 })

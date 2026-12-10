@@ -2,20 +2,22 @@
 
 A day lists a routine's times after now, at most :data:`TIMES_SHOWN` of them,
 with how many it has that day and its last, so a routine that runs every
-minute is drawn as one band rather than hundreds of marks. A routine that is
+minute is drawn as one band rather than hundreds of marks. The times past its
+daily limit on AI runs (today, the limit less the runs already counted) are
+given apart, as skipped, and do not count down a repeat. A routine that is
 off, or has made all the runs its repeat allows, has none.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from functools import cache
 from typing import Any
 
+from services.agent import routine_limits, routines
 from services.agent import routine_schedule as schedules
-from services.agent import routines
 from services.agent.journal import DAY_ZONE as IST
 
 MOST_DAYS = 7
@@ -35,16 +37,19 @@ class RoutineDay:
     Attributes:
         routine_id: The routine.
         day: The IST day.
-        times: Its first :data:`TIMES_SHOWN` times that day after now, naive UTC.
-        count: How many times it has that day after now.
-        last: Its last time that day, naive UTC.
+        times: The first :data:`TIMES_SHOWN` of its runs that day after now, naive UTC.
+        count: How many runs it starts that day after now.
+        last: The last of those, or None when it starts none.
+        skipped: Its times that day after now that come past its daily limit
+            on AI runs, naive UTC, in order.
     """
 
     routine_id: int
     day: date
     times: list[datetime]
     count: int
-    last: datetime
+    last: datetime | None
+    skipped: list[datetime]
 
     def to_dict(self) -> dict[str, Any]:
         """The day as the API answers it, times as UTC ISO strings."""
@@ -54,11 +59,14 @@ class RoutineDay:
             "times": [_iso(moment) for moment in self.times],
             "count": self.count,
             "last": _iso(self.last),
+            "skipped": len(self.skipped),
+            "skipped_from": _iso(self.skipped[0] if self.skipped else None),
+            "skipped_until": _iso(self.skipped[-1] if self.skipped else None),
         }
 
 
-def _iso(moment: datetime) -> str:
-    return moment.replace(tzinfo=UTC).isoformat()
+def _iso(moment: datetime | None) -> str | None:
+    return None if moment is None else moment.replace(tzinfo=UTC).isoformat()
 
 
 def ist_today(now_utc: datetime) -> date:
@@ -92,17 +100,30 @@ def _routine_days(
     last: date,
     now_utc: datetime,
     trading_day: schedules.TradingDay,
+    used_today: Callable[[], int],
 ) -> Iterator[RoutineDay]:
     schedule = schedules.checked(routine["schedule"])
     left = routine.get("runs_left")
-    first = start if left is None else min(start, ist_today(now_utc))
+    limit = routine["ai_runs_per_day"] if routine.get("kind", "ai") == "ai" else None
+    today = ist_today(now_utc)
+    first = start if left is None else min(start, today)
     for day, times in schedules.days_of(schedule, first, last, trading_day):
         ahead = [moment for moment in times if moment > now_utc]
+        room = len(ahead) if limit is None else limit - (used_today() if day == today else 0)
+        starting, skipped = ahead[: max(room, 0)], ahead[max(room, 0) :]
         if left is not None:
-            ahead = ahead[: max(left, 0)]
-            left -= len(ahead)
-        if ahead and day >= start:
-            yield RoutineDay(routine["id"], day, ahead[:TIMES_SHOWN], len(ahead), ahead[-1])
+            if len(starting) >= left:
+                starting, skipped = starting[: max(left, 0)], []
+            left -= len(starting)
+        if (starting or skipped) and day >= start:
+            yield RoutineDay(
+                routine["id"],
+                day,
+                starting[:TIMES_SHOWN],
+                len(starting),
+                starting[-1] if starting else None,
+                skipped,
+            )
         if left is not None and left <= 0:
             return
 
@@ -121,5 +142,12 @@ def days_ahead(
         day
         for routine in found
         if routine.get("trigger", "schedule") == "schedule" and routine.get("enabled")
-        for day in _routine_days(routine, start, last, now_utc, trading_day)
+        for day in _routine_days(
+            routine, start, last, now_utc, trading_day, _counted_today(routine["id"], now_utc)
+        )
     ]
+
+
+def _counted_today(routine_id: int, now_utc: datetime) -> Callable[[], int]:
+    """The AI runs counted against today, read once when first asked; none when unread."""
+    return cache(lambda: routine_limits.runs_today(routine_id, now_utc) or 0)
