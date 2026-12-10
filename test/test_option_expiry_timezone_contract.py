@@ -38,7 +38,8 @@ SYMBOL = "NIFTY11AUG2624600CE"
 def test_parse_option_symbol_returns_naive_expiry():
     _, expiry, _, _ = parse_option_symbol(SYMBOL, "NFO")
     assert expiry.tzinfo is None, "callers compare this against naive datetimes"
-    assert expiry == datetime(2026, 8, 11, 15, 30)
+    # 11AUG26 falls in the 2026-08-03..2026-12-06 CAS window (15:40 close).
+    assert expiry == datetime(2026, 8, 11, 15, 40)
 
 
 def test_parse_option_symbols_with_punctuation_and_digits_in_underlying():
@@ -83,7 +84,7 @@ def test_expiry_compares_against_a_pandas_candle_timestamp():
 
 def test_expiry_at_or_after_the_candle_is_worthless_not_an_error():
     _, expiry, _, _ = parse_option_symbol(SYMBOL, "NFO")
-    assert calculate_time_to_expiry_at(pd.Timestamp("2026-08-11 15:30:00"), expiry) == (0.0, 0.0)
+    assert calculate_time_to_expiry_at(pd.Timestamp("2026-08-11 15:40:00"), expiry) == (0.0, 0.0)
     assert calculate_time_to_expiry_at(pd.Timestamp("2026-08-12 09:20:00"), expiry) == (0.0, 0.0)
 
 
@@ -92,7 +93,7 @@ def test_get_expiry_datetime_stays_timezone_aware():
     aware = get_expiry_datetime("11AUG26", "NFO")
     assert aware.tzinfo is not None
     assert aware.utcoffset().total_seconds() == 5.5 * 3600
-    assert int(aware.timestamp()) == 1786442400
+    assert int(aware.timestamp()) == 1786443000
 
 
 def test_naive_and_aware_expiries_agree_on_tenor():
@@ -107,14 +108,51 @@ def test_naive_and_aware_expiries_agree_on_tenor():
 
 def test_exchange_expiry_times_are_shared_by_both_helpers():
     """One source of truth, so the chain and the Greeks cannot disagree."""
-    assert get_exchange_expiry_time("NFO") == (15, 30)
-    assert get_exchange_expiry_time("BFO") == (15, 30)
+    assert get_exchange_expiry_time("NFO") == (15, 45)
+    assert get_exchange_expiry_time("BFO") == (15, 45)
     assert get_exchange_expiry_time("CDS") == (12, 30)
     assert get_exchange_expiry_time("MCX") == (23, 30)
     assert get_exchange_expiry_time("NFO", "19:00") == (19, 0)
 
-    for exchange, (hour, minute) in (("NFO", (15, 30)), ("CDS", (12, 30)), ("MCX", (23, 30))):
+    for exchange, (hour, minute) in (("NFO", (15, 40)), ("CDS", (12, 30)), ("MCX", (23, 30))):
         _, parsed, _, _ = parse_option_symbol(SYMBOL, exchange)
         assert (parsed.hour, parsed.minute) == (hour, minute)
-        built = get_expiry_datetime("11AUG26", exchange)
+        built = get_expiry_datetime("11AUG26", exchange, underlying="NIFTY")
         assert (built.hour, built.minute) == (hour, minute)
+
+
+def test_sebi_fo_expiry_time_regimes_for_index_and_stock():
+    """Verify NFO/BFO expiry cut-offs across all three SEBI timing regimes."""
+    from services.gamma_density_service import _expiry_datetime
+
+    # Pre-CAS (< 2026-08-03): 15:30 for both index and stock
+    assert get_exchange_expiry_time("NFO", expiry_date="28JUL26", underlying="NIFTY") == (15, 30)
+    assert get_exchange_expiry_time("NFO", expiry_date="28JUL26", underlying="RELIANCE") == (15, 30)
+
+    # CAS window (2026-08-03 to 2026-12-06): 15:40 for both index and stock
+    assert get_exchange_expiry_time("NFO", expiry_date="01DEC26", underlying="NIFTY") == (15, 40)
+    assert get_exchange_expiry_time("BFO", expiry_date="04DEC26", underlying="SENSEX") == (15, 40)
+    assert get_exchange_expiry_time("NFO", expiry_date="26NOV26", underlying="RELIANCE") == (15, 40)
+
+    # Post-7-Dec-2026 (>= 2026-12-07): 15:30 for index series, 15:45 for stock series
+    for ex, idx_sym, stk_sym in (
+        ("NFO", "NIFTY08DEC2624500CE", "RELIANCE31DEC261300CE"),
+        ("BFO", "SENSEX11DEC2680000PE", "INFY31DEC261900CE"),
+    ):
+        idx_under = "NIFTY" if ex == "NFO" else "SENSEX"
+        stk_under = "RELIANCE" if ex == "NFO" else "INFY"
+        idx_code = "08DEC26" if ex == "NFO" else "11DEC26"
+
+        _, parsed_idx, _, _ = parse_option_symbol(idx_sym, ex)
+        assert (parsed_idx.hour, parsed_idx.minute) == (15, 30)
+        aware_idx = get_expiry_datetime(idx_code, ex, underlying=idx_under)
+        assert (aware_idx.hour, aware_idx.minute) == (15, 30)
+        gd_idx = _expiry_datetime(idx_code, ex, underlying=idx_under)
+        assert (gd_idx.hour, gd_idx.minute) == (15, 30)
+
+        _, parsed_stk, _, _ = parse_option_symbol(stk_sym, ex)
+        assert (parsed_stk.hour, parsed_stk.minute) == (15, 45)
+        aware_stk = get_expiry_datetime("31DEC26", ex, underlying=stk_under)
+        assert (aware_stk.hour, aware_stk.minute) == (15, 45)
+        gd_stk = _expiry_datetime("31DEC26", ex, underlying=stk_under)
+        assert (gd_stk.hour, gd_stk.minute) == (15, 45)

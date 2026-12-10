@@ -714,7 +714,9 @@ def get_option_chain(
         expiry_ts = None
         forward_price = None
         try:
-            expiry_dt = get_expiry_datetime(final_expiry, options_exchange)
+            expiry_dt = get_expiry_datetime(
+                final_expiry, options_exchange, underlying=base_symbol
+            )
             expiry_ts = int(expiry_dt.timestamp())
         except ValueError:
             logger.warning(f"Could not derive expiry timestamp from {final_expiry}")

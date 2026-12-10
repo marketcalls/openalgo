@@ -9,7 +9,7 @@ opengreeks is a Rust reimplementation with byte-identical signatures to py_volli
 """
 
 import re
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -90,11 +90,45 @@ EXCHANGE_EXPIRY_TIMES = {
 }
 
 # NFO and BFO, and anything else that follows the equity-derivatives session.
-DEFAULT_EXPIRY_TIME = (15, 30)
+DEFAULT_EXPIRY_TIME = (15, 45)
+
+CAS_FO_START_DATE = date(2026, 8, 3)
+DEC_2026_TIMINGS_DATE = date(2026, 12, 7)
+EQUITY_DERIVATIVES_EXCHANGES = frozenset({"NFO", "BFO"})
+INDEX_UNDERLYINGS = frozenset(NSE_INDEX_SYMBOLS | BSE_INDEX_SYMBOLS)
+
+
+def _is_index_underlying(underlying: str | None) -> bool:
+    """Return True if ``underlying`` is a known NSE/BSE index."""
+    return (underlying or "").strip().upper() in INDEX_UNDERLYINGS
+
+
+def _parse_expiry_date(expiry_date: str | date | datetime | None) -> date | None:
+    """Parse ``DDMMMYY`` string, ``date``, or ``datetime`` into a ``date``."""
+    if expiry_date is None:
+        return None
+    if isinstance(expiry_date, datetime):
+        return expiry_date.date()
+    if isinstance(expiry_date, date):
+        return expiry_date
+    match = re.fullmatch(r"(\d{2})([A-Z]{3})(\d{2})", str(expiry_date).strip().upper())
+    if not match:
+        return None
+    day_str, month_str, year_str = match.groups()
+    month = MONTH_MAP.get(month_str)
+    if month is None:
+        return None
+    try:
+        return date(2000 + int(year_str), month, int(day_str))
+    except ValueError:
+        return None
 
 
 def get_exchange_expiry_time(
-    exchange: str, custom_expiry_time: str | None = None
+    exchange: str,
+    custom_expiry_time: str | None = None,
+    expiry_date: str | date | datetime | None = None,
+    underlying: str | None = None,
 ) -> tuple[int, int]:
     """
     Resolve the expiry cut-off time for an exchange.
@@ -103,9 +137,16 @@ def get_exchange_expiry_time(
     still has time value. Both the greeks path and the option chain read it, so
     the two agree on time to expiry.
 
+    For NFO and BFO, the cut-off follows SEBI's published session changes:
+    - Before 2026-08-03: 15:30 IST
+    - 2026-08-03 to 2026-12-06: 15:40 IST (Closing Auction Session)
+    - From 2026-12-07: 15:30 IST for index series, 15:45 IST for stock series
+
     Args:
         exchange: Exchange code (NFO, BFO, CDS, MCX, ...)
         custom_expiry_time: Optional override in "HH:MM" format
+        expiry_date: Optional expiry date (``date``, ``datetime``, or ``DDMMMYY``)
+        underlying: Optional underlying symbol (used to distinguish index vs stock)
 
     Returns:
         Tuple of (hour, minute) in IST
@@ -114,7 +155,20 @@ def get_exchange_expiry_time(
         ValueError: If custom_expiry_time is malformed or out of range
     """
     if not custom_expiry_time:
-        return EXCHANGE_EXPIRY_TIMES.get(exchange, DEFAULT_EXPIRY_TIME)
+        ex = (exchange or "").strip().upper()
+        if ex in EXCHANGE_EXPIRY_TIMES:
+            return EXCHANGE_EXPIRY_TIMES[ex]
+        if ex in EQUITY_DERIVATIVES_EXCHANGES:
+            parsed_date = _parse_expiry_date(expiry_date)
+            if parsed_date is not None:
+                if parsed_date < CAS_FO_START_DATE:
+                    return (15, 30)
+                if parsed_date < DEC_2026_TIMINGS_DATE:
+                    return (15, 40)
+                return (15, 30) if _is_index_underlying(underlying) else (15, 45)
+        if _is_index_underlying(underlying):
+            return (15, 30)
+        return DEFAULT_EXPIRY_TIME
 
     time_parts = custom_expiry_time.split(":")
     if len(time_parts) != 2:
@@ -137,7 +191,10 @@ def get_exchange_expiry_time(
 
 
 def get_expiry_datetime(
-    expiry_date: str, exchange: str, custom_expiry_time: str | None = None
+    expiry_date: str,
+    exchange: str,
+    custom_expiry_time: str | None = None,
+    underlying: str | None = None,
 ) -> datetime:
     """
     Build the IST-localized expiry datetime from a DDMMMYY expiry code.
@@ -146,6 +203,7 @@ def get_expiry_datetime(
         expiry_date: Expiry in DDMMMYY format (e.g. "28NOV25")
         exchange: Exchange code, used to pick the cut-off time
         custom_expiry_time: Optional override in "HH:MM" format
+        underlying: Optional underlying symbol (used to distinguish index vs stock)
 
     Returns:
         Timezone-aware datetime in IST
@@ -162,12 +220,18 @@ def get_expiry_datetime(
     if month_str not in MONTH_MAP:
         raise ValueError(f"Invalid month in expiry: {expiry_date}")
 
-    expiry_hour, expiry_minute = get_exchange_expiry_time(exchange, custom_expiry_time)
+    parsed_date = date(int("20" + year), MONTH_MAP[month_str], int(day))
+    expiry_hour, expiry_minute = get_exchange_expiry_time(
+        exchange,
+        custom_expiry_time,
+        expiry_date=parsed_date,
+        underlying=underlying,
+    )
 
     return datetime(
-        int("20" + year),
-        MONTH_MAP[month_str],
-        int(day),
+        parsed_date.year,
+        parsed_date.month,
+        parsed_date.day,
         expiry_hour,
         expiry_minute,
         tzinfo=INDIA_TZ,
@@ -236,7 +300,13 @@ def parse_option_symbol(
         if month_str not in MONTH_MAP:
             raise ValueError(f"Invalid month in option symbol: {symbol}")
 
-        expiry_hour, expiry_minute = get_exchange_expiry_time(exchange, custom_expiry_time)
+        exp_date = date(int("20" + year), MONTH_MAP[month_str], int(day))
+        expiry_hour, expiry_minute = get_exchange_expiry_time(
+            exchange,
+            custom_expiry_time,
+            expiry_date=exp_date,
+            underlying=base_symbol,
+        )
         if custom_expiry_time:
             logger.info(f"Using custom expiry time: {custom_expiry_time}")
 

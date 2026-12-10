@@ -68,33 +68,26 @@ _MONTH_MAP = {
 }
 
 
-def _expiry_datetime(expiry_date: str, exchange: str) -> datetime:
+def _expiry_datetime(
+    expiry_date: str, exchange: str, underlying: str | None = None
+) -> datetime:
     """
-    Build an expiry datetime from a DDMMMYY string and exchange.
+    Build an expiry datetime from a DDMMMYY string, exchange, and underlying.
 
-    Uses the same default expiry times as option_greeks_service.parse_option_symbol:
-    NFO/BFO 15:30, CDS 12:30, MCX 23:30.
+    Delegates to ``option_greeks_service.get_expiry_datetime`` so the expiry
+    cut-off matches Option Chain and Option Greeks across all regimes.
 
     Args:
         expiry_date: Expiry in DDMMMYY format (e.g. 30JAN26)
         exchange: Options exchange (NFO, BFO, CDS, MCX, ...)
+        underlying: Optional underlying symbol (used to distinguish index vs stock)
 
     Returns:
         Naive datetime at the exchange close (interpreted as IST downstream)
     """
-    day = int(expiry_date[:2])
-    month = _MONTH_MAP[expiry_date[2:5].upper()]
-    year = 2000 + int(expiry_date[5:7])
+    from services.option_greeks_service import get_expiry_datetime
 
-    ex = exchange.upper()
-    if ex == "MCX":
-        hour, minute = 23, 30
-    elif ex == "CDS":
-        hour, minute = 12, 30
-    else:  # NFO, BFO, crypto, equity
-        hour, minute = 15, 30
-
-    return datetime(year, month, day, hour, minute)
+    return get_expiry_datetime(expiry_date, exchange, underlying=underlying).replace(tzinfo=None)
 
 
 def _safe_iv(black76, price: float, F: float, K: float, r: float, t: float, flag: str) -> float | None:
@@ -190,7 +183,8 @@ def calculate_gamma_density(
             )
 
         # 2. Time to expiry
-        expiry_dt = _expiry_datetime(expiry_date, exchange)
+        base_for_forward = chain_response.get("underlying", underlying)
+        expiry_dt = _expiry_datetime(expiry_date, exchange, underlying=base_for_forward)
         t_years, dte_days = calculate_time_to_expiry(expiry_dt)
         t_intraday = min(t_years, _INTRADAY_T_YEARS) if t_years > 0 else _INTRADAY_T_YEARS
 
@@ -201,7 +195,6 @@ def calculate_gamma_density(
         # Forward price for Black-76, consistent with option_greeks_service:
         # per-expiry synthetic future for all F&O (index/stock/MCX/CDS), spot
         # fallback. The expected-move band and Spot marker still use cash spot.
-        base_for_forward = chain_response.get("underlying", underlying)
         forward = _resolve_forward_price(
             base_for_forward,
             exchange,
