@@ -82,6 +82,13 @@ fix, live in [docs/releases](releases/).
   that starts more than 5 minutes after its time, after a restart or a busy
   moment, waits for your approval for each order, and its first message says
   why.
+- **A card shows only your own automation.** A bot's card to replace an
+  automation's code or resume it shows one of yours made by that chat's bot;
+  any other says "No routine #N of yours" and cannot be approved. On Telegram
+  and WhatsApp a resume also names the automation's kind and schedule as
+  saved. A code run that cannot be started frees its slot at once, and a
+  desktop install that changed `FLASK_PORT` but kept `HOST_SERVER` at
+  `127.0.0.1:5000` sends its code runs to the right port.
 - **Upgrade:** run `cd upgrade && uv run migrate_all.py` as usual (Docker runs
   it at start). `migrate_agent.py` adds `code`, `check_spec`, `check_state`,
   `time_limit` and `approved_code` to `ag_routine`, and `ai`, `output`,

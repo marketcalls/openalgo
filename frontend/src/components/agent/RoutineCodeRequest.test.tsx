@@ -95,7 +95,7 @@ describe('the confirm card for routine code', () => {
     expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled()
   })
 
-  it('cannot be approved when the routine it replaces could not be read', () => {
+  it('cannot be approved for a routine that is not yours', () => {
     renderPending([
       requirement({
         args: { code: 'print(2)\n', routine: 7, time_limit: 0 },
@@ -103,7 +103,7 @@ describe('the confirm card for routine code', () => {
       }),
     ])
 
-    expect(screen.getByText(/This routine could not be read/)).toBeInTheDocument()
+    expect(screen.getByText(/No routine #7 of yours/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled()
   })
 
@@ -145,7 +145,7 @@ describe('the confirm card for resuming a routine', () => {
     expect(onConfirm).toHaveBeenLastCalledWith({ 'req-2': true })
   })
 
-  it('cannot be approved when the routine could not be read', () => {
+  it('cannot be approved for a routine that is not yours', () => {
     renderPending([
       {
         id: 'req-2',
@@ -157,7 +157,7 @@ describe('the confirm card for resuming a routine', () => {
       },
     ])
 
-    expect(screen.getByText(/could not be read, so it cannot be resumed/)).toBeInTheDocument()
+    expect(screen.getByText(/No routine #7 of yours, so it cannot be resumed/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled()
   })
 })

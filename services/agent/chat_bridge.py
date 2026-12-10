@@ -64,6 +64,7 @@ READ_CODE = (
     "You can deny it here."
 )
 SAVES_CODE = "Save Python code for a routine"
+KIND_WORDS = {"code": "Code", "ai": "AI", "check": "Check then AI"}
 MORE_MEDIA = "More images or videos from this answer are in the chat in OpenAlgo."
 MEDIA_NOT_SENT = (
     "Some images or videos from this answer could not be sent here. "
@@ -214,12 +215,24 @@ def _call_line(tool: str, args: dict[str, Any]) -> Shown:
         about = f" #{number}" if number else f": {name}" if name else ""
         return Shown(f"{SAVES_CODE}{about}.", whole=False, code=True)
     if tool == RESUME_TOOL:
-        name = str(args.get("name") or "").strip()
-        about = f": {name}" if name else ""
-        return Shown(
-            f"Resume routine #{args.get('routine')}{about}. {args.get('orders') or ''}".strip()
-        )
+        return Shown(_resume_line(args))
     return Shown(engine_approvals.order_summary(tool, args))
+
+
+def _resume_line(args: dict[str, Any]) -> str:
+    """A resume as its card shows it; the server wrote all of it but the number."""
+    name = str(args.get("name") or "").strip()
+    lines = [f"Resume routine #{args.get('routine')}" + (f": {name}" if name else "")]
+    kind = str(args.get("kind") or "")
+    if kind:
+        lines.append(f"Kind: {KIND_WORDS.get(kind, kind)}")
+    when = str(args.get("when") or "").strip()
+    if when:
+        lines.append(f"Runs: {when}")
+    orders = str(args.get("orders") or "").strip()
+    if orders:
+        lines.append(orders)
+    return "\n".join(lines)
 
 
 @dataclass(frozen=True)

@@ -3812,7 +3812,12 @@ thread.
   reads it there. `host` is `utils.loopback.loopback_url()`, the address MCP
   calls back on too: `MCP_LOOPBACK_URL`, then `HOST_SERVER` (a native install
   binds gunicorn to a Unix socket only, so the address nginx serves is the one
-  that answers), then `127.0.0.1` at `FLASK_PORT`. Code holding a character
+  that answers), then `127.0.0.1` at `FLASK_PORT`. A `HOST_SERVER` on
+  `127.0.0.1` or `localhost` at another port than a set `FLASK_PORT` is a
+  desktop install that moved its port and kept the default address, so
+  `FLASK_PORT` wins there. MCP's own copy of this order in
+  `blueprints/mcp_http.py` does not do that yet: it takes `HOST_SERVER` as
+  set. Code holding a character
   that reorders how text is shown (U+202A to U+202E, U+2066 to U+2069,
   U+200E, U+200F, U+061C: Trojan Source) is refused with its line, so the code
   a trader reads is the code that runs.
@@ -3830,8 +3835,9 @@ thread.
   ended. Its first process starts suspended (`CREATE_SUSPENDED`) and is
   resumed only once it is in the job, because a venv's `python.exe` is a
   launcher that starts the real interpreter at once and would otherwise
-  escape a job assigned a moment later; a run that cannot be put in a job does
-  not run. On POSIX it leads a session whose process group is killed while
+  escape a job assigned a moment later; a run that cannot be put in a job, or
+  resumed, does not run and is killed at once, so it never holds one of the 4
+  run slots. On POSIX it leads a session whose process group is killed while
   its first process is still unreaped (by `os.waitid` with `WNOWAIT`; Python
   3.12 on macOS lacks it, and there the group is killed just after), every
   descendant the memory poll saw is killed too, and so is every process of
@@ -3932,7 +3938,11 @@ thread.
   card wraps long lines, so text padded past the edge cannot hide. New code
   for a routine keeps that routine's name, task, kind and trigger, so its card
   shows those as stored, with the time limit the call sets or else the stored
-  one, and a routine that cannot be read keeps Approve off; the tool's answer
+  one, and a routine that cannot be read keeps Approve off. SECURITY: a card
+  reads a routine scoped to its chat's user and bot
+  (`agent_db.shown_routine`), so another user's or another bot's routine is
+  never shown; its card says "No routine #N of yours" with Approve off. The
+  tool's answer
   says that only the code changed when the call asked for more. It never
   turns on Places orders, and new code from a chat turns it off. New code for
   a page watch is refused: it has no code. SECURITY: a bot never turns its
@@ -3941,7 +3951,9 @@ thread.
   Places orders on or an AI routine that trades on its own) and names
   `routine_resume`, which asks the trader first on a card showing the routine
   as stored and the orders it places; a chat app may approve that one, since
-  everything it does is shown. Engines leave both asking tools out.
+  everything it does is shown: its line names the routine, its kind, its
+  trigger and its orders, all read from the routine as stored, never written
+  by the model. Engines leave both asking tools out.
   `routine_manage(..., watch_url)` makes a page watch. Both teach the choice:
   code for deterministic work, a check for watching, AI for judgement and web
   research.

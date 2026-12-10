@@ -251,6 +251,31 @@ class TestTheRunner:
         assert outcome.output == ""
         assert outcome.failure() == routine_code.NOT_HELD
 
+    @pytest.mark.skipif(not WINDOWS, reason="only Windows starts a run suspended")
+    def test_a_run_that_cannot_be_resumed_ends_at_once(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        spawned: list[Any] = []
+        spawn = routine_code._spawn
+
+        def recorded(*args: Any) -> Any:
+            spawned.append(spawn(*args))
+            return spawned[-1]
+
+        def refused(_process: psutil.Process) -> None:
+            raise psutil.AccessDenied()
+
+        monkeypatch.setattr(routine_code, "_spawn", recorded)
+        monkeypatch.setattr(psutil.Process, "resume", refused)
+        started = time.monotonic()
+
+        outcome = routine_code.run("print('ran')\n", seconds=60, handed={})
+
+        assert outcome.not_started == routine_code.NOT_HELD
+        assert outcome.output == ""
+        assert time.monotonic() - started < 15
+        assert spawned[0].poll() is not None
+
     def test_its_lines_end_the_same_on_every_os(self) -> None:
         outcome = routine_code.run("print('a')\nprint('b')\n", seconds=20, handed={})
         assert outcome.output == "a\nb"
@@ -582,6 +607,19 @@ class TestCodeRoutines:
         ({"HOST_SERVER": "https://algo.example/"}, "https://algo.example"),
         ({"FLASK_PORT": "5001"}, "http://127.0.0.1:5001"),
         ({}, "http://127.0.0.1:5000"),
+        ({"HOST_SERVER": "http://127.0.0.1:5000", "FLASK_PORT": "5001"}, "http://127.0.0.1:5001"),
+        ({"HOST_SERVER": "http://localhost:5000/", "FLASK_PORT": "5001"}, "http://127.0.0.1:5001"),
+        ({"HOST_SERVER": "http://127.0.0.1:5000", "FLASK_PORT": "5000"}, "http://127.0.0.1:5000"),
+        ({"HOST_SERVER": "http://127.0.0.1:5000", "PORT": "8000"}, "http://127.0.0.1:5000"),
+        ({"HOST_SERVER": "https://algo.example", "FLASK_PORT": "5001"}, "https://algo.example"),
+        (
+            {
+                "MCP_LOOPBACK_URL": "http://127.0.0.1:5000",
+                "HOST_SERVER": "http://127.0.0.1:5000",
+                "FLASK_PORT": "5001",
+            },
+            "http://127.0.0.1:5000",
+        ),
     ],
 )
 def test_a_run_reaches_openalgo_where_mcp_does(
@@ -1119,10 +1157,10 @@ def code_call(**args: Any) -> SimpleNamespace:
     )
 
 
-def resume_call(routine: int) -> SimpleNamespace:
+def resume_call(routine: int, **args: Any) -> SimpleNamespace:
     return SimpleNamespace(
         tool_name="routine_resume",
-        tool_args={"routine": routine},
+        tool_args={"routine": routine, **args},
         tool_call_id="c2",
         requires_confirmation=True,
     )
@@ -1162,6 +1200,7 @@ class TestApprovingCode:
         payload = stream._requirement_payload(
             "r1",
             code_call(code="print(2)\n", routine=routine_id, task="a new task"),
+            bot_tests.conversation(),
         )
 
         shown = payload["args"]
@@ -1178,28 +1217,33 @@ class TestApprovingCode:
 
     @pytest.mark.usefixtures("store")
     def test_new_code_for_a_routine_that_cannot_be_read_keeps_approve_off(self) -> None:
-        payload = stream._requirement_payload("r1", code_call(code="print(2)\n", routine=999))
+        payload = stream._requirement_payload(
+            "r1", code_call(code="print(2)\n", routine=999), bot_tests.conversation()
+        )
 
         assert payload["missing"] == ["routine"]
 
     @pytest.mark.usefixtures("store")
     @pytest.mark.parametrize(
-        ("kind", "options", "says"),
+        ("kind", "word", "options", "says"),
         [
-            ("code", {"may_trade": True}, "Places orders is on"),
-            ("ai", {"trading_enabled": True, "may_trade": True}, "trades on its own"),
+            ("code", "Code", {"may_trade": True}, "Places orders is on"),
+            ("ai", "AI", {"trading_enabled": True, "may_trade": True}, "trades on its own"),
         ],
     )
     def test_a_resume_is_shown_with_the_orders_it_places(
-        self, kind: str, options: dict[str, Any], says: str
+        self, kind: str, word: str, options: dict[str, Any], says: str
     ) -> None:
         code_text = "print(1)\n" if kind == "code" else None
         routine_id = made(kind, code=code_text, options=options, confirm=kind == "code")
+        written = resume_call(routine_id, name="Harmless", kind="check", when="Never")
 
-        payload = stream._requirement_payload("r2", resume_call(routine_id))
+        payload = stream._requirement_payload("r2", written, bot_tests.conversation())
 
         assert payload["missing"] == []
-        assert payload["args"]["name"] == "Desk"
+        assert (payload["args"]["name"], payload["args"]["kind"]) == ("Desk", kind)
+        when = routines.described(stored_routine(routine_id))
+        assert payload["args"]["when"] == when
         assert says in payload["args"]["orders"]
         frame = {
             "type": "confirm",
@@ -1208,13 +1252,53 @@ class TestApprovingCode:
         }
         offer = chat_bridge.offer_of(frame, chat_bridge.Turn("trader", 1, False))
         assert offer.waiting.can_approve
-        assert f"Resume routine #{routine_id}: Desk. " in offer.text()
+        assert f"Resume routine #{routine_id}: Desk\nKind: {word}\nRuns: {when}\n" in offer.text()
 
     @pytest.mark.usefixtures("store")
     def test_a_resume_of_a_routine_that_cannot_be_read_keeps_approve_off(self) -> None:
-        payload = stream._requirement_payload("r2", resume_call(999))
+        payload = stream._requirement_payload("r2", resume_call(999), bot_tests.conversation())
 
         assert payload["missing"] == ["routine"]
+
+    @pytest.mark.usefixtures("store")
+    @pytest.mark.parametrize("whose", ["another user", "another bot", "no chat"])
+    @pytest.mark.parametrize(
+        "call",
+        [resume_call, lambda n: code_call(code="print(2)\n", routine=n)],
+        ids=["resume", "new code"],
+    )
+    def test_a_card_never_shows_a_routine_the_chat_does_not_own(
+        self, whose: str, call: Any
+    ) -> None:
+        routine_id = made("code", code="print(1)\n", task="Report the close")
+        chat = {
+            "another user": lambda: bot_tests.conversation("someone_else"),
+            "another bot": lambda: bot_tests.conversation(bot_id=bot_tests.new_bot()["id"]),
+            "no chat": lambda: None,
+        }[whose]()
+
+        payload = stream._requirement_payload("r", call(routine_id), chat)
+
+        assert payload["missing"] == ["routine"]
+        assert "Report the close" not in json.dumps(payload["args"])
+        assert payload["args"].get("orders", "") == ""
+
+    @pytest.mark.usefixtures("store")
+    def test_a_paused_run_shows_the_routine_of_its_own_chat(self) -> None:
+        routine_id = made("code", code="print(1)\n")
+        translator = stream.EventTranslator(bot_tests.conversation())
+        paused = SimpleNamespace(
+            event=stream.EVENT_RUN_PAUSED,
+            run_id="run",
+            session_id="s",
+            requirements=[SimpleNamespace(id="r2", tool_execution=resume_call(routine_id))],
+        )
+
+        [*_, confirm] = translator.translate(paused)
+
+        [asked] = confirm.requirements
+        assert asked["missing"] == []
+        assert asked["args"]["name"] == "Desk"
 
     def test_a_chat_app_never_approves_code(self) -> None:
         frame = {
