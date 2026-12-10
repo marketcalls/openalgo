@@ -8,6 +8,58 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent automations: Code, AI, or Check then AI
+
+- **Choose what an automation runs.** A new automation asks first: Code, AI,
+  or Check then AI. AI is what automations did until now, a turn of the bot
+  each run with web search and fetch as its engine allows. The kind is set
+  when it is made.
+- **Code runs your Python with no AI at all.** Write it in the strategy pages'
+  editor. It runs on its schedule, its webhook or its event, and what it
+  prints is sent to you the way a routine's answer is: a chat, the inbox, and
+  your bot's Telegram or WhatsApp. Printing nothing sends nothing, and quiet
+  runs share one line in the run history. Code costs no AI run. The openalgo
+  package is ready to use with `OPENALGO_API_KEY` and `OPENALGO_HOST`; that
+  key is made for the run and stops working when it ends, so the script never
+  sees your API key. A webhook's or an event's details are in the JSON file
+  `OPENALGO_ROUTINE_INPUT` names.
+- **Each run has limits.** It stops after 60 seconds unless you set 5 to 900,
+  and everything it started stops with it. Output past 1 MB stops it, and so
+  does memory past `STRATEGY_MEMORY_LIMIT_MB` (1,024 MB unless set). A run
+  still going makes the next time skip. Saving code with a syntax error is
+  refused with its line number. After three failed runs in a row you get one
+  inbox line saying so, with the last reason.
+- **Code may place orders, only if you let it.** Turn on Places orders for a
+  scheduled code automation and the page shows you its code to read and
+  confirm first. Its orders then go through the same checks as every other
+  API order: your risk limits apply, Semi-Auto holds each one in the Action
+  Center for your approval, and the Analyzer keeps them in the Sandbox. At
+  most 10 order calls a run, each tagged `OpenAlgo Routine <number>`, and
+  the run's result lists every one with what became of it. Without Places
+  orders, an order call is refused and the run says why. Run now, webhook and
+  event runs never place orders. Changing the code turns Places orders off
+  until you confirm the new code. A bot can write code for you in a chat, with
+  the code shown on its approval card, but only you can turn on Places orders,
+  on this page.
+- **Check then AI wakes the bot only when there is something to see.** A
+  cheap check runs on each scheduled time for free, and the bot wakes, with
+  what the check found, only when it says so. Only woken runs count toward
+  the daily AI-run limit. Its last printed line decides: `{"wake": true,
+  "context": "..."}` wakes the bot with the context and `{"wake": false}` does
+  not; without such a line, printing nothing wakes nobody and printing
+  anything wakes the bot with it.
+- **Watch a page.** A ready-made check reads a public web page on schedule and
+  wakes the bot only when its words change, with the lines that changed. The
+  first read is kept quietly. Addresses on your own network are refused, and
+  from a chat the bot can watch only an address you typed.
+- **The card shows the kind**, the code or the check, the last output with its
+  orders, and a Places orders badge.
+- **Upgrade:** run `cd upgrade && uv run migrate_all.py` as usual (Docker runs
+  it at start). `migrate_agent.py` adds `code`, `check_spec`, `check_state`,
+  `time_limit` and `approved_code` to `ag_routine`, and `ai`, `output`,
+  `errors`, `duration_ms` and `orders` to `ag_routine_run`. Existing routines
+  stay AI routines and their runs keep counting as AI runs.
+
 ### Agent automations: one page for a bot's schedules, webhooks and events
 
 - **Routines move to an Automations page.** Open it from Automations in the
