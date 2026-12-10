@@ -1,7 +1,7 @@
 """A scheduled routine that trades on its own: its order calls approved by the switch the trader set.
 
 SECURITY: the trader turns ``may_trade`` on for one scheduled routine on the
-Routines page; no tool sets it, and a task changed from a chat turns it off.
+Automations page; no tool sets it, and a task changed from a chat turns it off.
 Only a run its schedule started gets an :class:`Allowance`: a webhook's or an
 event's run, and Run now, wait for the trader like any run. An allowance
 approves order calls only (:data:`ORDER_TOOLS`), each with all its arguments,

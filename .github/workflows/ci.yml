@@ -157,6 +157,12 @@ jobs:
             test/test_agent_mcp.py \
             test/test_agent_mcp_query.py \
             test/test_agent_mcp_connectors.py \
+            test/test_agent_mcp_oauth.py \
+            test/test_agent_mcp_oauth_addresses.py \
+            test/test_agent_mcp_oauth_discovery.py \
+            test/test_agent_mcp_oauth_refresh.py \
+            test/test_agent_mcp_oauth_connectors.py \
+            test/test_agent_mcp_oauth_sign_in_methods.py \
             test/test_agent_inline_media.py \
             test/test_agent_mcp_tool_names.py \
             test/test_agent_connector_modules.py \
@@ -228,6 +234,8 @@ jobs:
             test/test_agent_routine_triggers.py \
             test/test_agent_routine_trading.py \
             test/test_agent_routine_trading_engine.py \
+            test/test_agent_routine_schedules.py \
+            test/test_agent_routine_automations.py \
             test/test_apikey_session_identity.py \
             test/test_identity_from_request_guard.py \
             test/test_order_mode_fails_closed.py \
@@ -554,6 +562,8 @@ jobs:
           test/test_agent_routine_triggers.py
           test/test_agent_routine_trading.py
           test/test_agent_routine_trading_engine.py
+          test/test_agent_routine_schedules.py
+          test/test_agent_routine_automations.py
           -o addopts="" --timeout=120 -rs
 
   # Frontend linting

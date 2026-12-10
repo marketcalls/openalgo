@@ -1916,7 +1916,7 @@ export async function cancelCheckBack(conversationId: number, checkBackId: numbe
   )
 }
 
-export type RoutineKind = 'once' | 'daily' | 'interval'
+export type RoutineKind = 'once' | 'daily' | 'interval' | 'cron'
 
 /** What starts a routine; set when it is made. */
 export type RoutineTrigger = 'schedule' | 'webhook' | 'event'
@@ -1944,6 +1944,30 @@ export interface RoutineSchedule {
   every_minutes: number | null
   until: string | null
   trading_days: boolean
+  /** A cron line, `minute hour day month weekday`, read in IST; empty unless the kind is `cron`. */
+  cron?: string
+  /** How many runs a recurring schedule makes before it stops; 0 for no end. */
+  repeat?: number
+}
+
+/**
+ * A schedule as typed: a phrase such as `every minute from 9:15 to 15:30`,
+ * `weekdays at 9:15`, `in 30m`, or a cron line such as `0 8 * * MON-FRI`, all in IST.
+ */
+export interface RoutineScheduleWords {
+  text: string
+  trading_days?: boolean
+  repeat?: number
+}
+
+/** A schedule before it is saved: how it would be stored, in words, and when it would run. */
+export interface SchedulePreview {
+  schedule: RoutineSchedule
+  described: string
+  /** UTC ISO of the next three times. */
+  next: string[]
+  /** How many times it comes due on an IST day it runs. */
+  runs_per_day: number
 }
 
 export interface RoutineOptions {
@@ -1971,6 +1995,12 @@ export interface RoutineRun {
   conversation_id: number | null
   /** Why a run failed, was missed or was skipped. */
   outcome: string | null
+  /** How many scheduled times in a row a skipped run stands for. */
+  times: number
+  /** UTC ISO of the first of those times when there are several; `scheduled_for` is the newest. */
+  first_for: string | null
+  /** UTC ISO of when it started; the daily limit counts it on that IST day. */
+  started_at: string | null
   created_at: string
 }
 
@@ -1990,25 +2020,69 @@ export interface Routine {
   address?: string
   enabled: boolean
   options: RoutineOptions
+  /** What a run does: a turn of its bot. */
+  kind: 'ai'
+  /** The most AI runs it starts in an IST day; Run now is not counted. */
+  ai_runs_per_day: number
+  /** AI runs it started today in IST; null when they could not be read. */
+  ai_runs_today: number | null
+  /** Runs left before a schedule with a repeat stops; null for no end. */
+  runs_left: number | null
   /** Runs in a row that could not start. */
   failures: number
   /** The trigger in words. */
   described: string
-  /** UTC ISO of the next run; null when paused or finished. */
+  /** UTC ISO of the next run the clock will start; null when it is off or has none ahead. */
   next_at: string | null
+  /**
+   * UTC ISO of its next runs as the clock will start them, at most three: times past its daily
+   * limit on AI runs and runs past what its repeat has left are left out. For a paused routine,
+   * the runs it would start if turned on now, a repeat that made all its runs starting again.
+   */
+  next_runs: string[]
+  /** A one-time routine that is off after its time: nothing is left to turn on. */
+  done: boolean
+  /**
+   * A one-time routine still on after its time whose run has yet to start, as when every stream
+   * was busy. The clock tries again until 12 hours after its time, then records it missed.
+   */
+  waiting: boolean
+  /** How many times a scheduled routine comes due on an IST day it runs; null for the others. */
+  runs_per_day: number | null
+  /** The fields the Automations page's last change replaced, which undo puts back; null for none. */
+  undo: string[] | null
   last_run: RoutineRun | null
   created_at: string
   updated_at: string
+}
+
+/** One routine's times on one IST day, for the calendar. */
+export interface RoutineCalendarDay {
+  routine_id: number
+  /** The IST day, `YYYY-MM-DD`. */
+  date: string
+  /** UTC ISO of the first of its runs that day after now, at most 24. */
+  times: string[]
+  /** How many runs it starts that day after now. */
+  count: number
+  /** UTC ISO of the last of those, or null when it starts none. */
+  last: string | null
+  /** How many of its times that day after now come past its daily limit on AI runs, so are skipped. */
+  skipped: number
+  /** UTC ISO of the first and last of those, or null when there are none. */
+  skipped_from: string | null
+  skipped_until: string | null
 }
 
 export interface RoutineValues {
   name?: string
   task?: string
   trigger?: RoutineTrigger
-  schedule?: Partial<RoutineSchedule>
+  schedule?: Partial<RoutineSchedule> | RoutineScheduleWords
   event?: RoutineEvent
   enabled?: boolean
   options?: RoutineOptions
+  ai_runs_per_day?: number
 }
 
 /** A bot named in a routine route: its id, or `builtin`. */
@@ -2047,6 +2121,44 @@ export async function replaceRoutineAddress(id: number): Promise<string> {
     `${AGENT_API_BASE}/routines/${id}/address`
   )
   return response.data.data.address
+}
+
+/** A schedule's stored form, words and next times before it is saved; refused with what is accepted. */
+export async function previewSchedule(
+  schedule: Partial<RoutineSchedule> | RoutineScheduleWords
+): Promise<SchedulePreview> {
+  const response = await webClient.post<{ data: SchedulePreview }>(
+    `${AGENT_API_BASE}/routines/preview`,
+    { schedule }
+  )
+  return response.data.data
+}
+
+/** Put a routine back as it was before the Automations page's last change to it. */
+export async function undoRoutineChange(id: number): Promise<Routine> {
+  const response = await webClient.post<{ data: Routine }>(`${AGENT_API_BASE}/routines/${id}/undo`)
+  return response.data.data
+}
+
+/** A routine's newest runs, newest first. */
+export async function listRoutineRuns(id: number): Promise<RoutineRun[]> {
+  const response = await webClient.get<{ data: RoutineRun[] }>(
+    `${AGENT_API_BASE}/routines/${id}/runs`
+  )
+  return response.data.data ?? []
+}
+
+/** Where a bot's scheduled routines fall on `days` IST days from `start`, `YYYY-MM-DD`. */
+export async function routineCalendar(
+  bot: RoutineBotRef,
+  start: string,
+  days: number
+): Promise<RoutineCalendarDay[]> {
+  const response = await webClient.get<{ data: RoutineCalendarDay[] }>(
+    `${AGENT_API_BASE}/bots/${bot}/routines/calendar`,
+    { params: { start, days } }
+  )
+  return response.data.data ?? []
 }
 
 /** Start a run now, outside the schedule: the run, with its chat. */
@@ -2504,6 +2616,11 @@ export const agentQueryKeys = {
   channels: () => [...agentQueryKeys.all, 'channels'] as const,
   routines: () => [...agentQueryKeys.all, 'routines'] as const,
   botRoutines: (bot: RoutineBotRef) => [...agentQueryKeys.routines(), bot] as const,
+  routineRuns: (id: number) => [...agentQueryKeys.routines(), 'runs', id] as const,
+  routineCalendar: (bot: RoutineBotRef, start: string, days: number) =>
+    [...agentQueryKeys.routines(), 'calendar', bot, start, days] as const,
+  schedulePreview: (schedule: string) =>
+    [...agentQueryKeys.all, 'schedule-preview', schedule] as const,
 }
 
 /**

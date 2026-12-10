@@ -319,6 +319,93 @@ def test_a_store_from_before_bot_history_gains_it_and_keeps_its_bots(tmp_path):
         engine.dispose()
 
 
+def test_routines_from_before_daily_limits_gain_them_and_keep_their_runs(tmp_path):
+    engine = _engine(tmp_path, "routines.db")
+    try:
+        assert migration.apply(engine)
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO ag_routine (id, user_id, name, task, schedule, enabled, failures, "
+                "created_at, updated_at) VALUES (1, 'trader', 'Open check', 'Check', "
+                '\'{"kind": "daily", "at": "09:20"}\', 1, 0, \'2026-12-01 00:00:00\', '
+                "'2026-12-01 00:00:00')"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO ag_routine_run (routine_id, user_id, scheduled_for, status, "
+                "created_at) VALUES (1, 'trader', '2026-12-01 03:50:00', 'started', "
+                "'2026-12-01 03:50:00')"
+            )
+            for column in ("kind", "ai_runs_per_day", "capped_on", "runs_left"):
+                connection.exec_driver_sql(f"ALTER TABLE ag_routine DROP COLUMN {column}")
+            for column in ("times", "first_for", "started_at"):
+                connection.exec_driver_sql(f"ALTER TABLE ag_routine_run DROP COLUMN {column}")
+
+        assert migration.apply(engine)
+
+        with engine.connect() as connection:
+            routine = connection.exec_driver_sql(
+                "SELECT name, kind, ai_runs_per_day, capped_on, runs_left FROM ag_routine"
+            ).all()
+            run = connection.exec_driver_sql(
+                "SELECT status, times, first_for, started_at FROM ag_routine_run"
+            ).all()
+        assert routine == [("Open check", "ai", 24, None, None)]
+        assert run == [("started", 1, None, None)]
+        assert migration.schema_drift(engine) == ([], [], [])
+    finally:
+        engine.dispose()
+
+
+def test_routines_from_before_undo_gain_it_empty_and_keep_their_fields(tmp_path):
+    engine = _engine(tmp_path, "undo.db")
+    try:
+        assert migration.apply(engine)
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO ag_routine (id, user_id, name, task, schedule, enabled, failures, "
+                "created_at, updated_at) VALUES (1, 'trader', 'Open check', 'Check', "
+                '\'{"kind": "daily", "at": "09:20"}\', 0, 0, \'2026-12-01 00:00:00\', '
+                "'2026-12-01 00:00:00')"
+            )
+            connection.exec_driver_sql("ALTER TABLE ag_routine DROP COLUMN undo")
+
+        assert migration.apply(engine)
+
+        with engine.connect() as connection:
+            routine = connection.exec_driver_sql(
+                "SELECT name, enabled, schedule, undo FROM ag_routine"
+            ).all()
+        assert routine == [("Open check", 0, '{"kind": "daily", "at": "09:20"}', None)]
+        assert migration.schema_drift(engine) == ([], [], [])
+    finally:
+        engine.dispose()
+
+
+def test_routines_from_before_due_from_gain_it_empty_and_keep_their_fields(tmp_path):
+    engine = _engine(tmp_path, "due_from.db")
+    try:
+        assert migration.apply(engine)
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO ag_routine (id, user_id, name, task, schedule, enabled, failures, "
+                "created_at, updated_at) VALUES (1, 'trader', 'Open check', 'Check', "
+                '\'{"kind": "daily", "at": "09:20"}\', 1, 0, \'2026-12-01 00:00:00\', '
+                "'2026-12-01 00:00:00')"
+            )
+            connection.exec_driver_sql("ALTER TABLE ag_routine DROP COLUMN due_from")
+
+        assert migration.apply(engine)
+
+        with engine.connect() as connection:
+            routine = connection.exec_driver_sql(
+                "SELECT name, enabled, due_from FROM ag_routine"
+            ).all()
+        assert routine == [("Open check", 1, None)]
+        assert migration.schema_drift(engine) == ([], [], [])
+    finally:
+        engine.dispose()
+
+
 def test_a_store_from_before_learned_skills_gains_them_and_keeps_its_memory(tmp_path):
     engine = _engine(tmp_path, "skills.db")
     try:
