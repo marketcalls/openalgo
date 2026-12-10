@@ -16,11 +16,18 @@ past its time limit, or past :data:`MEMORY_MB` of memory, which is also set as
 ``RLIMIT_AS`` and ``RLIMIT_DATA`` where the OS has them, hard limit equal to
 soft. Whether it ends by itself or is stopped, everything it started is killed
 with it: on Windows every process it starts is in a Job Object that is ended
-then and lets it run at most :data:`PROCESSES` at once; elsewhere it leads a
-session of its own whose process group is killed, while its first process is
-still unreaped where the OS can wait without reaping (``os.waitid``, which
-Python 3.12 lacks on macOS) so the group's id cannot have passed to another,
-and so is every descendant seen while it ran.
+then and lets it run at most :data:`PROCESSES` at once. Its first process
+starts suspended and runs only once it is in the job, since a venv's
+``python.exe`` is a launcher that starts the real interpreter at once; a run
+that cannot be put in a job does not run. Elsewhere it leads a session of its
+own whose process group is killed, while its first process is still unreaped
+where the OS can wait without reaping (``os.waitid``, which Python 3.12 lacks
+on macOS) so the group's id cannot have passed to another, and so is every
+descendant seen while it ran and every process of the user whose environment
+carries the run's :data:`MARKER_ENV`, which finds one that left the session.
+Code that clears its environment and leaves the session between two memory
+polls escapes this, as code that asks another service to start a process
+(WMI, cron, systemd) escapes a Job Object: the known open risk below.
 
 ``RLIMIT_NPROC`` counts every process of the OS user, and on Linux every
 thread, not the run's own: a desktop session or a macOS runner already has
@@ -29,17 +36,20 @@ user runs as the run starts plus :data:`PROCESSES`.
 
 SECURITY: this code runs on this computer with OpenAlgo's access: as the
 OpenAlgo user, it can read what that user can read. It is handed no secret of
-the server: its environment holds only :data:`PASSED_ENV` and its own folder,
-never a copy of ``os.environ``. What the run hands it, the run's own key among
+the server: its environment holds only :data:`PASSED_ENV`, the thread limits
+of :data:`THREAD_ENV`, its marker and its own folder, never a copy of
+``os.environ``. What the run hands it, the run's own key among
 it (``routine_keys``) and never the account's API key, is read once from its
 standard input into the ``openalgo_routine`` module, so the key is in no
-process's environment, and the run is in its Job Object before it is written.
+process's environment. Code that can run as that user can do what that user
+can, kill or no kill: that is why only code the trader wrote or approved runs.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import secrets
 import shutil
 import signal
 import subprocess
@@ -84,6 +94,22 @@ FOLDER_TRIES = 30
 
 PASSED_ENV = ("PATH", "SYSTEMROOT")
 OWN_FOLDER_ENV = ("TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE")
+#: The numeric libraries' thread counts, as the systemd unit of ``install.sh``
+#: sets them: one thread each counts toward ``RLIMIT_NPROC`` on Linux.
+THREAD_ENV = (
+    "OPENBLAS_NUM_THREADS",
+    "OMP_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "NUMEXPR_NUM_THREADS",
+    "NUMBA_NUM_THREADS",
+)
+THREADS_UNSET = "1"
+MARKER_ENV = "OPENALGO_ROUTINE_RUN"
+#: Characters that reorder how text is shown (Trojan Source, CVE-2021-42574),
+#: so the code a trader reads is not the code that runs.
+BIDI_CONTROLS = frozenset(
+    "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\u200e\u200f\u061c"
+)
 MODULE = "openalgo_routine"
 SCRIPT_FILE = "routine.py"
 
@@ -131,6 +157,9 @@ STOPPED_FOR_TIME = "time"
 STOPPED_FOR_OUTPUT = "output"
 STOPPED_FOR_MEMORY = "memory"
 NOT_STARTED = "Its Python process could not start."
+NOT_HELD = (
+    "Its Python process could not be held so that all it starts ends with it, so it did not run."
+)
 
 
 class CodeRefusal(ValueError):
@@ -141,13 +170,21 @@ def checked_code(raw: Any) -> str:
     """A routine's Python as sent, once it compiles.
 
     Raises:
-        CodeRefusal: It is empty, too long, or does not compile; a syntax
-            error names its line.
+        CodeRefusal: It is empty, too long, holds a character of
+            :data:`BIDI_CONTROLS`, or does not compile; a syntax error and a
+            reordering character name their line.
     """
     if not isinstance(raw, str) or not raw.strip():
         raise CodeRefusal("A code routine needs its Python code.")
     if len(raw) > CODE_CHARS:
         raise CodeRefusal(f"A routine's code is at most {CODE_CHARS:,} characters.")
+    hidden = next((at for at, char in enumerate(raw) if char in BIDI_CONTROLS), None)
+    if hidden is not None:
+        raise CodeRefusal(
+            f"The code holds an invisible character that reorders how text reads "
+            f"(U+{ord(raw[hidden]):04X} on line {raw.count(chr(10), 0, hidden) + 1}), so what "
+            "you read may not be what runs. Remove it."
+        )
     try:
         compile(raw, SCRIPT_FILE, "exec", dont_inherit=True)
     except SyntaxError as error:
@@ -239,19 +276,26 @@ def run(code: str, *, seconds: int, handed: Mapping[str, Any]) -> Outcome:
 
 def _run_in(folder: Path, seconds: int, handed: Mapping[str, Any], started: float) -> Outcome:
     output = _Output()
+    marker = secrets.token_hex(16)
     given_read, given_write = os.pipe()
-    process = _spawn(folder, seconds, output, given_read)
+    process = _spawn(folder, seconds, output, given_read, marker)
     os.close(given_read)
     if process is None:
         output.discard()
         os.close(given_write)
         return Outcome(None, "", "", 0.0, limit=seconds, not_started=NOT_STARTED)
-    tree = _Tree(process)
+    tree = _Tree(process, marker)
+    if not tree.held:
+        tree.kill()
+        output.discard()
+        os.close(given_write)
+        return Outcome(None, "", "", 0.0, limit=seconds, not_started=NOT_HELD)
     with _live_lock:
         _live.add(tree)
     try:
         output.start()
         _give(given_write, handed)
+        tree.resume()
         stopped = _watch(tree, output, started + seconds)
     finally:
         tree.kill()
@@ -284,14 +328,16 @@ def _user_tasks() -> int:
     return count
 
 
-def _environment(folder: Path) -> dict[str, str]:
+def _environment(folder: Path, marker: str) -> dict[str, str]:
     env = {name: os.environ[name] for name in PASSED_ENV if name in os.environ}
+    env.update({name: os.environ.get(name) or THREADS_UNSET for name in THREAD_ENV})
     env.update(dict.fromkeys(OWN_FOLDER_ENV, str(folder)))
+    env[MARKER_ENV] = marker
     return env
 
 
 def _spawn(
-    folder: Path, seconds: int, output: _Output, given: int
+    folder: Path, seconds: int, output: _Output, given: int, marker: str
 ) -> subprocess.Popen[bytes] | None:
     command = [
         sys.executable,
@@ -309,14 +355,16 @@ def _spawn(
     ]
     extra: dict[str, Any] = {}
     if sys.platform == "win32":
-        extra["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+        extra["creationflags"] = (
+            subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW | _CREATE_SUSPENDED
+        )
     else:
         extra["start_new_session"] = True
     try:
         return subprocess.Popen(
             command,
             cwd=folder,
-            env=_environment(folder),
+            env=_environment(folder, marker),
             stdin=given,
             stdout=output.out_write,
             stderr=output.err_write,
@@ -434,10 +482,21 @@ def _text(raw: bytearray) -> str:
 class _Tree:
     """A run's process and every process it starts, killed together."""
 
-    def __init__(self, process: subprocess.Popen[bytes]) -> None:
+    def __init__(self, process: subprocess.Popen[bytes], marker: str) -> None:
         self.process = process
+        self.marker = marker
         self.job = _job_for(process.pid)
+        self.held = sys.platform != "win32" or self.job is not None
         self.seen: dict[int, psutil.Process] = {}
+
+    def resume(self) -> None:
+        """Let its first process run, started suspended on Windows until it is in its job."""
+        if sys.platform != "win32":
+            return
+        try:
+            psutil.Process(self.process.pid).resume()
+        except psutil.Error:
+            logger.warning("Could not resume a routine's run %s", self.process.pid)
 
     def ended(self) -> bool:
         """Whether its first process ended, left unreaped where the OS can wait without reaping."""
@@ -479,7 +538,7 @@ class _Tree:
             family = psutil.Process(self.process.pid).children(recursive=True)
         except psutil.Error:
             family = []
-        for member in [*family, *self.seen.values()]:
+        for member in [*family, *self.seen.values(), *_marked(self.marker)]:
             if member.pid == self.process.pid:
                 continue
             try:
@@ -494,6 +553,24 @@ class _Tree:
         while self.process.poll() is None and time.monotonic() < deadline:
             time.sleep(POLL_SECONDS)
         return self.process.poll() is not None
+
+
+def _marked(marker: str) -> list[psutil.Process]:
+    """The user's processes whose environment carries ``marker``; none on Windows, where the job holds them."""
+    if sys.platform == "win32":
+        return []
+    user = os.getuid()
+    found: list[psutil.Process] = []
+    for process in psutil.process_iter(["uids"]):
+        uids = process.info.get("uids")
+        if uids is None or uids.real != user:
+            continue
+        try:
+            if process.environ().get(MARKER_ENV) == marker:
+                found.append(process)
+        except psutil.Error:
+            continue
+    return found
 
 
 def _watch(tree: _Tree, output: _Output, deadline: float) -> str:
@@ -538,6 +615,7 @@ if sys.platform == "win32":
     import ctypes
     from ctypes import wintypes
 
+    _CREATE_SUSPENDED = 0x00000004
     _JOB_KILL_ON_CLOSE = 0x2000
     _JOB_ACTIVE_PROCESSES = 0x0008
     _JOB_EXTENDED_LIMITS = 9

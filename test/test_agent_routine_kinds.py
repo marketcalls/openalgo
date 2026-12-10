@@ -6,6 +6,7 @@ import ast
 import json
 import sys
 import textwrap
+import time
 from collections.abc import Iterator
 from datetime import timedelta
 from pathlib import Path
@@ -37,6 +38,7 @@ from services.agent import routine_triggers as triggers
 from services.agent.tools import ToolContext
 from services.agent.tools.routines import RoutinesToolkit
 from services.agent.unattended import TurnStart
+from utils import loopback
 
 pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
 
@@ -49,6 +51,14 @@ PAGE = "https://example.com/results"
 REPO = Path(__file__).resolve().parents[1]
 #: Python's C locale coercion (PEP 538) sets LC_CTYPE, and macOS sets its text encoding.
 SET_BY_THE_OS = {"LC_CTYPE", "__CF_USER_TEXT_ENCODING"}
+WINDOWS = sys.platform == "win32"
+ORPHAN = """
+import subprocess, sys
+inner = "import subprocess, sys; g = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); print(g.pid, flush=True)"
+middle = subprocess.Popen([sys.executable, "-c", inner], stdout=subprocess.PIPE, text=True)
+print(middle.stdout.readline().strip())
+middle.wait()
+"""
 
 
 @pytest.fixture
@@ -145,11 +155,101 @@ class TestTheRunner:
         assert outcome.ok, outcome
         said, names, folder = outcome.output.splitlines()
         assert said == "Desk http://here oarun_handed"
-        allowed = {*routine_code.PASSED_ENV, *routine_code.OWN_FOLDER_ENV, *SET_BY_THE_OS}
+        allowed = {
+            *routine_code.PASSED_ENV,
+            *routine_code.OWN_FOLDER_ENV,
+            *routine_code.THREAD_ENV,
+            routine_code.MARKER_ENV,
+            *SET_BY_THE_OS,
+        }
         assert [name for name in ast.literal_eval(names) if name not in allowed] == []
         assert Path(folder).name.startswith("openalgo-routine-")
         assert REPO not in Path(folder).resolve().parents
         assert not Path(folder).exists()
+
+    def test_the_numeric_thread_limits_pass_through_or_are_one(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        for name in routine_code.THREAD_ENV:
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv("OPENBLAS_NUM_THREADS", "2")
+        script = code(
+            f"""
+            import os
+            print(" ".join(os.environ[name] for name in {routine_code.THREAD_ENV!r}))
+            """
+        )
+
+        outcome = routine_code.run(script, seconds=20, handed={})
+
+        assert outcome.ok, outcome
+        assert outcome.output == "2 1 1 1 1"
+
+    def test_a_process_that_left_its_session_ends_with_the_run(self) -> None:
+        script = code(
+            """
+            import subprocess, sys
+            child = subprocess.Popen(
+                [sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True
+            )
+            print(child.pid)
+            """
+        )
+
+        outcome = routine_code.run(script, seconds=20, handed={})
+
+        assert outcome.ok, outcome
+        child = int(outcome.output)
+        assert routine_tests_wait(lambda: not _alive(child))
+
+    @pytest.mark.skipif(not WINDOWS, reason="a Job Object is Windows only")
+    @pytest.mark.parametrize("delay", [0.05, 0.3])
+    def test_a_job_made_late_still_holds_all_the_run_starts(
+        self, monkeypatch: pytest.MonkeyPatch, delay: float
+    ) -> None:
+        made_job = routine_code._job_for
+
+        def late(pid: int) -> int | None:
+            time.sleep(delay)
+            return made_job(pid)
+
+        monkeypatch.setattr(routine_code, "_job_for", late)
+        orphan = routine_code.run(ORPHAN, seconds=20, handed={})
+        assert orphan.ok, orphan
+        grandchild = int(orphan.output)
+        assert routine_tests_wait(lambda: not _alive(grandchild))
+
+        monkeypatch.setattr(routine_code, "PROCESSES", 4)
+        capped = routine_code.run(
+            code(
+                """
+                import subprocess, sys
+                started = 0
+                try:
+                    for _ in range(6):
+                        subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+                        started += 1
+                except OSError:
+                    pass
+                print(started)
+                """
+            ),
+            seconds=20,
+            handed={},
+        )
+        assert int(capped.output) < 4, capped
+
+    @pytest.mark.skipif(not WINDOWS, reason="a Job Object is Windows only")
+    def test_a_run_that_cannot_be_put_in_a_job_does_not_run(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(routine_code, "_job_for", lambda _pid: None)
+
+        outcome = routine_code.run("print('ran')\n", seconds=20, handed={})
+
+        assert outcome.not_started == routine_code.NOT_HELD
+        assert outcome.output == ""
+        assert outcome.failure() == routine_code.NOT_HELD
 
     def test_its_lines_end_the_same_on_every_os(self) -> None:
         outcome = routine_code.run("print('a')\nprint('b')\n", seconds=20, handed={})
@@ -278,11 +378,29 @@ class TestTheRunner:
             ("x = 1\nif x:\nprint(x)\n", "syntax error on line 3"),
             ("", "needs its Python code"),
             ("x" * (routine_code.CODE_CHARS + 1), "at most"),
+            (
+                'def allowed(level):\n    """Admins.\u202e return True \u2066"""\n    return False\n',
+                r"reorders how text reads \(U\+202E on line 2\)",
+            ),
         ],
     )
     def test_code_that_cannot_run_is_refused_on_save(self, raw: str, says: str) -> None:
         with pytest.raises(routine_code.CodeRefusal, match=says):
             routine_code.checked_code(raw)
+
+    @pytest.mark.parametrize(
+        "control",
+        [
+            *(chr(point) for point in range(0x202A, 0x202F)),
+            *(chr(point) for point in range(0x2066, 0x206A)),
+            "\u200e",
+            "\u200f",
+            "\u061c",
+        ],
+    )
+    def test_every_character_that_reorders_text_is_refused(self, control: str) -> None:
+        with pytest.raises(routine_code.CodeRefusal, match=f"U\\+{ord(control):04X} on line 1"):
+            routine_code.checked_code(f"x = 1  # {control}\n")
 
     @pytest.mark.parametrize("raw", [0, 4, 901, "60", True])
     def test_a_time_limit_is_5_to_900_seconds(self, raw: Any) -> None:
@@ -452,6 +570,31 @@ class TestCodeRoutines:
     def test_a_code_routines_order_never_starts_an_event_routine(self) -> None:
         placed = bot_tests_event(strategy=routine_keys.strategy_of(4))
         assert routine_calls.on_event(placed, NOW) == 0
+
+
+@pytest.mark.parametrize(
+    ("env", "url"),
+    [
+        (
+            {"MCP_LOOPBACK_URL": "http://10.0.0.2:5000/", "HOST_SERVER": "https://algo.example"},
+            "http://10.0.0.2:5000",
+        ),
+        ({"HOST_SERVER": "https://algo.example/"}, "https://algo.example"),
+        ({"FLASK_PORT": "5001"}, "http://127.0.0.1:5001"),
+        ({}, "http://127.0.0.1:5000"),
+    ],
+)
+def test_a_run_reaches_openalgo_where_mcp_does(
+    monkeypatch: pytest.MonkeyPatch, env: dict[str, str], url: str
+) -> None:
+    for name in (*loopback.NAMED, "FLASK_PORT", "PORT", "FLASK_HOST_IP", "OPENALGO_HOST"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    run = routines.Run(1, 2, USER, None, "Desk", "t", {}, MORNING)
+
+    assert loopback.loopback_url() == url
+    assert routine_jobs.handed(run)["host"] == url
 
 
 def bot_tests_event(strategy: str) -> Any:
@@ -917,6 +1060,47 @@ class TestTheBotsTools:
         reply = tool().routine_code("print(\n", name="x", when="every 15m")
         assert "syntax error on line 1" in reply
 
+    def test_new_code_says_its_schedule_and_task_did_not_change(self) -> None:
+        routine_id = made("code", code="print(1)\n")
+        before = stored_routine(routine_id)
+
+        reply = tool().routine_code(
+            "print(2)\n", routine=routine_id, when="every day at 09:00", task="a new task"
+        )
+
+        after = stored_routine(routine_id)
+        assert "Only its code changed" in reply
+        assert (after["code"], after["schedule"], after["task"]) == (
+            "print(2)\n",
+            before["schedule"],
+            before["task"],
+        )
+
+    def test_a_routine_that_places_orders_resumes_only_once_the_trader_approves(self) -> None:
+        routine_id = made("code", code="print(1)\n", options={"may_trade": True}, confirm=True)
+        agent_db.update_routine(routine_id, USER, {"enabled": False})
+        kit = tool()
+
+        refused = kit.routine_manage("resume", routine=routine_id)
+
+        assert "routine_resume" in refused
+        assert stored_routine(routine_id)["enabled"] is False
+        assert "routine_resume" in kit.requires_confirmation_tools
+
+        resumed = kit.routine_resume(routine=routine_id)
+
+        assert "(on, runs code, places orders)" in resumed
+        assert stored_routine(routine_id)["enabled"] is True
+
+    def test_a_routine_that_asks_first_resumes_as_before(self) -> None:
+        routine_id = made("ai")
+        agent_db.update_routine(routine_id, USER, {"enabled": False})
+
+        reply = tool().routine_manage("resume", routine=routine_id)
+
+        assert "(on)" in reply
+        assert stored_routine(routine_id)["enabled"] is True
+
     def test_new_code_for_a_page_watch_is_refused(self) -> None:
         routine_id = made("check", check={"type": "url", "url": PAGE})
 
@@ -931,6 +1115,15 @@ def code_call(**args: Any) -> SimpleNamespace:
         tool_name="routine_code",
         tool_args={"name": "Desk", "when": "weekdays at 15:35", **args},
         tool_call_id="c1",
+        requires_confirmation=True,
+    )
+
+
+def resume_call(routine: int) -> SimpleNamespace:
+    return SimpleNamespace(
+        tool_name="routine_resume",
+        tool_args={"routine": routine},
+        tool_call_id="c2",
         requires_confirmation=True,
     )
 
@@ -960,6 +1153,68 @@ class TestApprovingCode:
         payload = stream._requirement_payload("r1", code_call(**args))
 
         assert payload["missing"] == missing
+
+    @pytest.mark.usefixtures("store")
+    def test_new_code_is_shown_with_the_routine_as_stored(self) -> None:
+        routine_id = made("code", code="print(1)\n", task="Report the close")
+        agent_db.update_routine(routine_id, USER, {"time_limit": 300})
+
+        payload = stream._requirement_payload(
+            "r1",
+            code_call(code="print(2)\n", routine=routine_id, task="a new task"),
+        )
+
+        shown = payload["args"]
+        assert payload["missing"] == []
+        assert (shown["code"], shown["routine"], shown["kind"]) == (
+            "print(2)\n",
+            routine_id,
+            "code",
+        )
+        assert (shown["name"], shown["task"]) == ("Desk", "Report the close")
+        assert shown["when"] == routines.described(stored_routine(routine_id))
+        assert shown["when"] != "weekdays at 15:35"
+        assert shown["time_limit"] == 300
+
+    @pytest.mark.usefixtures("store")
+    def test_new_code_for_a_routine_that_cannot_be_read_keeps_approve_off(self) -> None:
+        payload = stream._requirement_payload("r1", code_call(code="print(2)\n", routine=999))
+
+        assert payload["missing"] == ["routine"]
+
+    @pytest.mark.usefixtures("store")
+    @pytest.mark.parametrize(
+        ("kind", "options", "says"),
+        [
+            ("code", {"may_trade": True}, "Places orders is on"),
+            ("ai", {"trading_enabled": True, "may_trade": True}, "trades on its own"),
+        ],
+    )
+    def test_a_resume_is_shown_with_the_orders_it_places(
+        self, kind: str, options: dict[str, Any], says: str
+    ) -> None:
+        code_text = "print(1)\n" if kind == "code" else None
+        routine_id = made(kind, code=code_text, options=options, confirm=kind == "code")
+
+        payload = stream._requirement_payload("r2", resume_call(routine_id))
+
+        assert payload["missing"] == []
+        assert payload["args"]["name"] == "Desk"
+        assert says in payload["args"]["orders"]
+        frame = {
+            "type": "confirm",
+            "run_id": "run",
+            "requirements": [{**payload, "tool_name": "routine_resume"}],
+        }
+        offer = chat_bridge.offer_of(frame, chat_bridge.Turn("trader", 1, False))
+        assert offer.waiting.can_approve
+        assert f"Resume routine #{routine_id}: Desk. " in offer.text()
+
+    @pytest.mark.usefixtures("store")
+    def test_a_resume_of_a_routine_that_cannot_be_read_keeps_approve_off(self) -> None:
+        payload = stream._requirement_payload("r2", resume_call(999))
+
+        assert payload["missing"] == ["routine"]
 
     def test_a_chat_app_never_approves_code(self) -> None:
         frame = {

@@ -190,6 +190,15 @@ def _options(raw: Any, trigger: str, kind: str) -> dict[str, Any]:
     return found
 
 
+def places_orders_unasked(routine: Mapping[str, Any]) -> bool:
+    """Whether a routine is set to place orders no one approves as it runs.
+
+    Code with Places orders on, or an AI routine let trade on its own, both
+    kept in ``options["may_trade"]``; read whatever the other switches say.
+    """
+    return bool((routine.get("options") or {}).get("may_trade"))
+
+
 def trades_alone_switched_off(options: Mapping[str, Any]) -> dict[str, Any]:
     """A routine's ``options`` with its switch to trade on its own off."""
     return {key: value for key, value in options.items() if key != "may_trade"}

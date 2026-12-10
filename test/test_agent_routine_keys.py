@@ -559,8 +559,8 @@ def test_places_orders_is_asked_again_at_each_order_call(
         (
             Decimal("800"),
             None,
-            "/api/v1/placeorder",
-            {**ORDER, "action": "SELL"},
+            "/api/v1/basketorder",
+            {"orders": [{**ORDER, "action": "SELL"}, dict(ORDER)]},
             routine_orders.FUNDS_UNREAD,
         ),
         (
@@ -606,3 +606,62 @@ def test_an_order_whose_quote_or_funds_cannot_be_read_is_refused(
     held = routine_keys.holder(run_key)
     assert held is not None
     assert routine_orders.guard_of(held.run).orders_claimed == 0
+
+
+@pytest.mark.usefixtures("sandbox_off")
+def test_a_sell_is_sent_when_the_funds_cannot_be_read(
+    client: FlaskClient, placed: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read: list[str] = []
+
+    def funds() -> Decimal | None:
+        read.append("funds")
+        return None
+
+    reads = routine_orders.Reads(price=lambda _symbol, _exchange: Decimal("800"), funds=funds)
+    monkeypatch.setattr(routine_orders, "account_reads", lambda _api_key: reads)
+    run_key = key()
+
+    sell = place(client, run_key, action="SELL")
+    exit_basket = routine_orders.checked(
+        "basketorder",
+        {"orders": [{**ORDER, "action": "SELL", "quantity": "2"}]},
+        routine_orders.guard_of("an-exit-run"),
+        reads,
+    )
+
+    assert sell.status_code == 200, sell.get_json()
+    assert exit_basket.allowed, exit_basket
+    assert read == []
+
+
+@pytest.mark.usefixtures("sandbox_off")
+def test_the_funds_are_read_once_a_run(
+    client: FlaskClient, placed: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answers = [None, Decimal("1000000"), Decimal("0")]
+
+    def funds() -> Decimal | None:
+        return answers.pop(0)
+
+    monkeypatch.setattr(
+        routine_orders,
+        "account_reads",
+        lambda _api_key: routine_orders.Reads(
+            price=lambda _symbol, _exchange: Decimal("800"), funds=funds
+        ),
+    )
+    run_key = key()
+
+    unread = place(client, run_key)
+    first = place(client, run_key, quantity="2")
+    second = place(client, run_key, quantity="3")
+
+    assert unread.status_code == 403
+    assert f"[{routine_orders.FUNDS_UNREAD}]" in unread.get_json()["message"]
+    assert (first.status_code, second.status_code) == (200, 200)
+    assert answers == [Decimal("0")]
+    routine_keys.end(run_key)
+    another = key()
+    assert place(client, another, quantity="4").status_code == 403
+    assert answers == []

@@ -62,7 +62,7 @@ import type { ConfirmRequirement, MessageOrigin } from '@/api/agent'
 import { isMcpActionRequirement } from '@/api/agentMcp'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
-import { isRoutineCodeRequirement } from '@/lib/agent/automations'
+import { isRoutineCodeRequirement, isRoutineResumeRequirement } from '@/lib/agent/automations'
 import type { AgentEngineRequest } from '@/lib/agent/engineRequests'
 import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
 import { turnMedia } from '@/lib/agent/media'
@@ -81,7 +81,7 @@ import { MediaItems } from './MediaItems'
 import { MessageActions } from './MessageActions'
 import { MessageEditor } from './MessageEditor'
 import { QuestionCard } from './QuestionCard'
-import { RoutineCodeRequest } from './RoutineCodeRequest'
+import { RoutineCodeRequest, RoutineResumeRequest } from './RoutineCodeRequest'
 import { ToolTimeline } from './ToolTimeline'
 import { UsageBadge } from './UsageBadge'
 import { VizBlock } from './viz/VizBlock'
@@ -448,6 +448,12 @@ function PendingConfirm({
             />
           ) : isRoutineCodeRequirement(requirement) ? (
             <RoutineCodeRequest
+              key={requirement.id || requirement.tool_call_id}
+              args={requirement.args ?? {}}
+              missing={requirement.missing ?? []}
+            />
+          ) : isRoutineResumeRequirement(requirement) ? (
+            <RoutineResumeRequest
               key={requirement.id || requirement.tool_call_id}
               args={requirement.args ?? {}}
               missing={requirement.missing ?? []}

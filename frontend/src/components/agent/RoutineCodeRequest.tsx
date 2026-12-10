@@ -8,21 +8,31 @@ function count(value: unknown): number {
   return typeof value === 'number' && Number.isInteger(value) ? value : 0
 }
 
+function kindWord(kind: string): string {
+  return kind === 'ai' || kind === 'check' || kind === 'code' ? KIND_WORD[kind] : kind
+}
+
 function headline(kind: string, routine: number, name: string): string {
-  if (routine > 0) return `Replace the code of routine #${routine}`
+  if (routine > 0) {
+    return name
+      ? `Replace the code of routine #${routine}: ${name}`
+      : `Replace the code of routine #${routine}`
+  }
   const what = kind === 'check' ? 'a new check' : 'a new code routine'
   return name ? `Save ${what}: ${name}` : `Save ${what}`
 }
 
-function runsLine(when: string, event: string, routine: number): string {
+function runsLine(when: string, event: string): string {
   if (when) return when
   if (event) return `On an event: ${event}`
-  return routine > 0 ? 'As it does now' : 'Not given'
+  return 'Not given'
 }
 
 /**
  * One pending `routine_code` call: the whole code as it would be saved, and
- * what it would do. Approve stays off while anything did not arrive whole.
+ * what it would do. New code for a routine shows that routine as stored, which
+ * is what the code runs with. Long lines wrap, so nothing hides past the edge.
+ * Approve stays off while anything did not arrive whole.
  */
 export function RoutineCodeRequest({
   args,
@@ -37,20 +47,20 @@ export function RoutineCodeRequest({
   const name = text(args.name)
   const task = text(args.task)
   const lines = code ? code.replace(/\n$/, '').split('\n').length : 0
-  const kindWord = kind === 'check' || kind === 'code' ? KIND_WORD[kind] : kind
 
   return (
     <li className="rounded-md border border-amber-500/40 bg-background/60 p-2 dark:border-amber-600/40">
       <p className="text-xs font-medium text-foreground">{headline(kind, routine, name)}</p>
+      {routine > 0 && missing.includes('routine') ? (
+        <p className="mt-1 text-xs text-amber-900 dark:text-amber-200">
+          This routine could not be read, so its code cannot be replaced from here.
+        </p>
+      ) : null}
       <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-xs">
-        {routine > 0 ? null : (
-          <>
-            <dt className="text-muted-foreground">Kind</dt>
-            <dd>{kindWord}</dd>
-          </>
-        )}
+        <dt className="text-muted-foreground">Kind</dt>
+        <dd>{kindWord(kind)}</dd>
         <dt className="text-muted-foreground">Runs</dt>
-        <dd className="break-words">{runsLine(text(args.when), text(args.event), routine)}</dd>
+        <dd className="break-words">{runsLine(text(args.when), text(args.event))}</dd>
         <dt className="text-muted-foreground">Time limit</dt>
         <dd>{count(args.time_limit)} seconds</dd>
         {task ? (
@@ -74,9 +84,47 @@ export function RoutineCodeRequest({
           ? 'The code did not arrive whole, so it cannot be approved:'
           : `The whole code, ${lines} ${lines === 1 ? 'line' : 'lines'}:`}
       </p>
-      <pre className="mt-1 max-h-80 overflow-auto rounded-md border bg-muted p-2 font-mono text-[11px] leading-relaxed whitespace-pre">
+      <pre className="mt-1 max-h-80 overflow-auto rounded-md border bg-muted p-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap wrap-anywhere">
         {code}
       </pre>
+    </li>
+  )
+}
+
+/**
+ * One pending `routine_resume` call: the routine as stored, and that it places
+ * orders without asking once it runs again.
+ */
+export function RoutineResumeRequest({
+  args,
+  missing,
+}: {
+  args: Record<string, unknown>
+  missing: readonly string[]
+}) {
+  const routine = count(args.routine)
+  const name = text(args.name)
+  const unread = missing.includes('routine')
+
+  return (
+    <li className="rounded-md border border-amber-500/40 bg-background/60 p-2 dark:border-amber-600/40">
+      <p className="text-xs font-medium text-foreground">
+        {name ? `Resume routine #${routine}: ${name}` : `Resume routine #${routine}`}
+      </p>
+      {unread ? (
+        <p className="mt-1 text-xs text-amber-900 dark:text-amber-200">
+          This routine could not be read, so it cannot be resumed from here.
+        </p>
+      ) : (
+        <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-xs">
+          <dt className="text-muted-foreground">Kind</dt>
+          <dd>{kindWord(text(args.kind))}</dd>
+          <dt className="text-muted-foreground">Runs</dt>
+          <dd className="break-words">{text(args.when)}</dd>
+          <dt className="text-muted-foreground">Orders</dt>
+          <dd className="font-medium text-foreground">{text(args.orders)}</dd>
+        </dl>
+      )}
     </li>
   )
 }

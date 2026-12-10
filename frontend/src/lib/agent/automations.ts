@@ -312,6 +312,13 @@ export function isRoutineCodeRequirement(requirement: ConfirmRequirement): boole
   return requirement.tool_name === ROUTINE_CODE_TOOL
 }
 
+/** The bot's tool that resumes a routine placing orders on its own, only once the trader approves. */
+export const ROUTINE_RESUME_TOOL = 'routine_resume'
+
+export function isRoutineResumeRequirement(requirement: ConfirmRequirement): boolean {
+  return requirement.tool_name === ROUTINE_RESUME_TOOL
+}
+
 /** What a routine's runs are, in a word or three. */
 export const KIND_WORD: Record<RoutineRunKind, string> = {
   ai: 'AI',

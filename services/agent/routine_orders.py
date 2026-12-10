@@ -15,11 +15,15 @@ unchecked.
 Where a chat's order fails open on a quote or funds read that failed, because
 the trader approved that order and the broker checks it again, these calls
 fail closed: no one approved them. A new or changed order whose quote cannot
-be read is refused, and so is a new order when the funds cannot be read.
+be read is refused, and so is a new order with a buy leg when the funds cannot
+be read; a sell needs no funds here, so an exit is not held back by them. The
+funds are read once a run, the first time a buy needs them, to spare the
+broker's rate limits; the broker checks the margin of every order again.
 """
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
@@ -64,6 +68,28 @@ def account_reads(api_key: str | None) -> Reads:
     )
 
 
+_funds_of_runs: dict[str, Decimal] = {}
+_funds_lock = threading.Lock()
+
+
+def run_reads(run: str, api_key: str | None) -> Reads:
+    """:func:`account_reads` for one run, whose funds, once read, are kept until it ends."""
+    reads = account_reads(api_key)
+
+    def funds() -> Decimal | None:
+        with _funds_lock:
+            kept = _funds_of_runs.get(run)
+        if kept is not None:
+            return kept
+        read = reads.funds()
+        if read is not None:
+            with _funds_lock:
+                _funds_of_runs[run] = read
+        return read
+
+    return Reads(price=reads.price, funds=funds)
+
+
 def _session(run: str) -> str:
     return f"routine-run-{run}"
 
@@ -74,8 +100,10 @@ def guard_of(run: str) -> risk.RiskGuard:
 
 
 def forget(run: str) -> None:
-    """Drop a finished run's guard; the account's duplicate window keeps its orders."""
+    """Drop a finished run's guard and funds; the account's duplicate window keeps its orders."""
     risk.reset_guard(_session(run))
+    with _funds_lock:
+        _funds_of_runs.pop(run, None)
 
 
 def _order(sent: Mapping[str, Any]) -> dict[str, Any]:
@@ -98,10 +126,14 @@ def _priced(order: dict[str, Any], reads: Reads) -> dict[str, Any]:
     return {**order, "ltp": reads.price(symbol, exchange) if known else None}
 
 
+def _buys(orders: list[dict[str, Any]]) -> bool:
+    return any(str(order["action"] or "").strip().upper() == "BUY" for order in orders)
+
+
 def _unread(
-    orders: list[dict[str, Any]], funds: Decimal | None, *, new: bool
+    orders: list[dict[str, Any]], funds: Decimal | None, *, buying: bool
 ) -> risk.Verdict | None:
-    """The refusal of orders no one approved whose quote, or for ``new`` ones the funds, went unread."""
+    """The refusal of orders no one approved whose quote, or when ``buying`` the funds, went unread."""
     for order in orders:
         if order["ltp"] is None:
             return risk.Verdict(
@@ -110,7 +142,7 @@ def _unread(
                 "an order no one approved is not sent without it.",
                 QUOTE_UNREAD,
             )
-    if new and funds is None:
+    if buying and funds is None:
         return risk.Verdict(
             False,
             "The account's funds could not be read, and an order no one approved is not sent "
@@ -142,7 +174,7 @@ def checked(
     if call == "modifyorder":
         changed = _priced(_order(sent), reads)
         verdict = guard.check_modify(orderid=sent.get("orderid"), **changed)
-        return _failing_closed(guard, verdict, _unread([changed], None, new=False))
+        return _failing_closed(guard, verdict, _unread([changed], None, buying=False))
     if call == "basketorder":
         legs = sent.get("orders")
         if not isinstance(legs, list) or not legs:
@@ -150,12 +182,13 @@ def checked(
         orders = [_priced(_order(leg if isinstance(leg, Mapping) else {}), reads) for leg in legs]
     else:
         orders = [_priced(_order(sent), reads)]
-    funds = reads.funds()
+    buying = _buys(orders)
+    funds = reads.funds() if buying else None
     if call == "basketorder":
         verdict = guard.check_basket(orders, available_funds=funds)
     else:
         verdict = guard.check_order(**orders[0], available_funds=funds)
-    return _failing_closed(guard, verdict, _unread(orders, funds, new=True))
+    return _failing_closed(guard, verdict, _unread(orders, funds, buying=buying))
 
 
 def settle(guard: risk.RiskGuard, verdict: risk.Verdict, *, taken: bool) -> None:

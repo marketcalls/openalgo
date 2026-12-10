@@ -4588,6 +4588,21 @@ def get_routine(routine_id: int, user_id: str) -> dict | None:
         return None
 
 
+def shown_routine(routine_id: int) -> dict | None:
+    """A routine as an approval card names it, whoever owns it; None when it is gone or unread.
+
+    The card has no user to scope by; the tool it approves reads the routine
+    again scoped to the trader and the bot, and refuses one not theirs.
+    """
+    try:
+        row = db_session.query(AgRoutine).filter(AgRoutine.id == routine_id).first()
+        return routine_to_dict(row) if row is not None else None
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read routine %s for its approval card", routine_id)
+        return None
+
+
 def create_routine(
     user_id: str, bot_id: int | None, values: Mapping[str, Any]
 ) -> tuple[dict | None, str | None]:

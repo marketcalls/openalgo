@@ -27,7 +27,7 @@ from services.agent import bots, channel_approvals, live_turns, media_store
 from services.agent.channel_approvals import Waiting
 from services.agent.engines import approvals as engine_approvals
 from services.agent.tools.mcp import MCP_ACTION_TOOL
-from services.agent.tools.routines import CODE_TOOL
+from services.agent.tools.routines import CODE_TOOL, RESUME_TOOL
 from services.agent.unattended import (
     ChannelResume,
     ChannelResumeStarter,
@@ -213,6 +213,12 @@ def _call_line(tool: str, args: dict[str, Any]) -> Shown:
         number = args.get("routine")
         about = f" #{number}" if number else f": {name}" if name else ""
         return Shown(f"{SAVES_CODE}{about}.", whole=False, code=True)
+    if tool == RESUME_TOOL:
+        name = str(args.get("name") or "").strip()
+        about = f": {name}" if name else ""
+        return Shown(
+            f"Resume routine #{args.get('routine')}{about}. {args.get('orders') or ''}".strip()
+        )
     return Shown(engine_approvals.order_summary(tool, args))
 
 

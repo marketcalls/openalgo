@@ -12,7 +12,14 @@ page. A page a check watches must be one the trader typed in the chat
 SECURITY: the trader approves exactly the code that is saved. Its approval
 card shows the whole code as the call carries it, never redacted or cut
 (:func:`approval_arguments`); a field it cannot show whole keeps Approve
-disabled, and a chat app never approves it.
+disabled, and a chat app never approves it. New code for a routine is shown
+with that routine's stored schedule, task and time limit, which is what it
+will run with.
+
+SECURITY: a bot never turns its own trading back on. A routine set to place
+orders no one approves (``routines.places_orders_unasked``) is resumed only
+through ``routine_resume``, which waits for the trader's approval
+(:func:`resume_arguments`).
 """
 
 from __future__ import annotations
@@ -34,6 +41,15 @@ from services.agent.tools.websearch import operator_history, operator_message
 
 TOOL = "routine_manage"
 CODE_TOOL = "routine_code"
+RESUME_TOOL = "routine_resume"
+RESUME_ASKS = (
+    "Routine #{number} places orders on its own, so the trader approves its resume: "
+    "call routine_resume with its number, or they resume it on the Automations page."
+)
+ONLY_CODE = (
+    " Only its code{limit} changed: its name, task and schedule stay as they were; "
+    "change those with routine_manage."
+)
 ACTIONS = ("list", "create", "change", "pause", "resume", "delete")
 KIND_WORDS = {"ai": "", "code": ", runs code", "check": ", checks first"}
 SHOWN_TEXT_CHARS = routines.TASK_CHARS
@@ -48,8 +64,8 @@ class RoutinesToolkit(OpenAlgoToolkit):
         super().__init__(
             context,
             name=routines.TOOLKIT,
-            tools=[self.routine_manage, self.routine_code],
-            requires_confirmation_tools=[CODE_TOOL],
+            tools=[self.routine_manage, self.routine_code, self.routine_resume],
+            requires_confirmation_tools=[CODE_TOOL, RESUME_TOOL],
         )
 
     def _reply(self, text: str, tool: str = TOOL) -> str:
@@ -116,6 +132,9 @@ class RoutinesToolkit(OpenAlgoToolkit):
         routine_code. For deterministic work (a fixed calculation, a report from the
         API, an order rule) write a code routine with routine_code instead: it runs
         no model at all.
+
+        Resuming a routine that places orders on its own goes through routine_resume,
+        which the trader approves.
 
         Args:
             action: list, create, change, pause, resume or delete.
@@ -224,7 +243,8 @@ class RoutinesToolkit(OpenAlgoToolkit):
         if refused:
             return refused
         if routine:
-            return self._new_code(int(routine), code, time_limit)
+            ignored = any((name, task, when, event)) or str(kind or "code") != "code"
+            return self._new_code(int(routine), code, time_limit, ignored=ignored)
         asked = _Asked(name, task, when or None, event, 0)
         kind = str(kind or "code").strip().lower()
         extra: dict[str, Any] = {"code": code}
@@ -233,7 +253,24 @@ class RoutinesToolkit(OpenAlgoToolkit):
         check = {"type": "code"} if kind == "check" else None
         return self._create(asked, kind=kind, check=check, extra=extra, tool=CODE_TOOL)
 
-    def _new_code(self, number: int, code: str, time_limit: int) -> str:
+    def routine_resume(self, routine: int) -> str:
+        """Resume a paused routine that places orders on its own: code whose Places
+        orders is on, or an AI routine the trader lets trade on its own. The trader
+        approves this call first. Resume any other routine with routine_manage.
+
+        Args:
+            routine: The routine's number.
+
+        Returns:
+            The routine as it now is, or why it was not resumed.
+        """
+        refused = self._refused(RESUME_TOOL)
+        if refused:
+            return refused
+        asked = _Asked("", "", None, None, 0)
+        return self._change("resume", int(routine or 0), asked, tool=RESUME_TOOL, approved=True)
+
+    def _new_code(self, number: int, code: str, time_limit: int, *, ignored: bool) -> str:
         owned = agent_db.get_routine(number, str(self.user_id)) if number else None
         if owned is None or owned["bot_id"] != self.bot_id:
             return self._reply(f"No routine #{number} of yours. List them first.", CODE_TOOL)
@@ -249,6 +286,8 @@ class RoutinesToolkit(OpenAlgoToolkit):
             return self._reply(f"Not saved. {error}", CODE_TOOL)
         events.routines_changed()
         text = f"Saved new code for {self._line(changed)}."
+        if ignored:
+            text += ONLY_CODE.format(limit=" and time limit" if time_limit else "")
         if (owned.get("options") or {}).get("may_trade") and not (changed.get("options") or {}).get(
             "may_trade"
         ):
@@ -311,23 +350,29 @@ class RoutinesToolkit(OpenAlgoToolkit):
             tool,
         )
 
-    def _change(self, action: str, number: int, asked: _Asked) -> str:
+    def _change(
+        self, action: str, number: int, asked: _Asked, *, tool: str = TOOL, approved: bool = False
+    ) -> str:
         owned = agent_db.get_routine(number, str(self.user_id)) if number else None
         if owned is None or owned["bot_id"] != self.bot_id:
-            return self._reply(f"No routine #{number} of yours. List them first.")
+            return self._reply(f"No routine #{number} of yours. List them first.", tool)
         if action == "delete":
             agent_db.delete_routine(number, str(self.user_id))
             events.routines_changed()
-            return self._reply(f"Deleted routine #{number}.")
+            return self._reply(f"Deleted routine #{number}.", tool)
+        if action == "resume" and not approved and routines.places_orders_unasked(owned):
+            return self._reply(RESUME_ASKS.format(number=number), tool)
         wanted = asked.changes()
         if action in ("pause", "resume"):
             wanted["enabled"] = action == "resume"
         if not wanted:
-            return self._reply("Nothing to change: give a name, a task, a schedule or an event.")
+            return self._reply(
+                "Nothing to change: give a name, a task, a schedule or an event.", tool
+            )
         try:
             values = routines.checked(wanted, creating=False, stored=owned)
         except routines.RoutineRefusal as refusal:
-            return self._reply(f"Not changed. {refusal}")
+            return self._reply(f"Not changed. {refusal}", tool)
         stopped = bool((owned.get("options") or {}).get("may_trade")) and (
             "task" in values or "schedule" in values
         )
@@ -337,14 +382,15 @@ class RoutinesToolkit(OpenAlgoToolkit):
             number, str(self.user_id), self._with_search_words(values)
         )
         if changed is None:
-            return self._reply(f"Not changed. {error}")
+            return self._reply(f"Not changed. {error}", tool)
         events.routines_changed()
         if stopped:
             return self._reply(
                 f"Now {self._line(changed)}.{self._when(changed)} It no longer trades on its "
-                "own: the trader turns that back on in the Automations page."
+                "own: the trader turns that back on in the Automations page.",
+                tool,
             )
-        return self._reply(f"Now {self._line(changed)}.{self._when(changed)}")
+        return self._reply(f"Now {self._line(changed)}.{self._when(changed)}", tool)
 
 
 def _ist(moment: datetime) -> str:
@@ -421,6 +467,11 @@ def approval_arguments(tool_args: Any) -> tuple[dict[str, Any], list[str]]:
     second value, which keeps Approve disabled; the tool refuses such a call
     after any approval too.
 
+    New code for a routine (``routine`` set) keeps that routine's name, task,
+    kind and trigger, whatever else the call carries, so those are shown as
+    stored, with the time limit the call sets or else the stored one; a
+    routine that cannot be read is named in the second value.
+
     Args:
         tool_args: The paused call's arguments as the model wrote them.
 
@@ -445,7 +496,63 @@ def approval_arguments(tool_args: Any) -> tuple[dict[str, Any], list[str]]:
         "kind": _shown_text(raw.get("kind"), "kind", missing) or "code",
         "when": _shown_text(raw.get("when"), "when", missing),
         "event": _shown_event(raw.get("event"), missing),
-        "time_limit": _shown_number(raw.get("time_limit"), "time_limit", missing)
-        or routine_code.TIME_LIMIT,
+        "time_limit": _shown_number(raw.get("time_limit"), "time_limit", missing),
+    }
+    if shown["routine"]:
+        return _as_stored(shown, missing)
+    shown["time_limit"] = shown["time_limit"] or routine_code.TIME_LIMIT
+    return shown, missing
+
+
+def _stored(number: int) -> tuple[dict[str, Any] | None, str]:
+    """A routine as a card names it, and its trigger in words; None when it cannot be read."""
+    stored = agent_db.shown_routine(number)
+    if stored is None:
+        return None, ""
+    try:
+        return stored, routines.described(stored)
+    except ValueError:
+        return None, ""
+
+
+def _as_stored(shown: dict[str, Any], missing: list[str]) -> tuple[dict[str, Any], list[str]]:
+    stored, when = _stored(shown["routine"])
+    if stored is None:
+        return shown, [*missing, "routine"]
+    return {
+        **shown,
+        "name": stored["name"],
+        "task": stored["task"],
+        "kind": stored["kind"],
+        "when": when,
+        "event": "",
+        "time_limit": shown["time_limit"] or stored["time_limit"] or routine_code.TIME_LIMIT,
+    }, missing
+
+
+def resume_arguments(tool_args: Any) -> tuple[dict[str, Any], list[str]]:
+    """What the approval card shows for one ``routine_resume`` call, and what it could not show.
+
+    Returns:
+        ``({"routine", "name", "kind", "when", "orders"}, ["routine"] when it cannot be read)``.
+    """
+    raw = tool_args if isinstance(tool_args, Mapping) else {}
+    missing: list[str] = []
+    number = _shown_number(raw.get("routine"), "routine", missing)
+    stored, when = _stored(number) if number > 0 else (None, "")
+    if stored is None:
+        return {"routine": number, "name": "", "kind": "", "when": "", "orders": ""}, ["routine"]
+    if not routines.places_orders_unasked(stored):
+        orders = "It asks you before each order."
+    elif stored["kind"] == "code":
+        orders = "Its code places orders without asking you: Places orders is on."
+    else:
+        orders = "It trades on its own: its orders go out without asking you."
+    shown = {
+        "routine": number,
+        "name": stored["name"],
+        "kind": stored["kind"],
+        "when": when,
+        "orders": orders,
     }
     return shown, missing

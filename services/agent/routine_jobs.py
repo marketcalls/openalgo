@@ -34,7 +34,6 @@ failures in a row, as for any routine.
 from __future__ import annotations
 
 import json
-import os
 import threading
 from collections.abc import Callable
 from contextlib import nullcontext
@@ -60,6 +59,7 @@ from services.agent.prompts import wrap_outside_event
 from services.agent.unattended import TurnStart, TurnStarter
 from utils.db_sessions import session_cleanup
 from utils.logging import get_logger
+from utils.loopback import loopback_url
 from utils.shared_executors import get_executor
 
 logger = get_logger(__name__)
@@ -248,17 +248,6 @@ def _execute(
     return outcome, report
 
 
-def openalgo_host() -> str:
-    """The address a routine's script reaches this OpenAlgo at, as the strategy host's do."""
-    named = os.getenv("OPENALGO_HOST", "").strip()
-    if named:
-        return named
-    host = os.getenv("FLASK_HOST_IP", "").strip()
-    if host in ("", "0.0.0.0", "::"):
-        host = "127.0.0.1"
-    return f"http://{host}:{os.getenv('FLASK_PORT', '5000').strip() or '5000'}"
-
-
 def handed(run: routines.Run) -> dict[str, Any]:
     """What the script finds in ``openalgo_routine`` besides its key: the run, and its call or event."""
     call = None
@@ -268,7 +257,7 @@ def handed(run: routines.Run) -> dict[str, Any]:
         except ValueError:
             call = None
     return {
-        "host": openalgo_host(),
+        "host": loopback_url(),
         "routine": run.routine_id,
         "name": run.name,
         "source": run.source,

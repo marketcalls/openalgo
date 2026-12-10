@@ -260,7 +260,7 @@ def _order_call(held: RunKey, call: str, sent: dict[str, Any]) -> Any:
     if not api_key:
         return _refused(NO_API_KEY)
     guard = routine_orders.guard_of(held.run)
-    verdict = routine_orders.checked(call, sent, guard, routine_orders.account_reads(api_key))
+    verdict = routine_orders.checked(call, sent, guard, routine_orders.run_reads(held.run, api_key))
     if not verdict.allowed:
         _note_refused(held, call, sent, verdict.as_message())
         return _refused(verdict.as_message())

@@ -73,13 +73,91 @@ describe('the confirm card for routine code', () => {
     ).toBeInTheDocument()
   })
 
-  it('names the routine whose code it replaces', () => {
+  it('names the routine whose code it replaces, as it is stored', () => {
     renderPending([
-      requirement({ args: { code: 'print(2)\n', routine: 7, kind: 'code', time_limit: 60 } }),
+      requirement({
+        args: {
+          code: 'print(2)\n',
+          routine: 7,
+          name: 'Close report',
+          task: 'Report the close',
+          kind: 'code',
+          when: 'Weekdays at 15:35 IST',
+          event: '',
+          time_limit: 300,
+        },
+      }),
     ])
 
-    expect(screen.getByText('Replace the code of routine #7')).toBeInTheDocument()
-    expect(screen.getByText('As it does now')).toBeInTheDocument()
+    expect(screen.getByText('Replace the code of routine #7: Close report')).toBeInTheDocument()
+    expect(screen.getByText('Weekdays at 15:35 IST')).toBeInTheDocument()
+    expect(screen.getByText('300 seconds')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled()
+  })
+
+  it('cannot be approved when the routine it replaces could not be read', () => {
+    renderPending([
+      requirement({
+        args: { code: 'print(2)\n', routine: 7, time_limit: 0 },
+        missing: ['routine'],
+      }),
+    ])
+
+    expect(screen.getByText(/This routine could not be read/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled()
+  })
+
+  it('wraps long lines so nothing hides past the edge', () => {
+    renderPending([requirement()])
+
+    const code = screen.getByText(/# setup line 0/).closest('pre') as HTMLElement
+    expect(code.className).toContain('whitespace-pre-wrap')
+    expect(code.className).toContain('wrap-anywhere')
+    expect(code.className).not.toMatch(/(^|\s)whitespace-pre(\s|$)/)
+  })
+})
+
+describe('the confirm card for resuming a routine', () => {
+  it('says it places orders without asking once it runs again', async () => {
+    const user = userEvent.setup()
+    const onConfirm = renderPending([
+      {
+        id: 'req-2',
+        tool_call_id: 'call-2',
+        tool_name: 'routine_resume',
+        args: {
+          routine: 7,
+          name: 'Morning buy',
+          kind: 'code',
+          when: 'Weekdays at 09:20 IST',
+          orders: 'Its code places orders without asking you: Places orders is on.',
+        },
+        kind: 'confirmation',
+        missing: [],
+      },
+    ])
+
+    const card = screen.getByText('Resume routine #7: Morning buy').closest('li') as HTMLElement
+    expect(within(card).getByText('Code')).toBeInTheDocument()
+    expect(within(card).getByText('Weekdays at 09:20 IST')).toBeInTheDocument()
+    expect(within(card).getByText(/places orders without asking you/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Approve' }))
+    expect(onConfirm).toHaveBeenLastCalledWith({ 'req-2': true })
+  })
+
+  it('cannot be approved when the routine could not be read', () => {
+    renderPending([
+      {
+        id: 'req-2',
+        tool_call_id: 'call-2',
+        tool_name: 'routine_resume',
+        args: { routine: 7, name: '', kind: '', when: '', orders: '' },
+        kind: 'confirmation',
+        missing: ['routine'],
+      },
+    ])
+
+    expect(screen.getByText(/could not be read, so it cannot be resumed/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled()
   })
 })

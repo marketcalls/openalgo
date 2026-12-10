@@ -1245,8 +1245,9 @@ def _display_args(name: str, execution: Any) -> tuple[dict[str, Any], list[str]]
     """A paused call's arguments for the card, and the fields that cannot be sent.
 
     A connector call (``request_mcp_action``) is shown exactly as it would be
-    sent, so the trader approves what leaves the machine, and a routine's code
-    (``routine_code``) exactly as it would be saved; anything else is redacted
+    sent, so the trader approves what leaves the machine, a routine's code
+    (``routine_code``) exactly as it would be saved, and a routine's resume
+    (``routine_resume``) with the routine as stored; anything else is redacted
     and bounded.
     """
     raw = getattr(execution, "tool_args", None)
@@ -1254,6 +1255,8 @@ def _display_args(name: str, execution: Any) -> tuple[dict[str, Any], list[str]]
         return approval_arguments(raw)
     if name == routine_tools.CODE_TOOL:
         return routine_tools.approval_arguments(raw)
+    if name == routine_tools.RESUME_TOOL:
+        return routine_tools.resume_arguments(raw)
     return _safe_args(raw), []
 
 
