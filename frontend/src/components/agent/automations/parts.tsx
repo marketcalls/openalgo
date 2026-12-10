@@ -1,12 +1,15 @@
-import { AlertTriangle, Check } from 'lucide-react'
+import { AlertTriangle, Check, Hourglass } from 'lucide-react'
 import { type ReactNode, useId } from 'react'
 import { Label } from '@/components/ui/label'
 import { type AutomationState, STATE_WORD } from '@/lib/agent/automations'
 import { cn } from '@/lib/utils'
 
-/** On: a filled dot. Paused: a hollow one. Done: a check. Needs you: a warning sign. */
+/** On: a filled dot. Paused: a hollow one. Waiting: an hourglass. Done: a check. Needs you: a warning sign. */
 export function StatusMark({ state, className }: { state: AutomationState; className?: string }) {
   const word = STATE_WORD[state]
+  if (state === 'waiting') {
+    return <Hourglass aria-label={word} className={cn('size-4 text-foreground', className)} />
+  }
   if (state === 'done') {
     return <Check aria-label={word} className={cn('size-4 text-muted-foreground', className)} />
   }

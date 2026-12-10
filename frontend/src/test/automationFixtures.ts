@@ -47,7 +47,13 @@ export function routine(id: number, values: Partial<Routine> = {}): Routine {
     failures: 0,
     described: 'Weekdays at 09:20 IST, on trading days',
     next_at: '2026-12-08T03:50:00+00:00',
+    next_runs: [
+      '2026-12-08T03:50:00+00:00',
+      '2026-12-09T03:50:00+00:00',
+      '2026-12-10T03:50:00+00:00',
+    ],
     done: false,
+    waiting: false,
     runs_per_day: 1,
     undo: null,
     last_run: routineRun(),

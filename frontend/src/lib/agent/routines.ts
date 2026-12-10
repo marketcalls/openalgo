@@ -45,6 +45,8 @@ export const MAX_REPEAT = 1000
 export const SCHEDULE_TEXT_CHARS = 200
 /** Runs in a row that could not start before the clock spaces out the next tries. */
 export const FAILURES_BEFORE_SPACING = 3
+/** How long after its time the clock still starts a run before recording it missed. */
+export const LATE_LIMIT_HOURS = 12
 const PREVIEW_DELAY_MS = 400
 
 export const RUN_STATUS: Record<RoutineRunStatus, string> = {
@@ -124,11 +126,6 @@ export function useSchedulePreview(schedule: ScheduleAsked | null): SchedulePrev
   )
 }
 
-/** The server's reading of a stored schedule, at once; idle for null. */
-export function useStoredSchedulePreview(schedule: RoutineSchedule | null): SchedulePreviewState {
-  return usePreviewOf(schedule === null ? '' : JSON.stringify(schedule))
-}
-
 const NONE: Routine[] = []
 const NO_RUNS: RoutineRun[] = []
 
@@ -187,6 +184,8 @@ export interface UseRoutinesResult {
   refusals: Readonly<Record<number, string>>
   /** The routine's switch as asked while the change is on its way, else as stored. */
   switchOf: (routine: Routine) => boolean
+  /** Whether a change to the routine's switch is on its way. */
+  switching: (routine: Routine) => boolean
   setEnabled: (routine: Routine, enabled: boolean) => void
   remove: (routine: Routine, onDone: () => void) => void
   save: (routine: Routine | null, values: RoutineValues, handlers: SaveHandlers) => void
@@ -203,6 +202,7 @@ export interface UseRoutinesResult {
 export function useRoutines(bot: RoutineBotRef): UseRoutinesResult {
   const client = useQueryClient()
   const [refusals, setRefusals] = useState<Readonly<Record<number, string>>>({})
+  const [asked, setAsked] = useState<Readonly<Record<number, boolean>>>({})
   const listing = useQuery(routinesQuery(bot))
   const refresh = () => client.invalidateQueries({ queryKey: agentQueryKeys.routines() })
   const clear = (routine: Routine) => setRefusals(({ [routine.id]: _gone, ...rest }) => rest)
@@ -215,9 +215,13 @@ export function useRoutines(bot: RoutineBotRef): UseRoutinesResult {
   const toggle = useMutation({
     mutationFn: ({ routine, enabled }: { routine: Routine; enabled: boolean }) =>
       updateRoutine(routine.id, { enabled }),
-    onMutate: ({ routine }) => clear(routine),
+    onMutate: ({ routine, enabled }) => {
+      clear(routine)
+      setAsked((current) => ({ ...current, [routine.id]: enabled }))
+    },
     onError: (failure, { routine }) => refused('Could not change it')(failure, routine),
-    onSettled: refresh,
+    onSettled: (_saved, _failure, { routine }) =>
+      refresh().finally(() => setAsked(({ [routine.id]: _done, ...rest }) => rest)),
   })
   const drop = useMutation({
     mutationFn: (routine: Routine) => deleteRoutine(routine.id),
@@ -257,11 +261,11 @@ export function useRoutines(bot: RoutineBotRef): UseRoutinesResult {
       : null,
     retry: () => void listing.refetch(),
     refusals,
-    switchOf: (routine) =>
-      toggle.isPending && toggle.variables?.routine.id === routine.id
-        ? toggle.variables.enabled
-        : routine.enabled,
-    setEnabled: (routine, enabled) => toggle.mutate({ routine, enabled }),
+    switchOf: (routine) => asked[routine.id] ?? routine.enabled,
+    switching: (routine) => routine.id in asked,
+    setEnabled: (routine, enabled) => {
+      if (!(routine.id in asked)) toggle.mutate({ routine, enabled })
+    },
     remove: (routine, onDone) => drop.mutate(routine, { onSuccess: onDone }),
     save: (routine, values, { onSaved, onError }) =>
       store.mutate(

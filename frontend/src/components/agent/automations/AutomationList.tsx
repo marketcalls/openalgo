@@ -16,6 +16,7 @@ interface AutomationListProps {
   openId: number | null
   refusals: Readonly<Record<number, string>>
   switchOf: (routine: Routine) => boolean
+  switching: (routine: Routine) => boolean
   onOpen: (routine: Routine) => void
   onToggle: (routine: Routine, enabled: boolean) => void
 }
@@ -26,6 +27,7 @@ export function AutomationList({
   openId,
   refusals,
   switchOf,
+  switching,
   onOpen,
   onToggle,
 }: AutomationListProps) {
@@ -73,6 +75,7 @@ export function AutomationList({
             {state === 'done' ? null : (
               <Switch
                 checked={switchOf(routine)}
+                disabled={switching(routine)}
                 aria-label={`Run ${routine.name} ${SWITCH_LABEL[routine.trigger]}`}
                 onCheckedChange={(enabled) => onToggle(routine, enabled)}
                 className="relative z-10 mt-0.5"

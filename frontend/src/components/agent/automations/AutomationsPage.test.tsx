@@ -24,6 +24,7 @@ const server = vi.hoisted(() => ({
   listRefuse: null as string | null,
   updated: [] as Array<[number, RoutineValues]>,
   updateRefuse: null as string | null,
+  updateGate: null as Promise<void> | null,
   undone: [] as number[],
   undoRefuse: null as string | null,
   deleted: [] as number[],
@@ -42,6 +43,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   updateRoutine: async (id: number, values: RoutineValues) => {
     if (server.updateRefuse) throw new Error(server.updateRefuse)
     server.updated.push([id, values])
+    await server.updateGate
     return routine(id)
   },
   undoRoutineChange: async (id: number) => {
@@ -84,6 +86,7 @@ beforeEach(() => {
   server.listRefuse = null
   server.updated = []
   server.updateRefuse = null
+  server.updateGate = null
   server.undone = []
   server.undoRefuse = null
   server.deleted = []
@@ -150,8 +153,102 @@ describe('AutomationsPage', () => {
         .getAllByRole('listitem')
         .map((item) => item.textContent)
     ).toEqual(['Tue 08 Dec 2026, 09:20', 'Wed 09 Dec 2026, 09:20', 'Thu 10 Dec 2026, 09:20'])
-    expect(server.previewed).toEqual([routine(1).schedule])
+    expect(server.previewed).toEqual([])
     expect(card).toHaveTextContent('3 of 24 AI runs today')
+  })
+
+  it('shows a paused repeat that made all its runs the runs it would start if turned on', async () => {
+    server.routines = [
+      routine(1, {
+        enabled: false,
+        runs_left: 0,
+        next_at: null,
+        next_runs: ['2026-12-08T03:50:00+00:00', '2026-12-09T03:50:00+00:00'],
+      }),
+    ]
+    const user = userEvent.setup()
+    renderPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Open Open check' }))
+
+    const card = await screen.findByRole('dialog')
+    expect(within(card).getByRole('heading', { name: 'Next runs if turned on' })).toBeVisible()
+    expect(
+      within(within(card).getByRole('list', { name: 'Next runs' }))
+        .getAllByRole('listitem')
+        .map((item) => item.textContent)
+    ).toEqual(['Tue 08 Dec 2026, 09:20', 'Wed 09 Dec 2026, 09:20'])
+  })
+
+  it('shows a one-time routine still waiting to start with its switch and Pause', async () => {
+    server.routines = [
+      routine(1, {
+        name: 'Expiry plan',
+        waiting: true,
+        next_at: null,
+        next_runs: [],
+        described: 'Once, at 09:00 IST on Mon 7 Dec 2026',
+      }),
+    ]
+    const user = userEvent.setup()
+    renderPage()
+
+    const row = (await screen.findAllByRole('listitem'))[0] as HTMLElement
+    expect(row).toHaveTextContent('Waiting to start')
+    expect(within(row).getByRole('switch')).toBeChecked()
+    await user.click(within(row).getByRole('button', { name: 'Open Expiry plan' }))
+    const card = await screen.findByRole('dialog')
+    expect(card).toHaveTextContent('It keeps trying until 12 hours after its time')
+    await user.click(within(card).getByRole('button', { name: 'Pause' }))
+
+    await waitFor(() => expect(server.updated).toEqual([[1, { enabled: false }]]))
+  })
+
+  it('holds each switch as asked until its own change lands, and never sends one twice', async () => {
+    server.routines = [routine(1), routine(2, { name: 'Close check' })]
+    let release = () => {}
+    server.updateGate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const user = userEvent.setup()
+    renderPage()
+    const first = await screen.findByRole('switch', { name: 'Run Open check on its schedule' })
+    const second = screen.getByRole('switch', { name: 'Run Close check on its schedule' })
+
+    await user.click(first)
+    await user.click(second)
+    await user.click(first)
+
+    expect(first).not.toBeChecked()
+    expect(second).not.toBeChecked()
+    expect(first).toBeDisabled()
+    expect(server.updated).toEqual([
+      [1, { enabled: false }],
+      [2, { enabled: false }],
+    ])
+    release()
+    await waitFor(() => expect(first).toBeEnabled())
+  })
+
+  it('keeps Pause off while its change is on its way', async () => {
+    server.routines = [routine(1)]
+    let release = () => {}
+    server.updateGate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByRole('button', { name: 'Open Open check' }))
+    const card = await screen.findByRole('dialog')
+
+    await user.click(within(card).getByRole('button', { name: 'Pause' }))
+
+    const resume = within(card).getByRole('button', { name: 'Resume' })
+    expect(resume).toBeDisabled()
+    await user.click(resume)
+    expect(server.updated).toEqual([[1, { enabled: false }]])
+    release()
+    await waitFor(() => expect(within(card).getByRole('button', { name: 'Pause' })).toBeEnabled())
   })
 
   it('says a routine reached its AI run limit today', async () => {
@@ -302,14 +399,31 @@ describe('AutomationsPage', () => {
 
     await user.click(await screen.findByRole('tab', { name: 'Calendar' }))
 
-    expect(await screen.findByRole('button', { name: 'Open check, 09:20' })).toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: 'Tape, 330 runs from 10:01 to 15:30' })
+      await screen.findByRole('button', { name: 'Open check, Wed 9 Dec, 09:20' })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Tape, Tue 8 Dec, 330 runs from 10:01 to 15:30' })
     ).toBeInTheDocument()
     expect(server.calendars).toEqual([[7, '2026-12-07', 7]])
     expect(screen.getByRole('heading', { name: '7 to 13 Dec 2026' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Next week' }))
     await waitFor(() => expect(server.calendars.at(-1)).toEqual([7, '2026-12-14', 7]))
+  })
+
+  it('stops paging at the last week the server shows', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-08T04:30:00Z'))
+    server.routines = [routine(1)]
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByRole('tab', { name: 'Calendar' }))
+    const next = screen.getByRole('button', { name: 'Next week' })
+
+    for (let week = 0; week < 52; week += 1) await user.click(next)
+
+    expect(screen.getByRole('heading', { name: '6 to 12 Dec 2027' })).toBeInTheDocument()
+    expect(next).toBeDisabled()
   })
 
   it('draws the runs past the daily limit as skipped, apart from the runs that start', async () => {
@@ -345,16 +459,18 @@ describe('AutomationsPage', () => {
 
     expect(
       await screen.findByRole('button', {
-        name: 'Tape, 330 runs from 10:01 to 15:30, skipped: past its daily limit on AI runs',
+        name: 'Tape, Tue 8 Dec, 330 runs from 10:01 to 15:30, skipped: past its daily limit on AI runs',
       })
     ).toHaveTextContent('330 skipped, 10:01 to 15:30')
-    expect(screen.getByRole('button', { name: 'Tape, 09:15' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Tape, 09:16' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Tape, Wed 9 Dec, 09:15' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Tape, Wed 9 Dec, 09:16' })).toBeInTheDocument()
     expect(
       screen.getByRole('button', {
-        name: 'Tape, 374 runs from 09:17 to 15:30, skipped: past its daily limit on AI runs',
+        name: 'Tape, Wed 9 Dec, 374 runs from 09:17 to 15:30, skipped: past its daily limit on AI runs',
       })
     ).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Tape, \d+ runs from .* to [^,]*$/ })).toBeNull()
+    expect(
+      screen.queryByRole('button', { name: /^Tape, \w+ \d+ \w+, \d+ runs from .* to [^,]*$/ })
+    ).toBeNull()
   })
 })

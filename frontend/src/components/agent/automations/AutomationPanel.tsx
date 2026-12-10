@@ -20,7 +20,6 @@ import {
   comesDueLine,
   comesDuePastLimit,
   istWhen,
-  nextTimes,
   nextTimesLabel,
   problemOf,
   runFailed,
@@ -28,9 +27,10 @@ import {
   STATE_WORD,
   stateOf,
   undoneFields,
+  WAITING_LINE,
   waitsFor,
 } from '@/lib/agent/automations'
-import { reachedLimit, useRoutineRuns, useStoredSchedulePreview } from '@/lib/agent/routines'
+import { reachedLimit, useRoutineRuns } from '@/lib/agent/routines'
 import { cn } from '@/lib/utils'
 import { CopyButton } from '../config/CopyButton'
 import { GroupHeading, StatusMark } from './parts'
@@ -38,6 +38,9 @@ import { GroupHeading, StatusMark } from './parts'
 const RUNS_SHOWN = 10
 
 export interface PanelActions {
+  /** Its switch, as asked while a change is on its way. */
+  on: boolean
+  switching: boolean
   starting: boolean
   undoing: boolean
   replacing: boolean
@@ -134,27 +137,22 @@ function AiRunsNote({ routine }: { routine: Routine }) {
 }
 
 function When({ routine }: { routine: Routine }) {
-  const scheduled = routine.trigger === 'schedule' && !routine.done
-  const preview = useStoredSchedulePreview(scheduled ? routine.schedule : null)
+  const ahead = routine.trigger === 'schedule' && !routine.done && !routine.waiting
   return (
     <section aria-label="When it runs" className="space-y-1">
-      <GroupHeading>{scheduled ? nextTimesLabel(routine) : 'When it runs'}</GroupHeading>
-      {routine.done ? (
-        <p className="text-sm">Its time has passed. Edit it to pick a new time.</p>
-      ) : !scheduled ? (
-        <p className="text-sm">{waitsFor(routine)}</p>
-      ) : preview.state === 'refused' ? (
-        <p className="text-sm text-destructive">{preview.message}</p>
-      ) : preview.state === 'idle' ? (
-        <div className="space-y-1">
-          <Skeleton className="h-5 w-48" />
-          <Skeleton className="h-5 w-48" />
-        </div>
-      ) : (
-        <NextTimes times={nextTimes(routine, preview.preview.next)} />
-      )}
+      <GroupHeading>{ahead ? nextTimesLabel(routine) : 'When it runs'}</GroupHeading>
+      <WhenBody routine={routine} />
     </section>
   )
+}
+
+function WhenBody({ routine }: { routine: Routine }) {
+  if (routine.done) {
+    return <p className="text-sm">Its time has passed. Edit it to pick a new time.</p>
+  }
+  if (routine.waiting) return <p className="text-sm">{WAITING_LINE}</p>
+  if (routine.trigger !== 'schedule') return <p className="text-sm">{waitsFor(routine)}</p>
+  return <NextTimes times={routine.next_runs} />
 }
 
 function NextTimes({ times }: { times: readonly string[] }) {
@@ -320,9 +318,14 @@ function Actions(props: AutomationPanelProps & { state: ReturnType<typeof stateO
         {routine.trigger === 'schedule' ? 'Run now' : 'Test run'}
       </Button>
       {state === 'done' ? null : (
-        <Button type="button" variant="outline" onClick={() => props.onToggle(!routine.enabled)}>
-          {routine.enabled ? <Pause aria-hidden /> : <Play aria-hidden />}
-          {routine.enabled ? 'Pause' : 'Resume'}
+        <Button
+          type="button"
+          variant="outline"
+          disabled={props.switching}
+          onClick={() => props.onToggle(!props.on)}
+        >
+          {props.on ? <Pause aria-hidden /> : <Play aria-hidden />}
+          {props.on ? 'Pause' : 'Resume'}
         </Button>
       )}
       <Button type="button" variant="outline" onClick={props.onEdit}>

@@ -1,6 +1,13 @@
 import type { Routine, RoutineBotRef, RoutineCalendarDay, RoutineRun } from '@/api/agent'
 import { formatDateTimeIst } from '@/lib/trading/format'
-import { EVENTS, FAILURES_BEFORE_SPACING, RUN_SOURCE, RUN_STATUS, reachedLimit } from './routines'
+import {
+  EVENTS,
+  FAILURES_BEFORE_SPACING,
+  LATE_LIMIT_HOURS,
+  RUN_SOURCE,
+  RUN_STATUS,
+  reachedLimit,
+} from './routines'
 
 /** The Automations page of a bot. */
 export function automationsPath(bot: RoutineBotRef): string {
@@ -13,12 +20,16 @@ export function botOfAddress(raw: string | undefined): RoutineBotRef | null {
   return /^\d+$/.test(raw) ? Number(raw) : null
 }
 
-/** Paused: switched off. Done: a one-time routine whose time has passed. Needs you: it keeps failing to start. */
-export type AutomationState = 'on' | 'paused' | 'done' | 'needs-you'
+/**
+ * Paused: switched off. Done: a one-time routine off after its time. Waiting: a one-time routine
+ * on after its time whose run has yet to start. Needs you: it keeps failing to start.
+ */
+export type AutomationState = 'on' | 'paused' | 'waiting' | 'done' | 'needs-you'
 
 export const STATE_WORD: Record<AutomationState, string> = {
   on: 'On',
   paused: 'Paused',
+  waiting: 'Waiting to start',
   done: 'Done',
   'needs-you': 'Needs you',
 }
@@ -26,8 +37,12 @@ export const STATE_WORD: Record<AutomationState, string> = {
 export function stateOf(routine: Routine): AutomationState {
   if (routine.done) return 'done'
   if (!routine.enabled) return 'paused'
+  if (routine.waiting) return 'waiting'
   return routine.failures >= FAILURES_BEFORE_SPACING ? 'needs-you' : 'on'
 }
+
+/** Why a waiting one-time routine has not run, and how long it keeps trying. */
+export const WAITING_LINE = `Its time has come but its run has not started yet, as when every stream is busy. It keeps trying until ${LATE_LIMIT_HOURS} hours after its time, then is recorded as missed. Pause it to stop it.`
 
 /** Why it needs you, in one sentence; null when it does not. */
 export function problemOf(routine: Routine): string | null {
@@ -35,9 +50,15 @@ export function problemOf(routine: Routine): string | null {
   return `It could not start ${routine.failures} times in a row, so it now waits longer between tries. Run it now to try again.`
 }
 
-const RANK: Record<AutomationState, number> = { 'needs-you': 0, on: 1, paused: 2, done: 3 }
+const RANK: Record<AutomationState, number> = {
+  'needs-you': 0,
+  waiting: 1,
+  on: 2,
+  paused: 3,
+  done: 4,
+}
 
-/** Needs you first, then on, paused and done; within each, the soonest next run, then by name. */
+/** Needs you first, then waiting, on, paused and done; within each, the soonest next run, then by name. */
 export function ordered(routines: readonly Routine[]): Routine[] {
   return [...routines].sort(
     (left, right) =>
@@ -120,11 +141,6 @@ export function aiRunsLine(routine: Routine): string {
 /** What the next times are called: a paused routine's are what it would do if turned on. */
 export function nextTimesLabel(routine: Routine): string {
   return routine.enabled ? 'Next runs' : 'Next runs if turned on'
-}
-
-/** A scheduled routine's next times, no more than it has runs left. */
-export function nextTimes(routine: Routine, upcoming: readonly string[]): string[] {
-  return routine.runs_left === null ? [...upcoming] : upcoming.slice(0, routine.runs_left)
 }
 
 /** Why a routine's daily limit on AI runs holds it back. */
@@ -218,6 +234,24 @@ export function mondayOf(date: string): string {
 export function dayLabel(date: string): { weekday: string; day: number } {
   const moment = new Date(`${date}T00:00:00Z`)
   return { weekday: WEEKDAY_NAMES[moment.getUTCDay()] ?? '', day: moment.getUTCDate() }
+}
+
+/** `Mon 14 Dec`, the day a calendar entry falls on. */
+export function dayName(date: string): string {
+  const { weekday, day } = dayLabel(date)
+  const month = new Date(`${date}T00:00:00Z`).toLocaleString('en-GB', {
+    month: 'short',
+    timeZone: 'UTC',
+  })
+  return `${weekday} ${day} ${month}`
+}
+
+/** The most days after today a calendar week may start on, as the server allows. */
+export const FURTHEST_DAYS = 366
+
+/** Whether the week after the one from `start` is still one the calendar can show. */
+export function hasNextWeek(start: string, today: string): boolean {
+  return addDays(start, 7) <= addDays(today, FURTHEST_DAYS)
 }
 
 /** `7 to 13 Dec 2026`, or across months `28 Dec 2026 to 3 Jan 2027`. */

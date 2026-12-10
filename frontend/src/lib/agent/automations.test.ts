@@ -3,12 +3,13 @@ import { routine } from '@/test/automationFixtures'
 import {
   addDays,
   botOfAddress,
+  dayName,
+  hasNextWeek,
   hourSpan,
   istClock,
   istWhen,
   limitWarnings,
   mondayOf,
-  nextTimes,
   ordered,
   rangeLabel,
   stateOf,
@@ -21,19 +22,28 @@ describe('automations', () => {
     expect(istClock('2026-12-07T18:45:00+00:00')).toBe('00:15')
   })
 
-  it('says done for a one-time routine whose time passed, and puts it last', () => {
+  it('says done for a one-time routine off after its time, and puts it last', () => {
     const done = routine(1, { name: 'Expiry', done: true, enabled: false, next_at: null })
     const paused = routine(2, { name: 'Close', enabled: false, next_at: null })
     const failing = routine(3, { name: 'Tape', failures: 3 })
     const on = routine(4, { name: 'Open' })
+    const waiting = routine(5, { name: 'Plan', waiting: true, next_at: null })
 
-    expect([done, paused, failing, on].map(stateOf)).toEqual(['done', 'paused', 'needs-you', 'on'])
-    expect(ordered([done, paused, failing, on]).map(({ name }) => name)).toEqual([
+    expect([done, paused, failing, on, waiting].map(stateOf)).toEqual([
+      'done',
+      'paused',
+      'needs-you',
+      'on',
+      'waiting',
+    ])
+    expect(ordered([done, paused, failing, on, waiting]).map(({ name }) => name)).toEqual([
       'Tape',
+      'Plan',
       'Open',
       'Close',
       'Expiry',
     ])
+    expect(statusLine(waiting)).toBe('Waiting to start')
   })
 
   it('says when it runs next, how many runs are left and that it reached its limit', () => {
@@ -52,11 +62,14 @@ describe('automations', () => {
     expect(statusLine(routine(1, { enabled: false, next_at: null }))).toBe('Paused')
   })
 
-  it('shows no more next times than the runs it has left', () => {
-    const times = ['a', 'b', 'c']
+  it('names the day a calendar entry falls on', () => {
+    expect(dayName('2026-12-14')).toBe('Mon 14 Dec')
+  })
 
-    expect(nextTimes(routine(1), times)).toEqual(times)
-    expect(nextTimes(routine(1, { runs_left: 1 }), times)).toEqual(['a'])
+  it('pages the calendar no further than the server shows a week from', () => {
+    expect(hasNextWeek('2026-12-07', '2026-12-08')).toBe(true)
+    expect(hasNextWeek('2027-11-29', '2026-12-08')).toBe(true)
+    expect(hasNextWeek('2027-12-06', '2026-12-08')).toBe(false)
   })
 
   it('warns of a routine that comes due more often than its limit, and offers no raise', () => {

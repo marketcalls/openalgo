@@ -425,7 +425,7 @@ function ScheduleSection({ draft, set }: { draft: AutomationDraft; set: SetDraft
         <>
           <SwitchField
             label="Only on trading days"
-            hint="Skips the days NSE is closed."
+            hint="Skips the days NSE is closed. A monthly or yearly date that falls on one is skipped, not moved."
             checked={draft.tradingDays}
             onChange={(on) => set('tradingDays', on)}
           />

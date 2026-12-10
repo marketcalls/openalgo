@@ -211,6 +211,8 @@ function OpenAutomation({
       address={address}
       onAddressDone={() => onShowAddress(null)}
       onClose={closable ? onClose : undefined}
+      on={routines.switchOf(routine)}
+      switching={routines.switching(routine)}
       starting={routines.running === routine.id}
       undoing={routines.undoing === routine.id}
       replacing={routines.replacing === routine.id}
@@ -334,6 +336,7 @@ function Body({ bot, botName, view, routines, listed, openId, empty, onOpen, onA
       openId={openId}
       refusals={routines.refusals}
       switchOf={routines.switchOf}
+      switching={routines.switching}
       onOpen={onOpen}
       onToggle={routines.setEnabled}
     />

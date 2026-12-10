@@ -7,6 +7,8 @@ import { Skeleton } from '@/components/ui/skeleton'
 import {
   addDays,
   dayLabel,
+  dayName,
+  hasNextWeek,
   hourSpan,
   istClock,
   istMinutes,
@@ -92,6 +94,7 @@ export function AutomationsCalendar({
           variant="outline"
           size="icon-sm"
           aria-label="Next week"
+          disabled={!hasNextWeek(start, today)}
           onClick={() => go(1)}
         >
           <ChevronRight aria-hidden />
@@ -266,6 +269,7 @@ function RoutineMarks({ day, routine, tint, place, top, onOpen }: RoutineMarksPr
     const at = Math.max(top(istMinutes(from)), below)
     return { ...place, top: at, height: Math.max(top(istMinutes(until)) - at, least) }
   }
+  const when = `${routine.name}, ${dayName(day.date)}`
   const first = day.times[0]
   const banded = day.last !== null && first !== undefined && day.count > MARKS_PER_DAY
   const band = banded ? span(first, day.last ?? first, BAND_HEIGHT) : null
@@ -279,7 +283,7 @@ function RoutineMarks({ day, routine, tint, place, top, onOpen }: RoutineMarksPr
     <>
       {band && first !== undefined && day.last !== null ? (
         <Mark
-          label={`${routine.name}, ${day.count} runs from ${istClock(first)} to ${istClock(day.last)}`}
+          label={`${when}, ${day.count} runs from ${istClock(first)} to ${istClock(day.last)}`}
           tint={tint}
           onClick={onOpen}
           style={band}
@@ -293,7 +297,7 @@ function RoutineMarks({ day, routine, tint, place, top, onOpen }: RoutineMarksPr
         day.times.map((time) => (
           <Mark
             key={time}
-            label={`${routine.name}, ${istClock(time)}`}
+            label={`${when}, ${istClock(time)}`}
             tint={tint}
             onClick={onOpen}
             style={{ ...place, top: top(istMinutes(time)), height: MARK_HEIGHT }}
@@ -306,7 +310,7 @@ function RoutineMarks({ day, routine, tint, place, top, onOpen }: RoutineMarksPr
       )}
       {day.skipped_from !== null && day.skipped_until !== null ? (
         <Mark
-          label={skippedLabel(routine.name, day.skipped, day.skipped_from, day.skipped_until)}
+          label={skippedLabel(when, day.skipped, day.skipped_from, day.skipped_until)}
           tint={SKIPPED}
           onClick={onOpen}
           style={span(day.skipped_from, day.skipped_until, BAND_HEIGHT, drawnUntil + 2)}
@@ -323,12 +327,10 @@ function RoutineMarks({ day, routine, tint, place, top, onOpen }: RoutineMarksPr
   )
 }
 
-function skippedLabel(name: string, skipped: number, from: string, until: string): string {
-  const when =
-    skipped === 1
-      ? `${istClock(from)}`
-      : `${skipped} runs from ${istClock(from)} to ${istClock(until)}`
-  return `${name}, ${when}, skipped: past its daily limit on AI runs`
+function skippedLabel(when: string, skipped: number, from: string, until: string): string {
+  const times =
+    skipped === 1 ? istClock(from) : `${skipped} runs from ${istClock(from)} to ${istClock(until)}`
+  return `${when}, ${times}, skipped: past its daily limit on AI runs`
 }
 
 function Mark({

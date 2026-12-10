@@ -2032,10 +2032,21 @@ export interface Routine {
   failures: number
   /** The trigger in words. */
   described: string
-  /** UTC ISO of the next run; null when paused or finished. */
+  /** UTC ISO of the next run the clock will start; null when it is off or has none ahead. */
   next_at: string | null
-  /** A one-time routine whose time has passed: nothing is left to turn on. */
+  /**
+   * UTC ISO of its next runs as the clock will start them, at most three: times past its daily
+   * limit on AI runs and runs past what its repeat has left are left out. For a paused routine,
+   * the runs it would start if turned on now, a repeat that made all its runs starting again.
+   */
+  next_runs: string[]
+  /** A one-time routine that is off after its time: nothing is left to turn on. */
   done: boolean
+  /**
+   * A one-time routine still on after its time whose run has yet to start, as when every stream
+   * was busy. The clock tries again until 12 hours after its time, then records it missed.
+   */
+  waiting: boolean
   /** How many times a scheduled routine comes due on an IST day it runs; null for the others. */
   runs_per_day: number | null
   /** The fields the Automations page's last change replaced, which undo puts back; null for none. */
