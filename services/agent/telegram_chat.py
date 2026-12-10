@@ -14,7 +14,7 @@ from dataclasses import dataclass
 import httpx
 
 from database.agent_db import ChannelAccount
-from services.agent import channels, chat_bridge, media_store
+from services.agent import channels, chat_bridge, chat_markdown, media_store
 from utils.db_sessions import session_cleanup
 from utils.logging import get_logger
 
@@ -107,7 +107,7 @@ def _bot_token() -> str | None:
 
 
 class TelegramMessenger:
-    """Sends a bot's words to one Telegram chat, as plain text."""
+    """Sends a bot's words to one Telegram chat as plain text, laid out for a phone."""
 
     def __init__(self, chat_id: str, client: httpx.Client | None = None) -> None:
         self.chat_id = chat_id
@@ -151,7 +151,7 @@ class TelegramMessenger:
         return True
 
     def say(self, text: str) -> None:
-        for piece in chat_bridge.pieces(text, MESSAGE_CHARS):
+        for piece in chat_markdown.messages(text, MESSAGE_CHARS, chat_markdown.PLAIN):
             self._call("sendMessage", {"chat_id": self.chat_id, "text": piece})
 
     def show(self, media: media_store.Stored) -> bool:
@@ -178,7 +178,7 @@ class TelegramMessenger:
     def ask(self, text: str, token: str, can_approve: bool) -> None:
         approve = {"text": "Approve", "callback_data": f"{APPROVE_PREFIX}{token}"}
         deny = {"text": "Deny", "callback_data": f"{DENY_PREFIX}{token}"}
-        *before, last = chat_bridge.pieces(text, MESSAGE_CHARS) or [""]
+        *before, last = chat_markdown.pieces(text, MESSAGE_CHARS) or [""]
         for piece in before:
             if not self._call("sendMessage", {"chat_id": self.chat_id, "text": piece}):
                 last, can_approve = PART_LOST, False

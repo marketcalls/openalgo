@@ -6,7 +6,9 @@ check-back or a routine run that could not start leaves one saying why, and an
 engine whose safety Test after an update did not pass leaves one saying what to
 do. The page lists them with the unread ones counted, and opening a chat reads
 its lines. Each line also goes out as a bot report, to the alert channels the
-trader routed "Bot reports" to on the /alerts page.
+trader routed "Bot reports" to on the /alerts page. A report carries the
+answer as plain text laid out for a phone, its tables as lines rather than
+pipes, where the page's line is the answer on one line.
 """
 
 from __future__ import annotations
@@ -15,7 +17,7 @@ import re
 
 from database import agent_db
 from events.agent_events import BotReportEvent
-from services.agent import bots, events
+from services.agent import bots, chat_markdown, events
 from utils.event_bus import bus
 from utils.logging import get_logger
 
@@ -28,6 +30,7 @@ ENGINE_ORIGIN = "engine"
 ENGINE_SENDER = "Engine safety test"
 NO_ANSWER = "The turn ended without an answer."
 WAITS = "It waits on your approval of a call in the chat."
+REPORT_CUT = "The rest of the answer is in the chat in OpenAlgo."
 
 _MARKER = re.compile(r"^\[[^\]\n]{1,20}\]\s*")
 
@@ -35,6 +38,12 @@ _MARKER = re.compile(r"^\[[^\]\n]{1,20}\]\s*")
 def _one_line(text: str, limit: int) -> str:
     flat = " ".join(str(text or "").split())
     return flat if len(flat) <= limit else f"{flat[: limit - 3].rstrip()}..."
+
+
+def _report_of(answer: str) -> str:
+    """An answer as a bot report carries it: plain text laid out for a phone, cut between rows."""
+    first, *rest = chat_markdown.messages(answer, PREVIEW_CHARS, chat_markdown.PLAIN) or [""]
+    return f"{first}\n\n{REPORT_CUT}" if rest else first
 
 
 def subject_of(opening: str) -> str:
@@ -57,7 +66,11 @@ def _bot_name(bot_id: int | None, user_id: str) -> str:
 
 
 def _add(
-    user_id: str, bot_id: int | None, conversation_id: int | None, line: agent_db.NewInboxLine
+    user_id: str,
+    bot_id: int | None,
+    conversation_id: int | None,
+    line: agent_db.NewInboxLine,
+    report: str,
 ) -> None:
     if agent_db.add_inbox_line(user_id, bot_id, conversation_id, line) is None:
         return
@@ -70,7 +83,7 @@ def _add(
             kind=line.kind,
             origin=line.origin,
             subject=line.subject,
-            text=line.text,
+            text=report,
         )
     )
 
@@ -93,8 +106,10 @@ def turn_ended(
     """
     try:
         text = _one_line(answer, PREVIEW_CHARS)
+        report = _report_of(answer)
         if paused:
             text = f"{text} {WAITS}".strip()
+            report = f"{report}\n\n{WAITS}".strip()
         _add(
             user_id,
             _bot_of(conversation_id, user_id),
@@ -106,6 +121,7 @@ def turn_ended(
                 text=text or NO_ANSWER,
                 link=link,
             ),
+            report or NO_ANSWER,
         )
     except Exception:
         logger.exception("Could not leave the inbox line of an unattended turn")
@@ -125,6 +141,7 @@ def engine_notice(user_id: str, subject: str, text: str, link: str) -> None:
                 text=_one_line(text, PREVIEW_CHARS),
                 link=link,
             ),
+            text,
         )
     except Exception:
         logger.exception("Could not leave the inbox line of an engine")
@@ -142,16 +159,12 @@ def start_failed(
     try:
         if conversation_id is not None:
             bot_id = _bot_of(conversation_id, user_id)
-        _add(
-            user_id,
-            bot_id,
-            conversation_id,
-            agent_db.NewInboxLine(
-                kind="failed",
-                origin=origin,
-                subject=_one_line(subject, SUBJECT_CHARS),
-                text=_one_line(reason, PREVIEW_CHARS) or "It could not start.",
-            ),
+        line = agent_db.NewInboxLine(
+            kind="failed",
+            origin=origin,
+            subject=_one_line(subject, SUBJECT_CHARS),
+            text=_one_line(reason, PREVIEW_CHARS) or "It could not start.",
         )
+        _add(user_id, bot_id, conversation_id, line, line.text)
     except Exception:
         logger.exception("Could not leave the inbox line of a start that failed")

@@ -3321,10 +3321,11 @@ which `services/whatsapp_bot_service.py` does).
   in, goes to the chat the pairing points at, or to a new chat under the
   pairing's bot, titled from the words. The words are the trader's own,
   stored with no origin as if typed on the page. While the turn runs Telegram
-  shows the bot typing. At its end the answer is sent as plain text, cut into
-  messages of 4,000 characters at line breaks, with any questions the bot
-  asked and their options numbered. A chat still answering gets "still
-  answering" instead of a second turn.
+  shows the bot typing. At its end the answer is sent as plain text laid out
+  for a phone (see **Markdown and tables**), cut into messages of 4,000
+  characters between lines, with any questions the bot asked and their
+  options numbered. A chat still answering gets "still answering" instead of
+  a second turn.
 - **Trading**: a turn from the app trades only when the pairing's switch
   (Agent settings, Chat apps, "Trade from Telegram", off by default) and the
   agent's own trading setting are both on. Each order still waits on the
@@ -3350,6 +3351,24 @@ which `services/whatsapp_bot_service.py` does).
   chat. `/new` starts a new chat with the same bot, and `/stop` stops the
   answer running.
 - Messages from groups, and from accounts not paired, are ignored.
+- **Markdown and tables** (`services/agent/chat_markdown.py`): the agent
+  writes markdown, which neither app draws. On WhatsApp it becomes WhatsApp's
+  own formatting (`*bold*`, a heading as a bold line, `_italic_`,
+  `~strike~`, code in backticks, a code block in a monospace block without
+  its language name); on Telegram, whose agent replies are plain text, the
+  markers are dropped. A link becomes "text (url)" on both. A table on
+  WhatsApp whose padded rows fit 32 characters (a 360 px phone's line,
+  measured by display width) becomes an aligned table in a monospace block:
+  header, a rule of hyphens, text columns to the left and number columns
+  (digits, commas, signs, %, the rupee sign, brackets) to the right. Any other
+  table, and every table on Telegram, whose font is not monospace, becomes
+  lines: a two-column table one `Label: value` line per row, under its header
+  when that says more than "Field" and "Value"; a wider one a block per row,
+  its first cell as the title and a `Header: value` line for each other cell
+  that has a value. A label too long to share a line with its value goes
+  above it, and no value is ever cut. A message ends between table rows and
+  never inside an aligned table or a code block, unless one alone is longer
+  than a message. Approval offers are sent as written.
 
 ### WhatsApp
 
@@ -3372,7 +3391,8 @@ yourself") reaches the agent.
 - **Echoes**: what the device sends to its own account lands in that chat as
   if the trader typed it. The service keeps the SHA-256 of each text it sent
   for ten minutes (`SentTexts`), and a copy coming back is dropped once.
-- **Answers** are sent to the trader's own number, cut into messages of 3,500
+- **Answers** are sent to the trader's own number in WhatsApp's own
+  formatting (see **Markdown and tables**), cut into messages of 3,500
   characters. A linked device shows no typing.
 - **Approvals** are typed: the offer ends with "Reply approve or deny.", or
   "Reply deny." when it lacks an argument, and the next `approve` or `deny`
@@ -3520,7 +3540,11 @@ What the bots did with nobody watching (`services/agent/inbox.py`).
   (`docs/design/57-agent-engines`).
 - **Bot reports**: each line kept is also published as a `BotReportEvent` on
   `agent.report` (`events/agent_events.py`), with the trader's username, the
-  bot's name, the kind, the origin, the subject and the text. It is the "Bot
+  bot's name, the kind, the origin, the subject and the text. A result's text
+  is the answer as plain text laid out for a phone (see **Markdown and
+  tables**), at most 600 characters cut between table rows, then "The rest of
+  the answer is in the chat in OpenAlgo." when cut; the page's line is the
+  answer on one line. It is the "Bot
   reports" group of the alert channels (`docs/alerts.md`): the router makes it
   an alert carrying the username, so Telegram and WhatsApp find the trader
   without an API key, and `formatting.report_message` writes it with no mode

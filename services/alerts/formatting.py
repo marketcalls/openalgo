@@ -90,7 +90,9 @@ class AlertMessage:
 
     Attributes:
         title: The headline, such as "Order Placed".
-        lines: The body, one ``Label: value`` line each, ending with the time.
+        lines: The body, one ``Label: value`` line each, ending with the time. A
+            bot report's answer of several lines follows its label on a line of
+            its own.
         banner: Live or analyze mode. None for the short message sent when the
             event could not be read.
         strategy: The strategy that sent the order, shown above the banner.
@@ -156,7 +158,8 @@ def report_message(report: dict[str, Any], now: datetime | None = None) -> Alert
     if report.get("subject"):
         lines.append(f"Asked: {report['subject']}")
     if report.get("text"):
-        lines.append(f"{'Reason' if kind == 'failed' else 'Answer'}: {report['text']}")
+        label, text = "Reason" if kind == "failed" else "Answer", str(report["text"])
+        lines.append(f"{label}:\n{text}" if "\n" in text else f"{label}: {text}")
     lines.append(time_line)
     return AlertMessage(title=REPORT_TITLES.get(kind, REPORT_TITLES["result"]), lines=tuple(lines))
 

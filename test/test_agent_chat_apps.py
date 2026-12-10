@@ -26,6 +26,7 @@ from services.agent import (
     channel_approvals,
     channels,
     chat_bridge,
+    chat_markdown,
     events,
     live_turns,
     telegram_chat,
@@ -1105,14 +1106,14 @@ class TestTelegramMessages:
     def test_long_answers_are_cut_at_line_breaks(self) -> None:
         text = "\n".join(f"line {n} " + "x" * 90 for n in range(100))
 
-        cut = chat_bridge.pieces(text, telegram_chat.MESSAGE_CHARS)
+        cut = chat_markdown.pieces(text, telegram_chat.MESSAGE_CHARS)
 
         assert all(len(piece) <= telegram_chat.MESSAGE_CHARS for piece in cut)
         assert "\n".join(cut) == text
         assert all(piece.startswith("line ") for piece in cut)
 
     def test_a_line_longer_than_a_message_is_cut_anyway(self) -> None:
-        cut = chat_bridge.pieces("y" * 9000, telegram_chat.MESSAGE_CHARS)
+        cut = chat_markdown.pieces("y" * 9000, telegram_chat.MESSAGE_CHARS)
 
         assert [len(piece) for piece in cut] == [4000, 4000, 1000]
 
@@ -1129,7 +1130,7 @@ class TestTelegramMessages:
         assert posted == [
             (
                 "https://api.telegram.org/bot123:abc/sendMessage",
-                {"chat_id": "42", "text": "Hello *there*"},
+                {"chat_id": "42", "text": "Hello there"},
             ),
             (
                 "https://api.telegram.org/bot123:abc/sendChatAction",
