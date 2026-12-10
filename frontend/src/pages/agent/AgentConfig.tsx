@@ -33,12 +33,17 @@ import { BackupModelRow } from '@/components/agent/config/BackupModelRow'
 import { ChatAppsGroup } from '@/components/agent/config/ChatAppsGroup'
 import { ChatGptSubscriptionPanel } from '@/components/agent/config/ChatGptSubscriptionPanel'
 import { chatGptPanelState } from '@/components/agent/config/chatGptSignIn'
+import { EngineRetestRow } from '@/components/agent/config/EngineRetestRow'
 import { EngineRows } from '@/components/agent/config/EnginesPanel'
+import { McpConnectorPage } from '@/components/agent/config/McpConnectorPage'
 import { McpPanel } from '@/components/agent/config/McpPanel'
 import { MemoryNoticeRow } from '@/components/agent/config/MemoryNoticeRow'
 import { ProviderCatalogPanel } from '@/components/agent/config/ProviderCatalogPanel'
 import { QuickModelRow } from '@/components/agent/config/QuickModelRow'
 import { RegisteredModelsTable } from '@/components/agent/config/RegisteredModelsTable'
+import { SettingsGroup, SettingsItem, StatusLine } from '@/components/agent/config/SettingsList'
+import { ShowUsageRow } from '@/components/agent/config/ShowUsageRow'
+import { SpendLimitRow } from '@/components/agent/config/SpendLimitRow'
 import {
   CONFIG_SECTIONS,
   type ConfigSection,
@@ -46,9 +51,6 @@ import {
   sectionAt,
   sectionPath,
 } from '@/components/agent/config/sections'
-import { SettingsGroup, SettingsItem, StatusLine } from '@/components/agent/config/SettingsList'
-import { ShowUsageRow } from '@/components/agent/config/ShowUsageRow'
-import { SpendLimitRow } from '@/components/agent/config/SpendLimitRow'
 import {
   chatGptStatus,
   modelsStatus,
@@ -167,7 +169,19 @@ function VoiceSection() {
   )
 }
 
-function SectionBody({ slug }: { slug: ConfigSectionSlug }) {
+/** A connector's own page, when the address names one: `/agent/config/connectors/<kind>/<name>`. */
+interface ConnectorAddress {
+  kind: string
+  name: string
+}
+
+function SectionBody({
+  slug,
+  connector,
+}: {
+  slug: ConfigSectionSlug
+  connector: ConnectorAddress | null
+}) {
   switch (slug) {
     case 'models':
       return <ModelsSection />
@@ -175,6 +189,7 @@ function SectionBody({ slug }: { slug: ConfigSectionSlug }) {
       return (
         <SettingsGroup label="Engines">
           <EngineRows />
+          <EngineRetestRow />
           <BackupModelRow />
         </SettingsGroup>
       )
@@ -196,7 +211,11 @@ function SectionBody({ slug }: { slug: ConfigSectionSlug }) {
     case 'chat-apps':
       return <ChatAppsGroup />
     case 'connectors':
-      return <McpPanel />
+      return connector ? (
+        <McpConnectorPage kind={connector.kind} name={connector.name} />
+      ) : (
+        <McpPanel />
+      )
     case 'web-search':
       return <WebSearchSection />
     case 'voice':
@@ -236,8 +255,9 @@ function SectionList({ open }: { open: ConfigSection }) {
 }
 
 export default function AgentConfig() {
-  const { section: asked } = useParams()
-  const open = sectionAt(asked)
+  const { section: asked, kind, name } = useParams()
+  const connector = kind && name ? { kind, name } : null
+  const open = sectionAt(connector ? 'connectors' : asked)
   if (open === null) return <Navigate to="/agent/config" replace />
 
   return (
@@ -261,7 +281,7 @@ export default function AgentConfig() {
           <div key={open.slug} className="min-h-0 flex-1 overflow-y-auto">
             <div className={cn('w-full space-y-8 px-4 py-6 sm:px-8', !open.wide && 'max-w-5xl')}>
               <Section name={open.title}>
-                <SectionBody slug={open.slug} />
+                <SectionBody slug={open.slug} connector={connector} />
               </Section>
             </div>
           </div>

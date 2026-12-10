@@ -21,7 +21,7 @@ from blueprints import agent as agent_routes
 from database import agent_db
 from events.order_events import OrderPlacedEvent, OrderUpdateEvent
 from events.position_events import PositionClosedEvent
-from services.agent import clock_bell, live_turns, routine_calls, routines
+from services.agent import clock_bell, live_turns, routine_calls, routine_limits, routines
 from services.agent import routine_triggers as triggers
 from services.agent.tools.orders import AGENT_STRATEGY
 from services.agent.unattended import TurnStart
@@ -35,6 +35,9 @@ unattended = check_back_tests.unattended
 wait_until = check_back_tests.wait_until
 Starter = routine_tests.Starter
 TASK = "Read the alert and tell me whether to act"
+#: 23:59 IST on Thursday 10 December 2026, and 00:01 IST the next day.
+BEFORE_MIDNIGHT = datetime(2026, 12, 10, 18, 29)
+AFTER_MIDNIGHT = datetime(2026, 12, 10, 18, 31)
 
 
 @pytest.fixture
@@ -200,12 +203,14 @@ class TestChecks:
 
     def test_a_routine_s_trigger_never_changes(self) -> None:
         with pytest.raises(routines.RoutineRefusal, match="set when it is made"):
-            routines.checked({"trigger": "webhook"}, creating=False, trigger="schedule")
+            routines.checked({"trigger": "webhook"}, creating=False, stored={"trigger": "schedule"})
         with pytest.raises(routines.RoutineRefusal, match="Only an event routine"):
-            routines.checked({"event": {"on": "order_filled"}}, creating=False, trigger="schedule")
+            routines.checked(
+                {"event": {"on": "order_filled"}}, creating=False, stored={"trigger": "schedule"}
+            )
 
         assert routines.checked(
-            {"event": {"on": "order_filled"}}, creating=False, trigger="event"
+            {"event": {"on": "order_filled"}}, creating=False, stored={"trigger": "event"}
         ) == {"event": {"on": "order_filled", "symbol": ""}}
 
 
@@ -334,6 +339,96 @@ class TestWebhookCalls:
         status, body = post(routes, token, {"n": 3})
 
         assert status == 429 and body["message"] == routine_calls.LIMITED
+
+    def test_calls_past_the_daily_limit_are_skipped_and_the_trader_is_told_once(
+        self, routes: Any
+    ) -> None:
+        routine, token = made("webhook")
+        agent_db.update_routine(routine, USER, {"ai_runs_per_day": 1})
+        post(routes, token, {"n": 1})
+        routine_calls.start_waiting(Starter())
+
+        first = post(routes, token, {"n": 2})
+        second = post(routes, token, {"n": 3})
+
+        assert first == (429, {"status": "skipped", "message": routine_limits.reason(1)})
+        assert second[0] == 429
+        listing = agent_db.inbox_of(USER)
+        assert listing is not None
+        assert [line["text"] for line in listing.rows if line["kind"] == "failed"] == [
+            routine_limits.notice(1)
+        ]
+
+    def test_a_call_taken_in_before_midnight_counts_once_on_the_day_it_starts(self) -> None:
+        routine, token = made("webhook")
+        agent_db.update_routine(routine, USER, {"ai_runs_per_day": 1})
+        starter = Starter()
+
+        def call(at: datetime) -> tuple[dict[str, Any], int]:
+            return routine_calls.handle_webhook(
+                token, json.dumps({"at": at.isoformat()}).encode(), "application/json", {}, at
+            )
+
+        assert call(BEFORE_MIDNIGHT)[1] == 202
+        assert routine_limits.runs_today(routine, BEFORE_MIDNIGHT) == 1
+        assert routine_calls.start_waiting(starter, AFTER_MIDNIGHT) == 1
+        assert routine_limits.runs_today(routine, AFTER_MIDNIGHT) == 1
+        later = AFTER_MIDNIGHT + timedelta(minutes=1)
+        assert call(later) == (
+            {"status": "skipped", "message": routine_limits.reason(1)},
+            429,
+        )
+        assert routine_calls.start_waiting(starter, later) == 0
+
+        assert len(starter.asked) == 1
+        assert [run["status"] for run in runs(routine)] == ["skipped", "started"]
+
+    def test_a_call_waiting_overnight_holds_its_place_on_the_new_day(self) -> None:
+        routine, token = made("webhook")
+        agent_db.update_routine(routine, USER, {"ai_runs_per_day": 1})
+        body = b'{"alert": "NIFTY"}'
+
+        routine_calls.handle_webhook(token, body, "application/json", {}, BEFORE_MIDNIGHT)
+
+        assert routine_limits.runs_today(routine, AFTER_MIDNIGHT) == 1
+        answer, status = routine_calls.handle_webhook(
+            token, b'{"alert": "BANKNIFTY"}', "application/json", {}, AFTER_MIDNIGHT
+        )
+        assert (status, answer["message"]) == (429, routine_limits.reason(1))
+
+    def test_a_run_taken_in_and_started_the_same_day_counts_once(self) -> None:
+        routine, token = made("webhook")
+        agent_db.update_routine(routine, USER, {"ai_runs_per_day": 2})
+        taken = AFTER_MIDNIGHT
+
+        routine_calls.handle_webhook(token, b'{"n": 1}', "application/json", {}, taken)
+        assert routine_limits.runs_today(routine, taken) == 1
+        routine_calls.start_waiting(Starter(), taken + timedelta(seconds=15))
+
+        assert routine_limits.runs_today(routine, taken + timedelta(minutes=1)) == 1
+        assert [run["status"] for run in runs(routine)] == ["started"]
+
+    def test_a_waiting_run_is_skipped_when_the_day_it_starts_on_is_full(self) -> None:
+        routine, token = made("webhook")
+        agent_db.update_routine(routine, USER, {"ai_runs_per_day": 2})
+        routine_calls.handle_webhook(token, b'{"n": 1}', "application/json", {}, AFTER_MIDNIGHT)
+        routine_calls.start_waiting(Starter(), AFTER_MIDNIGHT)
+        later = AFTER_MIDNIGHT + timedelta(minutes=1)
+        routine_calls.handle_webhook(token, b'{"n": 2}', "application/json", {}, later)
+        agent_db.update_routine(routine, USER, {"ai_runs_per_day": 1})
+        starter = Starter()
+
+        assert routine_calls.start_waiting(starter, later + timedelta(seconds=15)) == 0
+
+        assert starter.asked == []
+        skipped, started = runs(routine)
+        assert (skipped["status"], skipped["outcome"]) == ("skipped", routine_limits.reason(1))
+        assert started["status"] == "started"
+        listing = agent_db.inbox_of(USER)
+        assert listing is not None
+        assert [line["text"] for line in listing.rows if line["kind"] == "failed"] == [
+            routine_limits.notice(1)
+        ]
 
     def test_a_body_declared_too_large_is_refused_before_it_is_read(self, routes: Any) -> None:
         _routine, token = made("webhook")
@@ -730,7 +825,7 @@ class TestRunNow:
         assert wait_until(lambda: not live_turns.busy(chat, USER))
         (opening,) = [row for row in agent_db.list_messages(chat) if row["role"] == "user"]
         assert opening["content"].startswith(
-            "[Routine] Alert desk, a test run from the Routines page."
+            "[Routine] Alert desk, a test run from the Automations page."
         )
         assert "no webhook was called" in opening["content"]
         assert "Do not place, change or cancel any order" in opening["content"]

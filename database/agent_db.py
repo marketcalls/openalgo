@@ -81,9 +81,11 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    and_,
     cast,
     false,
     func,
+    not_,
     or_,
     true,
 )
@@ -152,9 +154,9 @@ MESSAGE_ORIGINS = ("check_back", "routine", "watch")
 
 AUDIT_PHASES = ("attempt", "result", "decision")
 
-#: ``AgUsage.kind``: an answer, a summary of a chat's earlier turns, or noticing what to
-#: remember from them.
-USAGE_KINDS = ("turn", "compaction", "memory")
+#: ``AgUsage.kind``: an answer, a summary of a chat's earlier turns, noticing what to
+#: remember from them, or an engine's safety Test.
+USAGE_KINDS = ("turn", "compaction", "memory", "safety_test")
 
 ENGINE_CONFINEMENTS = ("untested", "confined", "cannot_confine")
 
@@ -663,7 +665,8 @@ class AgInbox(Base):
     (``kind`` ``result``, or ``approval`` when it waits on the trader), and a
     start that failed leaves one too (``failed``). ``conversation_id`` is None
     for a routine run whose chat was removed when it could not start.
-    ``read_at`` is when the trader read it.
+    ``read_at`` is when the trader read it. ``link`` is an OpenAlgo page the
+    line points to, such as a connector that needs a sign-in; null for most.
     """
 
     __tablename__ = "ag_inbox"
@@ -685,6 +688,7 @@ class AgInbox(Base):
         DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
     )
     read_at = Column(DateTime, nullable=True)
+    link = Column(String(200), nullable=True)
 
 
 CHANNEL_KINDS = ("telegram", "whatsapp")
@@ -724,6 +728,10 @@ class AgChannel(Base):
     )
 
 
+#: How many AI runs a routine may start in an IST day unless the trader sets another.
+ROUTINE_AI_RUNS_PER_DAY = 24
+
+
 class AgRoutine(Base):
     """A task a bot does each time its trigger comes, each run in a new chat of its own.
 
@@ -737,12 +745,37 @@ class AgRoutine(Base):
     None is the built-in bot. ``options`` holds the switches its turns ask
     for (``web_search``, ``trading_enabled``, and ``may_trade`` for a
     scheduled routine that trades on its own; see ``routine_trading``).
+    ``kind`` is what a run does: ``ai``, a turn of its bot; ``code``, the
+    Python in ``code`` run in a process of its own, what it prints the result;
+    or ``check``, a check run first that wakes a turn only when it finds
+    something. ``check_spec`` is a check's ``{"type": "code"}``, the Python in
+    ``code``, or ``{"type": "url", "url"}``, a page it reads, and
+    ``check_state`` what that page said when read last, ``{"hash", "text",
+    "at"}``, the text cut to size (see ``routine_kinds``). ``time_limit`` is
+    how many seconds its Python may run; None for the default.
+    ``approved_code`` is the SHA-256 of the code the trader read and confirmed
+    on the Automations page when letting a code routine place orders.
+    ``ai_runs_per_day`` is how many AI runs it may start in an IST day, and
+    ``capped_on`` the IST day (``YYYY-MM-DD``) it last reached that, so the
+    trader is told once a day (see ``routine_limits``). ``runs_left`` counts
+    down a schedule's ``repeat``; None for no end. ``undo`` holds what the
+    Automations page's last change replaced, ``{"before": {field: value},
+    "at": updated_at, "on": enabled after it, "left": runs_left before it}``,
+    until any other change clears it (see ``routine_undo``). ``due_from`` is
+    when a change last turned it on, changed its schedule or restored its
+    archived bot: the clock runs no time from before it, so such a change never
+    brings back a time already passed. None until the first such change.
 
     SECURITY: ``search_words`` are the only words a run's web searches are
     built from, so they hold only what the trader typed: the task typed on the
-    Routines page, or the trader's messages in the chat where a bot set the
+    Automations page, or the trader's messages in the chat where a bot set the
     task. Never a task a model wrote, nor the words of a webhook call or an
     event that started a run.
+
+    SECURITY: a code routine's run may place orders only while ``options``
+    has ``may_trade`` and ``approved_code`` is the digest of ``code`` as it is
+    now, so a change to the code stops its orders until the trader reads the
+    new code and confirms it (``routine_kinds.order_refusal``).
     """
 
     __tablename__ = "ag_routine"
@@ -759,8 +792,24 @@ class AgRoutine(Base):
     webhook_hash = Column(String(64), nullable=True)
     enabled = Column(Boolean, nullable=False, default=True, server_default=true())
     options = Column(JSON, nullable=True)
+    kind = Column(String(10), nullable=False, default="ai", server_default="ai")
+    code = Column(Text, nullable=True)
+    check_spec = Column(JSON, nullable=True)
+    check_state = Column(JSON, nullable=True)
+    time_limit = Column(Integer, nullable=True)
+    approved_code = Column(String(64), nullable=True)
+    ai_runs_per_day = Column(
+        Integer,
+        nullable=False,
+        default=ROUTINE_AI_RUNS_PER_DAY,
+        server_default=str(ROUTINE_AI_RUNS_PER_DAY),
+    )
+    capped_on = Column(String(10), nullable=True)
+    runs_left = Column(Integer, nullable=True)
     failures = Column(Integer, nullable=False, default=0, server_default="0")
     failed_at = Column(DateTime, nullable=True)
+    undo = Column(JSON, nullable=True)
+    due_from = Column(DateTime, nullable=True)
     created_at = Column(
         DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
     )
@@ -780,7 +829,18 @@ class AgRoutineRun(Base):
     ``manual``, ``webhook`` or ``event``. ``status``: ``waiting`` (a call or
     event the clock has yet to start), ``starting``, ``started``, ``failed``,
     ``missed`` or ``skipped``. ``opening`` is a waiting run's first message,
-    kept until it starts.
+    kept until it starts. ``times`` is how many scheduled times a skipped row
+    stands for: times skipped for the same reason one after another share one
+    row, ``first_for`` the first of them and ``scheduled_for`` the newest.
+    ``started_at`` is when a run started, the moment the daily limit charges
+    it to; None before, and for rows from before it was recorded. ``ai`` is
+    whether the run is a turn of the bot, which the daily limit counts: the
+    run of a code routine, and a check that woke nobody, is not. ``ran`` is
+    the status of a code run or a check that finished, with what it printed
+    (``output``, cut to size), the end of what it wrote to stderr
+    (``errors``), how long it took (``duration_ms``) and its order calls
+    (``orders``). Quiet ``ran`` runs one after another share a row, as
+    skipped ones do.
     """
 
     __tablename__ = "ag_routine_run"
@@ -801,6 +861,14 @@ class AgRoutineRun(Base):
     opening = Column(Text, nullable=True)
     conversation_id = Column(Integer, nullable=True)
     outcome = Column(String(300), nullable=True)
+    times = Column(Integer, nullable=False, default=1, server_default="1")
+    first_for = Column(DateTime, nullable=True)
+    started_at = Column(DateTime, nullable=True)
+    ai = Column(Boolean, nullable=False, default=True, server_default=true())
+    output = Column(Text, nullable=True)
+    errors = Column(Text, nullable=True)
+    duration_ms = Column(Integer, nullable=True)
+    orders = Column(JSON, nullable=True)
     created_at = Column(
         DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
     )
@@ -860,8 +928,9 @@ class AgAudit(Base):
 class AgUsage(Base):
     """Append-only record of the tokens and money each answer and summary used.
 
-    One row per streamed answer and per summary of earlier turns; a run that
-    paused for an approval and was resumed has a row for each part.
+    One row per streamed answer, per summary of earlier turns and per engine
+    safety Test, which has no chat; a run that paused for an approval and was
+    resumed has a row for each part.
     ``conversation_id`` has no foreign key for the reason ``ag_audit`` has
     none: deleting or editing a chat must not take what it spent out of the
     month. No text of the conversation is stored here.
@@ -984,6 +1053,17 @@ class AgMcpServer(Base):
     ``config_rev`` moves on every change to the address or a header value, and
     a test counts as current only while ``tested_rev`` equals it, so a test that
     finished after an edit can never switch on the edited connector.
+
+    ``tool_permissions`` maps a tool name to ``allow``, ``ask`` or ``block``
+    for the tools the trader set one by one; a tool not in it takes
+    ``default_permission``, and a null default is ``allow``. Null
+    ``tool_permissions`` is a row from before per-tool permissions, read from
+    the legacy ``trusted_tools`` until the migration converts it: its ticked
+    tools allowed and, for a custom row, the default ``ask``.
+    ``server_info`` is what a custom connector's server said about itself in
+    its last passing test, already cleaned for display. ``auth_method`` is how
+    a custom connector proves who it is (``oauth``, ``header`` or ``none``);
+    null on a row saved before the choice existed.
     """
 
     __tablename__ = "ag_mcp_server"
@@ -1001,6 +1081,10 @@ class AgMcpServer(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     header_names: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     trusted_tools: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    tool_permissions: Mapped[dict[str, str] | None] = mapped_column(JSON, nullable=True)
+    default_permission: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    server_info: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    auth_method: Mapped[str | None] = mapped_column(String(8), nullable=True)
 
     config_rev: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     tested_rev: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -2941,6 +3025,9 @@ def update_bot(
 ) -> tuple[dict | None, str | None]:
     """Change the fields of a bot named in ``values``, already checked.
 
+    Restoring an archived bot sets ``due_from`` on its routines that are on,
+    so none runs a time that passed while it was archived.
+
     Args:
         journal: Turns the bot before and after into the changes to keep, in
             the same transaction as the write.
@@ -2957,6 +3044,10 @@ def update_bot(
             if field in BOT_FIELDS:
                 setattr(row, field, value)
         row.updated_at = utcnow()
+        if before["archived"] and not row.archived:
+            db_session.query(AgRoutine).filter_by(
+                bot_id=bot_id, user_id=user_id, enabled=True
+            ).update({AgRoutine.due_from: row.updated_at}, synchronize_session=False)
         after = bot_to_dict(row)
         if journal is not None:
             changes = journal(before, after)
@@ -4222,6 +4313,7 @@ class NewInboxLine:
     origin: str
     subject: str
     text: str
+    link: str | None = None
 
 
 def inbox_line_to_dict(row: AgInbox) -> dict:
@@ -4235,6 +4327,7 @@ def inbox_line_to_dict(row: AgInbox) -> dict:
         "text": row.text,
         "created_at": _iso(row.created_at),
         "read_at": _iso(row.read_at),
+        "link": row.link,
     }
 
 
@@ -4253,6 +4346,7 @@ def add_inbox_line(
             origin=line.origin,
             subject=line.subject[:200],
             text=line.text,
+            link=line.link[:200] if line.link else None,
         )
         db_session.add(row)
         db_session.flush()
@@ -4377,7 +4471,9 @@ def fail_interrupted_check_backs(outcome: str) -> int:
 
 ROUTINES_PER_BOT = 20
 ROUTINE_NOT_FOUND = "Routine not found"
-ROUTINE_RUN_STATUSES = ("waiting", "starting", "started", "failed", "missed", "skipped")
+ROUTINE_CHANGED_SINCE = "It changed since, so it can't be undone here."
+ROUTINE_RUN_STATUSES = ("waiting", "starting", "started", "ran", "failed", "missed", "skipped")
+ROUTINE_KINDS = ("ai", "code", "check")
 ROUTINE_TRIGGERS = ("schedule", "webhook", "event")
 ROUTINE_RUN_SOURCES = ("schedule", "manual", "webhook", "event")
 #: The run sources an outside call or event starts.
@@ -4388,6 +4484,10 @@ ROUTINE_RUNS_KEPT = 200
 CALL_LIMIT_WINDOW = timedelta(hours=1)
 #: The runs not yet started; trimming the history never takes one.
 OPEN_RUN_STATUSES = ("waiting", "starting")
+#: The runs that count against a routine's daily limit on AI runs.
+AI_RUN_STATUSES = ("waiting", "starting", "started")
+#: How long a run the daily limit counts is kept from trimming: longer than an IST day.
+AI_RUN_WINDOW = timedelta(hours=24)
 
 
 def routine_to_dict(row: AgRoutine) -> dict:
@@ -4403,7 +4503,16 @@ def routine_to_dict(row: AgRoutine) -> dict:
         "has_address": row.webhook_hash is not None,
         "enabled": bool(row.enabled),
         "options": row.options or {},
+        "kind": row.kind or "ai",
+        "code": row.code,
+        "check": row.check_spec if row.kind == "check" else None,
+        "check_read_at": (row.check_state or {}).get("at") if row.kind == "check" else None,
+        "time_limit": row.time_limit,
+        "code_approved": _code_approved(row),
+        "ai_runs_per_day": row.ai_runs_per_day or ROUTINE_AI_RUNS_PER_DAY,
+        "runs_left": row.runs_left,
         "failures": row.failures or 0,
+        "undo": sorted(row.undo["before"]) if row.undo else None,
         "created_at": _iso(row.created_at),
         "updated_at": _iso(row.updated_at),
     }
@@ -4419,8 +4528,27 @@ def routine_run_to_dict(row: AgRoutineRun) -> dict:
         "source": row.source or ("manual" if row.manual else "schedule"),
         "conversation_id": row.conversation_id,
         "outcome": row.outcome,
+        "times": row.times or 1,
+        "first_for": _iso(row.first_for),
+        "started_at": _iso(row.started_at),
+        "ai": row.ai is not False,
+        "output": row.output,
+        "errors": row.errors,
+        "duration_ms": row.duration_ms,
+        "orders": row.orders or [],
         "created_at": _iso(row.created_at),
     }
+
+
+def code_digest(code: str | None) -> str | None:
+    """The SHA-256 of a routine's code, as ``approved_code`` keeps it; None for none."""
+    if not code:
+        return None
+    return hashlib.sha256(code.encode("utf-8")).hexdigest()
+
+
+def _code_approved(row: AgRoutine) -> bool:
+    return row.approved_code is not None and code_digest(row.code) == row.approved_code
 
 
 def _owned_routine(routine_id: int, user_id: str) -> AgRoutine | None:
@@ -4461,13 +4589,41 @@ def get_routine(routine_id: int, user_id: str) -> dict | None:
         return None
 
 
+def shown_routine(routine_id: int, user_id: str | None, bot_id: int | None) -> dict | None:
+    """A routine of ``user_id``'s bot ``bot_id`` as an approval card names it.
+
+    None when it is another user's or another bot's, gone, or unread, or when
+    the owner is unknown, so a card never shows a routine the chat may not touch.
+    """
+    if not user_id:
+        return None
+    try:
+        row = _owned_routine(routine_id, user_id)
+        if row is None or row.bot_id != bot_id:
+            return None
+        return routine_to_dict(row)
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read routine %s for its approval card", routine_id)
+        return None
+
+
+def chat_owner(conversation_id: object) -> tuple[str | None, int | None]:
+    """The user and bot of a chat; ``(None, None)`` when it is gone or cannot be read."""
+    if isinstance(conversation_id, str) and conversation_id.isdigit():
+        conversation_id = int(conversation_id)
+    return _owner(conversation_id)
+
+
 def create_routine(
     user_id: str, bot_id: int | None, values: Mapping[str, Any]
 ) -> tuple[dict | None, str | None]:
     """Store a routine of ``values``, already checked.
 
-    ``values``: name, task, trigger, schedule or event, enabled, options, and
-    ``webhook_hash`` for a webhook routine.
+    ``values``: name, task, trigger, schedule or event, enabled, options,
+    ``ai_runs_per_day`` and ``runs_left``, ``webhook_hash`` for a webhook
+    routine, and ``kind`` with its ``code``, ``check_spec``, ``time_limit``
+    and ``approved_code``.
 
     Returns:
         ``(payload, error)``. Exactly one of the two is not None.
@@ -4492,6 +4648,13 @@ def create_routine(
             webhook_hash=values.get("webhook_hash"),
             enabled=bool(values.get("enabled", True)),
             options=dict(values.get("options") or {}) or None,
+            kind=values.get("kind", "ai"),
+            code=values.get("code"),
+            check_spec=values.get("check_spec"),
+            time_limit=values.get("time_limit"),
+            approved_code=values.get("approved_code"),
+            ai_runs_per_day=values.get("ai_runs_per_day", ROUTINE_AI_RUNS_PER_DAY),
+            runs_left=values.get("runs_left"),
         )
         db_session.add(row)
         db_session.commit()
@@ -4502,10 +4665,56 @@ def create_routine(
         return None, "Could not store the routine"
 
 
+_ROUTINE_FIELDS = (
+    "name",
+    "task",
+    "search_words",
+    "schedule",
+    "event",
+    "enabled",
+    "options",
+    "ai_runs_per_day",
+    "runs_left",
+    "code",
+    "check_spec",
+    "time_limit",
+    "approved_code",
+)
+_UNDOABLE_FIELDS = (
+    "name",
+    "task",
+    "search_words",
+    "schedule",
+    "event",
+    "enabled",
+    "options",
+    "ai_runs_per_day",
+    "code",
+    "check_spec",
+    "time_limit",
+    "approved_code",
+)
+
+
 def update_routine(
-    routine_id: int, user_id: str, values: Mapping[str, Any]
+    routine_id: int, user_id: str, values: Mapping[str, Any], *, undoable: bool = False
 ) -> tuple[dict | None, str | None]:
     """Change a routine's fields in ``values``, already checked; any change ends a run of failures.
+
+    A schedule sent unchanged keeps the runs it has left, and turning on a
+    routine whose schedule made all its runs starts them again. A request that
+    changes nothing writes nothing, so what undo holds stays.
+
+    Args:
+        routine_id: The routine.
+        user_id: Its owner.
+        values: The checked fields to set, and ``due_from``, the moment the
+            change is asked, kept when it turns the routine on or changes its
+            schedule.
+        undoable: Keep the fields this change replaces that a person edits,
+            so the Automations page can put them back, with whether the change
+            left the routine on and the runs it had left before it, which undo
+            compares and never writes back. Any other change forgets them.
 
     Returns:
         ``(payload, error)``: :data:`ROUTINE_NOT_FOUND` for no such routine.
@@ -4514,26 +4723,142 @@ def update_routine(
         row = _owned_routine(routine_id, user_id)
         if row is None:
             return None, ROUTINE_NOT_FOUND
-        for field in (
-            "name",
-            "task",
-            "search_words",
-            "schedule",
-            "event",
-            "enabled",
-            "options",
-        ):
+        if "schedule" in values and values["schedule"] == row.schedule:
+            values = {key: value for key, value in values.items() if key != "runs_left"}
+        before = {field: getattr(row, field) for field in _ROUTINE_FIELDS}
+        for field in _ROUTINE_FIELDS:
             if field in values:
                 setattr(row, field, values[field])
+        if values.get("enabled") is True and row.runs_left == 0 and "runs_left" not in values:
+            row.runs_left = (row.schedule or {}).get("repeat") or None
+        changed = {field for field in _ROUTINE_FIELDS if getattr(row, field) != before[field]}
+        if not changed:
+            db_session.rollback()
+            return routine_to_dict(row), None
+        if row.enabled and (not before["enabled"] or "schedule" in changed):
+            row.due_from = values.get("due_from") or utcnow()
+        if "check_spec" in changed:
+            row.check_state = None
+        replaced = {field: before[field] for field in _UNDOABLE_FIELDS if field in changed}
         row.failures = 0
         row.failed_at = None
         row.updated_at = utcnow()
+        row.undo = (
+            {
+                "before": replaced,
+                "at": _iso(row.updated_at),
+                "on": row.enabled,
+                "left": before["runs_left"],
+            }
+            if undoable and replaced
+            else None
+        )
         db_session.commit()
         return routine_to_dict(row), None
     except Exception:
         db_session.rollback()
         logger.exception("Could not change routine %s", routine_id)
         return None, "Could not change the routine"
+
+
+def routine_undo(routine_id: int, user_id: str) -> tuple[dict | None, dict | None]:
+    """``(routine, undo)``: the routine and what the page's last change replaced, or None."""
+    try:
+        row = _owned_routine(routine_id, user_id)
+        if row is None:
+            return None, None
+        return routine_to_dict(row), row.undo
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read routine %s", routine_id)
+        return None, None
+
+
+def undoable_before(undo: Mapping[str, Any]) -> dict[str, Any]:
+    """The fields a page change replaced that undo may write back."""
+    return {field: value for field, value in undo["before"].items() if field in _UNDOABLE_FIELDS}
+
+
+def scheduled_runs_since(routine_id: int, since: datetime) -> int | None:
+    """How many of a routine's due times the clock took since ``since``; None when unread."""
+    try:
+        return int(
+            db_session.query(func.count(AgRoutineRun.id))
+            .filter(
+                AgRoutineRun.routine_id == routine_id,
+                AgRoutineRun.source == "schedule",
+                AgRoutineRun.created_at >= since.astimezone(UTC).replace(tzinfo=None),
+            )
+            .scalar()
+            or 0
+        )
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not count the runs of routine %s", routine_id)
+        return None
+
+
+def undo_routine_change(
+    routine_id: int,
+    user_id: str,
+    undo: Mapping[str, Any],
+    values: Mapping[str, Any],
+    *,
+    enabled: bool,
+    runs_left: int | None,
+) -> tuple[dict | None, str | None]:
+    """Write ``values`` back, only while the routine is as ``undo``'s change left it.
+
+    The write is one compare-and-set on ``updated_at``, a kept ``undo`` and the
+    switch and runs left as the caller read them, so neither a change nor a run
+    the clock counts after the read is ever overwritten. ``values`` may carry
+    ``due_from``, the moment undo is asked, kept when it turns the routine on
+    or puts back a schedule.
+
+    Returns:
+        ``(payload, error)``: :data:`ROUTINE_CHANGED_SINCE` when it changed since.
+    """
+    try:
+        written = {field: value for field, value in values.items() if field in _ROUTINE_FIELDS}
+        if "schedule" in written or written.get("enabled") is True:
+            written["due_from"] = values.get("due_from") or utcnow()
+        if "check_spec" in written:
+            written["check_state"] = None
+        changed_at = datetime.fromisoformat(undo["at"]).replace(tzinfo=None)
+        left_as_read = (
+            AgRoutine.runs_left.is_(None) if runs_left is None else AgRoutine.runs_left == runs_left
+        )
+        restored = (
+            db_session.query(AgRoutine)
+            .filter(
+                AgRoutine.id == routine_id,
+                AgRoutine.user_id == user_id,
+                AgRoutine.undo.isnot(None),
+                AgRoutine.updated_at == changed_at,
+                AgRoutine.enabled.is_(enabled),
+                left_as_read,
+            )
+            .update(
+                {
+                    **{getattr(AgRoutine, field): value for field, value in written.items()},
+                    AgRoutine.undo: None,
+                    AgRoutine.failures: 0,
+                    AgRoutine.failed_at: None,
+                    AgRoutine.updated_at: utcnow(),
+                },
+                synchronize_session=False,
+            )
+        )
+        if restored != 1:
+            db_session.rollback()
+            return None, ROUTINE_CHANGED_SINCE
+        db_session.commit()
+        row = _owned_routine(routine_id, user_id)
+        return (routine_to_dict(row), None) if row is not None else (None, ROUTINE_NOT_FOUND)
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not undo the change to routine %s", routine_id)
+        return None, "Could not undo the change"
 
 
 def routine_search_words(routine_id: int, user_id: str) -> str:
@@ -4580,9 +4905,11 @@ class ScheduledRoutine:
     created_at: datetime
     #: The newest scheduled time it has a run for; None before its first.
     last_scheduled: datetime | None
-    #: The chat of its newest run that started, to keep two from overlapping.
-    last_chat: int | None
     search_words: str = ""
+    ai_runs_per_day: int = ROUTINE_AI_RUNS_PER_DAY
+    #: When a change last turned it on or changed its schedule; see :class:`AgRoutine`.
+    due_from: datetime | None = None
+    kind: str = "ai"
 
 
 def _live_bot() -> Any:
@@ -4611,6 +4938,7 @@ def scheduled_routines() -> list[ScheduledRoutine]:
             .filter(
                 AgRoutine.enabled.is_(True),
                 AgRoutine.trigger == "schedule",
+                or_(AgRoutine.runs_left.is_(None), AgRoutine.runs_left > 0),
                 _live_bot(),
             )
             .all()
@@ -4622,7 +4950,6 @@ def scheduled_routines() -> list[ScheduledRoutine]:
                 .filter(AgRoutineRun.routine_id == row.id, AgRoutineRun.manual.is_(False))
                 .scalar()
             )
-            chat = _last_chat(row.id)
             found.append(
                 ScheduledRoutine(
                     id=row.id,
@@ -4636,8 +4963,10 @@ def scheduled_routines() -> list[ScheduledRoutine]:
                     failed_at=row.failed_at,
                     created_at=row.created_at,
                     last_scheduled=last,
-                    last_chat=chat,
                     search_words=row.search_words or "",
+                    ai_runs_per_day=row.ai_runs_per_day or ROUTINE_AI_RUNS_PER_DAY,
+                    due_from=row.due_from,
+                    kind=row.kind or "ai",
                 )
             )
         return found
@@ -4674,11 +5003,13 @@ def claim_routine_run(
     source: str | None = None,
     delivery: str | None = None,
     opening: str | None = None,
+    ai: bool = True,
 ) -> int | None:
     """Record a routine's run for ``scheduled_for``.
 
     Only a schedule's run is held to its time; any other is recorded just after
-    the routine's newest run when one already has that time.
+    the routine's newest run when one already has that time. ``ai`` is whether
+    it is a turn of the bot; see :class:`AgRoutineRun`.
 
     Returns:
         The run's id; None when that schedule time, or that ``delivery``, already has one.
@@ -4701,6 +5032,7 @@ def claim_routine_run(
             delivery=delivery[:80] if delivery else None,
             opening=opening,
             outcome=outcome[:300] if outcome else None,
+            ai=ai,
         )
         db_session.add(row)
         db_session.commit()
@@ -4728,27 +5060,44 @@ def _trim_runs(routine_id: int) -> None:
         )
         if kept is None:
             return
-        counted_since = datetime.now(UTC).replace(tzinfo=None) - CALL_LIMIT_WINDOW
+        now = datetime.now(UTC).replace(tzinfo=None)
         last_started = (
             db_session.query(func.max(AgRoutineRun.id))
             .filter(AgRoutineRun.routine_id == routine_id, AgRoutineRun.status == "started")
             .scalar()
+        )
+        counted_for_the_hour = and_(
+            AgRoutineRun.status != "skipped",
+            AgRoutineRun.source.in_(CALLED_SOURCES),
+            AgRoutineRun.created_at >= now - CALL_LIMIT_WINDOW,
+        )
+        counted_for_the_day = and_(
+            AgRoutineRun.status.in_(AI_RUN_STATUSES),
+            AgRoutineRun.ai.is_not(False),
+            AgRoutineRun.source != "manual",
+            _started_or_made() >= now - AI_RUN_WINDOW,
         )
         db_session.query(AgRoutineRun).filter(
             AgRoutineRun.routine_id == routine_id,
             AgRoutineRun.id <= kept,
             AgRoutineRun.id != (last_started or 0),
             AgRoutineRun.status.notin_(OPEN_RUN_STATUSES),
-            or_(
-                AgRoutineRun.status == "skipped",
-                AgRoutineRun.source.notin_(CALLED_SOURCES),
-                AgRoutineRun.created_at < counted_since,
-            ),
+            not_(or_(counted_for_the_hour, counted_for_the_day)),
         ).delete(synchronize_session=False)
         db_session.commit()
     except Exception:
         db_session.rollback()
         logger.exception("Could not trim the runs of routine %s", routine_id)
+
+
+@dataclass(frozen=True, slots=True)
+class RunReport:
+    """What a code run or a check printed and did; see :class:`AgRoutineRun`."""
+
+    output: str = ""
+    errors: str = ""
+    duration_ms: int | None = None
+    orders: tuple[dict[str, Any], ...] = ()
 
 
 def settle_routine_run(
@@ -4758,19 +5107,35 @@ def settle_routine_run(
     *,
     conversation_id: int | None = None,
     outcome: str | None = None,
-) -> None:
-    """Record how a run went, and keep its routine's count of failures in a row."""
+    started_at: datetime | None = None,
+    report: RunReport | None = None,
+) -> int:
+    """Record how a run went, and keep its routine's count of failures in a row.
+
+    Returns:
+        The routine's failures in a row after it; 0 when it could not be read.
+    """
     if status not in ROUTINE_RUN_STATUSES:
         raise ValueError(f"Unknown routine run status {status!r}")
+    settled: dict[Any, Any] = {
+        AgRoutineRun.status: status,
+        AgRoutineRun.conversation_id: conversation_id,
+        AgRoutineRun.outcome: outcome[:300] if outcome else None,
+        AgRoutineRun.opening: None,
+        AgRoutineRun.started_at: started_at,
+    }
+    if report is not None:
+        settled.update(
+            {
+                AgRoutineRun.output: report.output or None,
+                AgRoutineRun.errors: report.errors or None,
+                AgRoutineRun.duration_ms: report.duration_ms,
+                AgRoutineRun.orders: list(report.orders) or None,
+            }
+        )
     try:
         db_session.query(AgRoutineRun).filter(AgRoutineRun.id == run_id).update(
-            {
-                AgRoutineRun.status: status,
-                AgRoutineRun.conversation_id: conversation_id,
-                AgRoutineRun.outcome: outcome[:300] if outcome else None,
-                AgRoutineRun.opening: None,
-            },
-            synchronize_session=False,
+            settled, synchronize_session=False
         )
         failed = status == "failed"
         db_session.query(AgRoutine).filter(AgRoutine.id == routine_id).update(
@@ -4780,10 +5145,135 @@ def settle_routine_run(
             },
             synchronize_session=False,
         )
+        failures = db_session.query(AgRoutine.failures).filter(AgRoutine.id == routine_id).scalar()
         db_session.commit()
+        return int(failures or 0)
     except Exception:
         db_session.rollback()
         logger.exception("Could not record how run %s went", run_id)
+        return 0
+
+
+def fold_quiet_run(run_id: int, routine_id: int) -> None:
+    """Join a scheduled run that finished quietly to the quiet run just before it.
+
+    A quiet run is ``ran`` with no chat and no order call. When the routine's
+    run before this one is a scheduled quiet run with the same outcome, that
+    row takes this one's time and what it printed, and counts one more time;
+    this one goes. A check every minute that finds nothing adds one row, not
+    hundreds.
+    """
+    try:
+        run = db_session.query(AgRoutineRun).filter(AgRoutineRun.id == run_id).first()
+        if run is None or not _quiet(run):
+            db_session.rollback()
+            return
+        before = (
+            db_session.query(AgRoutineRun)
+            .filter(AgRoutineRun.routine_id == routine_id, AgRoutineRun.id < run_id)
+            .order_by(AgRoutineRun.id.desc())
+            .first()
+        )
+        if before is None or not _quiet(before) or before.outcome != run.outcome:
+            db_session.rollback()
+            return
+        moved = {
+            "scheduled_for": run.scheduled_for,
+            "output": run.output,
+            "errors": run.errors,
+            "duration_ms": run.duration_ms,
+        }
+        db_session.delete(run)
+        db_session.flush()
+        before.first_for = before.first_for or before.scheduled_for
+        before.times = (before.times or 1) + 1
+        for field, value in moved.items():
+            setattr(before, field, value)
+        db_session.commit()
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not join run %s to the one before it", run_id)
+
+
+def _quiet(run: AgRoutineRun) -> bool:
+    return (
+        run.status == "ran"
+        and run.source == "schedule"
+        and run.conversation_id is None
+        and not run.orders
+    )
+
+
+def wake_routine_run(run_id: int, report: RunReport) -> None:
+    """Record that a check's run woke the bot, so the daily limit counts it, and what it found."""
+    try:
+        db_session.query(AgRoutineRun).filter(AgRoutineRun.id == run_id).update(
+            {
+                AgRoutineRun.ai: True,
+                AgRoutineRun.output: report.output or None,
+                AgRoutineRun.errors: report.errors or None,
+                AgRoutineRun.duration_ms: report.duration_ms,
+            },
+            synchronize_session=False,
+        )
+        db_session.commit()
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not mark run %s as a turn of the bot", run_id)
+
+
+@dataclass(frozen=True, slots=True)
+class RoutineWork:
+    """What a code run or a check needs of its routine, read when it runs."""
+
+    id: int
+    user_id: str
+    bot_id: int | None
+    kind: str
+    code: str
+    check_spec: dict[str, Any]
+    check_state: dict[str, Any]
+    time_limit: int | None
+    options: dict[str, Any]
+    code_approved: bool
+
+
+def routine_work(routine_id: int) -> RoutineWork | None:
+    """A code or check routine as its run reads it; None when it is gone or unread."""
+    try:
+        row = db_session.query(AgRoutine).filter(AgRoutine.id == routine_id).first()
+        if row is None:
+            return None
+        return RoutineWork(
+            id=row.id,
+            user_id=row.user_id,
+            bot_id=row.bot_id,
+            kind=row.kind or "ai",
+            code=row.code or "",
+            check_spec=dict(row.check_spec or {}),
+            check_state=dict(row.check_state or {}),
+            time_limit=row.time_limit,
+            options=dict(row.options or {}),
+            code_approved=_code_approved(row),
+        )
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read routine %s for its run", routine_id)
+        return None
+
+
+def save_check_state(routine_id: int, url: str, state: Mapping[str, Any]) -> None:
+    """Keep what a routine's page said, while it still watches ``url``."""
+    try:
+        row = db_session.query(AgRoutine).filter(AgRoutine.id == routine_id).first()
+        if row is None or (row.check_spec or {}).get("url") != url:
+            db_session.rollback()
+            return
+        row.check_state = dict(state)
+        db_session.commit()
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not keep what the page of routine %s said", routine_id)
 
 
 def release_routine_run(run_id: int) -> None:
@@ -4798,16 +5288,151 @@ def release_routine_run(run_id: int) -> None:
         logger.exception("Could not give back run %s", run_id)
 
 
-def finish_once_routine(routine_id: int) -> None:
-    """Turn off a one-time routine once its time has had its run."""
+_FINISH_TRIES = 3
+
+
+def finish_once_routine(routine_id: int, ran: Mapping[str, Any]) -> bool:
+    """Turn off a one-time routine once its time has had its run, while ``ran`` is still its schedule.
+
+    A change that gives it a new time while that run starts is kept: the
+    switch is written by a compare-and-set on ``updated_at`` with the schedule
+    as read, and read again when a change lands in between.
+
+    Returns:
+        Whether it was turned off.
+    """
     try:
-        db_session.query(AgRoutine).filter(AgRoutine.id == routine_id).update(
-            {AgRoutine.enabled: False}, synchronize_session=False
-        )
-        db_session.commit()
+        for _ in range(_FINISH_TRIES):
+            row = db_session.query(AgRoutine).filter(AgRoutine.id == routine_id).first()
+            if row is None or row.schedule != ran:
+                db_session.rollback()
+                return False
+            turned_off = (
+                db_session.query(AgRoutine)
+                .filter(AgRoutine.id == routine_id, AgRoutine.updated_at == row.updated_at)
+                .update({AgRoutine.enabled: False}, synchronize_session=False)
+            )
+            db_session.commit()
+            if turned_off == 1:
+                return True
+        logger.warning("Routine %s kept changing, so its run left it on", routine_id)
+        return False
     except Exception:
         db_session.rollback()
         logger.exception("Could not turn off routine %s", routine_id)
+        return False
+
+
+def spend_routine_run(routine_id: int) -> None:
+    """Count down a routine's runs left after a scheduled run started; the last turns it off."""
+    try:
+        db_session.query(AgRoutine).filter(
+            AgRoutine.id == routine_id, AgRoutine.runs_left > 0
+        ).update({AgRoutine.runs_left: AgRoutine.runs_left - 1}, synchronize_session=False)
+        db_session.query(AgRoutine).filter(
+            AgRoutine.id == routine_id, AgRoutine.runs_left == 0
+        ).update({AgRoutine.enabled: False}, synchronize_session=False)
+        db_session.commit()
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not count down the runs of routine %s", routine_id)
+
+
+def skip_routine_time(
+    routine_id: int, user_id: str, scheduled_for: datetime, outcome: str
+) -> int | None:
+    """Record a scheduled time that did not run, and why.
+
+    When the routine's newest run is a scheduled time skipped for the same
+    reason, this time joins it: a routine every minute behind a long run, or
+    past its daily limit, adds one row and not hundreds.
+
+    Returns:
+        The run's id; None when the time could not be recorded.
+    """
+    outcome = outcome[:300]
+    try:
+        newest = (
+            db_session.query(AgRoutineRun)
+            .filter(AgRoutineRun.routine_id == routine_id)
+            .order_by(AgRoutineRun.id.desc())
+            .first()
+        )
+        joins = (
+            newest is not None
+            and newest.status == "skipped"
+            and newest.source == "schedule"
+            and newest.outcome == outcome
+            and newest.scheduled_for < scheduled_for
+        )
+        if not joins:
+            return claim_routine_run(routine_id, user_id, scheduled_for, "skipped", outcome=outcome)
+        newest.first_for = newest.first_for or newest.scheduled_for
+        newest.scheduled_for = scheduled_for
+        newest.times = (newest.times or 1) + 1
+        db_session.commit()
+        return int(newest.id)
+    except IntegrityError:
+        db_session.rollback()
+        return None
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not record a skipped time of routine %s", routine_id)
+        return None
+
+
+def _started_or_made() -> Any:
+    return func.coalesce(AgRoutineRun.started_at, AgRoutineRun.created_at)
+
+
+def ai_runs_since(routine_id: int, since: datetime, *, waiting: bool = True) -> int | None:
+    """How many AI runs of a routine count against the day that began at ``since``.
+
+    A run counts on the day it started. With ``waiting``, so do the runs
+    waiting or starting, whenever they came: each holds its place until it
+    starts, and is then charged to the day it starts on. Run now never counts,
+    nor does a run that is not a turn of the bot (``AgRoutineRun.ai``).
+
+    Returns:
+        The count; None when it could not be read.
+    """
+    started = and_(AgRoutineRun.status == "started", _started_or_made() >= since)
+    counted = or_(started, AgRoutineRun.status.in_(OPEN_RUN_STATUSES)) if waiting else started
+    try:
+        return int(
+            db_session.query(func.count(AgRoutineRun.id))
+            .filter(
+                AgRoutineRun.routine_id == routine_id,
+                AgRoutineRun.source != "manual",
+                AgRoutineRun.ai.is_not(False),
+                counted,
+            )
+            .scalar()
+            or 0
+        )
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not count the AI runs of routine %s", routine_id)
+        return None
+
+
+def mark_routine_capped(routine_id: int, day: str) -> bool:
+    """Note that a routine reached its daily limit on ``day``; True only for the first note that day."""
+    try:
+        noted = (
+            db_session.query(AgRoutine)
+            .filter(
+                AgRoutine.id == routine_id,
+                or_(AgRoutine.capped_on.is_(None), AgRoutine.capped_on != day),
+            )
+            .update({AgRoutine.capped_on: day}, synchronize_session=False)
+        )
+        db_session.commit()
+        return bool(noted)
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not note the daily limit of routine %s", routine_id)
+        return False
 
 
 def routine_runs(routine_id: int, user_id: str, limit: int = 50) -> list[dict] | None:
@@ -4871,6 +5496,8 @@ class CalledRoutine:
     trigger: str
     event: dict[str, Any]
     enabled: bool
+    ai_runs_per_day: int = ROUTINE_AI_RUNS_PER_DAY
+    kind: str = "ai"
 
 
 def _called(row: AgRoutine) -> CalledRoutine:
@@ -4883,6 +5510,8 @@ def _called(row: AgRoutine) -> CalledRoutine:
         trigger=row.trigger or "schedule",
         event=dict(row.event or {}),
         enabled=bool(row.enabled),
+        ai_runs_per_day=row.ai_runs_per_day or ROUTINE_AI_RUNS_PER_DAY,
+        kind=row.kind or "ai",
     )
 
 
@@ -4946,6 +5575,7 @@ def set_routine_webhook(routine_id: int, user_id: str, digest: str) -> tuple[boo
             return False, "Only a webhook routine has an address."
         row.webhook_hash = digest
         row.updated_at = utcnow()
+        row.undo = None
         db_session.commit()
         return True, None
     except Exception:
@@ -5045,6 +5675,8 @@ class WaitingRun:
     bot_live: bool
     #: The routine's own, never words from the call or event.
     search_words: str = ""
+    ai_runs_per_day: int = ROUTINE_AI_RUNS_PER_DAY
+    kind: str = "ai"
 
 
 def waiting_routine_runs() -> list[WaitingRun]:
@@ -5080,6 +5712,8 @@ def waiting_routine_runs() -> list[WaitingRun]:
                 enabled=bool(routine.enabled),
                 bot_live=routine.bot_id not in archived,
                 search_words=routine.search_words or "",
+                ai_runs_per_day=routine.ai_runs_per_day or ROUTINE_AI_RUNS_PER_DAY,
+                kind=routine.kind or "ai",
             )
             for run, routine in rows
         ]

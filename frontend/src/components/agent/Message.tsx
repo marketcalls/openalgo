@@ -22,7 +22,9 @@
  *   `<img>` tags. An image URL is an exfiltration channel: a model steered by
  *   injected content embeds a secret in a URL and the browser fetches it to
  *   the attacker's host without anybody clicking anything. This module feeds
- *   tool output back into the context, so it is exposed to exactly that.
+ *   tool output back into the context, so it is exposed to exactly that. The
+ *   images and videos a connector made are shown by `MediaItems` instead, from
+ *   this server only, and never from an address in the model's text.
  *
  * Streaming, and why the fence matters
  * ------------------------------------
@@ -60,9 +62,11 @@ import type { ConfirmRequirement, MessageOrigin } from '@/api/agent'
 import { isMcpActionRequirement } from '@/api/agentMcp'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { isRoutineCodeRequirement, isRoutineResumeRequirement } from '@/lib/agent/automations'
 import type { AgentEngineRequest } from '@/lib/agent/engineRequests'
 import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
-import { openingParts } from '@/lib/agent/openings'
+import { turnMedia } from '@/lib/agent/media'
+import { CODE_OUTPUT, openingParts } from '@/lib/agent/openings'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { cn } from '@/lib/utils'
@@ -73,9 +77,11 @@ import { CodeArtifact } from './CodeArtifact'
 import { CompactionDivider, EngineCompactionNote } from './CompactionNote'
 import { EngineRequestCard } from './EngineRequestCard'
 import { McpActionRequest } from './McpActionRequest'
+import { MediaItems } from './MediaItems'
 import { MessageActions } from './MessageActions'
 import { MessageEditor } from './MessageEditor'
 import { QuestionCard } from './QuestionCard'
+import { RoutineCodeRequest, RoutineResumeRequest } from './RoutineCodeRequest'
 import { ToolTimeline } from './ToolTimeline'
 import { UsageBadge } from './UsageBadge'
 import { VizBlock } from './viz/VizBlock'
@@ -440,6 +446,18 @@ function PendingConfirm({
               key={requirement.id || requirement.tool_call_id}
               args={requirement.args ?? {}}
             />
+          ) : isRoutineCodeRequirement(requirement) ? (
+            <RoutineCodeRequest
+              key={requirement.id || requirement.tool_call_id}
+              args={requirement.args ?? {}}
+              missing={requirement.missing ?? []}
+            />
+          ) : isRoutineResumeRequirement(requirement) ? (
+            <RoutineResumeRequest
+              key={requirement.id || requirement.tool_call_id}
+              args={requirement.args ?? {}}
+              missing={requirement.missing ?? []}
+            />
           ) : (
             <RequestedCall
               key={requirement.id || requirement.tool_call_id}
@@ -521,6 +539,7 @@ export const Message = memo(function Message({
     () => splitTurn(split?.closed ?? '', message.viz, message.engineRequests),
     [split?.closed, message.viz, message.engineRequests]
   )
+  const media = useMemo(() => turnMedia(message.tools), [message.tools])
 
   if (message.role === 'compaction') {
     return (
@@ -535,7 +554,8 @@ export const Message = memo(function Message({
 
   if (message.role === 'user' && message.origin) {
     const Icon = OPENING_ICONS[message.origin]
-    const { line, detail } = openingParts(message.origin, message.content)
+    const { line, detail, source } = openingParts(message.origin, message.content)
+    const printed = source === CODE_OUTPUT
     return (
       <div
         className={cn('px-4 text-xs text-muted-foreground', className)}
@@ -546,8 +566,10 @@ export const Message = memo(function Message({
           <span className="min-w-0 break-words">{line}</span>
         </div>
         {detail ? (
-          <details className="mx-auto mt-1 max-w-[85%]">
-            <summary className="cursor-pointer text-center">What started it</summary>
+          <details className="mx-auto mt-1 max-w-[85%]" open={printed}>
+            <summary className="cursor-pointer text-center">
+              {printed ? 'What its code printed' : 'What started it'}
+            </summary>
             <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted/60 p-2 font-mono text-[11px]">
               {detail}
             </pre>
@@ -635,6 +657,7 @@ export const Message = memo(function Message({
       {split?.hasOpenFence && (
         <CodeArtifact code={split.openCode} language={split.openLanguage} streaming />
       )}
+      <MediaItems items={media} />
       {presence && (
         <TurnPresence
           look={{ color: mascotColor, faceColor: mascotFace, shape: mascotShape }}

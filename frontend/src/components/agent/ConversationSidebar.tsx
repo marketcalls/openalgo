@@ -45,6 +45,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertCircle,
+  CalendarClock,
   ChevronRight,
   Loader2,
   PanelLeftClose,
@@ -53,6 +54,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Link } from 'react-router'
 import {
   type AgentSurface,
   agentErrorMessage,
@@ -78,6 +80,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { automationsPath } from '@/lib/agent/automations'
 import { hydrateMessages } from '@/lib/agent/hydrate'
 import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
 import type { MemoryBot } from '@/lib/agent/memory'
@@ -420,6 +423,19 @@ export function ConversationSidebar({
       </div>
 
       <InboxButton bots={botListing} busy={busy} onOpenChat={(id) => void handleOpen(id)} />
+      <div className="shrink-0 px-2 pb-1">
+        <Button
+          asChild
+          variant="ghost"
+          size="sm"
+          className="w-full justify-start text-muted-foreground"
+        >
+          <Link to={automationsPath(activeBotId ?? 'builtin')}>
+            <CalendarClock className="h-4 w-4" aria-hidden />
+            Automations
+          </Link>
+        </Button>
+      </div>
 
       <ChatSearch
         surface={surface}

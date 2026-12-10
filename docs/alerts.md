@@ -18,7 +18,7 @@ channel in one place:
 | Positions closed | One position, or every open position |
 | Basket, split and options orders | Orders sent together, with how many went through |
 | GTT orders | GTT orders placed, modified, cancelled, triggered or expired |
-| Bot reports | What an agent bot found on a routine, a watch or a check-back, a run that waits on your approval, and one that could not start |
+| Bot reports | What an agent bot found on a routine, a watch or a check-back, a run that waits on your approval, one that could not start, and a routine that reached its daily limit on AI runs |
 
 An order that fails on its own is never sent as an alert, on any channel: a
 script retrying a bad order would otherwise fill every chat with rejections.
@@ -37,7 +37,9 @@ bot's name, whether it came from a routine, a watch or a check-back, what it
 was asked, and its answer or why it could not start. The answer comes as plain
 text with its tables as lines rather than rows of pipes, up to 600 characters
 cut between rows, ending with "The rest of the answer is in the chat in
-OpenAlgo." when it is longer. It has no mode banner, as it is not an order. Telegram sends it to the trader's
+OpenAlgo." when it is longer. A routine that reached its daily limit on AI
+runs sends one such report that day, as a run that could not start, saying the
+rest of the day is skipped. It has no mode banner, as it is not an order. Telegram sends it to the trader's
 own linked account, and WhatsApp to the paired device when the trader is its
 owner. A channel whose groups were saved before Bot reports existed (a Slack
 or Discord webhook included) keeps them: tick Bot reports on `/alerts` to add

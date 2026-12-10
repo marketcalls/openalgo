@@ -65,7 +65,11 @@ REPORT_ORIGINS: dict[str, str] = {
     "check_back": "Check-back",
     "routine": "Routine",
     "watch": "Watch",
+    "engine": "Engine safety test",
 }
+#: The origin of a report about an engine, which no bot sent and nobody asked for.
+ENGINE_REPORT_ORIGIN = "engine"
+ENGINE_REPORT_TITLE = "Engine Safety Test"
 
 LIVE_BANNER = "LIVE MODE - Real Order"
 ANALYZE_BANNER = "ANALYZE MODE - No Real Order"
@@ -144,6 +148,9 @@ def report_message(report: dict[str, Any], now: datetime | None = None) -> Alert
     """A bot report as an alert. It has no mode banner: it is not an order."""
     kind = str(report.get("kind") or "")
     origin = str(report.get("origin") or "")
+    time_line = f"Time: {(now or datetime.now()).strftime('%H:%M:%S')}"
+    if origin == ENGINE_REPORT_ORIGIN:
+        return _engine_report(report, time_line)
     lines = [
         f"Bot: {report.get('bot') or 'A bot'}",
         f"From: {REPORT_ORIGINS.get(origin, origin or 'A run')}",
@@ -153,8 +160,18 @@ def report_message(report: dict[str, Any], now: datetime | None = None) -> Alert
     if report.get("text"):
         label, text = "Reason" if kind == "failed" else "Answer", str(report["text"])
         lines.append(f"{label}:\n{text}" if "\n" in text else f"{label}: {text}")
-    lines.append(f"Time: {(now or datetime.now()).strftime('%H:%M:%S')}")
+    lines.append(time_line)
     return AlertMessage(title=REPORT_TITLES.get(kind, REPORT_TITLES["result"]), lines=tuple(lines))
+
+
+def _engine_report(report: dict[str, Any], time_line: str) -> AlertMessage:
+    lines = [f"From: {report.get('bot') or REPORT_ORIGINS[ENGINE_REPORT_ORIGIN]}"]
+    if report.get("subject"):
+        lines.append(f"Engine: {report['subject']}")
+    if report.get("text"):
+        lines.append(f"Details: {report['text']}")
+    lines.append(time_line)
+    return AlertMessage(title=ENGINE_REPORT_TITLE, lines=tuple(lines))
 
 
 def _detail_lines(api_type: str, request: dict[str, Any], response: dict[str, Any]) -> list[str]:

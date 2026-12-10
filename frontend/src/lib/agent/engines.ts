@@ -159,12 +159,17 @@ export function changedSinceTestSentence(title: string): string {
   return `${title} changed since its safety test. Run Test again in Agent settings.`
 }
 
+/** The chat route's sentence while OpenAlgo safety-tests an updated engine again by itself. */
+export function retestingSentence(title: string): string {
+  return `${title} was updated and is being safety-tested again. Try again in a minute.`
+}
+
 /**
  * Why the chat route would refuse a turn on an engine row now, in its own
  * sentence: its chats come later, it is kept off after using its own tools, it
  * is switched off or has not passed its safety test, or its program is not
  * checked, not available, not installed, outdated or signed out, or changed
- * since its test.
+ * since its test, which OpenAlgo may be testing again.
  *
  * @returns The sentence, or null for an API model, an engine that can answer,
  *   or while the listing has not answered.
@@ -188,7 +193,10 @@ export function turnRefusal(
     return `${title} is switched off for chats. Turn it on in Agent settings.`
   }
   if (engine.changed_since_test) {
-    return programRefusal(engine) ?? changedSinceTestSentence(title)
+    return (
+      programRefusal(engine) ??
+      (engine.retesting ? retestingSentence(title) : changedSinceTestSentence(title))
+    )
   }
   if (engine.confinement !== 'confined') {
     return `Run the safety test for ${title} in Agent settings, before chatting with it.`

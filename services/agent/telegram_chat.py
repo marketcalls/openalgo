@@ -14,7 +14,7 @@ from dataclasses import dataclass
 import httpx
 
 from database.agent_db import ChannelAccount
-from services.agent import channels, chat_bridge, chat_markdown
+from services.agent import channels, chat_bridge, chat_markdown, media_store
 from utils.db_sessions import session_cleanup
 from utils.logging import get_logger
 
@@ -27,6 +27,12 @@ BUTTON_PREFIX = "agent:bot:"
 APPROVE_PREFIX = "agent:ok:"
 DENY_PREFIX = "agent:no:"
 BUILTIN_REF = "builtin"
+
+#: Bot API upload limits: a photo, and any other file a bot sends.
+PHOTO_BYTES = 10 * 1024 * 1024
+FILE_BYTES = 50 * 1024 * 1024
+CAPTION_CHARS = 1024
+UPLOAD_TIMEOUT_S = 120.0
 
 PRIVATE_ONLY = "Pair in a private chat with this bot, not in a group."
 HOW = (
@@ -122,9 +128,49 @@ class TelegramMessenger:
             return False
         return True
 
+    def _upload(self, method: str, field: str, media: media_store.Stored) -> bool:
+        """Whether Telegram took the file, sent as a multipart upload."""
+        if not self._token:
+            logger.warning("No Telegram bot token, so an agent's media was not sent")
+            return False
+        data = {"chat_id": self.chat_id, "caption": media.alt[:CAPTION_CHARS]}
+        try:
+            with media.path.open("rb") as handle:
+                response = self._client.post(
+                    f"{API_BASE}/bot{self._token}/{method}",
+                    data=data,
+                    files={field: (media.path.name, handle, media.mime)},
+                    timeout=UPLOAD_TIMEOUT_S,
+                )
+        except (OSError, httpx.HTTPError) as exc:
+            logger.warning("Telegram %s failed: %s", method, type(exc).__name__)
+            return False
+        if response.status_code != 200:
+            logger.warning("Telegram %s answered %s", method, response.status_code)
+            return False
+        return True
+
     def say(self, text: str) -> None:
         for piece in chat_markdown.messages(text, MESSAGE_CHARS, chat_markdown.PLAIN):
             self._call("sendMessage", {"chat_id": self.chat_id, "text": piece})
+
+    def show(self, media: media_store.Stored) -> bool:
+        """A photo, animation, video or audio clip; a photo Telegram refuses goes as a file."""
+        try:
+            size = media.path.stat().st_size
+        except OSError:
+            return False
+        if size > FILE_BYTES:
+            return False
+        if media.mime == "image/gif":
+            return self._upload("sendAnimation", "animation", media)
+        if media.kind == "image":
+            if size <= PHOTO_BYTES and self._upload("sendPhoto", "photo", media):
+                return True
+            return self._upload("sendDocument", "document", media)
+        if media.kind == "video":
+            return self._upload("sendVideo", "video", media)
+        return self._upload("sendAudio", "audio", media)
 
     def working(self) -> None:
         self._call("sendChatAction", {"chat_id": self.chat_id, "action": "typing"})

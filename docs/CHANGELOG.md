@@ -31,6 +31,395 @@ fix, live in [docs/releases](releases/).
   written, so you approve what you read. The Agent page's inbox still shows
   each answer on one line.
 
+### Agent automations: Code, AI, or Check then AI
+
+- **Choose what an automation runs.** A new automation asks first: Code, AI,
+  or Check then AI. AI is what automations did until now, a turn of the bot
+  each run with web search and fetch as its engine allows. The kind is set
+  when it is made.
+- **Code runs your Python with no AI at all.** Write it in the strategy pages'
+  editor. It runs on its schedule, its webhook or its event, and what it
+  prints is sent to you the way a routine's answer is: a chat, the inbox, and
+  your bot's Telegram or WhatsApp. Printing nothing sends nothing, and quiet
+  runs share one line in the run history. Code costs no AI run.
+  `openalgo_routine.client()` is the openalgo package's client with a key made
+  for the run, which stops working when it ends, so the script never sees
+  your API key. A webhook's or an event's details are in
+  `openalgo_routine.call`. The script gets no environment variables of
+  OpenAlgo's and runs in a temporary folder of its own. It reaches OpenAlgo
+  where the MCP server does (`MCP_LOOPBACK_URL`, then `HOST_SERVER`), so it
+  works on a native install, whose gunicorn listens on a Unix socket only.
+  What it printed is shown as the routine's output, never as the bot's own
+  words. Code holding an invisible character that reorders how text reads
+  (Trojan Source) is refused, with its line.
+- **Each run has limits.** It stops after 60 seconds unless you set 5 to 900,
+  and whenever it ends, everything it started stops with it. Output past 1 MB
+  stops it as soon as it passes, and so does memory past
+  `STRATEGY_MEMORY_LIMIT_MB` (1,024 MB unless set). A run still going makes
+  the next time skip. Saving code with a syntax error is
+  refused with its line number. After three failed runs in a row you get one
+  inbox line saying so, with the last reason.
+- **Code may place orders, only if you let it.** Turn on Places orders for a
+  scheduled code automation and the page shows you its code to read and
+  confirm first. Its orders then go through the same checks as every order
+  the bot places in a chat: agent trading must be on and the bot allowed to
+  place orders (a paper bot's code places none), and the agent's kill switch,
+  analyzer-only rule, allowed symbols, exchanges and products, quantity,
+  value and price limits, funds check, duplicate window and bulk-close switch
+  all apply, read again for every order. Then the usual API checks hold:
+  Semi-Auto holds each order in the Action Center for your approval, and the
+  Analyzer keeps them in the Sandbox. At most 10 order calls a run, each leg
+  of a basket counted as one, each tagged `OpenAlgo Routine <number>`, and
+  the run's result lists every one with what became of it, even when the run
+  then fails. Smart, split, options and new GTT orders are refused, because
+  the agent's limits cannot check them, and so is an order whose quote, or a
+  new order that buys when the funds, cannot be read; a sell is never held
+  back by an unread balance. The funds are read once a run. Without Places
+  orders, an order
+  call is refused and the run says why; turning it off stops a running run's
+  next order. Run now, webhook and event runs never place orders, and
+  neither does a run that starts more than 5 minutes after its time. Changing
+  the code turns Places orders off until you confirm the new code. A bot can
+  write code for you in a chat: its approval card shows the whole code, its
+  long lines wrapped, and only the page can approve it, never Telegram or
+  WhatsApp. New code for an automation is shown with its schedule, task and
+  time limit as saved. Only you can turn on Places orders, on this page, and a
+  bot cannot resume a paused automation that places orders on its own without
+  asking you first. This code runs on this computer with
+  OpenAlgo's access, so approve only code you have read.
+- **Check then AI wakes the bot only when there is something to see.** A
+  cheap check runs on each scheduled time for free, and the bot wakes, with
+  what the check found, only when it says so. Only woken runs count toward
+  the daily AI-run limit. A woken bot never trades on its own: its orders
+  wait for your approval. Its last printed line decides: `{"wake": true,
+  "context": "..."}` wakes the bot with the context and `{"wake": false}` does
+  not; without such a line, printing nothing wakes nobody and printing
+  anything wakes the bot with it.
+- **Watch a page.** A ready-made check reads a public web page on schedule and
+  wakes the bot only when its words change, with the lines that changed. The
+  first read is kept quietly. Addresses on your own network are refused, and
+  from a chat the bot can watch only an address you typed.
+- **The card shows the kind**, the code or the check, the last output with its
+  orders, and a Places orders badge.
+- **An AI routine that trades on its own asks when it starts late.** A run
+  that starts more than 5 minutes after its time, after a restart or a busy
+  moment, waits for your approval for each order, and its first message says
+  why.
+- **A card shows only your own automation.** A bot's card to replace an
+  automation's code or resume it shows one of yours made by that chat's bot;
+  any other says "No routine #N of yours" and cannot be approved. On Telegram
+  and WhatsApp a resume also names the automation's kind and schedule as
+  saved. A code run that cannot be started frees its slot at once, and a
+  desktop install that changed `FLASK_PORT` but kept `HOST_SERVER` at
+  `127.0.0.1:5000` sends its code runs to the right port.
+- **Upgrade:** run `cd upgrade && uv run migrate_all.py` as usual (Docker runs
+  it at start). `migrate_agent.py` adds `code`, `check_spec`, `check_state`,
+  `time_limit` and `approved_code` to `ag_routine`, and `ai`, `output`,
+  `errors`, `duration_ms` and `orders` to `ag_routine_run`. Existing routines
+  stay AI routines and their runs keep counting as AI runs.
+
+### Agent engines: safety-tested again by themselves after an update
+
+- **An engine that updated itself is tested again without you.** An engine
+  answers no chat once its program changes, until it passes the safety test
+  again, so a Claude Code that updated itself overnight used to wait for you
+  to press Test in the morning. OpenAlgo now notices the update within about
+  15 seconds, or at once when a chat is refused for it, and runs the same
+  test the Test button runs, on the engine's own sign-in. It runs only for an
+  engine that is on for chats, passed its test before and is signed in, one
+  engine at a time, never beside a chat on that engine, and at most once for
+  each new version.
+- **What you see.** While it runs, the engine's card reads "Testing after an
+  update", and a chat on it says "Claude Code was updated and is being
+  safety-tested again. Try again in a minute." A pass puts one quiet line on
+  the card and the engine answers again. A fail switches the engine off for
+  chats, as a failed Test does. A test that could not finish keeps chats
+  refused. Either leaves one Inbox line saying what to do, with a link to
+  the engine settings, and Telegram or WhatsApp show it as from the engine
+  safety test. A test cut short by OpenAlgo restarting leaves nothing and
+  runs again after the restart.
+- **Nothing is relaxed.** An engine still answers only once the program it
+  runs now has passed the test, the test has the same tools and limits as
+  the Test button's, and a program that changes while it is tested is not
+  saved as passed.
+- **The setting** "Re-test engines automatically after they update", under
+  Engines in Agent settings, is on by default. Off, an updated engine waits
+  for your Test, as before.
+- **Each safety test is counted in the month's usage**, the Test button's
+  too, as an engine safety test.
+
+### Agent automations: one page for a bot's schedules, webhooks and events
+
+- **Routines move to an Automations page.** Open it from Automations in the
+  chat sidebar or from the Automations row in a bot's details. It shows one
+  bot at a time, with a picker to switch, and lists every schedule, webhook
+  and event routine with its rule in words, its next time and an on/off
+  switch. A one-time routine whose time has passed reads Done and has no
+  switch; edit it to pick a new time and it turns on again. One whose time
+  came while it could not start (every stream busy, say) reads Waiting to
+  start, keeps its switch and Pause, and is tried until 12 hours after its
+  time. When OpenAlgo refuses a switch, the reason shows beside it, and a
+  switch or Pause cannot be pressed twice while its change is on its way.
+- **Each automation opens a card** with its rule, the next three times it
+  runs as the clock will start them (none past today's AI-run limit; for a
+  paused one, the runs it would start if turned on), its AI-run limit and
+  how many it used today (and a line when it reached the limit), its
+  settings, its webhook address or event, its instructions and its recent
+  runs with a link to each chat. Run now, Pause, Edit, Undo and Delete are on
+  the card.
+- **Undo** puts an automation back as it was before your last change on this
+  page, once: its name, instructions, schedule, trading days, repeat count,
+  AI-run limit, settings and switch. It never gives back runs already made:
+  a repeat keeps the runs it used, and today's AI runs still count. If it
+  changed since (in a chat, for example), it used its last run after your
+  change, or it is a one-time automation whose earlier time has passed, Undo
+  says so and changes nothing. Saving without changing anything keeps what
+  Undo can put back.
+- **Turning an automation on or moving it never runs a time already passed.**
+  Resume, the switch, Edit, Undo, a bot's change and restoring an archived
+  bot all count from the moment you make them, so resuming at 13:00 a routine
+  paused before its 09:20 runs next tomorrow at 09:20, not at once and late,
+  and so do the automations of a bot archived before 09:20 and restored at
+  13:00. This matters most for one that trades on its own. A time missed while
+  OpenAlgo was stopped still runs once, late, as before.
+- **A calendar** shows the week's runs: each run at its time, and a busy day
+  (every minute in market hours, say) as one band with its count. Runs past an
+  automation's daily AI-run limit are drawn muted and labelled skipped, so a
+  routine that reached its limit shows the rest of today as skipped. Each
+  entry's name says its day for a screen reader. Webhook and event
+  automations run when called, so they are not on it.
+- **The editor has presets**: every N minutes between two times, daily,
+  weekly on the days you pick, monthly on a day or the last day, yearly and
+  one time, plus Custom for words or a cron line. As you type it shows the
+  rule, the next three times and how often it comes due in a day, or one
+  sentence saying what it cannot read. It sets trading days only, a repeat
+  count and the AI-run limit. Renaming an automation or changing its
+  instructions keeps its schedule exactly as it was. With trading days only,
+  a monthly or yearly date that falls on a closed day is skipped, not moved,
+  and the rule says so: "Monthly on the last day at 15:00 IST, skipped when
+  the market is closed that day".
+- **Limit warnings** name an automation whose schedule comes due more often in
+  a day than its AI-run limit (how often, against the limit, and that runs past
+  it are skipped), or that reached its limit today, each with Edit so you can
+  choose fewer runs or type a higher limit yourself. Nothing raises the limit
+  for you, and the editor gives the same warning before you save.
+- **Cron lines read `L` as the last day of the month**, so `0 9 L * *` runs at
+  month end.
+- **Upgrade:** run `cd upgrade && uv run migrate_all.py` as usual (Docker runs
+  it at start). `migrate_agent.py` adds `undo` and `due_from` to
+  `ag_routine`; existing routines keep everything and start with nothing to
+  undo.
+
+### Agent routines: schedules to the minute, in words or cron, with a daily limit on AI runs
+
+- **A routine can run every minute.** A repeating routine now runs every 1 to
+  720 minutes (it was 5), still between a from and an until time on the days
+  you choose. The clock looks every 15 seconds, so a routine every minute
+  starts within 15 seconds of its minute. Anything faster belongs in Flows or
+  a Python strategy.
+- **Schedules can be typed in words or as a cron line**, all in IST: "every
+  15m", "every 2h", "every minute from 9:15 to 15:30 on trading days",
+  "weekdays at 9:15", "every monday 9am", "daily at 7am", "monday, wednesday
+  at 9am", "in 30m", "tomorrow at 9:15", "2026-12-15 09:15" or an ISO time,
+  and a cron line such as "0 8 * * MON-FRI" (names such as MON and JAN work,
+  and the line is read in IST). End with "on trading days" to skip the days NSE is closed, and
+  a repeating schedule with "5 times" to stop after five runs. The bot's tool,
+  the Routines page and the new preview all use one reader, and something it
+  cannot read is refused with one sentence saying what it reads.
+- **See a schedule before you save it.** The Routines editor has a Custom
+  kind for words and cron, and every kind shows, as you type, the rule in
+  words, the next three times and how often it comes due in a day. A bot that
+  makes or changes a routine says the same in its reply.
+- **Each routine starts at most 24 AI runs a day** unless you set another
+  limit (1 to 1,440) in its editor or ask the bot. Runs past it that IST day
+  are skipped, and the first one leaves one inbox line, sent to your alert
+  channels like other bot reports, saying the rest of the day is skipped and
+  where to raise the limit. Its schedule, webhook and event runs count; your
+  own Run now is neither held back nor counted. A run counts on the day it
+  starts: a webhook call taken in just before midnight that starts just after
+  counts once, on the new day, and holds its place there while it waits. A
+  webhook past the limit answers 429.
+- **Two runs of a routine never overlap.** A time that comes while the
+  previous run is still starting or answering is skipped, and Run now asks you
+  to wait for it to finish. Times skipped one after another for the same
+  reason share one line in the run history ("Skipped 12 times in a row"), so a
+  routine every minute does not fill it.
+- **After OpenAlgo was stopped**, a routine that came due many times runs once,
+  late; one found more than 12 hours late is still recorded as missed.
+- **Upgrade:** run `cd upgrade && uv run migrate_all.py` as usual (Docker
+  runs it at start). `migrate_agent.py` adds `kind`, `ai_runs_per_day`,
+  `capped_on` and `runs_left` to `ag_routine`, and `times`, `first_for` and
+  `started_at` to `ag_routine_run`. Existing routines get the limit of 24 and
+  keep their schedules.
+
+### Agent connectors: Auto-connect, and OpenAlgo's own published client
+
+- **Auto-connect: no one signs in.** A service that gives an app its own
+  access with a client ID and secret (the OAuth client credentials grant) can
+  be connected that way. Create the client at the service, choose Auto-connect
+  when you add the connector or on its Configuration tab, and enter the client
+  ID and secret. OpenAlgo gets access with them, tests the connector with that
+  access, and saves both only when it answers. When the access runs out,
+  OpenAlgo gets new access with the same client on its own. If the service
+  stops giving it access, the connector says so, and Reconnect asks again at
+  once. Replace client takes a new client ID and secret.
+- **The client's secret stays with its service.** OpenAlgo remembers which
+  service the client was created at and never sends the secret anywhere
+  else: if the connector later names another sign-in service, Reconnect asks
+  you to enter a client for that service on its Configuration tab. A
+  connector on Auto-connect takes no key header: when you set it up or
+  replace its client, its extra headers, such as a workspace header, are saved
+  as you edit them, and a header that carries a key is refused before
+  OpenAlgo asks the service for access.
+- **Sign in as OpenAlgo's own client.** A service that identifies apps by a
+  client ID metadata document can sign you in as OpenAlgo's published client,
+  so you register nothing there. OpenAlgo publishes the document at
+  `/agent/mcp/oauth/client.json` only while `HOST_SERVER` is a public https
+  address, which the service can reach. The document names OpenAlgo and its
+  sign-in return address, and holds no secret. At such an address, OpenAlgo's
+  client (CIMD) is the OAuth client chosen by default for a service that takes
+  it; elsewhere it is listed but cannot be chosen, and says it needs OpenAlgo
+  at a public https address. Open OpenAlgo at that address to sign in this
+  way. Signing out keeps the choice for the next sign-in.
+- **A service with no browser sign-in** is offered Auto-connect when you add
+  it. A browser sign-in there, whether started or chosen on the Configuration
+  tab, is refused with a sentence that says to choose Auto-connect.
+
+### Remote MCP on Docker: ChatGPT finds the OAuth sign-in
+
+- **The nginx site `install-docker.sh` writes lets `/.well-known/` through.**
+  Its rule that hides dot files (`location ~ /\.`) also answered 403 on
+  `/.well-known/oauth-protected-resource` and
+  `/.well-known/oauth-authorization-server`, where ChatGPT and Claude look for
+  the sign-in before they connect, so ChatGPT said the server does not
+  implement OAuth. The rule now skips `/.well-known/` and nothing else:
+  `/.env`, `/.git` and every other dot path are still denied.
+- **`enable-remote-mcp-docker.sh` fixes a site that still has the old rule.**
+  For the nginx site named after the MCP domain, it backs the file up, changes
+  that one rule, checks it with `nginx -t` and reloads nginx, or puts the
+  backup back if nginx refuses the change. Its smoke check now needs 200 from
+  both discovery documents, where a 403 used to pass.
+- **Not changed:** sites written by the native installers and by
+  `install-docker-multi-custom-ssl.sh`, which never had the rule.
+
+### Agent connectors: a page for each connector, and a permission for each tool
+
+- **Connectors have their own pages.** Agent settings, Connectors lists every
+  connector as a card: the ones you added, and the reviewed ones you have not,
+  with a search box and an Add connector menu. A card opens the connector's
+  page, with an Overview (what it does, how it is connected, its address, the
+  vendor's terms and a Try in chat button), a Configuration tab (how it signs
+  in, its name and when the agent should use it) and a Permissions tab.
+- **Each tool is set to Allow, Ask first or Blocked.** A connector has a
+  default, and each tool can follow it or be set on its own. Tools are grouped
+  as read-only or write/delete, and a tool the server says deletes or
+  overwrites is marked. A tool named for placing, changing, cancelling or
+  exiting an order or moving money, and any tool a reviewed connector marks as
+  changing something, can never be set to Allow. A tool that reads as a
+  trading or money action has no setting at all: it is never offered to the
+  agent and is listed under Not available. A custom connector you added
+  before this release keeps what it did: the tools you ticked as trusted are
+  set to Allow, and its default is Ask first, so every other tool, and any
+  tool its server adds later, still waits for you. A connector you add from
+  now on starts with the default on Allow.
+- **Adding a connector takes two steps and saves nothing that does not work.**
+  You enter the address, OpenAlgo looks at it, and you choose how it signs in:
+  OAuth (OpenAlgo's published client, automatic registration, or your own
+  OAuth client), Auto-connect with a client ID and secret, a key in a header,
+  or no sign-in. A server that turns that first look away because no key was
+  sent, with HTTP 401 or 403, goes on to the form for its key; a 403 is taken
+  as an OAuth sign-in only when it offers one. OpenAlgo tests it with exactly
+  those settings and saves it switched on only when it answers; a connector
+  that signs in is saved once the sign-in finishes, and a sign-in that was
+  refused, failed or ran out can be started again at once. Sign in when
+  needed saves it now and asks for the sign-in the first time the agent needs
+  it. The new connector's page opens on its Permissions tab. A pasted
+  configuration fills in the form only when it is for the same address, its
+  path and query matched exactly as written, so a key for one workspace is
+  never sent to another.
+- **One last check before a sign-in counts.** After you sign in at the
+  service, OpenAlgo shows which OpenAlgo account, connector and sign-in
+  provider it is about to link, and links them only when you press Connect.
+- **Your own OAuth client stays with its service.** OpenAlgo remembers which
+  service your OAuth client was created at. If the connector later signs in
+  somewhere else, OpenAlgo asks you to enter a client for that service instead
+  of sending your client's secret there. Replace client, on the Configuration
+  tab of a connector that signs in with OAuth, takes a new client for a
+  rotated secret or a new service without deleting the connector: OpenAlgo
+  signs out with the old client first, and you sign in again with the new
+  one. The extra headers in that form, such as a workspace header, are saved
+  as you edit them, there and when you switch to Browser sign-in. A
+  connector that signs in with OAuth takes no key header: remove it there, or
+  switch to API key on its Configuration tab instead.
+- **OpenAlgo never connects a connector to a cloud metadata address.** An
+  address that is, or resolves to, a link-local, multicast or reserved
+  address, however it is written, is refused when you add, edit, test or
+  reconnect a connector or change how it signs in, and a connector saved with
+  one is not called. Looking at an address and testing a connector before it
+  is saved also connect without a proxy or a redirect, by the address that
+  was checked.
+- **A sign-in that stops working says so.** The connector is marked Sign-in
+  expired with a Reconnect button. When the agent needs a connector that is
+  not signed in, the chat shows a card to sign in from there, and an
+  unattended run's inbox line links to the connector's page.
+
+### Remote MCP: connecting Claude leaves one client, not two
+
+- **The registration Claude abandons is removed when it signs in.** Claude
+  registers a new OAuth client every time it connects, and it can register
+  twice for one connection and sign in with the second registration only. The
+  first stayed on Admin, Remote MCP as an approved client that was never used,
+  so each connection showed two "Claude" clients. When an app now finishes
+  signing in, OpenAlgo removes the registrations it made before with the same
+  name, redirect URIs and scopes that never signed in, and writes the removed
+  client IDs to the log.
+- **Not changed:** a client that has signed in or is part-way through
+  signing in, a client that holds a token, a revoked client, a registration
+  made after the one that signed in, one still holding an unredeemed
+  authorization code and every other app's clients are never removed. The
+  tokens of the app that signed in are not affected, even if the removal
+  fails.
+
+### Remote MCP: the 2FA code on the consent screen no longer denies the connection
+
+- **Return in the code field now approves.** When Remote MCP asks for the
+  authenticator code (2FA is on for Remote MCP and the client asks for
+  `write:orders`), the consent form sent Deny whenever it went without a click
+  on Approve: browsers send a form's first button when Return is pressed in a
+  field, or when a password manager fills the code and sends the form, and
+  Deny was first. Claude then showed "You started connecting to OpenAlgo but
+  didn't finish". Approve is now the form's first button; the two buttons keep
+  their places on the screen.
+- **Deny works without a code.** The code field no longer stops Deny.
+- **A form sent with no choice grants nothing and shows the consent screen
+  again**, instead of ending the connection with an error. A Deny is now
+  written to the log, like an Approve.
+- **Not changed:** only Approve with a valid code grants access. A wrong or
+  missing code grants nothing, and the consent screen without 2FA is the same.
+
+### Agent: images and videos from connectors show in the chat
+
+- **A connector's image or video now shows in the chat instead of a bare
+  link.** When a connector such as fal makes a picture or a clip, the image
+  appears under the answer as a preview you can click to open full size, and a
+  video plays in place. Each has a Download link, and the same media shows in
+  the step of the call that made it, also when Claude Code or Codex runs
+  several calls at once. It is still there after a reload.
+- **Telegram and WhatsApp get the media too.** After the answer, Telegram sends
+  the photo or video, and WhatsApp the image, and a video as a file, each with
+  a short caption. Up to four per answer; the rest are in OpenAlgo.
+- **Kept on your OpenAlgo, shown only to you.** OpenAlgo fetches each item once
+  and keeps a copy in `db/attachments/agent_media/`, so your browser never
+  contacts the connector's host. Only the signed-in owner of the chat can open
+  it, and deleting the chat deletes its media.
+- **Safe by design.** Only media in the connector's own answer is shown, never
+  an address the model writes, and markdown images in the model's text still
+  show nothing. The fetch goes to public https addresses only, checks every
+  redirect, sends no cookie or key, and keeps a file only when its type and
+  its bytes say it is an image or video. An image over 20 MB or a video over
+  100 MB shows as too large; `AGENT_MEDIA_MAX_IMAGE_MB` and
+  `AGENT_MEDIA_MAX_VIDEO_MB` in `.env` change those limits.
+
 ### Zerodha: modifying an order to MARKET or SL-M is no longer refused
 
 - **A modify that makes an order MARKET or SL-M now reaches Kite.** Kite
@@ -108,8 +497,8 @@ fix, live in [docs/releases](releases/).
   took the call and the answer was lost, the connection dropped or the server
   failed, the agent is told the tool may have run, and not to call it again.
   A read-only tool of a connector OpenAlgo reviewed, such as NSE's, is still
-  tried again after a gateway error or a timeout, as before: a tool you ticked
-  as trusted, or one the server itself calls read-only, is not.
+  tried again after a gateway error or a timeout, as before: a tool you set to
+  Allow, or one the server itself calls read-only, is not.
 - **A connector you add waits up to two minutes for a tool.** An image or a
   video can take that long, and the answer is waited for however long the
   server stays silent, a streamed answer included. Listing a connector's tools
@@ -145,11 +534,14 @@ fix, live in [docs/releases](releases/).
   sign-in only when the server itself refuses a request, and never for a
   connector you saved with a key or token header such as `X-Api-Key` or
   `Authorization`.
-- **Not yet covered:** a server that only signs in apps registered with it in
-  advance, or that identifies apps by a client ID metadata document, is
-  refused with a sentence saying so; add its token as a header instead. The
-  sign-in returns to the address in `HOST_SERVER` (or to OpenAlgo on this
-  computer), so open OpenAlgo at that address before pressing Sign in.
+- **Not yet covered:** OpenAlgo signs in as its own published client only
+  while `HOST_SERVER` is a public https address. Elsewhere, a server that
+  identifies apps only by a client ID metadata document takes your own OAuth
+  client or a token header, and says so. A server that only signs in apps
+  registered with it in advance takes your own OAuth client, created at the
+  service. The sign-in returns to the address in `HOST_SERVER` (or to
+  OpenAlgo on this computer), so open OpenAlgo at that address before
+  pressing Sign in.
 
 ### Agent: WhatsApp, Telegram and routines answer on the model you last picked
 

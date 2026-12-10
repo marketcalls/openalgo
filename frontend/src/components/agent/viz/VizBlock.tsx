@@ -38,6 +38,7 @@ import { lazy, type ReactNode, Suspense } from 'react'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { OPENUI_VIZ, openUiMarkup } from '@/lib/agent/viz'
 import { CandleViz } from './CandleViz'
+import { CONNECTOR_SIGN_IN_VIZ, ConnectorSignInCard } from './ConnectorSignInCard'
 import { InstrumentCard } from './InstrumentCard'
 import { LiveComboCard } from './LiveComboCard'
 import { LiveQuotesCard } from './LiveQuotesCard'
@@ -91,6 +92,8 @@ export interface VizBlockProps {
  * @param className - Extra classes on the block.
  */
 export function VizBlock({ item, streaming, className }: VizBlockProps) {
+  if (item.kind === CONNECTOR_SIGN_IN_VIZ)
+    return <ConnectorSignInCard spec={item.spec} title={item.title} className={className} />
   const card = drawCard(item, streaming, className)
   if (card === null) return null
   return (

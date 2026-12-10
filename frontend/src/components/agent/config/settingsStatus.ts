@@ -6,7 +6,6 @@ import type {
   WebSearchConfig,
 } from '@/api/agent'
 import type { EngineSnapshot } from '@/api/agentEngines'
-import type { McpConnector } from '@/api/agentMcp'
 import { CHAT_ENGINES, isEngineModel } from '@/lib/agent/engines'
 import type { ChatGptPanelState } from './chatGptSignIn'
 import { engineRowState } from './engineRowState'
@@ -53,6 +52,7 @@ export function engineStatus(engine: EngineSnapshot): {
       return manage({ tone: 'attention', text: 'Kept off for chats' })
     case 'untested':
       if (!chats) return manage({ tone: null, text: withAccount('Signed in', engine.account) })
+      if (engine.retesting) return manage({ tone: null, text: 'Testing after an update' })
       return setUp({ tone: 'attention', text: 'Run the safety test' })
     case 'ready':
       if (engine.changed_since_test) {
@@ -192,39 +192,6 @@ export function webSearchStatus(config: WebSearchConfig | undefined): RowStatus 
   const provider = config.providers.find((entry) => entry.id === config.provider)
   const name = provider?.label ?? config.provider
   return { tone: 'ready', text: config.fetch_ready ? `${name} · Reads whole pages` : name }
-}
-
-export function connectorNeedsKey(connector: McpConnector): boolean {
-  const auth = connector.auth
-  return (
-    auth.type === 'header' &&
-    !connector.headers.some(
-      (header) => header.name.toLowerCase() === auth.header_name.toLowerCase() && header.set
-    )
-  )
-}
-
-const SOURCE: Record<McpConnector['source'], string> = {
-  builtin: 'Built in',
-  module: 'From a vendor',
-  custom: 'Added by you',
-}
-
-export function connectorStatus(connector: McpConnector): RowStatus {
-  const source = SOURCE[connector.source]
-  if (connector.oauth?.state === 'needs_sign_in') {
-    const off = connector.enabled ? '' : ' · Off'
-    return { tone: 'attention', text: `${source}${off} · Needs sign-in` }
-  }
-  if (!connector.enabled) {
-    const needsKey = connector.source === 'module' && connectorNeedsKey(connector)
-    return { tone: null, text: needsKey ? `${source} · Off · Needs your key` : `${source} · Off` }
-  }
-  if (connector.status === 'unavailable') {
-    return { tone: 'attention', text: `${source} · Not answering` }
-  }
-  const tools = connector.tools.length === 1 ? '1 tool' : `${connector.tools.length} tools`
-  return { tone: 'ready', text: `${source} · On · ${tools}` }
 }
 
 /**

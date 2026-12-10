@@ -18,7 +18,7 @@ from typing import Any
 
 from database import agent_db, whatsapp_db
 from database.agent_db import ChannelAccount
-from services.agent import chat_bridge, chat_markdown
+from services.agent import chat_bridge, chat_markdown, media_store
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -114,6 +114,23 @@ def _send_to_self(text: str) -> bool:
     return True
 
 
+def _send_file_to_self(media: media_store.Stored) -> bool:
+    """Whether WhatsApp took the file: an image as an image, anything else as a document."""
+    from services.whatsapp_bot_service import whatsapp_bot_service
+
+    path = str(media.path)
+    if media.kind == "image":
+        report = whatsapp_bot_service.send_sync(None, image=path, caption=media.alt)
+    else:
+        report = whatsapp_bot_service.send_sync(
+            None, document=path, caption=media.alt, filename=media.path.name
+        )
+    if report.get("failed"):
+        logger.warning("An agent's %s did not reach WhatsApp: %s", media.kind, report["failed"])
+        return False
+    return True
+
+
 class WhatsAppMessenger:
     """Sends a bot's words to the trader's chat with themselves, in WhatsApp's own formatting.
 
@@ -125,17 +142,26 @@ class WhatsAppMessenger:
     nothing more there.
     """
 
-    def __init__(self, owner: str, send: Callable[[str], bool] = _send_to_self) -> None:
+    def __init__(
+        self,
+        owner: str,
+        send: Callable[[str], bool] = _send_to_self,
+        send_file: Callable[[media_store.Stored], bool] = _send_file_to_self,
+    ) -> None:
         self.owner = owner
         self._send = send
+        self._send_file = send_file
         self._linked = _pairing()
 
-    def _deliver(self, text: str) -> bool:
+    def _still_linked(self) -> bool:
         current = _pairing()
         if current != self._linked or current[0] != self.owner:
             logger.warning("WhatsApp was linked again during a turn; its reply was not sent")
             return False
-        return self._send(text)
+        return True
+
+    def _deliver(self, text: str) -> bool:
+        return self._still_linked() and self._send(text)
 
     def say(self, text: str) -> None:
         for piece in chat_markdown.messages(text, MESSAGE_CHARS, chat_markdown.WHATSAPP):
@@ -143,6 +169,11 @@ class WhatsAppMessenger:
 
     def working(self) -> None:
         """A linked device shows no typing, so the bot's answer is the only sign of it."""
+
+    def show(self, media: media_store.Stored) -> bool:
+        """An image as an image; a video or audio clip as a document, which WhatsApp's
+        linked-device library sends where it sends no video."""
+        return self._still_linked() and self._send_file(media)
 
     def ask(self, text: str, token: str, can_approve: bool) -> None:
         """Offer a call, approvable only once every part of it reached WhatsApp.

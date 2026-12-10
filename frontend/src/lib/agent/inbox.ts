@@ -57,8 +57,12 @@ export function useReadOpenChat(conversationId: number | null): void {
   }, [unread, conversationId, markRead])
 }
 
+/** Who an engine's line is from: no bot, but the engines' safety test. */
+export const ENGINE_SENDER = 'Engine safety test'
+
 /** The name of the bot a line came from; the built-in bot's for none. */
 export function senderOf(line: InboxLine, bots: BotListing): string {
+  if (line.origin === 'engine') return ENGINE_SENDER
   if (line.bot_id === null) return bots.builtin.name
   return bots.bots.find((bot) => bot.id === line.bot_id)?.name ?? 'A bot'
 }

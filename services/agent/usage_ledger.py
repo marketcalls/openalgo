@@ -1,9 +1,10 @@
 """What the agent's answers and summaries cost, kept by month.
 
-Every streamed answer books one row in ``ag_usage`` when its stream ends, and
-every summary of a chat's earlier turns books one when it is written, through
-:func:`book`. The row outlives its chat, so deleting or editing a conversation
-leaves the month's total as it was.
+Every streamed answer books one row in ``ag_usage`` when its stream ends,
+every summary of a chat's earlier turns books one when it is written, and every
+engine safety Test books one when its turn ends, through :func:`book`. The row
+outlives its chat, so deleting or editing a conversation leaves the month's
+total as it was.
 
 A month is the calendar month in IST, the month a trader in India counts in.
 
@@ -34,6 +35,7 @@ BILLINGS = (BILLING_METERED, BILLING_SUBSCRIPTION, BILLING_ENGINE)
 TURN = "turn"
 COMPACTION = "compaction"
 MEMORY = "memory"
+SAFETY_TEST = "safety_test"
 
 _TOKEN_FIELDS = ("input_tokens", "output_tokens", "cached_tokens", "reasoning_tokens")
 
@@ -52,8 +54,8 @@ def book(
 
     Args:
         usage: A ``usage`` frame as it went out on the wire, or None.
-        kind: :data:`TURN`, :data:`COMPACTION` or :data:`MEMORY`.
-        conversation_id: The chat it was spent in.
+        kind: :data:`TURN`, :data:`COMPACTION`, :data:`MEMORY` or :data:`SAFETY_TEST`.
+        conversation_id: The chat it was spent in; None for a safety Test.
         run_id: Agno's run id, when there was one.
     """
     if not usage:

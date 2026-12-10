@@ -1,22 +1,27 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
 import {
   agentErrorMessage,
   agentQueryKeys,
   createRoutine,
   deleteRoutine,
+  listRoutineRuns,
   listRoutines,
+  previewSchedule,
   type Routine,
   type RoutineBotRef,
   type RoutineEventName,
-  type RoutineKind,
   type RoutineRun,
   type RoutineRunSource,
   type RoutineRunStatus,
-  type RoutineTrigger,
+  type RoutineSchedule,
+  type RoutineScheduleWords,
   type RoutineValues,
   replaceRoutineAddress,
+  routineCalendar,
   runRoutine,
+  type SchedulePreview,
+  undoRoutineChange,
   updateRoutine,
 } from '@/api/agent'
 
@@ -31,13 +36,24 @@ export const DAYS = [
   { day: '6', name: 'Sat' },
   { day: '7', name: 'Sun' },
 ] as const
-export const MIN_EVERY = 5
+export const MIN_EVERY = 1
 export const MAX_EVERY = 720
+export const MAX_AI_RUNS_PER_DAY = 1440
+export const AI_RUNS_PER_DAY = 24
+export const MAX_REPEAT = 1000
+/** The longest schedule in words the server reads. */
+export const SCHEDULE_TEXT_CHARS = 200
+/** Runs in a row that could not start before the clock spaces out the next tries. */
+export const FAILURES_BEFORE_SPACING = 3
+/** How long after its time the clock still starts a run before recording it missed. */
+export const LATE_LIMIT_HOURS = 12
+const PREVIEW_DELAY_MS = 400
 
 export const RUN_STATUS: Record<RoutineRunStatus, string> = {
   waiting: 'Waiting to start',
   starting: 'Starting',
   started: 'Ran',
+  ran: 'Ran',
   failed: 'Could not start',
   missed: 'Missed',
   skipped: 'Skipped',
@@ -60,25 +76,6 @@ export const EVENTS: { on: RoutineEventName; label: string }[] = [
   { on: 'position_closed', label: 'An order to close a position is placed' },
 ]
 
-/** What the routine form edits; `date` is used by a one-time routine only. */
-export interface RoutineDraft {
-  name: string
-  task: string
-  trigger: RoutineTrigger
-  kind: RoutineKind
-  date: string
-  time: string
-  days: string
-  everyMinutes: number
-  until: string
-  tradingDays: boolean
-  eventOn: RoutineEventName
-  symbol: string
-  webSearch: boolean
-  trading: boolean
-  tradesAlone: boolean
-}
-
 const IST_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' })
 
 /** Today's date in IST as `YYYY-MM-DD`. */
@@ -86,108 +83,52 @@ export function istToday(now: Date = new Date()): string {
   return IST_DAY.format(now)
 }
 
-export function newDraft(now: Date = new Date()): RoutineDraft {
-  return {
-    name: '',
-    task: '',
-    trigger: 'schedule',
-    kind: 'daily',
-    date: istToday(now),
-    time: '09:20',
-    days: WEEKDAYS,
-    everyMinutes: 15,
-    until: '15:30',
-    tradingDays: true,
-    eventOn: 'order_rejected',
-    symbol: '',
-    webSearch: true,
-    trading: false,
-    tradesAlone: false,
-  }
+/** Whether the routine reached its daily limit on AI runs today. */
+export function reachedLimit(routine: Routine): boolean {
+  return routine.ai_runs_today !== null && routine.ai_runs_today >= routine.ai_runs_per_day
 }
 
-export function draftOf(routine: Routine, now: Date = new Date()): RoutineDraft {
-  const fresh = newDraft(now)
-  const { schedule, event, options } = routine
-  const draft: RoutineDraft = {
-    ...fresh,
-    name: routine.name,
-    task: routine.task,
-    trigger: routine.trigger,
-    eventOn: event?.on ?? fresh.eventOn,
-    symbol: event?.symbol ?? '',
-    webSearch: options.web_search,
-    trading: options.trading_enabled,
-    tradesAlone: options.may_trade === true,
-  }
-  if (!schedule) return draft
-  const [date, time] =
-    schedule.kind === 'once' ? schedule.at.split(' ') : [istToday(now), schedule.at]
-  return {
-    ...draft,
-    kind: schedule.kind,
-    date: date ?? fresh.date,
-    time: time ?? fresh.time,
-    days: schedule.days || WEEKDAYS,
-    everyMinutes: schedule.every_minutes ?? fresh.everyMinutes,
-    until: schedule.until ?? fresh.until,
-    tradingDays: schedule.trading_days,
-  }
+function useSettled<T>(value: T, delayMs: number): T {
+  const [settled, setSettled] = useState(value)
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), delayMs)
+    return () => clearTimeout(timer)
+  }, [value, delayMs])
+  return settled
 }
 
-/** Whether the draft's runs would trade on its own: a scheduled routine that may offer orders. */
-export function tradesAlone(draft: RoutineDraft): boolean {
-  return draft.trigger === 'schedule' && draft.trading && draft.tradesAlone
+export type SchedulePreviewState =
+  | { state: 'idle' }
+  | { state: 'shown'; preview: SchedulePreview }
+  | { state: 'refused'; message: string }
+
+type ScheduleAsked = Partial<RoutineSchedule> | RoutineScheduleWords
+
+function usePreviewOf(key: string): SchedulePreviewState {
+  const preview = useQuery({
+    queryKey: agentQueryKeys.schedulePreview(key),
+    queryFn: () => previewSchedule(JSON.parse(key)),
+    enabled: key !== '',
+    retry: false,
+    staleTime: 30_000,
+    placeholderData: keepPreviousData,
+  })
+  if (key === '') return { state: 'idle' }
+  if (preview.isError) {
+    return { state: 'refused', message: agentErrorMessage(preview.error, 'Could not read it') }
+  }
+  return preview.data ? { state: 'shown', preview: preview.data } : { state: 'idle' }
 }
 
-export function valuesOf(draft: RoutineDraft): RoutineValues {
-  const values: RoutineValues = {
-    name: draft.name.trim(),
-    task: draft.task.trim(),
-    trigger: draft.trigger,
-    options: {
-      web_search: draft.webSearch,
-      trading_enabled: draft.trading,
-      ...(tradesAlone(draft) ? { may_trade: true } : {}),
-    },
-  }
-  if (draft.trigger === 'event') {
-    return { ...values, event: { on: draft.eventOn, symbol: draft.symbol.trim().toUpperCase() } }
-  }
-  if (draft.trigger === 'webhook') return values
-  const interval = draft.kind === 'interval'
-  return {
-    ...values,
-    schedule: {
-      kind: draft.kind,
-      at: draft.kind === 'once' ? `${draft.date} ${draft.time}` : draft.time,
-      days: draft.kind === 'once' ? '' : draft.days,
-      every_minutes: interval ? draft.everyMinutes : null,
-      until: interval ? draft.until : null,
-      trading_days: draft.kind !== 'once' && draft.tradingDays,
-    },
-  }
-}
-
-/** Turns weekday `day` (`1` Monday to `7` Sunday) on or off in `days`, kept in order. */
-export function toggledDay(days: string, day: string): string {
-  const chosen = new Set(days)
-  if (chosen.has(day)) chosen.delete(day)
-  else chosen.add(day)
-  return [...chosen].sort().join('')
-}
-
-/** A routine's state when it has no next time: paused, done, waiting for its trigger, or nothing ahead. */
-export function idleLabel(routine: Routine): string {
-  if (!routine.enabled) {
-    return routine.schedule?.kind === 'once' && routine.last_run ? 'Done' : 'Paused'
-  }
-  if (routine.trigger === 'webhook') return 'Waiting for a call'
-  if (routine.trigger === 'event') return 'Waiting for the event'
-  return 'Nothing ahead'
+/** The server's reading of a schedule being typed, once the typing pauses; idle for null. */
+export function useSchedulePreview(schedule: ScheduleAsked | null): SchedulePreviewState {
+  return usePreviewOf(
+    useSettled(schedule === null ? '' : JSON.stringify(schedule), PREVIEW_DELAY_MS)
+  )
 }
 
 const NONE: Routine[] = []
+const NO_RUNS: RoutineRun[] = []
 
 function routinesQuery(bot: RoutineBotRef) {
   return { queryKey: agentQueryKeys.botRoutines(bot), queryFn: () => listRoutines(bot) }
@@ -199,18 +140,59 @@ export function useRoutinesOn(bot: RoutineBotRef): number | null {
   return data ? data.filter((routine) => routine.enabled).length : null
 }
 
+/** A routine's newest runs, newest first. */
+export function useRoutineRuns(id: number) {
+  const runs = useQuery({
+    queryKey: agentQueryKeys.routineRuns(id),
+    queryFn: () => listRoutineRuns(id),
+  })
+  return {
+    runs: runs.data ?? NO_RUNS,
+    loading: runs.isPending,
+    error: runs.isError ? agentErrorMessage(runs.error, 'Could not read its runs') : null,
+  }
+}
+
+/** Where a bot's scheduled routines fall on `days` IST days from `start`. */
+export function useRoutineCalendar(bot: RoutineBotRef, start: string, days: number) {
+  const calendar = useQuery({
+    queryKey: agentQueryKeys.routineCalendar(bot, start, days),
+    queryFn: () => routineCalendar(bot, start, days),
+    placeholderData: keepPreviousData,
+  })
+  return {
+    days: calendar.data ?? [],
+    loading: calendar.isPending,
+    error: calendar.isError
+      ? agentErrorMessage(calendar.error, 'Could not read the calendar')
+      : null,
+    retry: () => void calendar.refetch(),
+  }
+}
+
+interface SaveHandlers {
+  onSaved: (saved: Routine) => void
+  onError: (message: string) => void
+}
+
 export interface UseRoutinesResult {
   items: Routine[]
   loading: boolean
-  error: string | null
+  /** Why the list could not be read; null when it was. */
+  listError: string | null
+  retry: () => void
+  /** Why the server refused an action on a routine, by its id, until the next try. */
+  refusals: Readonly<Record<number, string>>
+  /** The routine's switch as asked while the change is on its way, else as stored. */
+  switchOf: (routine: Routine) => boolean
+  /** Whether a change to the routine's switch is on its way. */
+  switching: (routine: Routine) => boolean
   setEnabled: (routine: Routine, enabled: boolean) => void
   remove: (routine: Routine, onDone: () => void) => void
-  save: (
-    routine: Routine | null,
-    values: RoutineValues,
-    handlers: { onSaved: (saved: Routine) => void; onError: (message: string) => void }
-  ) => void
+  save: (routine: Routine | null, values: RoutineValues, handlers: SaveHandlers) => void
   saving: boolean
+  undo: (routine: Routine) => void
+  undoing: number | null
   runNow: (routine: Routine, onStarted: (run: RoutineRun) => void) => void
   running: number | null
   replaceAddress: (routine: Routine, onReplaced: (address: string) => void) => void
@@ -220,23 +202,32 @@ export interface UseRoutinesResult {
 /** A bot's routines, kept current by the `agent_routines` event. */
 export function useRoutines(bot: RoutineBotRef): UseRoutinesResult {
   const client = useQueryClient()
-  const [error, setError] = useState<string | null>(null)
+  const [refusals, setRefusals] = useState<Readonly<Record<number, string>>>({})
+  const [asked, setAsked] = useState<Readonly<Record<number, boolean>>>({})
   const listing = useQuery(routinesQuery(bot))
   const refresh = () => client.invalidateQueries({ queryKey: agentQueryKeys.routines() })
-  const failed = (fallback: string) => (failure: unknown) =>
-    setError(agentErrorMessage(failure, fallback))
+  const clear = (routine: Routine) => setRefusals(({ [routine.id]: _gone, ...rest }) => rest)
+  const refused = (fallback: string) => (failure: unknown, routine: Routine) =>
+    setRefusals((current) => ({
+      ...current,
+      [routine.id]: agentErrorMessage(failure, fallback),
+    }))
 
   const toggle = useMutation({
     mutationFn: ({ routine, enabled }: { routine: Routine; enabled: boolean }) =>
       updateRoutine(routine.id, { enabled }),
-    onMutate: () => setError(null),
-    onError: failed('Could not change the routine'),
-    onSettled: refresh,
+    onMutate: ({ routine, enabled }) => {
+      clear(routine)
+      setAsked((current) => ({ ...current, [routine.id]: enabled }))
+    },
+    onError: (failure, { routine }) => refused('Could not change it')(failure, routine),
+    onSettled: (_saved, _failure, { routine }) =>
+      refresh().finally(() => setAsked(({ [routine.id]: _done, ...rest }) => rest)),
   })
   const drop = useMutation({
     mutationFn: (routine: Routine) => deleteRoutine(routine.id),
-    onMutate: () => setError(null),
-    onError: failed('Could not delete the routine'),
+    onMutate: clear,
+    onError: refused('Could not delete it'),
     onSettled: refresh,
   })
   const store = useMutation({
@@ -244,36 +235,50 @@ export function useRoutines(bot: RoutineBotRef): UseRoutinesResult {
       routine ? updateRoutine(routine.id, values) : createRoutine(bot, values),
     onSettled: refresh,
   })
+  const restore = useMutation({
+    mutationFn: (routine: Routine) => undoRoutineChange(routine.id),
+    onMutate: clear,
+    onError: refused('Could not undo it'),
+    onSettled: refresh,
+  })
   const start = useMutation({
     mutationFn: (routine: Routine) => runRoutine(routine.id),
-    onMutate: () => setError(null),
-    onError: failed('Could not start the run'),
+    onMutate: clear,
+    onError: refused('Could not start the run'),
     onSettled: refresh,
   })
   const readdress = useMutation({
     mutationFn: (routine: Routine) => replaceRoutineAddress(routine.id),
-    onMutate: () => setError(null),
-    onError: failed('Could not replace the address'),
+    onMutate: clear,
+    onError: refused('Could not replace the address'),
     onSettled: refresh,
   })
 
   return {
     items: listing.data ?? NONE,
     loading: listing.isPending,
-    error:
-      error ??
-      (listing.isError ? agentErrorMessage(listing.error, 'Could not load routines') : null),
-    setEnabled: (routine, enabled) => toggle.mutate({ routine, enabled }),
+    listError: listing.isError
+      ? agentErrorMessage(listing.error, 'Could not read the automations')
+      : null,
+    retry: () => void listing.refetch(),
+    refusals,
+    switchOf: (routine) => asked[routine.id] ?? routine.enabled,
+    switching: (routine) => routine.id in asked,
+    setEnabled: (routine, enabled) => {
+      if (!(routine.id in asked)) toggle.mutate({ routine, enabled })
+    },
     remove: (routine, onDone) => drop.mutate(routine, { onSuccess: onDone }),
     save: (routine, values, { onSaved, onError }) =>
       store.mutate(
         { routine, values },
         {
           onSuccess: onSaved,
-          onError: (failure) => onError(agentErrorMessage(failure, 'Could not save the routine')),
+          onError: (failure) => onError(agentErrorMessage(failure, 'Could not save it')),
         }
       ),
     saving: store.isPending,
+    undo: (routine) => restore.mutate(routine),
+    undoing: restore.isPending ? (restore.variables?.id ?? null) : null,
     runNow: (routine, onStarted) => start.mutate(routine, { onSuccess: onStarted }),
     running: start.isPending ? (start.variables?.id ?? null) : null,
     replaceAddress: (routine, onReplaced) => readdress.mutate(routine, { onSuccess: onReplaced }),

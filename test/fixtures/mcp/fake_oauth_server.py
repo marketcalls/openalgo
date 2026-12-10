@@ -68,6 +68,8 @@ class FakeOAuthServer:
     - ``oauth``: the MCP endpoint wants a bearer token (default True).
     - ``metadata``: serve the well-known documents (default: ``oauth``).
     - ``api_key``: the MCP endpoint wants ``X-Api-Key`` with this value.
+    - ``key_challenge``: the scheme its refusal of a missing key names
+      (default ``ApiKey``), or empty to send no ``WWW-Authenticate``.
     - ``challenge``: the 401 names the resource metadata (default True).
     - ``refuse_status``: the status of a refusal at the MCP endpoint (401).
     - ``expires_in``: access token lifetime in seconds, or None for none.
@@ -75,6 +77,8 @@ class FakeOAuthServer:
     - ``rotate_refresh``: a refresh answers with a new refresh token.
     - ``no_registration``: advertise no registration endpoint.
     - ``client_id_metadata_document``: advertise CIMD support.
+    - ``authorization_server``: the issuer its resource metadata names, for a
+      server whose sign-in moved to another service (default: its own).
     - ``register_refusal``: ``(status, description or None, retry_after or None)``.
     - ``register_confidential``: registration issues a client secret.
     - ``token_auth_methods``: the advertised list, or None to leave it out.
@@ -85,12 +89,19 @@ class FakeOAuthServer:
       ``refresh_error``.
     - ``before_token``: an Event the token endpoint waits for before answering.
     - ``offline_access``: the authorization server lists ``offline_access``.
+    - ``client_credentials``: list the client credentials grant and issue
+      access for it to a client with a secret.
+    - ``browser``: offer a browser sign-in (default True); False leaves the
+      authorize endpoint and PKCE out of the metadata.
+    - ``client_credentials_status``: refuse every client credentials request
+      with this status and ``invalid_client``.
     """
 
     def __init__(self, **knobs: Any) -> None:
         self.oauth: bool = knobs.pop("oauth", True)
         self.metadata: bool = knobs.pop("metadata", self.oauth)
         self.api_key: str | None = knobs.pop("api_key", None)
+        self.key_challenge: str = knobs.pop("key_challenge", "ApiKey")
         self.challenge: bool = knobs.pop("challenge", True)
         self.refuse_status: int = knobs.pop("refuse_status", 401)
         self.expires_in: int | None = knobs.pop("expires_in", 3600)
@@ -98,6 +109,7 @@ class FakeOAuthServer:
         self.rotate_refresh: bool = knobs.pop("rotate_refresh", True)
         self.no_registration: bool = knobs.pop("no_registration", False)
         self.client_id_metadata_document: bool = knobs.pop("client_id_metadata_document", False)
+        self.authorization_server: str | None = knobs.pop("authorization_server", None)
         self.register_refusal: tuple[int, str | None, str | None] | None = knobs.pop(
             "register_refusal", None
         )
@@ -111,11 +123,21 @@ class FakeOAuthServer:
         self.refresh_error: str = knobs.pop("refresh_error", "temporarily_unavailable")
         self.before_token: threading.Event | None = knobs.pop("before_token", None)
         self.offline_access: bool = knobs.pop("offline_access", True)
+        self.client_credentials: bool = knobs.pop("client_credentials", False)
+        self.browser: bool = knobs.pop("browser", True)
+        self.client_credentials_status: int | None = knobs.pop("client_credentials_status", None)
         if knobs:
             raise TypeError(f"unknown knobs: {sorted(knobs)}")
 
         self.requests: list[dict[str, Any]] = []
-        self.counts = {"register": 0, "token": 0, "refresh": 0, "revoke": 0, "tools": 0}
+        self.counts = {
+            "register": 0,
+            "token": 0,
+            "refresh": 0,
+            "revoke": 0,
+            "tools": 0,
+            "client_credentials": 0,
+        }
         self.client_auths: list[str] = []
         self.registrations: list[dict[str, Any]] = []
         self.last_authorize: dict[str, str] = {}
@@ -258,7 +280,7 @@ class FakeOAuthServer:
     def _protected_resource(self) -> dict[str, Any]:
         return {
             "resource": self.url,
-            "authorization_servers": [self.issuer],
+            "authorization_servers": [self.authorization_server or self.issuer],
             "scopes_supported": ["mcp:tools"],
         }
 
@@ -278,6 +300,12 @@ class FakeOAuthServer:
             document["client_id_metadata_document_supported"] = True
         if self.token_auth_methods is not None:
             document["token_endpoint_auth_methods_supported"] = self.token_auth_methods
+        if self.client_credentials:
+            grants = ["authorization_code", "refresh_token"] if self.browser else []
+            document["grant_types_supported"] = [*grants, "client_credentials"]
+        if not self.browser:
+            document.pop("authorization_endpoint")
+            document.pop("code_challenge_methods_supported")
         return document
 
     def _unauthorized(self, scheme: str = "Bearer") -> Reply:
@@ -288,12 +316,12 @@ class FakeOAuthServer:
         return _reply(
             self.refuse_status,
             {"error": "unauthorized"},
-            {"WWW-Authenticate": challenge},
+            {"WWW-Authenticate": challenge} if challenge else {},
         )
 
     def _mcp(self, headers: Any, body: bytes) -> Reply:
         if self.api_key is not None and headers.get("X-Api-Key") != self.api_key:
-            return self._unauthorized("Bearer" if self.metadata else "ApiKey")
+            return self._unauthorized("Bearer" if self.metadata else self.key_challenge)
         if self.oauth:
             value = headers.get("Authorization") or ""
             token = value[7:] if value.startswith("Bearer ") else ""
@@ -337,6 +365,14 @@ class FakeOAuthServer:
         return _reply(
             200, {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32601, "message": "no"}}
         )
+
+    def add_client(self, client_id: str, redirect_uri: str, secret: str | None = None) -> None:
+        """A client the trader created at the service, as its console does."""
+        client: dict[str, Any] = {"client_id": client_id, "redirect_uris": [redirect_uri]}
+        if secret is not None:
+            client["client_secret"] = secret
+        with self._lock:
+            self._clients[client_id] = client
 
     def _register(self, body: dict[str, Any]) -> Reply:
         with self._lock:
@@ -468,5 +504,18 @@ class FakeOAuthServer:
                 else:
                     self._refresh.pop(answer.get("refresh_token", ""), None)
                     answer["refresh_token"] = sent
+            return _reply(200, answer)
+        if grant == "client_credentials" and self.client_credentials:
+            with self._lock:
+                self.counts["client_credentials"] += 1
+            if self.client_credentials_status is not None or not client.get("client_secret"):
+                return _reply(
+                    self.client_credentials_status or 401,
+                    {"error": "invalid_client", "error_description": "Unknown client."},
+                )
+            answer = self._issue(client["client_id"])
+            refresh = answer.pop("refresh_token", None)
+            with self._lock:
+                self._refresh.pop(refresh or "", None)
             return _reply(200, answer)
         return _reply(400, {"error": "unsupported_grant_type"})

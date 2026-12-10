@@ -42,8 +42,8 @@ Typical use
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
-from dataclasses import dataclass, field, fields
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field, fields, replace
 from enum import StrEnum
 from types import MappingProxyType
 from typing import Any, ClassVar
@@ -291,6 +291,11 @@ class Viz(Frame):
       the operator's own position in that instrument. Every section beyond the
       quote is optional, and one that could not be read is absent from the spec
       and named in its `unavailable` mapping instead.
+    * `connector_sign_in` is not a chart: it is the card that asks the trader
+      to sign in to a connector a call found without a working sign-in, sent
+      once a turn per connector by `services/agent/tools/mcp.py`. Its `spec`
+      is `{key, title, state, page}`: `state` is `needs_sign_in` or `expired`,
+      and `page` is the connector's page in Agent settings.
 
     Attributes:
         kind: Which renderer draws this. See above.
@@ -307,6 +312,29 @@ class Viz(Frame):
     spec: dict[str, Any] = field(default_factory=dict)
     title: str = ""
     source: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class Media(Frame):
+    """Images, videos or audio a connector's answer carried, kept on this server.
+
+    Sent right after the :class:`ToolEnd` of the call that produced them. Each
+    item's ``url`` is a path on this server (``/agent/api/media/...``), never
+    the media's own host, so the browser asks nobody else for anything. The
+    items come from the connector's answer only, never from the model's reply
+    (``services/agent/media_found.py``).
+
+    Attributes:
+        tool_id: The call whose answer carried them. Set by :func:`for_call`.
+        items: One ``MediaItem.as_dict()`` each: ``id``, ``kind``, ``mime``,
+            ``alt``, ``state`` (``ready`` or ``too_large``), ``url`` and
+            ``bytes``, plus ``limit_bytes`` when too large.
+    """
+
+    FRAME_TYPE: ClassVar[str] = "media"
+
+    tool_id: str = ""
+    items: tuple[dict[str, Any], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -611,6 +639,7 @@ FRAME_CLASSES: Mapping[str, type[Frame]] = MappingProxyType(
         Reasoning.FRAME_TYPE: Reasoning,
         Ui.FRAME_TYPE: Ui,
         Viz.FRAME_TYPE: Viz,
+        Media.FRAME_TYPE: Media,
         ChartCommand.FRAME_TYPE: ChartCommand,
         Confirm.FRAME_TYPE: Confirm,
         EngineRequest.FRAME_TYPE: EngineRequest,
@@ -627,6 +656,19 @@ FRAME_CLASSES: Mapping[str, type[Frame]] = MappingProxyType(
 )
 
 FRAME_TYPES: tuple[str, ...] = tuple(FRAME_CLASSES)
+
+
+def for_call(frames: Iterable[Frame], call_id: str) -> list[Frame]:
+    """``frames``, each :class:`Media` frame that names no call addressed to ``call_id``.
+
+    Args:
+        frames: What a call left on the run's sink, taken right after its end.
+        call_id: That call's id, as its :class:`ToolEnd` carries it.
+    """
+    return [
+        replace(frame, tool_id=call_id) if isinstance(frame, Media) and not frame.tool_id else frame
+        for frame in frames
+    ]
 
 
 def sse(frame: Frame | Mapping[str, Any]) -> str:

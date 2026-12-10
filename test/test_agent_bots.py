@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from agent_connector_fakes import connector
 from agent_engines_harness import agent_app, scratch_agent_db, signed_in
 from sqlalchemy.exc import OperationalError
 
@@ -54,19 +55,6 @@ def store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     _session, cleanup = scratch_agent_db(monkeypatch, tmp_path)
     yield
     cleanup()
-
-
-def connector(key: str) -> Any:
-    spec = types.SimpleNamespace(
-        key=key,
-        title=key.upper(),
-        use_for=f"{key} data",
-        description="",
-        caveats="",
-        provider="",
-        surfaces=("chat",),
-    )
-    return types.SimpleNamespace(spec=spec, enabled=True, asks_approval=False)
 
 
 @pytest.fixture
