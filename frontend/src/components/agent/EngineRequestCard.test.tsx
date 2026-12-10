@@ -4,7 +4,11 @@ import userEvent from '@testing-library/user-event'
 import type { ReactElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { EngineRequest } from '@/api/agent'
-import type { AgentEngineRequest, EngineRequestOutcome } from '@/lib/agent/engineRequests'
+import {
+  type AgentEngineRequest,
+  type EngineRequestOutcome,
+  readEngineRequest,
+} from '@/lib/agent/engineRequests'
 import { createAgentMessage } from '@/lib/agent/useAgentStream'
 import type { AppMode } from '@/stores/themeStore'
 import { customConnector, listingOf } from '@/test/mcpFixtures'
@@ -279,6 +283,77 @@ describe('the engine request card', () => {
 
     expect(screen.getByText('Expired.')).toBeInTheDocument()
     expect(screen.queryByRole('button')).toBeNull()
+  })
+})
+
+describe('a routine request from an engine', () => {
+  const CODE = "print('the close')\n"
+  const ORDERS_ON = 'Its code places orders without asking you: Places orders is on.'
+
+  function codeRequest(): AgentEngineRequest {
+    return engineRequest({
+      kind: 'confirmation',
+      tool: 'routine_code',
+      args: {
+        code: CODE,
+        routine: 0,
+        name: 'Close report',
+        task: '',
+        kind: 'code',
+        when: 'weekdays at 15:35',
+        event: '',
+        time_limit: 60,
+      },
+      summary: 'Save a new code routine: Close report.',
+    })
+  }
+
+  it('keeps its kind when it is read from the stream, and an unknown kind reads as an order', () => {
+    expect(readEngineRequest({ kind: 'confirmation' }).kind).toBe('confirmation')
+    expect(readEngineRequest({ kind: 'something new' }).kind).toBe('order')
+  })
+
+  it('shows the whole code, its kind, schedule and orders exactly as the API card does', async () => {
+    const user = userEvent.setup()
+    client.post.mockResolvedValue({ data: { status: 'success', decision: 'allow' } })
+    renderCard(codeRequest())
+
+    expect(screen.getByText('Save a new code routine: Close report')).toBeInTheDocument()
+    expect(screen.getByText('The whole code, 1 line:')).toBeInTheDocument()
+    expect(screen.getByText("print('the close')")).toBeInTheDocument()
+    expect(screen.getByText('Code')).toBeInTheDocument()
+    expect(screen.getByText('weekdays at 15:35')).toBeInTheDocument()
+    expect(screen.getByText('60 seconds')).toBeInTheDocument()
+    expect(screen.getByText(/It places no orders/)).toBeInTheDocument()
+    expect(screen.queryByText('Save a new code routine: Close report.')).toBeNull()
+    expect(screen.queryByText('routine_code')).toBeNull()
+    expect(screen.queryByText(LIVE_WARNING)).toBeNull()
+
+    await user.click(approve())
+
+    expect(client.post).toHaveBeenCalledWith(ROUTE, { decision: 'allow' })
+  })
+
+  it('shows a resume with the routine as stored and the orders it places', () => {
+    renderCard(
+      engineRequest({
+        kind: 'confirmation',
+        tool: 'routine_resume',
+        args: {
+          routine: 3,
+          name: 'Desk',
+          kind: 'code',
+          when: 'Weekdays at 09:20 IST',
+          orders: ORDERS_ON,
+        },
+        summary: 'Resume routine #3: Desk.',
+      })
+    )
+
+    expect(screen.getByText('Resume routine #3: Desk')).toBeInTheDocument()
+    expect(screen.getByText('Weekdays at 09:20 IST')).toBeInTheDocument()
+    expect(screen.getByText(ORDERS_ON)).toBeInTheDocument()
+    expect(screen.queryByText(LIVE_WARNING)).toBeNull()
   })
 })
 

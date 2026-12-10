@@ -7,6 +7,7 @@ import {
 } from '@/api/agent'
 import { engineErrorMessage } from '@/api/agentEngines'
 import { Button } from '@/components/ui/button'
+import { ROUTINE_CODE_TOOL, ROUTINE_RESUME_TOOL } from '@/lib/agent/automations'
 import type { AgentEngineRequest, EngineRequestOutcome } from '@/lib/agent/engineRequests'
 import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
@@ -14,6 +15,7 @@ import { MissingDetails, RequestedCall } from './ApprovalParts'
 import { formatCountdown } from './config/deviceSignIn'
 import { useSecondsLeft } from './config/useSecondsLeft'
 import { McpActionRequest } from './McpActionRequest'
+import { RoutineCodeRequest, RoutineResumeRequest } from './RoutineCodeRequest'
 
 const APPROVED = 'Approved. The result follows below.'
 const REJECTED = 'Rejected.'
@@ -119,6 +121,28 @@ function AnswerControls({ request }: { request: EngineRequest }) {
   )
 }
 
+/**
+ * The parked call as the API turn's confirm card shows the same call; a
+ * routine's card carries its own headline, so it takes no summary above it.
+ */
+function RequestedItem({ request }: { request: EngineRequest }) {
+  if (request.kind === 'connector') return <McpActionRequest args={request.args} />
+  if (request.kind === 'confirmation' && request.tool === ROUTINE_CODE_TOOL) {
+    return <RoutineCodeRequest args={request.args} missing={request.missing} />
+  }
+  if (request.kind === 'confirmation' && request.tool === ROUTINE_RESUME_TOOL) {
+    return <RoutineResumeRequest args={request.args} missing={request.missing} />
+  }
+  return <RequestedCall tool={request.tool} args={request.args} />
+}
+
+function hasOwnHeadline(request: EngineRequest): boolean {
+  return (
+    request.kind === 'confirmation' &&
+    (request.tool === ROUTINE_CODE_TOOL || request.tool === ROUTINE_RESUME_TOOL)
+  )
+}
+
 export interface EngineRequestCardProps {
   item: AgentEngineRequest
   /** True while the turn that parked this call is still streaming. */
@@ -143,15 +167,13 @@ export function EngineRequestCard({ item, live }: EngineRequestCardProps) {
           This turn is waiting for your approval.
         </p>
       )}
-      <p className="text-sm font-medium text-foreground">
-        {request.summary || `The engine asks to run ${request.tool || 'a tool'}.`}
-      </p>
+      {!hasOwnHeadline(request) && (
+        <p className="text-sm font-medium text-foreground">
+          {request.summary || `The engine asks to run ${request.tool || 'a tool'}.`}
+        </p>
+      )}
       <ul className="space-y-1">
-        {request.kind === 'connector' ? (
-          <McpActionRequest args={request.args} />
-        ) : (
-          <RequestedCall tool={request.tool} args={request.args} />
-        )}
+        <RequestedItem request={request} />
       </ul>
       {open ? (
         <AnswerControls request={request} />
