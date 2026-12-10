@@ -8,6 +8,43 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Remote MCP: new connectors wait for your approval, and order placement stays off until you turn it on
+
+- **Approval of new connectors is on by default.** A connector added in
+  Claude or ChatGPT waits under Admin > Remote MCP until you approve it.
+  Without approval, anyone could register a connector under any name, such as
+  "Claude", that sends the sign-in to their own site, then send you a link:
+  one click on Approve gave them a token for your account. Reconnecting a
+  connector you approved, with the same name and sign-in address, needs no
+  second approval, so Claude registering afresh on every connection does not
+  make you approve it again.
+- **The admin page shows where each connector sends the sign-in.** A pending
+  connector whose address is not Claude, ChatGPT, OpenAI or your own computer
+  carries a warning above Approve: "Approve only if you added this connector
+  yourself in the last few minutes."
+- **A sign-in link for a connector that is waiting** opens a page that says
+  so: approve it under Admin > Remote MCP if you added it yourself, otherwise
+  ignore the link. The page has no approve button.
+- **Order placement through Remote MCP is off by default.** Connected AI
+  clients can read quotes, holdings, positions and funds. While it is off,
+  order tools are refused on every call with a plain reason and leave the
+  tool list, even for a connector that was allowed to trade before; its
+  sign-in keeps refreshing for reading. Turn it back on and that connector
+  can place orders again within 15 minutes, without reconnecting.
+- **The installers ask before allowing orders.** When `install.sh`,
+  `install-multi.sh` or `install-docker.sh` enables Remote MCP, it asks
+  "Allow AI clients connected through Remote MCP to place, modify and cancel
+  live orders? (y/N)". Only a yes turns order placement on.
+- **Upgrade:** nothing rewrites your `.env`. A `.env` that sets
+  `MCP_OAUTH_REQUIRE_APPROVAL` and `MCP_OAUTH_WRITE_SCOPE_ENABLED` to `True`
+  or `False` keeps those settings; one copied from an earlier `.sample.env`
+  holds approval off and order placement on, and the startup log warns about
+  both. Turn approval on under Admin > Remote MCP if your server is reachable
+  from the internet. A `.env` without the keys, or with any other value, now
+  gets approval on and order placement off; connectors you already approved
+  stay approved. To let AI clients place orders, turn on **Allow order
+  placement** under Admin > Remote MCP and restart OpenAlgo.
+
 ### Agent routines: schedules to the minute, in words or cron, with a daily limit on AI runs
 
 - **A routine can run every minute.** A repeating routine now runs every 1 to

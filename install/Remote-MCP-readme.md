@@ -143,10 +143,13 @@ defaults (approval on, order placement off).
 
 ### Steps for fresh installs
 
-The four install scripts in this folder don't yet ship with an
-inline "enable MCP at install time?" prompt — that's a follow-up.
-For now: run the appropriate enabler immediately after the install
-script completes. The enablers handle everything else.
+`install.sh`, `install-multi.sh` and `install-docker.sh` ask whether
+to enable Remote MCP. On a yes they ask one more question,
+"Allow AI clients connected through Remote MCP to place, modify and
+cancel live orders? (y/N)", and only a yes turns order placement on.
+Approval of new connectors stays on either way.
+`install-docker-multi-custom-ssl.sh` does not ask: run the Docker
+enabler after it completes.
 
 ### What's NOT enabled by default
 
@@ -154,9 +157,17 @@ script completes. The enablers handle everything else.
   default keeps order placement OFF even after the master switch is
   on. MCP starts read-only. Flip the env var only after reading the
   threat-model section below.
-- **DCR auto-approval** — `MCP_OAUTH_REQUIRE_APPROVAL=True` means the
+- **DCR auto-approval**: `MCP_OAUTH_REQUIRE_APPROVAL=True` means the
   admin must explicitly approve every newly registered MCP client
-  before it can complete the OAuth dance.
+  before it can complete the OAuth dance. Without it, anyone can
+  register a connector under any name that sends the sign-in to
+  their own site, then send the trader a link to approve it.
+  A registration with the same name and redirect URIs as a client
+  you approved is approved with it, so reconnecting does not wait.
+
+A `.env` without either key behaves the same way: the code treats
+a missing or unreadable value as approval on and order placement
+off.
 
 ---
 
@@ -299,7 +310,11 @@ This is **not** automated — but it's the same pattern as the existing
    - Open **Admin → Remote MCP** (`/admin/remote-mcp`)
    - The new client appears in the **Pending approvals** card with the
      name the hosted client supplied (e.g. *"ChatGPT MCP Connector"*)
-   - Verify the timestamp + name, then click **Approve**
+     and the address it sends the sign-in back to
+   - Verify the timestamp, the name and the address, then click
+     **Approve**. A card whose address is not Claude, ChatGPT,
+     OpenAI or your own computer carries a warning: approve it only
+     if you added this connector yourself in the last few minutes.
 
    The same page also lists already-approved clients, the audit log
    over `log/mcp.jsonl`, and a **Kill switch** that revokes every
