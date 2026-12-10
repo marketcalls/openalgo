@@ -177,12 +177,20 @@ class _PooledAdapterWrapper:
                 self._pool = existing
                 self.logger.info(f"Reusing existing pool for {pool_key}")
             else:
+                # A broker whose limits depend on its own settings (Fyers: the
+                # API plan) sizes its pool; every other broker uses .env.
+                pool_limits = getattr(self._adapter_class, "pool_limits", None)
+                limits = pool_limits() if pool_limits else None
+                max_symbols, max_connections = limits or (
+                    MAX_SYMBOLS_PER_WEBSOCKET,
+                    MAX_WEBSOCKET_CONNECTIONS,
+                )
                 candidate = ConnectionPool(
                     adapter_class=self._adapter_class,
                     broker_name=self._broker_name,
                     user_id=user_id,
-                    max_symbols_per_connection=MAX_SYMBOLS_PER_WEBSOCKET,
-                    max_connections=MAX_WEBSOCKET_CONNECTIONS,
+                    max_symbols_per_connection=max_symbols,
+                    max_connections=max_connections,
                 )
                 # Insert only if nobody registered one meanwhile, so two first
                 # connects for one user share one pool instead of two feeds.
@@ -191,7 +199,7 @@ class _PooledAdapterWrapper:
                 if self._pool is candidate:
                     self.logger.info(
                         f"Created new connection pool for {pool_key}: "
-                        f"max {MAX_SYMBOLS_PER_WEBSOCKET} symbols × {MAX_WEBSOCKET_CONNECTIONS} connections"
+                        f"max {max_symbols} symbols × {max_connections} connections"
                     )
                 else:
                     self.logger.info(f"Reusing existing pool for {pool_key}")

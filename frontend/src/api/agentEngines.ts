@@ -145,6 +145,14 @@ export interface EngineSnapshot {
    */
   changed_since_test: boolean
   /**
+   * True while OpenAlgo runs the safety test again by itself because the
+   * program changed since it passed. Turns wait for it. False when the server
+   * does not say.
+   */
+  retesting: boolean
+  /** How the last safety test OpenAlgo ran by itself after an update ended, or null. */
+  last_retest: EngineRetest | null
+  /**
    * Why the engine cannot be confined: the sentence saved with
    * `cannot_confine` by a failed safety test or a reply that was stopped.
    * Null otherwise.
@@ -183,6 +191,15 @@ export interface EngineSnapshot {
   checked_at: number | null
   /** Turned on for chats (`ag_engine.enabled`); false when the engine has no row. */
   enabled: boolean
+}
+
+/** A safety test OpenAlgo ran by itself after the engine's program changed. */
+export interface EngineRetest {
+  result: EngineTestResult
+  /** The trader's sentence about it, shown as is. */
+  message: string
+  /** Unix seconds it ended. */
+  at: number
 }
 
 export interface EnginesListing {
@@ -252,12 +269,21 @@ function engineUrl(kind: EngineKind, suffix = ''): string {
   return `${ENGINES_BASE}/${encodeURIComponent(kind)}${suffix}`
 }
 
+function readRetest(retest: unknown): EngineRetest | null {
+  if (typeof retest !== 'object' || retest === null) return null
+  const { result, message, at } = retest as Partial<Record<keyof EngineRetest, unknown>>
+  if (typeof message !== 'string' || !message.trim() || typeof at !== 'number') return null
+  return { result: readTestResult(result), message, at }
+}
+
 function readSnapshot(engine: EngineSnapshot): EngineSnapshot {
   const confinementReason = engine.confinement_reason
   return {
     ...engine,
     enabled: engine.enabled === true,
     changed_since_test: engine.changed_since_test === true,
+    retesting: engine.retesting === true,
+    last_retest: readRetest(engine.last_retest),
     confinement_reason:
       typeof confinementReason === 'string' && confinementReason.trim() ? confinementReason : null,
     loads_personal_instructions: engine.loads_personal_instructions === true,
