@@ -705,9 +705,32 @@ which return DataFrames. Check `response["status"] == "success"` before trusting
 a result, and report the `message` when it is not.
 """
 
+_SDK_ROUTINE_CODE = """
+CODE FOR A ROUTINE (routine_code)
+
+A routine's script reads OpenAlgo through the openalgo_routine module: client =
+openalgo_routine.client() is the openalgo package's api, with a key that works
+only while the run lasts. The run gets no environment variables of OpenAlgo's.
+Its order calls are refused unless the trader turns on Places orders for the
+routine on the Automations page after reading its code; you cannot turn that
+on, and new code turns it off until they confirm again. Even then each order
+call meets your own order limits, exactly as your order tools do, a basket's
+legs count one each toward 10 order calls a run, a run that starts more than 5
+minutes late places none, and only placeorder, basketorder, modifyorder,
+cancelorder, cancelgttorder, cancelallorder and closeposition are allowed. A
+run that started from an event or a webhook finds its details in
+openalgo_routine.call.
+"""
+
 #: The SDK reference a turn with tools reads on demand, as the result of
-#: :data:`SDK_GUIDE_TOOL`; a turn without tools carries it in its prompt.
-SDK_GUIDE = "WRITING PYTHON AGAINST OPENALGO: THE SDK GUIDE\n\n" + _SDK_REFERENCE.strip()
+#: :data:`SDK_GUIDE_TOOL`, with the part on a routine's code; a turn without
+#: tools carries the reference in its prompt.
+SDK_GUIDE = (
+    "WRITING PYTHON AGAINST OPENALGO: THE SDK GUIDE\n\n"
+    + _SDK_REFERENCE.strip()
+    + "\n\n"
+    + _SDK_ROUTINE_CODE.strip()
+)
 SDK_GUIDE_TOOL = "read_sdk_guide"
 SDK_GUIDE_TOOLKIT = "sdk_guide"
 

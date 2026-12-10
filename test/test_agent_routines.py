@@ -390,7 +390,7 @@ class TestClock:
 class TestTool:
     def test_a_bot_makes_lists_pauses_and_deletes_its_own_routine(self) -> None:
         reply = tool().routine_manage(
-            "create", name="Open check", task="Check my positions", schedule=WEEKDAYS_0920
+            "create", name="Open check", task="Check my positions", when="weekdays at 09:20"
         )
         assert "Made #" in reply and "Weekdays at 09:20 IST" in reply
         (routine,) = agent_db.list_routines(USER, None) or []
@@ -409,21 +409,19 @@ class TestTool:
         )
 
         kit.routine_manage(
-            "create", name="News", task="Read news on ZZZPAGEWORD", schedule=WEEKDAYS_0920
+            "create", name="News", task="Read news on ZZZPAGEWORD", when="weekdays at 09:20"
         )
         (routine,) = agent_db.list_routines(USER, None) or []
-        kit.routine_manage("change", routine=routine["id"], schedule=WEEKDAYS_0920)
+        kit.routine_manage("change", routine=routine["id"], when="weekdays at 09:20")
 
         words = agent_db.routine_search_words(routine["id"], USER)
         assert words == "Every morning read the SBIN news\nI hold SBIN"
         assert "ZZZPAGEWORD" not in words
 
     def test_a_bad_schedule_makes_nothing_and_says_why(self) -> None:
-        reply = tool().routine_manage(
-            "create", name="x", task="y", schedule={"kind": "daily", "at": "noon"}
-        )
+        reply = tool().routine_manage("create", name="x", task="y", when="every day at 25:00")
 
-        assert reply.count("Not made.") == 1 and "HH:MM" in reply
+        assert reply.count("Not made.") == 1
         assert agent_db.list_routines(USER, None) == []
 
     def test_another_bot_s_routine_is_not_this_bot_s(self) -> None:
@@ -435,7 +433,7 @@ class TestTool:
     @pytest.mark.parametrize("origin", ["routine", "check_back"])
     def test_only_the_trader_s_own_turn_changes_routines(self, origin: str) -> None:
         reply = tool(turn_origin=origin).routine_manage(
-            "create", name="x", task="y", schedule=WEEKDAYS_0920
+            "create", name="x", task="y", when="weekdays at 09:20"
         )
 
         assert "only when the trader asks" in reply

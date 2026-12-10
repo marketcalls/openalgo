@@ -686,27 +686,13 @@ class LiveToolkit(OpenAlgoToolkit):
         strike, the strike interval, the option symbols and the seeded premiums
         are all fetched here.
 
-        **The legs are pinned at resolution.** If spot later moves to a
-        different strike the card says so rather than quietly relabelling
-        itself as a different straddle, because resubscribing would change what
-        the number means while the operator was watching it.
-
-        Sensible defaults, so this usually answers in one call: the ATM
-        straddle, the current week's expiry, and whichever exchange the
-        underlying is listed on. The result says exactly which expiry date and
-        which strike were used, so correct it on a second call only if the
-        operator meant something else.
-
         Args:
             underlying: The underlying: ``NIFTY``, ``BANKNIFTY``, ``SENSEX``,
                 ``RELIANCE``, ``CRUDEOIL``. Required unless ``legs`` names the
                 contracts outright.
-            exchange: Exchange of the **underlying**, not of the options:
-                ``NSE_INDEX`` for NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY;
-                ``BSE_INDEX`` for SENSEX and BANKEX; ``NSE`` or ``BSE`` for a
-                stock; ``MCX`` for a commodity. Leave it empty or null to have
-                it looked up in the instrument master, which is right almost
-                always.
+            exchange: Exchange of the **underlying** (NSE_INDEX, BSE_INDEX, NSE,
+                BSE or MCX), not of the options. Leave it empty to look it up,
+                which is right almost always.
             structure: Which combination to build: ``straddle`` (the default,
                 the ATM call plus the ATM put), ``strangle``, ``call_spread``,
                 ``put_spread``, ``call_ratio``, ``put_ratio``, ``synthetic``
