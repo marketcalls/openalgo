@@ -201,8 +201,18 @@ fix, live in [docs/releases](releases/).
   link.** When a connector such as fal makes a picture or a clip, the image
   appears under the answer as a preview you can click to open full size, and a
   video plays in place. Each has a Download link, and the same media shows in
-  the step of the call that made it, also when Claude Code or Codex runs
+  the step of the call that showed it, also when Claude Code or Codex runs
   several calls at once. It is still there after a reload.
+- **Only what you asked for is shown.** Media a connector returns as an image
+  or a media link shows by itself. A picture it names only as an address in
+  its text, as fal does for the images it makes, shows when the bot puts it in
+  the chat with its new `show_media` tool, which it does for what you asked
+  for. So a model's sample picture in fal's model details, a search result's
+  thumbnail or an old generation in a history never appears on its own, and
+  the bot says something is on screen only once it is. `show_media` shows
+  only an address a connector answered with in that chat, exactly as given,
+  and fetches it with every check below. Connector makers: see "Images and
+  videos" in `docs/mcp-connector-guide.md` for how to have an output shown.
 - **Telegram and WhatsApp get the media too.** After the answer, Telegram sends
   the photo or video, and WhatsApp the image, and a video as a file, each with
   a short caption. Up to four per answer; the rest are in OpenAlgo.
@@ -210,11 +220,11 @@ fix, live in [docs/releases](releases/).
   and keeps a copy in `db/attachments/agent_media/`, so your browser never
   contacts the connector's host. Only the signed-in owner of the chat can open
   it, and deleting the chat deletes its media.
-- **Safe by design.** Only media in the connector's own answer is shown, never
-  an address the model writes, and markdown images in the model's text still
-  show nothing. The fetch goes to public https addresses only, checks every
-  redirect, sends no cookie or key, and keeps a file only when its type and
-  its bytes say it is an image or video. An image over 20 MB or a video over
+- **Safe by design.** Only media from a connector's own answer is shown, never
+  an address the model writes or one the call itself sent, and markdown
+  images in the model's text still show nothing. The fetch goes to public
+  https addresses only, checks every redirect, sends no cookie or key, and
+  keeps a file only when its type and its bytes say it is an image or video. An image over 20 MB or a video over
   100 MB shows as too large; `AGENT_MEDIA_MAX_IMAGE_MB` and
   `AGENT_MEDIA_MAX_VIDEO_MB` in `.env` change those limits.
 
