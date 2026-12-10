@@ -3504,17 +3504,25 @@ A bot does a task on a schedule, each run in a new chat of its own
   refusal. It saves nothing.
 - **The clock** (the check-backs' loop, every 15 seconds, so a routine every
   minute starts within 15 seconds of its minute) finds each enabled routine's
-  newest due time after its last run and after it was made. The times before
-  that are passed over: a stopped app runs one catch-up, not a burst. The run
-  row is inserted before anything starts, and its unique time makes a second
-  claim fail, so a time runs at most once. A time more than 12 hours late is
-  recorded `missed`. Two runs of a routine never overlap: a time that comes
-  while its previous run is starting or answering is `skipped`. After three
-  runs in a row that could not start, the next waits an hour, and after more,
-  four hours. A `once` routine turns off when its time is taken, and reads
-  `done` once its time has passed: it cannot be turned on again until its
-  time is changed, and changing its time turns it on. A routine of an
-  archived bot waits.
+  newest due time after its last run, after it was made, and after
+  `due_from`: the moment of the last change that turned it on or changed its
+  schedule (from the page, Undo, the chat tool or the API), so resuming it,
+  undoing a pause or a move, or editing it to an earlier time never starts a
+  time already passed, late; a routine that trades on its own included. The
+  times before that are passed over: a stopped app runs one catch-up, not a
+  burst, for a time that fell due while the routine was on and unchanged. The
+  run row is inserted before anything starts, and its unique time makes a
+  second claim fail, so a time runs at most once. A time more than 12 hours
+  late is recorded `missed`. Two runs of a routine never overlap: a time that
+  comes while its previous run is starting or answering is `skipped`. After
+  three runs in a row that could not start, the next waits an hour, and after
+  more, four hours. A `once` routine turns off when its time is taken, only
+  while its schedule is still the one that ran, so a new time set while that
+  run starts is kept. One still on after its time reads `waiting` (its run
+  was turned away, as when every stream was busy, and is tried each tick
+  until 12 hours late); off after its time it reads `done`: it cannot be
+  turned on again until its time is changed, and changing its time turns it
+  on. A routine of an archived bot waits.
 - **The daily limit on AI runs** (`services/agent/routine_limits.py`): a
   routine starts at most `ai_runs_per_day` AI runs in an IST day, 24 unless the
   trader sets another (1 to 1,440), so a schedule every minute cannot run the
@@ -3581,11 +3589,15 @@ A bot does a task on a schedule, each run in a new chat of its own
   time, opened from the chat sidebar or the Automations row in the bot
   panel's details, which says how many are on) lists a bot's schedules,
   webhooks and events: each one's rule in words, its state (on, paused,
-  needs you after three failures, or done) and its next time, and a switch
-  beside it; a done one-time routine has no switch, and the server's reason
-  for refusing a switch shows beside it. Opening one shows its card: the rule
-  and the next three times from the preview (no more than the runs it has
-  left; for a paused one, the times it would run if turned on), its AI-run
+  waiting to start, needs you after three failures, or done) and its next
+  time, and a switch beside it; a done one-time routine has no switch, and
+  the server's reason for refusing a switch shows beside it. A switch holds
+  what was asked, and is off, until its own change lands, and Pause on the
+  card the same. Opening one shows its card: the rule and the next three
+  runs from the listing's `next_runs` (as the clock will start them: no more
+  than the runs it has left, none past today's AI-run limit; for a paused
+  one, the runs it would start if turned on, a used-up repeat starting
+  again; for a waiting one-time routine, why it waits), its AI-run
   limit and today's use with a line when it reached it, its settings, its
   webhook address or event, its instructions, its recent runs with a link to
   each chat, and Run now (Test run for a webhook or event routine), Pause or
@@ -3593,14 +3605,18 @@ A bot does a task on a schedule, each run in a new chat of its own
   `GET /bots/<id>/routines/calendar`: each run as a mark at its time, a day
   with many runs as one band from its first to its last, and the runs past
   the daily AI-run limit as a muted band labelled skipped (today, every run
-  after the limit was reached). Limit warnings above the list name a routine
+  after the limit was reached). Each mark's name says its routine, day and
+  time, and Next week stops at the last week the server shows. Limit warnings above the list name a routine
   whose schedule comes due more often in a day than its AI-run limit (from the
   listing's `runs_per_day`), saying how often against the limit and that runs
   past it are skipped, or that reached its limit today; each offers Edit and
   none raises the limit itself, which stays the trader's safeguard. The
   editor has presets (every N
   minutes from a time to a time, daily, weekly on chosen days, monthly on a
-  day or the last day, yearly, one time) and Custom, a phrase or cron line;
+  day or the last day, yearly, one time) and Custom, a phrase or cron line.
+  Trading days only skips a closed day: a monthly or yearly date that falls
+  on one is skipped, not moved, and the rule says "skipped when the market is
+  closed that day";
   every preset shows the server's preview as the trader types: the rule, the
   next three times, how often it comes due in a day against its AI-run limit
   (with the same warning before saving) or the server's one-sentence
@@ -3622,8 +3638,10 @@ A bot does a task on a schedule, each run in a new chat of its own
   routine back to a time that has passed, and when a change was made in
   between (from a chat, a new webhook address, a second undo). The write is a
   compare-and-set on that time and on the switch and runs left as read, so a
-  run the clock counts while undo checks is kept. Only the last change from
-  the page can be undone, once.
+  run the clock counts while undo checks is kept. An undo that turns the
+  routine on or puts back a schedule sets `due_from`, as any such change. A
+  request that changes nothing writes nothing and keeps what undo holds. Only
+  the last change from the page can be undone, once.
 
 ### Routines started from outside
 
@@ -3678,7 +3696,7 @@ A routine's `trigger`, set when it is made, is `schedule`, `webhook` or `event`
 
 | method | path | purpose |
 | --- | --- | --- |
-| GET | `/bots/<id or builtin>/routines` | a bot's routines, each with `trigger`, `described`, `next_at`, `ai_runs_per_day`, `ai_runs_today`, `runs_left`, `runs_per_day`, `done`, `undo` (the fields an undo puts back, or null), `last_run` and `has_address` |
+| GET | `/bots/<id or builtin>/routines` | a bot's routines, each with `trigger`, `described`, `next_at` and `next_runs` (up to three runs as the clock will start them; for a paused one, if turned on), `ai_runs_per_day`, `ai_runs_today`, `runs_left`, `runs_per_day`, `done`, `waiting`, `undo` (the fields an undo puts back, or null), `last_run` and `has_address` |
 | POST | `/bots/<id or builtin>/routines` | make one: `{name, task, trigger?, schedule or event, enabled?, options?, ai_runs_per_day?}`, the schedule as fields, as words, or `{text, trading_days?, repeat?}`; 400 with the reason; a webhook routine's answer carries its `address`, the one time it is shown |
 | POST | `/routines/preview` | `{schedule}`, in words or as fields: its stored form, `described`, the `next` three times and `runs_per_day`; 400 with what is accepted; saves nothing |
 | PATCH | `/routines/<id>` | change any of those fields but `trigger`; 404 for another trader's |
