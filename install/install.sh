@@ -215,6 +215,16 @@ ask_fail2ban() {
     return 0
 }
 
+ask_remote_mcp_orders() {
+    MCP_ALLOW_ORDERS="false"
+    local answer=""
+    read -r -p "Allow AI clients connected through Remote MCP to place, modify and cancel live orders? (y/N): " answer || answer=""
+    case "$answer" in
+        [Yy]|[Yy][Ee][Ss]) MCP_ALLOW_ORDERS="true" ;;
+    esac
+    return 0
+}
+
 # A real IP address, as Python's ipaddress module reads one
 fail2ban_valid_ip() {
     [ -n "$1" ] && command -v python3 >/dev/null 2>&1 \
@@ -535,9 +545,12 @@ log_message "\nRemote MCP lets hosted AI clients (Claude.ai, ChatGPT) connect to
 log_message "Skip this if you only use the local MCP server with Claude Desktop / Cursor." "$YELLOW"
 read -p "Enable Remote MCP? (y/N): " enable_mcp_input
 ENABLE_REMOTE_MCP="false"
+MCP_ALLOW_ORDERS="false"
 if [[ $enable_mcp_input =~ ^[Yy]$ ]]; then
     ENABLE_REMOTE_MCP="true"
     log_message "Remote MCP will be enabled at https://$DOMAIN/mcp" "$GREEN"
+    log_message "Each new AI connector waits for your approval under Admin > Remote MCP." "$YELLOW"
+    ask_remote_mcp_orders
 fi
 
 # Optional fail2ban for this server (default No)
@@ -972,12 +985,14 @@ else
 
     # Enable Remote MCP if the operator opted in. Same-domain mode: /mcp and
     # /oauth/* are served from the same nginx vhost as the dashboard, no
-    # extra config needed. Other MCP_* keys (auto-approve, write scope, CORS
-    # allowlist) inherit their defaults from .sample.env — flip them later
-    # in .env if you want stricter behavior on a shared deployment.
+    # extra config needed. Approval of new connectors and the CORS allowlist
+    # keep their .sample.env values; order placement is on only after a yes.
     if [ "$ENABLE_REMOTE_MCP" = "true" ]; then
         sudo sed -i "s|MCP_HTTP_ENABLED = 'False'|MCP_HTTP_ENABLED = 'True'|g" $OPENALGO_PATH/.env
         sudo sed -i "s|MCP_PUBLIC_URL = ''|MCP_PUBLIC_URL = 'https://$DOMAIN'|g" $OPENALGO_PATH/.env
+        if [ "$MCP_ALLOW_ORDERS" = "true" ]; then
+            sudo sed -i "s|^MCP_OAUTH_WRITE_SCOPE_ENABLED *=.*|MCP_OAUTH_WRITE_SCOPE_ENABLED = 'True'|" $OPENALGO_PATH/.env
+        fi
         log_message "Remote MCP enabled at https://$DOMAIN/mcp" "$GREEN"
     fi
 fi
@@ -1447,6 +1462,11 @@ log_message "Nginx Config: $NGINX_CONFIG_FILE" "$BLUE"
 log_message "SSL: Enabled with Let's Encrypt" "$BLUE"
 if [ "$ENABLE_REMOTE_MCP" = "true" ]; then
     log_message "Remote MCP: Enabled at https://$DOMAIN/mcp" "$BLUE"
+    if sudo grep -qiE "^[[:space:]]*MCP_OAUTH_WRITE_SCOPE_ENABLED[[:space:]]*=[[:space:]]*['\"]?true['\"]?[[:space:]]*$" "$OPENALGO_PATH/.env"; then
+        log_message "Remote MCP order placement: On" "$BLUE"
+    else
+        log_message "Remote MCP order placement: Off (turn it on under Admin > Remote MCP)" "$BLUE"
+    fi
 else
     log_message "Remote MCP: Disabled" "$BLUE"
 fi
