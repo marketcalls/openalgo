@@ -684,7 +684,7 @@ def note_for_model(kept: Kept, named: Sequence[MediaRef] = ()) -> str:
         )
     if named:
         notes.append(
-            f"{'' if shown else 'Nothing from this answer is in the chat. '}Its text names "
+            f"{'' if kept.items else 'Nothing from this answer is in the chat. '}Its text names "
             f"{counted(ref.kind for ref in named)} by address, not shown. If one is the output "
             "the operator asked for, call show_media with that address. Never show an example, "
             "a sample or a thumbnail, and say something is on screen only after show_media "
