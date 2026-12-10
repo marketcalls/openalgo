@@ -2463,32 +2463,55 @@ client, breaker, caches, paging and wiring without the network.
 A connector that makes images or video (fal's models, a chart service) answers
 with the media itself or an address for it. Before this, the model passed the
 address on as a bare link, and fal's own viewer tool is an MCP Apps UI tool the
-Agent cannot host. Now the chat shows the media inline.
+Agent cannot host. Now the chat shows the media inline: only what the person
+asked for, never a model's sample output or a search result's thumbnail.
 
-**Found in the answer, never in the model's words.** `mcp/client.py:call_tool`
+**Shown by itself: what the server marks as media.** `mcp/client.py:call_tool`
 hands the raw result to `media_found.in_answer`: `image` and `audio` blocks with
-base64 data, a `resource` blob or `resource_link` with an image or video type,
-and https addresses in text items and `structuredContent` whose path ends in a
-known media extension. An address whose scheme, host and path appear in the
-call's own arguments is dropped, whatever its query, because those are the
-model's words echoed back. At most eight items per answer.
+base64 data, a `resource` with a media blob, and a `resource_link` (or a
+`resource` with a `uri`) whose declared `mimeType`, or else its ending, is an
+image, video or audio type kept here. A server that sends one of these has said
+it is the output. At most eight items per answer.
 
-**Kept on this server.** `McpToolkit._show_media` hands them to
+**Shown by the bot's choice: an address in the answer's text.**
+`media_found.links_in_answer` finds https addresses in text items, a resource's
+text and `structuredContent` whose path ends in a known media extension, and
+`media_links` records them per chat (at most 64 per chat, 512 chats, a day
+after the last answer that named one), without fetching anything. Nothing in the
+text says which address is the output: fal's `get_model_schema` names the
+model's sample picture, a search names thumbnails, a history names old
+generations. So the bot decides. The answer's note tells it nothing is shown and
+that `show_media(url, caption)` shows the output the operator asked for; it
+must never show an example, a sample or a thumbnail. `show_media` accepts only
+an address recorded for its chat, character for character, so an address the
+model writes, or a recorded one with a changed query, is refused before any
+fetch. Its answer is one line: what the operator now sees, or why nothing was
+shown (not an address a connector answered with, too large, not media, could
+not be fetched, the chat's limit reached, no chat). The design follows an
+attach tool: anything that is not marked as media reaches the chat only when
+the bot puts it there.
+
+**Never the model's words, never the call's own.** Only a connector's answer
+is read, and an address whose scheme, host and path appear in the call's own
+arguments is dropped from both lists, whatever its query, because those are
+the model's words echoed back.
+
+**Kept on this server.** `tools/mcp_media.py` hands both kinds to
 `media_store.keep` through `call_on_hub`, so the fetch runs on the hub, never on
 a request thread, and the agent's thread waits at most the answer's budget (90 s)
 plus a margin. Files go to `db/attachments/agent_media/<conversation id>/<id>.<ext>`
 with a `<id>.json` sidecar (type, size, description, a digest of the source so
 the same item is kept once per chat). Items go to the chat as a `media` frame on
-the run's viz sink, addressed to the call by `frames.for_call` in `stream.py`
-and both engine streams, and the model is told they are on screen and not to
-repeat their links. An engine's calls run on several bridge workers at once, so
-the bridge keeps every frame (chart, ui, media) with the worker, and so the
-call, that queued it, and holds each finished call's frames by tool and
-arguments. When Claude or Codex reports a call's result, the stream takes that
+the run's viz sink, addressed to the call that showed them (the connector call
+or `show_media`) by `frames.for_call` in `stream.py` and both engine streams,
+and the model is told they are on screen and not to repeat their links. An
+engine's calls run on several bridge workers at once, so the bridge keeps every
+frame (chart, ui, media) with the worker, and so the call, that queued it, and
+holds each finished call's frames by tool and arguments. When Claude or Codex reports a call's result, the stream takes that
 call's frames alone; a call that finished first but is reported later keeps its
 own until then. `_TurnRecorder` keeps the items on the call's entry in
 `ag_message.tools` (at most 24 per turn), so a reload shows them with no new
-column. Deleting a conversation removes its folder.
+column. Deleting a conversation removes its folder and its recorded addresses.
 
 **The fetch is guarded** (`media_store.download`): https on port 443 only, every
 host resolved and every address checked public on every hop, the checked
@@ -3290,9 +3313,10 @@ which `services/whatsapp_bot_service.py` does).
   can answer on the page instead: either way, a run has one resume at a time
   (`stream.claim_resume`, given back when the resumed stream ends), so the
   second answer gets 409, and once resumed a run has nothing left to approve.
-- **Media**: the images and videos a connector made in the turn (see **Media
-  in an answer**) follow the answer, read back from the turn's own chat: at
-  most four, then a line saying the rest are in OpenAlgo.
+- **Media**: the images and videos shown in the turn (see **Media in an
+  answer**), marked as media by a connector's answer or shown by the bot with
+  `show_media`, follow the answer, read back from the turn's own chat: at most
+  four, then a line saying the rest are in OpenAlgo.
 - **Commands**: `/bots` offers one button per bot (the built-in one first,
   archived ones left out), and the pressed bot gets the next message, in a new
   chat. `/new` starts a new chat with the same bot, and `/stop` stops the

@@ -316,16 +316,18 @@ class Viz(Frame):
 
 @dataclass(frozen=True, slots=True)
 class Media(Frame):
-    """Images, videos or audio a connector's answer carried, kept on this server.
+    """Images, videos or audio from a connector's answer, kept on this server.
 
-    Sent right after the :class:`ToolEnd` of the call that produced them. Each
+    Sent right after the :class:`ToolEnd` of the call that showed them: the
+    connector call whose answer marked them as media, or the bot's
+    ``show_media`` call that chose an address a connector answered with. Each
     item's ``url`` is a path on this server (``/agent/api/media/...``), never
     the media's own host, so the browser asks nobody else for anything. The
-    items come from the connector's answer only, never from the model's reply
-    (``services/agent/media_found.py``).
+    items come from a connector's answer only, never from the model's reply
+    (``services/agent/tools/mcp_media.py``).
 
     Attributes:
-        tool_id: The call whose answer carried them. Set by :func:`for_call`.
+        tool_id: The call that showed them. Set by :func:`for_call`.
         items: One ``MediaItem.as_dict()`` each: ``id``, ``kind``, ``mime``,
             ``alt``, ``state`` (``ready`` or ``too_large``), ``url`` and
             ``bytes``, plus ``limit_bytes`` when too large.

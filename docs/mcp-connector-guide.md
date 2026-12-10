@@ -132,14 +132,29 @@ connectors page. A slow server costs a trader one deadline, not one per call.
   correct itself.
 
 **Images and videos.** A tool that makes media (a chart image, a generated
-picture or clip) has it shown in the trader's chat, under the answer and in the
-call's step. Return it in any of these ways:
+picture or clip) can have it shown in the trader's chat, under the answer and
+in the step of the call that showed it. The chat shows only what the trader
+asked for, so how you return media decides who chooses to show it.
+
+Shown by itself, when the call answers: media your answer marks as media in
+the MCP structure.
 
 - an `image` or `audio` content item with base64 `data` and its `mimeType`;
-- a `resource` with a base64 `blob`, or a `resource_link`, whose `mimeType` is
-  an image or video type and whose `uri` is an https address;
-- an https address in your text or `structuredContent` whose path ends in
-  `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.mp4`, `.webm` or `.mov`.
+- a `resource` with a base64 `blob` and an image, video or audio `mimeType`;
+- a `resource_link`, or a `resource` with a `uri`, whose `uri` is an https
+  address and whose `mimeType` is an image, video or audio type (without a
+  `mimeType`, a path ending in one of the endings below).
+
+Shown when the bot chooses it: an https address in your `text` or
+`structuredContent` whose path ends in `.png`, `.jpg`, `.jpeg`, `.webp`,
+`.gif`, `.mp4`, `.webm` or `.mov`. OpenAlgo never shows such an address by
+itself, because a text answer cannot say which address is the output: a
+model's schema names its sample output, a search names thumbnails, a history
+names past results. It notes the addresses for the chat and tells the bot,
+which shows the one the trader asked for with its `show_media` tool. To have
+a call's output shown every time, return it as a `resource_link` with its
+`mimeType` (or as a block), and keep examples, samples and thumbnails as plain
+text addresses, which the bot leaves out.
 
 OpenAlgo fetches each address once, from the trader's own server, and keeps a
 copy there; the trader's browser never contacts your host. The fetch is https
@@ -149,10 +164,11 @@ must have an image or video `Content-Type` of the kind named, and its first
 bytes must match it: PNG, JPEG, WebP, GIF, MP4, QuickTime or WebM, and for
 audio blocks MP3, WAV or Ogg. SVG is never shown. An image over 20 MB or a
 video over 100 MB (the trader can change both) is shown as too large, and the
-model gives the link instead. At most eight items per answer are shown. An
-address your answer repeats from the call's own arguments, such as an input
-image, is not fetched. So a media address must be public and signed for long
-enough for one fetch, a few minutes at least.
+model gives the link instead. At most eight items per answer are shown by
+themselves. An address your answer repeats from the call's own arguments, such
+as an input image, is neither shown nor offered to the bot. So a media address
+must be public and signed for long enough for one fetch, a few minutes at
+least; a text address, until the bot shows it, usually in the same reply.
 
 ---
 
