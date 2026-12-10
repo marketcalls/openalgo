@@ -365,6 +365,7 @@ class TestCells:
             ("| Field | Value |", []),
             ("| Item | Amount (₹) |", ["Amount (₹)"]),
             ("| Symbol | LTP |", ["Symbol: LTP"]),
+            ("| Risk limit (₹) | Value |", ["Risk limit (₹)"]),
         ],
     )
     def test_a_header_is_kept_only_when_it_says_something(
@@ -487,6 +488,18 @@ class TestCutting:
         assert [pair for shown in lines for pair in zip(shown[::2], shown[1::2], strict=True)] == [
             (f"Margin blocked for open order {n}:", f"{n},000.00") for n in range(40)
         ]
+
+    def test_an_aligned_table_too_long_with_its_fences_goes_as_rows(self) -> None:
+        rows = "\n".join(f"| Cash {n} | {n}.25 |" for n in range(20))
+        table = f"| Item | Amount |\n|---|---|\n{rows}"
+        (whole,) = chat_markdown.messages(table, 10_000, chat_markdown.WHATSAPP)
+        limit = len(whole) - 3
+
+        sent = chat_markdown.messages(table, limit, chat_markdown.WHATSAPP)
+
+        assert whole.startswith("```") and whole.endswith("```")
+        assert all(len(message) <= limit for message in sent)
+        assert not any("```" in message for message in sent)
 
     def test_a_code_block_is_never_cut(self) -> None:
         code = "\n".join(f"print({n})" for n in range(12))

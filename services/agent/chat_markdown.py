@@ -384,8 +384,10 @@ def _bold_words(cell: str, markup: Markup) -> _Words:
 
 def _table_groups(table: Table, markup: Markup, limit: int) -> list[list[str]]:
     aligned = _aligned(table) if markup.fence else None
-    if aligned is not None and _size(aligned) <= limit:
-        return [_monospace(aligned, markup)]
+    if aligned is not None:
+        fenced = _monospace(aligned, markup)
+        if _size(fenced) <= limit:
+            return [fenced]
     if len(table.header) > 2:
         return _wide_groups(table, markup)
     if len(table.header) == 2:
@@ -458,14 +460,10 @@ def _value(cell: str, markup: Markup) -> _Words:
 
 
 def _heading(header: tuple[str, ...]) -> str | None:
-    """What a table of one or two columns says above its rows: its value header, unless
-    that is a plain word such as "Value", with the label header when that says more."""
-    *label, value = (_cell_words(cell, PLAIN) for cell in header)
-    if value.lower() in PLAIN_HEADERS:
-        return None
-    if not label or label[0].lower() in PLAIN_HEADERS:
-        return value
-    return f"{label[0]}: {value}"
+    """What a table of one or two columns says above its rows: each header that is not a
+    plain word such as "Item" or "Value"."""
+    words = (_cell_words(cell, PLAIN) for cell in header)
+    return ": ".join(word for word in words if word.lower() not in PLAIN_HEADERS) or None
 
 
 def _wide_groups(table: Table, markup: Markup) -> list[list[str]]:
