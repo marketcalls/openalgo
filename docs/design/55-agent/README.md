@@ -292,9 +292,10 @@ rows. See **Watches**.
 
 One line of the trader's inbox: `user_id` (indexed), `bot_id`,
 `conversation_id` (indexed; None for a routine run whose chat was removed when
-it could not start), `kind` (`result`, `approval` or `failed`), `origin`
-(`check_back`, `routine` or `watch`), `subject` (the turn's opening without
-its marker), `text`, `created_at`, `read_at`. A trader keeps the newest 200.
+it could not start, and for an engine's line), `kind` (`result`, `approval` or
+`failed`), `origin` (`check_back`, `routine`, `watch`, or `engine` for an
+engine's safety Test after an update), `subject` (the turn's opening without
+its marker), `text`, `link`, `created_at`, `read_at`. A trader keeps the newest 200.
 Deleting the chat or the bot deletes its lines. See **Inbox**.
 
 ### `ag_channel`
@@ -917,9 +918,12 @@ priced and billed as an answer on the same model would be, and so does a
 noticing pass, as `memory`. Each row keeps its chat's `user_id` and `bot_id`,
 as `ag_audit` does, for the journal. A month is the IST
 calendar month, and only `metered` usage is money spent: a plan turn and an
-engine turn are booked with their tokens and no cost. `GET /agent/api/usage`
-returns the month. Not booked yet: the browser's realtime voice session, which
-talks to the provider directly, and the model Test.
+engine turn are booked with their tokens and no cost. An engine's safety Test,
+whether the trader pressed Test or OpenAlgo ran it after an update, books its
+turn as `safety_test`, with no conversation and so no bot: it counts in the
+month, not in a bot's journal. `GET /agent/api/usage` returns the month. Not
+booked yet: the browser's realtime voice session, which talks to the provider
+directly, and the model Test.
 
 **The monthly spend limit** (`monthly_spend_limit_usd`, zero by default, which
 is no limit; `services/agent/spend_cap.py`) is checked before an API-model chat
@@ -3456,6 +3460,12 @@ What the bots did with nobody watching (`services/agent/inbox.py`).
 - **A start that failed**: a check-back that failed (missed, or refused for an
   hour) and a routine run that could not start leave a `failed` line with the
   reason; the run's has no chat, as its chat was removed.
+- **An engine that needs the trader**: a safety Test OpenAlgo ran by itself
+  after an engine's program updated leaves one `result` line, origin `engine`,
+  with no bot or chat, when it did not pass: the engine was switched off, or
+  the Test could not finish and chats on it wait for Test. The line links to
+  the engines page and reads as from "Engine safety test"
+  (`docs/design/57-agent-engines`).
 - **Bot reports**: each line kept is also published as a `BotReportEvent` on
   `agent.report` (`events/agent_events.py`), with the trader's username, the
   bot's name, the kind, the origin, the subject and the text. It is the "Bot

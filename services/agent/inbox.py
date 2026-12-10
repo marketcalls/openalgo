@@ -2,9 +2,10 @@
 
 A check-back's, a routine's or a watch's turn leaves one line when its answer
 is stored: what it found, or that it waits on the trader's approval. A
-check-back or a routine run that could not start leaves one saying why. The
-page lists them with the unread ones counted, and opening a chat reads its
-lines. Each line also goes out as a bot report, to the alert channels the
+check-back or a routine run that could not start leaves one saying why, and an
+engine whose safety Test after an update did not pass leaves one saying what to
+do. The page lists them with the unread ones counted, and opening a chat reads
+its lines. Each line also goes out as a bot report, to the alert channels the
 trader routed "Bot reports" to on the /alerts page.
 """
 
@@ -22,6 +23,9 @@ logger = get_logger(__name__)
 
 PREVIEW_CHARS = 600
 SUBJECT_CHARS = 200
+ENGINE_ORIGIN = "engine"
+#: Who an engine's line is from: no bot, but the engines' safety test.
+ENGINE_SENDER = "Engine safety test"
 NO_ANSWER = "The turn ended without an answer."
 WAITS = "It waits on your approval of a call in the chat."
 
@@ -58,10 +62,11 @@ def _add(
     if agent_db.add_inbox_line(user_id, bot_id, conversation_id, line) is None:
         return
     events.inbox_changed()
+    sender = ENGINE_SENDER if line.origin == ENGINE_ORIGIN else _bot_name(bot_id, user_id)
     bus.publish(
         BotReportEvent(
             username=user_id,
-            bot=_bot_name(bot_id, user_id),
+            bot=sender,
             kind=line.kind,
             origin=line.origin,
             subject=line.subject,
@@ -104,6 +109,25 @@ def turn_ended(
         )
     except Exception:
         logger.exception("Could not leave the inbox line of an unattended turn")
+
+
+def engine_notice(user_id: str, subject: str, text: str, link: str) -> None:
+    """Leave the line of an engine that needs the trader, with no chat or bot. Never raises."""
+    try:
+        _add(
+            user_id,
+            None,
+            None,
+            agent_db.NewInboxLine(
+                kind="result",
+                origin=ENGINE_ORIGIN,
+                subject=_one_line(subject, SUBJECT_CHARS),
+                text=_one_line(text, PREVIEW_CHARS),
+                link=link,
+            ),
+        )
+    except Exception:
+        logger.exception("Could not leave the inbox line of an engine")
 
 
 def start_failed(

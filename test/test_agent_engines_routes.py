@@ -76,6 +76,8 @@ SNAPSHOT_KEYS = {
     "sign_in_method",
     "confinement",
     "changed_since_test",
+    "retesting",
+    "last_retest",
     "confinement_reason",
     "loads_personal_instructions",
     "enabled",

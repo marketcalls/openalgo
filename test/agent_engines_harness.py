@@ -171,8 +171,9 @@ def guard_children(monkeypatch, root: Path) -> list[list[str]]:
 def isolate(
     monkeypatch, tmp_path: Path, *, fakes=FAKE_NAMES, extra_path: tuple[Path, ...] = ()
 ) -> Isolated:
-    """Point every home and search variable into ``tmp_path`` and reset discovery."""
-    from services.agent.engines import discovery, procs
+    """Point every home and search variable into ``tmp_path``, and reset discovery and
+    what the safety Test and its automatic run after an update remember."""
+    from services.agent.engines import confinement, discovery, procs, retest
 
     home = tmp_path / "home"
     home.mkdir()
@@ -190,6 +191,8 @@ def isolate(
     monkeypatch.setattr(procs, "SCRATCH_BASE", scratch)
     foreign = guard_children(monkeypatch, tmp_path)
     discovery.reset_state()
+    retest.reset_state()
+    confinement.reset_tested()
     return Isolated(root=tmp_path, home=home, bin=bin_dir, scratch=scratch, foreign=foreign)
 
 

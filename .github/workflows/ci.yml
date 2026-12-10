@@ -135,6 +135,7 @@ jobs:
             test/test_agent_engines_chat.py \
             test/test_agent_engines_bridge.py \
             test/test_agent_engines_confinement.py \
+            test/test_agent_engine_retest.py \
             test/test_agent_engines_approvals.py \
             test/test_agent_engines_codex.py \
             test/test_agent_engines_steer.py \
@@ -478,6 +479,7 @@ jobs:
           test/test_agent_engines_chat.py
           test/test_agent_engines_bridge.py
           test/test_agent_engines_confinement.py
+          test/test_agent_engine_retest.py
           test/test_agent_engines_approvals.py
           test/test_agent_engines_codex.py
           test/test_agent_engines_steer.py

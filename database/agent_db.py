@@ -154,9 +154,9 @@ MESSAGE_ORIGINS = ("check_back", "routine", "watch")
 
 AUDIT_PHASES = ("attempt", "result", "decision")
 
-#: ``AgUsage.kind``: an answer, a summary of a chat's earlier turns, or noticing what to
-#: remember from them.
-USAGE_KINDS = ("turn", "compaction", "memory")
+#: ``AgUsage.kind``: an answer, a summary of a chat's earlier turns, noticing what to
+#: remember from them, or an engine's safety Test.
+USAGE_KINDS = ("turn", "compaction", "memory", "safety_test")
 
 ENGINE_CONFINEMENTS = ("untested", "confined", "cannot_confine")
 
@@ -928,8 +928,9 @@ class AgAudit(Base):
 class AgUsage(Base):
     """Append-only record of the tokens and money each answer and summary used.
 
-    One row per streamed answer and per summary of earlier turns; a run that
-    paused for an approval and was resumed has a row for each part.
+    One row per streamed answer, per summary of earlier turns and per engine
+    safety Test, which has no chat; a run that paused for an approval and was
+    resumed has a row for each part.
     ``conversation_id`` has no foreign key for the reason ``ag_audit`` has
     none: deleting or editing a chat must not take what it spent out of the
     month. No text of the conversation is stored here.

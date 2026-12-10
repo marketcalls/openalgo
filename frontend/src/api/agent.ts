@@ -301,6 +301,11 @@ export interface AgentSettings {
   memory_notice: boolean
   /** Chats show each answer's tokens and cost, and the conversation's total. Off by default. */
   show_usage: boolean
+  /**
+   * An engine that passed its safety test and then updated is tested again
+   * by OpenAlgo, without the trader pressing Test. On by default.
+   */
+  engine_retest: boolean
 }
 
 /**
@@ -1787,7 +1792,13 @@ export interface Watch {
   created_at: string
 }
 
-/** One line of the trader's inbox: a turn nobody watched, and how it went. */
+/** Where an inbox line came from: an unattended turn, or an engine's safety test after an update. */
+export type InboxOrigin = MessageOrigin | 'engine'
+
+/**
+ * One line of the trader's inbox: a turn nobody watched, and how it went, or
+ * an engine that needs the trader after its safety test.
+ */
 export interface InboxLine {
   id: number
   bot_id: number | null
@@ -1795,14 +1806,17 @@ export interface InboxLine {
   conversation_id: number | null
   /** `approval`: the turn waits on the trader in its chat; `failed`: it could not start. */
   kind: 'result' | 'approval' | 'failed'
-  origin: MessageOrigin
+  origin: InboxOrigin
   /** The turn's opening, without its marker. */
   subject: string
   /** What the bot answered, cut short, or why it could not start. */
   text: string
   created_at: string
   read_at: string | null
-  /** An OpenAlgo page the line points to, such as a connector that needs a sign-in; else null. */
+  /**
+   * An OpenAlgo page the line points to, such as a connector that needs a
+   * sign-in or the engine settings; else null.
+   */
   link?: string | null
 }
 
@@ -2490,7 +2504,7 @@ export interface JournalReply {
 
 /** A day's model calls of one kind and billing, added up. */
 export interface JournalSpend {
-  kind: 'turn' | 'compaction' | 'memory'
+  kind: 'turn' | 'compaction' | 'memory' | 'safety_test'
   billing: UsageBilling
   calls: number
   /** Calls with no price, whose cost is not in `cost_usd`. */
