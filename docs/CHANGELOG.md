@@ -77,6 +77,29 @@ fix, live in [docs/releases](releases/).
   else it tries in that turn runs, and your answer arrives as your next message
   in the same session.
 
+### Development: gthread problems are caught before CI
+
+- **The gthread gates run on what you change.** The check-then-act and sleep
+  gates ran only in CI, and every finding failed two jobs. They now run on the
+  changed Python files in about a second through `scripts/lint_changed.py`, a
+  pre-commit hook and `scripts/gthread_gates.py`, and a failure says why, how
+  to fix it, and the line to add if the site is safe as written. A reviewed
+  entry that no longer matches any code fails too; two such entries are
+  removed. In CI a finding fails `gthread-gates` and, in a changed file,
+  `backend-lint-changed`; no test job depends on the reviewed lists any more.
+- **The platform tests can be run locally as CI runs them.**
+  `scripts/gthread_portable.py` runs the `gthread-platforms` jobs' own test list
+  and options, whole or one part, on Windows, macOS or Linux.
+- **Flaky platform tests wait on conditions.** Tests that failed on slow
+  macOS and Windows runners now assert how a wait ended instead of how long it
+  took, take version answers instead of racing a timeout, wait for their own
+  threads before the next test starts, and keep a sign-in clear of the daily
+  rollover. Agno telemetry is off for the test session.
+- **A `gthread` skill for server code.** `.claude/skills/gthread/` holds the
+  rules, which shared helper fits which shape, each gate shape with real
+  findings, how to write tests that pass on every runner, and every past
+  gthread CI failure grouped by cause.
+
 ### Agent: Claude Code and Codex draw payoffs, stream live quotes, build cards, set up routines and save strategies
 
 - **Option charts on an engine.** On a chat answered by Claude Code or Codex,

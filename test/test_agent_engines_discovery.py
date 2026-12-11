@@ -260,13 +260,26 @@ def test_when_every_copy_is_outdated_the_first_is_used(monkeypatch, tmp_path):
 
 
 def test_an_outdated_copy_before_a_slow_one_is_still_used(monkeypatch, tmp_path):
+    """Which copy is used depends on what each answered, not on how long it took:
+    the answers are given, so no runner is too slow for the outdated one."""
     old = claude_at(tmp_path / "old", "1.0.62")
-    slow = claude_at(tmp_path / "slow", "2.1.300", version_mode="slow", sleep="20")
+    slow = claude_at(tmp_path / "slow", "2.1.300")
     isolate(monkeypatch, tmp_path, fakes=(), extra_path=(old.parent, slow.parent))
-    monkeypatch.setattr(discovery, "VERSION_TIMEOUT_S", 5.0)
+    answers = {
+        norm(old): discovery.VersionCheck("ok", version="1.0.62"),
+        norm(slow): discovery.VersionCheck("timeout", reason="took longer than allowed"),
+    }
+    asked = []
+
+    def answer(spec, argv, *, env, cwd, path):
+        asked.append(norm(path))
+        return answers[norm(path)]
+
+    monkeypatch.setattr(discovery, "probe_version", answer)
 
     state = probe("claude_code")
 
+    assert asked == [norm(old), norm(slow)]
     assert norm(state.path) == norm(old)
     assert state.installed is True and state.outdated
 

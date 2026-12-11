@@ -23,7 +23,7 @@ Read that section before changing the area it covers.
 
 7. Every change is correct under eventlet (the default), gthread and the dev server, and behaviour-neutral under eventlet. Use the shared helpers; no `asyncio` in request code. [Runtime Constraints]
 8. Nothing blocks, or is blocked, across the eventlet boundary. [Invariants]
-9. The gthread suite passes on Linux or WSL before every commit and pull request. [Runtime Constraints]
+9. Server code is written and reviewed with the `gthread` skill. The gthread gates pass on every changed file, and the gthread suite passes on Linux or WSL before every commit and pull request. [Runtime Constraints]
 10. Every session, file, socket, thread and subprocess is created the shared way; run `fd-audit` after touching one. SQLite uses `NullPool`. [Conventions, Invariants]
 
 **Data**
@@ -89,6 +89,7 @@ the source file in `docs/` and every reader sees the change.
 
 Detailed procedures live in `.claude/skills/` and load on demand:
 
+- **`gthread`**: server code is written and reviewed with this skill. Any change to Python under `blueprints/`, `services/`, `database/`, `utils/`, `restx_api/`, `broker/` or `sandbox/`, and any test that starts threads, sockets, subprocesses or servers: which shared helper for which shape, the two static gates and how to review a site honestly, tests that pass on Windows, macOS and Linux, and every past gthread CI failure by cause.
 - **`fd-audit`** — run after any change touching DB, WebSockets/streaming, threads/executors, subprocesses, files, sockets, caches or module-level registries: it checks for leaked descriptors and for unbounded memory growth
 - **`verify`**: before claiming something is fixed or safe, and before trusting a new test: run the pattern rather than read it, and break the fix to watch the test fail.
 - **`security-audit`**: the periodic security audit across backend, frontend, database, cache, routes and dependencies, producing a dated xlsx report; also before a release and after a dependency bump.
@@ -140,6 +141,30 @@ common way a change passes locally and fails on deploy. SQLite locking is also
 stricter on Windows.
 
 ### The gthread suite passes before every commit and pull request
+
+Write and review server code with the **`gthread`** skill. Its
+`references/ci-failure-patterns.md` holds every past gthread CI failure by
+cause; read it before re-running a red gthread job.
+
+The two static gates (check-then-act and sleeps) run on what you change, in
+about a second, through `scripts/lint_changed.py` and the pre-commit hook. Run
+them directly with:
+
+```bash
+uv run python scripts/gthread_gates.py path/to/changed.py ...
+```
+
+A failure prints why, the fix, and the reviewed-list line for a site that is
+safe as written. A reviewed entry that no longer matches a site fails too. In
+CI a finding fails `gthread-gates`, which scans the whole tree (`--tree`), and
+`backend-lint-changed` when it is in a file the branch changes; a stale entry
+fails both. No test reads the real reviewed lists or scans the tree, so neither
+fails a test job.
+
+The `gthread-platforms` jobs run the portable test files on Windows, macOS and
+Linux arm64. `uv run python scripts/gthread_portable.py` runs the same list with
+the same options on any OS (`--part 2/3` for one CI part, `--list` for the
+files).
 
 The `gthread-migration` CI job runs every `test/test_gthread_*.py` file under a
 real gunicorn on Linux. Most of those files skip on Windows, so a green
@@ -1156,6 +1181,9 @@ an earlier run passed. It blocks the merge.
   lines it changes, and stays formatted if it was formatted before. A one-line
   fix is never turned into a reformat of an old file. Formatting an old file is
   its own commit (`style: format <file>`), never mixed into a behaviour change.
+- **Every changed Python file goes through the gthread gates**
+  (`scripts/gthread_gates.py`), and both reviewed lists are checked for stale
+  entries. The gates print their own advice.
 - **A file in a folder Ruff excludes** (`db/`, `strategies/`), new or modified,
   is not linted or type-checked; the script lists each one it skips.
 - The whole-tree `ruff check .` and `ruff format --check .` jobs stay advisory
@@ -1312,8 +1340,8 @@ The **`review-bots`** skill holds the commands and the reply wording.
 A change is done when all of these hold, and not before:
 
 1. `uv run python scripts/lint_changed.py` passes (Ruff and mypy).
-2. The change's tests pass, and the gthread suite passes on Linux or WSL (see
-   **Runtime Constraints**).
+2. The change's tests pass, the gthread gates pass on the changed files, and the
+   gthread suite passes on Linux or WSL (see **Runtime Constraints**).
 3. If `frontend/` changed: `npm run lint`, `npm run test:run` and `npm run build`
    pass there, and the **`react-audit`** skill has run.
 4. **`fd-audit`** has run for anything that opens a file descriptor or grows a
