@@ -1,7 +1,7 @@
 """The rendering tool: views the model composes, on data OpenAlgo supplies.
 
-The markup is OpenUI Lang 1.x. The model writes the *view*: cards, tables,
-charts, pickers and ``Query`` statements that name a read in
+The markup is OpenUI Lang 1.x, drawn with OpenUI's Intelligent UI library.
+The model writes the *view*: cards, tables, charts, inputs and ``Query`` statements that name a read in
 :mod:`services.agent.views`. The browser runs each Query against
 ``/agent/api/view-data`` and binds the answer, so a view of positions, an
 option chain or a connector's screener carries numbers OpenAlgo read, not
@@ -13,18 +13,20 @@ The component vocabulary and the guide the model reads both come from
 ``frontend/src/lib/agent/openuiLibrary.ts``, the library the browser renders
 with: ``docs/prompt/openui-lang.md`` is generated from it and read through the
 ``read_ui_guide`` tool, and ``docs/prompt/openui-components.json`` lists its
-component and action names for the checks below.
+component, action and function names for the checks below.
 
 What this file refuses, so the model can fix it in one retry
 -------------------------------------------------------------
 
-* **No entry.** A program must begin ``root = Card(...)``; without an entry it
+* **No entry.** A program must begin ``root = Col(...)``; without an entry it
   renders nothing at all.
 * **A URL.** Markdown in a card can carry a link or an image, and a fetched URL
   is how data leaves the machine. Tool output reaches the model, so it is
   exposed to exactly the injection that would aim one.
-* **An unknown component, function or action, a ``Mutation``, or
-  ``@OpenUrl``.** Nothing in a view writes, and nothing in a view opens a page.
+* **An unknown component, function or action, a ``Mutation``, ``@OpenUrl``,
+  or ``@Run`` on anything but a Query.** Nothing in a view writes, and nothing
+  in a view opens a page. The library's ``HtmlView``, ``Image``, ``YouTube``
+  and ``Link`` are not in the list, so they are unknown here.
 * **A Query on anything but a view read**, or with defaults that hold data.
   OpenUI shows a Query's defaults until the first answer and keeps them when a
   read fails, so a non-empty default is a typed number in disguise.
@@ -68,7 +70,7 @@ __all__ = ["COMPONENTS_DOC", "MAX_MARKUP_CHARS", "OpenUiToolkit", "check_markup"
 #: down the wire.
 MAX_MARKUP_CHARS = 20_000
 
-#: The library's component and action names, written by
+#: The library's component, action and function names, written by
 #: ``frontend/scripts/generate-openui-prompt.mjs``.
 COMPONENTS_DOC = Path(__file__).resolve().parents[3] / "docs" / "prompt" / "openui-components.json"
 
@@ -90,7 +92,7 @@ _ALLOWED_ACTIONS = frozenset({"Set", "Reset", "Run", "ToAssistant"})
 
 @cache
 def library() -> dict[str, Any]:
-    """The browser library's root, component names and custom action names."""
+    """The browser library's root, component names, custom actions and functions."""
     try:
         data = json.loads(COMPONENTS_DOC.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -100,11 +102,12 @@ def library() -> dict[str, Any]:
             COMPONENTS_DOC,
             exc,
         )
-        return {"root": "Card", "components": [], "actions": []}
+        return {"root": "Col", "components": [], "actions": [], "functions": []}
     return {
-        "root": str(data.get("root") or "Card"),
+        "root": str(data.get("root") or "Col"),
         "components": [str(name) for name in data.get("components") or []],
         "actions": [str(name) for name in data.get("actions") or []],
+        "functions": [str(name) for name in data.get("functions") or []],
     }
 
 
@@ -131,6 +134,7 @@ def check_markup(text: str) -> openui_lang.Program:
         text,
         components=known["components"],
         root_component=known["root"],
+        functions=known["functions"],
         actions=known["actions"],
     )
     codes = {code for code, _ in program.errors}
@@ -142,7 +146,7 @@ def check_markup(text: str) -> openui_lang.Program:
     if "no-root" in codes:
         _refuse(
             "it binds no 'root' to a component, so it would render nothing at all",
-            "Begin with a line binding root, such as root = Card([header, chart]).",
+            "Begin with a line binding root, such as root = Col([title, chart]).",
         )
     _check_calls(program, known)
     _check_queries(program)
@@ -157,14 +161,17 @@ def check_markup(text: str) -> openui_lang.Program:
 
 def _check_calls(program: openui_lang.Program, known: dict[str, Any]) -> None:
     unknown: set[str] = set()
+    functions = openui_lang.BUILTIN_FUNCTIONS | set(known["functions"]) | {"Action"}
     for _statement, call in program.calls():
         if call.at:
-            if call.name in openui_lang.BUILTIN_FUNCTIONS or call.name == "Action":
+            if call.name in functions:
                 continue
-            if call.name not in _ALLOWED_ACTIONS and call.name not in known["actions"]:
+            if call.name == "Run":
+                _check_run(program, call)
+            elif call.name not in _ALLOWED_ACTIONS and call.name not in known["actions"]:
                 _refuse(
                     f"@{call.name} is not an action or function a view has",
-                    "Use @ToAssistant, @Set, @Reset, @Run, the built-in functions, or "
+                    "Use @ToAssistant, @Set, @Reset, @Run, the listed @functions, or "
                     + ", ".join(f"@{name}" for name in known["actions"])
                     + ".",
                 )
@@ -182,6 +189,18 @@ def _check_calls(program: openui_lang.Program, known: dict[str, Any]) -> None:
             "it writes a Query inside another expression",
             "Give each Query its own line, e.g. q = Query(...), and read q in the component.",
         )
+
+
+def _check_run(program: openui_lang.Program, call: openui_lang.Call) -> None:
+    for target in call.args:
+        statement = (
+            program.statements.get(target.name) if isinstance(target, openui_lang.Ref) else None
+        )
+        if statement is None or statement.kind != "query":
+            _refuse(
+                "@Run names something other than a Query, and a view runs nothing else",
+                "Pass @Run the name of a Query statement, e.g. @Run(pos).",
+            )
 
 
 def _constant(node: openui_lang.Node | None, default: Any = None) -> Any:
@@ -279,7 +298,7 @@ class OpenUiToolkit(OpenAlgoToolkit):
 
         Args:
             markup: The whole OpenUI Lang program, starting with
-                ``root = Card([...])``. Query defaults must be empty. Send the
+                ``root = Col([...])``. Query defaults must be empty. Send the
                 program alone, with no code fence around it.
 
         Returns:
@@ -289,7 +308,7 @@ class OpenUiToolkit(OpenAlgoToolkit):
             invalid_argument(
                 "markup",
                 "it is empty",
-                "Send the whole OpenUI Lang program, starting with root = Card([...]).",
+                "Send the whole OpenUI Lang program, starting with root = Col([...]).",
             )
 
         text = strip_code_fence(markup)

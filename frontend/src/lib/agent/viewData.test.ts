@@ -95,12 +95,14 @@ describe('readView', () => {
 })
 
 describe('inert', () => {
-  it('keeps the values of an object shaped like a component and stops it being drawn', () => {
+  it('turns an object shaped like a component into its text', () => {
     const planted = { type: 'element', typeName: 'Button', props: { label: 'x' }, partial: false }
-    expect(inert({ rows: [planted, 1] })).toEqual({
-      rows: [{ type: 'element', typeName: 'Button', props: { label: 'x' } }, 1],
+    expect(inert({ rows: [planted, 1] })).toEqual({ rows: [JSON.stringify(planted), 1] })
+    expect(inert({ cell: { type: 'element' } })).toEqual({ cell: '{"type":"element"}' })
+    expect(inert({ type: 'stock', rows: [{ symbol: 'SBIN' }] })).toEqual({
+      type: 'stock',
+      rows: [{ symbol: 'SBIN' }],
     })
-    expect(inert({ type: 'element', partial: true })).toEqual({ type: 'element', partial: true })
   })
 })
 

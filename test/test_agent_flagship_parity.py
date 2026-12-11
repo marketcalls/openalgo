@@ -39,7 +39,7 @@ from mcp_stdio_client import StdioMcpClient  # noqa: E402
 
 USER = "parity-trader"
 MODEL_KINDS = ("api", "claude_code", "codex")
-MARKUP = 'root = Card([title])\ntitle = TextContent("Funds", "large-heavy")'
+MARKUP = 'root = Col([title])\ntitle = Title("Funds", "lg")'
 
 #: Each capability: the tool behind it, a call's arguments, and the card it draws.
 FLAGSHIP: dict[str, tuple[str, dict[str, Any], type | None]] = {
@@ -56,16 +56,17 @@ FLAGSHIP: dict[str, tuple[str, dict[str, Any], type | None]] = {
     "view reading positions": (
         "render_ui",
         {
-            "markup": 'root = Card([t])\npos = Query("positions", {}, {})\n'
-            't = Table([Col("Symbol", pos.positions.symbol)])'
+            "markup": 'root = Col([t])\npos = Query("positions", {}, {})\n'
+            't = Table(["Symbol"], @Each(pos.positions, "p", [p.symbol]))'
         },
         Ui,
     ),
     "view with a timeframe picker": (
         "render_ui",
         {
-            "markup": 'root = Card([tfs, c])\n$tf = "15m"\n'
-            'tfs = Segmented("tf", [SelectItem("5m", "5 min"), SelectItem("15m", "15 min")], $tf)\n'
+            "markup": 'root = Col([tfs, c])\n$tf = "15m"\n'
+            'tfs = SegmentedControl($tf, [{value: "5m", label: "5 min"}, '
+            '{value: "15m", label: "15 min"}])\n'
             'c = Candlestick("RELIANCE", "NSE", $tf)'
         },
         Ui,
@@ -73,14 +74,15 @@ FLAGSHIP: dict[str, tuple[str, dict[str, Any], type | None]] = {
     "view with live fields and an order ticket": (
         "render_ui",
         {
-            "markup": 'root = Card([s, b])\nq = Query("live_ltp", {symbol: "SBIN", exchange: "NSE"}, {}, 1)\n'
-            's = Stat("SBIN", q.ltp)\nb = Button("Buy 1", @FillOrderTicket("SBIN", "NSE", "BUY", 1))'
+            "markup": 'root = Col([s, b])\nq = Query("live_ltp", {symbol: "SBIN", exchange: "NSE"}, {}, 1)\n'
+            's = Title(@Format(q.ltp, "number", 2), "2xl")\n'
+            'b = Button("Buy 1", @FillOrderTicket("SBIN", "NSE", "BUY", 1))'
         },
         Ui,
     ),
     "live straddle in a view": (
         "render_ui",
-        {"markup": 'root = Card([LiveCombo("NIFTY", "straddle"), Payoff("positions")])'},
+        {"markup": 'root = Col([LiveCombo("NIFTY", "straddle"), Payoff("positions")])'},
         Ui,
     ),
     "routines": ("routine_manage", {"action": "list"}, None),

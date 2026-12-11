@@ -126,24 +126,25 @@ export async function readView(
   }
 }
 
+/** Longest text an object shaped like a component is drawn as. */
+const MAX_INERT_TEXT = 2_000
+
 /**
- * Data with every object shaped like an OpenUI element node made plain data.
+ * Data with every object shaped like an OpenUI element node turned into text.
  *
  * Security invariant: a read's answer comes from a broker or a connector, and
- * the renderer draws any object with `type: "element"`, a `typeName`, `props`
- * and `partial` as a component. Dropping `partial` keeps the values and stops
- * them being drawn.
+ * the Intelligent UI library draws any object with `type: "element"` as a
+ * component wherever a cell or a text part may hold one (its `isElement` in
+ * @openuidev/intelligent-ui-library 0.0.6 checks `type` alone). Such an
+ * object is drawn as its JSON text instead.
  */
 export function inert(value: unknown, depth = 0): unknown {
   if (depth > 32 || value === null || typeof value !== 'object') return value
   if (Array.isArray(value)) return value.map((item) => inert(item, depth + 1))
-  const out: Record<string, unknown> = {}
   const record = value as Record<string, unknown>
-  const node = record.type === 'element' && 'typeName' in record
-  for (const [key, item] of Object.entries(record)) {
-    if (node && key === 'partial') continue
-    out[key] = inert(item, depth + 1)
-  }
+  if (record.type === 'element') return JSON.stringify(record).slice(0, MAX_INERT_TEXT)
+  const out: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(record)) out[key] = inert(item, depth + 1)
   return out
 }
 

@@ -165,3 +165,20 @@ def test_query_defaults_and_their_emptiness() -> None:
     assert openui_lang.constant(refresh) == 5
     assert not openui_lang.empty_shape({"rows": [{"ltp": 24400}]})
     assert not openui_lang.empty_shape({"ltp": 0})
+
+
+def test_an_each_loop_variable_is_bound_inside_its_template_only() -> None:
+    inside = openui_lang.parse(
+        'root = Col([t])\nt = Table(["S"], @Each(q.rows, "r", [r.symbol]))\n'
+        'q = Query("positions", {}, {})'
+    )
+    assert inside.unresolved == []
+    outside = openui_lang.parse(
+        'root = Col([t, x])\nt = Table(["S"], @Each(q.rows, "r", [r.symbol]))\n'
+        'x = Text(r.symbol)\nq = Query("positions", {}, {})'
+    )
+    assert outside.unresolved == ["r"]
+    nested = openui_lang.parse(
+        'root = Col(@Each(a, "i", Col(@Each(i.legs, "l", Text(i.name + l.symbol)))))\na = []'
+    )
+    assert nested.unresolved == []

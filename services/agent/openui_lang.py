@@ -39,6 +39,7 @@ __all__ = [
     "Ternary",
     "Unary",
     "constant",
+    "free_names",
     "parse",
     "walk",
 ]
@@ -797,13 +798,32 @@ def _resolves_to_component(program: Program, node: Node, seen: set[str]) -> bool
     return False
 
 
+def _loop_variable(node: Call) -> str | None:
+    if not (node.at and node.name == "Each" and len(node.args) >= 3):
+        return None
+    name = node.args[1]
+    return name.value if isinstance(name, Lit) and isinstance(name.value, str) else None
+
+
+def free_names(node: Node, bound: frozenset[str] = frozenset()) -> Iterator[str]:
+    """Every name ``node`` reads that no ``@Each`` around it binds as its loop variable."""
+    if isinstance(node, Ref):
+        if node.name not in bound:
+            yield node.name
+        return
+    if isinstance(node, Call) and (variable := _loop_variable(node)) is not None:
+        yield from free_names(node.args[0], bound)
+        for arg in node.args[2:]:
+            yield from free_names(arg, bound | {variable})
+        return
+    for child in children(node):
+        yield from free_names(child, bound)
+
+
 def _follow(
     program: Program, start: Node, path: tuple[str, ...], unresolved: list[str], reached: set[str]
 ) -> None:
-    for node in walk(start):
-        if not isinstance(node, Ref):
-            continue
-        name = node.name
+    for name in free_names(start):
         if name not in program.statements or name in path:
             if name not in unresolved:
                 unresolved.append(name)

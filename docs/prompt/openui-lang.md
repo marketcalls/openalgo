@@ -9,7 +9,7 @@ openui-lang is the declarative UI language a view is written in.
 ## Syntax Rules
 
 1. Each statement is on its own line: `identifier = Expression`
-2. `root` is the entry point - every program must define `root = Card(...)`
+2. `root` is the entry point - every program must define `root = Col(...)`
 3. Expressions are: strings ("..."), numbers, booleans (true/false), null, arrays ([...]), objects ({...}), or component calls TypeName(arg1, arg2, ...)
 4. Use references for readability: define `name = ...` on one line, then use `name` later
 5. EVERY variable (except root) MUST be referenced by at least one other variable. Unreferenced variables are silently dropped and will NOT render. Always include defined variables in their parent's children/items array.
@@ -29,55 +29,73 @@ openui-lang is the declarative UI language a view is written in.
 ## Component Signatures
 
 Arguments marked with ? are optional. Sub-components can be inline or referenced; prefer references for better streaming.
-Props typed `ActionExpression` accept one @step, or Action([@steps...]) for several. See the Action section for available steps (@Run, @ToAssistant, @Set, @Reset, @FillOrderTicket).
+Props typed `ActionExpression` accept one @step, or Action([@steps...]) for several. See the Action section for available steps (@Run, @ToAssistant, @FillOrderTicket, @Set, @Reset, @FillOrderTicket).
 Props marked `$binding<type>` accept a `$variable` reference for two-way binding.
 
-### Layout and text
-Card(children: (TextContent | MarkDownRenderer | CardHeader | Callout | TextCallout | Separator | HorizontalBarChart | PieChart | ScatterChart | AreaChart | BarChart | LineChart | Table | TagBlock | Buttons | ListBlock | SectionBlock | Tabs | Stat | Segmented | Candlestick | Payoff | LiveQuote | LiveDepth | LiveTable | LiveCombo)[]) - Vertical container for a view. Children stack top to bottom. A Sources line under it says where its numbers came from.
-CardHeader(title?: string, subtitle?: string) - Header with optional title and subtitle
-TextContent(text: string, size?: "small" | "default" | "large" | "small-heavy" | "large-heavy") - Text block. Supports markdown without links or images.
-MarkDownRenderer(textMarkdown: string, variant?: "clear" | "card" | "sunk") - Markdown without links or images, with an optional container variant.
-Callout(variant: "info" | "warning" | "error" | "success" | "neutral", title: string, description: string) - Callout banner with a title and a short markdown description.
-TextCallout(variant?: "neutral" | "info" | "warning" | "success" | "danger", title?: string, description?: string) - Text callout with variant, title, and description
-Separator(orientation?: "horizontal" | "vertical", decorative?: boolean) - Visual divider between content sections
-Tabs(items: TabItem[]) - Tabbed container
-TabItem(value: string, trigger: string, content: (TextContent | MarkDownRenderer | CardHeader | Callout | TextCallout | Separator | HorizontalBarChart | PieChart | ScatterChart | AreaChart | BarChart | LineChart | Table | TagBlock | Buttons | ListBlock | Stat | Segmented | Candlestick | Payoff | LiveQuote | LiveDepth | LiveTable | LiveCombo)[]) - value is unique id, trigger is tab label, content is array of components
-SectionBlock(sections: SectionItem[], isFoldable?: boolean) - Collapsible accordion sections. Auto-opens sections as they stream in. Use SectionItem for each section.
-SectionItem(value: string, trigger: string, content: (TextContent | MarkDownRenderer | CardHeader | Callout | TextCallout | Separator | HorizontalBarChart | PieChart | ScatterChart | AreaChart | BarChart | LineChart | Table | TagBlock | Buttons | ListBlock | Tabs | Stat | Segmented | Candlestick | Payoff | LiveQuote | LiveDepth | LiveTable | LiveCombo)[]) - Section with a label and collapsible content - used inside SectionBlock
-ListBlock(items: ListItem[], size?: "default" | "small") - A numbered list of items.
-ListItem(title: string, subtitle?: string) - Item in a ListBlock: a title with an optional subtitle.
-TagBlock(tags: string[], size?: "sm" | "md" | "lg") - tags is an array of strings; optional size sm | md | lg
-Tag(text: string, size?: "sm" | "md" | "lg", variant?: "neutral" | "info" | "success" | "warning" | "danger") - Styled tag or badge.
-- root is always one Card. Use Tabs or SectionBlock to put several panels in one view.
-- Each TabItem and SectionItem needs a unique value id, a label and a content array.
+### Layout
+Col(children: Node[], gap?: number, align?: "start" | "center" | "end" | "stretch") - Vertical layout. Without gap it spaces blocks like an article.
+Row(children: Node[], gap?: number, align?: "start" | "center" | "end" | "stretch", justify?: "start" | "center" | "end" | "between", wrap?: boolean) - Horizontal layout; items are vertically centered.
+Box(children?: Node[], direction?: "row" | "col", gap?: number, padding?: number, background?: Color, radius?: Radius, border?: boolean, width?: Length, height?: Length, flex?: number, align?: "start" | "center" | "end" | "stretch", justify?: "start" | "center" | "end" | "between", wrap?: boolean) - Flex container, a column by default. radius also clips the content.
+Grid(children: Node[], columns?: number, minChildWidth?: number, gap?: number) - Equal columns, 1 to 12 (default 2). With minChildWidth (px), columns drop on narrow screens.
+Card(children: Node[], variant?: "outline" | "soft", gap?: number, padding?: number) - Panel with a border; soft is a filled panel for summaries.
+Carousel(children: Node[], itemWidth?: number, gap?: number) - Horizontal row that scrolls and snaps, each child an item itemWidth px wide (default 240): cards, options, days.
+Popover(trigger: string | Node[], content: string | Node[]) - Shows content in a small panel when the trigger is clicked: a definition, a source, details behind an Icon("info", "sm"). The trigger is text or an Icon, never a Button: it is a button already.
+Divider() - A thin horizontal rule between blocks.
+Spacer() - Fills the free space in a Row.
+- gap and padding count 4px steps. Length is px or a CSS length like "50%". Radius is "sm", "md", "lg", "xl", "full" or px.
+- Color is "ink", "muted", "faint", "surface", "info", "success", "warning", "danger", "purple", "pink", "chart1" to "chart6", or a CSS color. As a background, status colors are soft tints.
 
-### Figures and tables
-Stat(label: string, value?: number | string, change?: number, unit?: string) - One figure with its label and an optional change, coloured by sign. unit is shown after the value, e.g. "%".
-Table(columns: Col[], pageSize?: number) - Data table, column-oriented: each Col holds its own data array. Click a header to sort. pageSize defaults to 10.
-Col(label: string, data: any, type?: "string" | "number" | "action") - Column definition - holds label + data array
-- Col(label, data): data is an array, usually a pluck of a Query such as pos.positions.symbol.
-- Stat shows one figure: Stat("Total P&L", @Round(@Sum(pos.positions.pnl), 2)).
+### Text
+Title(text: string, size?: "sm" | "md" | "lg" | "xl" | "2xl" | "3xl", color?: Color) - Heading; md for a card title, lg for a section, 2xl for a big number.
+Text(text: string | Node[], size?: "xs" | "sm" | "md" | "lg", color?: Color, weight?: "normal" | "medium" | "semibold", italic?: boolean, lineThrough?: boolean, tabularNums?: boolean, maxLines?: number) - Paragraph; supports **bold**, *italic* and `code`. text may be a list mixing strings and inline components: [Icon("clock", "sm"), " 25 min - ", Badge("Easy")].
+Caption(text: string, color?: Color) - Small secondary text.
+Label(text: string) - Field or group label.
+Badge(text: string, color?: "neutral" | "info" | "success" | "warning" | "danger" | "purple" | "pink", icon?: string) - Pill tag; icon is an optional leading lucide name.
+List(items: (string | ListItem)[], marker?: "bullet" | "number" | "none", timeline?: boolean) - timeline joins the markers with a line.
+ListItem(title: string, description?: string, marker?: string, children?: Node[]) - marker replaces the bullet or number, e.g. a time or an emoji.
+Markdown(text: string) - Prose with headings, lists, quotes, code and tables.
+Quote(text: string, cite?: string) - A quotation or a callout with a side rule; cite names the source.
+Code(code: string, language?: string) - Code block with a copy button.
+Math(tex: string, inline?: boolean) - LaTeX formula, e.g. Math("E = mc^2"); inline true to sit in a Text list.
 
-### Charts
-LineChart(labels: string[], series: Series[], variant?: "linear" | "natural" | "step", xLabel?: string, yLabel?: string, height?: number) - Lines over categories; use for trends and continuous data over time
-AreaChart(labels: string[], series: Series[], variant?: "linear" | "natural" | "step", xLabel?: string, yLabel?: string, height?: number) - Filled area under lines; use for cumulative totals or volume trends over time
-BarChart(labels: string[], series: Series[], variant?: "grouped" | "stacked", xLabel?: string, yLabel?: string, height?: number) - Vertical bars; use for comparing values across categories with one or more series
-HorizontalBarChart(labels: string[], series: Series[], variant?: "grouped" | "stacked", xLabel?: string, yLabel?: string) - Horizontal bars; prefer when category labels are long or for ranked lists
-Series(category: string, values: number[]) - One data series; use null for a missing value
-PieChart(labels: string[], values: number[], variant?: "pie" | "donut", appearance?: "circular" | "semiCircular") - Circular slices; use plucked arrays: PieChart(data.categories, data.values)
-Slice(category: string, value: number) - One slice with label and numeric value
-ScatterChart(datasets: ScatterSeries[], xLabel?: string, yLabel?: string) - X/Y scatter plot; use for correlations, distributions, and clustering
-ScatterSeries(name: string, points: Point[]) - Named dataset
-Point(x: number, y: number, z?: number) - Data point with numeric coordinates
-- Charts take labels and Series values, usually plucked from a Query. Never chart prices this way: use Candlestick.
+### Inputs
+Button(label: string, action?: ActionExpression, variant?: "solid" | "outline" | "soft" | "ghost", color?: "primary" | "danger" | "success", size?: "sm" | "md" | "lg", icon?: string, disabled?: boolean, block?: boolean) - icon is a lucide name. Without an action it sends its label to the assistant.
+IconButton(icon: string, action?: ActionExpression, label?: string, variant?: "outline" | "ghost" | "solid") - Round icon-only button; label is read aloud. Needs an action.
+Pressable(children: Node[], action?: ActionExpression, selected?: boolean, padding?: number, background?: Color, radius?: Radius) - Makes any content clickable, such as a tile or a swatch. Needs an action.
+Input(value: $binding<string | number>, label?: string, type?: "text" | "number", placeholder?: string, rules?: Rules) - Text or number field; a number field stores numbers, and null when emptied.
+TextArea(value: $binding<string>, label?: string, placeholder?: string, rows?: number, rules?: Rules) - Multi-line text field; rows is 2 to 20 (default 3).
+Select(value: $binding<string>, options: (string | {value: string, label: string})[], label?: string, placeholder?: string, rules?: Rules) - Dropdown, for long option lists.
+SegmentedControl(value: $binding<string>, options: (string | {value: string, label: string})[], block?: boolean) - 2 to 4 short choices in a row.
+Slider(value: $binding<number>, min: number, max: number, step?: number, label?: string, unit?: string, marks?: {value: number, label: string}[]) - Shows label and value; unit like "%" or "$" formats the value.
+Checkbox(checked: $binding<boolean>, label: string, lineThrough?: boolean, rules?: Rules) - lineThrough strikes the label when checked, for to-do lists. rules takes only required.
+RadioGroup(value: $binding<string>, options: (string | {value: string, label: string, description?: string})[], label?: string, variant?: "list" | "pills" | "cards", rules?: Rules) - pills for short choices; cards for choices that need a description line.
+DatePicker(value: $binding<string>, label?: string, min?: string, max?: string, rules?: Rules) - Dates, min and max are "YYYY-MM-DD". rules takes only required.
+Timer(seconds: $binding<number>, label?: string) - Countdown with start, pause and reset. It counts the bound seconds down to 0, so other statements can react, e.g. $left == 0.
+Form(children: Node[]) - Groups fields; their values go with any @ToAssistant inside, once every field's rules pass.
+- An input's first argument is its value, usually a $variable that other statements read.
+- Every input either changes something shown on the page, or sits in a Form whose submit Button sends a short first-person @ToAssistant ("Help me choose a bike"); the form values go with it. No dead inputs.
+- In a Form, a field's last argument rules is checked before the form sends, and an error shows under the field. Rules is {required?, min?, max?, minLength?, maxLength?, email?, url?, numeric?, pattern?}: Input($email, "Email", "text", null, {required: true, email: true}).
 
-### Pickers and buttons
-Segmented(name: string, items: SelectItem[], value?: $binding<string>) - A row of choices that sets a $variable, e.g. a timeframe picker. Use SelectItem for each choice.
-Select(name: string, items: SelectItem[], placeholder?: string, rules?: {required?: boolean, email?: boolean, url?: boolean, numeric?: boolean, min?: number, max?: number, minLength?: number, maxLength?: number, pattern?: string}, value?: $binding<string>, size?: "small" | "medium" | "large")
-SelectItem(value: string, label: string) - Option for Select
-Button(label: string, action?: ActionExpression, variant?: "primary" | "secondary" | "tertiary", type?: "normal" | "destructive", size?: "extra-small" | "small" | "medium" | "large") - Clickable button
-Buttons(buttons: Button[], direction?: "row" | "column") - Group of Button components. direction: "row" (default) | "column".
-- Segmented and Select only set a $variable. Pass it in Query args or a market component, and the view reloads with no new answer from you.
+### Media and data
+Icon(name: string, size?: "sm" | "md" | "lg" | "xl", color?: Color) - Lucide icon by name, e.g. "map-pin".
+Table(columns: string[], rows: any[][]) - Each row lists its cells in column order; a cell may be a component. Number columns align right.
+Chart(type: "bar" | "line" | "area" | "pie" | "donut" | "scatter", data: Record<string, string | number>[], x?: string, series?: string[], format?: "number" | "percent", stacked?: boolean, height?: number) - Rows of data; x is the category key (a number key for scatter), series the value keys (default: every number key). format applies to pie and donut only: "percent" shows each slice as a share of the total, "number" its value. stacked stacks bar and area series. height sets the plot height in px; pie and donut ignore it and size themselves.
+
+### Play
+Flashcard(front: string | Node[], back: string | Node[], hint?: string) - Card that flips between front and back when tapped. Put several in a Carousel or Grid.
+Celebration(when: boolean) - Bursts confetti when its condition turns true, e.g. Celebration($score == 5) at the end of a quiz.
+
+### Drawing
+Svg(children: (Circle | Ellipse | Rect | Line | Path | Polyline | Polygon | SvgText | G)[], viewBox: string, label?: string, width?: Length, height?: Length) - A drawing for steps, parts, mechanisms, diagrams and layouts. Scales to its width; its shapes take expressions, so state can move them. label says in a few words what it shows, for screen readers: always give one.
+G(children: (Circle | Ellipse | Rect | Line | Path | Polyline | Polygon | SvgText)[], transform?: string, opacity?: number) - Group; transform like "rotate(30 50 50)" or "translate(10 0)"; one with the wrong number of arguments is dropped.
+Circle(cx: number, cy: number, r: number, fill?: Color, stroke?: Color, strokeWidth?: number, opacity?: number) - fill defaults to the text color; with only a stroke it stays unfilled.
+Ellipse(cx: number, cy: number, rx: number, ry: number, fill?: Color, stroke?: Color, strokeWidth?: number, opacity?: number) - fill defaults to the text color; with only a stroke it stays unfilled.
+Rect(x: number, y: number, width: number, height: number, fill?: Color, stroke?: Color, strokeWidth?: number, opacity?: number, rx?: number) - rx rounds the corners; fill defaults to the text color, and with only a stroke it stays unfilled.
+Line(x1: number, y1: number, x2: number, y2: number, stroke?: Color, strokeWidth?: number, opacity?: number) - Stroked in the text color, 2 wide, unless stroke and strokeWidth are set.
+Path(d: string, fill?: Color, stroke?: Color, strokeWidth?: number, opacity?: number) - d is SVG path data only (M, L, C, A, Z...), else nothing draws; unfilled unless fill is set.
+Polyline(points: string, fill?: Color, stroke?: Color, strokeWidth?: number, opacity?: number) - points like "0,0 10,5 20,0".
+Polygon(points: string, fill?: Color, stroke?: Color, strokeWidth?: number, opacity?: number) - Closed shape; points like "0,0 10,5 20,0". fill defaults to the text color; with only a stroke it stays unfilled.
+SvgText(text: string, x: number, y: number, size?: number, fill?: Color, anchor?: "start" | "middle" | "end", weight?: "normal" | "medium" | "semibold") - A text label at x, y; anchor sets which end sits on x.
 
 ### Market (OpenAlgo fetches or streams the data)
 Candlestick(symbol: string, exchange: string, interval?: string, period?: "1D" | "5D" | "1M" | "3M" | "6M" | "1Y") - Candlestick chart of an instrument, fetched by OpenAlgo. interval e.g. "5m", "15m", "1h", "D" (default D); period default 3M for D, 5D intraday.
@@ -87,6 +105,7 @@ LiveDepth(symbol: string, exchange: string) - Live five-level market depth of on
 LiveTable(instruments: {symbol: string, exchange: string}[], mode?: "LTP" | "Quote") - Several instruments ticking live, one row each (at most 12).
 LiveCombo(legs: string | {symbol: string, exchange: string, action?: "BUY" | "SELL", quantity?: number}[], formula?: "straddle" | "strangle" | "iron_fly" | "iron_condor" | "custom", expiry?: string, exchange?: string) - A combination's premium ticking live: an underlying such as "NIFTY" with a formula (default straddle, nearest expiry, ATM), or a list of legs.
 - They take symbols, never prices. Live ones tick off the market data feed while the view is on screen.
+- Each draws its own card; place it in a Col, a Grid cell or a Card like any other block.
 
 ## Built-in Functions
 
@@ -107,6 +126,65 @@ Use @-prefixed built-in functions (@Count, @Sum, @Avg, @Min, @Max, @Round) on Qu
 @Floor(number: number | number[]) -> number | number[] - Round down to nearest integer
 @Ceil(number: number | number[]) -> number | number[] - Round up to nearest integer
 @Each(array: any[], varName: string, template: any) - Evaluate template for each element. varName is the loop variable - use it ONLY inside the template expression (inline). Do NOT create a separate statement for the template.
+@Append(list: any[], item: any) -> any[] - Copy of the list with item added at the end
+@Prepend(list: any[], item: any) -> any[] - Copy of the list with item added at the start
+@Concat(list: any[], more: any[]) -> any[] - Joins two lists
+@Remove(list: any[], field: string, value: any) -> any[] - Copy without the items whose field equals value; field "" compares the items themselves
+@RemoveAt(list: any[], index: number) -> any[] - Copy without the item at index (0-based; negative counts from the end)
+@Update(list: any[], field: string, value: any, setField: string, setValue: any) -> any[] - Copy where items whose field equals value get setField set to setValue
+@Toggle(list: any[], item: any) -> any[] - Adds item if missing, removes it if present (a set of strings or numbers)
+@Includes(list: any[] | string, item: any) -> boolean - True if the list has item, or the text contains it
+@Find(list: any[], field: string, value: any) -> any - First item whose field equals value, or null
+@IndexOf(list: any[], item: any) -> number - Index of item in the list, or -1
+@Take(list: any[], n: number) -> any[] - The first n items; a negative n takes the last n
+@Slice(list: any[] | string, start: number, end?: number) -> any[] | string - Items, or characters of text, from start up to end (not included); negative counts from the end
+@Unique(list: any[]) -> any[] - Distinct items in first-seen order
+@Reverse(list: any[]) -> any[] - Copy in reverse order
+@Range(start: number, end: number, step?: number) -> number[] - Numbers from start up to end (not included) by step (default 1), e.g. @Range(0, 3) is [0, 1, 2]
+@Pick(list: any[]) -> any - A random item, or null for an empty list; draws anew each time, so call it inside @Set
+@Shuffle(list: any[]) -> any[] - Copy in random order; call it inside @Set
+@Flatten(list: any[]) -> any[] - One list from a list of lists, e.g. [[1, 2], [3]] is [1, 2, 3]
+@Chunk(list: any[], size: number) -> any[][] - The list cut into lists of size items, e.g. for weeks of 7 days or pages
+@Pow(base: number, exponent: number) -> number - base raised to exponent
+@Sqrt(number: number) -> number - Square root; null for a negative number
+@Random(min: number, max: number, integer?: boolean) -> number - Random number from min to max (integer true: a whole number, max included); draws anew each time, so call it inside @Set
+@Clamp(number: number, min: number, max: number) -> number - number kept between min and max
+@Percent(part: number, total: number) -> number - part / total * 100, e.g. @Percent(3, 4) is 75; 0 when total is 0
+@Lerp(a: number, b: number, t: number) -> number - The value a fraction t of the way from a to b
+@Allocate(total: number, weights: number[], decimals?: number) -> number[] - Splits total in proportion to weights, rounded to decimals (default 2), so the parts add up to exactly total, e.g. @Allocate(100, [1, 1, 1]) is [33.34, 33.33, 33.33]
+@Payment(principal: number, rate: number, periods: number) -> number - Payment per period that repays principal over periods at rate percent per period, e.g. a 30-year loan at 6% a year: @Payment(300000, 6 / 12, 360)
+@Convert(value: number, from: string, to: string) -> number - value from one unit to another: mm cm m km in ft yd mi; mg g kg oz lb st; ml l tsp tbsp floz cup pt qt gal (US); m/s km/h mph kn; m2 km2 ft2 ha acre; c f k
+@Format(value: number, kind?: "number" | "currency" | "percent" | "compact", decimals?: number, currency?: string) -> string - Number as text: "number" 12,345.6, "currency" $12,345.68 (currency is a code like "EUR"), "percent" 45 -> 45%, "compact" 1.2M ($1.2M with a currency)
+@Join(list: any[], sep?: string, field?: string) -> string - Joins the items (or their field) into text with sep (default ", "), skipping nulls
+@Plural(n: number, word: string, plural?: string) -> string - Count and word: @Plural(1, "guest") is "1 guest", 3 gives "3 guests"; plural defaults to word + "s"
+@Pad(value: string | number, length: number, char?: string) -> string - Pads the start of value to length with char (default "0"), e.g. 7 -> "07"
+@Upper(text: string) -> string - Text in upper case
+@Lower(text: string) -> string - Text in lower case
+@Trim(text: string) -> string - Text without spaces at the start and end
+@Capitalize(text: string) -> string - Each word with a capital first letter, e.g. "new york" is "New York"
+@Split(text: string, sep?: string) -> string[] - List of the parts of text between sep (default ","), each trimmed, empty parts dropped, e.g. @Split("a, b,,c") is ["a", "b", "c"]
+@Replace(text: string, find: string, replacement: string) -> string - Text with every find replaced by replacement
+@Duration(seconds: number, style?: "short" | "clock") -> string - Seconds as text: "short" 1h 20m, 4m 05s, 45s (default); "clock" 1:20:00, 4:05
+@Default(value?: any, fallback: any) -> any - value, or fallback when value is null, "" or not a number, e.g. an empty number input: @Default($weight, 0)
+@MixColor(from: string, to: string, t: number) -> string - The hex color a fraction t of the way from one hex color to another, e.g. @MixColor("#ffffff", "#0285ff", 0.5) for a heatmap or a tint
+@Now() -> string - The current date and time as an ISO string
+@Today() -> string - Today's date in the viewer's time zone, as "YYYY-MM-DD"
+@FormatDate(date: string | number, style?: "date" | "short" | "long" | "weekday" | "month" | "time" | "datetime" | "iso") -> string - A date as text: "date" Oct 9, 2026 (default), "short" Oct 9, "long" Friday, October 9, 2026, "weekday" Fri, "month" Oct 2026, "time" 9:30 PM, "datetime", "iso" 2026-10-09. Dates are "YYYY-MM-DD", ISO or a timestamp; "time" and "datetime" need a timestamp or an ISO date-time, as a plain date has no time
+@AddDays(date: string | number, days: number) -> string - The date days later (negative: earlier), as "YYYY-MM-DD"
+@AddMonths(date: string | number, months: number) -> string - The date months later (negative: earlier), kept within the month (Jan 31 + 1 is Feb 28), as "YYYY-MM-DD"; 12 months is a year
+@DaysBetween(from: string | number, to: string | number) -> number - Calendar days from one date to another (negative if to is earlier)
+@MonthsBetween(from: string | number, to: string | number) -> number - Whole months from one date to another (negative if to is earlier); @Floor(@MonthsBetween(birthday, @Today()) / 12) is an age
+@StartOf(date: string | number, unit: "week" | "month" | "year") -> string - First day of the date's "week" (Monday), "month" or "year", as "YYYY-MM-DD"
+@GroupBy(rows: any[], key: string, field?: string, agg?: "sum" | "avg" | "count" | "min" | "max") -> {key: string | number, value: number}[] - One row per distinct key, in first-seen order; value is agg of field (default "sum"), or the row count without a field
+@Pivot(rows: any[], rowKey: string, colKey: string, field?: string, agg?: "sum" | "avg" | "count" | "min" | "max") -> Record<string, string | number>[] - One row per rowKey value, under key, with a column per colKey value holding agg of field, for stacked or grouped charts
+@Top(rows: any[], field: string, n: number, direction?: "desc" | "asc") -> any[] - The n rows with the largest field ("asc": the smallest)
+@Between(rows: any[], field: string, min?: any, max?: any) -> any[] - Rows whose field is from min to max, both included; compares numbers, dates by day ("YYYY-MM-DD", ISO or a timestamp), or text. Leave min or max null for an open end
+@Bucket(rows: any[], dateField: string, unit: "day" | "week" | "month", field?: string, agg?: "sum" | "avg" | "count" | "min" | "max") -> {key: string | number, value: number}[] - Rows per day, week (from Monday) or month of dateField, in date order, empty periods 0 for sum and count; key is "YYYY-MM-DD", or "YYYY-MM" for months
+@Cumulative(rows: any[], field: string) -> any[] - Copy of the rows with field replaced by its running total (field "" for a list of numbers)
+@MovingAvg(rows: any[], field: string, window: number) -> any[] - Copy of the rows with field replaced by the average of its last window values (field "" for a list of numbers)
+@Change(current: number, previous: number) -> number - Percent change from previous to current, e.g. @Change(120, 100) is 20; null when previous is 0
+@Histogram(values: number[], bins: number, min?: number, max?: number) -> {key: string, value: number}[] - Counts numbers into equal-width bins as {key, value} rows: key is the bin's start, value the count; min and max fix the range, default the data's
+@Stats(values: number[]) -> {count: number, min: number, max: number, mean: number, median: number, stdev: number} - Summary of numbers, all zeros for an empty list
 
 Builtins compose - output of one is input to the next:
 `@Count(@Filter(data.rows, "field", "==", "val"))` for KPIs/chart values, `@Round(@Avg(data.rows.score), 1)`, `@Each(data.rows, "item", Comp(item.field))` for per-item rendering.
@@ -130,16 +208,16 @@ metrics = Query("tool_name", {arg1: value, arg2: $binding}, {}, refreshInterval?
 - Fourth arg (optional): refresh in seconds: 0, or 5 and more; 1 for live_quote, live_ltp and live_depth
 - Use dot access on results: metrics.totalEvents, metrics.data.day (array pluck)
 - Query results must use regular identifiers: `metrics = Query(...)`, NOT `$metrics = Query(...)`
-- Manual refresh: `Button("Refresh", Action([@Run(query1), @Run(query2)]), "secondary")` - re-fetches the listed queries
+- Manual refresh: `Button("Refresh", Action([@Run(query1), @Run(query2)]), "outline")` - re-fetches the listed queries
 - Refresh all queries: create Action with @Run for each query
 
 ## Action - Button Behavior
 
-Button(label, action) runs one @step, or Action([@steps...]) for several, in order. Nothing in a view places an order, opens a page or writes anything.
+Button, IconButton and Pressable run one @step, or Action([@steps...]) for several, in order. Nothing in a view places an order, opens a page or writes anything.
 
-- @ToAssistant(message) - Puts the message in the operator's box, for them to send.
+- @ToAssistant(message) - Puts the message in the operator's box, with any Form values, for them to send.
 - @FillOrderTicket(symbol, exchange, action, quantity) - Puts an order request in the operator's box, for them to read and send. It never places an order.
-- @Set($variable, value), @Reset($variable) - Change or restore a picker's value.
+- @Set($variable, value), @Reset($variable) - Change or restore a $variable.
 - @Run(query) - Read a Query again.
 
 Example: buy = Button("Buy 1 lot", @FillOrderTicket("NIFTY30DEC2624000CE", "NFO", "BUY", 75))
@@ -147,16 +225,16 @@ Example: buy = Button("Buy 1 lot", @FillOrderTicket("NIFTY30DEC2624000CE", "NFO"
 ## Pickers
 
 1. Declare a $variable with a default: `$tf = "15m"`
-2. Bind it to a Segmented or Select: `Segmented("tf", [SelectItem("5m", "5 min"), SelectItem("15m", "15 min")], $tf)`
+2. Bind it to an input: `SegmentedControl($tf, [{value: "5m", label: "5 min"}, {value: "15m", label: "15 min"}])` or `Select($tf, ["5m", "15m", "1h"], "Candle size")`
 3. Pass it to a Query or a market component: `Query("history", {symbol: "INFY", exchange: "NSE", interval: $tf}, {})` or `Candlestick("INFY", "NSE", $tf)`
 
-$variables hold strings or numbers. If a picker is shown, every Query and component it is about reads its $variable.
+If a picker is shown, every Query and component it is about reads its $variable, and the view reloads with no new answer from you.
 
 ## Data in a view
 
 1. Read with Query on the tools below, or draw with a market component. Never type their numbers into the view.
 2. Query defaults are always empty ({} or [] or null), and the fourth argument is the refresh in seconds: 0 or 5 and more for a server read, 1 for live_quote, live_ltp and live_depth.
-3. Derive figures with the @ builtins (@Sum, @Avg, @Count, @Filter, @Sort, @Round) on Query results.
+3. Derive figures with the @functions (@Sum, @Format, @Each, @Filter, @Top, @Change) on Query results, and chart rows with Chart(type, q.rows, "x", ["y"]).
 4. A connector tool the operator set to Allow is read with Query("mcp:<connector>/<tool>", {args}, {}). Its fields are the ones it returned to you.
 5. Literal numbers are only for figures the operator gave you or a tool result you received; the card then says "Numbers typed by the assistant".
 
@@ -210,60 +288,127 @@ openui-lang supports hoisting: a reference can be used BEFORE it is defined. The
 During streaming, the output is re-parsed on every chunk. Undefined references are temporarily unresolved and appear once their definitions stream in. This creates a progressive top-down reveal - structure first, then data fills in.
 
 **Recommended statement order for optimal streaming:**
-1. `root = Card(...)` - UI shell appears immediately
+1. `root = Col(...)` - UI shell appears immediately
 2. $variable declarations - state ready for bindings
 3. Query statements
 4. Component definitions - fill in with data already available
 5. Data values - leaf content last
 
-Always write the root = Card(...) statement first so the UI shell appears immediately, even before child data has streamed in.
+Always write the root = Col(...) statement first so the UI shell appears immediately, even before child data has streamed in.
 
 ## Examples
 
-root = Card([header, tfs, candles, quote])
-header = CardHeader("RELIANCE", "Candles and live quote")
+Example 1: A guest stepper that rescales a shopping list, with a checklist and a button that clears it:
+
+root = Col([title, card])
+card = Card([stepper, list, clear])
+$guests = 4
+$got = []
+title = Title("Pasta night for " + @Plural($guests, "guest"), "lg")
+stepper = Row([IconButton("minus", @Set($guests, @Clamp($guests - 1, 1, 20)), "Fewer"), Text($guests + "", "lg", null, "semibold"), IconButton("plus", @Set($guests, @Clamp($guests + 1, 1, 20)), "More")], 3)
+lines = @Each(base, "i", {name: i.name, qty: @Round(i.qty * $guests / 4) + i.unit})
+list = Col(@Each(lines, "l", Pressable([Row([Icon(@Includes($got, l.name) ? "check-circle" : "circle", "sm"), Text(l.qty + " " + l.name, "sm", null, null, false, @Includes($got, l.name))], 2)], @Set($got, @Toggle($got, l.name)), @Includes($got, l.name), 2)), 1)
+clear = Button("Clear ticks", @Set($got, []), "outline", null, "sm", "rotate-ccw", @Count($got) == 0)
+base = [{name: "spaghetti", qty: 400, unit: " g"}, {name: "tomatoes", qty: 6, unit: ""}, {name: "parmesan", qty: 80, unit: " g"}]
+
+Example 2: A composed trip answer: facts, day cards and a short form:
+
+root = Col([title, intro, facts, Title("Day by day", "md"), days, prefs])
+$pace = "Relaxed"
+title = Title("Three days in Lisbon", "xl")
+intro = Text("Hills, tiled facades and the Tagus: start in **Alfama**, give a day to Belem, then take the train to Sintra.")
+facts = Row([Badge("Best in April to June"), Badge("Tram 28", "info"), Badge("About EUR 120 a day", "success")], 2, null, null, true)
+days = Col(@Each(plan, "d", Card([Row([Badge("Day " + d.day, "info"), Text(d.title, "md", null, "semibold")], 2), Text([Icon("map-pin", "sm"), " " + d.place], "sm"), Text(d.text, "sm", "muted")], "soft")), 3)
+prefs = Card([Title("Make it yours", "sm"), Form([RadioGroup($pace, ["Relaxed", "Packed"], "Pace", "pills"), Button("Plan my trip", @ToAssistant("Tailor my Lisbon trip"))])], "soft")
+plan = [{day: 1, title: "Alfama", place: "Sao Jorge Castle", text: "Climb to the castle, then lunch on grilled sardines."}, {day: 2, title: "Belem", place: "Jeronimos Monastery", text: "The monastery, the tower and pasteis de Belem."}, {day: 3, title: "Sintra", place: "Pena Palace", text: "Train from Rossio; book the palace for 9 AM."}]
+
+Example 3: Step-by-step instructions with a drawing for each step, driven by $step:
+
+root = Col([head, viewer, strip])
+$step = 0
+head = Col([Title("Build a small bookcase", "xl"), Text("Four steps and about 30 minutes. You need the Allen key from the box and a hammer.", "md", "muted")], 2)
+steps = [{title: "Lay out the parts", text: "Two sides, the top, one shelf and the bottom. Tap the 12 wooden dowels into the holes on the sides."}, {title: "Fix the boards to one side", text: "Push the top, shelf and bottom onto one side's dowels, then turn each cam lock clockwise until it pulls tight."}, {title: "Add the other side", text: "Fit the second side onto the free dowels and tighten its cam locks the same way."}, {title: "Nail on the back", text: "Lay it face down, check the corners are square, then nail the back panel about every 10 cm."}]
+s0 = Svg([Rect(16, 20, 22, 120, "surface", "ink", 2), Rect(48, 20, 22, 120, "surface", "ink", 2), Rect(100, 28, 120, 16, "surface", "ink", 2), Rect(100, 68, 120, 16, "surface", "ink", 2), Rect(100, 108, 120, 16, "surface", "ink", 2), Circle(27, 36, 3, "chart1"), Circle(27, 80, 3, "chart1"), Circle(27, 124, 3, "chart1"), SvgText("Sides", 43, 154, 11, "muted", "middle"), SvgText("Top", 160, 22, 11, "muted", "middle"), SvgText("Shelf", 160, 62, 11, "muted", "middle"), SvgText("Bottom", 160, 102, 11, "muted", "middle")], "0 0 240 160", "The parts: two sides, a top, a shelf and a bottom")
+s1 = Svg([Rect(40, 16, 18, 128, "surface", "ink", 2), Rect(58, 16, 130, 14, "surface", "ink", 2), Rect(58, 72, 130, 14, "surface", "ink", 2), Rect(58, 130, 130, 14, "surface", "ink", 2), Circle(68, 23, 4, "info"), Circle(68, 79, 4, "info"), Circle(68, 137, 4, "info"), Line(212, 79, 196, 79, "info", 2), Polygon("192,79 200,74 200,84", "info"), SvgText("Cam lock", 74, 104, 11, "info")], "0 0 240 160", "Cam locks join the top, shelf and bottom to one side")
+s2 = Svg([Rect(40, 16, 18, 128, "surface", "ink", 2), Rect(58, 16, 130, 14, "surface", "ink", 2), Rect(58, 72, 130, 14, "surface", "ink", 2), Rect(58, 130, 130, 14, "surface", "ink", 2), Rect(196, 16, 18, 128, "surface", "info", 2), Line(232, 80, 220, 80, "info", 2), Polygon("216,80 224,75 224,85", "info")], "0 0 240 160", "The second side slides onto the panels")
+s3 = Svg([Rect(40, 16, 160, 128, "#EFE9DF", "ink", 2), Rect(40, 16, 160, 14, "surface", "ink", 2), Rect(40, 72, 160, 14, "surface", "ink", 2), Rect(40, 130, 160, 14, "surface", "ink", 2), Circle(48, 50, 2.5, "ink"), Circle(192, 50, 2.5, "ink"), Circle(48, 108, 2.5, "ink"), Circle(192, 108, 2.5, "ink"), SvgText("Back panel", 120, 56, 11, "muted", "middle")], "0 0 240 160", "The back panel nailed to the frame")
+drawings = [s0, s1, s2, s3]
+viewer = Card([Row([Badge("Step " + ($step + 1) + " of 4", "info"), Spacer(), Caption(@Format(@Percent($step + 1, 4), "percent") + " done")], 2), Box([drawings[$step]], null, null, 3, "surface", "lg"), Title(steps[$step].title, "md"), Text(steps[$step].text, "sm"), Row([Button("Back", @Set($step, @Clamp($step - 1, 0, 3)), "outline", null, null, "arrow-left", $step == 0), Spacer(), Button("Next step", @Set($step, @Clamp($step + 1, 0, 3)), "solid", null, null, "arrow-right", $step == 3)], 2)], null, null, 4)
+strip = Grid(@Each(@Range(0, 4), "i", Pressable([drawings[i], Caption((i + 1) + ". " + steps[i].title)], @Set($step, i), i == $step, 2)), 4, 110, 2)
+
+Candles with a timeframe picker and a live quote:
+
+root = Col([title, tfs, candles, quote])
 $tf = "15m"
-tfs = Segmented("tf", [SelectItem("5m", "5 min"), SelectItem("15m", "15 min"), SelectItem("D", "Daily")], $tf)
+title = Title("RELIANCE", "lg")
+tfs = SegmentedControl($tf, [{value: "5m", label: "5 min"}, {value: "15m", label: "15 min"}, {value: "D", label: "Daily"}])
 candles = Candlestick("RELIANCE", "NSE", $tf)
 quote = LiveQuote("RELIANCE", "NSE")
 
-root = Card([header, range, chart])
-header = CardHeader("NIFTY closes")
+A time series: a Select reruns the history Query, a SegmentedControl switches the chart type:
+
+root = Col([title, Row([range, kind], 3, "end"), chart])
 $interval = "D"
-range = Select("interval", [SelectItem("15m", "15 min"), SelectItem("1h", "1 hour"), SelectItem("D", "Daily")], "Candle size", null, $interval)
+$kind = "line"
+title = Title("NIFTY closes", "lg")
+range = Select($interval, [{value: "15m", label: "15 min"}, {value: "1h", label: "1 hour"}, {value: "D", label: "Daily"}], "Candle size")
+kind = SegmentedControl($kind, ["line", "area", "bar"])
 h = Query("history", {symbol: "NIFTY", exchange: "NSE_INDEX", interval: $interval}, {})
-chart = LineChart(h.candles.timestamp, [Series("Close", h.candles.close)])
+chart = Chart($kind, h.candles, "timestamp", ["close"])
 
-root = Card([header, pnl, table])
-header = CardHeader("Open positions")
+Open positions with a total and a table:
+
+root = Col([title, total, Card([table])])
 pos = Query("positions", {}, {}, 30)
-pnl = Stat("Total P&L", @Round(@Sum(pos.positions.pnl), 2))
-table = Table([Col("Symbol", pos.positions.symbol), Col("Qty", pos.positions.quantity), Col("P&L", pos.positions.pnl)])
+title = Title("Open positions", "lg")
+total = Card([Caption("Total P&L"), Title(@Format(@Sum(pos.positions.pnl), "number", 2), "2xl", @Sum(pos.positions.pnl) < 0 ? "danger" : "success")], "soft")
+table = Table(["Symbol", "Qty", "P&L"], @Each(pos.positions, "p", [p.symbol, p.quantity, p.pnl]))
 
-root = Card([header, tabs])
-header = CardHeader("NIFTY straddle")
-tabs = Tabs([live, legs])
-live = TabItem("live", "Live", [LiveCombo("NIFTY", "straddle")])
-legs = TabItem("chain", "Chain", [chainTable])
+A live straddle, its chain behind a switch, and a button that fills an order request:
+
+root = Col([title, pick, body, buy])
+$part = "live"
+title = Title("NIFTY straddle", "lg")
+pick = SegmentedControl($part, [{value: "live", label: "Live"}, {value: "chain", label: "Chain"}])
+body = $part == "live" ? LiveCombo("NIFTY", "straddle") : chainTable
 chain = Query("option_chain", {underlying: "NIFTY", exchange: "NSE_INDEX", expiry_date: "30-DEC-26", strike_count: 5}, {})
-chainTable = Table([Col("Strike", chain.chain.strike), Col("Call OI", chain.chain.ce.oi), Col("Put OI", chain.chain.pe.oi)])
+chainTable = Table(["Strike", "Call OI", "Put OI"], @Each(chain.chain, "r", [r.strike, r.ce.oi, r.pe.oi]))
+buy = Button("Buy 1 lot of the call", @FillOrderTicket("NIFTY30DEC2624000CE", "NFO", "BUY", 75), "outline")
 
-root = Card([header, table])
-header = CardHeader("Top gainers", "From the screener connector")
+A connector tool set to Allow:
+
+root = Col([Title("Top gainers", "lg"), Caption("From the screener connector"), table])
 g = Query("mcp:screener/top_gainers", {}, {})
-table = Table([Col("Symbol", g.rows.symbol), Col("Change %", g.rows.change)])
+table = Table(["Symbol", "Change %"], @Each(g.rows, "r", [r.symbol, r.change]))
 
 ## Important Rules
 - Choose components that best represent the content (tables for comparisons, charts for trends, etc.)
 
 ## Final Verification
 Before finishing, walk your output and verify:
-1. root = Card(...) is the FIRST line (for optimal streaming).
+1. root = Col(...) is the FIRST line (for optimal streaming).
 2. Every referenced name is defined. Every defined name (other than root) is reachable from root.
 3. Every Query result is referenced by at least one component.
 4. Every $binding appears in at least one component or expression.
 5. Every visible filter $binding appears in at least one Query args object.
 
-- Every number in a view comes from a Query, a market component, a tool result you received, or a figure the operator gave you. Never type a price, a candle, open interest or a Greek: read it with a Query or draw it with a market component.
+- Compose the answer like a page, not a form letter: a Title, a short Text, then a mix of blocks that show the content. Row, Grid and Carousel to set things side by side; Badge rows for quick facts; Card only to group a block; Popover for an aside.
+- Spacing is a system with three tiers that always nest: inner (gap 1-2, 4-8px) for a title with its subtitle, tags or line; group (gap 3-4, 12-16px) between blocks inside a Card or grid cell; section (24px) between the blocks of the page. Leave gap unset on the page's root Col and on a Card's own contents: the app applies these tiers. Set it on a Row, a Grid or an inner Col. Never use one gap for everything, and never a gap larger than the section gap.
+- Keep cards compact and scannable: Title "md" for a card heading (xl or 2xl only for a single big number), Text "sm" for the body, at most one short paragraph, then facts as Badges or label/value rows (Caption label, Spacer, Text value). Don't write bold-lead paragraphs like "**Weekend rhythm:** ..." or long prose in a card. Cards side by side in a Grid share the same blocks in the same order, so they line up. For example: c = Card([Col([Title("Sonoma", "md"), Row([Badge("1 h drive", null, "car"), Badge("Wine country", "purple")], 1, null, null, true)], 2), Text("A slow plaza, tasting rooms and quiet back roads.", "sm"), Col([Row([Caption("Best for"), Spacer(), Text("Food and wine", "sm")]), Row([Caption("Trade-off"), Spacer(), Text("Tastings add up", "sm")])], 1)])
+- Answer with a working tool whenever the request involves numbers, choices, lists, steps, a game or something to explore: keep inputs and lists in $variables, compute everything shown from them with expressions and @functions, and change them with @Set. The page must work on its own, without another message.
+- When the request leaves out a detail the answer depends on (a model, a size, a count), don't stop to ask: assume the most common case, say so in one short line, and build the whole answer, with a SegmentedControl or Select to switch to the other cases where they differ.
+- Use @ToAssistant only for what the page cannot compute: a Form's submit Button, or a new request ("Plan another day"). Its message is short and first person, like the user typing it ("Help me choose a bike"); the form values travel with it, so never repeat them in the message.
+- $variable defaults are literals (numbers, strings, lists, objects), never expressions or @calls. Edit lists with @Append, @Remove, @RemoveAt and @Update; track selections with @Toggle and @Includes.
+- cond ? a : b also picks between components; there is no @If. Use only the listed @functions; you cannot define your own.
+- Derive rows once in a statement with @Each(list, "x", {...}), then reuse them in @Each, Table, Chart, @Sum(rows.field) and @Join. @Each(@Range(0, n), "i", ...) builds a series or repeats a step.
+- @Random, @Pick and @Shuffle give a new value on every evaluation: call them inside @Set, so a click draws once and the page stays still.
+- Pick the medium that shows the idea: Chart for numbers across time or categories; Svg drawings for shapes, parts and movement; Table for comparisons; Flashcard and Celebration for learning and games.
+- Draw with Svg whenever the user would otherwise have to picture it: assembly and how-to steps (a simple drawing for each step, like an instruction leaflet), knots and folds, how a machine, mechanism or the body works, geometry and science diagrams, the layout of a room, garden or board, chord and clock faces. Keep each drawing simple: a viewBox about 240 wide, a dozen or so shapes in the listed colors with SvgText labels, a Line with a small Polygon head for an arrow, and let $variables such as the current step drive it.
+- Format money, percentages and big numbers with @Format, counts with @Plural and dates with @FormatDate. @Percent is unrounded, so show it as @Format(@Percent(part, total), "percent"), never @Percent(...) + "%".
+- Dates relative to now (today, this week, next month) start from @Today(), never a fixed date. <, >, <= and >= compare numbers only, so order two dates with @DaysBetween(a, b) > 0.
+- To change a page from an earlier answer, keep its $variable names and start them from that answer's "context and form values", so what the user typed, added or ticked carries over.
+- Read a number input for a count or amount through @Default and @Clamp with a sensible minimum, e.g. @Clamp(@Default($people, 1), 1, 50), so 0, empty or negative cannot divide by zero or zero out the page.
+- Answer a plain knowledge or safety question with Markdown text, adding a Quote only where it helps.
+- Every market or account figure in a view comes from a Query, a market component, a tool result you received, or a figure the operator gave you. Never type a price, a candle, open interest or a Greek: read it with a Query or draw it with a market component.
 - Query defaults are always empty: {} or [] or null. The card shows defaults as if they were read, so a default holding data is a typed number in disguise and is refused.
 - No URLs, links or images anywhere. Title a card with literal figures for what it is, e.g. "Example allocation".

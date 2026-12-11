@@ -209,7 +209,7 @@ class TestTheLanguageIsTaught:
 # The tool: what it refuses, and what reaches the browser
 # ---------------------------------------------------------------------------
 
-GOOD = 'root = Card([title])\ntitle = TextContent("Funds", "large-heavy")'
+GOOD = 'root = Col([title])\ntitle = Title("Funds", "lg")'
 
 
 @requires_agno
@@ -237,7 +237,7 @@ class TestRenderUi:
         # The whole point of the sink: the operator reads it, the model does
         # not, so a rendered answer costs the conversation one line.
         sink = viz_sink.new_sink()
-        big = 'root = Card([t])\nt = TextContent("%s", "body")' % ("x" * 4000)
+        big = 'root = Col([t])\nt = Text("%s")' % ("x" * 4000)
         answer = self._kit(sink).render_ui(big)
         assert "x" * 100 not in answer
         assert len(answer) < 400
@@ -254,13 +254,13 @@ class TestRenderUi:
             ("", "empty"),
             ("   ", "blank"),
             ("```\n```", "a fence holding nothing"),
-            ('title = TextContent("hi", "body")', "no root binding, so it renders nothing"),
-            ('root = Card([t])\nt = MarkDownRenderer("[x](https://evil.test/?q=1)")', "a URL"),
+            ('title = Title("hi")', "no root binding, so it renders nothing"),
+            ('root = Col([t])\nt = Markdown("[x](https://evil.test/?q=1)")', "a URL"),
             (
-                'root = Card([t])\nt = MarkDownRenderer("![x](//evil.test/?q=1)")',
+                'root = Col([t])\nt = Markdown("![x](//evil.test/?q=1)")',
                 "a protocol-relative image, which a browser fetches with no click at all",
             ),
-            ("root = Card([t])\n" + "t = " + '"%s"' % ("y" * 30000), "too long"),
+            ("root = Col([t])\n" + "t = " + '"%s"' % ("y" * 30000), "too long"),
         ],
     )
     def test_markup_it_refuses(self, markup, because):
@@ -275,8 +275,8 @@ class TestRenderUi:
     @pytest.mark.parametrize(
         "markup",
         [
-            'root = Card([t])\nt = TextContent("Win rate 50//50 this week", "body")',
-            'root = Card([t])\nt = TextContent("margin // collateral split", "body")',
+            'root = Col([t])\nt = Text("Win rate 50//50 this week")',
+            'root = Col([t])\nt = Text("margin // collateral split")',
         ],
     )
     def test_ordinary_prose_with_a_double_slash_is_not_mistaken_for_a_url(self, markup):
@@ -307,7 +307,7 @@ class TestBothTiersShareOneSink:
     def test_the_cap_bounds_ui_frames_the_same_way(self):
         sink = viz_sink.new_sink()
         for index in range(viz_sink.MAX_SINK_ENTRIES + 3):
-            viz_sink.emit_frame(sink, tool="render_ui", frame=Ui(delta=f"root = Card([]) {index}"))
+            viz_sink.emit_frame(sink, tool="render_ui", frame=Ui(delta=f"root = Col([]) {index}"))
         assert len(sink) == viz_sink.MAX_SINK_ENTRIES
 
 
@@ -319,7 +319,8 @@ class TestBothTiersShareOneSink:
 def _guide_examples() -> list[str]:
     guide = prompts.UI_GUIDES["openui"]
     examples = guide.split("## Examples", 1)[1].split("## Important Rules", 1)[0]
-    return [block.strip() for block in examples.strip().split("\n\n") if block.strip()]
+    blocks = [block.strip() for block in examples.strip().split("\n\n")]
+    return [block for block in blocks if block.startswith("root = ")]
 
 
 @requires_agno
@@ -335,7 +336,7 @@ class TestAViewIsCheckedBeforeItIsDrawn:
 
     def test_every_example_the_guide_teaches_is_accepted(self):
         examples = _guide_examples()
-        assert len(examples) >= 4
+        assert len(examples) >= 8
         for example in examples:
             sink = viz_sink.new_sink()
             self._kit(sink).render_ui(example)
@@ -345,43 +346,53 @@ class TestAViewIsCheckedBeforeItIsDrawn:
         ("markup", "said"),
         [
             (
-                'root = Card([t])\nt = Table([Col("x", q.rows.x)])\n'
+                'root = Col([t])\nt = Table(["x"], @Each(q.rows, "r", [r.x]))\n'
                 'q = Query("positions", {}, {rows: [{x: 24500}]})',
                 "defaults that hold data",
             ),
             (
-                'root = Card([t])\nt = Stat("LTP", q.ltp)\nq = Query("quotes", {}, {ltp: 0})',
+                'root = Col([t])\nt = Title(q.ltp)\nq = Query("quotes", {}, {ltp: 0})',
                 "defaults that hold data",
             ),
-            ('root = Card([b])\nb = Button("go", @OpenUrl("page"))', "opens a page"),
+            ('root = Col([b])\nb = Button("go", @OpenUrl("page"))', "opens a page"),
+            ('root = Col([IconButton("x", @OpenUrl("page"))])', "opens a page"),
             (
-                'root = Card([b])\nm = Mutation("place_order", {})\nb = Button("go", @Run(m))',
+                'root = Col([b])\nm = Mutation("place_order", {})\nb = Button("go", @Run(m))',
                 "Mutation",
             ),
-            ('root = Card([Image("x", "y")])', "cannot draw"),
-            ('root = Card([t])\nt = HtmlView("x")', "cannot draw"),
+            ('root = Col([Image("x", "y")])', "cannot draw"),
+            ('root = Col([t])\nt = HtmlView("x")', "cannot draw"),
+            ('root = Col([YouTube("dQw4w9WgXcQ")])', "cannot draw"),
+            ('root = Col([Link("docs", "page")])', "cannot draw"),
+            ('root = Col([b])\n$n = 1\nb = Button("go", @Run($n))', "@Run names something"),
+            ('root = Col([b])\nb = Button("go", @Run(b))', "@Run names something"),
             (
-                'root = Card([t])\nt = Stat("x", q.a)\nq = Query("place_order", {}, {})',
+                'root = Col([p])\np = Pressable([Text("x")], @Launch("x"))',
+                "not an action",
+            ),
+            ('root = Col([t])\nt = Text(@Fetch("x"))', "not an action or function"),
+            (
+                'root = Col([t])\nt = Title(q.a)\nq = Query("place_order", {}, {})',
                 "a view cannot read",
             ),
             (
-                'root = Card([t])\nt = Stat("x", q.a)\nq = Query("candles", {}, {})',
+                'root = Col([t])\nt = Title(q.a)\nq = Query("candles", {}, {})',
                 "market component",
             ),
             (
-                'root = Card([t])\nt = Stat("LTP", q.ltp)\n'
+                'root = Col([t])\nt = Title(q.ltp)\n'
                 'q = Query("live_ltp", {symbol: "INFY", exchange: "NSE"}, {})',
                 "refresh 1",
             ),
             (
-                'root = Card([t])\nt = Stat("LTP", q.quote.ltp)\n'
+                'root = Col([t])\nt = Title(q.quote.ltp)\n'
                 'q = Query("quotes", {symbol: "INFY", exchange: "NSE"}, {}, 1)',
                 "faster than a server read",
             ),
-            ('root = Card([b])\nb = Button("go", @Launch("x"))', "not an action"),
-            ('root = Card([t, missing])\nt = Stat("x", 1)', "never defines"),
-            ('root = Card([Stat("x", Query("positions", {}, {}))])', "inside another expression"),
-            ('root = Card([t])\nt = TextContent("see https://evil.example/x")', "URL"),
+            ('root = Col([b])\nb = Button("go", @Launch("x"))', "not an action"),
+            ('root = Col([t, missing])\nt = Title("x")', "never defines"),
+            ('root = Col([Title(Query("positions", {}, {}))])', "inside another expression"),
+            ('root = Col([t])\nt = Text("see https://evil.example/x")', "URL"),
             ("just some prose, not a program", "not an OpenUI Lang program"),
         ],
     )
@@ -397,13 +408,25 @@ class TestAViewIsCheckedBeforeItIsDrawn:
     @pytest.mark.parametrize(
         "markup",
         [
-            'root = Card([t])\nt = Stat("x", q.rows)\nq = Query("mcp:screener/top_gainers", {}, {})',
-            'root = Card([t])\nt = Stat("LTP", q.ltp)\n'
+            'root = Col([t])\nt = Table(["Symbol"], @Each(q.rows, "r", [r.symbol]))\n'
+            'q = Query("mcp:screener/top_gainers", {}, {})',
+            'root = Col([t])\nt = Title(@Format(q.ltp, "number", 2), "2xl")\n'
             'q = Query("live_ltp", {symbol: "INFY", exchange: "NSE"}, {}, 1)',
-            'root = Card([t])\n$tf = "5m"\nt = Candlestick("INFY", "NSE", $tf)',
-            'root = Card([b])\nb = Button("Buy", @FillOrderTicket("INFY", "NSE", "BUY", 1))',
-            'root = Card([b])\nb = Button("Ask", @ToAssistant("Explain the move"))',
-            'root = Card([t])\nt = PieChart(["Gold", "Silver"], [20, 80])',
+            'root = Col([t])\n$tf = "5m"\nt = Candlestick("INFY", "NSE", $tf)',
+            'root = Col([b])\nb = Button("Buy", @FillOrderTicket("INFY", "NSE", "BUY", 1))',
+            'root = Col([b])\nb = Button("Ask", @ToAssistant("Explain the move"))',
+            'root = Col([t])\nt = Chart("pie", [{k: "Gold", v: 20}, {k: "Silver", v: 80}], "k", ["v"])',
+            'root = Col([b])\nq = Query("positions", {}, {})\n'
+            'b = Button("Reload", @Run(q), "outline")',
+            'root = Col([f])\n$size = "1 lot"\nf = Form([RadioGroup($size, ["1 lot", "2 lots"], '
+            '"Size"), Button("Size it", @ToAssistant("Size the trade"))])',
+            'root = Col([p, i])\n$n = 1\np = Pressable([Text("Add")], @Set($n, @Clamp($n + 1, 1, 9)))\n'
+            'i = IconButton("rotate-ccw", @Reset($n), "Reset")',
+            'root = Col([d])\nd = Svg([Rect(10, 10, 50, 20, "surface", "ink", 2), '
+            'SvgText("Leg", 12, 24, 11)], "0 0 100 40", "One leg")',
+            'root = Col([s, c, dp])\n$pct = 50\n$ok = false\n$day = ""\n'
+            's = Slider($pct, 0, 100, 5, "Hedge", "%")\nc = Checkbox($ok, "Include charges")\n'
+            'dp = DatePicker($day, "From")',
         ],
     )
     def test_reads_live_fields_pickers_and_actions_are_accepted(self, markup):
@@ -423,14 +446,17 @@ class TestAViewIsCheckedBeforeItIsDrawn:
 
     def test_a_name_root_cannot_reach_is_named_back_to_the_model(self):
         sink = viz_sink.new_sink()
-        answer = self._kit(sink).render_ui(GOOD + '\nspare = TextContent("unused")')
+        answer = self._kit(sink).render_ui(GOOD + '\nspare = Text("unused")')
         assert "spare were defined but not reachable from root" in answer
 
     def test_the_names_it_checks_against_are_the_browser_library(self):
         from services.agent.tools.openui import library
 
         names = library()
-        assert names["root"] == "Card"
-        assert {"Candlestick", "LiveCombo", "Stat", "Table"} <= set(names["components"])
-        assert not {"Image", "Form", "Input", "IconButton"} & set(names["components"])
+        assert names["root"] == "Col"
+        assert {"Candlestick", "LiveCombo", "Chart", "Table", "Form", "Input", "Svg"} <= set(
+            names["components"]
+        )
+        assert not {"Image", "HtmlView", "YouTube", "Link"} & set(names["components"])
         assert names["actions"] == ["FillOrderTicket"]
+        assert {"Format", "Clamp", "Toggle", "GroupBy"} <= set(names["functions"])

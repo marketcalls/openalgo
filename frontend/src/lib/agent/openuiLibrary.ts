@@ -45,6 +45,10 @@ export function foldToAscii(text: string): string {
     .replace(/\u2192/g, '->')
     .replace(/\u2026/g, '...')
     .replace(/\u00a0/g, ' ')
+    .replace(/\u00b7/g, '-')
+    .replace(/\u20ac/g, 'EUR ')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
 }
 
 /**

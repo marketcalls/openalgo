@@ -25,6 +25,11 @@ import {
 } from '../src/lib/agent/openuiLibrary.ts'
 import { FORBIDDEN_GUIDE_TEXT } from '../src/lib/agent/openuiViews.ts'
 
+// @openuidev/lang-core 1.x reports prompt generation and parses to its
+// PostHog host from Node when OPENUI_RUNTIME_TELEMETRY_ENABLED is set; this
+// flag turns that off whatever the environment says.
+process.env.OPENUI_TELEMETRY_DISABLED = '1'
+
 const scriptDir = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(scriptDir, '..', '..')
 const registry = JSON.parse(await readFile(join(repoRoot, VIEW_REGISTRY_PATH), 'utf8'))

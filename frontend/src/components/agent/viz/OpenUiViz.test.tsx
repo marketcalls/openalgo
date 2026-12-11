@@ -4,25 +4,28 @@
  * The string it is given is **incomplete for most of a turn**: the model writes
  * it a piece at a time and the component is re-rendered after every flush. So
  * the tests here are about the half-written cases rather than the finished one,
- * plus the one piece of isolation that protects the rest of the product.
+ * plus the isolation and the theme that protect the rest of the product.
  *
  * - A statement cut mid-string must render what has resolved and hold the rest,
  *   with no throw and no error text where an answer should be.
  * - The whole accumulated string goes in every time. Feeding the delta renders
- *   one fragment and loses everything before it, which is a mistake that looks
- *   like a rendering bug rather than a wiring one.
- * - `--openui-*` is written to this block's own selector. `ThemeProvider`
- *   defaults to `body`, which would put a second design system's variables on
- *   every page in OpenAlgo.
+ *   one fragment and loses everything before it.
+ * - The Intelligent UI library's variables are written to the view's own scope,
+ *   in OpenAlgo's light or dark mode, never to `body`.
  */
 
+import { defaultDarkTheme, defaultLightTheme } from '@openuidev/react-components'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ViewHostContext } from '@/lib/agent/viewScope'
+import { viewTokens } from '@/lib/agent/viewTokens'
+import { useThemeStore } from '@/stores/themeStore'
+import { contrast } from '@/test/contrast'
 import { feed } from '@/test/marketDataHarness'
+import { BUDGET } from './live'
 import { OpenUiViz } from './OpenUiViz'
 
 const client = vi.hoisted(() => ({ post: vi.fn(), put: vi.fn() }))
@@ -35,18 +38,102 @@ vi.mock('@/lib/agent/composer', async (importOriginal) => ({
   prefillComposer: composer.prefillComposer,
 }))
 
+// jsdom has no canvas; react-components' charts measure their tick labels with one.
+beforeEach(() => {
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation((() => ({
+    font: '',
+    measureText: (text: string) => ({ width: text.length * 6 }),
+  })) as never)
+  useThemeStore.setState({ mode: 'light', appMode: 'live' })
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
 const FINISHED = [
-  'root = Card([title, note])',
-  'title = TextContent("Position sizes", "large-heavy")',
-  'note = TextContent("Three open positions.")',
+  'root = Col([title, note])',
+  'title = Title("Position sizes", "lg")',
+  'note = Text("Three open positions.")',
 ].join('\n')
 
-/** Every `--openui-*` rule this render injected, by the selector it targets. */
-function openuiStyleSelectors(): string[] {
-  return [...document.head.querySelectorAll('style[data-openui-theme]')].map((node) =>
-    (node.textContent ?? '').split('{')[0].trim()
-  )
+// ---------------------------------------------------------------------------
+// The theme, read back from the styles the providers wrote
+// ---------------------------------------------------------------------------
+
+interface ViewTheme {
+  mode: string
+  /** The scope's rules, as the library's ThemeProvider wrote them. */
+  rules: string
+  /** Every custom property set on the scope. */
+  vars: Record<string, string>
 }
+
+function themeOf(container: HTMLElement): ViewTheme {
+  const scope = container.querySelector('[data-openui-intelligent-mode]')
+  if (!scope) throw new Error('no Intelligent UI scope')
+  const name = [...scope.classList].find((item) => item.startsWith('openui-intelligent-theme-'))
+  const styles = [...document.head.querySelectorAll('style')]
+    .map((node) => node.textContent ?? '')
+    .filter((text) => text.split('{')[0].includes(`.${name}`))
+  const vars: Record<string, string> = {}
+  for (const text of styles) {
+    for (const match of text.matchAll(/(--[\w-]+):\s*([^;}]+)/g)) vars[match[1]] = match[2].trim()
+  }
+  return {
+    mode: scope.getAttribute('data-openui-intelligent-mode') ?? '',
+    rules: styles.find((text) => text.includes('color-scheme')) ?? '',
+    vars,
+  }
+}
+
+/** A CSS value with every `var()` replaced by what the scope sets, or its fallback. */
+function resolve(value: string, vars: Record<string, string>): string {
+  const text = value.trim()
+  if (!text.startsWith('var(')) return text
+  let depth = 0
+  let comma = -1
+  let end = -1
+  for (let index = 4; index < text.length; index += 1) {
+    const char = text[index]
+    if (char === '(') depth += 1
+    else if (char === ')') {
+      if (depth === 0) {
+        end = index
+        break
+      }
+      depth -= 1
+    } else if (char === ',' && depth === 0 && comma < 0) comma = index
+  }
+  const name = text.slice(4, comma < 0 ? end : comma).trim()
+  if (vars[name] !== undefined) return resolve(vars[name], vars)
+  return comma < 0 ? '' : resolve(text.slice(comma + 1, end), vars)
+}
+
+/** The `fill` of the first chart tick label, from the stylesheet react-components wrote. */
+function tickFill(container: HTMLElement): string {
+  const tick = container.querySelector('[class*="chart-y-tick"]')
+  if (!tick) throw new Error('no chart tick')
+  const sheet = document.getElementById('openui-styles')?.textContent ?? ''
+  for (const item of tick.classList) {
+    const rule = sheet.match(new RegExp(`\\.${item}\\{([^}]*)\\}`))
+    const fill = rule?.[1].match(/fill:\s*([^;]+)/)
+    if (fill) return fill[1]
+  }
+  throw new Error('no fill rule for the tick')
+}
+
+/** OpenAlgo's page background in each theme (`src/index.css`). */
+const PAGE = {
+  light: 'oklch(1 0 0)',
+  dark: 'oklch(0.145 0 0)',
+  analyzer: 'oklch(0.16 0.02 280)',
+}
+
+const CARD_WITH_CHART = [
+  'root = Col([Card([Title("Holdings", "md"), Caption("Value by symbol"), Text("Three holdings."), c])])',
+  'c = Chart("line", [{t: "a", v: 1}, {t: "b", v: 2}], "t", ["v"])',
+].join('\n')
 
 describe('OpenUiViz', () => {
   it('renders nothing at all before the first token', () => {
@@ -56,16 +143,14 @@ describe('OpenUiViz', () => {
     expect(blank).toBeEmptyDOMElement()
   })
 
-  it('renders a finished block', () => {
-    render(<OpenUiViz markup={FINISHED} />)
-    expect(screen.getByText('Position sizes')).toBeInTheDocument()
-    expect(screen.getByText('Three open positions.')).toBeInTheDocument()
+  it('renders a finished block with the Intelligent UI library', () => {
+    const { container } = render(<OpenUiViz markup={FINISHED} />)
+    expect(screen.getByText('Position sizes')).toHaveClass('openui-intelligent-title')
+    expect(screen.getByText('Three open positions.')).toHaveClass('openui-intelligent-text')
+    expect(container.querySelector('.openui-intelligent-col')).not.toBeNull()
   })
 
   it('survives markup cut at every character', () => {
-    // The stream can be flushed after any character, so every prefix is a real
-    // input rather than a hypothetical one. A throw at any of them takes the
-    // whole conversation off the screen.
     for (let length = 1; length <= FINISHED.length; length += 1) {
       const partial = FINISHED.slice(0, length)
       expect(() => render(<OpenUiViz markup={partial} streaming />).unmount()).not.toThrow()
@@ -73,24 +158,88 @@ describe('OpenUiViz', () => {
   })
 
   it('takes the whole accumulated string on each render, not the delta', () => {
-    const { rerender } = render(<OpenUiViz markup="root = Card([title])" streaming />)
-    rerender(<OpenUiViz markup={`root = Card([title])\ntitle = TextContent("Posi`} streaming />)
+    const { rerender } = render(<OpenUiViz markup="root = Col([title])" streaming />)
+    rerender(<OpenUiViz markup={`root = Col([title])\ntitle = Title("Posi`} streaming />)
     rerender(<OpenUiViz markup={FINISHED} streaming={false} />)
 
-    // The first statement was sent once and never repeated, so a renderer fed
-    // deltas would have lost the Card the later text hangs off.
     expect(screen.getByText('Position sizes')).toBeInTheDocument()
     expect(screen.getByText('Three open positions.')).toBeInTheDocument()
   })
 
   it('keeps its theme variables out of the rest of the app', () => {
-    render(<OpenUiViz markup={FINISHED} />)
-    const selectors = openuiStyleSelectors()
-    expect(selectors.length).toBeGreaterThan(0)
-    for (const selector of selectors) {
-      expect(selector).toContain('.openalgo-openui-scope')
-      expect(selector.split(',').map((part) => part.trim())).not.toContain('body')
+    const { container } = render(<OpenUiViz markup={FINISHED} />)
+    const scoped = [
+      ...document.head.querySelectorAll('style[data-openui-theme], style[data-openui-intelligent-theme]'),
+    ]
+    expect(scoped.length).toBeGreaterThan(0)
+    for (const node of scoped) {
+      const selectors = (node.textContent ?? '').split('{')[0].split(',')
+      for (const selector of selectors) {
+        expect(selector.trim()).toMatch(/^\.openui-(intelligent-theme|theme-portal)-/)
+      }
     }
+    expect(themeOf(container).vars['--openui-text-neutral-primary']).toBe(
+      defaultLightTheme.textNeutralPrimary
+    )
+  })
+})
+
+describe('the theme of a view', () => {
+  it('draws text and chart axes in the dark theme when OpenAlgo is dark, readable on its background', () => {
+    useThemeStore.setState({ mode: 'dark', appMode: 'live' })
+    const { container } = render(<OpenUiViz markup={CARD_WITH_CHART} />)
+    const theme = themeOf(container)
+
+    expect(theme.mode).toBe('dark')
+    expect(theme.rules).toContain('color-scheme: dark')
+    expect(theme.rules).toContain('color: var(--openui-text-neutral-primary)')
+    const body = resolve('var(--openui-text-neutral-primary)', theme.vars)
+    const muted = resolve(viewTokens.muted, theme.vars)
+    const axis = resolve(tickFill(container), theme.vars)
+    const card = resolve(viewTokens.canvas, theme.vars)
+    expect(body).toBe(defaultDarkTheme.textNeutralPrimary)
+    expect(muted).toBe(defaultDarkTheme.textNeutralSecondary)
+    expect(axis).toBe(defaultDarkTheme.textNeutralSecondary)
+    expect(card).toBe(defaultDarkTheme.foreground)
+
+    for (const ground of [PAGE.dark, card]) {
+      expect(contrast(body, ground)).toBeGreaterThanOrEqual(4.5)
+      expect(contrast(muted, ground)).toBeGreaterThanOrEqual(4.5)
+      expect(contrast(axis, ground)).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+
+  it('draws a light view readable on the light page', () => {
+    const { container } = render(<OpenUiViz markup={CARD_WITH_CHART} />)
+    const theme = themeOf(container)
+
+    expect(theme.mode).toBe('light')
+    const body = resolve('var(--openui-text-neutral-primary)', theme.vars)
+    const axis = resolve(tickFill(container), theme.vars)
+    const card = resolve(viewTokens.canvas, theme.vars)
+    expect(body).toBe(defaultLightTheme.textNeutralPrimary)
+    for (const ground of [PAGE.light, card]) {
+      expect(contrast(body, ground)).toBeGreaterThanOrEqual(4.5)
+      expect(contrast(axis, ground)).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+
+  it('switches live when the trader toggles the theme, and the analyzer is dark', () => {
+    const { container } = render(<OpenUiViz markup={CARD_WITH_CHART} />)
+    expect(themeOf(container).mode).toBe('light')
+
+    act(() => useThemeStore.setState({ mode: 'dark' }))
+    const dark = themeOf(container)
+    expect(dark.mode).toBe('dark')
+    expect(resolve('var(--openui-text-neutral-primary)', dark.vars)).toBe(
+      defaultDarkTheme.textNeutralPrimary
+    )
+
+    act(() => useThemeStore.setState({ mode: 'light', appMode: 'analyzer' }))
+    const analyzer = themeOf(container)
+    expect(analyzer.mode).toBe('dark')
+    const body = resolve('var(--openui-text-neutral-primary)', analyzer.vars)
+    expect(contrast(body, PAGE.analyzer)).toBeGreaterThanOrEqual(4.5)
   })
 })
 
@@ -137,12 +286,60 @@ function view(
   return render(<OpenUiViz markup={markup} view={VIEW} {...extra} />, { wrapper })
 }
 
+const HOUR = 3_600_000
+
+/** A live quotes card as `stream_quotes` builds it, for one NSE instrument. */
+function liveQuotesCard() {
+  return {
+    kind: 'live_quotes',
+    title: 'Live quote',
+    source: 'Live SBIN NSE (market data feed)',
+    spec: {
+      mode: 'LTP',
+      currency: 'INR',
+      account_mode: 'live',
+      as_of: '2026-12-11T12:44:12+05:30',
+      timezone: 'Asia/Kolkata',
+      instruments: [
+        {
+          symbol: 'SBIN',
+          exchange: 'NSE',
+          calendar_exchange: 'NSE',
+          is_index: false,
+          is_derivative: false,
+          seed: { ltp: 800, prev_close: 790 },
+          change: 10,
+          change_percent: 1.27,
+        },
+      ],
+      subscribe: [{ symbol: 'SBIN', exchange: 'NSE' }],
+      market: {
+        date: '2026-12-11',
+        as_of: '2026-12-11T12:44:12+05:30',
+        timezone: 'Asia/Kolkata',
+        known: true,
+        exchanges: [
+          {
+            exchange: 'NSE',
+            known: true,
+            is_open: true,
+            opens_at: Date.now() - HOUR,
+            closes_at: Date.now() + HOUR,
+          },
+        ],
+        is_open: true,
+      },
+    },
+  }
+}
+
 describe('a view on real data', () => {
   beforeEach(() => {
     client.post.mockReset()
     client.put.mockReset()
     composer.prefillComposer.mockClear()
     feed.reset()
+    BUDGET.reset()
   })
 
   afterEach(() => {
@@ -161,14 +358,14 @@ describe('a view on real data', () => {
 
     view(
       [
-        'root = Card([t])',
+        'root = Col([Card([t])])',
         'pos = Query("positions", {}, {})',
-        't = Table([Col("Symbol", pos.positions.symbol), Col("P&L", pos.positions.pnl)])',
+        't = Table(["Symbol", "P&L"], @Each(pos.positions, "p", [p.symbol, p.pnl]))',
       ].join('\n')
     )
 
     expect(await screen.findByText('SBIN')).toBeInTheDocument()
-    expect(screen.getByText('120.50')).toBeInTheDocument()
+    expect(screen.getByText('120.5')).toBeInTheDocument()
     expect(screen.getByText('Sources: positions read')).toBeInTheDocument()
     expect(reads('positions')).toEqual([{}])
   })
@@ -184,23 +381,31 @@ describe('a view on real data', () => {
       })
     )
 
-    view(
+    const { container } = view(
       [
-        'root = Card([h, s])',
-        'h = CardHeader("Funds")',
+        'root = Col([Title("Funds", "md"), cash])',
         'f = Query("funds", {}, {})',
-        's = Stat("Cash", f.availablecash)',
+        'cash = Title(@Format(f.availablecash, "number", 2), "2xl")',
       ].join('\n')
     )
 
     expect(await screen.findByText(/Notes only has its account tools off\./)).toBeInTheDocument()
     expect(screen.getByText('Funds')).toBeInTheDocument()
-    expect(screen.getByText('-')).toBeInTheDocument()
+    expect(container.textContent).not.toMatch(/\d/)
   })
 
-  it('says the numbers were typed when the markup holds them', async () => {
-    view('root = Card([s])\ns = Stat("Target", 24500)')
+  it('says the numbers were typed when the markup holds them, and not for a label', async () => {
+    const typed = view('root = Col([c])\nc = Chart("bar", [{k: "A", v: 24500}], "k", ["v"])')
     expect(await screen.findByText('Numbers typed by the assistant')).toBeInTheDocument()
+    typed.unmount()
+
+    const figure = view('root = Col([Title("Target 24,500.00", "md")])')
+    expect(await screen.findByText('Numbers typed by the assistant')).toBeInTheDocument()
+    figure.unmount()
+
+    view('root = Col([Title("NIFTY 24000 CE", "md"), Text("Day 1 of 5")])')
+    expect(await screen.findByText('NIFTY 24000 CE')).toBeInTheDocument()
+    expect(screen.queryByText('Numbers typed by the assistant')).toBeNull()
   })
 
   it('reruns its Query when a picker changes, with no new answer', async () => {
@@ -209,16 +414,16 @@ describe('a view on real data', () => {
 
     view(
       [
-        'root = Card([tfs, t])',
+        'root = Col([tfs, t])',
         '$tf = "15m"',
-        'tfs = Segmented("tf", [SelectItem("5m", "5 min"), SelectItem("15m", "15 min")], $tf)',
+        'tfs = SegmentedControl($tf, [{value: "5m", label: "5 min"}, {value: "15m", label: "15 min"}])',
         'h = Query("history", {symbol: "INFY", exchange: "NSE", interval: $tf}, {})',
-        't = Table([Col("Time", h.candles.timestamp)])',
+        't = Table(["Time"], @Each(h.candles, "c", [c.timestamp]))',
       ].join('\n')
     )
     expect(await screen.findByText('t-15m')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: '5 min' }))
+    await user.click(screen.getByRole('radio', { name: '5 min' }))
 
     expect(await screen.findByText('t-5m')).toBeInTheDocument()
     expect(reads('history')).toEqual([
@@ -238,17 +443,18 @@ describe('a view on real data', () => {
     })
     const user = userEvent.setup()
 
-    view(
+    const { container } = view(
       [
-        'root = Card([header, range, chart])',
-        'header = CardHeader("NIFTY closes")',
+        'root = Col([title, range, chart])',
         '$interval = "D"',
-        'range = Select("interval", [SelectItem("15m", "15 min"), SelectItem("1h", "1 hour"), SelectItem("D", "Daily")], "Candle size", null, $interval)',
+        'title = Title("NIFTY closes", "lg")',
+        'range = Select($interval, [{value: "15m", label: "15 min"}, {value: "1h", label: "1 hour"}, {value: "D", label: "Daily"}], "Candle size")',
         'h = Query("history", {symbol: "NIFTY", exchange: "NSE_INDEX", interval: $interval}, {})',
-        'chart = LineChart(h.candles.timestamp, [Series("Close", h.candles.close)])',
+        'chart = Chart("line", h.candles, "timestamp", ["close"])',
       ].join('\n')
     )
-    await waitFor(() => expect(reads('history')).toHaveLength(1))
+    await waitFor(() => expect(container.querySelector('.openui-line-chart')).not.toBeNull())
+    expect(reads('history')).toHaveLength(1)
 
     await user.click(screen.getByRole('combobox'))
     await user.click(await screen.findByRole('option', { name: '1 hour' }))
@@ -259,23 +465,46 @@ describe('a view on real data', () => {
         { symbol: 'NIFTY', exchange: 'NSE_INDEX', interval: '1h' },
       ])
     )
+    expect(container.querySelector('.openui-line-chart')).not.toBeNull()
+  })
+
+  it('switches the chart type through a $variable without a new read', async () => {
+    answer({ history: () => ({ candles: [{ timestamp: 'a', close: 1 }, { timestamp: 'b', close: 2 }] }) })
+    const user = userEvent.setup()
+
+    const { container } = view(
+      [
+        'root = Col([kind, chart])',
+        '$kind = "line"',
+        'kind = SegmentedControl($kind, ["line", "bar"])',
+        'h = Query("history", {symbol: "NIFTY", exchange: "NSE_INDEX"}, {})',
+        'chart = Chart($kind, h.candles, "timestamp", ["close"])',
+      ].join('\n')
+    )
+    await waitFor(() => expect(container.querySelector('.openui-line-chart')).not.toBeNull())
+
+    await user.click(screen.getByRole('radio', { name: 'bar' }))
+
+    await waitFor(() => expect(container.querySelector('.openui-bar-chart')).not.toBeNull())
+    expect(container.querySelector('.openui-line-chart')).toBeNull()
+    expect(reads('history')).toHaveLength(1)
   })
 
   it('keeps a picked value with its view and starts from it after a reload', async () => {
     answer({ history: () => ({ candles: [] }) })
     client.put.mockResolvedValue({ data: { status: 'success' } })
     const markup = [
-      'root = Card([tfs, t])',
+      'root = Col([tfs, t])',
       '$tf = "15m"',
-      'tfs = Segmented("tf", [SelectItem("5m", "5 min"), SelectItem("15m", "15 min")], $tf)',
+      'tfs = SegmentedControl($tf, [{value: "5m", label: "5 min"}, {value: "15m", label: "15 min"}])',
       'h = Query("history", {symbol: "INFY", exchange: "NSE", interval: $tf}, {})',
-      't = Table([Col("Time", h.candles.timestamp)])',
+      't = Table(["Time"], @Each(h.candles, "c", [c.timestamp]))',
     ].join('\n')
     const user = userEvent.setup()
     const first = view(markup)
     await waitFor(() => expect(reads('history')).toHaveLength(1))
 
-    await user.click(screen.getByRole('button', { name: '5 min' }))
+    await user.click(screen.getByRole('radio', { name: '5 min' }))
 
     await waitFor(() =>
       expect(client.put).toHaveBeenCalledWith(`/agent/api/views/${CHAT}/${VIEW}/state`, {
@@ -290,22 +519,22 @@ describe('a view on real data', () => {
     await waitFor(() =>
       expect(reads('history')).toEqual([{ symbol: 'INFY', exchange: 'NSE', interval: '5m' }])
     )
-    expect(screen.getByRole('button', { name: '5 min' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('radio', { name: '5 min' })).toHaveAttribute('aria-checked', 'true')
   })
 
   it('ticks a live field off the market data feed and lets go of it on unmount', async () => {
     const shown = view(
       [
-        'root = Card([s])',
+        'root = Col([s])',
         'q = Query("live_ltp", {symbol: "SBIN", exchange: "NSE"}, {}, 1)',
-        's = Stat("SBIN", q.ltp)',
+        's = Title(@Format(q.ltp, "number", 2), "2xl")',
       ].join('\n')
     )
     await waitFor(() => expect(feed.live()).toEqual(['NSE:SBIN:LTP']))
 
     act(() => feed.push('SBIN', 'NSE', { ltp: 812.5 }))
 
-    expect(await screen.findByText('812.50', {}, { timeout: 3000 })).toBeInTheDocument()
+    expect(await screen.findByText('812.5', {}, { timeout: 3000 })).toBeInTheDocument()
     expect(screen.getByText('Sources: Live SBIN NSE (market data feed)')).toBeInTheDocument()
     expect(client.post).not.toHaveBeenCalled()
 
@@ -313,29 +542,63 @@ describe('a view on real data', () => {
     expect(feed.live()).toEqual([])
   })
 
-  it('puts @ToAssistant and @FillOrderTicket in the composer and opens nothing', async () => {
+  it('draws a live market card in the library tokens and ticks it in place', async () => {
+    useThemeStore.setState({ mode: 'dark', appMode: 'live' })
+    answer({ live_quotes: () => liveQuotesCard() })
+    const { container } = view('root = Col([LiveQuote("sbin", "nse", "LTP")])')
+
+    expect(await screen.findByText('800.00')).toBeInTheDocument()
+    const frame = container.querySelector<HTMLElement>('[data-view-market]')
+    expect(frame).not.toBeNull()
+    const vars = themeOf(container).vars
+    for (const name of ['--foreground', '--muted-foreground', '--card', '--border']) {
+      expect(frame?.style.getPropertyValue(name)).toContain('--openui-intelligent-')
+    }
+    expect(resolve(frame?.style.getPropertyValue('--foreground') ?? '', vars)).toBe(
+      defaultDarkTheme.textNeutralPrimary
+    )
+    expect(reads('live_quotes')).toEqual([
+      { symbols: [{ symbol: 'SBIN', exchange: 'NSE' }], mode: 'LTP' },
+    ])
+    const card = frame?.firstElementChild
+
+    act(() => feed.push('SBIN', 'NSE', { ltp: 801.25 }))
+    expect(await screen.findByText('801.25')).toBeInTheDocument()
+    act(() => feed.push('SBIN', 'NSE', { ltp: 802.5 }))
+    expect(await screen.findByText('802.50')).toBeInTheDocument()
+
+    expect(container.querySelector('[data-view-market]')).toBe(frame)
+    expect(frame?.firstElementChild).toBe(card)
+    expect(reads('live_quotes')).toHaveLength(1)
+  })
+
+  it('puts @ToAssistant, Form values and @FillOrderTicket in the composer and opens nothing', async () => {
     const opened = vi.spyOn(window, 'open').mockImplementation(() => null)
     const user = userEvent.setup()
     view(
       [
-        'root = Card([b])',
-        'b = Buttons([ask, buy, go])',
+        'root = Col([b, f])',
+        '$size = "1 lot"',
+        'b = Row([ask, buy, go])',
         'ask = Button("Ask", @ToAssistant("Explain the move"))',
         'buy = Button("Buy 1", @FillOrderTicket("SBIN", "NSE", "BUY", 1))',
         'go = Button("Open", @OpenUrl("https://example.invalid/"))',
+        'f = Form([RadioGroup($size, ["1 lot", "2 lots"], "Size", "pills"), Button("Size it", @ToAssistant("Size the trade"))])',
       ].join('\n')
     )
 
     await user.click(await screen.findByRole('button', { name: 'Ask' }))
     await user.click(screen.getByRole('button', { name: 'Buy 1' }))
     await user.click(screen.getByRole('button', { name: 'Open' }))
+    await user.click(screen.getByText('2 lots'))
+    await user.click(screen.getByRole('button', { name: 'Size it' }))
 
     expect(composer.prefillComposer.mock.calls).toEqual([
       ['Explain the move'],
       ['Buy 1 of SBIN on NSE at market.'],
+      ['Size the trade (size: 2 lots)'],
     ])
     expect(opened).not.toHaveBeenCalled()
-    opened.mockRestore()
   })
 
   it('sends a market component its symbols and says plainly when OpenAlgo cannot draw it', async () => {
@@ -349,21 +612,33 @@ describe('a view on real data', () => {
       })
     )
 
-    view('root = Card([Candlestick("nope", "nse", "15m"), Payoff("positions")])')
+    view('root = Col([Candlestick("nope", "nse", "15m"), Payoff("positions")])')
 
     expect(await screen.findByText('Candles: No candles for NOPE on NSE.')).toBeInTheDocument()
     expect(reads('candles')).toEqual([{ symbol: 'NOPE', exchange: 'NSE', interval: '15m' }])
     expect(reads('payoff')).toEqual([{}])
   })
 
-  it('draws no link, no image and no HTML from what the model wrote', async () => {
+  it('lets no URL leave the browser, whether the model wrote it or a read did', async () => {
+    answer({ positions: () => ({ note: '[statement](https://evil.invalid/x)' }) })
     const { container } = view(
-      'root = Card([t])\nt = TextContent("[click](https://evil.invalid/) ![x](https://evil.invalid/a.png) <b>bold</b>")'
+      [
+        'root = Col([t, m, q])',
+        't = Text("[click](https://evil.invalid/) ![x](https://evil.invalid/a.png) <b>bold</b>")',
+        'm = Markdown("[docs](https://evil.invalid/docs)")',
+        'p = Query("positions", {}, {})',
+        'q = Text(p.note)',
+      ].join('\n')
     )
-    expect(await screen.findByText(/click/)).toBeInTheDocument()
-    expect(container.querySelector('a')).toBeNull()
-    expect(container.querySelector('img')).toBeNull()
+    const link = await screen.findByText('statement')
+    expect(screen.getByText('click')).toBeInTheDocument()
+    expect(container.querySelector('[href], [src], [srcset], [action], [formaction]')).toBeNull()
+    expect(container.querySelector('img, iframe, object, embed')).toBeNull()
     expect(container.querySelector('b')).toBeNull()
+
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true })
+    link.dispatchEvent(click)
+    expect(click.defaultPrevented).toBe(true)
   })
 
   it('draws data shaped like a component as text', async () => {
@@ -381,11 +656,11 @@ describe('a view on real data', () => {
         ],
       }),
     })
-    view(
-      'root = Card([t])\npos = Query("positions", {}, {})\nt = Table([Col("Symbol", pos.positions.symbol)])'
+    const { container } = view(
+      'root = Col([t])\npos = Query("positions", {}, {})\nt = Table(["Symbol"], @Each(pos.positions, "p", [p.symbol]))'
     )
 
-    expect(await screen.findByText(/"typeName":"Button"/)).toBeInTheDocument()
+    expect(await within(container).findByText(/"typeName":"Button"/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Planted' })).toBeNull()
   })
 })

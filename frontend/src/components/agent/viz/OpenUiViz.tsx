@@ -9,19 +9,21 @@
  *   reload shows the same timeframe, and are handed back as `initialState`.
  * - **Partial markup is the normal case.** While the turn streams, the program
  *   is incomplete and `isStreaming` holds the unresolved tail back.
- * - **`--openui-*` stays inside this block.** `ThemeProvider` writes to `body`
- *   unless given a selector, so it is given this wrapper's class.
+ * - **Drawn by the Intelligent UI library, unchanged.** Its `ThemeProvider`
+ *   scopes its variables to the view and follows OpenAlgo's light or dark
+ *   mode; the analyzer's theme is a dark one.
+ * - **No URL leaves the browser** (`lib/agent/viewGuard.ts`).
  */
 
+import { ThemeProvider } from '@openuidev/intelligent-ui-library'
 import { type LibraryActionEvent, Renderer } from '@openuidev/react-lang'
-import { ThemeProvider } from '@openuidev/react-ui'
-import '@openuidev/react-ui/components.css'
 import {
   Component,
   memo,
   type ReactNode,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -35,12 +37,11 @@ import {
   saveViewState,
   viewToolProvider,
 } from '@/lib/agent/viewData'
+import { guardView } from '@/lib/agent/viewGuard'
 import { useViewHost, ViewScopeContext } from '@/lib/agent/viewScope'
 import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
-import { agentViewLibrary } from './viewComponents'
-
-const OPENUI_SCOPE = 'openalgo-openui-scope'
+import { agentViewLibrary, ViewSources } from './viewComponents'
 
 /** How long a picker must rest before its value is kept. */
 const SAVE_DELAY_MS = 800
@@ -140,7 +141,7 @@ export const OpenUiViz = memo(function OpenUiViz({
   state,
   className,
 }: OpenUiVizProps) {
-  const mode = useThemeStore((store) => store.mode)
+  const mode = useThemeStore((store) => (store.appMode === 'live' ? store.mode : 'dark'))
   const { conversationId } = useViewHost()
   const [live] = useState(() => new LiveFields())
   const [sources] = useState(() => new SourceBook())
@@ -151,13 +152,22 @@ export const OpenUiViz = memo(function OpenUiViz({
   const scope = useMemo(() => ({ conversationId, sources }), [conversationId, sources])
   const keep = useKeptState(conversationId, view)
 
-  useEffect(() => () => live.release(), [live])
+  const frame = useRef<HTMLDivElement>(null)
 
-  if (!markup.trim()) return null
+  useEffect(() => () => live.release(), [live])
+  const drawn = markup.trim().length > 0
+  useLayoutEffect(() => (drawn && frame.current ? guardView(frame.current) : undefined), [drawn])
+
+  if (!drawn) return null
 
   return (
-    <ThemeProvider mode={mode} cssSelector={`.${OPENUI_SCOPE}`}>
-      <div className={cn(OPENUI_SCOPE, 'my-3 min-w-0', className)} data-view={view || undefined}>
+    <ThemeProvider mode={mode}>
+      <div
+        ref={frame}
+        className={cn('my-3 min-w-0', className)}
+        data-view={view || undefined}
+        data-view-mode={mode}
+      >
         <OpenUiBoundary resetKey={markup}>
           <ViewScopeContext.Provider value={scope}>
             <Renderer
@@ -171,6 +181,7 @@ export const OpenUiViz = memo(function OpenUiViz({
               onError={() => undefined}
             >
               <Renderer.Content style={{ opacity: 1 }} />
+              <ViewSources />
             </Renderer>
           </ViewScopeContext.Provider>
         </OpenUiBoundary>

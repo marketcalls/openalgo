@@ -25,7 +25,7 @@ from services.agent.tools.mcp import CONNECTOR_CARD
 requires_agno = pytest.mark.skipif(not agno_available(), reason="the agno package is not installed")
 
 
-def _ui(view: str, markup: str = 'root = Card([TextContent("x")])') -> dict[str, Any]:
+def _ui(view: str, markup: str = 'root = Col([Text("x")])') -> dict[str, Any]:
     return {"type": "ui", "delta": markup, "view": view}
 
 
@@ -41,7 +41,7 @@ class TestTheTurnKeepsEachView:
 
     def test_views_and_charts_are_kept_in_the_order_they_were_drawn(self):
         recorder = self._recorder()
-        for frame in (_ui("aaaaaaaaaaaa", "root = Card([])"), _viz(), _ui("bbbbbbbbbbbb")):
+        for frame in (_ui("aaaaaaaaaaaa", "root = Col([])"), _viz(), _ui("bbbbbbbbbbbb")):
             recorder.observe(frame)
 
         kept = [entry for entry in recorder.sidecar() if entry["type"] in ("ui", "viz")]
@@ -51,7 +51,7 @@ class TestTheTurnKeepsEachView:
             "aaaaaaaaaaaa",
             "bbbbbbbbbbbb",
         ]
-        assert kept[0]["content"] == "root = Card([])"
+        assert kept[0]["content"] == "root = Col([])"
 
     def test_views_are_capped_on_their_own_and_do_not_use_up_the_charts(self):
         from blueprints.agent import MAX_STORED_VIEWS, MAX_STORED_VIZ

@@ -254,7 +254,14 @@ OpenAlgo's chat. (OpenUI's channels package is Node only.)
 - A view never feeds data to the model by itself. `@ToAssistant` only fills
   the box; the trader sends it.
 - OpenUI's install telemetry (lang-core postinstall) is turned off with
-  `OPENUI_TELEMETRY_DISABLED=1` in CI and the install scripts.
+  `OPENUI_TELEMETRY_DISABLED=1` in CI, the Dockerfile and the install scripts.
+  lang-core's runtime telemetry (parses and prompt generation, sent to a
+  PostHog host) never runs in a browser and in Node only with
+  `OPENUI_RUNTIME_TELEMETRY_ENABLED`; the guide generator sets the disable flag
+  anyway. react-lang's devtools widget, which loads a script from a CDN in
+  development, is aliased to a stub in the Vite and Vitest configs. Checked
+  against react-lang 1.3.0, react-ui 0.20.3, react-headless 0.20.3 and
+  lang-core as installed with them.
 - Query results are shown, not executed: the renderer has no HTML or script
   path.
 

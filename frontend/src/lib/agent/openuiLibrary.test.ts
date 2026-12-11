@@ -11,6 +11,7 @@
 
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { library as intelligentLibrary } from '@openuidev/intelligent-ui-library'
 import { generateSystemPrompt } from '@openuidev/react-lang'
 import { describe, expect, it } from 'vitest'
 import { agentViewLibrary } from '@/components/agent/viz/viewComponents'
@@ -23,7 +24,12 @@ import {
   renderAgentUiComponentsFile,
   renderAgentUiPromptFile,
 } from './openuiLibrary'
-import { FORBIDDEN_GUIDE_TEXT, REMOVED_COMPONENTS, type ViewRegistry } from './openuiViews'
+import {
+  FORBIDDEN_GUIDE_TEXT,
+  MARKET_COMPONENTS,
+  REMOVED_COMPONENTS,
+  type ViewRegistry,
+} from './openuiViews'
 import registryJson from './viewTools.generated.json'
 
 const registry = registryJson as ViewRegistry
@@ -50,12 +56,25 @@ describe('the library', () => {
     expect(agentViewLibrary.toSpec()).toEqual(generationLibrary().toSpec())
   })
 
-  it('has no component that fetches, submits or asks for invented data', () => {
+  it('is the Intelligent UI library without the components that load a URL or raw HTML', () => {
     const names = Object.keys(agentViewLibrary.components)
+    expect(REMOVED_COMPONENTS).toEqual(['HtmlView', 'Image', 'YouTube', 'Link'])
     for (const removed of REMOVED_COMPONENTS) expect(names).not.toContain(removed)
-    expect(names).toEqual(
-      expect.arrayContaining(['Candlestick', 'Payoff', 'LiveQuote', 'LiveCombo', 'Stat', 'Table'])
+    const kept = Object.keys(intelligentLibrary.components).filter(
+      (name) => !REMOVED_COMPONENTS.includes(name)
     )
+    expect(names).toEqual([...kept, ...MARKET_COMPONENTS])
+    expect(agentViewLibrary.root).toBe('Col')
+    expect(Object.keys(agentViewLibrary.functions ?? {})).toEqual(
+      Object.keys(intelligentLibrary.functions ?? {})
+    )
+  })
+
+  it('renders each kept component with the renderer the library ships', () => {
+    for (const [name, component] of Object.entries(intelligentLibrary.components)) {
+      if (REMOVED_COMPONENTS.includes(name)) continue
+      expect(agentViewLibrary.components[name].component).toBe(component.component)
+    }
   })
 
   it('has one custom action, and it only fills the order form', () => {
@@ -86,9 +105,18 @@ describe('the guide', () => {
   })
 
   it('shows a line chart over a Query with a Select that reruns it', () => {
-    expect(guide).toContain('range = Select("interval"')
+    expect(guide).toContain('range = Select($interval, [')
     expect(guide).toContain('interval: $interval}')
-    expect(guide).toContain('LineChart(h.candles.timestamp')
+    expect(guide).toContain('chart = Chart($kind, h.candles, "timestamp", ["close"])')
+  })
+
+  it('carries the examples and rules the library ships, without the ones about images', () => {
+    expect(guide).toContain('Pasta night for')
+    expect(guide).toContain('Three days in Lisbon')
+    expect(guide).toContain('Build a small bookcase')
+    expect(guide).toContain('Compose the answer like a page')
+    expect(guide).not.toContain('Use Image only')
+    expect(guide).not.toContain('media row')
   })
 
   it('is plain ASCII', () => {

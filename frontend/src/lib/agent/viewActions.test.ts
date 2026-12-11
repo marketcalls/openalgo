@@ -39,4 +39,19 @@ describe('a view action', () => {
       composerTextFor({ type: 'continue_conversation', humanFriendlyMessage: '   ' })
     ).toBeNull()
   })
+
+  it('carries the values of the Form its button sits in, and only from a Form', () => {
+    const formState = { $pace: 'Packed', $qty: 3, $legs: ['CE', 'PE'], $sure: true, $x: {} }
+    expect(
+      composerTextFor({
+        type: 'continue_conversation',
+        humanFriendlyMessage: 'Size the trade',
+        formState,
+        formName: 'f',
+      })
+    ).toBe('Size the trade (pace: Packed; qty: 3; legs: CE, PE; sure: yes)')
+    expect(
+      composerTextFor({ type: 'continue_conversation', humanFriendlyMessage: 'Ask', formState })
+    ).toBe('Ask')
+  })
 })

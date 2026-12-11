@@ -496,7 +496,7 @@ def _drawn(chat: int) -> int:
         chat,
         "assistant",
         "Here is the view.",
-        notices=[{"type": "ui", "content": "root = Card([])", "view": VIEW_ID}],
+        notices=[{"type": "ui", "content": "root = Col([])", "view": VIEW_ID}],
     )
     assert row is not None, failure
     return int(row["id"])

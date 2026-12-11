@@ -23,7 +23,7 @@ import { Message, splitTurn } from './Message'
 function block(text: string, at: number): AgentVizItem {
   return {
     kind: OPENUI_VIZ,
-    spec: openUiSpec(`root = Card([t])\nt = TextContent(${JSON.stringify(text)})`),
+    spec: openUiSpec(`root = Col([t])\nt = Text(${JSON.stringify(text)})`),
     title: '',
     source: '',
     at,

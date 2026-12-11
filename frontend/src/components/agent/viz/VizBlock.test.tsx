@@ -145,7 +145,7 @@ describe('VizBlock', () => {
       <VizBlock
         item={{
           ...item(OPENUI_VIZ),
-          spec: openUiSpec('root = Card([t])\nt = TextContent("Funds available")'),
+          spec: openUiSpec('root = Col([t])\nt = Text("Funds available")'),
         }}
       />
     )
