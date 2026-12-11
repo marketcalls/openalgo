@@ -40,7 +40,9 @@ migration suite scanned the tree again. Authors only learned of it from CI.
 Fixed: `scripts/gthread_gates.py` runs both gates on the changed files plus the
 reviewed-list check in about a second; `scripts/lint_changed.py` and the
 pre-commit hook run it; a failure prints the reason, the fix and the review
-line; the tree scan lives only in `gthread-gates`, so one finding fails one job.
+line. A finding now fails `gthread-gates` and, in a changed file,
+`backend-lint-changed`; the migration suite tests the rules on its own lists and
+never scans the tree.
 Two stale reviewed entries (groww `fix_timestamps` and `get_history`, stale since
 2026-10-08) were removed, and a stale entry now fails the gates job.
 
