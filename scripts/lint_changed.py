@@ -314,10 +314,17 @@ def check_gthread(paths: list[str]) -> bool:
         paths: The changed Python files, repository-relative.
 
     Returns:
-        True when neither gate finds an unreviewed site or a stale entry.
+        True when neither gate finds an unreviewed site, or a stale entry in the
+        reviewed lists of the repository being linted.
     """
     result = subprocess.run(
-        [sys.executable, str(GTHREAD_GATES), *(str(REPO_ROOT / path) for path in paths)],
+        [
+            sys.executable,
+            str(GTHREAD_GATES),
+            "--reviewed",
+            str(REPO_ROOT / "scripts"),
+            *(str(REPO_ROOT / path) for path in paths),
+        ],
         cwd=REPO_ROOT,
         check=False,
     )
