@@ -1570,8 +1570,8 @@ ENGINE_LIVE_SECTION = replace(
     toolkits=frozenset({"live"}),
     body=f"""
 Stream, watch, track, live, monitor and "keep an eye on" mean a live card:
-stream_quotes or stream_combo, never a script. Call `{UI_GUIDE_TOOL}` with
-topic live before the first one in a conversation.
+stream_quotes or stream_combo, never a script.
+Call `{UI_GUIDE_TOOL}` with topic live before the first one in a conversation.
 """,
 )
 

@@ -1133,6 +1133,12 @@ its first call. The turn sets `ENABLE_TOOL_SEARCH=true`, because 2.1.312 and
 later hold a resumed session that ran without ToolSearch to the old way
 otherwise. The Test runs the same way, so it checks what a turn does.
 
+Sending the opening tools whole doubled the Claude Code listing, from 22,012
+to 44,474 characters (`test_agent_prompt_size.py`): about 6,400 tokens a
+request, mostly cache reads, a quarter of the saving measured below. Before,
+every options, chart or skill question paid a lookup round trip first, or a
+failed call when the model skipped the lookup.
+
 **What a turn shows.** A lookup call and its `tool_reference` result produce no
 step; the tool it loaded shows as usual. Progress and summary lines may name a
 lookup call.

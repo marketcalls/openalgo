@@ -17,16 +17,16 @@ from typing import Any
 import pytest
 from agent_engines_harness import scratch_agent_db
 
-from services.agent import builder, prompts, tool_directory
+from services.agent import builder, prompts, switches, tool_directory
 from services.agent import tools as agent_tools
 from services.agent.engines import bridge_tools
 from services.agent.tools import ToolContext
 
-PROMPT_CEILINGS = {"chat": 26_000, "chart": 19_000, "voice": 27_000}
+PROMPT_CEILINGS = {"chat": 27_500, "chart": 20_000, "voice": 28_000}
 ENGINE_PROMPT_CEILING = 18_000
 ENGINE_PROMPT_WITHOUT_TOOLS_CEILING = 14_500
 TOOL_CEILINGS = {"chat": 72_500, "chart": 93_000, "voice": 82_500}
-CLAUDE_CODE_TOOLS_CEILING = 23_000
+CLAUDE_CODE_TOOLS_CEILING = 46_000
 CODEX_TOOLS_CEILING = 92_000
 
 
@@ -45,24 +45,34 @@ def over(size: int, ceiling: int) -> str:
     return f"{size} characters, over the ceiling of {ceiling} by {size - ceiling}"
 
 
+def orders_off(card: bool) -> dict[str, Any]:
+    """A run with orders off, told which switch turns them on, as runs are by default."""
+    lines = switches.prompt_lines([switches.Switch.TRADING], None, card=card)
+    return {"trading_enabled": False, "switch_lines": lines, "orders_named": True}
+
+
 @pytest.mark.parametrize("surface", sorted(PROMPT_CEILINGS))
 def test_the_system_prompt_of_each_surface_stays_under_its_ceiling(surface: str) -> None:
+    variants = [{"trading_enabled": t} for t in (False, True)]
+    variants.append(orders_off(card=surface != "voice"))
     size = max(
-        len(prompts.build_system_prompt(surface=surface, trading_enabled=t, analyzer_mode=a))
-        for t, a in itertools.product((False, True), repeat=2)
+        len(prompts.build_system_prompt(surface=surface, analyzer_mode=a, **variant))
+        for variant, a in itertools.product(variants, (False, True))
     )
 
     assert size <= PROMPT_CEILINGS[surface], over(size, PROMPT_CEILINGS[surface])
 
 
 def test_the_engine_prompt_stays_under_its_ceiling() -> None:
+    variants = [{"order_tools": True}, {"order_tools": False}, orders_off(card=True)]
+    variants[-1].pop("trading_enabled")
     size = max(
         len(
             prompts.build_engine_system_prompt(
-                read_tools=True, order_tools=orders, analyzer_mode=analyzer, web=web
+                read_tools=True, analyzer_mode=analyzer, web=web, **variant
             )
         )
-        for orders, analyzer, web in itertools.product((False, True), repeat=3)
+        for variant, analyzer, web in itertools.product(variants, (False, True), (False, True))
     )
     without_tools = len(prompts.build_engine_system_prompt())
 

@@ -1303,7 +1303,12 @@ tool executes, so an approved call reaches it on resume like any other.
   the trader (the chat always sent them, but the measure dropped them until the
   bridge could gate them), the engine prompt 17,027 (without the skills
   section, as the API prompts are measured), Claude Code 22,012 and Codex
-  89,114.
+  89,114. Set again when a switch that is off came to be named and the options,
+  chart, depth, live and skill tools were sent to engines whole: the largest
+  system prompt is now the one with orders off and its switch named, chat
+  26,387 (25,559 before), chart 19,286 (18,458) and voice 27,090 (26,380);
+  Claude Code 44,474 (22,012), still under the 88,803 Codex is sent and the
+  88,416 of the chart's tool definitions.
 
 **A long thread is condensed, not cut off** (`services/agent/compaction.py`).
 Agno replays at most `DEFAULT_NUM_HISTORY_RUNS` runs, so without a summary the
