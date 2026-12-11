@@ -39,13 +39,13 @@ import type { AgentVizItem } from '@/lib/agent/viz'
 import { OPENUI_VIZ, openUiMarkup } from '@/lib/agent/viz'
 import { CandleViz } from './CandleViz'
 import { CONNECTOR_SIGN_IN_VIZ, ConnectorSignInCard } from './ConnectorSignInCard'
-import { SETTING_OFF_VIZ, SettingOffCard } from './SettingOffCard'
 import { InstrumentCard } from './InstrumentCard'
 import { LiveComboCard } from './LiveComboCard'
 import { LiveQuotesCard } from './LiveQuotesCard'
 import { PayoffCard } from './PayoffCard'
 import { PlotlyViz } from './PlotlyViz'
 import { SavableCard } from './SavableCard'
+import { SETTING_OFF_VIZ, SettingOffCard } from './SettingOffCard'
 
 /**
  * The OpenUI runtime, fetched only once a turn actually composes markup.
