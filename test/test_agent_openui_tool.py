@@ -349,8 +349,10 @@ class TestAViewIsCheckedBeforeItIsDrawn:
                 'q = Query("positions", {}, {rows: [{x: 24500}]})',
                 "defaults that hold data",
             ),
-            ('root = Card([t])\nt = Stat("LTP", q.ltp)\nq = Query("quotes", {}, {ltp: 0})',
-             "defaults that hold data"),
+            (
+                'root = Card([t])\nt = Stat("LTP", q.ltp)\nq = Query("quotes", {}, {ltp: 0})',
+                "defaults that hold data",
+            ),
             ('root = Card([b])\nb = Button("go", @OpenUrl("page"))', "opens a page"),
             (
                 'root = Card([b])\nm = Mutation("place_order", {})\nb = Button("go", @Run(m))',
@@ -358,10 +360,14 @@ class TestAViewIsCheckedBeforeItIsDrawn:
             ),
             ('root = Card([Image("x", "y")])', "cannot draw"),
             ('root = Card([t])\nt = HtmlView("x")', "cannot draw"),
-            ('root = Card([t])\nt = Stat("x", q.a)\nq = Query("place_order", {}, {})',
-             "a view cannot read"),
-            ('root = Card([t])\nt = Stat("x", q.a)\nq = Query("candles", {}, {})',
-             "market component"),
+            (
+                'root = Card([t])\nt = Stat("x", q.a)\nq = Query("place_order", {}, {})',
+                "a view cannot read",
+            ),
+            (
+                'root = Card([t])\nt = Stat("x", q.a)\nq = Query("candles", {}, {})',
+                "market component",
+            ),
             (
                 'root = Card([t])\nt = Stat("LTP", q.ltp)\n'
                 'q = Query("live_ltp", {symbol: "INFY", exchange: "NSE"}, {})',

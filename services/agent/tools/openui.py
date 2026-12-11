@@ -214,8 +214,10 @@ def _check_queries(program: openui_lang.Program) -> None:
             )
             _refuse(f"{where} reads {tool!r}, which a view cannot read", hint)
         if args[1] is not None and not isinstance(args[1], openui_lang.Obj):
-            _refuse(f"{where} passes its arguments as something other than {{...}}",
-                    "Pass them as an object, e.g. {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}.")
+            _refuse(
+                f"{where} passes its arguments as something other than {{...}}",
+                'Pass them as an object, e.g. {symbol: "NIFTY", exchange: "NSE_INDEX"}.',
+            )
         defaults = _constant(args[2])
         if defaults is openui_lang.NotConstant or not openui_lang.empty_shape(defaults):
             _refuse(
@@ -226,10 +228,14 @@ def _check_queries(program: openui_lang.Program) -> None:
         if refresh is None:
             refresh = 0
         if refresh is openui_lang.NotConstant or not isinstance(refresh, (int, float)):
-            _refuse(f"{where} sets its refresh with an expression", "Use a plain number of seconds.")
+            _refuse(
+                f"{where} sets its refresh with an expression", "Use a plain number of seconds."
+            )
         if tool in live and refresh != 1:
-            _refuse(f"{where} reads a live field without refresh 1",
-                    f"Pass 1 as the fourth argument: Query({tool!r}, {{...}}, {{}}, 1).")
+            _refuse(
+                f"{where} reads a live field without refresh 1",
+                f"Pass 1 as the fourth argument: Query({tool!r}, {{...}}, {{}}, 1).",
+            )
         if tool not in live and refresh and refresh < views.MIN_REFRESH_SECONDS:
             _refuse(
                 f"{where} reruns every {refresh} seconds, faster than a server read may",
@@ -304,9 +310,7 @@ class OpenUiToolkit(OpenAlgoToolkit):
 
         program = check_markup(text)
 
-        drawn = emit_frame(
-            self._sink, tool=_TOOL, frame=Ui(delta=text, view=secrets.token_hex(6))
-        )
+        drawn = emit_frame(self._sink, tool=_TOOL, frame=Ui(delta=text, view=secrets.token_hex(6)))
         if not drawn:
             return wrap_tool_result(_TOOL, _NO_SINK)
 

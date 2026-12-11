@@ -157,6 +157,7 @@ def test_query_defaults_and_their_emptiness() -> None:
         'root = Stack([Text(q.title)])\nq = Query("t", {a: 1}, {rows: [], meta: {}}, 5)\n'
     )
     (query,) = program.queries()
+    assert isinstance(query.value, openui_lang.Call)
     tool, args, defaults, refresh = query.value.args
     assert openui_lang.constant(tool) == "t"
     assert openui_lang.constant(args) == {"a": 1}

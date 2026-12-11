@@ -214,6 +214,27 @@ describe('hydrateMessages', () => {
     expect(message.streaming).toBe(false)
   })
 
+  it('restores each stored view in the order it was drawn, with the values picked in it', () => {
+    const [message] = hydrateMessages([
+      storedMessage({
+        content: 'Two views.',
+        notices: [
+          { type: 'ui', content: 'root = Card([a])', view: 'aaaaaaaaaaaa', state: { $tf: '5m' } },
+          { type: 'viz', kind: 'plotly', spec: {}, title: '', source: '' },
+          { type: 'ui', content: 'root = Card([b])', view: 'bbbbbbbbbbbb' },
+        ],
+      }),
+    ])
+
+    expect(message.viz.map((entry) => entry.kind)).toEqual([OPENUI_VIZ, 'plotly', OPENUI_VIZ])
+    expect(message.viz[0].spec).toEqual({
+      markup: 'root = Card([a])',
+      view: 'aaaaaaaaaaaa',
+      state: { $tf: '5m' },
+    })
+    expect(message.viz[2].spec).toEqual({ markup: 'root = Card([b])', view: 'bbbbbbbbbbbb' })
+  })
+
   it('restores a stored chart as the same item the live frame produced', () => {
     // `_TurnRecorder` stores the frame dict verbatim, which is what lets one
     // renderer branch serve a chart that is streaming and the same chart after

@@ -8,6 +8,44 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: interactive views on real data and live ticks
+
+- **Cards read real data.** A card the bot draws in the chat now reads its
+  figures from OpenAlgo itself: quotes, candles, option chains and Greeks,
+  combined premium, OI by strike, positions, holdings, the order and trade
+  books, funds, and a connector's read-only tools set to Allow. The bot lays
+  the card out; it no longer types the numbers.
+- **Pickers that redraw.** A card can carry a timeframe or candle size picker.
+  Picking a value reads again and redraws the card, with no new answer from
+  the bot, and the value you picked is still there after a reload.
+- **Live figures.** A card can show LTP, quote fields and depth that tick off
+  the market data feed every second, and stops listening when it leaves the
+  chat.
+- **Market cards inside a card.** Candles, a payoff (of legs or of your open
+  positions), live quotes, depth, a live table and a live combined premium
+  take symbols, never prices.
+- **Where the numbers came from.** Every card ends with a Sources line. A card
+  whose numbers the bot typed says "Numbers typed by the assistant". A read
+  that failed says so on the card (refused, switched off for this bot, no
+  data, rate limited, or stale) instead of showing a blank or a guessed
+  number.
+- **Several cards in one answer**, each kept in the order it was drawn.
+- **Buttons only fill your box.** A card's button can put a question in the
+  box you type in, or fill an order request there in the words the
+  instrument card's Buy and Sell use. Nothing is sent or placed until you send
+  it, and every order still waits for your approval. A card opens no link
+  and shows no image.
+- **The bot's switches apply.** A bot with its account tools off shows no
+  positions in its cards, and connector tools set to Ask first or Blocked are
+  never read by a card.
+- **Smaller requests.** The guide to drawing cards left every prompt; the bot
+  reads it only when it draws one, on every model (API models, Claude Code
+  and Codex). A chat request is about 8,500 characters smaller.
+- **On WhatsApp and Telegram** the reply says in one line that the answer
+  has a chart or card, which shows in OpenAlgo's chat.
+- OpenUI is upgraded to react-lang 1.3 and react-ui 0.20.3, with its install
+  telemetry turned off.
+
 ### Agent: Claude Code and Codex draw payoffs, stream live quotes, build cards, set up routines and save strategies
 
 - **Option charts on an engine.** On a chat answered by Claude Code or Codex,

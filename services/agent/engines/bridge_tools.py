@@ -344,9 +344,7 @@ def prepare(function: Function) -> Function:
     return prepared
 
 
-def guide_tool(
-    toolkits: Iterable[Any], topics: Iterable[str] | None = None
-) -> ExtraTool | None:
+def guide_tool(toolkits: Iterable[Any], topics: Iterable[str] | None = None) -> ExtraTool | None:
     """The guide to the drawing tools among ``toolkits``, or None when none is offered.
 
     ``topics`` limits the guides offered; None offers every one.

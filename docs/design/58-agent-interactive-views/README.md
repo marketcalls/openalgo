@@ -72,35 +72,54 @@ Follows from the above:
 ## Components
 
 The library is OpenUI's chat library cut to what a trading answer needs, plus
-pieces of OpenUI's dashboard library, plus OpenAlgo's own market components.
+OpenAlgo's own figures, pickers and market components
+(`frontend/src/lib/agent/openuiViews.ts`).
 
 | Group | Components | Notes |
 |---|---|---|
 | Layout and text | Card, CardHeader, TextContent, MarkDownRenderer, Callout, TextCallout, Separator, Tabs, SectionBlock and SectionItem, ListBlock and ListItem, TagBlock and Tag | as today, plus Tabs |
 | Charts | LineChart, AreaChart, BarChart, HorizontalBarChart, PieChart, ScatterChart, with Series and Slice | D3 in react-ui 0.17 and later: hover tooltips, click a legend entry to hide a series |
-| Dashboard | TimeSeries (reference lines, markers, low and high bands, step curve), Table and Column (header sort, pagination, search, totals; sparkline, delta, bar and badge columns), Stat | from OpenUI's dashboard library |
-| Inputs | Select and SelectItem, PeriodPicker, segmented choice | only to set `$variables`; nothing submits |
+| Figures and tables | Stat(label, value, change, unit), Table(columns, pageSize) with Col | built on react-ui: header sort, pagination, cells drawn as text |
+| Pickers | Select and SelectItem, Segmented | only set `$variables`; nothing submits |
 | Market (OpenAlgo) | Candlestick(symbol, exchange, interval, period), Payoff(legs or "positions"), LiveQuote(symbol, exchange, mode), LiveDepth(symbol, exchange), LiveTable(instruments, mode), LiveCombo(legs, formula) | fetch or stream their own data; take symbols, never prices |
 
 Left out on purpose: every image component and `HtmlView` (a rendered image or
 script is a fetch to a URL the model chose); `Mutation` (nothing in a view
 writes); `@OpenUrl` (refused by the tool already); forms that submit.
 
-Market components reuse what exists: Candlestick is `CandleViz` on
-openalgo-charts, Payoff is `PayoffChart`, the live ones are the live cards'
-`useMarketData` on the shared `MarketDataManager` socket, under the same
-`MAX_LIVE_CARDS` budget.
+OpenUI's dashboard library is not used: it brings Recharts 3 next to react-ui's
+D3 charts, and a second theme system. Stat and the sortable Table are built on
+react-ui instead. A time series is a react-ui `LineChart` over a `history`
+Query, with a `Select` picker whose `$variable` is in the Query's arguments, so
+picking a candle size reruns the read with no new answer from the model (the
+guide's examples show it, and `OpenUiViz.test.tsx` pins it).
+
+Market components reuse what exists. Each sends its symbols to the view-data
+route, which runs the agent's own card tool (`plot_price_chart`,
+`plot_payoff`, `stream_quotes`, `stream_combo`) and returns the card's spec;
+the browser draws it with the same card a chat answer uses (`CandleViz`,
+`PayoffCard`, `LiveQuotesCard`, `LiveComboCard`). The live ones tick on the
+shared `MarketDataManager` socket under the same `MAX_LIVE_CARDS` budget.
 
 ## Data: the view-data route
 
-`toolProvider` is a function map. Each function posts to one new route:
+`toolProvider` is an MCP-like client (`frontend/src/lib/agent/viewData.ts`).
+A server read posts to one route:
 
 ```
 POST /agent/api/view-data
-{ "message_id": 812, "tool": "quotes", "args": {"symbol": "NIFTY", "exchange": "NSE_INDEX"} }
--> 200 { "data": { ... JSON ... } }
--> 4xx { "error": "..." }   (the view shows it in place)
+{ "conversation_id": 812, "tool": "quotes", "args": {"symbol": "NIFTY", "exchange": "NSE_INDEX"} }
+-> 200 { "status": "success", "data": { ... JSON ... }, "source": "Quote NIFTY", "as_of": 1765432100.5, "cached": false }
+-> 4xx { "status": "error", "message": "...", "state": "refused" | "off" | "failed" | "no_data" | "too_large" }
 ```
+
+The chat, not the message, names the read: a view is drawn and reads while
+its answer is still streaming, before the message row exists. The same
+reason keys the picked-values route by chat and view id (see Several views).
+A failed read never fails the Query (OpenUI would hide the whole view): the
+view keeps its layout, shows no figure where the read failed, and its Sources
+line says what went wrong. A passing failure (a rate limit, a network error)
+keeps the last read's figures and marks them stale.
 
 - **Who:** the signed-in owner of the conversation the message belongs to,
   with the session and CSRF checks every agent route uses.
@@ -108,20 +127,26 @@ POST /agent/api/view-data
   returning JSON (not the model-wrapped text the agent tools return):
   quotes, multi-quotes, depth, history (candles), intervals, expiries, option
   chain, option Greeks, combined premium, OI by strike, positions, holdings,
-  order book, trade book, funds, symbol search, market timings. The bot's tool
-  switches apply as they are now: a bot with account tools off gets no
-  positions in its views.
+  order book, trade book, funds, symbol search (`services/agent/views.py`).
+  Each runs the agent's own tool function through the same argument guard a
+  model's call takes, in the chat's context narrowed to its bot with trading
+  and web search off. The bot's tool switches apply as they are now: a bot
+  with account tools off gets no positions in its views.
 - **Connectors:** `mcp:<connector>/<tool>` runs through the same permission
   check `call_mcp_tool` uses and is allowed only when the tool is set to Allow,
   is read-only, and is not classified as trading or money. The result is the
   tool's `structuredContent`, else its text parsed as JSON, else the text.
-  Repeat calls hit the existing per-connector result cache, so a view that
-  re-reads what the bot just fetched costs no second call.
+  Connector reads keep their own 60 second cache of that structured answer,
+  per user, bot, tool and arguments. They do not reuse the agent's result
+  cache, which holds the text the model was shown, so a view's fields never
+  change shape between a fresh read and a cached one.
 - **Arguments:** validated on the server with the same models the agent tools
   use. A view's arguments come from the model through the browser and are
   never trusted.
-- **Limits:** a per-user rate limit and a short result cache per (tool, args),
-  so ten views on screen do not run a broker past its API limits.
+- **Limits:** a per-user rate limit (300 reads a minute), a result cache per
+  user, bot, tool and arguments (5 to 600 seconds by read), a 16 KB request
+  and a 400,000 character answer, so ten views on screen do not run a broker
+  past its API limits.
 
 ## Live data
 
@@ -132,8 +157,10 @@ Two ways, both on the one market data socket:
 2. **Live fields in queries:** the `toolProvider` serves `live_quote`,
    `live_depth` and `live_ltp` from the browser's socket cache with no network
    call, and a query on them reruns every second, so any chart, table or
-   `@Sum` bound to them updates live. Subscriptions are released when the view
-   scrolls off screen or unmounts.
+   `@Sum` bound to them updates live. A view follows at most 25 instruments
+   live; it lets go of one no Query has read for 30 seconds (a picker moved off
+   it), and of all of them when it unmounts. A field with no tick yet shows no figure, and after ten seconds
+   says the feed may be off or the market closed.
 
 ## Where every number came from
 
@@ -173,11 +200,22 @@ Anything else is refused and logged.
 
 ## Several views in one answer
 
-Today every `render_ui` delta of a turn joins one block, stored once at the
-end. Each call becomes its own block, stored in order with the charts
-(`blueprints/agent.py` `_TurnRecorder`, `useAgentStream.ts`, `hydrate.ts`), and
-each view's `$variables` are saved on the message through `onStateUpdate`, so a
-picked timeframe survives a reload.
+Each `render_ui` call is its own view with a 12 hex digit id, stored in order
+with the charts (`blueprints/agent.py` `_TurnRecorder`, at most 8 a turn;
+`useAgentStream.ts`; `hydrate.ts`). A stored entry without an id is read as
+the single view an older server kept. Each view's `$variables` are kept on the
+message through `onStateUpdate`:
+
+```
+PUT /agent/api/views/<conversation id>/<view id>/state
+{ "state": { "$tf": "5m" } }
+```
+
+The route is keyed by chat and view id rather than message id because a
+picker can be used while its answer is still streaming, before the message
+row exists; a save that finds no message yet answers 404 and the browser saves
+again on the next change. Only `$name` keys with short scalar values are kept,
+and the values come back as `initialState` after a reload.
 
 ## Prompt
 
@@ -186,8 +224,14 @@ picked timeframe survives a reload.
   with, with the view tools passed as `tools` (name, description, input and
   output schema) so the model learns their JSON shapes.
 - The guide is read through the guide tool when the model draws, for API
-  models and engines alike; the system prompt keeps a two-line pointer. This
-  frees about 8,800 characters of every chat request.
+  models and engines alike; the system prompt keeps a two-line pointer. The
+  chat prompt went from 25,559 to 17,041 characters and the voice prompt from
+  26,380 to 17,862. The guide itself is about 21,600 characters and is read
+  only before a view is drawn.
+- OpenUI's generated guide is post-processed (`buildAgentUiGuide`): the
+  Mutation, Forms, Data Workflow, Interactive Filters and Action sections and
+  the "default values" and "mock data" rules are replaced with OpenAlgo's own,
+  and the generator fails if any of that text survives.
 - Connectors: the MCP prompt teaches "draw a connector's data with a Query on
   it", and `structuredContent` reaches the model so it can name the fields.
 
@@ -202,6 +246,9 @@ OpenAlgo's chat. (OpenUI's channels package is Node only.)
 - The view-data route is read-only by construction: a registry, not a proxy.
   No order, money, or settings tool is in it, and connector tools pass the
   same permission and classification checks as the agent's own calls.
+  The bot's switches and a connector tool's Allow are checked on every read,
+  before a kept answer is served, so switching one off takes effect at once.
+  A body with no length or over 16 KB is refused before it is parsed.
 - No URL leaves the browser from a view: no image or script component, no
   `@OpenUrl`, and `render_ui` refuses any URL in markup.
 - A view never feeds data to the model by itself. `@ToAssistant` only fills
@@ -230,8 +277,9 @@ OpenAlgo's chat. (OpenUI's channels package is Node only.)
   live fields tick from a mocked socket and release on unmount; the Sources
   line; several views in order and their state after a reload; `onAction`
   routes.
-- Engines: a `render_ui` with a Query from Claude Code reaches the browser and
-  fetches.
+- Engines: a `render_ui` with a Query, a picker, a live field and a market
+  component from Claude Code and Codex reaches the browser as a view with its
+  id (`test_agent_flagship_parity.py`).
 - Parity: every view, component and view-data entry is reachable from every
   model kind (API chat, Claude Code, Codex) by the parity test Phase 1 adds; a
   model kind that loses one fails it.
@@ -255,3 +303,11 @@ OpenAlgo's chat. (OpenUI's channels package is Node only.)
 
 - Server-rendered pictures of charts and views for Telegram and WhatsApp.
 - A view saved to a dashboard page of its own.
+- A market timings read. There is no agent tool for it yet
+  (`services/market_calendar_service.get_timings` exists); it joins the
+  registry when one is added.
+- A time-series component with reference lines, bands and markers, and table
+  search, totals and sparkline columns, once react-ui has them or OpenUI's
+  dashboard library moves to react-ui's charts.
+- Releasing a view's live fields while it is scrolled off screen, as the live
+  cards do.

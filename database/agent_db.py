@@ -3584,7 +3584,11 @@ def save_view_state(conversation_id: int, view: str, state: dict[str, Any]) -> b
         for row in rows:
             entries = list(row.notices or [])
             for index, entry in enumerate(entries):
-                if isinstance(entry, dict) and entry.get("type") == "ui" and entry.get("view") == view:
+                if (
+                    isinstance(entry, dict)
+                    and entry.get("type") == "ui"
+                    and entry.get("view") == view
+                ):
                     entries[index] = {**entry, "state": state}
                     row.notices = entries
                     db_session.commit()

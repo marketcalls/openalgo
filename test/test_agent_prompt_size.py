@@ -22,12 +22,14 @@ from services.agent import tools as agent_tools
 from services.agent.engines import bridge_tools
 from services.agent.tools import ToolContext
 
-PROMPT_CEILINGS = {"chat": 26_000, "chart": 19_000, "voice": 27_000}
+PROMPT_CEILINGS = {"chat": 18_000, "chart": 19_500, "voice": 18_500}
 ENGINE_PROMPT_CEILING = 18_000
 ENGINE_PROMPT_WITHOUT_TOOLS_CEILING = 14_500
-TOOL_CEILINGS = {"chat": 72_500, "chart": 93_000, "voice": 82_500}
+TOOL_CEILINGS = {"chat": 72_500, "chart": 93_000, "voice": 80_000}
 CLAUDE_CODE_TOOLS_CEILING = 23_000
 CODEX_TOOLS_CEILING = 92_000
+#: The view guide ``read_ui_guide`` answers, read only before a view is drawn.
+OPENUI_GUIDE_CEILING = 22_500
 
 
 @pytest.fixture
@@ -83,7 +85,9 @@ def test_the_tool_definitions_of_each_surface_stay_under_their_ceiling(surface: 
         web_search_enabled=True,
         mcp_enabled=False,
     )
-    sent = tool_directory.as_sent(surface, agent_tools.build_toolkits(context))
+    toolkits = agent_tools.build_toolkits(context)
+    guide = bridge_tools.guide_toolkit(toolkits)
+    sent = tool_directory.as_sent(surface, [*toolkits, guide] if guide is not None else toolkits)
     functions, _gated = bridge_tools.prepared_functions(sent, approvals=True)
     size = chars([function.to_dict() for function in functions.values()])
 
@@ -163,3 +167,12 @@ def test_the_bridge_tools_an_engine_is_sent_stay_under_their_ceilings() -> None:
 
     assert claude_code <= CLAUDE_CODE_TOOLS_CEILING, over(claude_code, CLAUDE_CODE_TOOLS_CEILING)
     assert codex <= CODEX_TOOLS_CEILING, over(codex, CODEX_TOOLS_CEILING)
+
+
+def test_the_view_guide_stays_under_its_ceiling_and_out_of_every_prompt() -> None:
+    guide = prompts.UI_GUIDES["openui"]
+
+    assert len(guide) <= OPENUI_GUIDE_CEILING, over(len(guide), OPENUI_GUIDE_CEILING)
+    for surface in PROMPT_CEILINGS:
+        assert "## Component Signatures" not in prompts.build_system_prompt(surface=surface)
+    assert "## Component Signatures" not in prompts.build_engine_system_prompt(read_tools=True)

@@ -74,7 +74,8 @@ def _error(message: str, status: int, state: str = "refused") -> tuple[Response,
 
 
 def _body() -> dict[str, Any] | None:
-    if (request.content_length or 0) > MAX_BODY_BYTES:
+    length = request.content_length
+    if length is None or length > MAX_BODY_BYTES:
         return None
     body = request.get_json(silent=True)
     return body if isinstance(body, dict) else None
@@ -123,7 +124,7 @@ def view_data() -> ResponseReturnValue:
     except views.ViewRefused as exc:
         return _error(exc.message, exc.status, exc.state)
     except Exception:
-        logger.exception("A view read of %s failed in chat %s", name[:80], row.id)
+        logger.exception("A view read of %r failed in chat %s", name[:80], row.id)
         return _error("This read failed inside OpenAlgo. Try again shortly.", 500, "failed")
     return jsonify(
         {

@@ -34,7 +34,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 
 logger = get_logger(__name__)
 
-__all__ = ["CACHE_TTL_S", "checked_arguments", "read", "reads_only"]
+__all__ = ["CACHE_TTL_S", "checked_arguments", "permitted", "read", "reads_only"]
 
 CACHE_TTL_S = 60.0
 
@@ -75,6 +75,27 @@ def _connector(context: ToolContext, key: str) -> Connector:
     raise ViewRefused(404, f"{key} is not a connector this chat reaches.", "off")
 
 
+def permitted(context: ToolContext, key: str, tool: str) -> Connector:
+    """The connector, when the chat reaches it and its tool is offered and set to Allow.
+
+    Checked on every read, a kept answer included, so a tool switched to Ask
+    first or Blocked stops reaching a view at once.
+
+    Raises:
+        ViewRefused: The tool is not one a view may read.
+    """
+    connector = _connector(context, key)
+    if not tool_names.is_plain_tool_name(tool) or not connector.spec.offers(tool):
+        raise ViewRefused(404, f"{connector.title} offers no tool named {tool}.", "off")
+    if connector.permission(tool) != perms.ALLOW:
+        raise ViewRefused(
+            403,
+            f"{tool} on {connector.title} is set to Ask first or Blocked, and a view reads only "
+            "tools set to Allow.",
+        )
+    return connector
+
+
 def read(context: ToolContext, key: str, tool: str, args: dict[str, Any]) -> tuple[Any, str]:
     """Read one connector tool for a view.
 
@@ -85,16 +106,8 @@ def read(context: ToolContext, key: str, tool: str, args: dict[str, Any]) -> tup
     Raises:
         ViewRefused: The tool is not one a view may read, or the call failed.
     """
-    connector = _connector(context, key)
+    connector = permitted(context, key, tool)
     label = f"{connector.title} (connector) {tool}"
-    if not tool_names.is_plain_tool_name(tool) or not connector.spec.offers(tool):
-        raise ViewRefused(404, f"{connector.title} offers no tool named {tool}.", "off")
-    if connector.permission(tool) != perms.ALLOW:
-        raise ViewRefused(
-            403,
-            f"{tool} on {connector.title} is set to Ask first or Blocked, and a view reads only "
-            "tools set to Allow.",
-        )
     client = mcp_client.client_for(connector)
     try:
         listed = {str(item.get("name")): item for item in client.list_tools()}

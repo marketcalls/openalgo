@@ -196,9 +196,14 @@ function liveShape(name: string, symbol: string, exchange: string, cached: Symbo
   }
 }
 
+/** The most instruments one view follows live at once. */
+export const MAX_LIVE_FIELDS = 25
+/** A live field no Query has read for this long is let go: a picker moved off it. */
+export const UNREAD_RELEASE_MS = 30_000
+
 /** The live subscriptions one view holds. */
 export class LiveFields {
-  private readonly held = new Map<string, { release: () => void; since: number }>()
+  private readonly held = new Map<string, { release: () => void; since: number; readAt: number }>()
 
   /** Every subscription this view holds, as `EXCHANGE:SYMBOL:MODE`. */
   keys(): string[] {
@@ -219,22 +224,39 @@ export class LiveFields {
     }
     const manager = MarketDataManager.getInstance()
     const key = `${exchange}:${symbol}:${mode}`
+    const now = Date.now()
+    this.releaseUnread(now)
     let entry = this.held.get(key)
     if (!entry) {
-      entry = { release: manager.subscribe(symbol, exchange, mode, () => {}), since: Date.now() }
+      if (this.held.size >= MAX_LIVE_FIELDS) {
+        throw new ViewReadError(
+          `A view follows at most ${MAX_LIVE_FIELDS} instruments live.`,
+          'refused'
+        )
+      }
+      entry = { release: manager.subscribe(symbol, exchange, mode, () => {}), since: now, readAt: now }
       this.held.set(key, entry)
       const state = manager.getState()
       if (!state.isConnected) void manager.connect().catch(() => undefined)
     }
+    entry.readAt = now
     const cached = manager.getCachedData(symbol, exchange)
     if (!cached || cached.data.ltp === undefined) {
-      if (Date.now() - entry.since < FIRST_TICK_MS) return { symbol, exchange, ltp: null, waiting: true }
+      if (now - entry.since < FIRST_TICK_MS) return { symbol, exchange, ltp: null, waiting: true }
       throw new ViewReadError(
         `No ticks for ${symbol} on ${exchange} yet. The market data feed may be off or the market closed.`,
         'waiting'
       )
     }
     return liveShape(name, symbol, exchange, cached)
+  }
+
+  private releaseUnread(now: number): void {
+    for (const [key, entry] of this.held) {
+      if (now - entry.readAt < UNREAD_RELEASE_MS) continue
+      entry.release()
+      this.held.delete(key)
+    }
   }
 
   /** Unsubscribe everything this view holds. */

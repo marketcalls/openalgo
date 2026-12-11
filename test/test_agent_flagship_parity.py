@@ -2,6 +2,9 @@
 
 A save and a routine's code wait for the trader on every kind of model, with one
 card drawn by one view (``approval_views``); every kind reads the same skills.
+Every kind draws the same interactive views, reads the same view guide with
+``read_ui_guide``, and reaches every tool a view reads through
+``POST /agent/api/view-data``.
 
 An API chat model reaches each tool listed or behind ``call_tool``; Claude Code
 in its listing, most of it by name behind its own tool search; Codex in its
@@ -24,7 +27,7 @@ from typing import Any
 import pytest
 from agent_engines_harness import scratch_agent_db, wait_until
 
-from services.agent import approval_views, builder, prompts, stream, tool_directory, viz_sink
+from services.agent import approval_views, builder, prompts, stream, tool_directory, views, viz_sink
 from services.agent.engines import approvals, bridge_host, bridge_tools
 from services.agent.frames import Ui, Viz
 from services.agent.tools import ToolContext, agno_available
@@ -50,6 +53,36 @@ FLAGSHIP: dict[str, tuple[str, dict[str, Any], type | None]] = {
     "live quotes": ("stream_quotes", {"symbols": "NSE:SBIN", "mode": "Quote"}, Viz),
     "live depth": ("stream_quotes", {"symbols": "NSE:SBIN", "mode": "Depth"}, Viz),
     "OpenUI view": ("render_ui", {"markup": MARKUP}, Ui),
+    "view reading positions": (
+        "render_ui",
+        {
+            "markup": 'root = Card([t])\npos = Query("positions", {}, {})\n'
+            't = Table([Col("Symbol", pos.positions.symbol)])'
+        },
+        Ui,
+    ),
+    "view with a timeframe picker": (
+        "render_ui",
+        {
+            "markup": 'root = Card([tfs, c])\n$tf = "15m"\n'
+            'tfs = Segmented("tf", [SelectItem("5m", "5 min"), SelectItem("15m", "15 min")], $tf)\n'
+            'c = Candlestick("RELIANCE", "NSE", $tf)'
+        },
+        Ui,
+    ),
+    "view with live fields and an order ticket": (
+        "render_ui",
+        {
+            "markup": 'root = Card([s, b])\nq = Query("live_ltp", {symbol: "SBIN", exchange: "NSE"}, {}, 1)\n'
+            's = Stat("SBIN", q.ltp)\nb = Button("Buy 1", @FillOrderTicket("SBIN", "NSE", "BUY", 1))'
+        },
+        Ui,
+    ),
+    "live straddle in a view": (
+        "render_ui",
+        {"markup": 'root = Card([LiveCombo("NIFTY", "straddle"), Payoff("positions")])'},
+        Ui,
+    ),
     "routines": ("routine_manage", {"action": "list"}, None),
     "watches": (
         "watch_price",
@@ -180,6 +213,11 @@ class ApiChat:
     def skills_taught(self) -> bool:
         return any(section.key == "skills" for section in builder.skill_prompt_sections("chat"))
 
+    def read(self, tool: str, arguments: dict[str, Any]) -> str:
+        outcome = bridge_tools.run_function(bridge_tools.prepare(self.functions[tool]), arguments)
+        assert not outcome.is_error, outcome.text
+        return outcome.text
+
 
 class EngineChat:
     """An engine's chat turn through the bridge; Claude Code defers by name, Codex does not."""
@@ -221,6 +259,11 @@ class EngineChat:
             section.key == "skills" for section in builder.tool_prompt_sections(self.context)
         )
 
+    def read(self, tool: str, arguments: dict[str, Any]) -> str:
+        result = self.client.call_tool(tool, arguments)
+        assert not result["isError"], result
+        return result["content"][0]["text"]
+
     def close(self) -> None:
         self.client.close()
         self.session.close()
@@ -250,6 +293,9 @@ def test_every_model_reaches_the_capability_and_its_call_draws_its_card(
         assert frames == []
     else:
         assert [type(frame) for frame in frames] == [card], capability
+    if card is Ui:
+        assert frames[0].delta == arguments["markup"]
+        assert len(frames[0].view) == 12, "a view needs its id to keep its picked values"
 
 
 @pytest.fixture
@@ -282,15 +328,16 @@ def test_every_model_reads_the_skills_it_is_taught(model: Any) -> None:
     assert ran
 
 
-def test_an_engine_reads_the_openui_guide_and_an_api_model_has_it_in_its_prompt(
-    chat: int,
-) -> None:
-    for kind in ("claude_code", "codex"):
-        engine = EngineChat(chat, kind)
-        try:
-            assert engine.reaches(prompts.UI_GUIDE_TOOL)
-            result = engine.client.call_tool(prompts.UI_GUIDE_TOOL, {"topic": "openui"})
-        finally:
-            engine.close()
-        assert result["content"][0]["text"] == prompts.UI_GUIDES["openui"]
-    assert prompts.OPENUI_LANG_SECTION.body in prompts.build_system_prompt(surface="chat")
+def test_every_model_reads_the_one_view_guide_and_none_has_it_in_its_prompt(model: Any) -> None:
+    assert model.reaches(prompts.UI_GUIDE_TOOL)
+
+    guide = model.read(prompts.UI_GUIDE_TOOL, {"topic": "openui"})
+
+    assert guide == prompts.UI_GUIDES["openui"]
+    assert "## Component Signatures" not in prompts.build_system_prompt(surface="chat")
+
+
+def test_every_model_reaches_every_tool_a_view_reads(model: Any) -> None:
+    for view in views.VIEWS.values():
+        if view.tool is not None:
+            assert model.reaches(view.tool), f"{view.name}: {view.tool}"

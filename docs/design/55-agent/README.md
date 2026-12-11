@@ -543,8 +543,8 @@ engine. Each reader of the default with an engine row there:
   model last picked applies only while no model is the default.
 - **What an engine turn can do.** Through the bridge it reads the market and
   the account, draws charts, payoffs and straddle premiums, opens live quote
-  and depth cards, renders OpenUI cards (reading the OpenUI and live guides
-  with `read_ui_guide`), sets watches and check-backs, and makes, pauses and
+  and depth cards, draws OpenUI views on real data (reading the OpenUI and live
+  guides with `read_ui_guide`), sets watches and check-backs, and makes, pauses and
   changes routines. A routine's code and its resume wait on a `confirmation`
   card that shows what the API turn's confirm card shows, and orders wait on
   their own card. It cannot ask questions with answer buttons, read skills or
@@ -908,7 +908,7 @@ We do not use `arun`. There is no asyncio anywhere in this module.
 | `reasoning` | `delta` |
 | `viz` | `kind`, `spec`, `title`, `source` (tool-built, see **Visualization**) |
 | `media` | `tool_id`, `items: [{id, kind, mime, alt, state, url, bytes, limit_bytes?}]` (a connector's images and videos, kept on this server; see **Media in an answer**) |
-| `ui` | `delta` (OpenUI Lang text, see below) |
+| `ui` | `delta` (the view's whole OpenUI Lang program), `view` (its 12 hex digit id; see **OpenUI specifics**) |
 | `chart_command` | `commands: [...]` |
 | `confirm` | `run_id`, `session_id`, `requirements: [...]` |
 | `notice` | `level`, `message` |
@@ -1286,7 +1286,12 @@ tool executes, so an approved call reaches it on resume like any other.
   the trader (the chat always sent them, but the measure dropped them until the
   bridge could gate them), the engine prompt 17,027 (without the skills
   section, as the API prompts are measured), Claude Code 22,012 and Codex
-  89,114.
+  89,114. Set again when the OpenUI guide left every prompt for the guide tool
+  (`read_ui_guide`, offered to API models on chat and voice as well as to
+  engines): chat 17,041, chart 18,592, voice 17,862; the engine prompt 17,161;
+  tool definitions chat 69,489 and voice 76,460 with the guide tool; Claude
+  Code 22,042 and Codex 88,288. The guide is pinned on its own and must stay
+  out of every prompt.
 
 **A long thread is condensed, not cut off** (`services/agent/compaction.py`).
 Agno replays at most `DEFAULT_NUM_HISTORY_RUNS` runs, so without a summary the
@@ -1879,7 +1884,15 @@ An agent that loops is a cost and a risk, not merely a bug.
   frame but the connector toolkit, and `readMedia` in `lib/agent/media.ts`
   admits no other address.
 - OpenUI Lang renders through a fixed component library. The model chooses among
-  known components and cannot introduce new ones at runtime.
+  known components and cannot introduce new ones at runtime. The library has
+  no image, script, HTML or form component; text is drawn as markdown with no
+  links, images or raw HTML; data shaped like a component is drawn as text.
+- A view reads only through `POST /agent/api/view-data`, a registry of
+  read-only reads and Allow, read-only connector tools, not a proxy (see
+  `docs/design/58-agent-interactive-views`). Its only actions fill the box the
+  trader types in: `@ToAssistant` with its text, `FillOrderTicket` with an
+  order request the trader still sends and approves. Every other action,
+  `@OpenUrl` included, is refused.
 - Generated code is displayed in a code block, never evaluated in the browser.
 
 ### Fail open or fail closed, decided per control
@@ -2627,7 +2640,7 @@ fourth charting stack.
 | --- | --- | --- |
 | Candlesticks, OHLC, price with indicators | `openalgo-charts` 1.9.2 | `/trading` |
 | Option analytics: payoff, greeks, OI, GEX, max pain, vol surface | Plotly, via `lib/Plot2D.tsx` and `lib/Plot3D.tsx` | `/strategybuilder` and eight option pages |
-| Everything else: bar, line, area, pie, tables, cards, callouts | OpenUI genui-lib | new here |
+| Everything else: bar, line, area, pie, tables, figures, pickers, cards, callouts | OpenUI react-ui, through a library of its own (`lib/agent/openuiViews.ts`) | new here |
 
 `VizBlock` dispatches six `kind` values, not three: `candles`, `plotly`,
 `payoff`, and the three purpose-built cards `instrument`, `live_quotes` and
@@ -2641,10 +2654,14 @@ This is the reason the split matters, and it is not a style preference.
 - **`Viz` frame, wire type `viz`.** Built by a **tool**, from a `services/`
   call. The model asks for a chart; it never supplies the numbers. A price
   chart therefore cannot show a candle the platform did not return.
-- **`Ui` frame, wire type `ui`.** OpenUI Lang markup the **model composes**, so
-  its numbers are whatever the model typed. This is the one tier where the
-  provenance rule lives in the prompt rather than in the plumbing, which is why
-  it is reserved for general data and never for prices.
+- **`Ui` frame, wire type `ui`.** OpenUI Lang markup the **model composes**. Its
+  layout is what the model typed; its figures come from `Query` reads on the
+  view registry, live fields off the market data socket, and market components
+  that take symbols and never prices
+  (`docs/design/58-agent-interactive-views`). A card whose markup holds
+  numbers of its own says "Numbers typed by the assistant" on its Sources line,
+  and `render_ui` refuses a Query with a non-empty default, which would be a
+  typed number in disguise.
 
 A chart of invented prices is worse than no chart, because it reads as
 authoritative.
@@ -2672,9 +2689,24 @@ backend cannot break an older client mid-turn.
   those two ranges, and nothing here re-pins or overrides it. Check that before
   reading a `zustand@4.5.7` in the tree as OpenUI's: that one is a separate
   nested copy under `@xyflow/react`, for the Flow editor.
-- `<Renderer response={growingString} library={lib} isStreaming={bool} />` is
-  the only renderer. Feed it the **whole accumulated string** each token; its
-  parser diffs internally and is O(new characters).
+- **react-lang 1.3, react-ui 0.20.3, react-headless 0.20.3**, upgraded
+  together (react-ui 0.18 and later need react-lang 1.x). The override that
+  points OpenUI's `zustand` peer at this app's own copy stays.
+  `OPENUI_TELEMETRY_DISABLED=1` is set wherever OpenUI is installed or built
+  (CI, the Dockerfile, `install/update.sh` and `update.bat`); nothing in the
+  packages calls out at runtime.
+- `<Renderer response={program} library={agentViewLibrary} isStreaming toolProvider onAction onStateUpdate initialState />`
+  is the only renderer. Feed it the **whole program** each frame; its parser
+  diffs internally and is O(new characters). `Renderer.Content` hides the
+  whole view when any Query errors, so the view's tool provider never fails a
+  Query: a failed read answers with no figures (or the last good ones, marked
+  stale) and the card's Sources line says what went wrong.
+- **One view per `render_ui` call.** Each `ui` frame carries the program and a
+  12 hex digit view id; the browser keeps each id as its own block, in order
+  with the charts, and the turn recorder stores up to 8 a turn. The values a
+  trader picks in a view are kept with it (`PUT
+  /agent/api/views/<conversation>/<view>/state`) and come back as
+  `initialState` on a reload.
 - **Generate the prompt from the library**, so it cannot drift from what the
   renderer accepts. The call fails *silently* when wrong: every component name
   comes out as the literal `undefined`, producing a plausible and useless
@@ -2689,27 +2721,37 @@ backend cannot break an older client mid-turn.
   throws `input.components is not iterable`. The per-component `signature` the
   prompt is built from exists only on `toSpec()`. Assert the `undefined` count
   is zero in a test.
-- **The prompt is generated, committed, and read by the backend.**
+- **The guide is generated, committed, and read by the backend.**
   `frontend/scripts/generate-openui-prompt.mjs` writes
-  `docs/prompt/openui-lang.md` from the same library object the browser renders
-  with, and `prompts.py` reads that file. It is committed rather than built on
-  demand because a production server has no Node.js and a plain `git pull` has
-  to be enough. `openuiLibrary.test.ts` regenerates and compares, so an
-  `@openuidev` upgrade that changes the prompt fails CI rather than silently
-  describing a library the renderer no longer has.
-- **Prompt cost, measured.** The full 58-component chat library costs 19,096
-  characters with the rules and examples OpenUI ships. The 22-component subset
-  the agent is given costs 8,184, and the committed file is 8,343 with its
-  provenance banner, against the 8,800 the generator enforces. `build_agent`
-  caps the whole system prompt at `DEFAULT_MAX_PROMPT_CHARS = 40000`; the
-  measured worst cases and the history of the number are under **Tools**.
-  Overshooting does not truncate the section that overshot: `render_sections`
-  drops a **different** whole unpinned section from the end with only a log
-  line, which is why every surface's fit is asserted rather than left for the
-  next addition to find in production. Inject it on **chat and voice**, the two
-  surfaces whose `render_ui` tool is registered, and never on the chart panel,
-  which drives the real `/trading` chart and has no `render_ui`: a surface is
-  never taught a tool it does not have.
+  `docs/prompt/openui-lang.md` (the guide) and `docs/prompt/openui-components.json`
+  (the names `render_ui` checks markup against) from the same library object
+  the browser renders with, and the view reads from
+  `frontend/src/lib/agent/viewTools.generated.json`, which
+  `python -m services.agent.views` exports from the registry. They are
+  committed rather than built on demand because a production server has no
+  Node.js and a plain `git pull` has to be enough. `openuiLibrary.test.ts`
+  regenerates and compares, and `test_agent_view_data.py` checks the export
+  against the registry, so an `@openuidev` upgrade or a new read fails CI
+  rather than silently describing a library the renderer no longer has.
+- **The guide is a tool, not a prompt section.** Every model reads it with
+  `read_ui_guide` before it draws: API models on chat and voice, Claude Code
+  and Codex through the bridge. The prompts keep a two-line pointer. OpenUI's
+  own rules that tell a model to invent realistic data or to put real data in
+  condensed Query defaults, and its Mutation, form and `@OpenUrl` sections,
+  are replaced with OpenAlgo's; the generator fails if any of that text
+  survives.
+- **`render_ui` checks the markup on the server** with a small OpenUI Lang
+  parser (`services/agent/openui_lang.py`, tested on OpenUI's own spec
+  fixtures). It refuses a non-empty Query default, any URL, a component or
+  action the library does not have, `Mutation`, and a Query on a read the view
+  registry does not list, as a tool error the model can fix in one retry.
+- **Guide cost, measured.** The view library's guide, with the view reads'
+  input and output shapes, is about 21,600 characters and is pinned by
+  `test_agent_prompt_size.py`. It costs nothing on a turn that draws no view.
+  The guide tool is offered on **chat and voice**, the two surfaces whose
+  `render_ui` tool is registered, and never on the chart panel, which drives
+  the real `/trading` chart and has no `render_ui`: a surface is never taught a
+  tool it does not have.
 - **Do not reimplement palettes, and pass animation off where it is on.**
   `isAnimationActive` is a prop, not a hardcoded value, and it defaults to
   `false` on the area, bar, horizontal bar, line, radar, radial and scatter

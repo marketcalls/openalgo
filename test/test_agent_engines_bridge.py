@@ -279,9 +279,11 @@ def test_the_listed_schemas_are_agnos_own_for_the_same_context(bridge, switches)
     agno = _agno_functions(context)
     with bridge.open_session(context) as session:
         listed = {tool["name"]: tool for tool in session.listing}
-        assert set(listed) - set(agno) == {prompts.UI_GUIDE_TOOL}
+        assert set(listed) - set(agno) == set()
+        assert prompts.UI_GUIDE_TOOL in listed and prompts.UI_GUIDE_TOOL in agno
         for name, mine in agno.items():
-            if name in listed:
+            # An API run's guide covers drawing only: its live section stays in the prompt.
+            if name in listed and name != prompts.UI_GUIDE_TOOL:
                 assert listed[name]["description"] == mine["description"], name
                 assert listed[name]["inputSchema"] == mine["parameters"], name
     assert "list_mcp_tools" in session.tool_names and "web_search" in session.tool_names
@@ -461,7 +463,11 @@ def test_only_the_engine_toolkits_are_offered(bridge, switches):
     switches["trading"] = True
     context = _context(trading_enabled=True, web_search_enabled=True)
     key_of = {spec.resolve(): spec.key for spec in TOOLKITS}
-    by_key = {key_of[type(kit)]: set(kit.get_functions()) for kit in builder.run_toolkits(context)}
+    built = builder.run_toolkits(context)
+    by_key = {key_of[type(kit)]: set(kit.get_functions()) for kit in built if type(kit) in key_of}
+    assert [set(kit.get_functions()) for kit in built if type(kit) not in key_of] == [
+        {prompts.UI_GUIDE_TOOL}
+    ]
     allowed = set().union(*(names for key, names in by_key.items() if key in engine_keys()))
     others = set().union(*(names for key, names in by_key.items() if key not in engine_keys()))
     gated = set(bridge_tools.gated_kinds())

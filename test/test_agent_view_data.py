@@ -90,7 +90,9 @@ def quotes(monkeypatch):
 
 
 def _read(client, chat: int, tool: str, args: Any = None):
-    return client.post("/agent/api/view-data", json={"conversation_id": chat, "tool": tool, "args": args})
+    return client.post(
+        "/agent/api/view-data", json={"conversation_id": chat, "tool": tool, "args": args}
+    )
 
 
 INFY = {"symbol": "INFY", "exchange": "NSE"}
@@ -128,9 +130,15 @@ class TestARegistryRead:
         monkeypatch.setattr(
             quotes_service,
             "get_quotes",
-            lambda symbol, exchange, api_key=None: (False, {"status": "error", "message": "Symbol not found"}, 400),
+            lambda symbol, exchange, api_key=None: (
+                False,
+                {"status": "error", "message": "Symbol not found"},
+                400,
+            ),
         )
-        answer = _read(signed_in(_app(), ALICE), chats.mine, "quotes", {"symbol": "NOPE", "exchange": "NSE"})
+        answer = _read(
+            signed_in(_app(), ALICE), chats.mine, "quotes", {"symbol": "NOPE", "exchange": "NSE"}
+        )
 
         assert answer.status_code == 422
         body = answer.get_json()
@@ -146,8 +154,13 @@ class TestWhatIsRefused:
         assert quotes == []
 
     def test_a_signed_out_read_reaches_nothing(self, chats, quotes):
-        answer = _app().test_client().post(
-            "/agent/api/view-data", json={"conversation_id": chats.mine, "tool": "quotes", "args": INFY}
+        answer = (
+            _app()
+            .test_client()
+            .post(
+                "/agent/api/view-data",
+                json={"conversation_id": chats.mine, "tool": "quotes", "args": INFY},
+            )
         )
         assert answer.status_code in (302, 401)
         assert quotes == []
@@ -190,7 +203,8 @@ class TestWhatIsRefused:
         client = signed_in(_app(), ALICE)
         for value in ("1", True, None, 1.5):
             answer = client.post(
-                "/agent/api/view-data", json={"conversation_id": value, "tool": "quotes", "args": INFY}
+                "/agent/api/view-data",
+                json={"conversation_id": value, "tool": "quotes", "args": INFY},
             )
             assert answer.status_code == 404
         assert quotes == []
@@ -201,6 +215,22 @@ class TestWhatIsRefused:
         assert answer.get_json()["state"] == "off"
         assert "Notes only" in answer.get_json()["message"]
         assert quotes == []
+
+    def test_a_switch_turned_off_stops_a_kept_answer_too(self, chats, quotes):
+        from dataclasses import replace as replaced
+
+        context = ToolContext(
+            api_key="k", surface=SURFACE_CHAT, user_id=ALICE, trading_enabled=False
+        )
+        bot = bots.builtin()
+        assert views.read(context, bot, "quotes", INFY).cached is False
+
+        notes_only = replaced(bot, toolkits=frozenset({"memory"}))
+        with pytest.raises(views.ViewRefused) as refused:
+            views.read(context, notes_only, "quotes", INFY)
+
+        assert refused.value.state == "off"
+        assert len(quotes) == 1
 
     def test_no_api_key_says_where_to_make_one(self, chats, quotes, monkeypatch):
         import blueprints.agent_views as routes
@@ -229,7 +259,16 @@ class TestTheRegistry:
                 assert view.tool, view.name
 
     def test_no_view_reads_through_a_tool_that_writes(self):
-        writes = ("place", "modify", "cancel", "close", "exit", "transfer", "order_with", "smart_order")
+        writes = (
+            "place",
+            "modify",
+            "cancel",
+            "close",
+            "exit",
+            "transfer",
+            "order_with",
+            "smart_order",
+        )
         for view in views.VIEWS.values():
             if view.tool is not None:
                 assert not any(word in view.tool for word in writes), view.name
@@ -250,7 +289,9 @@ class TestTheRegistry:
         from pathlib import Path
 
         committed = Path(__file__).resolve().parents[1] / views.EXPORT_PATH
-        assert committed.read_text(encoding="utf-8").replace("\r\n", "\n") == views.render_export(), (
+        assert (
+            committed.read_text(encoding="utf-8").replace("\r\n", "\n") == views.render_export()
+        ), (
             "Regenerate it: python -m services.agent.views, then "
             "cd frontend && node scripts/generate-openui-prompt.mjs"
         )
@@ -302,7 +343,9 @@ def screener(monkeypatch):
     holder = SimpleNamespace(connector=_connector(), client=None, switch=True)
     holder.client = FakeClient(
         LISTED,
-        mcp_client.ToolResult(text='{"rows": "from text"}', structured={"rows": [{"symbol": "INFY"}]}),
+        mcp_client.ToolResult(
+            text='{"rows": "from text"}', structured={"rows": [{"symbol": "INFY"}]}
+        ),
     )
     monkeypatch.setattr(
         view_connectors, "connectors_for_surface", lambda surface, allowed: (holder.connector,)
@@ -339,10 +382,11 @@ class TestAConnectorRead:
         ("connector", "tool", "status"),
         [
             (_connector(default_permission="ask"), "top_gainers", 403),
-            (_connector(tool_permissions=(("top_gainers", "block"),)), "top_gainers", 403),
+            (_connector(tool_permissions=(("top_gainers", "block"),)), "top_gainers", 404),
             (_connector(), "set_alert", 403),
             (_connector(), "place_basket", 403),
-            (_connector(), "not_listed", 404),
+            (_connector(), "not_listed", 403),
+            (_connector(source="custom"), "not_listed", 404),
             (_connector(), "../top_gainers", 404),
             (_connector(source="custom"), "breadth", 403),
             (_connector(source="custom"), "set_alert", 403),
@@ -388,6 +432,18 @@ class TestAConnectorRead:
         with pytest.raises(views.ViewRefused) as refused:
             view_connectors.checked_arguments(args)
         assert refused.value.status == 422
+
+    def test_a_tool_set_to_ask_first_stops_a_kept_answer_too(self, screener):
+        bot = bots.builtin()
+        views.read(_context(user_id=ALICE), bot, "mcp:screener/top_gainers", {})
+        screener.connector = _connector(default_permission="ask")
+
+        with pytest.raises(views.ViewRefused) as refused:
+            views.read(_context(user_id=ALICE), bot, "mcp:screener/top_gainers", {})
+
+        assert refused.value.status == 403
+        assert len(screener.client.calls) == 1
+        views.clear_cache()
 
     def test_a_connector_read_is_cached_per_user_and_bot(self, screener):
         bot = bots.builtin()
@@ -440,7 +496,7 @@ def _drawn(chat: int) -> int:
         chat,
         "assistant",
         "Here is the view.",
-        notices=[{"type": "ui", "content": 'root = Card([])', "view": VIEW_ID}],
+        notices=[{"type": "ui", "content": "root = Card([])", "view": VIEW_ID}],
     )
     assert row is not None, failure
     return int(row["id"])

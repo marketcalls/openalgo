@@ -38,8 +38,8 @@ function token(delta: string): string {
   return `data: ${JSON.stringify({ type: 'token', delta })}\n\n`
 }
 
-function ui(delta: string): string {
-  return `data: ${JSON.stringify({ type: 'ui', delta })}\n\n`
+function ui(delta: string, view?: string): string {
+  return `data: ${JSON.stringify({ type: 'ui', delta, view })}\n\n`
 }
 
 function viz(kind: string, spec: Record<string, unknown> = {}): string {
@@ -169,6 +169,24 @@ describe('useAgentStream visualizations', () => {
     expect(assistant.viz.map((item) => item.kind)).toEqual([OPENUI_VIZ, 'plotly', OPENUI_VIZ])
     expect(openUiMarkup(assistant.viz[0].spec)).toBe('root = Card([a])')
     expect(openUiMarkup(assistant.viz[2].spec)).toBe('root = Card([b])')
+  })
+
+  it('keeps each view of an answer as its own block, in order, with its id', async () => {
+    const assistant = await runTurn(
+      START +
+        ui('root = Card([a])', 'aaaaaaaaaaaa') +
+        ui('root = Card([b])', 'bbbbbbbbbbbb') +
+        viz('plotly', { engine: '2d' }) +
+        ui('root = Card([c])', 'cccccccccccc') +
+        DONE
+    )
+
+    expect(assistant.viz.map((item) => item.kind)).toEqual([OPENUI_VIZ, OPENUI_VIZ, 'plotly', OPENUI_VIZ])
+    expect(assistant.viz.filter((item) => item.kind === OPENUI_VIZ).map((item) => item.spec)).toEqual([
+      { markup: 'root = Card([a])', view: 'aaaaaaaaaaaa' },
+      { markup: 'root = Card([b])', view: 'bbbbbbbbbbbb' },
+      { markup: 'root = Card([c])', view: 'cccccccccccc' },
+    ])
   })
 
   it('carries a kind it cannot draw through to the renderer', async () => {

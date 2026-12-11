@@ -271,8 +271,11 @@ VIEWS: dict[str, View] = {
             "market",
             "get_quote",
             (_SYMBOL, _EXCHANGE),
-            _object(symbol="string", exchange="string", quote="object:ltp, open, high, low, "
-                    "prev_close, volume, bid, ask, oi"),
+            _object(
+                symbol="string",
+                exchange="string",
+                quote="object:ltp, open, high, low, prev_close, volume, bid, ask, oi",
+            ),
             ("symbol",),
         ),
         View(
@@ -282,8 +285,10 @@ VIEWS: dict[str, View] = {
             "market",
             "get_quotes",
             (_INSTRUMENTS,),
-            _object(results="array:each {symbol, exchange, data: {ltp, open, high, low, "
-                    "prev_close, volume}}"),
+            _object(
+                results="array:each {symbol, exchange, data: {ltp, open, high, low, "
+                "prev_close, volume}}"
+            ),
             ("symbols",),
         ),
         View(
@@ -293,8 +298,12 @@ VIEWS: dict[str, View] = {
             "market",
             "get_depth",
             (_SYMBOL, _EXCHANGE),
-            _object(symbol="string", exchange="string", depth="object:bids and asks, each "
-                    "[{price, quantity}], ltp, totalbuyqty, totalsellqty"),
+            _object(
+                symbol="string",
+                exchange="string",
+                depth="object:bids and asks, each "
+                "[{price, quantity}], ltp, totalbuyqty, totalsellqty",
+            ),
             ("symbol",),
         ),
         View(
@@ -310,8 +319,11 @@ VIEWS: dict[str, View] = {
                 Param("start_date", "string", "First day, YYYY-MM-DD"),
                 Param("end_date", "string", "Last day, YYYY-MM-DD"),
             ),
-            _object(candles="array:each {timestamp, open, high, low, close, volume}",
-                    summary="object", interval="string"),
+            _object(
+                candles="array:each {timestamp, open, high, low, close, volume}",
+                summary="object",
+                interval="string",
+            ),
             ("symbol", "interval"),
             ttl_s=30.0,
         ),
@@ -373,8 +385,11 @@ VIEWS: dict[str, View] = {
                 Param("strike_count", "integer", "Strikes each side of ATM, default 10"),
                 Param("with_greeks", "boolean", "Add delta, gamma, theta, vega and IV"),
             ),
-            _object(atm_strike="number", underlying_ltp="number",
-                    chain="array:each {strike, ce: {symbol, ltp, oi, volume}, pe: {...}}"),
+            _object(
+                atm_strike="number",
+                underlying_ltp="number",
+                chain="array:each {strike, ce: {symbol, ltp, oi, volume}, pe: {...}}",
+            ),
             ("underlying", "expiry_date"),
             ttl_s=10.0,
         ),
@@ -401,8 +416,9 @@ VIEWS: dict[str, View] = {
                 _EXPIRY,
                 Param("strike_count", "integer", "Strikes each side of ATM, default 10"),
             ),
-            _object(atm_strike="number", spot="number",
-                    rows="array:each {strike, call_oi, put_oi}"),
+            _object(
+                atm_strike="number", spot="number", rows="array:each {strike, call_oi, put_oi}"
+            ),
             ("underlying", "expiry_date"),
             ttl_s=30.0,
             shape=_oi_rows,
@@ -422,8 +438,9 @@ VIEWS: dict[str, View] = {
                 _INTERVAL,
                 Param("days", "integer", "Sessions to cover, default 1"),
             ),
-            _object(title="string", interval="string", rows="array:each {time, value}",
-                    last="number"),
+            _object(
+                title="string", interval="string", rows="array:each {time, value}", last="number"
+            ),
             ("underlying",),
             ttl_s=30.0,
             shape=_premium_rows,
@@ -435,8 +452,10 @@ VIEWS: dict[str, View] = {
             "account",
             "get_positions",
             (),
-            _object(positions="array:each {symbol, exchange, product, quantity, "
-                    "average_price, ltp, pnl}"),
+            _object(
+                positions="array:each {symbol, exchange, product, quantity, "
+                "average_price, ltp, pnl}"
+            ),
         ),
         View(
             "holdings",
@@ -445,8 +464,10 @@ VIEWS: dict[str, View] = {
             "account",
             "get_holdings",
             (),
-            _object(holdings="array:each {symbol, exchange, quantity, average_price, ltp, "
-                    "pnl, pnlpercent}"),
+            _object(
+                holdings="array:each {symbol, exchange, quantity, average_price, ltp, "
+                "pnl, pnlpercent}"
+            ),
             ttl_s=30.0,
         ),
         View(
@@ -456,8 +477,10 @@ VIEWS: dict[str, View] = {
             "account",
             "get_orderbook",
             (),
-            _object(orders="array:each {orderid, symbol, exchange, action, quantity, "
-                    "price, order_status, timestamp}"),
+            _object(
+                orders="array:each {orderid, symbol, exchange, action, quantity, "
+                "price, order_status, timestamp}"
+            ),
         ),
         View(
             "trade_book",
@@ -466,8 +489,10 @@ VIEWS: dict[str, View] = {
             "account",
             "get_tradebook",
             (),
-            _object(rows="array:each {orderid, symbol, exchange, action, quantity, "
-                    "average_price, timestamp}"),
+            _object(
+                rows="array:each {orderid, symbol, exchange, action, quantity, "
+                "average_price, timestamp}"
+            ),
         ),
         View(
             "funds",
@@ -476,8 +501,13 @@ VIEWS: dict[str, View] = {
             "account",
             "get_funds",
             (),
-            _object(availablecash="number", collateral="number", utiliseddebits="number",
-                    m2mrealized="number", m2munrealized="number"),
+            _object(
+                availablecash="number",
+                collateral="number",
+                utiliseddebits="number",
+                m2mrealized="number",
+                m2munrealized="number",
+            ),
             ttl_s=10.0,
         ),
         View(
@@ -487,9 +517,16 @@ VIEWS: dict[str, View] = {
             None,
             None,
             (_SYMBOL, _EXCHANGE),
-            _object(ltp="number", open="number", high="number", low="number",
-                    close="number", volume="number", change="number",
-                    change_percent="number"),
+            _object(
+                ltp="number",
+                open="number",
+                high="number",
+                low="number",
+                close="number",
+                volume="number",
+                change="number",
+                change_percent="number",
+            ),
             ("symbol",),
             served=SERVED_BROWSER,
         ),
@@ -511,8 +548,13 @@ VIEWS: dict[str, View] = {
             None,
             None,
             (_SYMBOL, _EXCHANGE),
-            _object(bids="array:each {price, quantity}", asks="array:each {price, quantity}",
-                    ltp="number", totalbuyqty="number", totalsellqty="number"),
+            _object(
+                bids="array:each {price, quantity}",
+                asks="array:each {price, quantity}",
+                ltp="number",
+                totalbuyqty="number",
+                totalsellqty="number",
+            ),
             ("symbol",),
             served=SERVED_BROWSER,
         ),
@@ -696,9 +738,9 @@ def subject_of(view: View, args: Mapping[str, Any]) -> str:
     for name in view.subject:
         value = args.get(name)
         if isinstance(value, list):
-            symbols = [
-                str(item.get("symbol")) for item in value if isinstance(item, Mapping)
-            ] or [str(item) for item in value if isinstance(item, str)]
+            symbols = [str(item.get("symbol")) for item in value if isinstance(item, Mapping)] or [
+                str(item) for item in value if isinstance(item, str)
+            ]
             if symbols:
                 parts.append(", ".join(symbols[:3]) + (" and more" if len(symbols) > 3 else ""))
         elif value not in (None, ""):
@@ -747,14 +789,13 @@ def read(context: ToolContext, bot: Bot, name: str, args: Any) -> ViewAnswer:
     """
     from services.agent import bots
 
-    scoped = replace(
-        bots.scoped(context, bot), trading_enabled=False, web_search_enabled=False
-    )
+    scoped = replace(bots.scoped(context, bot), trading_enabled=False, web_search_enabled=False)
     user = str(context.user_id or "")
     connector = connector_tool(name)
     if connector is not None:
         from services.agent import view_connectors
 
+        view_connectors.permitted(scoped, *connector)
         arguments = view_connectors.checked_arguments(args)
         key = _cache_key(user, bot, name, arguments)
         kept = _kept(key, view_connectors.CACHE_TTL_S)
@@ -770,17 +811,18 @@ def read(context: ToolContext, bot: Bot, name: str, args: Any) -> ViewAnswer:
         raise ViewRefused(404, f"{str(name)[:60]!r} is not something a view can read.")
     if view.served == SERVED_BROWSER:
         raise ViewRefused(400, f"{view.label} comes from the market data socket in the browser.")
+    if view.toolkit is None or not bots.may_use(bot, view.toolkit):
+        raise ViewRefused(
+            403,
+            f"{bot.name} has its {view.toolkit} tools off, so this view cannot read "
+            f"{view.label.lower()}.",
+            "off",
+        )
     checked = checked_args(view, args)
     key = _cache_key(user, bot, name, checked)
     kept = _kept(key, view.ttl_s)
     if kept is not None:
         return kept
-    assert view.toolkit is not None
-    if not bots.may_use(bot, view.toolkit):
-        raise ViewRefused(
-            403, f"{bot.name} has its {view.toolkit} tools off, so this view cannot read "
-            f"{view.label.lower()}.", "off"
-        )
     data = _run(scoped, view, checked)
     answer = _answer(data, subject_of(view, checked))
     _cache[key] = answer
@@ -791,8 +833,9 @@ def _answer(data: Any, source: str) -> ViewAnswer:
     size = len(json.dumps(data, default=str))
     if size > MAX_ANSWER_CHARS:
         raise ViewRefused(
-            413, "This answer is too large for a view. Ask for fewer rows or instruments.",
-            "too_large"
+            413,
+            "This answer is too large for a view. Ask for fewer rows or instruments.",
+            "too_large",
         )
     return ViewAnswer(data=data, source=source, as_of=time.time())
 

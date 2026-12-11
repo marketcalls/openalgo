@@ -1295,14 +1295,25 @@ OpenAlgo's MCP server for engines, and the only tool surface an engine has.
     and Codex alike, that the payoff, combined premium and live straddle
     charts, live quotes and depth, OpenUI views, routines and watches are
     reachable (listed, or behind `call_tool` on the API chat) and that a call
-    through each path brings its card back.
+    through each path brings its card back. For views it also checks that a
+    `render_ui` with a Query, a picker, a live field, `FillOrderTicket`,
+    `LiveCombo` and `Payoff` reaches the browser from each path as one view
+    with its id, that every model reads the one view guide and none has it in
+    its prompt, and that every model reaches each tool a view reads.
   - A turn offered openui or live also gets the extra tool `read_ui_guide`
     (`bridge_tools.guide_tool`), with one topic for each of the two it was
-    offered: `openui` answers the OpenUI Lang reference and `live` the live
-    card guidance, each the same text an API turn carries in its prompt
-    (`prompts.UI_GUIDES`). The engine prompt keeps a short section for each
-    that says to read the guide first, so neither reference is sent with every
-    request. Like every extra tool it is listed whole, never deferred.
+    offered: `openui` answers the OpenUI Lang view guide and `live` the live
+    card guidance (`prompts.UI_GUIDES`). The engine prompt keeps a short
+    section for each that says to read the guide first, so neither reference
+    is sent with every request. Like every extra tool it is listed whole,
+    never deferred. An API turn on chat or voice gets the same tool with the
+    `openui` topic only (`bridge_tools.guide_toolkit`, added by
+    `builder.run_toolkits`), so the view guide is in no model's prompt; the
+    live guidance stays in the API prompt.
+  - A view an engine draws reads its data in the browser through
+    `POST /agent/api/view-data` (`docs/design/58-agent-interactive-views`),
+    not through the bridge, so it reads the same registry, with the same bot
+    switches, whichever model drew it.
   - Schemas are agno's own `Function` schemas, so a name or argument cannot
     drift between the two paths.
 - **Execution.**

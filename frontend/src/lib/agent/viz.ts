@@ -95,7 +95,10 @@ export function openUiSpec(
   view = '',
   state?: Record<string, unknown>
 ): Record<string, unknown> {
-  return state ? { markup, view, state } : { markup, view }
+  const spec: Record<string, unknown> = { markup }
+  if (view) spec.view = view
+  if (state) spec.state = state
+  return spec
 }
 
 /** The view id an `openui` spec carries, or an empty string. */
