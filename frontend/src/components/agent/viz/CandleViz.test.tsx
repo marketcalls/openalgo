@@ -16,123 +16,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { CardSnapshotContext, CardSnapshots } from '@/lib/agent/cardImage'
 import { fade, RETURN_COLORS } from '@/lib/trading/returnTone'
 import { useThemeStore } from '@/stores/themeStore'
+import * as harness from '@/test/candleChartHarness'
 import { CandleViz } from './CandleViz'
 
-interface SeriesStub {
-  type: string
-  options: Record<string, unknown>
-  setData: ReturnType<typeof vi.fn>
-  applyOptions: ReturnType<typeof vi.fn>
-  priceScale: () => { setOptions: ReturnType<typeof vi.fn> }
-}
-
-interface ChartStub {
-  options: Record<string, unknown>
-  series: SeriesStub[]
-  indicators: string[]
-  primitives: Array<{ primitive: unknown; pane: number }>
-  destroyed: number
-  fitted: number
-  spacing: number[]
-  addSeries: (type: string, options?: Record<string, unknown>) => SeriesStub
-  addPrimitive: (primitive: unknown, pane: number) => void
-  addIndicator: (id: string) => void
-  setTheme: ReturnType<typeof vi.fn>
-  /** The price series' bars as drawn: what it was last fed, as no transform runs here. */
-  primaryBars: () => unknown[]
-  fitContent: () => void
-  timeScale: {
-    barSpacing: number
-    setBarSpacing: (value: number) => void
-    getVisibleLogicalRange: () => { from: number; to: number }
-  }
-  /** Every range the card asked for, in order. */
-  ranges: Array<{ from: number; to: number }>
-  setVisibleLogicalRange: (range: { from: number; to: number }) => void
-  takeScreenshot: () => { toDataURL: (type: string) => string }
-  destroy: () => void
-}
-
-const harness = vi.hoisted(() => {
-  const charts: ChartStub[] = []
-  // What a transform formed from the bars, when a test stands one in: the
-  // stub runs no transform of its own.
-  const formed: { elements: unknown[] | null } = { elements: null }
-  /** The bar spacing a fit leaves: a fresh chart opens wide, as a one-bar range would leave it. */
-  const fit = { spacing: 120 }
-  const createChart = vi.fn((_host: HTMLElement, options: Record<string, unknown>) => {
-    const chart: ChartStub = {
-      options,
-      series: [],
-      indicators: [],
-      primitives: [],
-      destroyed: 0,
-      fitted: 0,
-      spacing: [],
-      ranges: [],
-      timeScale: {
-        barSpacing: fit.spacing,
-        setBarSpacing: (value: number) => {
-          chart.spacing.push(value)
-          chart.timeScale.barSpacing = value
-        },
-        getVisibleLogicalRange: () => ({ from: -0.5, to: 59.5 }),
-      },
-      setVisibleLogicalRange: (range: { from: number; to: number }) => {
-        chart.ranges.push(range)
-      },
-      addSeries: (type: string, options?: Record<string, unknown>) => {
-        const series: SeriesStub = {
-          type,
-          options: options ?? {},
-          setData: vi.fn(),
-          applyOptions: vi.fn(),
-          priceScale: () => ({ setOptions: vi.fn() }),
-        }
-        chart.series.push(series)
-        return series
-      },
-      addPrimitive: (primitive: unknown, pane: number) => {
-        chart.primitives.push({ primitive, pane })
-      },
-      setTheme: vi.fn(),
-      addIndicator: (id: string) => {
-        // An id this build does not know is exactly what the engine throws on.
-        if (id === 'not-an-indicator') throw new Error('unknown indicator')
-        chart.indicators.push(id)
-      },
-      primaryBars: () =>
-        formed.elements ?? (chart.series[0]?.setData.mock.calls.at(-1)?.[0] as unknown[]) ?? [],
-      fitContent: () => {
-        chart.fitted += 1
-      },
-      takeScreenshot: () => ({ toDataURL: (type: string) => `data:${type};base64,CANDLES` }),
-      destroy: () => {
-        chart.destroyed += 1
-      },
-    }
-    charts.push(chart)
-    return chart
-  })
-  // The brand mark is a host-owned primitive, so the stub records what it was
-  // constructed with; the test below asserts the asset and the corner rather
-  // than merely that something was added.
-  class LogoWatermark {
-    options: Record<string, unknown>
-    constructor(options: Record<string, unknown>) {
-      this.options = options
-    }
-  }
-  return { charts, createChart, LogoWatermark, formed, fit }
-})
-
-vi.mock('openalgo-charts', () => ({
-  createChart: harness.createChart,
-  isValidTimezone: (zone: string) => zone === 'Asia/Kolkata',
-  lightTheme: {},
-  darkTheme: {},
-  LogoWatermark: harness.LogoWatermark,
-}))
+vi.mock('openalgo-charts', () => import('@/test/candleChartHarness'))
 
 // Imported for its registration only: the chart applies a transform itself.
 vi.mock('openalgo-charts/transform', () => ({}))
@@ -159,10 +46,7 @@ const SPEC = {
 }
 
 beforeEach(() => {
-  harness.charts.length = 0
-  harness.createChart.mockClear()
-  harness.formed.elements = null
-  harness.fit.spacing = 120
+  harness.resetCharts()
   useThemeStore.setState({ mode: 'light', appMode: 'live' })
 })
 
