@@ -4751,7 +4751,8 @@ def inbox_answer(item_id: int):
 
     Body: ``{"decision": "approve" | "reject", "note"?: str}`` for an approval;
     ``{"text": str, "trading_enabled"?: bool}`` for a question, the trader's
-    answer as the chat's question card writes it. 404 for an item not the
+    answer as the chat's question card writes it; ``{"turn_on": bool,
+    "bot_id"?: int | None}`` for the skills offer. 404 for an item not the
     trader's, 409 for one already settled or an approval that lacks an
     argument, 503 when the items could not be read.
     """
