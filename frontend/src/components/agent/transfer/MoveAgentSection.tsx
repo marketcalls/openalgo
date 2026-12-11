@@ -80,7 +80,7 @@ function ExportGroup() {
     >
       <SettingsItem
         title="Everything, as one file"
-        status={{ text: status }}
+        status={{ tone: null, text: status }}
         control={
           <Button
             type="button"
@@ -160,6 +160,7 @@ function ImportGroup({ onUpload }: { onUpload: (upload: TransferUpload, key: str
       <SettingsItem
         title="A file"
         status={{
+          tone: null,
           text: "An OpenAlgo agent or bot file, a zip of Agent Skills, or another assistant's export. You read what it adds before anything is saved.",
         }}
         control={
@@ -177,6 +178,7 @@ function ImportGroup({ onUpload }: { onUpload: (upload: TransferUpload, key: str
       <SettingsItem
         title="A folder of Agent Skills"
         status={{
+          tone: null,
           text: 'Each folder with a SKILL.md becomes an uploaded skill, off for every bot.',
         }}
         control={
@@ -240,6 +242,7 @@ function AssistantGroup({ onUpload }: { onUpload: (upload: TransferUpload, key: 
       <SettingsItem
         title="1. Ask it for its export"
         status={{
+          tone: null,
           text:
             copied === true
               ? 'Copied. Paste it into the assistant you are moving from.'
