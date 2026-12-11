@@ -25,6 +25,7 @@ from database import agent_db  # noqa: E402
 from limiter import limiter  # noqa: E402
 from services.agent import bots, builder  # noqa: E402
 from services.agent import tools as agent_tools  # noqa: E402
+from services.agent.skills import registry as skill_registry  # noqa: E402
 from services.agent.skills import switches, uploads  # noqa: E402
 from services.agent.skills.uploads import UploadRefused, checked_pack  # noqa: E402
 from services.agent.tools import SURFACE_CHART, SURFACE_CHAT, ToolContext  # noqa: E402
@@ -356,7 +357,10 @@ class TestRoutes:
         switched = client.put(f"{API}/bots/builtin/skills-on", json={"skills": ["option-plan"]})
         assert switched.status_code == 200, switched.get_json()
         rows = {row["name"]: row["on"] for row in switched.get_json()["data"]["skills"]}
-        assert rows == {"openscript": False, "flow-builder": False, "option-plan": True}
+        assert rows == {
+            **dict.fromkeys(sorted(skill_registry.builtin_names()), False),
+            "option-plan": True,
+        }
 
         replaced = client.put(
             f"{API}/skills/uploaded/option-plan?file=SKILL.md", data=SKILL_MD.encode()

@@ -196,6 +196,12 @@ def find_skill(name: str, surface: str) -> SkillSpec | None:
     return None
 
 
+#: The skills every bot had on before skills went per bot: what an upgraded
+#: install's one Inbox item offers to turn back on. A skill shipped later is
+#: never on until the trader turns it on.
+ON_FOR_EVERY_BOT_BEFORE = frozenset({"openscript", "flow-builder"})
+
+
 def builtin_names() -> frozenset[str]:
     """The names of the skills that ship with OpenAlgo."""
     return frozenset(spec.name for spec in SKILLS)

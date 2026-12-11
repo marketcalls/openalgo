@@ -33,9 +33,13 @@ SUBJECT = "Skills are now turned on per bot"
 NOT_NOW = "Not now. Turn a skill on in any bot's Skills settings."
 
 
+def _offered() -> list[registry.SkillSpec]:
+    return [spec for spec in registry.SKILLS if spec.name in registry.ON_FOR_EVERY_BOT_BEFORE]
+
+
 def titles() -> str:
-    """The shipped skills by title, as the item names them: ``OpenScript and Flow``."""
-    names = [spec.title or spec.name for spec in registry.SKILLS]
+    """The skills the item offers back, by title, as it names them: ``OpenScript and Flow``."""
+    names = [spec.title or spec.name for spec in _offered()]
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
@@ -87,8 +91,7 @@ def settle_install() -> int | None:
                 card={
                     "offer": "skills",
                     "skills": [
-                        {"name": spec.name, "title": spec.title or spec.name}
-                        for spec in registry.SKILLS
+                        {"name": spec.name, "title": spec.title or spec.name} for spec in _offered()
                     ],
                 },
             ),
@@ -123,7 +126,7 @@ def planned(user_id: str, item: Mapping[str, Any], turn_on: bool, bot_id: Any) -
         raise ValueError(agent_db.BOT_NOT_FOUND)
     card = item.get("card") or {}
     offered = {str(entry.get("name")) for entry in card.get("skills") or () if entry}
-    wanted = (offered & registry.builtin_names()) | (bot.skills & catalog.known_names())
+    wanted = (offered & registry.ON_FOR_EVERY_BOT_BEFORE) | (bot.skills & catalog.known_names())
     return Answer(f"Turned on {titles()} for {bot.name}.", bot.id, tuple(sorted(wanted)))
 
 
