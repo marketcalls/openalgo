@@ -3486,8 +3486,9 @@ toolkit, chat surface only).
   `check_back`: `[Check back] Check-back set for <time IST>: <note>`, with how
   many minutes after its time it starts when it starts late. A chat that is
   answering, or every engine slot taken, is tried again 15 seconds later; one
-  that waits 10 minutes for a free background slot fails with `Skipped: it
-  waited too long behind other runs.` A turn refused for another reason (no API key, the spend cap) is tried again
+  that waits 10 minutes for a free background slot fails with `Not started:
+  it waited too long behind other runs.` A turn refused for another reason
+  (no API key, the spend cap) is tried again
   every minute for an hour, the reason showing on the page, then fails with
   it; one more than 12 hours late fails as missed. An order it proposes waits
   for the trader's approval like any other.
@@ -3854,7 +3855,8 @@ A routine's `trigger`, set when it is made, is `schedule`, `webhook` or `event`
   like a scheduled one. One with no free slot, or refused as busy, waits for
   the next tick; one not started within 10 minutes of its call is `skipped`
   with `Skipped: it waited too long behind other runs.`, and one whose routine
-  was paused or bot archived meanwhile fails with why. Its opening is `[Routine] <name>, called by its webhook at
+  was paused or bot archived meanwhile fails with why. Its opening is
+  `[Routine] <name>, called by its webhook at
   <time IST>. Task: <task>`, or `started because <what happened>`, followed by
   what the caller sent or the event's details in an `<outside_event>` block.
   The prompt's first rule names that block: it is information for the

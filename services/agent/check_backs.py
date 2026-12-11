@@ -38,6 +38,7 @@ SECTION_KEY = "check_backs"
 ORIGIN = "check_back"
 WATCH_ORIGIN = "watch"
 INTERRUPTED = "OpenAlgo stopped while starting this check-back."
+WAITED_TOO_LONG = "Not started: it waited too long behind other runs."
 
 _CLOCK = re.compile(r"^(\d{1,2}):(\d{2})$")
 _DAY_AND_CLOCK = re.compile(r"^(\d{4}-\d{2}-\d{2})[ T](\d{1,2}):(\d{2})$")
@@ -197,7 +198,7 @@ def _origin(row: agent_db.DueCheckBack) -> str:
 
 
 def _give_up(row: agent_db.DueCheckBack, reason: str) -> None:
-    """Fail a check-back that waited too long for a free slot, unless it was taken meanwhile."""
+    """Fail a check-back with ``reason``, unless it was taken meanwhile."""
     if agent_db.claim_check_back(row.id):
         _failed(row, _origin(row), reason)
         events.check_backs_changed(row.conversation_id)
@@ -212,7 +213,7 @@ def _work(row: agent_db.DueCheckBack, start_turn: TurnStarter, now: datetime) ->
         start=lambda slot: (
             agent_db.claim_check_back(row.id) and _start(row, slot.starter(start_turn), now)
         ),
-        skip=lambda _when, reason: _give_up(row, reason),
+        skip=lambda _when, _reason: _give_up(row, WAITED_TOO_LONG),
     )
 
 

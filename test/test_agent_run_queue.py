@@ -49,7 +49,7 @@ API = bot_tests.API
 NOW = datetime(2026, 12, 7, 4, 30)
 SPACING = run_queue.START_SPACING
 AI_CAP = run_queue.MAX_AI_TURNS
-AFTERNOON = {"kind": "daily", "at": "15:00", "days": "12345"}
+LATER_TODAY = {"kind": "daily", "at": "15:00", "days": "1"}
 
 
 @pytest.fixture
@@ -283,7 +283,7 @@ class TestTheLine:
 
         tick(turns, NOW + run_queue.MAX_WAIT)
 
-        assert check_back_tests.status_of(check_back) == ("failed", run_queue.WAITED_TOO_LONG)
+        assert check_back_tests.status_of(check_back) == ("failed", check_backs.WAITED_TOO_LONG)
         turns.end_all()
 
     def test_a_called_run_waits_in_the_same_line_and_is_skipped_when_it_waits_too_long(
@@ -291,7 +291,7 @@ class TestTheLine:
     ) -> None:
         made(1)
         made(2)
-        called = made(30, schedule=AFTERNOON)
+        called = made(30, schedule=LATER_TODAY)
         run_id = agent_db.claim_routine_run(
             called, USER, NOW, "waiting", ai=True, source="webhook", opening="[Routine] Task 30"
         )
@@ -310,7 +310,7 @@ class TestTheLine:
 class TestRunNow:
     def test_run_now_takes_a_free_slot_ahead_of_the_line(self) -> None:
         made(1)
-        now_one = made(40, schedule=AFTERNOON)
+        now_one = made(40, schedule=LATER_TODAY)
         turns = Turns()
         tick(turns, NOW)
 
@@ -323,7 +323,7 @@ class TestRunNow:
     def test_run_now_with_every_slot_taken_is_busy_and_says_why(self) -> None:
         made(1)
         made(2)
-        now_one = made(40, schedule=AFTERNOON)
+        now_one = made(40, schedule=LATER_TODAY)
         turns = Turns()
         ticks(turns, NOW, 2)
 
@@ -661,12 +661,16 @@ def test_a_check_put_off_for_its_turn_keeps_counting_its_wait(
     checks: list[datetime] = []
     skipped: list[tuple[datetime, str]] = []
 
+    def check_runs(_slot: run_queue.Slot) -> bool:
+        checks.append(clock_now[0])
+        return True
+
     work = run_queue.Work(
         key=run_queue.key(run_queue.ROUTINE, 9),
         due=due,
         lane=Lane.CODE,
         owner=run_queue.Owner(USER),
-        start=lambda _slot: checks.append(clock_now[0]) is None,
+        start=check_runs,
         skip=lambda when, reason: skipped.append((when, reason)),
         routine_id=9,
     )

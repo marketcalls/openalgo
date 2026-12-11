@@ -162,8 +162,9 @@ processes, however many routines come due.
   reason, not failed, so it does not count toward the three failures that
   space a routine out.
 - A check-back or a fired watch waits as its `pending` row; past `MAX_WAIT` in
-  the queue it is failed with the reason and leaves its inbox line, as a
-  check-back that could not start does. One put off because its chat was
+  the queue it is failed with "Not started: it waited too long behind other
+  runs." and leaves its inbox line, as a check-back that could not start
+  does. One put off because its chat was
   answering keeps its row with a later time, and waits afresh from it: only a
   scheduled routine's newer time replaces the one that waited.
 - What was true stays true: a routine whose previous run is still going is
