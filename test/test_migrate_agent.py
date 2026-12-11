@@ -231,6 +231,9 @@ def test_a_chat_from_before_follow_ups_gains_them_and_keeps_its_messages(tmp_pat
     try:
         assert migration.apply(engine)
         with engine.begin() as connection:
+            connection.exec_driver_sql("ALTER TABLE ag_message DROP COLUMN sent_mid_turn")
+            connection.exec_driver_sql("ALTER TABLE ag_queued_message DROP COLUMN steer_group")
+            connection.exec_driver_sql("ALTER TABLE ag_queued_message DROP COLUMN held")
             connection.exec_driver_sql(
                 "INSERT INTO ag_conversation (id, user_id, title, surface, created_at, updated_at) "
                 "VALUES (1, 'trader', 'Plan', 'chat', '2026-12-01 00:00:00', '2026-12-02 00:00:00')"
@@ -243,9 +246,6 @@ def test_a_chat_from_before_follow_ups_gains_them_and_keeps_its_messages(tmp_pat
                 "INSERT INTO ag_queued_message (conversation_id, user_id, content, created_at) "
                 "VALUES (1, 'trader', 'And BANKNIFTY?', '2026-12-01 00:00:01')"
             )
-            connection.exec_driver_sql("ALTER TABLE ag_message DROP COLUMN sent_mid_turn")
-            connection.exec_driver_sql("ALTER TABLE ag_queued_message DROP COLUMN steer_group")
-            connection.exec_driver_sql("ALTER TABLE ag_queued_message DROP COLUMN held")
 
         assert migration.apply(engine)
 

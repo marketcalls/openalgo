@@ -89,7 +89,8 @@ def says(text: str) -> Reply:
 
 def answers_the_last_message(_sent: list[tuple[str, str]]) -> ModelResponse:
     asked = [content for role, content in _sent if role == "user"]
-    return ModelResponse(role="assistant", content=f"Answering: {asked[-1]}")
+    words = asked[-1].split("\n\nRIGHT NOW\n", 1)[0]
+    return ModelResponse(role="assistant", content=f"Answering: {words}")
 
 
 def steered_turn(model: Scripted, tools: list[Any]) -> tuple[Agent, agent_steering.Steering]:

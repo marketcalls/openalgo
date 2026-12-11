@@ -420,7 +420,10 @@ def test_a_second_tab_queues_when_the_trader_set_queue_as_the_default(api_turn):
     frames = frames_of(response.get_data(as_text=True))
     response.close()
     assert "steered" not in [frame["type"] for frame in frames]
-    assert wait_until(lambda: stored(chat)[-1] == ("assistant", "Answering: Then NIFTY"))
+    assert wait_until(lambda: stored(chat)[-1] == ("assistant", "Answering: Then NIFTY")), (
+        stored(chat),
+        agent_db.list_queued(chat),
+    )
 
 
 def test_a_picture_an_api_turn_cannot_take_waits_for_the_next_turn(api_turn):
@@ -447,7 +450,7 @@ def test_a_picture_an_api_turn_cannot_take_waits_for_the_next_turn(api_turn):
     assert "steered" not in [frame["type"] for frame in frames]
     assert wait_until(
         lambda: stored(chat)[-1] == ("assistant", "Answering: What is on this chart?")
-    )
+    ), (stored(chat), agent_db.list_queued(chat))
 
 
 def test_stop_and_send_stops_the_turn_and_sends_the_message_next(api_turn):

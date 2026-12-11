@@ -3786,6 +3786,23 @@ def list_queued(conversation_id: int) -> list[dict]:
         return []
 
 
+def queued_attachments(conversation_id: int, queued_ids: Sequence[int]) -> list[dict]:
+    """The files ``queued_ids`` carry, as the composer sent them, oldest message first."""
+    if not queued_ids:
+        return []
+    try:
+        rows = _queued_in(conversation_id).filter(AgQueuedMessage.id.in_(list(queued_ids))).all()
+    except Exception:
+        logger.exception("Could not read the files of conversation %s's queue", conversation_id)
+        return []
+    return [
+        dict(item)
+        for row in rows
+        for item in (row.options or {}).get("attachments") or []
+        if isinstance(item, Mapping)
+    ]
+
+
 def queued_counts(conversation_ids: Iterable[int]) -> dict[int, int]:
     """How many messages wait in each of ``conversation_ids`` that has any."""
     ids = list(conversation_ids)

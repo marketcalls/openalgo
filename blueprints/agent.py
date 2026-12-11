@@ -4673,9 +4673,9 @@ def _steer_into(turn: live_turns.LiveTurn, text: str, files: list[Any]) -> bool:
     return agent_steering.steer(turn.conversation_id, text)
 
 
-def _files_of(items: Sequence[Mapping[str, Any]]) -> list[Any]:
+def _files_of(conversation_id: int, ids: Sequence[int]) -> list[Any]:
     """The files a group of queued messages carries, measured again; none when one is refused."""
-    raw = [file for item in items for file in (item.get("options") or {}).get("attachments") or []]
+    raw = agent_db.queued_attachments(conversation_id, ids)
     try:
         return agent_attachments.parse_attachments(raw) if raw else []
     except agent_attachments.AttachmentError:
@@ -4697,7 +4697,8 @@ def _follow_up(
     turn, can_steer, steers_images = _steer_target(conversation_id, username)
     action, held, stopped = follow_ups.QUEUE, None, None
     if turn is not None:
-        files = _files_of(items)
+        ids = [int(item["id"]) for item in items]
+        files = _files_of(conversation_id, ids)
         admission = follow_ups.admit(
             follow_up,
             can_steer=can_steer,
@@ -4708,7 +4709,6 @@ def _follow_up(
         held = admission.held or (
             follow_ups.HELD_RESTART if admission.chose == follow_ups.RESTART else None
         )
-        ids = [int(item["id"]) for item in items]
         if admission.action == follow_ups.STEER and _steer_group(conversation_id, turn, ids, files):
             action, held = follow_ups.STEER, None
         elif held is not None:
