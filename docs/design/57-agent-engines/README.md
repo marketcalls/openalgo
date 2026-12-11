@@ -102,8 +102,8 @@ what breaks the compliance rules.
   Vendors add their own through a pull request that follows
   `docs/mcp-connector-guide.md`. NSE is the first module.
 - **Deliberately absent:** more than one account per engine, warm process
-  pools, stdio connectors, OAuth for connectors, engines on the chart and voice
-  surfaces, and engine questions (`ask_user`). Each is listed under **Later** with what it would take.
+  pools, stdio connectors, OAuth for connectors, engines on the voice surface,
+  and engine questions (`ask_user`). Each is listed under **Later** with what it would take.
 - **Outside the three families:** `pi` and Muse Code (engines.md, "Not in these
   families") are listed under **Later**. The HTTP chat-completions drivers are
   already covered by LiteLLM.
@@ -1286,15 +1286,14 @@ OpenAlgo's MCP server for engines, and the only tool surface an engine has.
     lists today's exclusions with their reasons
     (`test/test_agent_engine_toolkits.py`). Offered: market, account,
     symbols, options, instrument, indicators, viz, option_viz, live, openui,
-    sdk_guide, skills, strategy_gen, openscript_gen, flow_gen, websearch,
+    chart (on the trading panel's chart surface), sdk_guide, skills, strategy_gen, openscript_gen, flow_gen, websearch,
     memory, the MCP connector tools, watch, check_back and routines, and
     orders only while trading is on, and only for a spec whose
     `mcp_call_timeout` can be raised above the approval timeout. Each is built
     on the surfaces its spec declares and behind the same gates as an API
     model: the bot's toolkits and switches, trading, and no order tool on a
     quick message.
-  - Not offered: chart, since engine turns run only in the chat and its tools
-    draw on the chart panel's chart; and ask, since `ask_trader` ends the turn
+  - Not offered: ask, since `ask_trader` ends the turn
     with the call and the bridge has no step yet that ends an engine's turn
     there, so the engine would answer before the trader picks.
   - An engine turn offered skills, openscript_gen or flow_gen carries the
@@ -2074,7 +2073,7 @@ are module constants, as today (`blueprints/agent.py:80-102`).
 | `GET /engines/<kind>/sign-in` | flow status; read again on each `agent_sign_in` event for the engine |
 | `DELETE /engines/<kind>/sign-in` | cancel; kills the login process tree |
 | `POST /engines/<kind>/sign-out` | the spec's sign-out, then status |
-| `POST /chat/stream` | refuses an engine model on the chart or voice surface (`services/agent/tools/__init__.py:66-72`): "Engines answer in the Agent chat, for now" |
+| `POST /chat/stream` | refuses an engine model on the voice surface (`engines.chat.check_turn`): "Engines answer in the Agent chat and the trading panel, for now." |
 | `POST /chat/<run_id>/requests/<request_id>` | `{decision, note?}`; 200, 404 unknown, 409 already answered or expired |
 | `POST /chat/<run_id>/cancel` | unchanged path; looks up the engine registry first, then agno |
 | `POST /chat/confirm` | refuses an engine run with 409 |
@@ -2187,11 +2186,10 @@ either.
   - `ModelPicker` groups engine rows under "Engines" with "runs on Claude
     Code", and disables rows from another engine inside a pinned conversation,
     with the reason as a tooltip.
-  - The `/trading` `AgentPanel` picker hides engine rows. The model choice is
-    shared through `frontend/src/lib/agent/useModelChoice.ts`, so an engine
-    picked in `/agent` falls back to the default model there, with a note.
-    While no API model is the default (none, or an engine row) and no API
-    model is chosen, the panel shows why instead of a box to ask in.
+  - The `/trading` `AgentPanel` is the built-in bot, and its picker is
+    `/agent`'s, engine rows included (`docs/design/60-agent-trading-default-agent`).
+    While the default cannot answer (none, or an engine that is signed out),
+    the panel shows the setup sentence `/agent` shows instead of a box to ask in.
   - `EngineRequestCard` reuses `PendingConfirm`'s layout for `kind: order`,
     including the live-mode warning and the `missing` guard
     (`Message.tsx:337-399`), adds a countdown, and posts to the requests route.
@@ -2495,7 +2493,7 @@ filled in, with its confinement verdict beside it; and these cases:
     deleted.
   - An `init` listing `Bash` kills the turn; `not-logged-in` gives a `config`
     error with the sign-in command.
-  - A turn after Stop waits for the reap; a chart-surface turn is refused
+  - A turn after Stop waits for the reap; a voice-surface turn is refused
     with the sentence.
   - Eventlet subprocess case: 2,000 deltas stream while the hub ticks; the
     unchanged `test_agent_stream_eventlet.py` passes.
@@ -2593,8 +2591,8 @@ filled in, with its confinement verdict beside it; and these cases:
     and `default_is_engine` true while an engine row is), while the row's
     engine is still switched on and not `cannot_confine`. An API-model turn
     that names no model needs an API-model default, and its 409 says to make
-    a model the default or pick the engine in the Agent chat or, on the chart
-    panel, that engines answer only there; one that names its API model runs
+    a model the default or pick the engine in the Agent chat or, on the voice
+    surface, that engines answer in the Agent chat and the trading panel; one that names its API model runs
     on it while an engine is the default. The OpenAlgo API key the M4 bridge
     will need is still required.
   - **Floor 2.1.299.** `CLAUDE_CODE_DISABLE_FILE_MENTIONS`, which keeps an
@@ -3041,7 +3039,7 @@ The engines with the most unusual runtime, and the generic one last.
   does not rest on CLI flags. This would also let the ACP engines that cannot
   be confined today be enabled.
 - A Windows Job object for each engine tree.
-- Engines on the chart and voice surfaces; engine questions (`ask_user`).
+- Engines on the voice surface; engine questions (`ask_user`).
 - Option B: a `delegate_to_engine` tool for coding tasks such as strategy
   generation.
 - `pi` (its own JSON-RPC, `pi --mode rpc`, engines.md "Not in these families")

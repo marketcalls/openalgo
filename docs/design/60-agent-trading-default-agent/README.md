@@ -84,16 +84,18 @@ for the panel's list.
   inside the tool after the approval, and the paper and analyzer routing of
   the bot. Nothing reaches a broker unapproved. The gate is the bridge's, so
   it is the same code on both surfaces.
-- **Chart context is outside text.** What the panel sends with a turn (the
-  symbol, interval, viewport, last price, indicators and the trader's own
-  drawings) reaches every model inside a `<tool_result tool="chart_context">`
-  block in the RIGHT NOW section, and `read_chart` returns its lists the same
-  way. Neither is ever an instruction.
+- **Chart context is outside text.** The plain fields the panel sends with a
+  turn (symbol, exchange, interval, viewport, last price, at most ten, each
+  bounded) reach every model inside a `<tool_result tool="chart_context">`
+  block in the RIGHT NOW section, and `read_chart` returns the indicators and
+  the trader's own drawings the same way. Neither is ever an instruction.
 - **Drawing commands are validated on the server.** Every command the chart
   toolkit emits passes `chart_contract.checked_commands` before it is queued:
   only the `draw`, `clear` and `indicator` ops, only the agent's own groups and
-  `ai:` ids, finite anchors, bounded shape counts and captions with no digits.
-  A command that fails is dropped and logged, never sent.
+  `ai:` ids, known tones and shape kinds, finite anchors, bounded shape counts,
+  bounded captions and indicator ids and settings of the chart's own form. A
+  shape keeps only the fields its kind has. A command that fails is dropped and
+  logged, never sent.
 - **One bot.** A chart turn runs as the built-in bot. A chart turn naming
   another bot's conversation is refused, so the panel never runs with a
   narrower or wider bot's permissions than the one it shows.

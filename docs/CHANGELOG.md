@@ -8,6 +8,32 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: the trading panel is the OpenAlgo bot, with Claude Code and Codex
+
+- **One agent.** The agent panel beside the chart on /trading is now the
+  built-in OpenAlgo bot: its name and face in the header, its default model,
+  skills, memory, connectors and settings. The model picker is the Agent
+  page's, and Claude Code and Codex answer there too.
+- **Engines draw on the chart.** Claude Code and Codex read the chart you are
+  looking at, analyse it, and draw levels, trend lines, zones and patterns on
+  it, as an API model does. What you see on the chart reaches every model as
+  data, never as an instruction.
+- **Every feature beside the chart.** Cards on real data, live quotes and
+  depth, payoff and straddle charts, web search with its sources, questions
+  with answer buttons, skills, strategy, OpenScript and flow saves, routines,
+  watches and check-backs all work in the panel. Cards and approval cards fit
+  the narrow panel.
+- **One history.** A chat started in the panel is one of the bot's chats. The
+  Agent page lists it with a small Trading tag and continues it there, without
+  the chart. The panel's Recent chats button reopens them.
+- **Same safety.** Orders from any model wait for your approval in the panel,
+  with the same card and checks as the Agent page, and only while trading is
+  on. Every drawing command is checked on the server before it reaches the
+  chart.
+- **Upgrade.** `upgrade/migrate_agent_trading_chats.py` (run by
+  `migrate_all.py`) adds `ag_conversation.opened_on` and moves the panel's
+  past chats to the bot. `--revert` moves them back.
+
 ### Agent: interactive views on real data and live ticks
 
 - **Cards read real data.** A card the bot draws in the chat now reads its
