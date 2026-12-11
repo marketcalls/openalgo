@@ -90,7 +90,7 @@ const PANELS = [
   },
   {
     id: 'agent',
-    label: 'Assistant',
+    label: 'Agent',
     icon: Bot,
     hint: 'Ask about this chart, or have it changed for you',
   },

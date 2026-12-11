@@ -587,7 +587,7 @@ export function InstrumentCard({ spec, title, source, className }: InstrumentCar
     return (
       <figure
         className={cn(
-          'my-3 min-w-0 overflow-hidden rounded-lg border border-border bg-card',
+          '@container my-3 min-w-0 overflow-hidden rounded-lg border border-border bg-card',
           className
         )}
         aria-label={asText(title) ?? 'Instrument'}
@@ -693,7 +693,7 @@ export function InstrumentCard({ spec, title, source, className }: InstrumentCar
   return (
     <figure
       className={cn(
-        'my-3 min-w-0 overflow-hidden rounded-lg border border-border bg-card',
+        '@container my-3 min-w-0 overflow-hidden rounded-lg border border-border bg-card',
         className
       )}
       aria-label={label}
@@ -787,7 +787,7 @@ export function InstrumentCard({ spec, title, source, className }: InstrumentCar
 
       {/* Statistics */}
       {stats.length > 0 && (
-        <div className="grid grid-cols-2 gap-x-3 gap-y-2 border-t border-border px-3 py-2.5 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-x-3 gap-y-2 border-t border-border px-3 py-2.5 @md:grid-cols-4">
           {stats.map((stat) => (
             <Stat key={stat.label} label={stat.label} value={stat.value} />
           ))}
@@ -817,7 +817,7 @@ export function InstrumentCard({ spec, title, source, className }: InstrumentCar
                 </Chip>
               )}
             </div>
-            <div className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-3">
+            <div className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-2 @md:grid-cols-3">
               {position.quantity !== undefined && (
                 <Stat label="Quantity" value={whole(position.quantity)} />
               )}

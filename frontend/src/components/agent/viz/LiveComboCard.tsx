@@ -340,7 +340,7 @@ export function LiveComboCard({ spec, title, source, className }: LiveComboCardP
     <figure
       ref={host}
       className={cn(
-        'my-3 min-w-0 overflow-hidden rounded-lg border border-border bg-card',
+        '@container my-3 min-w-0 overflow-hidden rounded-lg border border-border bg-card',
         className
       )}
       aria-label={label}
@@ -433,7 +433,7 @@ export function LiveComboCard({ spec, title, source, className }: LiveComboCardP
 
       {/* Spot, and where the strikes were chosen from */}
       {parsed.spot.symbol && (
-        <div className="grid grid-cols-2 gap-x-3 gap-y-2 border-t border-border px-3 py-2.5 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-x-3 gap-y-2 border-t border-border px-3 py-2.5 @md:grid-cols-4">
           <Stat
             label={`Spot ${parsed.spot.symbol}`}
             value={spot === undefined ? 'no price' : <Tick value={spot}>{money(spot)}</Tick>}

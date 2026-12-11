@@ -724,6 +724,8 @@ export interface Conversation {
   bot_id: number | null
   /** Its own model, or null when it follows its bot's. */
   model_id: number | null
+  /** Where it was opened when not the Agent page: `trading` for the panel beside the chart. */
+  opened_on?: 'trading' | null
   /**
    * Whether an answer is still being written in it, on the server, whether or
    * not a page is following it. Set by the list and the detail routes; a
@@ -1542,6 +1544,8 @@ export interface ListConversationsParams {
   limit?: number
   /** One bot's chats: its id, or `builtin`. Absent lists every bot's. */
   bot_id?: number | 'builtin'
+  /** Only the chats opened there: `trading` lists the panel's. */
+  opened_on?: 'trading'
 }
 
 /**
