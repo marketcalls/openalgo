@@ -70,6 +70,7 @@ const NOTICE_TITLES: Record<InboxItem['kind'], string> = {
   sign_in: 'A run waits on a sign-in',
   failed: 'A routine could not run',
   engine: 'An engine needs you',
+  offer: 'Skills are now turned on per bot',
 }
 
 /**

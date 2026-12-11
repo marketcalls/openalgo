@@ -39,6 +39,7 @@ import {
 import { istTime } from '@/lib/agent/istTime'
 import { readQuestionSet } from '@/lib/agent/questions'
 import { formatRelative } from '@/lib/agent/relativeTime'
+import { skillsSettingsPath } from '@/lib/agent/skills'
 import { conversationPlace } from '@/lib/agent/storedThread'
 import { cn } from '@/lib/utils'
 
@@ -426,11 +427,6 @@ function ApprovalAnswer({
       </div>
     </div>
   )
-}
-
-/** The address of a bot's Skills settings; null is the built-in bot. */
-export function skillsSettingsPath(botId: number | null): string {
-  return botId === null ? '/agent?settings=skills' : `/agent?bot=${botId}&settings=skills`
 }
 
 const BUILTIN_CHOICE = 'builtin'
