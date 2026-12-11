@@ -28,6 +28,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { useIsDarkTheme } from '@/hooks/useIsDarkTheme'
 import { prefillComposer } from '@/lib/agent/composer'
 import { composerTextFor } from '@/lib/agent/viewActions'
 import {
@@ -40,7 +41,6 @@ import {
 import { guardView } from '@/lib/agent/viewGuard'
 import { useViewHost, ViewScopeContext } from '@/lib/agent/viewScope'
 import { cn } from '@/lib/utils'
-import { useThemeStore } from '@/stores/themeStore'
 import { agentViewLibrary, ViewSources } from './viewComponents'
 
 /** How long a picker must rest before its value is kept. */
@@ -141,7 +141,7 @@ export const OpenUiViz = memo(function OpenUiViz({
   state,
   className,
 }: OpenUiVizProps) {
-  const mode = useThemeStore((store) => (store.appMode === 'live' ? store.mode : 'dark'))
+  const mode = useIsDarkTheme() ? 'dark' : 'light'
   const { conversationId } = useViewHost()
   const [live] = useState(() => new LiveFields())
   const [sources] = useState(() => new SourceBook())

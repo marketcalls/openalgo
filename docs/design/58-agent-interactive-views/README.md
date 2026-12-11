@@ -109,8 +109,8 @@ new read. The guide's examples show both, and `OpenUiViz.test.tsx` pins them.
 ### Theme
 
 A view sits in the library's `ThemeProvider`. Its mode follows OpenAlgo's
-theme store: light or dark as the trader set it, and dark in the analyzer,
-whose page is dark. It switches live when the trader toggles the theme. The
+theme (`useIsDarkTheme`): light or dark as the trader set it, and dark in the
+analyzer, whose page is dark. It switches live when the trader toggles the theme. The
 library scopes its CSS variables to the view
 (`.openui-intelligent-theme-<id>`), so nothing leaks into the rest of the app.
 

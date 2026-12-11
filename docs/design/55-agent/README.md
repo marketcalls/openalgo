@@ -2760,8 +2760,8 @@ backend cannot break an older client mid-turn.
   own motion (a Flashcard's flip, a Celebration's confetti, its hover and focus
   transitions) is kept as shipped.
 - **The theme follows OpenAlgo's.** The library's `ThemeProvider` wraps each
-  view, with `mode` read from the theme store: light or dark as set, dark in
-  the analyzer. It switches live when the trader toggles the theme, and its
+  view, with `mode` from `hooks/useIsDarkTheme.ts`: light or dark as set, dark
+  in the analyzer. It switches live when the trader toggles the theme, and its
   `--openui-*` variables are scoped to the view, so they do not leak into the
   rest of OpenAlgo. Market cards sit in a frame that points the app's own
   colour variables at the library's tokens (`lib/agent/viewTokens.ts`).

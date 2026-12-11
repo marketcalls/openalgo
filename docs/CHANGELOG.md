@@ -101,6 +101,10 @@ fix, live in [docs/releases](releases/).
   Python strategy, an OpenScript study or a flow shows the same approval card
   as on an API model; nothing is saved until you approve, and a strategy is
   never started.
+- **Cards read in Analyze Mode.** Analyze Mode's page is dark, but approval
+  cards drew on a cream background with grey labels, and cards the bot draws
+  used dark text on the dark page. Everything that has dark colours now uses
+  them in Analyze Mode too.
 - **Not changed:** every order still waits for your approval. Asking you a
   question with answer buttons, and the chart panel's own tools, still need an
   API model.

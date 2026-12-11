@@ -242,6 +242,12 @@ describe('the theme of a view', () => {
     expect(analyzer.mode).toBe('dark')
     const body = resolve('var(--openui-text-neutral-primary)', analyzer.vars)
     expect(contrast(body, PAGE.analyzer)).toBeGreaterThanOrEqual(4.5)
+
+    act(() => useThemeStore.setState({ mode: 'dark', appMode: 'analyzer' }))
+    expect(themeOf(container).mode).toBe('dark')
+
+    act(() => useThemeStore.setState({ mode: 'light', appMode: 'live' }))
+    expect(themeOf(container).mode).toBe('light')
   })
 })
 
