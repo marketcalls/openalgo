@@ -266,6 +266,7 @@ describe('InboxPanel', () => {
     const { onLeave } = panel(state)
 
     await open(/Skills are now turned on per bot/)
+    expect(screen.getByText('Turn on OpenScript and Flow for a bot?')).toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: 'Bot' })).toHaveTextContent('OpenAlgo')
     const link = screen.getByRole('link', { name: "Open OpenAlgo's Skills settings" })
     expect(link).toHaveAttribute('href', '/agent?settings=skills')

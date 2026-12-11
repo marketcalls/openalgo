@@ -454,15 +454,20 @@ function SkillsOffer({
   const botId = choice === BUILTIN_CHOICE ? null : Number(choice)
   const chosen = choices.find((entry) => entry.value === choice)?.name ?? bots.builtin.name
   const skills = item.card.skills ?? []
+  const titles = skills.map((skill) => skill.title).join(' and ')
   return (
     <div className="space-y-3">
-      <p className="text-sm whitespace-pre-wrap">{item.text}</p>
       {skills.length > 0 ? (
-        <p className="text-xs text-muted-foreground">
-          {skills.map((skill) => skill.title).join(' and ')} stay off for every other bot, and each
-          skill on adds to every message that bot gets.
-        </p>
-      ) : null}
+        <>
+          <p className="text-sm">Turn on {titles} for a bot?</p>
+          <p className="text-xs text-muted-foreground">
+            {titles} stay off for every other bot, and each skill on adds to every message that bot
+            gets.
+          </p>
+        </>
+      ) : (
+        <p className="text-sm whitespace-pre-wrap">{item.text}</p>
+      )}
       <div className="space-y-1">
         <Label htmlFor={`offer-bot-${item.id}`} className="text-xs">
           Bot
