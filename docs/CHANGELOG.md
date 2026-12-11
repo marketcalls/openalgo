@@ -48,8 +48,8 @@ fix, live in [docs/releases](releases/).
   Telegram or WhatsApp with your next message there.
 - **Price alerts reach your phone.** A watch also sends its answer to the
   chat apps you talk to its bot from, and a check-back or watch set from
-  Telegram or WhatsApp answers there too. Ask the bot to send one elsewhere,
-  or nowhere else.
+  Telegram or WhatsApp answers there too. Change where one goes from the menu
+  on its line above the chat box, or ask the bot.
 - **A run that asks you waits for you.** A routine run that asks a question
   or waits for an approval reports once, after your answer, and an order the
   bot sends in the same message as a question waits for your answer instead of

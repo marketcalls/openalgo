@@ -412,10 +412,12 @@ the model sent beside `ask_trader`, so such a call is refused; a read runs.
 - On an engine the bridge sees calls one at a time, not messages. A request
   still waiting when the questions are shown is declined with the source
   `asked` (`approvals.Source.ASKED`), and every later call is refused as
-  before. An engine that runs its calls one after another, as Claude Code
-  does, handles a call placed before the questions in the same message before
-  it reaches them: that call waits for the trader, or a trading routine's
-  allowance takes it, as any call before a question would.
+  before. Its card reads "Declined because the bot asked you a question
+  first: your answer may change it." An engine that runs its calls one after
+  another, as Claude Code does, handles a call placed before the questions in
+  the same message before it reaches them: that call waits for the trader, or
+  a trading routine's allowance takes it, as any call before a question
+  would.
 
 `ask_trader` stays in `bridge_tools.ALWAYS_LOADED`, so Claude Code is sent it
 whole, as an API chat is: behind a lookup an engine may ask in plain words instead,
