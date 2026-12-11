@@ -12,6 +12,7 @@ want.
 - ``ag_secret``          Fernet ciphertext for a provider or per-model API key
 - ``ag_setting``         key/value agent settings, no migration to add one
 - ``ag_bot``             one row per bot: its instructions, model and tool scope
+- ``ag_builtin_bot``     the built-in bot's settings: the fields of a bot, in one row
 - ``ag_bot_change``      one row per changed field of a bot, before and after
 - ``ag_skill``           one row per skill a bot learned: how to do one kind of task
 - ``ag_skill_change``    one row per write to a bot's skills, before and after, for Undo
@@ -173,14 +174,14 @@ SETTING_TRADING_ENABLED = "trading_enabled"
 # The first check in services/agent/safety/risk.py. Set by an operator who wants
 # every mutating tool refused without disabling the agent itself.
 SETTING_KILL_SWITCH = "kill_switch"
+#: The built-in bot's name, skills and "Automations on" as kept before it had a row in
+#: ``ag_builtin_bot``; read once, by :func:`settle_builtin_bot`, to make that row.
 SETTING_BUILTIN_BOT_NAME = "builtin_bot_name"
-#: JSON list of the skills turned on for the built-in bot; absent means none.
 SETTING_BUILTIN_BOT_SKILLS = "builtin_bot_skills"
+SETTING_BUILTIN_BOT_AUTOMATIONS = "builtin_bot_automations"
 #: Whether this install was offered the skills it had on before skills went per bot:
 #: ``offered`` once the Inbox item is made, ``fresh`` for an install with nothing to offer.
 SETTING_SKILLS_OFFER = "skills_offer"
-#: The built-in bot's "Automations on", like ``AgBot.automations_on``; absent is on.
-SETTING_BUILTIN_BOT_AUTOMATIONS = "builtin_bot_automations"
 #: "Pause all": no routine of any bot starts a run while it is true; absent is false.
 SETTING_AUTOMATIONS_PAUSED = "automations_paused"
 SETTING_LAST_PICKED_MODEL = "last_picked_model"
@@ -304,17 +305,9 @@ class AgSetting(Base):
     value = Column(Text, nullable=True)
 
 
-class AgBot(Base):
-    """A bot: its name, its own instructions, model and tool scope.
+class _BotProfile:
+    """The fields every bot has, the built-in bot included."""
 
-    A conversation with no bot belongs to the built-in one, defined in code
-    (``services.agent.bots.BUILTIN``), so an upgrade has no row to seed.
-    """
-
-    __tablename__ = "ag_bot"
-
-    id = Column(Integer, primary_key=True)
-    user_id = Column(String(80), nullable=False, index=True)
     name = Column(String(80), nullable=False)
     description = Column(String(300), nullable=True)
     instructions = Column(Text, nullable=True)
@@ -333,14 +326,10 @@ class AgBot(Base):
     connectors = Column(JSON, nullable=True)
     #: Names of the skills turned on for the bot; None or empty means none.
     skills = Column(JSON, nullable=True)
-    may_trade = Column(Boolean, nullable=False, default=False)
     #: Its orders and account reads go to the sandbox, whatever the platform's mode.
     paper = Column(Boolean, nullable=False, default=False)
-    #: Out of the sidebar and unable to answer until restored; its chats are kept.
-    archived = Column(Boolean, nullable=False, default=False, server_default=false())
     #: Its routines start runs; off holds every one, each keeping its own switch.
     automations_on = Column(Boolean, nullable=False, default=True, server_default=true())
-    position = Column(Integer, nullable=False, default=0)
 
     created_at = Column(
         DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
@@ -353,10 +342,38 @@ class AgBot(Base):
     )
 
 
+class AgBot(_BotProfile, Base):
+    """A bot the trader made: its name, its own instructions, model and tool scope."""
+
+    __tablename__ = "ag_bot"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(String(80), nullable=False, index=True)
+    may_trade = Column(Boolean, nullable=False, default=False)
+    #: Out of the sidebar and unable to answer until restored; its chats are kept.
+    archived = Column(Boolean, nullable=False, default=False, server_default=false())
+    position = Column(Integer, nullable=False, default=0)
+
+
+class AgBuiltinBot(_BotProfile, Base):
+    """The built-in bot every conversation with no ``bot_id`` belongs to: one row.
+
+    It has every field of a bot but ``archived`` and ``position``: it can be
+    neither archived nor deleted, and heads every list. Tables that name a bot
+    keep naming it as they always have, with null or :data:`BUILTIN_BOT_KEY`.
+    """
+
+    __tablename__ = "ag_builtin_bot"
+
+    id = Column(Integer, primary_key=True)
+    #: Its trading follows the request and the operator's switch unless the trader turns it off.
+    may_trade = Column(Boolean, nullable=False, default=True)
+
+
 class AgMemory(Base):
     """One bot's memory: the notes its turns read, and the archive they overflow into.
 
-    ``bot_id`` 0 is the built-in bot, which has no ``ag_bot`` row. ``revision``
+    ``bot_id`` :data:`BUILTIN_BOT_KEY` is the built-in bot. ``revision``
     grows with every write, so a writer that read an older one is refused
     rather than overwriting what it never saw.
     """
@@ -386,7 +403,8 @@ class AgBotChange(Base):
 
     Instructions and description are kept whole, secrets masked; another field
     is one line. ``restorable`` is set when ``before`` is the exact earlier
-    instructions, so the editor can offer them back.
+    instructions, so the editor can offer them back. ``bot_id``
+    :data:`BUILTIN_BOT_KEY` is the built-in bot.
     """
 
     __tablename__ = "ag_bot_change"
@@ -408,8 +426,8 @@ class AgBotChange(Base):
 class AgSkill(Base):
     """A skill a bot learned: how this trader wants one kind of task done.
 
-    ``bot_id`` 0 is the built-in bot. ``revision`` counts the skill's writes,
-    for compare-and-set.
+    ``bot_id`` :data:`BUILTIN_BOT_KEY` is the built-in bot. ``revision`` counts the
+    skill's writes, for compare-and-set.
     """
 
     __tablename__ = "ag_skill"
@@ -1202,7 +1220,8 @@ def init_db() -> None:
     """Create the agent tables if they do not exist, then add any missing connector row.
 
     The connector rows are the ones ``upgrade/migrate_agent_mcp_connectors.py``
-    adds too, through the same function, so either may run first.
+    adds too, through the same function, so either may run first; the built-in
+    bot's row is made the same way with ``upgrade/migrate_agent_builtin_bot.py``.
 
     Failures are logged and swallowed. The agent is optional, and a platform
     that will not boot because the agent could not create its tables is worse
@@ -1237,6 +1256,12 @@ def init_db() -> None:
     except Exception:
         logger.exception("Agent DB: could not seal the saved agent keys")
         db_session.rollback()
+    try:
+        settle_builtin_bot()
+    except SQLAlchemyError:
+        logger.exception(
+            "Agent DB: could not make the built-in bot's row; its first read tries again"
+        )
     try:
         from services.agent.skills.offer import settle_install
 
@@ -1767,9 +1792,10 @@ def delete_model(model_id: int) -> tuple[bool, str | None]:
         db_session.query(AgSecret).filter(AgSecret.name == model_secret_name(model_id)).delete(
             synchronize_session=False
         )
-        db_session.query(AgBot).filter(AgBot.model_id == model_id).update(
-            {AgBot.model_id: None}, synchronize_session=False
-        )
+        for bot_model in (AgBot, AgBuiltinBot):
+            db_session.query(bot_model).filter(bot_model.model_id == model_id).update(
+                {bot_model.model_id: None}, synchronize_session=False
+            )
         db_session.query(AgConversation).filter(AgConversation.model_id == model_id).update(
             {AgConversation.model_id: None}, synchronize_session=False
         )
@@ -3050,14 +3076,157 @@ BOT_FIELDS = (
 )
 
 
-def bot_to_dict(row: AgBot) -> dict:
-    """One bot row as plain JSON-safe data."""
+#: What only a bot the trader made has: the built-in bot is never archived or moved.
+OWN_BOT_FIELDS = ("archived", "position")
+BUILTIN_BOT_FIELDS = tuple(field for field in BOT_FIELDS if field not in OWN_BOT_FIELDS)
+#: ``bot_id`` of the built-in bot where a table keys bots by a whole number (memory,
+#: learned skills, a bot's history); every other table names it with null.
+BUILTIN_BOT_KEY = 0
+BUILTIN_BOT_ROW = 1
+BUILTIN_BOT_NAME = "OpenAlgo"
+#: The built-in bot's look on a new install, on an upgrade, and after Reset look.
+BUILTIN_BOT_LOOK: Mapping[str, str | None] = {
+    "color": "green",
+    "face_color": None,
+    "shape": "hexagon",
+}
+BUILTIN_BOT_MADE = "made"
+BUILTIN_BOT_LOOK_GIVEN = "look"
+BUILTIN_BOT_STAYS = (
+    "The built-in bot answers every chat without a bot of its own, so it cannot be "
+    "archived or deleted."
+)
+
+
+def bot_key(bot_id: int | None) -> int:
+    """The whole number a bot is keyed by in memory, learned skills and history."""
+    return int(bot_id) if bot_id else BUILTIN_BOT_KEY
+
+
+def bot_to_dict(row: AgBot | AgBuiltinBot) -> dict:
+    """One bot row as plain JSON-safe data; the built-in bot's has id null."""
+    own = isinstance(row, AgBot)
     return {
-        "id": row.id,
-        **{field: getattr(row, field) for field in BOT_FIELDS},
+        "id": row.id if own else None,
+        **{field: getattr(row, field) for field in BUILTIN_BOT_FIELDS},
+        "archived": bool(row.archived) if own else False,
+        "position": row.position if own else 0,
         "created_at": _iso(row.created_at),
         "updated_at": _iso(row.updated_at),
     }
+
+
+def _kept_switch(raw: str | None, default: bool) -> bool:
+    return default if raw is None else raw.strip().lower() in ("true", "1", "yes", "on")
+
+
+def builtin_bot_values(kept: Mapping[str, str | None]) -> dict[str, Any]:
+    """The built-in bot's first row, from the settings ``kept`` before it had one.
+
+    Its name, skills and "Automations on" are the trader's; the rest is how it
+    ran without a row: the default model with every tool and connector, trading
+    as the request and the operator's switch allow, never on paper. Its look is
+    :data:`BUILTIN_BOT_LOOK`.
+    """
+    name = (kept.get(SETTING_BUILTIN_BOT_NAME) or "").strip()[:80]
+    return {
+        "name": name or BUILTIN_BOT_NAME,
+        "description": None,
+        "instructions": None,
+        **BUILTIN_BOT_LOOK,
+        "model_id": None,
+        "reasoning_effort": None,
+        "toolkits": None,
+        "connectors": None,
+        "skills": sorted(set(_json_names(kept.get(SETTING_BUILTIN_BOT_SKILLS)))),
+        "may_trade": True,
+        "paper": False,
+        "automations_on": _kept_switch(kept.get(SETTING_BUILTIN_BOT_AUTOMATIONS), True),
+    }
+
+
+def kept_builtin_settings() -> dict[str, str | None]:
+    """The settings the built-in bot was kept in before it had a row, read past the cache.
+
+    Raises:
+        SQLAlchemyError: The read failed.
+    """
+    keys = (SETTING_BUILTIN_BOT_NAME, SETTING_BUILTIN_BOT_SKILLS, SETTING_BUILTIN_BOT_AUTOMATIONS)
+    rows = db_session.query(AgSetting.key, AgSetting.value).filter(AgSetting.key.in_(keys))
+    return dict(rows.all())
+
+
+def settle_builtin_bot() -> str | None:
+    """Make the built-in bot's row when there is none, or give a row with no look its look.
+
+    The app's start and ``upgrade/migrate_agent_builtin_bot.py`` both call this,
+    in either order. A field the trader set is never changed: the look is
+    written only where colour and shape are both still empty, and two callers
+    racing to make the row are settled by its primary key.
+
+    Returns:
+        :data:`BUILTIN_BOT_MADE`, :data:`BUILTIN_BOT_LOOK_GIVEN`, or None when
+        there was nothing to do.
+
+    Raises:
+        SQLAlchemyError: The store could not be read or written.
+    """
+    try:
+        if db_session.query(AgBuiltinBot.id).filter_by(id=BUILTIN_BOT_ROW).first() is None:
+            values = builtin_bot_values(kept_builtin_settings())
+            db_session.add(AgBuiltinBot(id=BUILTIN_BOT_ROW, **values))
+            db_session.commit()
+            return BUILTIN_BOT_MADE
+        given = (
+            db_session.query(AgBuiltinBot)
+            .filter(
+                AgBuiltinBot.id == BUILTIN_BOT_ROW,
+                AgBuiltinBot.color.is_(None),
+                AgBuiltinBot.shape.is_(None),
+            )
+            .update(
+                {
+                    AgBuiltinBot.color: BUILTIN_BOT_LOOK["color"],
+                    AgBuiltinBot.shape: BUILTIN_BOT_LOOK["shape"],
+                },
+                synchronize_session=False,
+            )
+        )
+        db_session.commit()
+        return BUILTIN_BOT_LOOK_GIVEN if given else None
+    except IntegrityError:
+        db_session.rollback()
+        return None
+    except SQLAlchemyError:
+        db_session.rollback()
+        raise
+
+
+def builtin_bot() -> AgBuiltinBot:
+    """The built-in bot's row, made by :func:`settle_builtin_bot` the first time.
+
+    Raises:
+        SQLAlchemyError: The read failed. It is never reported as the code's
+            defaults: those trade with every tool, whatever the trader narrowed.
+    """
+    try:
+        row = db_session.query(AgBuiltinBot).filter_by(id=BUILTIN_BOT_ROW).first()
+        if row is None:
+            settle_builtin_bot()
+            row = db_session.query(AgBuiltinBot).filter_by(id=BUILTIN_BOT_ROW).one()
+        return row
+    except SQLAlchemyError:
+        db_session.rollback()
+        raise
+
+
+def bot_row(bot_id: int | None, user_id: str) -> AgBot | AgBuiltinBot | None:
+    """Bot ``bot_id`` of ``user_id``, the built-in bot's row for None; None when missing.
+
+    Raises:
+        SQLAlchemyError: The read failed.
+    """
+    return builtin_bot() if bot_id is None else get_bot(bot_id, user_id)
 
 
 def list_bots(user_id: str) -> list[dict]:
@@ -3076,9 +3245,13 @@ def list_bots(user_id: str) -> list[dict]:
 
 
 def any_paper_bot() -> bool:
-    """Whether any bot trades on paper; False when the store cannot be read."""
+    """Whether any bot trades on paper, the built-in one included; False when the store
+    cannot be read."""
     try:
-        return db_session.query(AgBot.id).filter(AgBot.paper.is_(True)).first() is not None
+        return any(
+            db_session.query(model.id).filter(model.paper.is_(True)).first() is not None
+            for model in (AgBuiltinBot, AgBot)
+        )
     except Exception:
         db_session.rollback()
         logger.exception("Could not read whether any agent bot trades on paper")
@@ -3136,18 +3309,20 @@ BotJournal = Callable[[Mapping[str, Any], Mapping[str, Any]], Sequence[BotChange
 
 
 def update_bot(
-    bot_id: int,
+    bot_id: int | None,
     user_id: str,
     values: Mapping[str, Any],
     *,
     journal: BotJournal | None = None,
     actor: str = "person",
 ) -> tuple[dict | None, str | None]:
-    """Change the fields of a bot named in ``values``, already checked.
+    """Change the fields of a bot named in ``values``, already checked; None is the built-in bot.
 
     Restoring an archived bot, or turning its automations back on, sets
     ``due_from`` on its routines that are on, so none runs a time that passed
-    while it was archived or paused.
+    while it was archived or paused. The built-in bot is never archived:
+    ``archived`` true is refused with :data:`BUILTIN_BOT_STAYS`, and its
+    position is not kept.
 
     Args:
         journal: Turns the bot before and after into the changes to keep, in
@@ -3156,28 +3331,33 @@ def update_bot(
     Returns:
         ``(payload, error)``. Exactly one of the two is not None.
     """
+    if bot_id is None and values.get("archived"):
+        return None, BUILTIN_BOT_STAYS
     try:
-        row = get_bot(bot_id, user_id)
+        row = bot_row(bot_id, user_id)
         if row is None:
             return None, BOT_NOT_FOUND
+        fields = BOT_FIELDS if bot_id is not None else BUILTIN_BOT_FIELDS
         before = bot_to_dict(row)
         for field, value in values.items():
-            if field in BOT_FIELDS:
+            if field in fields:
                 setattr(row, field, value)
         row.updated_at = utcnow()
-        restored = before["archived"] and not row.archived
-        if restored or (not before["automations_on"] and row.automations_on):
-            db_session.query(AgRoutine).filter_by(
-                bot_id=bot_id, user_id=user_id, enabled=True
-            ).update({AgRoutine.due_from: row.updated_at}, synchronize_session=False)
         after = bot_to_dict(row)
+        restored = before["archived"] and not after["archived"]
+        if restored or (not before["automations_on"] and after["automations_on"]):
+            db_session.query(AgRoutine).filter(
+                _same_bot(AgRoutine.bot_id, bot_id),
+                AgRoutine.user_id == user_id,
+                AgRoutine.enabled.is_(True),
+            ).update({AgRoutine.due_from: row.updated_at}, synchronize_session=False)
         if journal is not None:
             changes = journal(before, after)
             for change in changes:
                 db_session.add(
                     AgBotChange(
                         user_id=user_id,
-                        bot_id=bot_id,
+                        bot_id=bot_key(bot_id),
                         at=row.updated_at,
                         actor=actor,
                         field=change.field,
@@ -3189,7 +3369,7 @@ def update_bot(
                 )
             if changes:
                 db_session.flush()
-                _prune_bot_changes(user_id, bot_id)
+                _prune_bot_changes(user_id, bot_key(bot_id))
         db_session.commit()
         return after, None
     except Exception:
@@ -3213,7 +3393,8 @@ def _prune_bot_changes(user_id: str, bot_id: int) -> None:
 
 
 def bot_changes(user_id: str, bot_id: int, limit: int = 50) -> list[dict] | None:
-    """The bot's changes, newest edit first, one edit's fields in the editor's order.
+    """The changes of the bot keyed ``bot_id`` (:func:`bot_key`), newest edit first, one
+    edit's fields in the editor's order.
 
     Returns:
         The rows, or None when unreadable.
@@ -5558,9 +5739,18 @@ def _running_bot() -> Any:
         AgBot.archived.is_(False), AgBot.automations_on.is_(True)
     )
     own = AgRoutine.bot_id.in_(switched_on)
-    if _switch_now(SETTING_BUILTIN_BOT_AUTOMATIONS, True):
+    if _builtin_automations_now():
         return or_(AgRoutine.bot_id.is_(None), own)
     return own
+
+
+def _builtin_automations_now() -> bool:
+    """The built-in bot's "Automations on", read now.
+
+    Raises:
+        SQLAlchemyError: The read failed.
+    """
+    return bool(builtin_bot().automations_on)
 
 
 def automations_on_now(bot_id: int | None) -> bool:
@@ -5572,7 +5762,7 @@ def automations_on_now(bot_id: int | None) -> bool:
     if _switch_now(SETTING_AUTOMATIONS_PAUSED, False):
         return False
     if bot_id is None:
-        return _switch_now(SETTING_BUILTIN_BOT_AUTOMATIONS, True)
+        return _builtin_automations_now()
     found = db_session.query(AgBot.automations_on).filter(AgBot.id == bot_id).scalar()
     return bool(found)
 
@@ -5582,32 +5772,12 @@ def automations_paused() -> bool:
     return get_bool_setting(SETTING_AUTOMATIONS_PAUSED, False)
 
 
-def builtin_automations_on() -> bool:
-    """Whether the built-in bot's automations are on."""
-    return get_bool_setting(SETTING_BUILTIN_BOT_AUTOMATIONS, True)
-
-
 def _due_from_now(*criteria: Any) -> None:
     """Start the clock's look at now for the routines on that match, so no missed time runs late."""
     db_session.query(AgRoutine).filter(AgRoutine.enabled.is_(True), *criteria).update(
         {AgRoutine.due_from: utcnow()}, synchronize_session=False
     )
     db_session.commit()
-
-
-def set_builtin_automations(user_id: str, on: bool) -> bool:
-    """Turn the built-in bot's automations on or off; True when the switch now says ``on``.
-
-    Turning them back on first moves the clock past the times missed while off.
-    """
-    try:
-        if on and not builtin_automations_on():
-            _due_from_now(AgRoutine.user_id == user_id, AgRoutine.bot_id.is_(None))
-    except Exception:
-        db_session.rollback()
-        logger.exception("Could not move the built-in bot's routines past their missed times")
-        return False
-    return set_bool_setting(SETTING_BUILTIN_BOT_AUTOMATIONS, on)
 
 
 def set_automations_paused(paused: bool) -> bool:
@@ -6673,7 +6843,7 @@ def waiting_routine_runs() -> list[WaitingRun]:
             )
         }
         paused_all = bool(rows) and _switch_now(SETTING_AUTOMATIONS_PAUSED, False)
-        builtin_on = not rows or _switch_now(SETTING_BUILTIN_BOT_AUTOMATIONS, True)
+        builtin_on = not rows or _builtin_automations_now()
 
         def automations_on(bot_id: int | None) -> bool:
             if paused_all:
@@ -7695,43 +7865,33 @@ _SWITCH_ATTEMPTS = 5
 def _turn_skill_off_everywhere(name: str) -> bool:
     """Take ``name`` off every bot's switches, each row only as it was read.
 
-    A bot or the built-in setting written since it was read is left for the
-    next try, so a switch the trader changes meanwhile is never overwritten.
+    A bot written since it was read is left for the next try, so a switch the
+    trader changes meanwhile is never overwritten.
 
     Returns:
         True when no bot has ``name`` on any more.
     """
     settled = True
-    rows = db_session.query(AgBot.id, AgBot.skills, AgBot.updated_at).filter(
-        AgBot.skills.is_not(None)
-    )
-    for bot_id, skills, stamp in rows.all():
-        if name not in (skills or []):
-            continue
-        written = (
-            db_session.query(AgBot)
-            .filter(AgBot.id == bot_id, AgBot.updated_at == stamp)
-            .update(
-                {
-                    AgBot.skills: [skill for skill in skills if skill != name],
-                    AgBot.updated_at: utcnow(),
-                },
-                synchronize_session=False,
+    for model in (AgBuiltinBot, AgBot):
+        rows = db_session.query(model.id, model.skills, model.updated_at).filter(
+            model.skills.is_not(None)
+        )
+        for row_id, skills, stamp in rows.all():
+            if name not in (skills or []):
+                continue
+            written = (
+                db_session.query(model)
+                .filter(model.id == row_id, model.updated_at == stamp)
+                .update(
+                    {
+                        model.skills: [skill for skill in skills if skill != name],
+                        model.updated_at: utcnow(),
+                    },
+                    synchronize_session=False,
+                )
             )
-        )
-        settled = settled and written == 1
-    raw = db_session.query(AgSetting.value).filter_by(key=SETTING_BUILTIN_BOT_SKILLS).scalar()
-    names = _json_names(raw)
-    if name in names:
-        kept = json.dumps([skill for skill in names if skill != name])
-        written = (
-            db_session.query(AgSetting)
-            .filter(AgSetting.key == SETTING_BUILTIN_BOT_SKILLS, AgSetting.value == raw)
-            .update({AgSetting.value: kept}, synchronize_session=False)
-        )
-        settled = settled and written == 1
+            settled = settled and written == 1
     db_session.commit()
-    _settings_cache.invalidate(SETTING_BUILTIN_BOT_SKILLS)
     return settled
 
 
@@ -7741,16 +7901,6 @@ def _json_names(raw: str | None) -> list[str]:
     except ValueError:
         return []
     return [str(item) for item in value] if isinstance(value, list) else []
-
-
-def builtin_bot_skills() -> list[str]:
-    """The skills turned on for the built-in bot; none when unset or unreadable."""
-    return _json_names(get_setting(SETTING_BUILTIN_BOT_SKILLS))
-
-
-def set_builtin_bot_skills(names: Sequence[str]) -> bool:
-    """Store the skills turned on for the built-in bot."""
-    return set_setting(SETTING_BUILTIN_BOT_SKILLS, json.dumps(sorted(set(names))))
 
 
 def import_bot(

@@ -110,14 +110,6 @@ def reports_apart(routine: Mapping[str, Any]) -> bool:
     return gap is not None and gap < RESULTS_EVERY_MINUTES
 
 
-def _bot_name(bot_id: int | None, user_id: str) -> str:
-    try:
-        found = bots.by_id(bot_id, user_id)
-    except bots.BotUnreadable:
-        found = None
-    return found.name if found is not None else bots.BUILTIN.name
-
-
 def _special_chat(
     user_id: str, bot_id: int | None, kind: str, title: str, routine_id: int | None = None
 ) -> int | None:
@@ -143,7 +135,7 @@ def target(run: Mapping[str, Any]) -> int | None:
         row = agent_db.get_conversation(chosen, user_id)
         if row is not None and row.kind != "run" and row.surface == "chat":
             return chosen
-    title = MAIN_TITLE.format(name=_bot_name(bot_id, user_id))
+    title = MAIN_TITLE.format(name=bots.name_of(bot_id, user_id))
     return _special_chat(user_id, bot_id, "main", title)
 
 

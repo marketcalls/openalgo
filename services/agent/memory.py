@@ -33,7 +33,7 @@ logger = get_logger(__name__)
 
 TOOLKIT = "memory"
 TOOL = "memory_update"
-BUILTIN_BOT = 0
+BUILTIN_BOT = agent_db.BUILTIN_BOT_KEY
 MAX_LINES = 200
 MAX_BYTES = 24_000
 MAX_ENTRY_CHARS = 1_000
@@ -95,7 +95,7 @@ class Written:
 
 def owner_bot(bot_id: int | None) -> int:
     """The memory's bot key: a bot's id, or :data:`BUILTIN_BOT`."""
-    return int(bot_id) if bot_id else BUILTIN_BOT
+    return agent_db.bot_key(bot_id)
 
 
 def mask(text: str) -> str:

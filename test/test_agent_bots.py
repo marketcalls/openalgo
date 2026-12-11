@@ -359,8 +359,20 @@ class TestOwnProfile:
         assert "Your name is now bossbot." in tools.profile_update(name="bossbot")
 
         assert bots.builtin_name() == "bossbot"
-        assert bots.by_id(None, USER) == replace(bots.BUILTIN, name="bossbot")
+        assert bots.by_id(None, USER) == replace(bots.builtin(), name="bossbot")
         assert bots.section(bots.builtin()).body == "Your name is bossbot."
+        history = agent_db.bot_changes(USER, agent_db.BUILTIN_BOT_KEY)
+        assert history is not None
+        assert [(row["field"], row["actor"]) for row in history] == [("name", "bot")]
+        assert told == [events.BOTS]
+
+    def test_the_built_in_bot_describes_itself_as_another_bot_does(self, told: list[str]) -> None:
+        tools = MemoryToolkit(context(user_id=USER, bot_id=None))
+
+        reply = tools.profile_update(description="Watches NIFTY options")
+
+        assert "Your description is now: Watches NIFTY options" in reply
+        assert bots.builtin().description == "Watches NIFTY options"
         assert told == [events.BOTS]
 
     def test_a_change_that_cannot_be_made_is_refused_in_words_the_bot_can_use(
@@ -371,7 +383,8 @@ class TestOwnProfile:
         bot_tools = MemoryToolkit(context(user_id=USER, bot_id=bot_id))
 
         assert "Give a new name, a new description, or both." in bot_tools.profile_update()
-        assert "only its name can change" in builtin_tools.profile_update(description="Desk")
+        assert "Give a new name" in builtin_tools.profile_update()
+        assert bot_setup.OUTSIDE_SETUP in builtin_tools.profile_update(instructions="Be brief")
         assert f"longer than {bots.NAME_CHARS}" in bot_tools.profile_update(name="x" * 81)
         with pytest.raises(bot_profile.ProfileRefusal, match=re.escape(agent_db.BOT_NOT_FOUND)):
             bot_profile.update(OTHER, bot_id, name="Mine now")
@@ -380,10 +393,11 @@ class TestOwnProfile:
 
 
 class TestScope:
+    @pytest.mark.usefixtures("store")
     def test_the_built_in_bot_changes_only_the_skills_of_the_context(self) -> None:
         asked = context()
 
-        scoped = bots.scoped(asked, bots.BUILTIN)
+        scoped = bots.scoped(asked, bots.builtin())
 
         assert replace(scoped, skill_toolkits=frozenset(), skills_off=()) == asked
         assert scoped.skills == frozenset()
@@ -532,7 +546,7 @@ class TestPromptTies:
         assert section.body == (
             "Your name is Options desk.\nYour job: Options only\n\nOnly talk about options."
         )
-        assert bots.section(bots.BUILTIN).body == "Your name is OpenAlgo."
+        assert bots.section(bots.Bot(id=None, name="OpenAlgo")).body == "Your name is OpenAlgo."
         assert bots.section(bots.Bot(id=3, name="x", instructions=" ")).body == "Your name is x."
 
 
@@ -590,14 +604,15 @@ class TestRoutes:
     ) -> None:
         told: list[str] = []
         monkeypatch.setattr(events, "publish", lambda event, data=None: told.append(event))
-        bots.rename_builtin("bossbot")
+        assert call(routes, "patch", "/bots/builtin", {"name": "bossbot"})[0] == 200
 
-        assert call(routes, "get", "/bots")[1]["builtin"] == {"id": None, "name": "bossbot"}
+        builtin = call(routes, "get", "/bots")[1]["builtin"]
+        assert (builtin["id"], builtin["name"]) == (None, "bossbot")
         bot_id = call(routes, "post", "/bots", {"name": "Scalper"})[1]["data"]["id"]
         assert call(routes, "patch", f"/bots/{bot_id}", {"name": "Scalper two"})[0] == 200
         assert call(routes, "delete", f"/bots/{bot_id}")[0] == 200
 
-        assert told == [events.BOTS, events.BOTS, events.BOTS, events.INBOX]
+        assert told == [events.BOTS, events.BOTS, events.BOTS, events.BOTS, events.INBOX]
 
     def test_bots_are_created_listed_changed_and_deleted(self, routes: Any) -> None:
         status, created = call(routes, "post", "/bots", {"name": "Scalper", "may_trade": True})
@@ -607,7 +622,7 @@ class TestRoutes:
         status, listed = call(routes, "get", "/bots")
         assert status == 200
         assert [row["name"] for row in listed["data"]] == ["Scalper"]
-        assert listed["builtin"] == {"id": None, "name": bots.BUILTIN_NAME}
+        assert (listed["builtin"]["id"], listed["builtin"]["name"]) == (None, bots.BUILTIN_NAME)
         (market,) = [item for item in listed["toolkits"] if item["key"] == "market"]
         assert market["description"]
         assert bots.ORDERS_TOOLKIT not in {item["key"] for item in listed["toolkits"]}

@@ -24,8 +24,8 @@ def update(
 ) -> str:
     """Change the name, description or instructions of the bot ``bot_id`` of ``user_id``.
 
-    A bot's change is journalled as its own; the built-in bot has a name only.
-    Every page is told that the bots changed.
+    The change is journalled as the bot's own, and every page is told that the
+    bots changed.
 
     Args:
         bot_id: The bot's row, None for the built-in bot.
@@ -36,25 +36,16 @@ def update(
         What changed, for the model.
 
     Raises:
-        ProfileRefusal: Nothing to change, a field too long, a description for
-            the built-in bot, instructions outside setup, or the store failed.
+        ProfileRefusal: Nothing to change, a field too long, instructions
+            outside setup, or the store failed.
     """
     name = name.strip()
     description = description.strip()
     instructions = instructions.strip()
-    if instructions and not (setup and bot_id is not None):
+    if instructions and not setup:
         raise ProfileRefusal(bot_setup.OUTSIDE_SETUP)
     if not name and not description and not instructions:
         raise ProfileRefusal("Give a new name, a new description, or both.")
-    if bot_id is None:
-        if description:
-            raise ProfileRefusal("The built-in bot has no description; only its name can change.")
-        try:
-            renamed = bots.rename_builtin(name)
-        except ValueError as exc:
-            raise ProfileRefusal(str(exc)) from exc
-        events.bots_changed()
-        return f"Your name is now {renamed}."
     asked = {"name": name, "description": description, "instructions": instructions}
     try:
         values = bots.checked(

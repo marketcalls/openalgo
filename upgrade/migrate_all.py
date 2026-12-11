@@ -104,6 +104,7 @@ MIGRATIONS = [
     ("migrate_alert_channels.py", "Alert Channels (/alerts, Slack and Discord webhooks)"),
     ("migrate_agent_needs_you.py", "Agent Inbox as Needs You, Routine Results in the Bot's Chat"),
     ("migrate_agent_skills_per_bot.py", "Agent Skills Turn On Per Bot, and Start Off"),
+    ("migrate_agent_builtin_bot.py", "Agent Built-in Bot Settings Like Every Bot's"),
     ("migrate_password_reset_grants.py", "Password Reset Grants (single-use, expiring resets)"),
     ("migrate_sandbox_charges.py", "Sandbox Brokerage and Statutory Charges"),
     ("migrate_device_auth.py", "Device Sign-in (mobile and TV apps; off until Admin turns it on)"),

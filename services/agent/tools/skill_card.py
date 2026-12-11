@@ -81,8 +81,4 @@ class SkillCardToolkit(OpenAlgoToolkit):
     def _bot_name(self) -> str:
         from services.agent import bots
 
-        try:
-            found = bots.by_id(self._bot_id, str(self.context.user_id or ""))
-        except bots.BotUnreadable:
-            found = None
-        return found.name if found is not None else bots.builtin_name()
+        return bots.name_of(self._bot_id, str(self.context.user_id or ""))

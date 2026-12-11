@@ -586,7 +586,7 @@ def answer(account: ChannelAccount, words: str, messenger: Messenger) -> None:
         if turn is None:
             return
         if isinstance(turn, _Paused):
-            messenger.say(paused_here(_name_of(turn.bot_id, turn.user_id)))
+            messenger.say(paused_here(bots.name_of(turn.bot_id, turn.user_id)))
             return
         with _starting_in(turn.conversation_id) as mine:
             followed = (
@@ -638,7 +638,7 @@ def decide(link: dict[str, Any], token: str, approve: bool, messenger: Messenger
     answers nothing, so its request waits for OpenAlgo's own page.
     """
     if not _answers(link):
-        return paused_here(_name_of(link.get("bot_id"), str(link["user_id"])))
+        return paused_here(bots.name_of(link.get("bot_id"), str(link["user_id"])))
     waiting = channel_approvals.take(token, str(link["user_id"]))
     if waiting is None or (approve and not waiting.can_approve):
         return ENDED
@@ -677,7 +677,7 @@ def _resume(waiting: Waiting, approve: bool, messenger: Messenger, token: str) -
 def new_chat(link: dict[str, Any]) -> str:
     """Make the pairing's next message open a new chat with its bot; the bot's name."""
     agent_db.point_channel(str(link["user_id"]), str(link["kind"]), link.get("bot_id"), None)
-    return _name_of(link.get("bot_id"), str(link["user_id"]))
+    return bots.name_of(link.get("bot_id"), str(link["user_id"]))
 
 
 def stop_turn(link: dict[str, Any]) -> bool:
@@ -716,11 +716,3 @@ def switch_bot(link: dict[str, Any], bot_id: int | None) -> str | None:
         return None
     agent_db.point_channel(user_id, str(link["kind"]), bot_id, None)
     return chosen.name
-
-
-def _name_of(bot_id: int | None, user_id: str) -> str:
-    try:
-        found = bots.by_id(bot_id, user_id)
-    except bots.BotUnreadable:
-        found = None
-    return found.name if found is not None else bots.builtin_name()

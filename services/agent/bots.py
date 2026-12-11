@@ -1,15 +1,19 @@
 """Bots: a name, instructions of their own, a model and the tools they may use.
 
-Every chat conversation belongs to a bot. One with no ``bot_id`` belongs to
-:func:`builtin`, which has no row and a name the trader can change: it runs on
-the default model with every tool, as a chat did before bots, and its trading
-follows the request and the operator's switch. A bot's own row narrows a run and never widens it: its
-toolkits and connectors are an allow-list over what the run would otherwise
-get, and ``may_trade`` can only take the order tools away.
+Every chat conversation belongs to a bot. One with no ``bot_id`` belongs to the
+built-in bot, :func:`builtin`: a bot like any other, kept in a row of its own
+(``ag_builtin_bot``) that can be neither archived nor deleted. Every feature
+reads it through :func:`by_id` with None and changes it through
+``agent_db.update_bot`` with None, as it does another bot by its id.
+
+A bot's row narrows a run and never widens it: its toolkits and connectors are
+an allow-list over what the run would otherwise get, and ``may_trade`` can only
+take the order tools away. The built-in bot starts with every toolkit and
+connector and ``may_trade`` on, as it ran before it had a row, so until the
+trader narrows it its trading follows the request and the operator's switch.
 
 Skills are the other way round: none is on until the trader turns it on for a
-bot, the built-in bot included (its switches are a setting, as its name is).
-A skill on adds its guidance and the toolkits it brings, never the order tools.
+bot. A skill on adds its guidance and the toolkits it brings, never the order tools.
 """
 
 from __future__ import annotations
@@ -33,7 +37,9 @@ DESCRIPTION_CHARS = 300
 INSTRUCTIONS_CHARS = 6000
 COLOR_CHARS = 20
 MAX_BOTS = 50
-BUILTIN_NAME = "OpenAlgo"
+BUILTIN_NAME = agent_db.BUILTIN_BOT_NAME
+#: How a route or a page names the built-in bot where another bot is named by its id.
+BUILTIN_REF = "builtin"
 SECTION_KEY = "bot"
 WEB_TOOLKIT = "websearch"
 MCP_TOOLKIT = "mcp"
@@ -47,7 +53,7 @@ class Bot:
     """One bot, as a run reads it.
 
     Attributes:
-        id: The ``ag_bot`` row, None for the built-in bot.
+        id: The ``ag_bot`` row, None for the built-in bot (``ag_builtin_bot``).
         name: What the chat calls it.
         description: Its one-line job, empty for none.
         instructions: Its own instructions, added to the system prompt.
@@ -77,9 +83,6 @@ class Bot:
     archived: bool = False
 
 
-BUILTIN = Bot(id=None, name=BUILTIN_NAME)
-
-
 class BotUnreadable(RuntimeError):
     """A chat's bot could not be read, so what it may do is unknown and its turn must not run."""
 
@@ -91,7 +94,7 @@ def _keys(value: Any) -> frozenset[str] | None:
 def from_row(row: Mapping[str, Any]) -> Bot:
     """A bot from its :func:`agent_db.bot_to_dict` payload."""
     return Bot(
-        id=int(row["id"]),
+        id=None if row["id"] is None else int(row["id"]),
         name=str(row["name"]),
         description=str(row.get("description") or ""),
         instructions=str(row.get("instructions") or ""),
@@ -106,14 +109,73 @@ def from_row(row: Mapping[str, Any]) -> Bot:
     )
 
 
-def builtin_name() -> str:
-    """The built-in bot's name: the trader's, else :data:`BUILTIN_NAME`."""
-    return agent_db.get_setting(agent_db.SETTING_BUILTIN_BOT_NAME) or BUILTIN_NAME
+def ref(bot_id: int | None) -> str:
+    """How a route or a page names bot ``bot_id``: its id as text, or :data:`BUILTIN_REF`."""
+    return BUILTIN_REF if bot_id is None else str(bot_id)
+
+
+def of_ref(raw: str) -> int | None:
+    """The bot a route names: None for :data:`BUILTIN_REF`, else its id.
+
+    Raises:
+        ValueError: ``raw`` names neither.
+    """
+    if raw == BUILTIN_REF:
+        return None
+    if not raw.isdigit():
+        raise ValueError(f"{raw} is not a bot")
+    return int(raw)
 
 
 def builtin() -> Bot:
-    """The built-in bot, under its current name and with its skills."""
-    return replace(BUILTIN, name=builtin_name(), skills=frozenset(agent_db.builtin_bot_skills()))
+    """The built-in bot, as its row says.
+
+    Raises:
+        BotUnreadable: The row could not be read or made.
+    """
+    found = by_id(None, "")
+    if found is None:
+        raise BotUnreadable("The built-in bot has no row")
+    return found
+
+
+def by_id(bot_id: int | None, user_id: str) -> Bot | None:
+    """The bot ``bot_id`` of ``user_id``, the built-in bot for None; None for a missing row.
+
+    Raises:
+        BotUnreadable: The read failed.
+    """
+    row = payload(bot_id, user_id)
+    return from_row(row) if row is not None else None
+
+
+def payload(bot_id: int | None, user_id: str) -> dict[str, Any] | None:
+    """Bot ``bot_id`` as a page reads it, look included; the built-in bot's for None.
+
+    Raises:
+        BotUnreadable: The read failed.
+    """
+    try:
+        row = agent_db.bot_row(bot_id, user_id)
+    except SQLAlchemyError as exc:
+        logger.exception("Could not read agent bot %s", bot_id)
+        raise BotUnreadable(f"Could not read bot {bot_id}") from exc
+    return agent_db.bot_to_dict(row) if row is not None else None
+
+
+def name_of(bot_id: int | None, user_id: str) -> str:
+    """What a page or a message calls bot ``bot_id``: its name, or the built-in bot's
+    first name when it is gone or cannot be read."""
+    try:
+        found = by_id(bot_id, user_id)
+    except BotUnreadable:
+        found = None
+    return found.name if found is not None else BUILTIN_NAME
+
+
+def builtin_name() -> str:
+    """The built-in bot's name, or :data:`BUILTIN_NAME` when its row cannot be read."""
+    return name_of(None, "")
 
 
 def set_skills(bot_id: int | None, user_id: str, names: Any) -> frozenset[str]:
@@ -123,48 +185,15 @@ def set_skills(bot_id: int | None, user_id: str, names: Any) -> frozenset[str]:
         ValueError: ``names`` is not a list of skills that exist, or the
             switches could not be stored. The message says which.
     """
-    checked_names = frozenset(_skill_names({"skills": names}))
-    if bot_id is None:
-        if not agent_db.set_builtin_bot_skills(sorted(checked_names)):
-            raise ValueError("Could not save the built-in bot's skills")
-        return checked_names
     from services.agent import bot_history
 
+    checked_names = frozenset(_skill_names({"skills": names}))
     updated, message = agent_db.update_bot(
         bot_id, user_id, {"skills": sorted(checked_names)}, journal=bot_history.changes
     )
     if updated is None:
         raise ValueError(message or "Could not save the bot's skills")
     return checked_names
-
-
-def rename_builtin(name: Any) -> str:
-    """Store a new name for the built-in bot.
-
-    Raises:
-        ValueError: The name is empty, too long or could not be stored.
-    """
-    checked_name = _text({"name": name}, "name", NAME_CHARS, required=True)
-    assert checked_name is not None
-    if not agent_db.set_setting(agent_db.SETTING_BUILTIN_BOT_NAME, checked_name):
-        raise ValueError("Could not rename the built-in bot")
-    return checked_name
-
-
-def by_id(bot_id: int | None, user_id: str) -> Bot | None:
-    """The bot ``bot_id`` of ``user_id``; :data:`BUILTIN` for None, None for a missing row.
-
-    Raises:
-        BotUnreadable: The read failed.
-    """
-    if bot_id is None:
-        return builtin()
-    try:
-        row = agent_db.get_bot(bot_id, user_id)
-    except SQLAlchemyError as exc:
-        logger.exception("Could not read agent bot %s", bot_id)
-        raise BotUnreadable(f"Could not read bot {bot_id}") from exc
-    return from_row(agent_db.bot_to_dict(row)) if row is not None else None
 
 
 def of_conversation(conversation: Mapping[str, Any] | None, user_id: str) -> Bot:
