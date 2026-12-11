@@ -14,14 +14,15 @@ its state sits behind a real lock.
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from database import agent_commands_db
 from database.agent_commands_db import CommandRun
 from services.agent.commands import asking
-from services.agent.commands.levels import CommandGrant
-from services.agent.engines import approvals
+from services.agent.commands.levels import ASK, AUTO, CLAUDE_CODE, CODEX, CommandGrant
+from services.agent.engines import approvals, discovery
 from services.agent.engines.approvals import Decision, Source
 from services.agent.frames import Frame
 from utils import real_threading
@@ -30,14 +31,29 @@ from utils.logging import get_logger
 logger = get_logger(__name__)
 
 SESSION_PREFIX = "engine-command:"
-SHOWN_TOOL = asking.TOOL
 APPROVED_BY_LEVEL = "level"
 APPROVED_BY_SAVED = "saved"
 APPROVED_BY_TRADER = "trader"
 DENIED = "denied"
-BACKGROUND_REFUSED = (
-    "Commands may not run in the background on this computer. Run it in the foreground."
-)
+#: The engine versions Approve for me was checked on: Claude Code's
+#: ``--permission-mode auto`` and Codex's ``auto_review`` reviewer.
+REVIEWER_FROM: Mapping[str, str] = {CLAUDE_CODE: "2.1.345", CODEX: "0.174.0"}
+
+
+def installed_version(kind: str) -> str | None:
+    """The version of ``kind`` the last engine check found, None when unknown."""
+    state = discovery.current_state(kind)
+    return None if state is None else state.version
+
+
+def engine_grant(grant: CommandGrant, kind: str) -> CommandGrant:
+    """The grant an engine turn runs with: Approve for me is Ask for approval on an
+    engine older than :data:`REVIEWER_FROM`, or whose version is unknown."""
+    if grant.level != AUTO:
+        return grant
+    if discovery.at_least(installed_version(kind), REVIEWER_FROM.get(kind)) is True:
+        return grant
+    return replace(grant, level=ASK)
 
 
 @dataclass

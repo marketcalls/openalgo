@@ -35,6 +35,7 @@ from services.agent import builder, prompts
 from services.agent import settings as agent_settings
 from services.agent import stream as agent_stream
 from services.agent.attachments import Attachment, with_text_files
+from services.agent.commands import engine as command_engine
 from services.agent.commands import prompt as command_prompt
 from services.agent.commands.engine import EngineCommands
 from services.agent.commands.levels import CLAUDE_CODE, CODEX
@@ -837,7 +838,7 @@ def engine_commands(context: ToolContext, kind: str) -> EngineCommands | None:
     if grant is None or kind not in COMMAND_ENGINES or not context.user_id:
         return None
     return EngineCommands(
-        grant=grant,
+        grant=command_engine.engine_grant(grant, kind),
         user_id=context.user_id,
         conversation_id=context.conversation_id,
         engine_kind=kind,

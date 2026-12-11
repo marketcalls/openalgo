@@ -22,6 +22,7 @@ from database.agent_commands_db import CommandRun
 from limiter import limiter
 from services.agent import bots, inbox, live_turns
 from services.agent import tools as agent_tools
+from services.agent.commands import engine as command_engine
 from services.agent.commands import levels, rules, sandbox, settings
 from services.agent.tools import ToolContext
 
@@ -79,6 +80,35 @@ class TestTheLevels:
 
 
 @pytest.mark.usefixtures("store")
+class TestApproveForMe:
+    @pytest.mark.parametrize(
+        ("kind", "version", "level"),
+        [
+            ("claude_code", "2.1.345", "auto"),
+            ("claude_code", "2.1.400", "auto"),
+            ("claude_code", "2.1.300", "ask"),
+            ("claude_code", None, "ask"),
+            ("codex", "0.174.0", "auto"),
+            ("codex", "0.169.0", "ask"),
+        ],
+    )
+    def test_an_engine_older_than_the_one_checked_asks(
+        self, monkeypatch: pytest.MonkeyPatch, kind: str, version: str | None, level: str
+    ) -> None:
+        monkeypatch.setattr(command_engine, "installed_version", lambda _kind: version)
+        grant = levels.CommandGrant(level="auto", folder="/x", bot_id=None, bot_name="b")
+
+        assert command_engine.engine_grant(grant, kind).level == level
+
+    def test_other_levels_are_kept_whatever_the_version(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(command_engine, "installed_version", lambda _kind: None)
+        for level in ("ask", "full"):
+            grant = levels.CommandGrant(level=level, folder="/x", bot_id=None, bot_name="b")
+            assert command_engine.engine_grant(grant, "claude_code") is grant
+
+
 class TestTheSetting:
     def test_commands_are_off_for_a_new_bot_and_the_built_in_bot(self) -> None:
         bot_id = new_bot()

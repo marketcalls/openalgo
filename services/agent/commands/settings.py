@@ -49,8 +49,9 @@ LEVEL_LABELS: Mapping[str, str] = {
 LEVEL_HINTS: Mapping[str, str] = {
     "ask": "Asks you before each command. A command you saved with Always allow runs without "
     "asking.",
-    "auto": "Claude Code and Codex let their own reviewer approve routine commands and ask you "
-    "about the rest. An API model has no reviewer, so it asks you as with Ask for approval.",
+    "auto": "Claude Code (2.1.345 or later) and Codex (0.174.0 or later) let their own reviewer "
+    "approve routine commands and ask you about the rest. An older engine, and an API model, "
+    "ask you as with Ask for approval.",
     "full": "Runs every command without asking.",
 }
 #: SECURITY: the known open risk, shown on the switch and on Full access

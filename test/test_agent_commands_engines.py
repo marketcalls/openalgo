@@ -32,6 +32,7 @@ import blueprints.agent as agent_routes
 from database import agent_commands_db
 from limiter import limiter
 from services.agent import builder
+from services.agent.commands import engine as command_engine
 from services.agent.commands import rules, sandbox, settings
 from services.agent.engines import approvals, bridge_host, discovery
 from services.agent.engines import chat as engine_chat
@@ -287,8 +288,17 @@ class TestFullAccess:
 class TestAsking:
     @pytest.mark.parametrize("level", ["ask", "auto"])
     def test_a_card_is_answered_once_and_the_command_runs(
-        self, app: Any, engines: Any, kind: str, work: Path, tmp_path: Path, level: str
+        self,
+        app: Any,
+        engines: Any,
+        kind: str,
+        work: Path,
+        tmp_path: Path,
+        level: str,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
+        checked = command_engine.REVIEWER_FROM[kind]
+        monkeypatch.setattr(command_engine, "installed_version", lambda _kind: checked)
         model = ready(app, kind)
         commands_at(level, work)
         noted = tmp_path / "ran.txt"
@@ -313,6 +323,35 @@ class TestAsking:
             assert (started["approvalPolicy"], started["approvalsReviewer"]) == policy
             assert started["sandboxPolicy"]["type"] == "workspaceWrite"
             assert started["sandboxPolicy"]["writableRoots"] == [str(work)]
+
+    def test_approve_for_me_asks_on_an_engine_older_than_the_one_checked(
+        self,
+        app: Any,
+        engines: Any,
+        kind: str,
+        work: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(command_engine, "installed_version", lambda _kind: "0.0.1")
+        model = ready(app, kind)
+        commands_at("auto", work)
+        noted = tmp_path / "ran.txt"
+        knobs(engines, kind, noted, turn="run-command")
+
+        frames = stream(app, model, {"decision": "allow"})
+
+        (card,) = cards(frames)
+        assert card["args"]["level"] == "ask"
+        assert agent_commands_db.list_runs(USER, None, 5)[0]["level"] == "ask"
+        if kind == "claude_code":
+            assert after(argv(engines), "--permission-mode") == "default"
+        else:
+            started = codex_sent(engines, "turn/start")
+            assert (started["approvalPolicy"], started["approvalsReviewer"]) == (
+                "untrusted",
+                "user",
+            )
 
     def test_a_denied_command_does_not_run_and_is_recorded(
         self, app: Any, engines: Any, kind: str, work: Path, tmp_path: Path

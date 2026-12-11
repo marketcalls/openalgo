@@ -182,7 +182,6 @@ interface WorkFolderProps {
 
 function WorkFolder({ settings, saving, onSave }: WorkFolderProps) {
   const [draft, setDraft] = useState<string | null>(null)
-  const editing = draft !== null
   return (
     <Card label="Work folder">
       <div className={cn(ROW, 'items-start')}>
@@ -194,7 +193,7 @@ function WorkFolder({ settings, saving, onSave }: WorkFolderProps) {
           hint={settings.own_folder ? 'Its own folder' : 'A folder you chose'}
         />
       </div>
-      {editing ? (
+      {draft !== null ? (
         <form
           className="flex flex-col gap-2 px-3.5 py-3"
           onSubmit={(event) => {

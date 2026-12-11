@@ -15,9 +15,9 @@ fix, live in [docs/releases](releases/).
   built-in bot, which also answers the /trading Assistant panel, is off too.
 - **Four levels.** Ask for approval; Always allow this command (saved exact
   commands, per bot, model kind and folder, with no prefixes or wildcards);
-  Approve for me (the engine's own reviewer on Claude Code and Codex, which
-  asks you when it cannot decide; an API model asks you); Full access, which
-  is where the switch starts. A chat can use another level than its bot.
+  Approve for me (the engine's own reviewer on Claude Code 2.1.345 and Codex
+  0.174.0 or later, which asks you when it cannot decide; an older engine and
+  an API model ask you); Full access, which is where the switch starts. A chat can use another level than its bot.
 - **Every model kind.** Claude Code gets its Bash tool, with the level as its
   permission mode and its questions sent to you as cards. Codex gets its shell
   with a matching sandbox and approval policy, and starts in the bot's work
