@@ -18,6 +18,10 @@ export function routineRun(values: Partial<RoutineRun> = {}): RoutineRun {
     errors: null,
     duration_ms: null,
     orders: [],
+    report: 'posted',
+    report_to: 12,
+    finished_at: '2026-12-07T03:51:10+00:00',
+    sent: {},
     created_at: '2026-12-07T03:50:02+00:00',
     ...values,
   }
@@ -55,6 +59,8 @@ export function routine(id: number, values: Partial<Routine> = {}): Routine {
     ai_runs_today: 1,
     runs_left: null,
     failures: 0,
+    delivery_error: null,
+    delivery_failed_at: null,
     described: 'Weekdays at 09:20 IST, on trading days',
     next_at: '2026-12-08T03:50:00+00:00',
     next_runs: [
@@ -65,6 +71,7 @@ export function routine(id: number, values: Partial<Routine> = {}): Routine {
     done: false,
     waiting: false,
     runs_per_day: 1,
+    reports_apart: false,
     undo: null,
     last_run: routineRun(),
     created_at: '2026-12-01T00:00:00+00:00',

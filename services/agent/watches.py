@@ -30,6 +30,7 @@ NOTE_CHARS = 500
 DEFAULT_DAYS = 7
 MAX_DAYS = 30
 SECTION_KEY = "watches"
+PAUSED_MARK = " (paused by the trader: not checked until they resume it)"
 
 Pair = tuple[str, str]
 #: Reads ``(symbol, exchange)`` prices for a trader; a pair it could not price is left out.
@@ -101,11 +102,11 @@ def checked_note(note: str) -> str:
 
 
 def section(conversation_id: int | None, user_id: str | None) -> prompts.PromptSection | None:
-    """The chat's watches still watching, so the bot knows what it already set."""
+    """The chat's watches still on, a paused one marked, so the bot knows what it already set."""
     if conversation_id is None or not user_id:
         return None
     rows = agent_db.watches_of(conversation_id, user_id) or []
-    watching = [row for row in rows if row["status"] == "watching"]
+    watching = [row for row in rows if row["status"] in agent_db.WATCH_ACTIVE]
     if not watching:
         return None
     return prompts.PromptSection(
@@ -126,6 +127,8 @@ def section(conversation_id: int | None, user_id: str | None) -> prompts.PromptS
 
 def _line(row: Mapping[str, object]) -> str:
     until = check_backs.label(check_backs.stored_time(str(row["expires_at"])))
+    if row["status"] == "paused":
+        until += PAUSED_MARK
     if row["orderid"]:
         text = f"- #{row['id']} order {row['orderid']} ({row['symbol']}, {row['exchange']})"
         return f"{text}, until it ends or {until}: {row['note']}"

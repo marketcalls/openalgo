@@ -45,12 +45,14 @@ function listen(client: QueryClient) {
     },
     bots: () => void client.invalidateQueries({ queryKey: agentQueryKeys.bots() }),
     checkBacks: (payload?: { conversation_id?: unknown }) => {
+      void client.invalidateQueries({ queryKey: agentQueryKeys.activeCheckBacks() })
       if (typeof payload?.conversation_id !== 'number') return
       void client.invalidateQueries({
         queryKey: agentQueryKeys.checkBacks(payload.conversation_id),
       })
     },
     watches: (payload?: { conversation_id?: unknown }) => {
+      void client.invalidateQueries({ queryKey: agentQueryKeys.activeWatches() })
       if (typeof payload?.conversation_id !== 'number') return
       void client.invalidateQueries({ queryKey: agentQueryKeys.watches(payload.conversation_id) })
     },

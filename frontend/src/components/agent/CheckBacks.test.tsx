@@ -10,6 +10,7 @@ function checkBack(id: number, values: Partial<CheckBack> = {}): CheckBack {
   return {
     id,
     conversation_id: 7,
+    bot_id: null,
     note: 'Has NIFTY held 24000?',
     due_at: '2026-12-07T05:00:00+00:00',
     status: 'pending',
@@ -20,6 +21,21 @@ function checkBack(id: number, values: Partial<CheckBack> = {}): CheckBack {
 }
 
 describe('CheckBacks', () => {
+  it('says a paused check-back does not start, and where to resume it', () => {
+    render(
+      <CheckBacks
+        items={[checkBack(1, { status: 'paused' })]}
+        error={null}
+        botName="Desk"
+        onCancel={vi.fn()}
+      />
+    )
+
+    expect(screen.getByRole('region', { name: 'Check-backs' })).toHaveTextContent(
+      'Paused, does not start until resumed on the Automations page (due Mon 7 Dec, 10:30 IST): Has NIFTY held 24000?'
+    )
+  })
+
   it('says when the bot comes back and what for, and cancels one', async () => {
     const onCancel = vi.fn()
     render(<CheckBacks items={[checkBack(1)]} error={null} botName="Desk" onCancel={onCancel} />)

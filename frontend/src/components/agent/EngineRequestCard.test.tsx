@@ -356,6 +356,30 @@ describe('a routine request from an engine', () => {
     expect(screen.getByText(ORDERS_ON)).toBeInTheDocument()
     expect(screen.queryByText(LIVE_WARNING)).toBeNull()
   })
+
+  it('shows a delete with the routine as stored and its bot, under its own headline', () => {
+    renderCard(
+      engineRequest({
+        kind: 'confirmation',
+        tool: 'routine_delete',
+        args: {
+          routine: 5,
+          name: 'NHPC quote',
+          bot: 'mossbot',
+          kind: 'ai',
+          when: 'Weekdays at 09:20 IST',
+          task: 'Quote NHPC',
+        },
+        summary: 'Delete routine #5: NHPC quote.',
+      })
+    )
+
+    expect(screen.getByText('Delete routine #5: NHPC quote')).toBeInTheDocument()
+    expect(screen.queryByText('Delete routine #5: NHPC quote.')).toBeNull()
+    expect(screen.getByText('mossbot')).toBeInTheDocument()
+    expect(screen.getByText(/its run history goes with it/)).toBeInTheDocument()
+    expect(screen.queryByText(LIVE_WARNING)).toBeNull()
+  })
 })
 
 describe('the engine request card in Analyzer mode', () => {

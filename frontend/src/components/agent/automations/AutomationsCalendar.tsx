@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { type CSSProperties, type ReactNode, useState } from 'react'
-import type { Routine, RoutineBotRef, RoutineCalendarDay } from '@/api/agent'
+import type { Routine, RoutineCalendarDay, RoutineScope } from '@/api/agent'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -34,7 +34,7 @@ const TINTS = [
 const SKIPPED = 'border-dashed border-l-muted-foreground/50 bg-muted/60 text-muted-foreground'
 
 interface AutomationsCalendarProps {
-  bot: RoutineBotRef
+  bot: RoutineScope
   routines: readonly Routine[]
   onOpen: (routine: Routine) => void
   now?: Date

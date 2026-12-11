@@ -72,6 +72,13 @@ def turn_ended(conversation_id: int) -> None:
     publish(CONVERSATIONS, {"conversation_id": conversation_id, "running": False})
 
 
+def report_written(conversation_id: int) -> None:
+    """A routine's report was written into a chat, which a page showing it loads again."""
+    publish(
+        CONVERSATIONS, {"conversation_id": conversation_id, "running": False, "written": "report"}
+    )
+
+
 def engines_checked() -> None:
     publish(ENGINES)
 

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { routine } from '@/test/automationFixtures'
+import { routine, routineRun } from '@/test/automationFixtures'
 import {
   addDays,
+  automationsPath,
   botOfAddress,
+  botOfRoutine,
   dayName,
   hasNextWeek,
   hourSpan,
@@ -12,6 +14,8 @@ import {
   mondayOf,
   ordered,
   rangeLabel,
+  reportLines,
+  reportWords,
   ruleLine,
   stateOf,
   statusLine,
@@ -125,11 +129,16 @@ describe('automations', () => {
     ).toEqual({ first: 7, last: 23 })
   })
 
-  it('reads the bot an address names', () => {
-    expect(botOfAddress(undefined)).toBe('builtin')
+  it('reads whose automations an address names, every bot when it names none', () => {
+    expect(botOfAddress(undefined)).toBe('all')
+    expect(botOfAddress('all')).toBe('all')
     expect(botOfAddress('builtin')).toBe('builtin')
     expect(botOfAddress('7')).toBe(7)
     expect(botOfAddress('seven')).toBeNull()
+    expect(automationsPath('all')).toBe('/agent/automations/all')
+    expect(automationsPath(7)).toBe('/agent/automations/7')
+    expect(botOfRoutine(routine(1, { bot_id: null }))).toBe('builtin')
+    expect(botOfRoutine(routine(1, { bot_id: 7 }))).toBe(7)
   })
 
   it('names what runs in the list, and a code routine that places orders', () => {
@@ -152,5 +161,36 @@ describe('automations', () => {
 
   it('names a code or check change that undo puts back', () => {
     expect(undoneFields(['code', 'check_spec', 'approved_code'])).toBe('its code and check')
+  })
+
+  it('says how a run reported and how each channel took it, a quiet run as nothing new', () => {
+    expect(reportLines(routineRun({ report: 'quiet' }))).toEqual([
+      { text: 'Checked, nothing new', failed: false },
+    ])
+    expect(
+      reportLines(
+        routineRun({
+          report: 'posted',
+          sent: { telegram: 'delivered', slack: 'Slack refused the message.' },
+        })
+      )
+    ).toEqual([
+      { text: 'Reported in the chat', failed: false },
+      { text: 'Sent to Telegram', failed: false },
+      { text: 'Not sent to Slack: Slack refused the message.', failed: true },
+    ])
+    expect(reportLines(routineRun({ report: 'none' }))).toEqual([])
+  })
+
+  it('says where results go: its results chat when it reports apart, and the channels', () => {
+    expect(reportWords(routine(1))).toEqual(["Reports to the bot's chat", 'Sends nowhere else'])
+    expect(
+      reportWords(
+        routine(2, {
+          reports_apart: true,
+          options: { web_search: true, trading_enabled: false, send_to: ['whatsapp', 'discord'] },
+        })
+      )
+    ).toEqual(['Reports to its results chat', 'Also sends to WhatsApp, Discord'])
   })
 })

@@ -8,10 +8,11 @@ and is tried on the next tick.
 
 - A code run (``routine_code``) calls OpenAlgo's API with a key of its own
   that ends with it (``routine_keys``). What it prints, with its order calls,
-  is delivered in a chat of the run's own under the bot, a line in the inbox,
-  and the bot's alert channels. A run that prints nothing and makes no order
-  call is recorded quietly and delivers nothing; a run that fails after an
-  order call still delivers its order calls.
+  is kept in a chat of the run's own under the bot and reported into the bot's
+  chat and the routine's "Also send to" channels (``reports``), read by its
+  last line as an AI run's answer is (``NOTHING NEW`` stays quiet). A run that
+  prints nothing and makes no order call is recorded quietly and delivers
+  nothing; a run that fails after an order call still keeps its order calls.
 - A check runs its Python, or reads its page (``routine_pages``). One that
   finds nothing is recorded quietly; one that finds something wakes the bot
   with the task and the findings, as a turn of the routine that the daily
@@ -25,10 +26,11 @@ its own: its orders wait for the trader, as a webhook's do.
 
 Quiet runs one after another share a row. A run that fails (an exit code
 other than 0, its time limit, its output or memory cap, a page that cannot be
-read) is recorded failed with why. The trader is told once, when
-:data:`FAILURES_TOLD` runs in a row have failed, and a run that goes well
-starts the count again; the clock spaces out a routine's runs after three
-failures in a row, as for any routine.
+read) is recorded failed with why. The Inbox opens the routine's one failure
+item when :data:`FAILURES_TOLD` runs in a row have failed and keeps it up to
+date after that; a run that goes well settles it and starts the count again.
+The clock spaces out a routine's runs after three failures in a row, as for
+any routine.
 """
 
 from __future__ import annotations
@@ -49,6 +51,7 @@ from services.agent import (
     events,
     inbox,
     page_reader,
+    reports,
     routine_code,
     routine_keys,
     routine_kinds,
@@ -167,19 +170,22 @@ def _code(run: routines.Run, held: agent_db.RoutineWork, now: datetime) -> None:
     )
     if not outcome.ok:
         reason = outcome.failure()
-        chat = (
-            _deliver(run, answer(outcome.output, report.orders, reason)) if report.orders else None
-        )
+        told = answer(outcome.output, report.orders, reason) if report.orders else ""
+        chat = _deliver(run, told) if told else None
         _failed(run, reason, report, now, conversation_id=chat)
+        _report(chat, told)
         return
     if not outcome.output.strip() and not report.orders:
         _quiet(run, PRINTED_NOTHING, report, now)
         return
     late_note = refusal if refusal == routine_kinds.late_refusal(late) else ""
-    chat = _deliver(run, answer(outcome.output, report.orders, late_note))
+    said = answer(outcome.output, report.orders, late_note)
+    chat = _deliver(run, said)
     agent_db.settle_routine_run(
         run.id, run.routine_id, "ran", conversation_id=chat, started_at=now, report=report
     )
+    inbox.routine_recovered(run.routine_id)
+    _report(chat, said)
     _spent(run)
 
 
@@ -267,7 +273,7 @@ def handed(run: routines.Run) -> dict[str, Any]:
 
 
 def answer(output: str, orders: tuple[dict[str, Any], ...], note: str = "") -> str:
-    """What a code run's chat and inbox line say: what it printed, its order calls, then a note."""
+    """What a code run's chat and its report say: what it printed, its order calls, then a note."""
     parts = [output.strip()] if output.strip() else []
     if orders:
         parts.append("Order calls:\n" + "\n".join(f"- {order_line(order)}" for order in orders))
@@ -300,9 +306,13 @@ def _opening(run: routines.Run) -> str:
 
 
 def _deliver(run: routines.Run, text: str) -> int | None:
-    """Open the run's chat with what it said, as the routine's outside text, and leave its inbox line."""
+    """Open the run's chat with what it said, as the routine's outside text; its id."""
     chat, error = agent_db.create_conversation(
-        run.user_id, title=routines.chat_title(run.name, run.scheduled_for), bot_id=run.bot_id
+        run.user_id,
+        title=routines.chat_title(run.name, run.scheduled_for),
+        bot_id=run.bot_id,
+        kind="run",
+        routine_id=run.routine_id,
     )
     if chat is None:
         logger.warning("Could not open the chat of run %s: %s", run.id, error)
@@ -310,9 +320,17 @@ def _deliver(run: routines.Run, text: str) -> int | None:
     opening = _opening(run)
     said = wrap_outside_event(CODE_OUTPUT, text, routine=run.name)
     agent_db.add_message(chat["id"], "user", f"{opening}\n\n{said}", origin=routines.ORIGIN)
-    inbox.turn_ended(run.user_id, chat["id"], routines.ORIGIN, opening, paused=False, answer=text)
     events.turn_ended(chat["id"])
     return int(chat["id"])
+
+
+def _report(chat: int | None, text: str) -> None:
+    """Report a code run's printed text into the bot's chat, as an AI run's answer is."""
+    if chat is None:
+        return
+    run = agent_db.run_of_chat(chat)
+    if run is not None:
+        reports.report(run, reports.read(text))
 
 
 def _wake(
@@ -336,6 +354,7 @@ def _quiet(run: routines.Run, outcome: str, report: agent_db.RunReport, now: dat
     agent_db.settle_routine_run(
         run.id, run.routine_id, "ran", outcome=outcome, started_at=now, report=report
     )
+    inbox.routine_recovered(run.routine_id)
     agent_db.fold_quiet_run(run.id, run.routine_id)
     _spent(run)
 
@@ -357,15 +376,8 @@ def _failed(
         started_at=now,
         report=report,
     )
-    if failures == FAILURES_TOLD:
-        inbox.start_failed(
-            run.user_id,
-            None,
-            routines.ORIGIN,
-            routines.chat_title(run.name, run.scheduled_for),
-            f"It failed {failures} times in a row. The last time: {reason}",
-            bot_id=run.bot_id,
-        )
+    if failures >= FAILURES_TOLD:
+        inbox.routine_failed(run.user_id, run.bot_id, run.routine_id, run.name, reason, failures)
     _spent(run)
 
 

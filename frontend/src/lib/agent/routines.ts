@@ -5,9 +5,11 @@ import {
   agentQueryKeys,
   createRoutine,
   deleteRoutine,
+  listReportChannels,
   listRoutineRuns,
   listRoutines,
   previewSchedule,
+  type ReportChannel,
   type Routine,
   type RoutineBotRef,
   type RoutineEventName,
@@ -16,6 +18,7 @@ import {
   type RoutineRunStatus,
   type RoutineSchedule,
   type RoutineScheduleWords,
+  type RoutineScope,
   type RoutineValues,
   replaceRoutineAddress,
   routineCalendar,
@@ -130,8 +133,20 @@ export function useSchedulePreview(schedule: ScheduleAsked | null): SchedulePrev
 const NONE: Routine[] = []
 const NO_RUNS: RoutineRun[] = []
 
-function routinesQuery(bot: RoutineBotRef) {
-  return { queryKey: agentQueryKeys.botRoutines(bot), queryFn: () => listRoutines(bot) }
+function routinesQuery(scope: RoutineScope) {
+  return { queryKey: agentQueryKeys.botRoutines(scope), queryFn: () => listRoutines(scope) }
+}
+
+/** How many automations each bot has, by bot; null until they are read. */
+export function useRoutineCounts(enabled: boolean): ReadonlyMap<RoutineBotRef, number> | null {
+  const { data } = useQuery({ ...routinesQuery('all'), enabled })
+  if (!data) return null
+  const counts = new Map<RoutineBotRef, number>()
+  for (const routine of data) {
+    const bot = routine.bot_id ?? 'builtin'
+    counts.set(bot, (counts.get(bot) ?? 0) + 1)
+  }
+  return counts
 }
 
 /** How many of a bot's routines are on; null until they are read. */
@@ -153,11 +168,22 @@ export function useRoutineRuns(id: number) {
   }
 }
 
-/** Where a bot's scheduled routines fall on `days` IST days from `start`. */
-export function useRoutineCalendar(bot: RoutineBotRef, start: string, days: number) {
+const NO_CHANNELS: ReportChannel[] = []
+
+/** The channels set up now, which a routine's "Also send to" may choose. */
+export function useReportChannels(): ReportChannel[] {
+  const channels = useQuery({
+    queryKey: agentQueryKeys.reportChannels(),
+    queryFn: listReportChannels,
+  })
+  return channels.data ?? NO_CHANNELS
+}
+
+/** Where a bot's scheduled routines, or every bot's, fall on `days` IST days from `start`. */
+export function useRoutineCalendar(scope: RoutineScope, start: string, days: number) {
   const calendar = useQuery({
-    queryKey: agentQueryKeys.routineCalendar(bot, start, days),
-    queryFn: () => routineCalendar(bot, start, days),
+    queryKey: agentQueryKeys.routineCalendar(scope, start, days),
+    queryFn: () => routineCalendar(scope, start, days),
     placeholderData: keepPreviousData,
   })
   return {
@@ -175,6 +201,9 @@ interface SaveHandlers {
   onError: (message: string) => void
 }
 
+/** What a save writes: changes to a routine, or a new one for a bot. */
+export type SaveTarget = { routine: Routine } | { bot: RoutineBotRef }
+
 export interface UseRoutinesResult {
   items: Routine[]
   loading: boolean
@@ -188,8 +217,8 @@ export interface UseRoutinesResult {
   /** Whether a change to the routine's switch is on its way. */
   switching: (routine: Routine) => boolean
   setEnabled: (routine: Routine, enabled: boolean) => void
-  remove: (routine: Routine, onDone: () => void) => void
-  save: (routine: Routine | null, values: RoutineValues, handlers: SaveHandlers) => void
+  remove: (routine: Routine, onDone?: () => void) => void
+  save: (target: SaveTarget, values: RoutineValues, handlers: SaveHandlers) => void
   saving: boolean
   undo: (routine: Routine) => void
   undoing: number | null
@@ -199,12 +228,12 @@ export interface UseRoutinesResult {
   replacing: number | null
 }
 
-/** A bot's routines, kept current by the `agent_routines` event. */
-export function useRoutines(bot: RoutineBotRef): UseRoutinesResult {
+/** A bot's routines, or every bot's, kept current by the `agent_routines` event. */
+export function useRoutines(scope: RoutineScope): UseRoutinesResult {
   const client = useQueryClient()
   const [refusals, setRefusals] = useState<Readonly<Record<number, string>>>({})
   const [asked, setAsked] = useState<Readonly<Record<number, boolean>>>({})
-  const listing = useQuery(routinesQuery(bot))
+  const listing = useQuery(routinesQuery(scope))
   const refresh = () => client.invalidateQueries({ queryKey: agentQueryKeys.routines() })
   const clear = (routine: Routine) => setRefusals(({ [routine.id]: _gone, ...rest }) => rest)
   const refused = (fallback: string) => (failure: unknown, routine: Routine) =>
@@ -231,8 +260,10 @@ export function useRoutines(bot: RoutineBotRef): UseRoutinesResult {
     onSettled: refresh,
   })
   const store = useMutation({
-    mutationFn: ({ routine, values }: { routine: Routine | null; values: RoutineValues }) =>
-      routine ? updateRoutine(routine.id, values) : createRoutine(bot, values),
+    mutationFn: ({ target, values }: { target: SaveTarget; values: RoutineValues }) =>
+      'routine' in target
+        ? updateRoutine(target.routine.id, values)
+        : createRoutine(target.bot, values),
     onSettled: refresh,
   })
   const restore = useMutation({
@@ -268,9 +299,9 @@ export function useRoutines(bot: RoutineBotRef): UseRoutinesResult {
       if (!(routine.id in asked)) toggle.mutate({ routine, enabled })
     },
     remove: (routine, onDone) => drop.mutate(routine, { onSuccess: onDone }),
-    save: (routine, values, { onSaved, onError }) =>
+    save: (target, values, { onSaved, onError }) =>
       store.mutate(
-        { routine, values },
+        { target, values },
         {
           onSuccess: onSaved,
           onError: (failure) => onError(agentErrorMessage(failure, 'Could not save it')),

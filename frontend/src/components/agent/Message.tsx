@@ -57,17 +57,24 @@
 import { ChevronRight, Clock, Eye, type LucideIcon, Repeat2 } from 'lucide-react'
 import { type ComponentProps, Fragment, memo, useCallback, useMemo, useState } from 'react'
 import Markdown, { type Components, type ExtraProps } from 'react-markdown'
+import { Link } from 'react-router'
 import remarkGfm from 'remark-gfm'
 import type { ConfirmRequirement, MessageOrigin } from '@/api/agent'
 import { isMcpActionRequirement } from '@/api/agentMcp'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
-import { isRoutineCodeRequirement, isRoutineResumeRequirement } from '@/lib/agent/automations'
-import { isSaveTool } from '@/lib/agent/saves'
+import {
+  isRoutineCodeRequirement,
+  isRoutineDeleteRequirement,
+  isRoutineResumeRequirement,
+} from '@/lib/agent/automations'
 import type { AgentEngineRequest } from '@/lib/agent/engineRequests'
+import { istTime } from '@/lib/agent/istTime'
 import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
 import { turnMedia } from '@/lib/agent/media'
 import { CODE_OUTPUT, openingParts } from '@/lib/agent/openings'
+import type { AgentReport } from '@/lib/agent/reports'
+import { isSaveTool } from '@/lib/agent/saves'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { cn } from '@/lib/utils'
@@ -82,7 +89,11 @@ import { MediaItems } from './MediaItems'
 import { MessageActions } from './MessageActions'
 import { MessageEditor } from './MessageEditor'
 import { QuestionCard } from './QuestionCard'
-import { RoutineCodeRequest, RoutineResumeRequest } from './RoutineCodeRequest'
+import {
+  RoutineCodeRequest,
+  RoutineDeleteRequest,
+  RoutineResumeRequest,
+} from './RoutineCodeRequest'
 import { SaveRequest } from './SaveRequest'
 import { ToolTimeline } from './ToolTimeline'
 import { UsageBadge } from './UsageBadge'
@@ -460,6 +471,12 @@ function PendingConfirm({
               args={requirement.args ?? {}}
               missing={requirement.missing ?? []}
             />
+          ) : isRoutineDeleteRequirement(requirement) ? (
+            <RoutineDeleteRequest
+              key={requirement.id || requirement.tool_call_id}
+              args={requirement.args ?? {}}
+              missing={requirement.missing ?? []}
+            />
           ) : isSaveTool(requirement.tool_name) ? (
             <SaveRequest
               key={requirement.id || requirement.tool_call_id}
@@ -486,6 +503,25 @@ function PendingConfirm({
         </Button>
       </div>
     </div>
+  )
+}
+
+/** Which routine a report came from and when its run finished, with a link to the run. */
+function ReportCaption({ report }: { report: AgentReport | null }) {
+  if (!report) return null
+  return (
+    <p
+      className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground"
+      data-testid="report-caption"
+    >
+      <span className="font-medium text-foreground">{report.routine}</span>
+      {report.at ? <span>{istTime(report.at)}</span> : null}
+      {report.runChat !== null ? (
+        <Link to={`/agent/c/${report.runChat}`} className="underline underline-offset-4">
+          See run
+        </Link>
+      ) : null}
+    </p>
   )
 }
 
@@ -651,6 +687,7 @@ export const Message = memo(function Message({
 
   return (
     <div className={cn('group space-y-3', className)} data-message-id={message.id}>
+      <ReportCaption report={message.report} />
       {message.compaction?.by === 'engine' && <EngineCompactionNote />}
       {message.reasoning && <Reasoning text={message.reasoning} />}
       {message.tools.length > 0 && <ToolTimeline tools={message.tools} live={message.streaming} />}

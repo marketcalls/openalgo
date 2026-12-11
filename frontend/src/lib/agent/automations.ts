@@ -1,11 +1,13 @@
 import type {
   ConfirmRequirement,
+  ReportChannel,
   Routine,
   RoutineBotRef,
   RoutineCalendarDay,
   RoutineOrderCall,
   RoutineRun,
   RoutineRunKind,
+  RoutineScope,
 } from '@/api/agent'
 import { formatDateTimeIst } from '@/lib/trading/format'
 import {
@@ -17,15 +19,45 @@ import {
   reachedLimit,
 } from './routines'
 
-/** The Automations page of a bot. */
-export function automationsPath(bot: RoutineBotRef): string {
-  return `/agent/automations/${bot}`
+/** The Automations page of a bot, or of every bot for `all`. */
+export function automationsPath(scope: RoutineScope): string {
+  return `/agent/automations/${scope}`
 }
 
-/** The bot an address names: `builtin`, a bot's id, or null for neither. */
-export function botOfAddress(raw: string | undefined): RoutineBotRef | null {
-  if (raw === undefined || raw === 'builtin') return 'builtin'
+/** Whose automations an address names: `all` when it names none, `builtin`, a bot's id, or null. */
+export function botOfAddress(raw: string | undefined): RoutineScope | null {
+  if (raw === undefined || raw === 'all') return 'all'
+  if (raw === 'builtin') return 'builtin'
   return /^\d+$/.test(raw) ? Number(raw) : null
+}
+
+/** The bot a routine belongs to, as routine routes name it. */
+export function botOfRoutine(routine: Pick<Routine, 'bot_id'>): RoutineBotRef {
+  return routine.bot_id ?? 'builtin'
+}
+
+/** Routines grouped by their bot, the bots in `order` first and any other after, each group in list order. */
+export function groupByBot(
+  routines: readonly Routine[],
+  order: readonly RoutineBotRef[]
+): { bot: RoutineBotRef; routines: Routine[] }[] {
+  const groups = new Map<RoutineBotRef, Routine[]>()
+  for (const routine of routines) {
+    const bot = botOfRoutine(routine)
+    groups.set(bot, [...(groups.get(bot) ?? []), routine])
+  }
+  const rank = (bot: RoutineBotRef) => {
+    const at = order.indexOf(bot)
+    return at === -1 ? order.length : at
+  }
+  return [...groups.entries()]
+    .sort(([first], [second]) => rank(first) - rank(second))
+    .map(([bot, listed]) => ({ bot, routines: listed }))
+}
+
+/** "1 automation", "3 automations". */
+export function automationCount(count: number): string {
+  return `${count} automation${count === 1 ? '' : 's'}`
 }
 
 /**
@@ -133,6 +165,59 @@ export function runLine(run: RoutineRun): string {
   const status =
     run.times > 1 ? `${RUN_STATUS[run.status]} ${run.times} times in a row` : RUN_STATUS[run.status]
   return `${status}, ${istWhen(run.scheduled_for)}${RUN_SOURCE[run.source]}`
+}
+
+/** What each "Also send to" channel is called. */
+export const CHANNEL_LABELS: Record<ReportChannel, string> = {
+  telegram: 'Telegram',
+  whatsapp: 'WhatsApp',
+  slack: 'Slack',
+  discord: 'Discord',
+}
+
+/** The channels, in the order they are offered. */
+export const REPORT_CHANNELS: readonly ReportChannel[] = [
+  'telegram',
+  'whatsapp',
+  'slack',
+  'discord',
+]
+
+const REPORT_WORDS: Record<NonNullable<RoutineRun['report']>, string | null> = {
+  quiet: 'Checked, nothing new',
+  held: 'Report waits for its chat to be free',
+  posted: 'Reported in the chat',
+  asked: 'Reported in the chat, with a question for you',
+  none: null,
+}
+
+/** How a run reported, and how each "Also send to" channel took it; empty for a run that has not. */
+export function reportLines(run: RoutineRun): { text: string; failed: boolean }[] {
+  const said = run.report ? REPORT_WORDS[run.report] : null
+  const lines = said ? [{ text: said, failed: false }] : []
+  for (const channel of REPORT_CHANNELS) {
+    const outcome = run.sent?.[channel]
+    if (outcome === undefined) continue
+    const label = CHANNEL_LABELS[channel]
+    lines.push(
+      outcome === 'delivered'
+        ? { text: `Sent to ${label}`, failed: false }
+        : { text: `Not sent to ${label}: ${outcome}`, failed: true }
+    )
+  }
+  return lines
+}
+
+/** Where a routine's results go, in words. */
+export function reportWords(routine: Routine): string[] {
+  const chosen = routine.options.send_to ?? []
+  const apart = routine.reports_apart || routine.options.report_to === 'results'
+  return [
+    apart ? 'Reports to its results chat' : "Reports to the bot's chat",
+    chosen.length > 0
+      ? `Also sends to ${chosen.map((channel) => CHANNEL_LABELS[channel]).join(', ')}`
+      : 'Sends nowhere else',
+  ]
 }
 
 /** A run that went wrong. */
@@ -317,6 +402,13 @@ export const ROUTINE_RESUME_TOOL = 'routine_resume'
 
 export function isRoutineResumeRequirement(requirement: ConfirmRequirement): boolean {
   return requirement.tool_name === ROUTINE_RESUME_TOOL
+}
+
+/** The bot's tool that deletes a routine, any bot's, only once the trader approves. */
+export const ROUTINE_DELETE_TOOL = 'routine_delete'
+
+export function isRoutineDeleteRequirement(requirement: ConfirmRequirement): boolean {
+  return requirement.tool_name === ROUTINE_DELETE_TOOL
 }
 
 /** What a routine's runs are, in a word or three. */

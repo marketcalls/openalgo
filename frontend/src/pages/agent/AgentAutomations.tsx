@@ -6,6 +6,7 @@ import { AutomationsPage, type BotChoice } from '@/components/agent/automations/
 import { Navbar } from '@/components/layout/Navbar'
 import { Button } from '@/components/ui/button'
 import { automationsPath, botOfAddress } from '@/lib/agent/automations'
+import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
 
 export default function AgentAutomations() {
   const { bot: raw } = useParams()
@@ -16,12 +17,17 @@ export default function AgentAutomations() {
     staleTime: 30_000,
   })
   const bot = botOfAddress(raw)
-  if (bot === null) return <Navigate to={automationsPath('builtin')} replace />
+  if (bot === null) return <Navigate to={automationsPath('all')} replace />
   const bots: BotChoice[] = [
-    { ref: 'builtin', name: listing.data?.builtin.name ?? 'OpenAlgo' },
-    ...(listing.data?.bots ?? [])
-      .filter((choice) => !choice.archived || choice.id === bot)
-      .map((choice) => ({ ref: choice.id, name: choice.name })),
+    { ref: 'builtin', name: listing.data?.builtin.name ?? 'OpenAlgo', color: BUILTIN_COLOR },
+    ...(listing.data?.bots ?? []).map((choice) => ({
+      ref: choice.id,
+      name: choice.name,
+      color: choice.color,
+      faceColor: choice.face_color,
+      shape: choice.shape,
+      archived: choice.archived,
+    })),
   ]
 
   return (

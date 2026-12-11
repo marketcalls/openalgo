@@ -9,6 +9,7 @@ import {
   listChannels,
   makePairingCode,
   type PairingCode,
+  setChannelEnabled,
   setChannelTrading,
   turnOnChannel,
   unpairChannel,
@@ -32,6 +33,14 @@ const TRADING_LABEL: Record<Kind, string> = {
 }
 
 const APP_NAME: Record<Kind, string> = { telegram: 'Telegram', whatsapp: 'WhatsApp' }
+
+export const TELEGRAM_ANSWER_LABEL = 'Answer in Telegram'
+export const WHATSAPP_ANSWER_LABEL = 'Answer in WhatsApp'
+
+const ANSWER_LABEL: Record<Kind, string> = {
+  telegram: TELEGRAM_ANSWER_LABEL,
+  whatsapp: WHATSAPP_ANSWER_LABEL,
+}
 
 const HOW_TO_APPROVE: Record<Kind, string> = {
   telegram: 'press Approve, in Telegram or here',
@@ -152,6 +161,7 @@ function PairedTelegram({ channel }: { channel: ChatChannel }) {
         {channel.label} talks to your bots from its private chat with OpenAlgo's Telegram bot. Send
         /unpair there, or unpair here.
       </p>
+      <AnswerSwitch kind="telegram" enabled={channel.enabled} />
       <TradingSwitch kind="telegram" trading={channel.trading} />
       <EndButton kind="telegram" label="Unpair" />
     </div>
@@ -217,6 +227,7 @@ function WhatsAppOn({ channel, running }: { channel: ChatChannel; running: boole
           .
         </p>
       )}
+      <AnswerSwitch kind="whatsapp" enabled={channel.enabled} />
       <TradingSwitch kind="whatsapp" trading={channel.trading} />
       <EndButton kind="whatsapp" label="Turn off" />
     </div>
@@ -246,6 +257,39 @@ function EndButton({ kind, label }: { kind: Kind; label: string }) {
         </p>
       ) : null}
     </>
+  )
+}
+
+/** Pause a linked app without unpairing it: each message then gets one line saying so. */
+function AnswerSwitch({ kind, enabled }: { kind: Kind; enabled: boolean }) {
+  const id = useId()
+  const queryClient = useQueryClient()
+  const save = useMutation({
+    mutationFn: (next: boolean) => setChannelEnabled(kind, next),
+    onSuccess: () => queryClient.invalidateQueries(CHANNELS),
+  })
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center gap-3">
+        <Switch
+          id={id}
+          checked={enabled}
+          disabled={save.isPending}
+          onCheckedChange={(next) => save.mutate(next)}
+        />
+        <Label htmlFor={id}>{ANSWER_LABEL[kind]}</Label>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        {enabled
+          ? `Turn off to pause your bots in ${APP_NAME[kind]} without unpairing. Each message then gets one reply saying the bot is paused.`
+          : `Paused: messages from ${APP_NAME[kind]} start nothing, and each gets one reply saying so. Turn on to answer again.`}
+      </p>
+      {save.isError ? (
+        <p role="alert" className="text-sm text-destructive">
+          {agentErrorMessage(save.error, `Could not change answering in ${APP_NAME[kind]}`)}
+        </p>
+      ) : null}
+    </div>
   )
 }
 

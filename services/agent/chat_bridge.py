@@ -23,14 +23,14 @@ from flask import Flask
 
 from database import agent_db
 from database.agent_db import ChannelAccount
-from services.agent import bots, channel_approvals, live_turns, media_store
+from services.agent import bots, channel_approvals, inbox, live_turns, media_store
 from services.agent.backtest import card as backtest_card
 from services.agent.channel_approvals import Waiting
 from services.agent.engines import approvals as engine_approvals
 from services.agent.tools import flow_gen, openscript_gen, strategy_gen
 from services.agent.tools.mcp import MCP_ACTION_TOOL
 from services.agent.tools.orders import MUTATING_TOOLS
-from services.agent.tools.routines import CODE_TOOL, RESUME_TOOL
+from services.agent.tools.routines import CODE_TOOL, DELETE_TOOL, RESUME_TOOL
 from services.agent.unattended import (
     ChannelResume,
     ChannelResumeStarter,
@@ -53,6 +53,7 @@ BUSY = "Your bot is still answering. Wait for its answer, or send /stop to stop 
 NOT_CONNECTED = "OpenAlgo is still starting. Send it again in a moment."
 NO_ANSWER = "The bot ended without an answer."
 FAILED = "OpenAlgo could not answer this message. Try again in a moment."
+PAUSED_HERE = "{bot} is paused here. Turn it back on in OpenAlgo, Agent settings, Chat apps."
 ASKS = "Your bot asks to:\n{what}\n\nApprove it?"
 LACKS = (
     "Your bot asks to:\n{what}\n\nIt lacks {missing}, so it cannot be approved. "
@@ -67,6 +68,7 @@ READ_CODE = (
     "You can deny it here."
 )
 SAVES_CODE = "Save Python code for a routine"
+DELETE_GOES = "It stops running, and its run history goes with it."
 #: Calls that save what the trader reads whole before approving: approved in OpenAlgo only.
 SAVE_TOOLS = frozenset({strategy_gen.SAVE_TOOL, openscript_gen.SAVE_TOOL, flow_gen.SAVE_TOOL})
 KIND_WORDS = {"code": "Code", "ai": "AI", "check": "Check then AI"}
@@ -107,6 +109,23 @@ class Turn:
     user_id: str
     conversation_id: int
     trading: bool
+
+
+@dataclass(frozen=True)
+class _Paused:
+    """A pairing switched off: whose, and the bot it points at."""
+
+    user_id: str
+    bot_id: int | None
+
+
+def paused_here(bot_name: str) -> str:
+    """The one line a message to a pairing switched off gets."""
+    return PAUSED_HERE.format(bot=bot_name)
+
+
+def _answers(link: dict[str, Any]) -> bool:
+    return link.get("enabled") is True
 
 
 @dataclass
@@ -211,6 +230,9 @@ def _call_line(tool: str, args: dict[str, Any]) -> Shown:
     if tool == RESUME_TOOL:
         line = _resume_line(args)
         return Shown(line, whole=len(line) <= ARGS_CHARS)
+    if tool == DELETE_TOOL:
+        line = _delete_line(args)
+        return Shown(line, whole=len(line) <= ARGS_CHARS)
     if tool == CODE_TOOL:
         name = str(args.get("name") or "").strip()
         number = args.get("routine")
@@ -242,6 +264,22 @@ def _resume_line(args: dict[str, Any]) -> str:
     orders = str(args.get("orders") or "").strip()
     if orders:
         lines.append(orders)
+    return "\n".join(lines)
+
+
+def _delete_line(args: dict[str, Any]) -> str:
+    """A delete as its card shows it; the server wrote all of it but the number."""
+    name = str(args.get("name") or "").strip()
+    kind = str(args.get("kind") or "")
+    fields = (
+        ("Bot", str(args.get("bot") or "").strip()),
+        ("Kind", KIND_WORDS.get(kind, kind)),
+        ("Runs", str(args.get("when") or "").strip()),
+        ("Task", str(args.get("task") or "").strip()),
+    )
+    lines = [f"Delete routine #{args.get('routine')}" + (f": {name}" if name else "")]
+    lines.extend(f"{label}: {value}" for label, value in fields if value)
+    lines.append(DELETE_GOES)
     return "\n".join(lines)
 
 
@@ -454,8 +492,8 @@ def follow(followed: FollowedTurn, messenger: Messenger, turn: Turn) -> None:
 _pointing = threading.Lock()
 
 
-def _turn_of(account: ChannelAccount, words: str) -> Turn | None:
-    """The paired account's turn; None when it is not paired.
+def _turn_of(account: ChannelAccount, words: str) -> Turn | _Paused | None:
+    """The paired account's turn; None when it is not paired, :class:`_Paused` when it is off.
 
     One message at a time reads the pairing and opens its chat, so messages
     sent at once all go to the one chat the first of them opened.
@@ -464,6 +502,8 @@ def _turn_of(account: ChannelAccount, words: str) -> Turn | None:
         link = agent_db.channel_link(account.kind, account.external_id, account.chat_id)
         if link is None:
             return None
+        if not _answers(link):
+            return _Paused(str(link["user_id"]), link.get("bot_id"))
         return Turn(str(link["user_id"]), chat_for(link, words), bool(link.get("trading")))
 
 
@@ -491,18 +531,66 @@ def _starting_in(conversation_id: int) -> Iterator[bool]:
                 _starting.discard(conversation_id)
 
 
+@dataclass(frozen=True)
+class _Answering:
+    """A message that answers a routine report's question, in the chat the report is in."""
+
+    turn: Turn
+    item_id: int
+    request_id: str
+
+
+def _answering(account: ChannelAccount) -> _Answering | None:
+    """The report's question this message answers, claimed; None when it answers none.
+
+    The answer passes the Inbox's own checks, and may trade only when both the
+    pairing and the question's turn allow it.
+    """
+    link = agent_db.channel_link(account.kind, account.external_id, account.chat_id)
+    if link is None:
+        return None
+    user_id = str(link["user_id"])
+    request_id = channel_approvals.take_question(account.kind, user_id)
+    if request_id is None:
+        return None
+    try:
+        found = agent_db.inbox_item_of(user_id, request_id=request_id)
+        if found is None or found["kind"] != "question" or found.get("conversation_id") is None:
+            return None
+        item = inbox.check(user_id, int(found["id"]))
+    except (agent_db.InboxUnreadable, inbox.Refused):
+        return None
+    if not inbox.claim_question(item):
+        return None
+    trading = bool(link.get("trading")) and (item.get("card") or {}).get("trading") is True
+    turn = Turn(user_id, int(item["conversation_id"]), trading)
+    return _Answering(turn, int(item["id"]), request_id)
+
+
+def _not_answered(answering: _Answering | None, kind: str) -> None:
+    if answering is not None:
+        inbox.release(answering.item_id)
+        channel_approvals.hold_question(kind, answering.turn.user_id, answering.request_id)
+
+
 def answer(account: ChannelAccount, words: str, messenger: Messenger) -> None:
     """Answer one message from ``account``; a message from an account not paired is ignored.
 
-    Never raises: what went wrong is told to the trader.
+    A message that answers a routine report's question goes to the chat the
+    report is in. Never raises: what went wrong is told to the trader.
     """
     start = _connection.start
     if start is None:
         messenger.say(NOT_CONNECTED)
         return
+    answering = None
     try:
-        turn = _turn_of(account, words)
+        answering = _answering(account)
+        turn = answering.turn if answering is not None else _turn_of(account, words)
         if turn is None:
+            return
+        if isinstance(turn, _Paused):
+            messenger.say(paused_here(_name_of(turn.bot_id, turn.user_id)))
             return
         with _starting_in(turn.conversation_id) as mine:
             followed = (
@@ -510,11 +598,14 @@ def answer(account: ChannelAccount, words: str, messenger: Messenger) -> None:
                 if mine and not live_turns.busy(turn.conversation_id, turn.user_id)
                 else None
             )
+        if followed is None or followed.frames is None:
+            _not_answered(answering, account.kind)
         if followed is None:
             messenger.say(BUSY)
             return
     except Exception:
         logger.exception("Could not start a turn from %s", account.kind)
+        _not_answered(answering, account.kind)
         messenger.say(FAILED)
         return
     follow(followed, messenger, turn)
@@ -545,25 +636,31 @@ def decide(link: dict[str, Any], token: str, approve: bool, messenger: Messenger
     """Answer the call a pressed button names: what to show in place of its buttons.
 
     An engine request is answered at once, and the turn already followed goes
-    on. A paused API run is resumed, and followed to its answer.
+    on. A paused API run is resumed, and followed to its answer. A refusal says
+    why; one that may pass, such as a store that could not be read or a stream
+    slot still taken, keeps the buttons for another press. A pairing switched off
+    answers nothing, so its request waits for OpenAlgo's own page.
     """
+    if not _answers(link):
+        return paused_here(_name_of(link.get("bot_id"), str(link["user_id"])))
     waiting = channel_approvals.take(token, str(link["user_id"]))
     if waiting is None or (approve and not waiting.can_approve):
         return ENDED
     if waiting.request_id:
         try:
-            engine_approvals.answer(
-                waiting.run_id, waiting.request_id, user_id=waiting.user_id, allow=approve
-            )
-        except (engine_approvals.UnknownRequest, engine_approvals.AlreadyAnswered):
-            return ENDED
+            inbox.answer_engine(waiting.user_id, waiting.run_id, waiting.request_id, allow=approve)
+        except inbox.Refused as refused:
+            if refused.status >= 500:
+                channel_approvals.give_back(token, waiting)
+            return refused.message
         return APPROVED if approve else DENIED
-    return _resume(waiting, approve, messenger)
+    return _resume(waiting, approve, messenger, token)
 
 
-def _resume(waiting: Waiting, approve: bool, messenger: Messenger) -> str:
+def _resume(waiting: Waiting, approve: bool, messenger: Messenger, token: str) -> str:
     resume, app = _connection.resume, _connection.app
     if resume is None or app is None:
+        channel_approvals.give_back(token, waiting)
         return NOT_CONNECTED
     turn = Turn(waiting.user_id, waiting.conversation_id, waiting.trading)
     with app.app_context():
@@ -574,6 +671,8 @@ def _resume(waiting: Waiting, approve: bool, messenger: Messenger) -> str:
             turn.trading,
         )
     if followed.frames is None:
+        if followed.start.busy:
+            channel_approvals.give_back(token, waiting)
         return followed.start.reason or FAILED
     run_in_app(lambda: follow(followed, messenger, turn), "AgentChatResume")
     return APPROVED if approve else DENIED

@@ -1,7 +1,8 @@
 """Every kind of model reaches OpenAlgo's flagship capabilities, and a call draws its card.
 
 A save and a routine's code wait for the trader on every kind of model, with one
-card drawn by one view (``approval_views``); every kind reads the same skills.
+card drawn by one view (``approval_views``); every kind reads the same skills,
+and every kind asks the trader with the one question card, its turn ending there.
 
 An API chat model reaches each tool listed or behind ``call_tool``; Claude Code
 in its listing, most of it by name behind its own tool search; Codex in its
@@ -26,7 +27,7 @@ from agent_engines_harness import scratch_agent_db, wait_until
 
 from services.agent import approval_views, builder, prompts, stream, tool_directory, viz_sink
 from services.agent.engines import approvals, bridge_host, bridge_tools
-from services.agent.frames import Ui, Viz
+from services.agent.frames import Question, Ui, Viz
 from services.agent.tools import ToolContext, agno_available
 
 pytestmark = pytest.mark.skipif(not agno_available(), reason="the agno package is not installed")
@@ -88,6 +89,12 @@ CONFIRMED: dict[str, tuple[str, dict[str, Any]]] = {
         "routine_code",
         {"code": "print('the close')\n", "name": "Close", "when": "weekdays at 15:35"},
     ),
+}
+ASK_TOOL = "ask_trader"
+QUESTIONS = {
+    "questions": [
+        {"question": "Which expiry?", "options": [{"label": "Weekly"}, {"label": "Monthly"}]}
+    ]
 }
 #: The toolkit class and method of each tool that fetches market data.
 STUBBED = {
@@ -180,6 +187,10 @@ class ApiChat:
     def skills_taught(self) -> bool:
         return any(section.key == "skills" for section in builder.skill_prompt_sections("chat"))
 
+    def ends_turn_on(self, tool: str) -> bool:
+        """agno ends the run on the call's result."""
+        return bool(self.functions[tool].stop_after_tool_call)
+
 
 class EngineChat:
     """An engine's chat turn through the bridge; Claude Code defers by name, Codex does not."""
@@ -220,6 +231,12 @@ class EngineChat:
         return any(
             section.key == "skills" for section in builder.tool_prompt_sections(self.context)
         )
+
+    def ends_turn_on(self, tool: str) -> bool:
+        """After the call, the bridge refuses the rest of the turn, so the engine ends it."""
+        refused = self.client.call_tool("routine_manage", {"action": "list"})
+        said = refused["content"][0]["text"]
+        return refused["isError"] and said == bridge_host.ASKED_TEXT.format(name="routine_manage")
 
     def close(self) -> None:
         self.client.close()
@@ -271,6 +288,19 @@ def test_every_model_waits_for_the_trader_with_the_one_card_of_the_call(
     shown = model.card(tool, arguments)
 
     assert shown == approval_views.shown(tool, arguments, chat)[0], asked
+
+
+def test_every_model_asks_the_trader_with_the_one_question_card_and_its_turn_ends_there(
+    model: Any,
+) -> None:
+    assert model.reaches(ASK_TOOL)
+    ran, frames = model.call(ASK_TOOL, QUESTIONS)
+
+    assert ran
+    assert [type(frame) for frame in frames] == [Question]
+    (card,) = frames
+    assert [question["question"] for question in card.questions] == ["Which expiry?"]
+    assert model.ends_turn_on(ASK_TOOL)
 
 
 def test_every_model_reads_the_skills_it_is_taught(model: Any) -> None:

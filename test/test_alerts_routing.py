@@ -40,7 +40,7 @@ from events import (
     SmartOrderNoActionEvent,
     SplitCompletedEvent,
 )
-from events.agent_events import BOT_REPORT_TOPIC, BotReportEvent
+from events.agent_events import NEEDS_YOU_TOPIC, NeedsYouEvent
 from events.alert_events import ALERT_TOPIC, AlertRaisedEvent
 from services.alerts import router, settings
 from services.alerts.categories import ALERT_TOPICS, CATEGORY_BY_TOPIC, CATEGORY_IDS
@@ -135,7 +135,7 @@ def _placed(**fields) -> OrderPlacedEvent:
 
 
 def test_the_same_order_topics_raise_an_alert_as_before():
-    assert set(ALERT_TOPICS) == PREVIOUSLY_ALERTED | {BOT_REPORT_TOPIC}
+    assert set(ALERT_TOPICS) == PREVIOUSLY_ALERTED | {NEEDS_YOU_TOPIC}
 
 
 @pytest.mark.parametrize(
@@ -327,15 +327,15 @@ def test_one_order_event_reaches_every_channel_exactly_once(wired):
     assert {channel.received[0].category for channel in wired.channels} == {"orders_placed"}
 
 
-def test_a_bot_report_reaches_every_channel_for_its_trader(wired):
+def test_a_needs_you_ping_reaches_every_channel_for_its_trader(wired):
     wired.bus.publish(
-        BotReportEvent(username="trader", bot="Desk", kind="result", origin="watch", text="Up")
+        NeedsYouEvent(username="trader", bot="Desk", kind="approval", origin="watch", text="Buy")
     )
     _drain(wired.bus)
 
     assert [len(channel.received) for channel in wired.channels] == [1, 1, 1]
     assert {(c.received[0].category, c.received[0].username) for c in wired.channels} == {
-        ("bot_reports", "trader")
+        ("needs_you", "trader")
     }
 
 

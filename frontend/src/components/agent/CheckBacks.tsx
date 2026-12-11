@@ -41,7 +41,9 @@ function CheckBackRow({
         <span className="text-muted-foreground">
           {failed
             ? `Did not come back at ${istTime(item.due_at)}: `
-            : `${botName} comes back ${starting ? 'now' : `at ${istTime(item.due_at)}`}: `}
+            : item.status === 'paused'
+              ? `Paused, does not start until resumed on the Automations page (due ${istTime(item.due_at)}): `
+              : `${botName} comes back ${starting ? 'now' : `at ${istTime(item.due_at)}`}: `}
         </span>
         <span className="line-clamp-2 break-words">{item.note}</span>
         {item.outcome ? (

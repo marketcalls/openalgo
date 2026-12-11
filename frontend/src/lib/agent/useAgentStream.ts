@@ -56,18 +56,19 @@ import {
   withPendingEnded,
   withResolution,
 } from './engineRequests'
+import { mergeMedia, readMedia } from './media'
+import { type AgentQuestionSet, readQuestionSet } from './questions'
+import type { AgentReport } from './reports'
 import {
   type AgentChartCommand,
   type AgentFrame,
   type AgentStreamPath,
   type CompactionFrame,
-  type SteeredFrame,
   type NoticeFrame,
+  type SteeredFrame,
   streamAgentFrames,
   type UsageFrame,
 } from './stream'
-import { mergeMedia, readMedia } from './media'
-import { type AgentQuestionSet, readQuestionSet } from './questions'
 import { type AgentVizItem, OPENUI_VIZ, openUiMarkup, openUiSpec, vizItemFromFrame } from './viz'
 
 /** Fallback cadence where `requestAnimationFrame` is missing, in ms. */
@@ -169,6 +170,8 @@ export interface AgentMessage {
   backup: AgentBackup | null
   /** What the model asked the trader with `ask_trader`, in the order it asked. */
   questions: AgentQuestionSet[]
+  /** Set on a routine's report: the message is what its run found, not the bot's own reply. */
+  report: AgentReport | null
   /** Who wrote a user message the trader did not type; null for the trader's own. */
   origin: MessageOrigin | null
   /** True while the turn is still streaming into this message. */
@@ -213,6 +216,7 @@ export function createAgentMessage(
     quickModel: null,
     backup: null,
     questions: [],
+    report: null,
     origin: null,
     streaming: false,
     runId: null,

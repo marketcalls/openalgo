@@ -39,6 +39,7 @@ NAMED_BY_PROMPT: frozenset[str] = frozenset(
         "show_media",
         "get_skill_instructions",
         "get_skill_reference",
+        "show_skill_setting",
         "memory_update",
         "memory_search",
         "skill_manage",

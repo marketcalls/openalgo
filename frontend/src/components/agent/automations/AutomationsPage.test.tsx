@@ -2,13 +2,17 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
+  AutomationSwitches,
+  CheckBack,
   Routine,
   RoutineBotRef,
   RoutineCalendarDay,
   RoutineRun,
   RoutineSchedule,
   RoutineScheduleWords,
+  RoutineScope,
   RoutineValues,
+  Watch,
 } from '@/api/agent'
 import {
   EVERY_MARKET_MINUTE,
@@ -21,6 +25,9 @@ import { AutomationsPage } from './AutomationsPage'
 
 const server = vi.hoisted(() => ({
   routines: [] as Routine[],
+  /** Each scope's own listing when set; else every scope lists `routines`. */
+  byScope: null as ((scope: RoutineScope) => Routine[]) | null,
+  created: [] as Array<[RoutineBotRef, RoutineValues]>,
   listRefuse: null as string | null,
   updated: [] as Array<[number, RoutineValues]>,
   updateRefuse: null as string | null,
@@ -32,13 +39,25 @@ const server = vi.hoisted(() => ({
   calendars: [] as Array<[RoutineBotRef, string, number]>,
   calendar: [] as RoutineCalendarDay[],
   previewed: [] as Array<Partial<RoutineSchedule> | RoutineScheduleWords>,
+  switches: { paused_all: false, on: {} } as AutomationSwitches,
+  botSwitched: [] as Array<[RoutineBotRef, boolean]>,
+  pausedAll: [] as boolean[],
+  watches: [] as Watch[],
+  checkBacks: [] as CheckBack[],
+  watchPaused: [] as Array<[number, boolean]>,
+  checkBackPaused: [] as Array<[number, boolean]>,
+  watchCancelled: [] as Array<[number, number]>,
 }))
 
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
-  listRoutines: async () => {
+  listRoutines: async (scope: RoutineScope) => {
     if (server.listRefuse) throw new Error(server.listRefuse)
-    return server.routines
+    return server.byScope ? server.byScope(scope) : server.routines
+  },
+  createRoutine: async (bot: RoutineBotRef, values: RoutineValues) => {
+    server.created.push([bot, values])
+    return routine(99, { bot_id: bot === 'builtin' ? null : bot })
   },
   updateRoutine: async (id: number, values: RoutineValues) => {
     if (server.updateRefuse) throw new Error(server.updateRefuse)
@@ -67,6 +86,35 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     server.previewed.push(schedule)
     return WEEKDAYS_PREVIEW
   },
+  getAutomationSwitches: async () => server.switches,
+  setBotAutomations: async (bot: RoutineBotRef, on: boolean) => {
+    server.botSwitched.push([bot, on])
+    server.switches = { ...server.switches, on: { ...server.switches.on, [String(bot)]: on } }
+  },
+  setAutomationsPaused: async (paused: boolean) => {
+    server.pausedAll.push(paused)
+    server.switches = { ...server.switches, paused_all: paused }
+  },
+  listBotWatches: async () => server.watches,
+  listBotCheckBacks: async () => server.checkBacks,
+  setWatchPaused: async (id: number, paused: boolean) => {
+    server.watchPaused.push([id, paused])
+    server.watches = server.watches.map((each) =>
+      each.id === id ? { ...each, status: paused ? 'paused' : 'watching' } : each
+    )
+    return server.watches.find((each) => each.id === id)
+  },
+  setCheckBackPaused: async (id: number, paused: boolean) => {
+    server.checkBackPaused.push([id, paused])
+    server.checkBacks = server.checkBacks.map((each) =>
+      each.id === id ? { ...each, status: paused ? 'paused' : 'pending' } : each
+    )
+    return server.checkBacks.find((each) => each.id === id)
+  },
+  cancelWatch: async (conversationId: number, id: number) => {
+    server.watchCancelled.push([conversationId, id])
+    server.watches = server.watches.filter((each) => each.id !== id)
+  },
 }))
 
 const BOTS = [
@@ -83,6 +131,8 @@ function renderPage(onOpenChat = vi.fn()) {
 
 beforeEach(() => {
   server.routines = []
+  server.byScope = null
+  server.created = []
   server.listRefuse = null
   server.updated = []
   server.updateRefuse = null
@@ -94,6 +144,14 @@ beforeEach(() => {
   server.calendars = []
   server.calendar = []
   server.previewed = []
+  server.switches = { paused_all: false, on: {} }
+  server.botSwitched = []
+  server.pausedAll = []
+  server.watches = []
+  server.checkBacks = []
+  server.watchPaused = []
+  server.checkBackPaused = []
+  server.watchCancelled = []
 })
 
 afterEach(() => {
@@ -319,7 +377,7 @@ describe('AutomationsPage', () => {
     await user.click(await screen.findByRole('button', { name: 'Open Open check' }))
 
     await user.click(
-      await within(await screen.findByRole('dialog')).findByRole('button', { name: 'Open chat' })
+      await within(await screen.findByRole('dialog')).findByRole('button', { name: 'See run' })
     )
 
     expect(onOpenChat).toHaveBeenCalledWith(40)
@@ -472,5 +530,299 @@ describe('AutomationsPage', () => {
     expect(
       screen.queryByRole('button', { name: /^Tape, \w+ \d+ \w+, \d+ runs from .* to [^,]*$/ })
     ).toBeNull()
+  })
+})
+
+const EVERY_BOT = [
+  { ref: 'builtin' as const, name: 'OpenAlgo' },
+  { ref: 7, name: 'Options desk' },
+  { ref: 9, name: 'mossbot' },
+]
+
+function renderScope(bot: RoutineScope, onChangeBot = vi.fn()) {
+  renderWithQuery(
+    <AutomationsPage bot={bot} bots={EVERY_BOT} onChangeBot={onChangeBot} onOpenChat={vi.fn()} />
+  )
+  return onChangeBot
+}
+
+describe('AutomationsPage for every bot', () => {
+  it("groups every bot's automations under its name, in the bots' order, each group in list order", async () => {
+    server.routines = [
+      routine(1, { bot_id: 9, name: 'NHPC quote' }),
+      routine(2, { bot_id: 7, name: 'Open check' }),
+      routine(3, { bot_id: null, name: 'Close look' }),
+      routine(4, { bot_id: 9, name: 'Gap watch' }),
+    ]
+    renderScope('all')
+
+    const groups = await screen.findAllByRole('region', { name: /OpenAlgo|Options desk|mossbot/ })
+    expect(groups.map((group) => group.getAttribute('aria-label'))).toEqual([
+      'OpenAlgo',
+      'Options desk',
+      'mossbot',
+    ])
+    const moss = within(groups[2] as HTMLElement)
+    expect(moss.getByRole('heading')).toHaveTextContent('mossbot2 automations')
+    const rows = within(moss.getByRole('list', { name: "mossbot's automations" })).getAllByRole(
+      'listitem'
+    )
+    expect(
+      rows.map((row) => within(row).getByRole('button', { name: /^Open / }).textContent)
+    ).toEqual(['Gap watch', 'NHPC quote'])
+    expect(screen.getByText(/Or ask a bot in a chat/)).toBeInTheDocument()
+  })
+
+  it('narrows to one bot from the list of bots, and back to every bot', async () => {
+    server.routines = [routine(1, { bot_id: 9 })]
+    const user = userEvent.setup()
+    const onChangeBot = renderScope(9)
+    await screen.findByRole('list', { name: 'Automations' })
+
+    await user.click(screen.getByRole('combobox', { name: 'Bot' }))
+    await user.click(await screen.findByRole('option', { name: 'All bots' }))
+    expect(onChangeBot).toHaveBeenLastCalledWith('all')
+
+    await user.click(screen.getByRole('combobox', { name: 'Bot' }))
+    await user.click(await screen.findByRole('option', { name: 'Options desk' }))
+    expect(onChangeBot).toHaveBeenLastCalledWith(7)
+  })
+
+  it('makes a new automation for the bot picked from every bot', async () => {
+    server.routines = [routine(1, { bot_id: 7 })]
+    const user = userEvent.setup()
+    renderScope('all')
+
+    await user.click(await screen.findByRole('button', { name: 'New automation' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'mossbot' }))
+
+    expect(await screen.findByRole('dialog')).toHaveTextContent('mossbot')
+  })
+
+  it('says which other bots have automations when the bot shown has none, each opening its own', async () => {
+    server.byScope = (scope) =>
+      scope === 'all'
+        ? [routine(1, { bot_id: 9 }), routine(2, { bot_id: null }), routine(3, { bot_id: null })]
+        : []
+    const user = userEvent.setup()
+    const onChangeBot = renderScope(7)
+
+    expect(await screen.findByText('No automations yet')).toBeInTheDocument()
+    const others = await screen.findByRole('list', { name: "Other bots' automations" })
+    expect(
+      within(others)
+        .getAllByRole('button')
+        .map((link) => link.textContent)
+    ).toEqual(['OpenAlgo has 2 automations', 'mossbot has 1 automation'])
+
+    await user.click(within(others).getByRole('button', { name: 'mossbot has 1 automation' }))
+    expect(onChangeBot).toHaveBeenCalledWith(9)
+  })
+
+  it('names no other bot when none has an automation', async () => {
+    renderScope(7)
+
+    expect(await screen.findByText('No automations yet')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.queryByRole('list', { name: "Other bots' automations" })).toBeNull()
+    )
+  })
+})
+
+describe("An automation's row menu", () => {
+  async function openMenu(name = 'Open check') {
+    const user = userEvent.setup()
+    renderScope('all')
+    await user.click(await screen.findByRole('button', { name: `Actions for ${name}` }))
+    return user
+  }
+
+  it('deletes from the row only after it is confirmed', async () => {
+    server.routines = [routine(1, { bot_id: 9 })]
+    const user = await openMenu()
+
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete' }))
+    const confirm = await screen.findByRole('alertdialog')
+    expect(confirm).toHaveTextContent('Delete Open check?')
+    expect(server.deleted).toEqual([])
+    await user.click(within(confirm).getByRole('button', { name: 'Keep it' }))
+    expect(server.deleted).toEqual([])
+
+    await user.click(screen.getByRole('button', { name: 'Actions for Open check' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete' }))
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete' })
+    )
+    await waitFor(() => expect(server.deleted).toEqual([1]))
+  })
+
+  it('runs it now', async () => {
+    server.routines = [routine(1)]
+    const user = await openMenu()
+
+    await user.click(await screen.findByRole('menuitem', { name: 'Run now' }))
+
+    await waitFor(() => expect(server.ran).toEqual([1]))
+  })
+
+  it('pauses one that is on, and resumes one that is paused', async () => {
+    server.routines = [routine(1), routine(2, { name: 'Late look', enabled: false })]
+    const user = await openMenu()
+
+    await user.click(await screen.findByRole('menuitem', { name: 'Pause' }))
+    await waitFor(() => expect(server.updated).toEqual([[1, { enabled: false }]]))
+    await user.click(screen.getByRole('button', { name: 'Actions for Late look' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Resume' }))
+
+    await waitFor(() => expect(server.updated).toContainEqual([2, { enabled: true }]))
+  })
+
+  it('opens its editor under its own bot', async () => {
+    server.routines = [routine(1, { bot_id: 9, name: 'Tape' })]
+    const user = await openMenu('Tape')
+
+    await user.click(await screen.findByRole('menuitem', { name: 'Edit' }))
+
+    expect(await screen.findByRole('dialog', { name: 'Edit Tape' })).toBeInTheDocument()
+  })
+
+  it('offers no pause on a one-time routine that is done', async () => {
+    server.routines = [routine(1, { done: true, enabled: false, next_at: null })]
+    await openMenu()
+
+    expect(await screen.findByRole('menuitem', { name: 'Run now' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: /Pause|Resume/ })).toBeNull()
+  })
+})
+
+function watch(id: number, values: Partial<Watch> = {}): Watch {
+  return {
+    id,
+    conversation_id: 41,
+    bot_id: 7,
+    symbol: 'NIFTY',
+    exchange: 'NSE_INDEX',
+    condition: 'above',
+    level: 24450,
+    orderid: null,
+    note: 'Check the straddle',
+    status: 'watching',
+    set_price: 24380,
+    last_price: null,
+    expires_at: '2026-12-14T04:30:00+00:00',
+    created_at: '2026-12-07T04:30:00+00:00',
+    ...values,
+  }
+}
+
+function checkBack(id: number, values: Partial<CheckBack> = {}): CheckBack {
+  return {
+    id,
+    conversation_id: 42,
+    bot_id: 7,
+    note: 'Has NIFTY held 24000?',
+    due_at: '2026-12-07T05:00:00+00:00',
+    status: 'pending',
+    outcome: null,
+    created_at: '2026-12-07T04:30:00+00:00',
+    ...values,
+  }
+}
+
+describe('Switching automations off', () => {
+  it("turns a bot's automations off, and says none of them runs until it is back on", async () => {
+    server.routines = [routine(1)]
+    const user = userEvent.setup()
+    renderPage()
+
+    const on = await screen.findByRole('switch', { name: 'Options desk: Automations on' })
+    expect(on).toBeChecked()
+    await user.click(on)
+
+    expect(server.botSwitched).toEqual([[7, false]])
+    expect(
+      await screen.findByText(/Options desk's automations are off, so none of them runs/)
+    ).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: 'Options desk: Automations on' })).not.toBeChecked()
+    expect(server.updated).toEqual([])
+  })
+
+  it('pauses every bot from All bots, says so, and resumes them', async () => {
+    server.routines = [routine(1, { bot_id: 9 }), routine(2, { bot_id: null })]
+    const user = userEvent.setup()
+    renderScope('all')
+
+    await user.click(await screen.findByRole('button', { name: 'Pause all' }))
+
+    expect(server.pausedAll).toEqual([true])
+    expect(
+      await screen.findByText(/Pause all is on, so no automation of any bot runs/)
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Resume all' }))
+    expect(server.pausedAll).toEqual([true, false])
+    await waitFor(() => expect(screen.queryByText(/Pause all is on/)).toBeNull())
+  })
+
+  it("gives each bot's group in All bots its own switch", async () => {
+    server.routines = [routine(1, { bot_id: 9 }), routine(2, { bot_id: null })]
+    server.switches = { paused_all: false, on: { builtin: true, '9': false } }
+    const user = userEvent.setup()
+    renderScope('all')
+
+    const moss = await screen.findByRole('switch', { name: 'mossbot: Automations on' })
+    expect(moss).not.toBeChecked()
+    expect(screen.getByRole('switch', { name: 'OpenAlgo: Automations on' })).toBeChecked()
+    await user.click(moss)
+
+    expect(server.botSwitched).toEqual([[9, true]])
+  })
+})
+
+describe('Watches and check-backs on the Automations page', () => {
+  it('pauses a watch and resumes a check-back, each with its own switch', async () => {
+    server.watches = [watch(3)]
+    server.checkBacks = [checkBack(4, { status: 'paused' })]
+    const user = userEvent.setup()
+    renderPage()
+
+    const list = await screen.findByRole('list', { name: 'Watches and check-backs' })
+    const [watchRow, checkBackRow] = within(list).getAllByRole('listitem')
+    expect(watchRow).toHaveTextContent('NIFTY at or above 24,450.00')
+    expect(checkBackRow).toHaveTextContent('Paused: does not start, even once due at')
+    const watching = within(watchRow as HTMLElement).getByRole('switch')
+    expect(watching).toBeChecked()
+    await user.click(watching)
+    await user.click(within(checkBackRow as HTMLElement).getByRole('switch'))
+
+    expect(server.watchPaused).toEqual([[3, true]])
+    expect(server.checkBackPaused).toEqual([[4, false]])
+    await waitFor(() =>
+      expect(within(list).getAllByRole('listitem')[0]).toHaveTextContent(
+        'Paused: not checked. Still ends at'
+      )
+    )
+  })
+
+  it('stops a watch and opens its chat', async () => {
+    server.watches = [watch(3)]
+    const onOpenChat = vi.fn()
+    const user = userEvent.setup()
+    renderPage(onOpenChat)
+
+    await user.click(await screen.findByRole('button', { name: 'Open chat' }))
+    await user.click(screen.getByRole('button', { name: 'Stop watching: Check the straddle' }))
+
+    expect(onOpenChat).toHaveBeenCalledWith(41)
+    expect(server.watchCancelled).toEqual([[41, 3]])
+    await waitFor(() =>
+      expect(screen.queryByRole('list', { name: 'Watches and check-backs' })).toBeNull()
+    )
+  })
+
+  it("names each watch's bot when every bot shows", async () => {
+    server.watches = [watch(3, { bot_id: null })]
+    renderScope('all')
+
+    expect(await screen.findByText('OpenAlgo: NIFTY at or above 24,450.00')).toBeInTheDocument()
   })
 })
