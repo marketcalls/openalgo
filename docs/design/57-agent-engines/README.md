@@ -1144,7 +1144,7 @@ its first call. The turn sets `ENABLE_TOOL_SEARCH=true`, because 2.1.312 and
 later hold a resumed session that ran without ToolSearch to the old way
 otherwise. The Test runs the same way, so it checks what a turn does.
 
-The opening tools cost the Claude Code listing 8,664 characters, from 23,079
+The opening tools cost the Claude Code listing 8,647 characters, from 23,096
 to 31,743 (`test_agent_prompt_size.py`), about 2,500 tokens a request and mostly
 cache reads, after their descriptions were cut by about half; the whole list
 would be 83,067. Before, every options, chart or skill question paid a
