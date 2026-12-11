@@ -219,8 +219,14 @@ reached existing installs already on: see **External data (MCP)**.
 the default model), `reasoning_effort` (null: the model row's
 own), `toolkits` and `connectors` (JSON lists; null: every one), `skills`
 (JSON list of the skill names turned on; null or empty: none), `may_trade`,
-`paper`, `archived`, `position`, `created_at`, `updated_at`. See **Bots**. The
-built-in bot has no row: its skills are the `builtin_bot_skills` setting.
+`paper`, `automations_on`, `archived`, `position`, `created_at`, `updated_at`.
+See **Bots**.
+
+### `ag_builtin_bot`
+
+The built-in bot's settings: one row, `id` 1, with every field of a bot but
+`user_id`, `archived` and `position`, and `may_trade` on. See **The built-in
+bot**.
 
 ### `ag_bot_change`
 
@@ -2995,11 +3001,49 @@ the prompt tells it to answer general data in a short table or prose.
 
 A bot is a name, instructions of its own, a model and the tools it may use
 (`services/agent/bots.py`). Every chat conversation belongs to one. A
-conversation with no `bot_id` belongs to the built-in bot, which has no row: it
-runs on the default model with every tool, as every chat did before bots. A
-seeded row would need an owner and a migration that guesses one. Its name is
-the `builtin_bot_name` setting, "OpenAlgo" until it is renamed, and `GET /bots`
-lists it under `builtin`.
+conversation with no `bot_id` belongs to the built-in bot.
+
+### The built-in bot
+
+The built-in bot answers every chat without a bot of its own, the Assistant on
+the Trading page, voice, and a chat app paired with no bot. It is a bot like the
+trader's own: its name, job, instructions, look, model, reasoning, tools,
+connectors, skills, trading and paper switches and Automations on switch are
+all changed the same way, from the same panel, and kept in the same history.
+It cannot be archived or deleted, since every chat without a bot needs it.
+
+- *Where it is kept.* `ag_builtin_bot` holds its one row: the fields of
+  `ag_bot` (a shared mixin in `database/agent_db.py`) without an owner, an
+  archive switch or a place in the list. Every reference to it stays as it was:
+  `bot_id` null on chats, routines, check-backs, watches, Inbox items, chat-app
+  pairings, the audit and usage, and key 0 (`BUILTIN_BOT_KEY`) on its memory,
+  learned skills and history. A row in `ag_bot` would have needed every one of
+  those rewritten, or every bot query taught to skip it.
+- *One path.* `agent_db.bot_row(bot_id)` reads either kind of row, so
+  `bots.by_id(None)`, `bots.payload(None)` and `agent_db.update_bot(None, ...)`
+  run the same code as for any bot; routes name it `builtin` (`PATCH
+  /bots/builtin`, `GET /bots/builtin/changes`). Its row is made on first read
+  if it is missing. A row that cannot be read refuses the turn with 503 rather
+  than running with every tool.
+- *Defaults.* A new install's built-in bot is "OpenAlgo", the green hexagon with
+  its face cut out, on the default model with every tool and connector, no
+  skill on, trading allowed (still ANDed with the chat's and the operator's
+  switches) and paper off: the same behaviour as before it had a row. Reset look
+  in its panel puts the green hexagon back; another bot resets to its own
+  default.
+- *Upgrades.* `upgrade/migrate_agent_builtin_bot.py` (in `migrate_all.py`) adds
+  the table and the row, taking the name, skills and Automations on switch from
+  the `builtin_bot_name`, `builtin_bot_skills` and `builtin_bot_automations`
+  settings, so nothing changes but the look. It gives the green hexagon only to
+  a row with neither a colour nor a shape, and never changes a value the trader
+  set. `--status` says what it would do. The app makes the row at start too.
+- *Its model.* Null follows the default model set in Agent settings, and the
+  panel's model row says "(default)" and offers "Use the default model". The
+  Trading page's Assistant runs on the built-in bot's own model when that is an
+  API model, until the trader picks another there; an engine model there is
+  skipped, since engines answer only in the Agent chat.
+- *Not offered.* It never opens on the setup card: a chat with it is already
+  the place to tell it what to do.
 
 What a bot changes about a run:
 
@@ -3028,8 +3072,8 @@ What a bot changes about a run:
 - **A bot renames itself when asked.** `profile_update` (in the `memory`
   toolkit, `services/agent/bot_profile.py`) changes its own name or
   description, never its model, tools or trading. A bot's change is journalled
-  with actor `bot`, and the History says "by the bot"; the built-in bot has a
-  name only. The memory rules tell the bot to call it only when the trader asks
+  with actor `bot`, and the History says "by the bot", for the built-in bot
+  too. The memory rules tell the bot to call it only when the trader asks
   in the chat. It writes its own instructions only while setting itself up.
 - **A new bot sets itself up** (`services/agent/bot_setup.py`). A bot of the
   trader's with no description and no instructions, that keeps the `memory`
@@ -3060,13 +3104,13 @@ What a bot changes about a run:
   masked. An earlier version of the instructions is `restorable` only when
   masking left it whole; the panel's History puts it back on the Instructions
   page, and the trader saves it like any edit, so a restore is itself a change
-  in the history and nothing is written behind their back. The built-in bot has
-  no row and no history.
+  in the history and nothing is written behind their back. The built-in bot's
+  history is kept the same way.
 
 **A bot can trade on paper** (`paper`, off by default). Its orders go to the
 sandbox with its virtual funds, and its funds, positions, holdings and order and
 trade books are the sandbox's, whatever the platform's own analyzer mode. The
-built-in bot follows the platform.
+built-in bot follows the platform until its own switch is on.
 
 - *How.* `bots.scoped` sets `ToolContext.paper`, and the toolkit base class
   runs every tool of a paper run inside `settings_db.paper_trading()`. Inside it
@@ -3089,15 +3133,16 @@ built-in bot follows the platform.
   trades on paper; switching analyzer mode off leaves them running while one does.
 
 Only the chat surface has bots. The chart panel and voice run as the built-in
-bot, and a new chat names its bot with `bot_id`, in its first `/chat/stream` or
-in `POST /conversations`.
+bot, scoped by its tools, connectors, skills and switches and given its name,
+job and instructions, and a new chat names its bot with `bot_id`, in its first
+`/chat/stream` or in `POST /conversations`.
 
 | method | path | purpose |
 | --- | --- | --- |
-| GET | `/bots` | the user's bots, the built-in bot, and the toolkits a bot can be given, each with its description |
+| GET | `/bots` | the user's bots, the built-in bot (every field, under `builtin`), and the toolkits a bot can be given, each with its description |
 | POST | `/bots` | create; 400 names the field that is wrong; at most 50 a user |
-| PATCH/DELETE | `/bots/<id>` | change the fields the body names, remove |
-| GET | `/bots/<id>/changes` | the latest 50 changes, newest save first, one save's fields in the editor's order |
+| PATCH/DELETE | `/bots/<builtin or id>` | change the fields the body names, remove; archiving or deleting the built-in bot is 409 |
+| GET | `/bots/<builtin or id>/changes` | the latest 50 changes, newest save first, one save's fields in the editor's order |
 | GET | `/conversations?bot_id=` | one bot's chats: its id, or `builtin` |
 | PUT | `/conversations/<id>/model` | the chat's own model, or null for its bot's |
 
@@ -3113,7 +3158,7 @@ A row's "..." button, or a right-click on the row, opens the bot's actions
 (`BotRowMenu.tsx`): Edit profile (its panel), Memory, Journal (its panel on the
 Journal tab), Export, Archive and Delete. Delete asks first in the same dialog
 as the panel's (`DeleteBotDialog.tsx`), and the server moves the bot's chats to
-the built-in bot. The built-in bot's menu has Memory, Journal and Export only.
+the built-in bot. The built-in bot's menu has everything but Archive and Delete.
 
 Archive also asks first, then sets `archived` with a `PATCH`, journalled as
 "Archived" or "Restored". An archived bot leaves the sidebar's sections and its
@@ -3134,7 +3179,10 @@ the arrow keys. Details has the model and
 reasoning, what the bot keeps (memory, instructions), what it may do (tools,
 connectors, the order and paper switches, which wear the bot's colour) and its
 latest chats. Journal is the bot's journal, today first. The gear opens
-Settings: instructions, history and delete.
+Settings: instructions, history and delete; the built-in bot's says why it
+cannot be archived or deleted instead. The built-in bot's panel is the same
+panel, on `/agent` and over the Trading page's Assistant, whose header draws the
+built-in bot and opens it.
 Tools, connectors and the instructions each open a page with a back link, and
 Escape walks back a page.
 
@@ -3157,7 +3205,8 @@ The model picker is a pill in the chat header (in the composer below 768
 pixels), and a flat value in the bot's panel. It reads the model's name and,
 for a model that thinks, its reasoning. It opens one 380 pixel menu:
 
-- "Use {bot}'s model", when the chat follows a bot;
+- "Use {bot}'s model", when the chat follows a bot, or "Use the default
+  model" in a bot's panel;
 - a rail of providers in three sections, Cloud, API keys and Local, each
   marked when it is not ready;
 - the chosen provider's name, its status and why, then four suggested models
@@ -3176,7 +3225,7 @@ with its first message, and the server keeps it on the chat when it differs
 from the bot's; a pick in an open chat is saved on the chat at once with `PUT
 /conversations/<id>/model`, and that row clears it. A summary by hand runs on
 the same model a turn would. The page keeps no model of its own: a new chat
-runs on its bot's model, and the built-in bot's is the default model.
+runs on its bot's model, the default model while the bot has none.
 
 The open chat is in the address, `/agent/c/<id>`, so a reload, a link and the
 back button open it again; a new chat is `/agent`, or `/agent?bot=<id>`. A new
@@ -3205,8 +3254,10 @@ equal. Its face is cut out of the body, or drawn in white or black ink when
 `face_color` says so. `color` holds one of twelve palette names or a custom `#rrggbb`; a name
 from before the palette maps onto its nearest (`slate` to silver, `amber` to
 orange, `rose` to red, `violet` to purple), and anything else draws silver. The
-built-in bot wears steel, which a new bot never starts on: it takes the first
-colour no other bot wears.
+built-in bot starts as the green hexagon and wears whatever look the trader
+gives it, everywhere it is drawn: the sidebar, the chat header and its turns,
+its panel, Automations and the Trading page's Assistant. A new bot never starts
+on steel: it takes the first colour no other bot wears.
 
 The mascot moves with what its bot is doing. In the sidebar it works while any
 of the bot's chats answers; in the header it works through a turn, turns its
@@ -3411,7 +3462,8 @@ it to another install or give it to someone. The file is JSON:
   reasoning, connectors, trading and paper switches, position, chats, journal,
   memory archive, forgotten phrases and histories never go in. Its notes go in
   only when Include its memory is ticked, which the dialog offers only when it
-  has some. The built-in bot exports its name, skills and notes. Every text,
+  has some. The built-in bot exports like any bot: its name, job, look,
+  instructions, tools, skills and notes. Every text,
   the bot's name and the download's name included, is masked for secrets on the
   way out and again on the way in; a skill named like a credential is renamed
   `redacted-skill-N`, since a masked name is not one an import accepts.
@@ -3962,8 +4014,8 @@ A bot does a task on a schedule, each run in a new chat of its own
   instructions keeps its exact schedule. Read again on each `agent_routines`
   event.
 - **Automations on, and Pause all**: each bot has an "Automations on" switch
-  (`ag_bot.automations_on`, on by default; the built-in bot's is the
-  `builtin_bot_automations` setting), beside the bot list on one bot's view
+  (`automations_on` on the bot's row, on by default, the built-in bot's
+  too), beside the bot list on one bot's view
   and on each bot's group on All bots, set with
   `PATCH /bots/<builtin or id>/automations` `{"on": bool}`. All bots has Pause
   all and Resume all (`PUT /automations/pause` `{"paused": bool}`, the

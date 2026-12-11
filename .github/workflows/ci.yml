@@ -250,6 +250,7 @@ jobs:
             test/test_agent_chat_markdown.py \
             test/test_agent_routine_triggers.py \
             test/test_agent_switches_automations.py \
+            test/test_agent_builtin_bot.py \
             test/test_agent_routine_trading.py \
             test/test_agent_routine_trading_engine.py \
             test/test_agent_routine_schedules.py \
@@ -607,6 +608,7 @@ jobs:
           test/test_agent_chat_markdown.py
           test/test_agent_routine_triggers.py
           test/test_agent_switches_automations.py
+          test/test_agent_builtin_bot.py
           test/test_agent_routine_trading.py
           test/test_agent_routine_trading_engine.py
           test/test_agent_routine_schedules.py
