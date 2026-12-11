@@ -397,7 +397,7 @@ export function BacktestCard({ spec, className }: BacktestCardProps) {
       {view.curve.length > 1 && <DrawdownChart view={view} pair={pair} />}
       {view.yearly.length > 0 && <Years view={view} pair={pair} />}
       {(view.bestTrades.length > 0 || view.worstTrades.length > 0) && (
-        <Section title="Trades">
+        <Section title="Best and worst trades">
           <div className="grid gap-3 @md:grid-cols-2">
             <TradeRows title="Best" trades={view.bestTrades} pair={pair} />
             <TradeRows title="Worst" trades={view.worstTrades} pair={pair} />

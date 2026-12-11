@@ -103,11 +103,7 @@ describe('BacktestCard', () => {
   })
 
   it('draws nothing from a spec without a strategy', () => {
-    const { container } = render(
-      <VizBlock
-        item={{ kind: 'backtest', spec: { symbol: 'SBIN' }, title: '', source: '', at: 0 }}
-      />
-    )
+    const { container } = render(<BacktestCard spec={{ symbol: 'SBIN' }} />)
 
     expect(container).toBeEmptyDOMElement()
   })

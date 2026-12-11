@@ -133,19 +133,13 @@ class BacktestToolkit(OpenAlgoToolkit):
         capital: float,
         benchmark: str = "NIFTY",
     ) -> str:
-        """Backtest a strategy on the trader's own bars, in a sandbox, and show its result card.
+        """Backtest a strategy on the trader's own bars in a sandbox and show its result card.
 
         Send the whole strategy: ``import openalgo.backtest as bt``,
-        ``from openalgo import ta``, optionally ``import math``, constants,
-        and exactly one class that subclasses ``bt.Strategy`` and sets
-        ``symbol, exchange, interval = "SBIN", "NSE", "D"`` (NSE or BSE
-        shares; ``D``, ``1h`` or minutes such as ``5m``). Make indicators in
-        ``init`` with ``self.I(ta.<name>, ...)`` and decide in
-        ``on_bar(self, bar)``. No other import, no client, no
-        ``bt.backtest`` call, no files, no name that starts with an
-        underscore. The backtesting skill has the API and worked examples. A
-        refused or failed run says what to fix: fix it and run again, at most
-        3 times.
+        ``from openalgo import ta``, constants, and one ``bt.Strategy`` class
+        that sets ``symbol, exchange, interval`` (such as ``"SBIN", "NSE",
+        "D"``). The backtesting skill has the rules and examples. A refused or
+        failed run says what to fix: fix it and run again, at most 3 times.
 
         Args:
             strategy_code: The whole strategy module.
@@ -155,9 +149,8 @@ class BacktestToolkit(OpenAlgoToolkit):
             benchmark: Index to compare with, NIFTY by default; empty for none.
 
         Returns:
-            JSON with the run's figures (fields ending in ``_pct`` already in
-            percent), yearly returns, best and worst trades, exits by reason,
-            the benchmark, warnings and how to report them; or what to fix.
+            JSON with the run's figures (``_pct`` fields already in percent)
+            and how to report them, or what to fix.
         """
         checked = check.check_strategy(strategy_code)
         if checked.problem:
