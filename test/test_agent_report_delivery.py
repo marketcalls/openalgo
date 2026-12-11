@@ -528,7 +528,7 @@ class TestWorkers:
     ) -> None:
         release = threading.Event()
         recorded: list[tuple[Any, ...]] = []
-        monkeypatch.setattr(agent_db, "record_sent", lambda *args: recorded.append(args))
+        monkeypatch.setattr(agent_db, "record_sent", lambda *args, **_kw: recorded.append(args))
         stalled = channels["slack"]
 
         def stall(text: str, *, wait: bool) -> DeliveryResult:
