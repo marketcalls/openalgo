@@ -21,7 +21,7 @@ import json
 import os
 import re
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -690,7 +690,7 @@ def asked_api(chat: int, context: ToolContext) -> Asked:
     return Asked(prompt, set(functions), card)
 
 
-def card_name(lines: list[str]) -> str:
+def card_name(lines: Sequence[str]) -> str:
     """The first switch the session section names for show_setting."""
     found = re.search(r"\[([a-z_]+)\]", " ".join(lines))
     assert found, lines
