@@ -1,0 +1,561 @@
+"""Bots run commands: the setting, saved commands, the record, the routes and the grant.
+
+Every agent table lives in a scratch SQLite file. The commands that run are
+harmless (``echo``, a marker file in a temporary folder).
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import types
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from agent_engines_harness import agent_app, scratch_agent_db, signed_in
+
+import blueprints.agent_commands as command_routes
+from database import agent_commands_db, agent_db
+from database.agent_commands_db import CommandRun
+from limiter import limiter
+from services.agent import bots, inbox, live_turns
+from services.agent import tools as agent_tools
+from services.agent.commands import engine as command_engine
+from services.agent.commands import levels, rules, sandbox, settings
+from services.agent.tools import ToolContext
+
+pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
+
+USER = "commands-tests"
+OTHER = "someone-else"
+API = "/agent/api/commands"
+
+
+@pytest.fixture
+def store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Path]:
+    _session, cleanup = scratch_agent_db(monkeypatch, tmp_path)
+    workspaces = tmp_path / "db" / "agent_workspaces"
+    monkeypatch.setattr(settings, "WORKSPACES", workspaces)
+    monkeypatch.setattr(sandbox, "status", lambda: sandbox.Status(sandbox.OFF, sandbox.NOT_LINUX))
+    yield tmp_path
+    cleanup()
+
+
+@pytest.fixture
+def client(store: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    monkeypatch.setattr(limiter, "enabled", False)
+    app = agent_app()
+    app.register_blueprint(command_routes.agent_commands_bp)
+    return signed_in(app, USER)
+
+
+def new_bot(user: str = USER, **values: Any) -> int:
+    created, failure = agent_db.create_bot(
+        user, bots.checked({"name": "Ops desk", **values}, creating=True)
+    )
+    assert created is not None, failure
+    return int(created["id"])
+
+
+def chat(user: str = USER, bot_id: int | None = None) -> int:
+    created, failure = agent_db.create_conversation(user, title="t", bot_id=bot_id)
+    assert created is not None, failure
+    return int(created["id"])
+
+
+def outside(tmp_path: Path) -> str:
+    folder = tmp_path / "elsewhere"
+    folder.mkdir(exist_ok=True)
+    return str(folder)
+
+
+class TestTheLevels:
+    def test_the_store_and_the_service_name_the_same_levels(self) -> None:
+        assert agent_db.COMMAND_LEVELS == levels.LEVELS == ("ask", "auto", "full")
+
+    def test_an_api_model_asks_at_every_level_but_full_access(self) -> None:
+        assert [levels.api_asks(level) for level in levels.LEVELS] == [True, True, False]
+
+
+@pytest.mark.usefixtures("store")
+class TestApproveForMe:
+    @pytest.mark.parametrize(
+        ("kind", "version", "level"),
+        [
+            ("claude_code", "2.1.345", "auto"),
+            ("claude_code", "2.1.400", "auto"),
+            ("claude_code", "2.1.300", "ask"),
+            ("claude_code", None, "ask"),
+            ("codex", "0.174.0", "auto"),
+            ("codex", "0.169.0", "ask"),
+        ],
+    )
+    def test_an_engine_older_than_the_one_checked_asks(
+        self, monkeypatch: pytest.MonkeyPatch, kind: str, version: str | None, level: str
+    ) -> None:
+        monkeypatch.setattr(command_engine, "installed_version", lambda _kind: version)
+        grant = levels.CommandGrant(level="auto", folder="/x", bot_id=None, bot_name="b")
+
+        assert command_engine.engine_grant(grant, kind).level == level
+
+    def test_other_levels_are_kept_whatever_the_version(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(command_engine, "installed_version", lambda _kind: None)
+        for level in ("ask", "full"):
+            grant = levels.CommandGrant(level=level, folder="/x", bot_id=None, bot_name="b")
+            assert command_engine.engine_grant(grant, "claude_code") is grant
+
+
+class TestTheSetting:
+    def test_commands_are_off_for_a_new_bot_and_the_built_in_bot(self) -> None:
+        bot_id = new_bot()
+
+        for owner in (bot_id, None):
+            stored = agent_commands_db.stored_commands(owner, USER)
+            assert (stored.on, stored.level, stored.folder) == (False, "full", None)
+
+    def test_turning_commands_on_starts_at_full_access_in_the_bot_s_own_folder(self) -> None:
+        bot_id = new_bot()
+
+        shown = settings.update(bot_id, USER, {"on": True})
+
+        assert (shown["on"], shown["level"], shown["own_folder"]) == (True, "full", True)
+        assert shown["folder"] == str(settings.WORKSPACES / f"bot-{bot_id}")
+        assert "broker session" in shown["warning"] and ".env" in shown["warning"]
+
+    def test_the_built_in_bot_keeps_its_setting_in_the_settings_table(self) -> None:
+        settings.update(None, USER, {"on": True, "level": "ask"})
+
+        stored = agent_commands_db.stored_commands(None, USER)
+        assert stored == agent_commands_db.builtin_commands()
+        assert (stored.on, stored.level) == (True, "ask")
+
+    def test_a_stored_level_outside_the_list_reads_as_ask(self) -> None:
+        bot_id = new_bot()
+        settings.update(bot_id, USER, {"on": True})
+        agent_db.db_session.query(agent_db.AgBot).filter_by(id=bot_id).update(
+            {agent_db.AgBot.command_level: "yolo"}
+        )
+        agent_db.db_session.commit()
+
+        assert agent_commands_db.stored_commands(bot_id, USER).level == "ask"
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {"on": "true"},
+            {"on": 1},
+            {"level": "custom"},
+            {"level": None},
+            {"folder": 3},
+            {"folder": "relative/path"},
+            {"folder": " /padded"},
+            {"surprise": True},
+        ],
+    )
+    def test_a_body_of_the_wrong_type_or_shape_is_refused(self, body: dict) -> None:
+        bot_id = new_bot()
+
+        with pytest.raises(ValueError):
+            settings.update(bot_id, USER, body)
+
+        assert agent_commands_db.stored_commands(bot_id, USER).on is False
+
+    def test_a_folder_inside_openalgo_or_holding_it_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = str(settings.PROJECT_ROOT)
+        monkeypatch.setattr(
+            settings, "WORKSPACES", settings.PROJECT_ROOT / "db" / "agent_workspaces"
+        )
+
+        assert settings.folder_refusal(root) is not None
+        assert settings.folder_refusal(str(settings.PROJECT_ROOT / "db")) is not None
+        assert settings.folder_refusal(str(settings.PROJECT_ROOT.parent)) is not None
+        assert (
+            settings.folder_refusal(str(settings.PROJECT_ROOT / "db" / "agent_workspaces" / "x"))
+            is None
+        )
+
+    def test_a_change_is_in_the_bot_s_history(self) -> None:
+        bot_id = new_bot()
+
+        settings.update(bot_id, USER, {"on": True, "level": "ask"})
+
+        history = agent_db.bot_changes(USER, bot_id) or []
+        assert {row["summary"] for row in history} >= {
+            "Commands: off to on",
+            "Command approval: Full access to Ask for approval",
+        }
+
+    def test_another_trader_s_bot_is_not_found(self) -> None:
+        bot_id = new_bot(OTHER)
+
+        with pytest.raises(agent_commands_db.BotNotFound):
+            settings.update(bot_id, USER, {"on": True})
+
+    def test_the_setting_says_on_this_computer_that_openalgo_s_folder_is_not_hidden(
+        self,
+    ) -> None:
+        assert settings.NOT_HIDDEN in settings.view(None, USER)["notes"]
+
+
+BOX_STATES = [
+    sandbox.Status(sandbox.OFF, sandbox.NOT_LINUX),
+    sandbox.Status(sandbox.OFF, sandbox.NO_BWRAP),
+    sandbox.Status(sandbox.REFUSING, sandbox.SELF_CHECK_FAILED, "/usr/bin/bwrap"),
+    sandbox.Status(sandbox.REFUSING, sandbox.USERNS_REFUSED, "/usr/bin/bwrap"),
+    sandbox.Status(sandbox.CHECKING),
+    sandbox.Status(sandbox.ON, None, "/usr/bin/bwrap"),
+]
+
+
+@pytest.mark.usefixtures("store")
+class TestTheWarning:
+    @pytest.fixture(params=BOX_STATES, ids=lambda status: f"{status.state}-{status.reason}")
+    def box(self, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Any:
+        monkeypatch.setattr(sandbox, "status", lambda: request.param)
+        return request.param
+
+    @pytest.mark.parametrize("docker", [False, True])
+    def test_the_switch_and_full_access_name_the_risk_and_the_box_states_only_what_is_true(
+        self, box: sandbox.Status, docker: bool, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from services.agent.engines import discovery
+
+        monkeypatch.setattr(discovery, "in_docker", lambda: docker)
+
+        shown = settings.view(None, USER)
+
+        assert "127.0.0.1" in shown["warning"]
+        assert "without the order approval card" in shown["warning"]
+        (full,) = [level for level in shown["levels"] if level["level"] == "full"]
+        assert settings.UNBOXED_RISK in full["hint"]
+        notes = shown["notes"]
+        assert settings.ENGINES_NOT_BOXED in notes
+        assert (settings.IN_DOCKER in notes) is docker
+        assert (settings.HIDDEN in notes) is (box.state == sandbox.ON)
+        unboxed = box.state == sandbox.OFF
+        assert (settings.NOT_HIDDEN in notes) is unboxed
+        assert (settings.INSTALL_BWRAP in notes) is (box.reason == sandbox.NO_BWRAP)
+        if box.state == sandbox.REFUSING:
+            assert settings.REFUSING[box.reason or ""] in notes
+
+    def test_a_box_that_cannot_start_refuses_and_never_runs_unboxed(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(sandbox.sys, "platform", "linux")
+        monkeypatch.setattr(sandbox.shutil, "which", lambda _name: "/usr/bin/bwrap")
+        monkeypatch.setattr(
+            sandbox._subprocess,
+            "run",
+            lambda *_a, **_k: types.SimpleNamespace(returncode=1),
+        )
+
+        found = sandbox._detect()
+
+        assert (found.state, found.reason) == (sandbox.REFUSING, sandbox.USERNS_REFUSED)
+
+    def test_no_bubblewrap_runs_commands_unboxed_with_the_warning(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(sandbox.sys, "platform", "linux")
+        monkeypatch.setattr(sandbox.shutil, "which", lambda _name: None)
+
+        assert sandbox._detect() == sandbox.Status(sandbox.OFF, sandbox.NO_BWRAP)
+
+
+@pytest.mark.usefixtures("store")
+class TestTheGrant:
+    def context(self, conversation_id: int | None) -> ToolContext:
+        return ToolContext(api_key="oa-test", user_id=USER, conversation_id=conversation_id)
+
+    def test_no_grant_while_commands_are_off(self) -> None:
+        bot_id = new_bot()
+
+        granted = settings.granted(
+            self.context(chat(bot_id=bot_id)), bot_id, "Ops", trades_alone=False
+        )
+
+        assert granted.commands is None and granted.commands_enabled is False
+
+    def test_a_chat_follows_its_bot_until_it_has_its_own_level(self) -> None:
+        bot_id = new_bot()
+        settings.update(bot_id, USER, {"on": True})
+        conversation = chat(bot_id=bot_id)
+
+        first = settings.granted(self.context(conversation), bot_id, "Ops", trades_alone=False)
+        agent_commands_db.set_conversation_level(conversation, USER, "ask")
+        second = settings.granted(self.context(conversation), bot_id, "Ops", trades_alone=False)
+
+        assert first.commands is not None and first.commands.level == "full"
+        assert second.commands is not None and second.commands.level == "ask"
+        assert Path(second.commands.folder).is_dir()
+
+    def test_a_chat_level_cannot_turn_commands_on(self) -> None:
+        bot_id = new_bot()
+        conversation = chat(bot_id=bot_id)
+        agent_commands_db.set_conversation_level(conversation, USER, "full")
+
+        granted = settings.granted(self.context(conversation), bot_id, "Ops", trades_alone=False)
+
+        assert granted.commands is None
+
+    @pytest.mark.parametrize("level", levels.LEVELS)
+    def test_a_run_that_trades_alone_runs_no_command_at_any_level(self, level: str) -> None:
+        bot_id = new_bot(may_trade=True)
+        settings.update(bot_id, USER, {"on": True, "level": level})
+
+        granted = settings.granted(
+            self.context(chat(bot_id=bot_id)), bot_id, "Ops", trades_alone=True
+        )
+
+        assert granted.commands is None
+        offered = {spec.key for spec in agent_tools.select_specs(granted)}
+        assert "commands" not in offered
+
+    def test_the_toolkit_is_offered_only_with_a_grant_and_never_to_an_engine(self) -> None:
+        bot_id = new_bot(toolkits=["market"])
+        settings.update(bot_id, USER, {"on": True})
+        bot = bots.by_id(bot_id, USER)
+        assert bot is not None
+        base = bots.scoped(self.context(chat(bot_id=bot_id)), bot)
+        granted = settings.granted(base, bot_id, bot.name, trades_alone=False)
+
+        assert "commands" in {spec.key for spec in agent_tools.select_specs(granted)}
+        assert "commands" not in {spec.key for spec in agent_tools.select_specs(base)}
+        assert "commands" not in agent_tools.engine_keys()
+        assert "commands" not in bots.toolkit_choices()
+
+    def test_the_grant_never_comes_from_a_stored_session_state(self) -> None:
+        grant = levels.CommandGrant(level="full", folder="/x", bot_id=None, bot_name="b")
+
+        rebuilt = ToolContext.from_session_state({"api_key": "k", "commands": grant})
+
+        assert rebuilt.commands is None
+
+
+@pytest.mark.usefixtures("store")
+class TestSavedCommands:
+    def test_only_the_exact_command_in_the_exact_folder_and_kind_matches(self, store: Path) -> None:
+        folder = outside(store)
+        rules.save(USER, None, "api", folder, "git status")
+
+        assert rules.allows(USER, None, "api", folder, "git status")
+        for command in (
+            "git status ",
+            "git status && git push",
+            "git",
+            "Git status",
+            "git  status",
+        ):
+            assert not rules.allows(USER, None, "api", folder, command), command
+        assert not rules.allows(USER, None, "codex", folder, "git status")
+        assert not rules.allows(USER, None, "api", folder + "x", "git status")
+        assert not rules.allows(OTHER, None, "api", folder, "git status")
+        assert not rules.allows(USER, new_bot(), "api", folder, "git status")
+
+    def test_a_command_holding_a_key_is_never_saved(self, store: Path) -> None:
+        command = "curl -H 'Authorization: Bearer sk-" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6'"
+
+        with pytest.raises(ValueError, match="key or password"):
+            rules.save(USER, None, "api", outside(store), command)
+
+    def test_saving_twice_keeps_one_rule_and_the_list_has_a_cap(
+        self, store: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        folder = outside(store)
+        first = rules.save(USER, None, "api", folder, "echo one")
+        again = rules.save(USER, None, "api", folder, "echo one")
+        monkeypatch.setattr(agent_commands_db, "MAX_RULES_PER_BOT", 2)
+        rules.save(USER, None, "api", folder, "echo two")
+
+        assert first.id == again.id
+        with pytest.raises(ValueError, match="at most 2"):
+            rules.save(USER, None, "api", folder, "echo three")
+
+    def test_deleting_a_bot_deletes_its_rules_and_record(self, store: Path) -> None:
+        bot_id = new_bot()
+        rules.save(USER, bot_id, "api", outside(store), "echo one")
+        agent_commands_db.record_run(_run(bot_id))
+
+        removed, _message = agent_db.delete_bot(bot_id, USER)
+
+        assert removed
+        assert agent_commands_db.list_rules(USER, bot_id) == []
+        assert agent_commands_db.list_runs(USER, bot_id, 10) == []
+
+
+def _run(bot_id: int | None, **values: Any) -> CommandRun:
+    return CommandRun(
+        **{
+            "user_id": USER,
+            "bot_id": bot_id,
+            "conversation_id": None,
+            "run_id": "r1",
+            "engine": "api",
+            "command": "echo hi",
+            "folder": "/w",
+            "level": "full",
+            "approved_by": "level",
+            "outcome": "ran",
+            "exit_code": 0,
+            "duration_ms": 12,
+            **values,
+        }
+    )
+
+
+@pytest.mark.usefixtures("store")
+class TestTheRecord:
+    def test_the_record_keeps_the_latest_runs_newest_first(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(agent_commands_db, "RUNS_KEPT_PER_BOT", 3)
+        for index in range(5):
+            agent_commands_db.record_run(_run(None, command=f"echo {index}"))
+
+        listed = agent_commands_db.list_runs(USER, None, 10)
+
+        assert [row["command"] for row in listed] == ["echo 4", "echo 3", "echo 2"]
+        assert set(listed[0]) >= {
+            "command",
+            "folder",
+            "level",
+            "approved_by",
+            "outcome",
+            "exit_code",
+            "duration_ms",
+            "conversation_id",
+        }
+
+
+class TestTheRoutes:
+    def test_get_and_put_the_built_in_bot_s_setting(self, client: Any) -> None:
+        got = client.get(f"{API}/bots/builtin")
+        put = client.put(f"{API}/bots/builtin", json={"on": True, "level": "ask"})
+
+        assert got.status_code == 200 and got.get_json()["data"]["on"] is False
+        assert put.status_code == 200
+        assert (put.get_json()["data"]["on"], put.get_json()["data"]["level"]) == (True, "ask")
+
+    @pytest.mark.parametrize("body", [{"on": "true"}, {"level": "custom"}, ["on"], {"x": 1}])
+    def test_wrong_json_is_a_400_and_changes_nothing(self, client: Any, body: Any) -> None:
+        response = client.put(f"{API}/bots/builtin", json=body)
+
+        assert response.status_code == 400
+        assert agent_commands_db.stored_commands(None, USER).on is False
+
+    def test_another_trader_s_bot_and_chat_answer_404(self, client: Any) -> None:
+        theirs = new_bot(OTHER)
+
+        assert client.get(f"{API}/bots/{theirs}").status_code == 404
+        assert client.put(f"{API}/bots/{theirs}", json={"on": True}).status_code == 404
+        assert client.get(f"{API}/bots/{theirs}/rules").status_code == 404
+        assert client.get(f"{API}/bots/{theirs}/runs").status_code == 404
+        level = client.put(f"{API}/conversations/{chat(OTHER)}/level", json={"level": "ask"})
+        assert level.status_code == 404
+
+    def test_rules_are_saved_listed_and_removed(self, client: Any, store: Path) -> None:
+        body = {"engine": "api", "folder": outside(store), "command": "echo hi"}
+
+        saved = client.post(f"{API}/bots/builtin/rules", json=body)
+        listed = client.get(f"{API}/bots/builtin/rules")
+        rule_id = saved.get_json()["data"]["id"]
+        removed = client.delete(f"{API}/bots/builtin/rules/{rule_id}")
+        again = client.delete(f"{API}/bots/builtin/rules/{rule_id}")
+
+        assert saved.status_code == 201
+        assert [rule["command"] for rule in listed.get_json()["data"]] == ["echo hi"]
+        assert (removed.status_code, again.status_code) == (200, 404)
+
+    def test_a_chat_s_own_level_is_set_and_cleared(self, client: Any) -> None:
+        conversation = chat()
+
+        set_level = client.put(f"{API}/conversations/{conversation}/level", json={"level": "ask"})
+        bad = client.put(f"{API}/conversations/{conversation}/level", json={"level": "root"})
+        cleared = client.put(f"{API}/conversations/{conversation}/level", json={"level": None})
+
+        assert (set_level.status_code, bad.status_code, cleared.status_code) == (200, 400, 200)
+        assert agent_commands_db.chat_level(conversation, USER) == agent_commands_db.ChatLevel(
+            None, None
+        )
+
+    def test_a_chat_s_level_is_read_with_its_bot_s(self, client: Any) -> None:
+        conversation = chat()
+        client.put(f"{API}/bots/builtin", json={"on": True, "level": "full"})
+        client.put(f"{API}/conversations/{conversation}/level", json={"level": "ask"})
+
+        mine = client.get(f"{API}/conversations/{conversation}/level")
+        theirs = client.get(f"{API}/conversations/{chat(OTHER)}/level")
+
+        assert mine.get_json()["data"] == {
+            "conversation_id": conversation,
+            "command_level": "ask",
+            "bot_on": True,
+            "bot_level": "full",
+        }
+        assert theirs.status_code == 404
+
+    def test_the_runs_route_lists_the_record(self, client: Any) -> None:
+        agent_commands_db.record_run(_run(None))
+
+        response = client.get(f"{API}/bots/builtin/runs")
+
+        assert response.status_code == 200
+        assert response.get_json()["data"][0]["command"] == "echo hi"
+
+
+def test_bot_files_and_the_bot_patch_cannot_carry_command_settings() -> None:
+    assert not {"commands_on", "command_level", "command_folder"} & set(agent_db.BOT_FIELDS)
+
+
+@pytest.mark.skipif(sys.platform.startswith("linux"), reason="Linux may have bubblewrap")
+def test_the_sandbox_is_off_where_it_cannot_hide_openalgo() -> None:
+    sandbox.reset_for_tests()
+    try:
+        assert sandbox.status() == sandbox.Status(sandbox.OFF, sandbox.NOT_LINUX)
+    finally:
+        sandbox.reset_for_tests()
+
+
+def _chunk(frame: dict[str, Any]) -> str:
+    return f"data: {json.dumps(frame)}\n\n"
+
+
+@pytest.mark.usefixtures("store")
+class TestAnUnattendedTurn:
+    def test_a_command_card_keeps_the_turn_waiting_and_an_order_card_still_ends_it(self) -> None:
+        told: list[dict[str, Any]] = []
+        turn = live_turns.LiveTurn(5, USER, True, lambda _run: None, told.append)
+        turn.append(_chunk({"type": "start", "run_id": "r1"}))
+
+        turn.append(_chunk({"type": "engine_request", "request_id": "q1", "kind": "command"}))
+        kept = turn.abandoned
+        turn.append(_chunk({"type": "engine_request", "request_id": "q2", "kind": "order"}))
+
+        assert kept is False and turn.abandoned is True
+        assert [frame["request_id"] for frame in told] == ["q1"]
+
+    def test_a_followed_turn_s_command_card_is_any_other_card(self) -> None:
+        turn = live_turns.LiveTurn(5, USER, True, lambda _run: None)
+
+        turn.append(_chunk({"type": "engine_request", "request_id": "q1", "kind": "command"}))
+
+        assert turn.abandoned is True
+
+    def test_the_inbox_line_names_the_command_and_its_chat(self) -> None:
+        conversation = chat()
+
+        inbox.command_waits(
+            USER, conversation, "routine", "[Routine] Pull", {"args": {"command": "git pull"}}
+        )
+
+        listing = agent_db.inbox_of(USER)
+        assert listing is not None
+        (line,) = listing.rows
+        assert (line["kind"], line["conversation_id"]) == ("approval", conversation)
+        assert "git pull" in line["text"] and line["subject"] == "Pull"

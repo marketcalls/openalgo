@@ -232,6 +232,24 @@ class ToolEnd(Frame):
 
 
 @dataclass(frozen=True, slots=True)
+class ToolOutput(Frame):
+    """Output a running tool wrote, sent while it runs: a command's stdout and stderr.
+
+    The pieces of one call, appended in order, are what it wrote so far; the
+    :class:`ToolEnd` that follows carries the result the model reads.
+
+    Attributes:
+        id: The tool call id, matching its :class:`ToolStart`.
+        text: The next piece, appended to the ones before it.
+    """
+
+    FRAME_TYPE: ClassVar[str] = "tool_output"
+
+    id: str
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
 class Reasoning(Frame):
     """One chunk of the model's reasoning trace.
 
@@ -387,14 +405,15 @@ class EngineRequest(Frame):
     Attributes:
         run_id: The engine turn.
         request_id: What the answer names.
-        kind: ``order``, ``connector`` or ``confirmation``.
+        kind: ``order``, ``connector``, ``confirmation`` or ``command``.
         tool: The bare tool name, such as ``place_order``,
             ``request_mcp_action`` or ``routine_code``.
         server: The connector key for ``connector``, None otherwise.
         args: The arguments as the card shows them: redacted for an order, for
             a connector exactly as they would be sent, and for a confirmation
             as an API turn's confirm card shows them (a routine's whole code,
-            or the routine as stored).
+            or the routine as stored), and for a command the command whole,
+            its folder, the bot, the model kind and whether it can be saved.
         summary: One plain sentence saying what approving does.
         missing: Arguments the call lacks; Approve stays disabled while any is named.
         expires_at: Epoch seconds after which the request is denied.
@@ -641,6 +660,7 @@ FRAME_CLASSES: Mapping[str, type[Frame]] = MappingProxyType(
         Token.FRAME_TYPE: Token,
         ToolStart.FRAME_TYPE: ToolStart,
         ToolEnd.FRAME_TYPE: ToolEnd,
+        ToolOutput.FRAME_TYPE: ToolOutput,
         Reasoning.FRAME_TYPE: Reasoning,
         Ui.FRAME_TYPE: Ui,
         Viz.FRAME_TYPE: Viz,

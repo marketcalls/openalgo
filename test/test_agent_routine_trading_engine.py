@@ -21,6 +21,7 @@ from agent_engines_harness import (
     PROVIDER_KEYS,
     agent_app,
     bound_marker_walk,
+    calls,
     confine,
     isolate,
     sample_env_names,
@@ -233,3 +234,21 @@ def test_an_order_past_the_allowance_waits_and_the_unfollowed_turn_is_given_up(
     assert orders.decisions[-1]["args"]["source"] == "disconnect"
     assert approvals.pending() == []
     assert ANSWER not in stored_answer(chat)["content"]
+
+
+def test_a_routine_that_trades_alone_runs_with_the_shell_off_at_full_access(
+    engines: Path, orders: SimpleNamespace, chat: int, tmp_path: Path
+) -> None:
+    from services.agent.commands import settings as command_settings
+
+    work = tmp_path / "work"
+    work.mkdir()
+    command_settings.update(None, USER, {"on": True, "level": "full", "folder": str(work)})
+    set_knobs(engines, "claude", turn="bridge-call", tool="place_order", args=ORDER)
+
+    run_alone(chat)
+
+    (turn,) = [call["argv"] for call in calls(engines, "claude") if "-p" in call["argv"]]
+    assert "Bash" not in turn[turn.index("--tools") + 1]
+    assert turn[turn.index("--permission-mode") + 1] == "default"
+    assert "--add-dir" not in turn and "--permission-prompt-tool" not in turn

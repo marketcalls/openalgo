@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   Sparkles,
   SquarePen,
+  SquareTerminal,
   Wrench,
 } from 'lucide-react'
 import { useNavigate } from 'react-router'
@@ -22,6 +23,7 @@ import {
   listConversations,
   type ReasoningEffort,
 } from '@/api/agent'
+import { commandQueryKeys, getCommandSettings } from '@/api/agentCommands'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -30,6 +32,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { automationsPath } from '@/lib/agent/automations'
+import { type CommandLevel, levelLabel } from '@/lib/agent/commands'
 import type { PanelPage } from '@/lib/agent/panelPages'
 import { formatRelative } from '@/lib/agent/relativeTime'
 import { useRoutinesOn } from '@/lib/agent/routines'
@@ -93,9 +96,9 @@ export function DetailsTab({
       ) : null}
       <AutomationsRow botId={bot?.id ?? null} />
 
+      <SectionLabel>What it may do</SectionLabel>
       {bot ? (
         <>
-          <SectionLabel>What it may do</SectionLabel>
           <NavRow
             flat
             icon={Wrench}
@@ -110,6 +113,11 @@ export function DetailsTab({
             value={scopeValue(bot.connectors)}
             onClick={() => onOpen('connectors')}
           />
+        </>
+      ) : null}
+      <CommandsRow botId={bot?.id ?? null} onOpen={() => onOpen('commands')} />
+      {bot ? (
+        <>
           <SwitchRow
             flat
             icon={ShieldCheck}
@@ -156,6 +164,30 @@ function AutomationsRow({ botId }: { botId: number | null }) {
       onClick={() => navigate(automationsPath(bot))}
     />
   )
+}
+
+function CommandsRow({ botId, onOpen }: { botId: number | null; onOpen: () => void }) {
+  const bot = botId ?? 'builtin'
+  const settings = useQuery({
+    queryKey: commandQueryKeys.settings(bot),
+    queryFn: () => getCommandSettings(bot),
+    staleTime: 30_000,
+  })
+  const value = settings.data ? commandsValue(settings.data.on, settings.data.level) : undefined
+  return (
+    <NavRow
+      flat
+      icon={SquareTerminal}
+      title="Commands"
+      hint="Runs commands on this computer"
+      value={value}
+      onClick={onOpen}
+    />
+  )
+}
+
+function commandsValue(on: boolean, level: CommandLevel): string {
+  return on ? levelLabel(level) : 'Off'
 }
 
 function ModelSection({

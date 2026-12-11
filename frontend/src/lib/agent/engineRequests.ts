@@ -42,7 +42,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-const KINDS: readonly EngineRequestKind[] = ['order', 'connector', 'confirmation']
+const KINDS: readonly EngineRequestKind[] = ['order', 'connector', 'command', 'confirmation']
 
 export function readEngineRequest(entry: Loose<EngineRequest>): EngineRequest {
   return {

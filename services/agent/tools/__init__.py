@@ -57,6 +57,7 @@ from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field, fields
 from typing import TYPE_CHECKING, Any, Literal
 
+from services.agent.commands.levels import CommandGrant
 from utils.logging import get_logger
 
 if TYPE_CHECKING:  # pragma: no cover - typing only, never imported at runtime
@@ -95,17 +96,19 @@ CHART_ONLY: frozenset[str] = frozenset({SURFACE_CHART})
 CAPABILITY_TRADING = "trading_enabled"
 CAPABILITY_WEB_SEARCH = "web_search_enabled"
 CAPABILITY_MCP = "mcp_enabled"
+CAPABILITY_COMMANDS = "commands_enabled"
 
 #: Every capability a spec may name. Validated on the spec so a typo is a build
 #: error rather than a gate that is silently always open.
 CAPABILITIES: frozenset[str] = frozenset(
-    {CAPABILITY_TRADING, CAPABILITY_WEB_SEARCH, CAPABILITY_MCP}
+    {CAPABILITY_TRADING, CAPABILITY_WEB_SEARCH, CAPABILITY_MCP, CAPABILITY_COMMANDS}
 )
 
 __all__ = [
     "ALL_SURFACES",
     "CHAT_AND_VOICE",
     "CAPABILITIES",
+    "CAPABILITY_COMMANDS",
     "CAPABILITY_MCP",
     "CAPABILITY_TRADING",
     "CAPABILITY_WEB_SEARCH",
@@ -195,6 +198,8 @@ class ToolContext:
             it may write its own standing instructions.
         turn_origin: Who started this turn when the trader did not:
             ``check_back`` or ``routine``. None for a turn the trader asked for.
+        commands: The commands this turn may run on this computer, None for
+            none. SECURITY: None in a run that may place orders without asking.
     """
 
     api_key: str
@@ -215,6 +220,12 @@ class ToolContext:
     bot_id: int | None = None
     bot_setup: bool = False
     turn_origin: str | None = None
+    commands: CommandGrant | None = None
+
+    @property
+    def commands_enabled(self) -> bool:
+        """Whether the run may run commands, the gate of the ``commands`` toolkit."""
+        return self.commands is not None
 
     def __post_init__(self) -> None:
         """Normalise the surface and reject a context with no API key."""
@@ -250,8 +261,10 @@ class ToolContext:
                 ``api_key``.
         """
         known = {f.name for f in fields(cls)} - {"session_state", "extras"}
+        # SECURITY: the command grant comes from the caller only, never from a
+        # session state agno persisted.
         values: dict[str, Any] = {
-            name: session_state[name] for name in known if name in session_state
+            name: session_state[name] for name in known - {"commands"} if name in session_state
         }
         values.update({name: value for name, value in overrides.items() if name in known})
         extras = overrides.get("extras")
@@ -656,6 +669,21 @@ TOOLKITS: list[ToolkitSpec] = [
             "Save an OpenScript source to strategies/openscript/ for the /trading editor to "
             "compile. Never compiles or runs it."
         ),
+    ),
+    ToolkitSpec(
+        key="commands",
+        engines=NotForEngines(
+            "Claude Code and Codex run commands with their own shell tool, which the bot's "
+            "command level governs (services.agent.commands.levels)"
+        ),
+        module="services.agent.tools.commands",
+        attr="CommandsToolkit",
+        # The /trading panel runs the built-in bot, whose command switch it
+        # follows. Not voice: a command is read and approved on a screen.
+        surfaces=frozenset({SURFACE_CHAT, SURFACE_CHART}),
+        requires=frozenset({CAPABILITY_COMMANDS}),
+        order=69,
+        description="Run a command on this computer, in the bot's working folder.",
     ),
     ToolkitSpec(
         key="flow_gen",

@@ -14,6 +14,7 @@ const STEP_WORDS: Record<string, string> = {
   memory_update: 'Update its memory',
   memory_search: 'Search its memory',
   profile_update: 'Change its name',
+  run_command: 'Run a command',
 }
 
 /** The OpenAlgo tools that reach a connector; the step is the connector tool they name. */

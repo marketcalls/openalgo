@@ -251,6 +251,11 @@ jobs:
             test/test_agent_routine_automations.py \
             test/test_agent_routine_kinds.py \
             test/test_agent_routine_keys.py \
+            test/test_migrate_agent_commands.py \
+            test/test_agent_commands.py \
+            test/test_agent_commands_run.py \
+            test/test_agent_commands_engines.py \
+            test/test_agent_commands_apps.py \
             test/test_apikey_session_identity.py \
             test/test_identity_from_request_guard.py \
             test/test_order_mode_fails_closed.py \
@@ -603,6 +608,11 @@ jobs:
           test/test_agent_routine_automations.py
           test/test_agent_routine_kinds.py
           test/test_agent_routine_keys.py
+          test/test_migrate_agent_commands.py
+          test/test_agent_commands.py
+          test/test_agent_commands_run.py
+          test/test_agent_commands_engines.py
+          test/test_agent_commands_apps.py
           -o addopts="" --timeout=120 -rs
 
   # Frontend linting

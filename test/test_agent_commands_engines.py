@@ -1,0 +1,514 @@
+"""Bots run commands on Claude Code and Codex, through the chat route and the offline fakes.
+
+Each engine is saved as tested, switched on, and asked through
+``POST /agent/api/chat/stream`` for the built-in bot, whose command setting
+each test chooses. ``claude`` and ``codex`` are the fakes in
+``test/fixtures/engines``: a command they "run" is only written to a file, so
+nothing runs on this computer. Every agent table lives in a scratch SQLite file.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from agent_engines_harness import (
+    agent_app,
+    bound_marker_walk,
+    calls,
+    confine,
+    isolate,
+    scratch_agent_db,
+    set_knobs,
+    signed_in,
+    wait_until,
+)
+
+import blueprints.agent as agent_routes
+from database import agent_commands_db
+from limiter import limiter
+from services.agent import builder
+from services.agent.commands import engine as command_engine
+from services.agent.commands import rules, sandbox, settings
+from services.agent.engines import approvals, bridge_host, discovery
+from services.agent.engines import chat as engine_chat
+from services.agent.engines import run as engine_run
+from services.agent.tools import TOOLKITS, ToolContext, agno_available
+from services.agent.tools.base import OpenAlgoToolkit
+from utils import stream_registry
+
+pytestmark = [
+    pytest.mark.usefixtures("rollover_half_a_day_away"),
+    pytest.mark.skipif(not agno_available(), reason="the agno package is not installed"),
+]
+
+USER = "commands-engine-tests"
+API = "/agent/api"
+ENGINES = f"{API}/engines"
+STREAM = f"{API}/chat/stream"
+COMMAND = "echo engine-command"
+CLI = {"claude_code": "claude", "codex": "codex"}
+ORDER = {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "action": "BUY",
+    "quantity": 1,
+    "product": "MIS",
+    "price_type": "MARKET",
+}
+
+
+@pytest.fixture(params=["claude_code", "codex"])
+def kind(request: pytest.FixtureRequest) -> str:
+    return request.param
+
+
+@pytest.fixture
+def engines(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
+    _session, cleanup = scratch_agent_db(monkeypatch, tmp_path)
+    iso = isolate(monkeypatch, tmp_path, fakes=("claude", "codex"))
+    bound_marker_walk(monkeypatch, tmp_path)
+    monkeypatch.setenv("LOG_DIR", str(tmp_path / "log"))
+    monkeypatch.setattr(sandbox, "status", lambda: sandbox.Status(sandbox.OFF, sandbox.NOT_LINUX))
+    engine_run.reset_state()
+    engine_chat.reset_state()
+    approvals.reset_state()
+    stream_registry._reset_for_tests()
+    bridge_host.stop()
+    discovery.request_refresh()
+    assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+    yield iso
+    engine_run.reset_state()
+    engine_chat.reset_state()
+    approvals.reset_state()
+    bridge_host.stop()
+    discovery.reset_state()
+    stream_registry._reset_for_tests()
+    cleanup()
+
+
+@pytest.fixture
+def app(monkeypatch: pytest.MonkeyPatch, engines: Any) -> Any:
+    monkeypatch.setattr(limiter, "enabled", False)
+    monkeypatch.setattr(agent_routes, "_openalgo_api_key", lambda _username: "oa-test-key")
+    return agent_app()
+
+
+@pytest.fixture
+def work(tmp_path: Path) -> Path:
+    folder = tmp_path / "work"
+    folder.mkdir()
+    return folder
+
+
+def ready(app: Any, kind: str) -> int:
+    """``kind`` tested, on for chats, and added as a model; its model id."""
+    client = signed_in(app, USER)
+    confine(kind)
+    switched = client.put(f"{ENGINES}/{kind}", json={"enabled": True})
+    assert switched.status_code == 200, switched.get_json()
+    added = client.post(f"{ENGINES}/{kind}/models", json={"model": None})
+    assert added.status_code == 201, added.get_json()
+    return int(added.get_json()["data"]["id"])
+
+
+def commands_at(level: str | None, work: Path) -> None:
+    """The built-in bot's commands: off for None, else on at ``level`` in ``work``."""
+    body = {"on": False} if level is None else {"on": True, "level": level, "folder": str(work)}
+    settings.update(None, USER, body)
+
+
+def knobs(iso: Any, kind: str, ran: Path, **values: Any) -> None:
+    set_knobs(iso.home, CLI[kind], command=COMMAND, ran_file=str(ran), **values)
+
+
+def parse(text: str) -> list[dict]:
+    return [json.loads(line[6:]) for line in text.splitlines() if line.startswith("data: ")]
+
+
+def ran(path: Path) -> list[str]:
+    return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+
+
+def argv(iso: Any) -> list[str]:
+    """The last ``claude`` turn's arguments."""
+    turns = [call["argv"] for call in calls(iso.home, "claude") if "-p" in call["argv"]]
+    assert turns, "claude never ran a turn"
+    return turns[-1]
+
+
+def after(args: list[str], flag: str) -> str | None:
+    return args[args.index(flag) + 1] if flag in args else None
+
+
+def codex_sent(iso: Any, method: str) -> dict:
+    path = iso.home / ".oa-fake" / "codex-rpc.jsonl"
+    lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+    (sent,) = [line for line in lines if line.get("method") == method][-1:]
+    return sent["params"]
+
+
+def claude_turn(iso: Any) -> dict:
+    """The last turn the fake ``claude`` dumped: its settings and proxy variables."""
+    path = iso.home / ".oa-fake" / "claude-turns.jsonl"
+    return json.loads(path.read_text(encoding="utf-8").splitlines()[-1])
+
+
+def codex_argv(iso: Any) -> list[str]:
+    turns = [
+        call["argv"] for call in calls(iso.home, "codex") if call["argv"][:1] == ["app-server"]
+    ]
+    assert turns, "codex never ran a turn"
+    return turns[-1]
+
+
+def stream(app: Any, model_id: int, answer: dict[str, Any] | None = None) -> list[dict]:
+    """One turn, its cards answered with ``answer`` as they come; every frame."""
+    client = signed_in(app, USER)
+    response = client.post(STREAM, json={"message": "Run it", "model_id": model_id}, buffered=False)
+    assert response.status_code == 200, response.get_data(as_text=True)
+    seen = ""
+    for chunk in response.response:
+        seen += chunk.decode() if isinstance(chunk, bytes) else chunk
+        if answer is None:
+            continue
+        for frame in parse(seen):
+            if frame["type"] == "engine_request" and frame["request_id"] not in answered:
+                answered.add(frame["request_id"])
+                replies.append(_answer(app, frame, answer))
+    response.close()
+    return parse(seen)
+
+
+answered: set[str] = set()
+replies: list[tuple[int, int]] = []
+
+
+def _answer(app: Any, frame: dict, answer: dict[str, Any]) -> tuple[int, int]:
+    client = signed_in(app, USER)
+    path = f"{API}/chat/{frame['run_id']}/requests/{frame['request_id']}"
+    first = client.post(path, json=answer)
+    second = client.post(path, json={"decision": "allow"})
+    return first.status_code, second.status_code
+
+
+@pytest.fixture(autouse=True)
+def forget_answers() -> None:
+    answered.clear()
+    replies.clear()
+
+
+def cards(frames: list[dict]) -> list[dict]:
+    return [frame for frame in frames if frame["type"] == "engine_request"]
+
+
+def steps(frames: list[dict]) -> list[str]:
+    return [frame["name"] for frame in frames if frame["type"] == "tool_start"]
+
+
+class TestOff:
+    def test_off_keeps_each_engine_as_confined_as_before(
+        self, app: Any, engines: Any, kind: str, work: Path, tmp_path: Path
+    ) -> None:
+        model = ready(app, kind)
+        commands_at(None, work)
+        knobs(engines, kind, tmp_path / "ran.txt", turn="happy")
+
+        frames = stream(app, model)
+
+        assert frames[-1]["type"] == "done"
+        if kind == "claude_code":
+            args = argv(engines)
+            assert "Bash" not in (after(args, "--tools") or "")
+            assert after(args, "--permission-mode") == "default"
+            assert "--add-dir" not in args and "--permission-prompt-tool" not in args
+        else:
+            assert "features.shell_tool=false" in codex_argv(engines)
+            assert codex_sent(engines, "thread/start")["sandbox"] == "read-only"
+            started = codex_sent(engines, "turn/start")
+            assert started["sandboxPolicy"] == {"type": "readOnly"}
+            assert started["environments"] == []
+
+
+class TestFullAccess:
+    def test_a_command_runs_without_a_card_in_the_work_folder_and_is_recorded(
+        self, app: Any, engines: Any, kind: str, work: Path, tmp_path: Path
+    ) -> None:
+        model = ready(app, kind)
+        commands_at("full", work)
+        noted = tmp_path / "ran.txt"
+        knobs(engines, kind, noted, turn="run-command")
+
+        frames = stream(app, model)
+
+        assert cards(frames) == []
+        assert "run_command" in steps(frames)
+        assert ran(noted) == [COMMAND]
+        (row,) = agent_commands_db.list_runs(USER, None, 5)
+        assert (row["engine"], row["level"], row["approved_by"], row["command"]) == (
+            kind,
+            "full",
+            "level",
+            COMMAND,
+        )
+        if kind == "claude_code":
+            args = argv(engines)
+            assert after(args, "--permission-mode") == "bypassPermissions"
+            assert "Bash" in (after(args, "--tools") or "")
+            assert after(args, "--add-dir") == str(work)
+            assert "--permission-prompt-tool" not in args
+        else:
+            started = codex_sent(engines, "turn/start")
+            assert (started["approvalPolicy"], started["sandboxPolicy"]) == (
+                "never",
+                {"type": "dangerFullAccess"},
+            )
+            assert started["cwd"] == str(work)
+            assert "shell_environment_policy.ignore_default_excludes=false" in codex_argv(engines)
+            ended = [f for f in frames if f["type"] == "tool_end" and f["name"] == "run_command"]
+            assert f"ran in {work}" in ended[0]["result"]
+
+    def test_web_fetches_still_go_through_the_guard_that_refuses_local_addresses(
+        self, app: Any, engines: Any, kind: str, work: Path, tmp_path: Path
+    ) -> None:
+        model = ready(app, kind)
+        commands_at("full", work)
+        knobs(engines, kind, tmp_path / "ran.txt", turn="run-command")
+
+        stream(app, model)
+
+        if kind == "claude_code":
+            dump = claude_turn(engines)
+            guard = dump["proxy_env"]["HTTPS_PROXY"]
+            assert guard.startswith("http://127.0.0.1:")
+            assert dump["settings"]["env"]["HTTPS_PROXY"] == guard
+            assert "WebFetch" in (after(dump["argv"], "--tools") or "")
+        else:
+            (start,) = [
+                call for call in calls(engines.home, "codex") if call["argv"][:1] == ["app-server"]
+            ][-1:]
+            assert {"HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"} <= set(start["env_names"])
+
+    def test_the_prompt_names_the_work_folder(
+        self, app: Any, engines: Any, kind: str, work: Path, tmp_path: Path
+    ) -> None:
+        model = ready(app, kind)
+        commands_at("full", work)
+        knobs(engines, kind, tmp_path / "ran.txt", turn="happy")
+
+        stream(app, model)
+
+        if kind == "claude_code":
+            dumped = engines.home / ".oa-fake" / "claude-turns.jsonl"
+            last = dumped.read_text(encoding="utf-8").splitlines()[-1]
+            text = json.loads(last)["system_prompt"]
+        else:
+            text = codex_sent(engines, "thread/start")["developerInstructions"]
+        assert f"Your work folder is {work}." in text
+        assert "Never use a command to place, change or cancel an order" in text
+
+
+class TestAsking:
+    @pytest.mark.parametrize("level", ["ask", "auto"])
+    def test_a_card_is_answered_once_and_the_command_runs(
+        self,
+        app: Any,
+        engines: Any,
+        kind: str,
+        work: Path,
+        tmp_path: Path,
+        level: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        checked = command_engine.REVIEWER_FROM[kind]
+        monkeypatch.setattr(command_engine, "installed_version", lambda _kind: checked)
+        model = ready(app, kind)
+        commands_at(level, work)
+        noted = tmp_path / "ran.txt"
+        knobs(engines, kind, noted, turn="run-command")
+
+        frames = stream(app, model, {"decision": "allow"})
+
+        (card,) = cards(frames)
+        assert card["kind"] == "command" and card["args"]["command"] == COMMAND
+        assert card["args"]["folder"] == str(work) and card["args"]["engine"] == kind
+        assert replies == [(200, 409)]
+        assert ran(noted) == [COMMAND]
+        assert agent_commands_db.list_runs(USER, None, 5)[0]["approved_by"] == "trader"
+        if kind == "claude_code":
+            args = argv(engines)
+            mode = "default" if level == "ask" else "auto"
+            assert after(args, "--permission-mode") == mode
+            assert after(args, "--permission-prompt-tool") == "stdio"
+        else:
+            started = codex_sent(engines, "turn/start")
+            policy = ("untrusted", "user") if level == "ask" else ("on-request", "auto_review")
+            assert (started["approvalPolicy"], started["approvalsReviewer"]) == policy
+            assert started["sandboxPolicy"]["type"] == "workspaceWrite"
+            assert started["sandboxPolicy"]["writableRoots"] == [str(work)]
+
+    def test_approve_for_me_asks_on_an_engine_older_than_the_one_checked(
+        self,
+        app: Any,
+        engines: Any,
+        kind: str,
+        work: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(command_engine, "installed_version", lambda _kind: "0.0.1")
+        model = ready(app, kind)
+        commands_at("auto", work)
+        noted = tmp_path / "ran.txt"
+        knobs(engines, kind, noted, turn="run-command")
+
+        frames = stream(app, model, {"decision": "allow"})
+
+        (card,) = cards(frames)
+        assert card["args"]["level"] == "ask"
+        assert agent_commands_db.list_runs(USER, None, 5)[0]["level"] == "ask"
+        if kind == "claude_code":
+            assert after(argv(engines), "--permission-mode") == "default"
+        else:
+            started = codex_sent(engines, "turn/start")
+            assert (started["approvalPolicy"], started["approvalsReviewer"]) == (
+                "untrusted",
+                "user",
+            )
+
+    def test_a_denied_command_does_not_run_and_is_recorded(
+        self, app: Any, engines: Any, kind: str, work: Path, tmp_path: Path
+    ) -> None:
+        model = ready(app, kind)
+        commands_at("ask", work)
+        noted = tmp_path / "ran.txt"
+        knobs(engines, kind, noted, turn="run-command")
+
+        frames = stream(app, model, {"decision": "deny"})
+
+        assert len(cards(frames)) == 1
+        assert ran(noted) == []
+        assert frames[-1]["type"] == "done"
+        rows = agent_commands_db.list_runs(USER, None, 5)
+        assert [(row["approved_by"], row["outcome"]) for row in rows] == [("denied", "denied")]
+
+    def test_always_allow_saves_the_exact_command_and_the_next_turn_runs_it_without_a_card(
+        self, app: Any, engines: Any, kind: str, work: Path, tmp_path: Path
+    ) -> None:
+        model = ready(app, kind)
+        commands_at("ask", work)
+        noted = tmp_path / "ran.txt"
+        knobs(engines, kind, noted, turn="run-command")
+
+        first = stream(app, model, {"decision": "allow", "remember": True})
+        second = stream(app, model)
+
+        assert len(cards(first)) == 1 and cards(second) == []
+        assert rules.allows(USER, None, kind, str(work), COMMAND)
+        assert ran(noted) == [COMMAND, COMMAND]
+        assert agent_commands_db.list_runs(USER, None, 5)[0]["approved_by"] == "saved"
+
+    def test_a_background_command_stops_a_claude_turn(
+        self, app: Any, engines: Any, work: Path, tmp_path: Path
+    ) -> None:
+        model = ready(app, "claude_code")
+        commands_at("full", work)
+        noted = tmp_path / "ran.txt"
+        knobs(engines, "claude_code", noted, turn="run-command", background=True)
+
+        frames = stream(app, model)
+
+        assert any(frame["type"] == "error" for frame in frames)
+        assert "run_command" not in steps(frames)
+
+
+@pytest.fixture
+def orders(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """Trading on and a stand-in order toolkit; what was placed."""
+    placed: list[dict[str, Any]] = []
+
+    class StubOrders(OpenAlgoToolkit):
+        def __init__(self, context: ToolContext) -> None:
+            super().__init__(context, name="orders", tools=[self.place_order])
+
+        def place_order(
+            self,
+            symbol: str,
+            exchange: str,
+            action: str,
+            quantity: int,
+            product: str,
+            price_type: str = "MARKET",
+        ) -> str:
+            """Place an order.
+
+            Args:
+                symbol: The symbol.
+                exchange: The exchange.
+                action: BUY or SELL.
+                quantity: How many.
+                product: The product.
+                price_type: The price type.
+            """
+            placed.append({"symbol": symbol, "action": action, "quantity": quantity})
+            return json.dumps({"status": "success", "orderid": f"SB-{len(placed)}"})
+
+    monkeypatch.setattr(builder.settings, "is_trading_enabled", lambda **_kwargs: True)
+    spec = next(spec for spec in TOOLKITS if spec.key == "orders")
+    monkeypatch.setattr(spec, "cls", StubOrders)
+    monkeypatch.setattr(approvals.audit, "record_decision", lambda *_a, **_k: 1)
+    return SimpleNamespace(placed=placed)
+
+
+def test_an_order_at_full_access_still_waits_for_openalgo_s_order_card(
+    app: Any, engines: Any, kind: str, work: Path, tmp_path: Path, orders: SimpleNamespace
+) -> None:
+    model = ready(app, kind)
+    commands_at("full", work)
+    set_knobs(engines.home, CLI[kind], turn="bridge-call", tool="place_order", args=ORDER)
+    seen: list[list[dict]] = []
+
+    def waiting() -> None:
+        seen.append(stream(app, model, {"decision": "deny"}))
+
+    worker = threading.Thread(target=waiting)
+    worker.start()
+    worker.join(120)
+
+    (frames,) = seen
+    (card,) = cards(frames)
+    assert card["kind"] == "order" and card["tool"] == "place_order"
+    assert orders.placed == []
+
+
+@pytest.mark.parametrize("model_kind", ["api", "claude_code", "codex"])
+def test_a_run_that_trades_alone_gets_no_commands_on_any_model_kind(
+    engines: Any, work: Path, model_kind: str
+) -> None:
+    commands_at("full", work)
+    base = ToolContext(api_key="k", user_id=USER, conversation_id=None)
+
+    alone = settings.granted(base, None, "Built-in", trades_alone=True)
+    followed = settings.granted(base, None, "Built-in", trades_alone=False)
+
+    assert followed.commands is not None and alone.commands is None
+    if model_kind == "api":
+        from services.agent import tools as agent_tools
+
+        assert "commands" not in {spec.key for spec in agent_tools.select_specs(alone)}
+    else:
+        assert engine_chat.engine_commands(followed, model_kind) is not None
+        assert engine_chat.engine_commands(alone, model_kind) is None
+
+
+def test_an_acp_engine_never_gets_commands(engines: Any, work: Path) -> None:
+    commands_at("full", work)
+    base = ToolContext(api_key="k", user_id=USER, conversation_id=None)
+
+    followed = settings.granted(base, None, "Built-in", trades_alone=False)
+
+    assert engine_chat.engine_commands(followed, "grok") is None

@@ -12,9 +12,12 @@ import re
 from collections.abc import MutableMapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from services.agent.frames import Frame
+
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from services.agent.commands.engine import EngineCommands
 
 _MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,127}")
 _SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
@@ -124,6 +127,8 @@ class TurnRequest:
         compact: The turn only condenses the session it resumes, at the
             trader's request: no question, no tools, and ``message`` unused.
             The engine's own command for it is the only thing sent.
+        commands: The commands the turn may run with the engine's own shell
+            tool, and the cards that ask for them; None keeps the shell off.
 
     Raises:
         ValueError: A model or session id that could be read as a flag, or a
@@ -145,6 +150,7 @@ class TurnRequest:
     bridge: BridgeMount | None = None
     web: bool = False
     compact: bool = False
+    commands: EngineCommands | None = None
 
     def __post_init__(self) -> None:
         if self.model is not None and not _MODEL_ID.fullmatch(self.model):

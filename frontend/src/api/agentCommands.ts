@@ -1,0 +1,209 @@
+import { type CommandLevel, isCommandLevel } from '@/lib/agent/commands'
+import { agentQueryKeys } from './agent'
+import { webClient } from './client'
+
+const BASE = '/agent/api/commands'
+
+/** A bot as the commands routes name it: its id, or `builtin` for the built-in bot. */
+export type CommandBotRef = number | 'builtin'
+
+export interface CommandLevelChoice {
+  level: CommandLevel
+  label: string
+  hint: string
+}
+
+/** A bot's command settings, and what this computer lets a command reach. */
+export interface CommandSettings {
+  on: boolean
+  level: CommandLevel
+  folder: string
+  /** The folder is the bot's own, under OpenAlgo's data folder. */
+  own_folder: boolean
+  default_folder: string
+  levels: CommandLevelChoice[]
+  /** What a command can reach on this computer, shown on the switch. */
+  warning: string
+  /** Where commands run here and what is hidden from them, one sentence each. */
+  notes: string[]
+  sandbox: string
+}
+
+export interface CommandSettingsChange {
+  on?: boolean
+  level?: CommandLevel
+  /** A full path, or null for the bot's own folder. */
+  folder?: string | null
+}
+
+/** One command saved with Always allow: it runs without asking, exactly as written. */
+export interface SavedCommand {
+  id: number
+  engine: string
+  folder: string
+  command: string
+  created_at: string
+}
+
+/** One command a bot ran, or was refused or denied. */
+export interface CommandRun {
+  id: number
+  conversation_id: number | null
+  engine: string
+  command: string
+  folder: string
+  level: string
+  approved_by: string | null
+  outcome: string
+  exit_code: number | null
+  duration_ms: number | null
+  started_at: string
+}
+
+type Raw = Record<string, unknown>
+
+function record(value: unknown): Raw {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Raw) : {}
+}
+
+function text(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+function numberOrNull(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+function dataOf(body: unknown): unknown {
+  return record(body).data
+}
+
+function readLevels(value: unknown): CommandLevelChoice[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((entry) => {
+    const item = record(entry)
+    return isCommandLevel(item.level)
+      ? [{ level: item.level, label: text(item.label), hint: text(item.hint) }]
+      : []
+  })
+}
+
+export function readCommandSettings(value: unknown): CommandSettings {
+  const raw = record(value)
+  return {
+    on: raw.on === true,
+    level: isCommandLevel(raw.level) ? raw.level : 'ask',
+    folder: text(raw.folder),
+    own_folder: raw.own_folder !== false,
+    default_folder: text(raw.default_folder),
+    levels: readLevels(raw.levels),
+    warning: text(raw.warning),
+    notes: Array.isArray(raw.notes)
+      ? raw.notes.filter((note): note is string => typeof note === 'string')
+      : [],
+    sandbox: text(raw.sandbox),
+  }
+}
+
+function readSaved(value: unknown): SavedCommand | null {
+  const raw = record(value)
+  const id = numberOrNull(raw.id)
+  if (id === null) return null
+  return {
+    id,
+    engine: text(raw.engine),
+    folder: text(raw.folder),
+    command: text(raw.command),
+    created_at: text(raw.created_at),
+  }
+}
+
+function readRun(value: unknown): CommandRun | null {
+  const raw = record(value)
+  const id = numberOrNull(raw.id)
+  if (id === null) return null
+  return {
+    id,
+    conversation_id: numberOrNull(raw.conversation_id),
+    engine: text(raw.engine),
+    command: text(raw.command),
+    folder: text(raw.folder),
+    level: text(raw.level),
+    approved_by: typeof raw.approved_by === 'string' ? raw.approved_by : null,
+    outcome: text(raw.outcome),
+    exit_code: numberOrNull(raw.exit_code),
+    duration_ms: numberOrNull(raw.duration_ms),
+    started_at: text(raw.started_at),
+  }
+}
+
+function botPath(bot: CommandBotRef): string {
+  return `${BASE}/bots/${encodeURIComponent(String(bot))}`
+}
+
+export async function getCommandSettings(bot: CommandBotRef): Promise<CommandSettings> {
+  const response = await webClient.get(botPath(bot))
+  return readCommandSettings(dataOf(response.data))
+}
+
+export async function putCommandSettings(
+  bot: CommandBotRef,
+  change: CommandSettingsChange
+): Promise<CommandSettings> {
+  const response = await webClient.put(botPath(bot), change)
+  return readCommandSettings(dataOf(response.data))
+}
+
+export async function getSavedCommands(bot: CommandBotRef): Promise<SavedCommand[]> {
+  const response = await webClient.get(`${botPath(bot)}/rules`)
+  const rows = dataOf(response.data)
+  return (Array.isArray(rows) ? rows : [])
+    .map(readSaved)
+    .filter((row): row is SavedCommand => row !== null)
+}
+
+export async function forgetSavedCommand(bot: CommandBotRef, id: number): Promise<void> {
+  await webClient.delete(`${botPath(bot)}/rules/${id}`)
+}
+
+export async function getCommandRuns(bot: CommandBotRef): Promise<CommandRun[]> {
+  const response = await webClient.get(`${botPath(bot)}/runs`)
+  const rows = dataOf(response.data)
+  return (Array.isArray(rows) ? rows : [])
+    .map(readRun)
+    .filter((row): row is CommandRun => row !== null)
+}
+
+/** A chat's own level, and its bot's switch and level that it follows when it has none. */
+export interface ChatCommandLevel {
+  command_level: CommandLevel | null
+  bot_on: boolean
+  bot_level: CommandLevel
+}
+
+export async function getChatCommandLevel(conversationId: number): Promise<ChatCommandLevel> {
+  const response = await webClient.get(`${BASE}/conversations/${conversationId}/level`)
+  const raw = record(dataOf(response.data))
+  return {
+    command_level: isCommandLevel(raw.command_level) ? raw.command_level : null,
+    bot_on: raw.bot_on === true,
+    bot_level: isCommandLevel(raw.bot_level) ? raw.bot_level : 'ask',
+  }
+}
+
+/** A chat's own command level; null follows its bot. */
+export async function putChatCommandLevel(
+  conversationId: number,
+  level: CommandLevel | null
+): Promise<void> {
+  await webClient.put(`${BASE}/conversations/${conversationId}/level`, { level })
+}
+
+export const commandQueryKeys = {
+  settings: (bot: CommandBotRef) => [...agentQueryKeys.all, 'commands', String(bot)] as const,
+  saved: (bot: CommandBotRef) => [...agentQueryKeys.all, 'commands', String(bot), 'saved'] as const,
+  runs: (bot: CommandBotRef) => [...agentQueryKeys.all, 'commands', String(bot), 'runs'] as const,
+  chats: () => [...agentQueryKeys.all, 'commands', 'chat'] as const,
+  chat: (conversationId: number) =>
+    [...agentQueryKeys.all, 'commands', 'chat', conversationId] as const,
+}

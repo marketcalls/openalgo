@@ -51,7 +51,6 @@ import json
 import os
 import secrets
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -63,7 +62,7 @@ from typing import Any
 
 import psutil
 
-from services.agent import reordering
+from services.agent import process_tree, reordering
 from utils import real_threading, runtime
 from utils.logging import get_logger
 
@@ -353,7 +352,9 @@ def _spawn(
     extra: dict[str, Any] = {}
     if sys.platform == "win32":
         extra["creationflags"] = (
-            subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW | _CREATE_SUSPENDED
+            subprocess.CREATE_NEW_PROCESS_GROUP
+            | subprocess.CREATE_NO_WINDOW
+            | process_tree.CREATE_SUSPENDED
         )
     else:
         extra["start_new_session"] = True
@@ -476,104 +477,11 @@ def _text(raw: bytearray) -> str:
     return bytes(raw).decode("utf-8", errors="replace").replace("\r\n", "\n")
 
 
-class _Tree:
+class _Tree(process_tree.ProcessTree):
     """A run's process and every process it starts, killed together."""
 
     def __init__(self, process: subprocess.Popen[bytes], marker: str) -> None:
-        self.process = process
-        self.marker = marker
-        self.job = _job_for(process.pid)
-        self.held = sys.platform != "win32" or self.job is not None
-        self.seen: dict[int, psutil.Process] = {}
-
-    def resume(self) -> bool:
-        """Let its first process run, started suspended on Windows until it is in its job.
-
-        False when it could not be resumed: the run is killed then, rather than
-        held suspended in a slot until its time limit.
-        """
-        if sys.platform != "win32":
-            return True
-        try:
-            psutil.Process(self.process.pid).resume()
-        except psutil.Error:
-            logger.warning("Could not resume a routine's run %s", self.process.pid)
-            return False
-        return True
-
-    def ended(self) -> bool:
-        """Whether its first process ended, left unreaped where the OS can wait without reaping."""
-        if sys.platform == "win32" or not hasattr(os, "waitid"):
-            return self.process.poll() is not None
-        try:
-            ended = os.waitid(os.P_PID, self.process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
-        except ChildProcessError:
-            return True
-        return ended is not None
-
-    def weigh(self) -> float:
-        """Its memory in MB, noting each process in it so the kill reaches it."""
-        try:
-            parent = psutil.Process(self.process.pid)
-            family = [parent, *parent.children(recursive=True)]
-        except psutil.Error:
-            return 0.0
-        total = 0
-        for member in family:
-            self.seen.setdefault(member.pid, member)
-            try:
-                total += member.memory_info().rss
-            except psutil.Error:
-                continue
-        return total / (1024 * 1024)
-
-    def kill(self) -> bool:
-        """Kill the run and everything it started, ended by itself or not; True once it is gone."""
-        if self.job is not None:
-            _end_job(self.job)
-            self.job = None
-        if sys.platform != "win32":
-            try:
-                os.killpg(self.process.pid, signal.SIGKILL)
-            except OSError:
-                logger.debug("The process group of %s was already gone", self.process.pid)
-        try:
-            family = psutil.Process(self.process.pid).children(recursive=True)
-        except psutil.Error:
-            family = []
-        for member in [*family, *self.seen.values(), *_marked(self.marker)]:
-            if member.pid == self.process.pid:
-                continue
-            try:
-                member.kill()
-            except psutil.Error:
-                continue
-        try:
-            self.process.kill()
-        except OSError:
-            logger.debug("Process %s was already gone", self.process.pid)
-        deadline = time.monotonic() + KILL_WAIT_SECONDS
-        while self.process.poll() is None and time.monotonic() < deadline:
-            time.sleep(POLL_SECONDS)
-        return self.process.poll() is not None
-
-
-def _marked(marker: str) -> list[psutil.Process]:
-    """The user's processes whose environment carries ``marker``; none on Windows, where the job holds them."""
-    if sys.platform == "win32":
-        return []
-    user = os.getuid()
-    found: list[psutil.Process] = []
-    for process in psutil.process_iter(["uids"]):
-        uids = process.info.get("uids")
-        if uids is None or uids.real != user:
-            continue
-        try:
-            if process.environ().get(MARKER_ENV) == marker:
-                found.append(process)
-        except psutil.Error:
-            continue
-    return found
+        super().__init__(process, marker, MARKER_ENV, _job_for(process.pid))
 
 
 def _watch(tree: _Tree, output: _Output, deadline: float) -> str:
@@ -614,106 +522,5 @@ def stop_all() -> None:
         tree.kill()
 
 
-if sys.platform == "win32":
-    import ctypes
-    from ctypes import wintypes
-
-    _CREATE_SUSPENDED = 0x00000004
-    _JOB_KILL_ON_CLOSE = 0x2000
-    _JOB_ACTIVE_PROCESSES = 0x0008
-    _JOB_EXTENDED_LIMITS = 9
-    _PROCESS_SET_QUOTA = 0x0100
-    _PROCESS_TERMINATE = 0x0001
-
-    class _BasicLimits(ctypes.Structure):
-        _fields_ = (
-            ("PerProcessUserTimeLimit", ctypes.c_int64),
-            ("PerJobUserTimeLimit", ctypes.c_int64),
-            ("LimitFlags", wintypes.DWORD),
-            ("MinimumWorkingSetSize", ctypes.c_size_t),
-            ("MaximumWorkingSetSize", ctypes.c_size_t),
-            ("ActiveProcessLimit", wintypes.DWORD),
-            ("Affinity", ctypes.c_size_t),
-            ("PriorityClass", wintypes.DWORD),
-            ("SchedulingClass", wintypes.DWORD),
-        )
-
-    class _IoCounters(ctypes.Structure):
-        _fields_ = (
-            ("ReadOperationCount", ctypes.c_uint64),
-            ("WriteOperationCount", ctypes.c_uint64),
-            ("OtherOperationCount", ctypes.c_uint64),
-            ("ReadTransferCount", ctypes.c_uint64),
-            ("WriteTransferCount", ctypes.c_uint64),
-            ("OtherTransferCount", ctypes.c_uint64),
-        )
-
-    class _ExtendedLimits(ctypes.Structure):
-        _fields_ = (
-            ("BasicLimitInformation", _BasicLimits),
-            ("IoInfo", _IoCounters),
-            ("ProcessMemoryLimit", ctypes.c_size_t),
-            ("JobMemoryLimit", ctypes.c_size_t),
-            ("PeakProcessMemoryUsed", ctypes.c_size_t),
-            ("PeakJobMemoryUsed", ctypes.c_size_t),
-        )
-
-    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    _kernel32.CreateJobObjectW.restype = wintypes.HANDLE
-    _kernel32.CreateJobObjectW.argtypes = (wintypes.LPVOID, wintypes.LPCWSTR)
-    _kernel32.SetInformationJobObject.restype = wintypes.BOOL
-    _kernel32.SetInformationJobObject.argtypes = (
-        wintypes.HANDLE,
-        ctypes.c_int,
-        ctypes.POINTER(_ExtendedLimits),
-        wintypes.DWORD,
-    )
-    _kernel32.OpenProcess.restype = wintypes.HANDLE
-    _kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
-    _kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
-    _kernel32.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
-    _kernel32.TerminateJobObject.restype = wintypes.BOOL
-    _kernel32.TerminateJobObject.argtypes = (wintypes.HANDLE, wintypes.UINT)
-    _kernel32.CloseHandle.restype = wintypes.BOOL
-    _kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
-
-    def _job_for(pid: int) -> int | None:
-        """A Job Object holding process ``pid``, which kills all it holds when closed; None when not made."""
-        job = _kernel32.CreateJobObjectW(None, None)
-        if not job:
-            logger.warning("Could not make a Job Object for a routine's run")
-            return None
-        limits = _ExtendedLimits()
-        limits.BasicLimitInformation.LimitFlags = _JOB_KILL_ON_CLOSE | _JOB_ACTIVE_PROCESSES
-        limits.BasicLimitInformation.ActiveProcessLimit = PROCESSES
-        process = _kernel32.OpenProcess(_PROCESS_SET_QUOTA | _PROCESS_TERMINATE, False, pid)
-        try:
-            held = bool(
-                process
-                and _kernel32.SetInformationJobObject(
-                    job, _JOB_EXTENDED_LIMITS, ctypes.byref(limits), ctypes.sizeof(limits)
-                )
-                and _kernel32.AssignProcessToJobObject(job, process)
-            )
-        finally:
-            if process:
-                _kernel32.CloseHandle(process)
-        if not held:
-            logger.warning(
-                "Could not put a routine's run in a Job Object (error %s)", ctypes.get_last_error()
-            )
-            _kernel32.CloseHandle(job)
-            return None
-        return int(job)
-
-    def _end_job(job: int) -> None:
-        _kernel32.TerminateJobObject(job, 1)
-        _kernel32.CloseHandle(job)
-
-else:
-
-    def _job_for(pid: int) -> int | None:
-        return None
-
-    def _end_job(job: int) -> None:
-        return None
+def _job_for(pid: int) -> int | None:
+    return process_tree.job_for(pid, PROCESSES)

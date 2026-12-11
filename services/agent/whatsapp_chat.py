@@ -29,12 +29,15 @@ MESSAGE_CHARS = 3500
 COMMANDS = frozenset({"new", "stop", "bots", "bot"})
 APPROVE = "approve"
 DENY = "deny"
+ALWAYS = "always"
 
 REPLY_EITHER = "Reply approve or deny."
+REPLY_ANY = "Reply approve to run it once, always to always allow this exact command, or deny."
 REPLY_DENY = "Reply deny."
 CANNOT_APPROVE = (
     "That one cannot be approved from WhatsApp. Reply deny, or answer it in the chat in OpenAlgo."
 )
+CANNOT_SAVE = "That one cannot be saved. Reply approve to run it once, or deny."
 PART_LOST = (
     "Part of this request did not reach you, so it cannot be approved from WhatsApp. "
     "Reply deny, or answer it in the chat in OpenAlgo."
@@ -67,6 +70,7 @@ def account_of(owner: str) -> ChannelAccount:
 class _Offer:
     token: str
     can_approve: bool
+    can_save: bool = False
 
 
 _offers_lock = threading.Lock()
@@ -89,12 +93,12 @@ def _keep_offer(owner: str, offer: _Offer) -> None:
         _offers.setdefault(owner, offer)
 
 
-def _allow_approve(owner: str, token: str) -> None:
+def _allow_approve(owner: str, token: str, can_save: bool = False) -> None:
     """Let a typed approve answer the offer of ``token``, unless a newer one came meanwhile."""
     with _offers_lock:
         held = _offers.get(owner)
         if held is not None and held.token == token:
-            _offers[owner] = _Offer(token, can_approve=True)
+            _offers[owner] = _Offer(token, can_approve=True, can_save=can_save)
 
 
 def _pairing() -> tuple[str | None, Any]:
@@ -175,19 +179,20 @@ class WhatsAppMessenger:
         linked-device library sends where it sends no video."""
         return self._still_linked() and self._send_file(media)
 
-    def ask(self, text: str, token: str, can_approve: bool) -> None:
+    def ask(self, text: str, token: str, can_approve: bool, can_save: bool = False) -> None:
         """Offer a call, approvable only once every part of it reached WhatsApp.
 
         SECURITY: the offer is held deny-only while its last part is sent, so a
         typed approve never answers a call whose words did not all arrive.
         """
-        reply = REPLY_EITHER if can_approve else REPLY_DENY
+        can_save = can_save and can_approve
+        reply = REPLY_ANY if can_save else REPLY_EITHER if can_approve else REPLY_DENY
         *before, last = chat_markdown.pieces(f"{text}\n\n{reply}", MESSAGE_CHARS) or [reply]
         if not all(self._deliver(piece) for piece in before):
             last, can_approve = PART_LOST, False
         _hold_offer(self.owner, _Offer(token, can_approve=False))
         if self._deliver(last) and can_approve:
-            _allow_approve(self.owner, token)
+            _allow_approve(self.owner, token, can_save)
 
 
 def is_command(text: str) -> bool:
@@ -198,7 +203,7 @@ def is_command(text: str) -> bool:
 
 def _decision(text: str) -> bool | None:
     word = text.strip().lower().rstrip(".!")
-    if word == APPROVE:
+    if word in (APPROVE, ALWAYS):
         return True
     if word == DENY:
         return False
@@ -223,12 +228,13 @@ def on_self_chat(owner: str, text: str, messenger: WhatsAppMessenger | None = No
             lambda: chat_bridge.answer(account_of(owner), text, messenger), "AgentChat-whatsapp"
         )
         return
-    if approve and not offer.can_approve:
+    remember = text.strip().lower().rstrip(".!") == ALWAYS
+    if (approve and not offer.can_approve) or (remember and not offer.can_save):
         _keep_offer(owner, offer)
-        messenger.say(CANNOT_APPROVE)
+        messenger.say(CANNOT_APPROVE if not offer.can_approve else CANNOT_SAVE)
         return
     chat_bridge.run_in_app(
-        lambda: _decide(owner, offer.token, approve, messenger), "AgentChatDecide"
+        lambda: _decide(owner, offer.token, approve, messenger, remember), "AgentChatDecide"
     )
 
 
@@ -236,12 +242,18 @@ def _link(owner: str) -> dict | None:
     return agent_db.channel_link(KIND, owner, SELF_CHAT)
 
 
-def _decide(owner: str, token: str, approve: bool, messenger: WhatsAppMessenger) -> None:
+def _decide(
+    owner: str, token: str, approve: bool, messenger: WhatsAppMessenger, remember: bool = False
+) -> None:
     try:
         link = _link(owner)
         if link is None:
             return
-        said = chat_bridge.decide(link, token, approve, messenger)
+        said = (
+            chat_bridge.decide(link, token, True, messenger, remember=True)
+            if remember
+            else chat_bridge.decide(link, token, approve, messenger)
+        )
     except Exception:
         logger.exception("Could not take an approval from WhatsApp")
         said = NOT_DECIDED

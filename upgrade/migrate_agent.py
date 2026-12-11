@@ -124,6 +124,8 @@ TABLES = (
     "ag_setting",
     "ag_bot",
     "ag_bot_change",
+    "ag_command_rule",
+    "ag_command_run",
     "ag_memory",
     "ag_memory_change",
     "ag_skill",

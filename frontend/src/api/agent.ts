@@ -943,10 +943,11 @@ export interface ConfirmDecision {
 
 /**
  * What an engine's parked call would do: place, change or cancel an order,
- * write to a connector, or a call an API turn asks to confirm too (a routine's
- * code or its resume), shown as that turn's card shows it.
+ * write to a connector, run a command on this computer, or a call an API turn
+ * asks to confirm too (a routine's code or its resume), shown as that turn's
+ * card shows it.
  */
-export type EngineRequestKind = 'order' | 'connector' | 'confirmation'
+export type EngineRequestKind = 'order' | 'connector' | 'command' | 'confirmation'
 
 export type EngineRequestDecision = 'allow' | 'deny'
 
@@ -2605,16 +2606,23 @@ export async function cancelRun(runId: string): Promise<CancelRunResult> {
 /**
  * Answer an engine's parked call. No stream opens: the turn's own stream,
  * still running, carries the outcome back as `engine_request_resolved`.
+ *
+ * `remember` allows a command and saves it, exactly as written, for its bot,
+ * model kind and folder.
  */
 export async function answerEngineRequest(
   runId: string,
   requestId: string,
   decision: EngineRequestDecision,
-  note?: string
+  note?: string,
+  remember = false
 ): Promise<EngineRequestAnswer> {
+  const body: { decision: EngineRequestDecision; note?: string; remember?: true } = { decision }
+  if (note) body.note = note
+  if (remember && decision === 'allow') body.remember = true
   const response = await webClient.post<EngineRequestAnswer>(
     `${AGENT_API_BASE}/chat/${encodeURIComponent(runId)}/requests/${encodeURIComponent(requestId)}`,
-    note ? { decision, note } : { decision }
+    body
   )
   return response.data
 }

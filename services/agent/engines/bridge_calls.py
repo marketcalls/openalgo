@@ -16,6 +16,8 @@ from services.agent.engines.turn import BridgeMount
 #: The names a web call is shown under, whatever the engine calls its tool.
 WEB_SEARCH = "web_search"
 WEB_FETCH = "web_fetch"
+#: The name every command is shown under, whichever model kind runs it.
+RUN_COMMAND = "run_command"
 #: ACP tool kinds that are never a bridge call, whatever the tool's name.
 NOT_BRIDGE_KINDS = frozenset({"read", "edit", "delete", "move", "search", "execute", "fetch"})
 #: A tool name an MCP server may list.
@@ -36,6 +38,9 @@ class CallClass(StrEnum):
     #: The engine's own tool lookup its spec declares, on a turn with the
     #: bridge: it loads a deferred bridge tool's schema and runs nothing.
     LOOKUP = "lookup"
+    #: The engine's own shell tool, on a turn whose bot runs commands: the
+    #: bot's command level governs it.
+    COMMAND = "command"
     #: Anything else: one of the engine's own tools.
     OWN = "own"
 
@@ -46,6 +51,7 @@ def classify_call(
     kind: object = None,
     web: Collection[str] = (),
     lookup: Collection[str] = (),
+    commands: Collection[str] = (),
 ) -> CallClass:
     """Whether a tool call an engine reports is a call to this turn's bridge.
 
@@ -66,11 +72,15 @@ def classify_call(
         kind: The ACP tool kind, or None where the protocol has none.
         web: The engine's own web tools on this turn, empty when they are off.
         lookup: The engine's own tool lookup (``Confinement.lookup_tools``).
+        commands: The engine's own shell tools, on a turn with commands on;
+            empty on every other turn.
     """
     if not isinstance(name, str):
         return CallClass.OWN
     if name in web:
         return CallClass.WEB
+    if name in commands:
+        return CallClass.COMMAND
     if bridge is None:
         return CallClass.OWN
     if name in lookup:
