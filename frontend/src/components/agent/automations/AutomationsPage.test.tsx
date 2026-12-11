@@ -499,7 +499,7 @@ function renderScope(bot: RoutineScope, onChangeBot = vi.fn()) {
 }
 
 describe('AutomationsPage for every bot', () => {
-  it("groups every bot's automations under its name, in the bots' order", async () => {
+  it("groups every bot's automations under its name, in the bots' order, each group in list order", async () => {
     server.routines = [
       routine(1, { bot_id: 9, name: 'NHPC quote' }),
       routine(2, { bot_id: 7, name: 'Open check' }),
@@ -521,7 +521,7 @@ describe('AutomationsPage for every bot', () => {
     )
     expect(
       rows.map((row) => within(row).getByRole('button', { name: /^Open / }).textContent)
-    ).toEqual(['NHPC quote', 'Gap watch'])
+    ).toEqual(['Gap watch', 'NHPC quote'])
     expect(screen.getByText(/Or ask a bot in a chat/)).toBeInTheDocument()
   })
 
