@@ -406,6 +406,7 @@ def test_a_second_tab_sending_into_a_running_conversation_steers_into_it(
     set_knobs(engines.home, "claude", turn="hang")
     response, chunks, start = open_stream(app, ready["id"])
     conversation_id = start["conversation_id"]
+    until_hanging(chunks)
 
     status, _response, text = send(
         client, ready["id"], message="Second tab", conversation_id=conversation_id

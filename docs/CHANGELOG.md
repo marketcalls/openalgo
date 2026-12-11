@@ -6,7 +6,7 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
-## [Unreleased]
+## [2.0.4.3] - Unreleased
 
 ### Agent: send messages while the bot works, on every model
 
@@ -35,6 +35,8 @@ fix, live in [docs/releases](releases/).
   queues instead of starting a second answer.
 - **Telegram and WhatsApp.** A message sent while that chat's turn runs waits
   and is answered in the app once the turn ends, instead of being refused.
+
+## [Unreleased]
 
 ### Development: gthread problems are caught before CI
 
