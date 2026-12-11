@@ -2793,6 +2793,15 @@ backend cannot break an older client mid-turn.
   split at it, and recolours the instrument card's chart in place when the
   live price crosses it (`lib/trading/returnTone.ts`). Candles stay coloured
   bar by bar, and the footer says so.
+- **Data tools draw their own card.** `get_quote`, `get_quotes`, `get_depth`,
+  `get_funds`, `get_positions`, `get_holdings` and `get_orderbook` emit a
+  `snapshot` frame of what they read, and `get_history` a `candles` chart, once
+  per read and arguments in an answer (`tools/snapshot_cards.py`). Each takes
+  `display` (default true); false reads only to reason with. The tool's answer
+  then tells the model the trader already sees the figures, and the prompt's
+  data cards section says never to retype a card's numbers as a markdown
+  table. A chat app's turn has no viz sink and draws none. See
+  [58](../58-agent-interactive-views/README.md#cards-for-data-tools).
 
 The agent emits UI through a tool rather than in its prose, so ordinary answers
 stay markdown and a visualization is a deliberate act.

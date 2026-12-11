@@ -48,6 +48,20 @@ fix, live in [docs/releases](releases/).
   crores (12,34,567.80), in rupees, and compact amounts read 12.3L and 1.2Cr.
   A column of prices keeps one number of decimals, at least two (3,071.20
   beside 2,921.75), percentages two, and quantities none.
+- **Data tools draw their own card.** Ask for a quote, several quotes, the
+  depth, your funds, positions, holdings or orders, and the answer shows a
+  card of them: a quote card, a watchlist with day range bars and trend lines,
+  a depth ladder, or the book. A price history is drawn as a chart. Each card
+  shows once per answer, the bot no longer retypes its numbers as a table, and
+  the quote, watchlist and depth cards have a Go live button. Works on MCX
+  contracts such as CRUDEOIL, GOLDM, SILVERM and NATURALGAS too.
+- **Tables that read like cards.** A table in an answer right-aligns its
+  figures, colours a change column green and red by sign, lists the pages the
+  answer linked as its sources, and has Copy and CSV buttons. On a phone its
+  rows stack into labelled blocks instead of scrolling sideways.
+- **Chart prices grouped.** A price chart's axis, last-price tag and footer
+  read 24,191.00 and 24,020.50, and the first date on the time axis is no
+  longer cut at the edge.
 - **Several cards in one answer**, each kept in the order it was drawn.
 - **OpenUI's own design.** Cards are drawn with OpenUI's Intelligent UI
   library: its charts, tables, inputs, drawings and animations as OpenUI ships

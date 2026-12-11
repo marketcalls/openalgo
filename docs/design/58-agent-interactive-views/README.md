@@ -191,8 +191,15 @@ The reference comes from the server. `plot_price_chart` (and so the
   notice in the spec and in the tool's answer that says so.
 
 The instrument card sets the reference from the quote's previous close. The
-chart footer names it ("Coloured against the previous close 24,020.5" or
+chart footer names it ("Coloured against the previous close 24,020.50" or
 "against the first close"), and the header percent is measured from it.
+
+The price axis, the last-price tag and the footer print prices the same way:
+Indian grouping with the instrument's decimals, at least two (24,191.00), and
+four on the currency segments CDS and BCD (83.2525). `CandleViz` passes the
+formatter to `createChart` as `priceFormatter`. After the fit it widens the
+visible range by 28 px to the left of the first bar, so the first date label,
+which is centred on that bar, is not cut at the card's edge at 400 px.
 
 A live chart colours itself on each tick: the last price comes from the
 socket, and when it crosses the reference the series and the last-price tag
@@ -444,6 +451,88 @@ fails to draw says "This view could not be drawn. Ask again to redraw it."
   A page address may stand only inside the `WebSources` example.
 - Connectors: the MCP prompt teaches "draw a connector's data with a Query on
   it", and `structuredContent` reaches the model so it can name the fields.
+
+## Cards for data tools
+
+A data tool draws its own card of what it read, on every kind of model, so the
+model never has to retype a quote or a book as a table.
+
+| Tool | Card |
+|---|---|
+| `get_quote` | quote: last price, change chip, day range bar, open, high, low, previous close, bid, ask, volume, open interest |
+| `get_quotes` | watchlist: one row per instrument with its change chip, day range bar and an intraday trend line coloured by its return |
+| `get_depth` | depth ladder: bids green on the left, asks red on the right, quantity bars, best bid and ask, spread, and the buy and sell imbalance |
+| `get_funds` | funds: available cash, collateral, used margin, realised and unrealised P&L |
+| `get_positions`, `get_holdings`, `get_orderbook` | the book, with totals |
+| `get_history` | the range as the `candles` chart `plot_price_chart` draws |
+
+`services/agent/tools/snapshot_cards.py` emits a `snapshot` frame (spec:
+`read`, `args`, `data`, `as_of`, `mode`). The data is the registry read's
+answer taken from the tool's own result through the shaping a view's read
+uses, so a card and a view of one read cannot differ. The browser's card
+(`frontend/src/components/agent/viz/snapshot/`) draws it as read, with a
+footer that says when; only the watchlist's trend lines read more, through
+`POST /agent/api/view-data`.
+
+- **Once per answer.** A `SnapshotCards` record per turn keeps the reads drawn
+  by read and arguments; a second call with the same arguments draws nothing,
+  and `get_history` does not chart a range `plot_price_chart` already charted
+  in that answer. At most 8 snapshot cards are kept on a message.
+- **`display: false`** on each of the eight tools reads the figures only to
+  reason with (a price before an order, a check inside a routine) and draws
+  nothing.
+- **The answer says so.** When a card is on screen the tool's answer ends with
+  "The trader already sees these figures in a card above your answer. Do not
+  retype them as a markdown table", and the prompt's data cards section says
+  the same once.
+- **Go live.** The quote, watchlist and depth cards have a Go live button that
+  swaps in the realtime card on the same instrument and exchange (for example
+  `MCX:CRUDEOIL19DEC26FUT`), from the browser's market data socket.
+- **Numbers.** Prices use the instrument's tick decimals, at least two (6,123.00
+  on MCX, 83.2525 on CDS and BCD); the change chip signs both the move and the
+  percent (-188.00 (-0.25%)); quantities are whole. The spread as a percent of
+  mid keeps three decimals below 0.1% and the imbalance one.
+- **The watchlist's trend line** reads `history` at 5m with `sessions: 1` over
+  the week up to the snapshot's day, so a card opened later draws the session
+  it was taken on, and a Monday morning or a day after a holiday still finds a
+  traded session.
+- **Chat apps** have no viz sink, so no card is drawn and the tool's answer
+  carries the figures as before.
+- **Analyzer.** An account card read in Analyzer mode says so in its header.
+
+## Tables in an answer
+
+A markdown table the model writes is the fallback when no card fits, so it is
+drawn to read like one. `AnswerTable` in
+`frontend/src/components/agent/AnswerTable.tsx` replaces react-markdown's
+table parts in `Message.tsx`, and `frontend/src/lib/agent/answerTable.ts`
+reads the table once from the parsed tree:
+
+- A column is a figure column when at least 60% of its written cells are
+  figures (3,071.20, -0.40%, ₹ 19,23,456 Cr, 1.38x, (1,250), -2.42 pts;
+  blanks such as N/A or - do not count). Figures are right-aligned in tabular
+  digits and kept exactly as written: the rupee sign, the grouping and the
+  percent are the model's.
+- A figure column is a change column when its header names a move (Change,
+  Chg, Return, P&L, Gain, Loss, Growth, YoY, CAGR and the like) or a cell is
+  written with a plus. Its cells take the chart theme's green and red by sign
+  (`TONE` in `viz/cards.tsx`, the `RETURN_COLORS` pair); a zero is muted. A
+  minus alone does not colour a column: a negative net debt is not a loss.
+- Headers use the cards' label style: small, upper case, muted.
+- When the columns cannot each have 96 px (`MIN_COLUMN_PX`) and there are
+  more than two, the rows stack into blocks: the first cell is the row's
+  title and each other cell reads "LABEL value" on its own line. A table
+  never scrolls sideways at 400 px. The width is measured with a
+  `ResizeObserver`, before the first paint.
+- Under the table: its sources, by site (each once, at most five). They are
+  the sites linked between the table before it, or the start of the answer,
+  and its last row, so two tables from two sites each name their own; when
+  none is linked there, every site the answer links to. Then a Copy button (tab-separated, which a spreadsheet
+  pastes into columns) and a CSV download (UTF-8 with a byte order mark, so
+  Excel shows the rupee sign).
+
+Links in a cell go through react-markdown's URL filter like any other link,
+so a `javascript:` address never becomes a live link.
 
 ## Chat apps
 
