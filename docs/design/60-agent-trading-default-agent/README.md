@@ -51,8 +51,8 @@ The agent panel beside the chart on `/trading` is a second, smaller agent:
    whole and sends the rest by name behind the tool directory, as the chat
    does, instead of every schema on every turn.
 8. **Ask follows the chat for each model kind.** `ask_trader` reaches the
-   chart surface for API models now, and for engines when the Phase 3 engine
-   step lands, exactly as on the chat.
+   chart surface for API models now, and for engines once engines gain their
+   ask step, exactly as on the chat.
 
 ## Data and migration
 

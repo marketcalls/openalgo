@@ -499,7 +499,7 @@ DRAWING_AND_FOLLOW_UP = {
     [
         ("chat", set(DRAWING_AND_FOLLOW_UP)),
         ("voice", {"option_viz", "live", "openui"}),
-        ("chart", {"option_viz", "live"}),
+        ("chart", set(DRAWING_AND_FOLLOW_UP)),
     ],
 )
 def test_engines_get_the_drawing_live_and_follow_up_toolkits_on_their_declared_surfaces(

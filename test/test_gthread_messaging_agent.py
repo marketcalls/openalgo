@@ -93,10 +93,13 @@ def _wait_for(predicate, seconds: float = 5.0) -> bool:
 # --- messaging-11: counting, releasing, capping ----------------------------------
 
 
-def test_a_chat_turn_holds_its_slot_until_it_is_stored_though_its_page_left(app):
+@pytest.mark.parametrize("surface", ["chat", "chart"])
+def test_a_typed_turn_holds_its_slot_until_it_is_stored_though_its_page_left(app, surface):
     released = threading.Event()
     with app.test_request_context("/agent/api/chat/stream", method="POST"):
-        response = agent_bp._with_stream_slot(_streaming_body(_turn_until(released)))
+        response = agent_bp._with_stream_slot(
+            _streaming_body(_turn_until(released), surface=surface)
+        )
         assert response.is_streamed
         response.close()  # the page left before the first byte
     assert _open_count() == 1
@@ -105,11 +108,11 @@ def test_a_chat_turn_holds_its_slot_until_it_is_stored_though_its_page_left(app)
     assert _wait_for(lambda: _open_count() == 0)
 
 
-def test_a_chart_turn_whose_page_left_frees_the_slot(app):
+def test_a_voice_turn_whose_page_left_frees_the_slot(app):
     released = threading.Event()
     with app.test_request_context("/agent/api/chat/stream", method="POST"):
         response = agent_bp._with_stream_slot(
-            _streaming_body(_turn_until(released), surface="chart")
+            _streaming_body(_turn_until(released), surface="voice")
         )
         assert _open_count() == 1
         response.close()  # the generator never started
