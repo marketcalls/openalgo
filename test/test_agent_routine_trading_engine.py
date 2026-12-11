@@ -33,7 +33,7 @@ from agent_engines_harness import (
 import blueprints.agent as agent_routes
 from database import agent_db
 from limiter import limiter
-from services.agent import builder, live_turns, routine_trading, routines
+from services.agent import builder, inbox, live_turns, routine_trading, routines
 from services.agent.engines import approvals, bridge_host, discovery
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import run as engine_run
@@ -212,24 +212,36 @@ def test_a_trading_routine_s_engine_turn_places_its_order_once_and_finishes(
         "allow",
         "routine",
     )
-    assert inbox_kinds() == [("result", routines.ORIGIN)]
+    assert inbox_kinds() == []
 
 
-def test_an_order_past_the_allowance_waits_and_the_unfollowed_turn_is_given_up(
+def test_an_order_past_the_allowance_waits_for_the_trader_in_the_inbox(
     engines: Path, orders: SimpleNamespace, chat: int
 ) -> None:
     allowed = routine_trading.CALLS_PER_RUN
     set_knobs(
         engines, "claude", turn="bridge-call", tool="place_order", args=ORDER, calls=allowed + 1
     )
+    outcome = agent_routes.start_unattended_turn(USER, chat, MESSAGE, ALONE, routines.ORIGIN)
+    assert outcome == TurnStart(started=True)
+    turn = live_turns.following(chat, USER)
+    assert turn is not None
 
-    turn = run_alone(chat)
+    def on_the_trader() -> list[dict[str, Any]]:
+        listed = agent_db.inbox_of(USER)
+        assert listed is not None
+        unanswered = {request.request_id for request in approvals.pending()}
+        return [row for row in listed.rows if row["request_id"] in unanswered]
 
-    assert turn.abandoned is True
+    assert wait_until(lambda: len(orders.placed) == allowed and len(on_the_trader()) == 1, 90)
+    (waiting,) = on_the_trader()
+    inbox.answer_engine(USER, waiting["run_id"], waiting["request_id"], allow=False)
+
+    assert wait_until(lambda: turn.finished, 90), "the routine's turn never ended"
+    assert turn.abandoned is False
     assert len(orders.placed) == allowed
-    assert wait_until(lambda: len(orders.decisions) == allowed + 1, 30)
     approved = [(row["approved"], row["actor"]) for row in orders.decisions]
-    assert approved == [(True, f"routine {ROUTINE}")] * allowed + [(False, None)]
-    assert orders.decisions[-1]["args"]["source"] == "disconnect"
+    assert approved == [(True, f"routine {ROUTINE}")] * allowed + [(False, USER)]
+    assert orders.decisions[-1]["args"]["source"] == "user"
     assert approvals.pending() == []
-    assert ANSWER not in stored_answer(chat)["content"]
+    assert inbox_kinds() == []

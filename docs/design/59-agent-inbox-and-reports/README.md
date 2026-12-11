@@ -329,6 +329,16 @@ chat shows as it shows any reply. A call the engine sent in the same message
 as the questions, before their result, is not refused: it is handled as any
 call is, so a read runs and a gated call waits for the trader.
 
+`ask_trader` stays in `bridge_tools.ALWAYS_LOADED`, so Claude Code is sent it
+whole, as an API chat is: behind a lookup an engine may ask in plain words instead,
+and a run nobody follows then opens no question item. Its listing was trimmed
+from 1,360 to 1,066 characters (the field descriptions a name already says, and
+the `Q:` and `A:` answer format, which its result now gives), which every API
+chat request saves too. The tools Claude Code is sent whole measure 23,079
+characters with it, against 22,013 without it, so their ceiling in
+`test_agent_prompt_size.py` rises from 23,000 to 24,000, the measure plus 4
+percent as that file's rule sets.
+
 ## Migration
 
 `upgrade/migrate_agent.py` adds every column and index from the models.

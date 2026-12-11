@@ -93,6 +93,8 @@ class TestSwitch:
             "web_search": True,
             "trading_enabled": True,
             "may_trade": True,
+            "send_to": [],
+            "report_to": "main",
         }
 
     @pytest.mark.parametrize(
@@ -379,7 +381,12 @@ class TestTool:
         reply = self.toolkit().routine_manage("change", trading, task="Sell everything")
 
         assert "no longer trades on its own" in reply
-        assert self.options(trading) == {"web_search": True, "trading_enabled": True}
+        assert self.options(trading) == {
+            "web_search": True,
+            "trading_enabled": True,
+            "send_to": [],
+            "report_to": "main",
+        }
 
     def test_a_schedule_changed_from_a_chat_stops_it_too(self, trading: int) -> None:
         self.toolkit().routine_manage("change", trading, when="every day at 15:10")
@@ -494,14 +501,14 @@ def inbox() -> list[dict[str, Any]]:
     return listed.rows
 
 
-def run(options: dict[str, Any], origin: str = routines.ORIGIN) -> int:
+def run(turns: Any, options: dict[str, Any], origin: str = routines.ORIGIN) -> int:
+    """Start a routine's turn and wait until every scripted turn has played and ended."""
     chat = conversation()
     outcome = agent_routes.start_unattended_turn(
         USER, chat, "[Routine] Open, the run for Tue 8 Dec 09:20. Task: Buy SBIN", options, origin
     )
     assert outcome == TurnStart(started=True)
-    assert wait_until(lambda: bool(inbox()))
-    assert wait_until(lambda: not live_turns.busy(chat, USER))
+    assert wait_until(lambda: not turns.scripts and not live_turns.busy(chat, USER))
     return chat
 
 
@@ -531,10 +538,11 @@ class TestTurns:
 
         monkeypatch.setattr(agent_routes.builder, "build_agent", build_agent)
         answered = [data({"type": "token", "delta": "Checked."}), DONE]
-        turns.scripts.extend([list(answered), list(answered)])
 
-        run(ALONE)
-        run({"trading_enabled": True})
+        turns.scripts.append(list(answered))
+        run(turns, ALONE)
+        turns.scripts.append(list(answered))
+        run(turns, {"trading_enabled": True})
 
         alone, asking = sections
         assert learned_skills.INDEX_KEY not in alone
@@ -543,7 +551,7 @@ class TestTurns:
     def test_a_trading_routine_s_run_approves_its_order_and_answers(self, turns: Any) -> None:
         turns.scripts.extend([paused(requirement("call-a")), PLACED])
 
-        run(ALONE)
+        chat = run(turns, ALONE)
 
         assert turns.resumed == [{"call-a": True}]
         ((decision),) = turns.decided
@@ -553,9 +561,9 @@ class TestTurns:
             f"routine {ROUTINE}",
         )
         assert decision["note"] == routine_trading.NOTE
-        ((line),) = inbox()
-        assert (line["kind"], line["origin"]) == ("result", "routine")
-        assert "Bought 1 SBIN." in line["text"]
+        assert inbox() == []
+        answers = [row for row in agent_db.list_messages(chat) if row["role"] == "assistant"]
+        assert answers[-1]["content"] == "Bought 1 SBIN."
 
     @pytest.mark.parametrize(
         ("options", "origin", "asked"),
@@ -576,7 +584,7 @@ class TestTurns:
     ) -> None:
         turns.scripts.append(paused(asked))
 
-        run(options, origin)
+        run(turns, options, origin)
 
         assert turns.resumed == []
         assert turns.decided == []
@@ -588,7 +596,7 @@ class TestTurns:
             for index in range(routine_trading.CALLS_PER_RUN + 1)
         )
 
-        run(ALONE)
+        run(turns, ALONE)
 
         assert len(turns.resumed) == routine_trading.CALLS_PER_RUN
         assert len(turns.decided) == routine_trading.CALLS_PER_RUN

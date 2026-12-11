@@ -170,10 +170,10 @@ def _code(run: routines.Run, held: agent_db.RoutineWork, now: datetime) -> None:
     )
     if not outcome.ok:
         reason = outcome.failure()
-        chat = (
-            _deliver(run, answer(outcome.output, report.orders, reason)) if report.orders else None
-        )
+        told = answer(outcome.output, report.orders, reason) if report.orders else ""
+        chat = _deliver(run, told) if told else None
         _failed(run, reason, report, now, conversation_id=chat)
+        _report(chat, told)
         return
     if not outcome.output.strip() and not report.orders:
         _quiet(run, PRINTED_NOTHING, report, now)
@@ -273,7 +273,7 @@ def handed(run: routines.Run) -> dict[str, Any]:
 
 
 def answer(output: str, orders: tuple[dict[str, Any], ...], note: str = "") -> str:
-    """What a code run's chat and inbox line say: what it printed, its order calls, then a note."""
+    """What a code run's chat and its report say: what it printed, its order calls, then a note."""
     parts = [output.strip()] if output.strip() else []
     if orders:
         parts.append("Order calls:\n" + "\n".join(f"- {order_line(order)}" for order in orders))

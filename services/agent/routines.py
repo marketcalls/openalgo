@@ -193,6 +193,8 @@ def _options(raw: Any, trigger: str, kind: str) -> dict[str, Any]:
 
 
 REPORT_TO = ("main", "results")
+#: The options that say where results go, which the run's turn is not given.
+DELIVERY_OPTIONS = ("send_to", "report_to")
 
 
 def _reporting(raw: Any, stored: Mapping[str, Any]) -> dict[str, Any]:
@@ -467,7 +469,8 @@ def start_run(run: Run, start_turn: TurnStarter, now: datetime) -> TurnStart:
             or opening(run.name, run.task, run.scheduled_for, now, alone=alone, held_back=held_back)
         ) + f"\n\n{reports.RULES}"
         agent_db.mark_run_chat(chat["id"], run.routine_id)
-        options = {**run.options, "search_words": run.search_words}
+        options = {key: value for key, value in run.options.items() if key not in DELIVERY_OPTIONS}
+        options["search_words"] = run.search_words
         if alone:
             options[routine_trading.OPTION] = run.routine_id
         try:

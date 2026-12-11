@@ -98,7 +98,7 @@ def reason(limit: int) -> str:
 
 
 def notice(limit: int) -> str:
-    """The inbox line the first skipped run of a day leaves."""
+    """What the Inbox item the first skipped run of a day opens says."""
     return (
         f"It reached its limit of {limit} AI runs for today, so its other runs today are "
         "skipped and it runs again tomorrow. Raise the limit on its Automations page if it "

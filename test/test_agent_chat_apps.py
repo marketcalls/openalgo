@@ -953,7 +953,7 @@ class TestDeciding:
         monkeypatch.setattr(
             chat_bridge.engine_approvals,
             "answer",
-            lambda run_id, request_id, *, user_id, allow: answered.append(
+            lambda run_id, request_id, *, user_id, allow, note=None: answered.append(
                 (run_id, request_id, user_id, allow)
             ),
         )
@@ -973,7 +973,9 @@ class TestDeciding:
         monkeypatch.setattr(
             chat_bridge.engine_approvals,
             "answer",
-            lambda run_id, request_id, *, user_id, allow: answered.append((request_id, allow)),
+            lambda run_id, request_id, *, user_id, allow, note=None: answered.append(
+                (request_id, allow)
+            ),
         )
         bridge.chunks = [data(ENGINE_CODE), DONE]
         app = Messages()
@@ -1001,7 +1003,9 @@ class TestDeciding:
         monkeypatch.setattr(
             chat_bridge.engine_approvals,
             "answer",
-            lambda run_id, request_id, *, user_id, allow: answered.append((request_id, allow)),
+            lambda run_id, request_id, *, user_id, allow, note=None: answered.append(
+                (request_id, allow)
+            ),
         )
         app = Messages()
         kept(ENGINE_RESUME)
@@ -1177,7 +1181,9 @@ class TestSavesAreApprovedOnThePage:
         monkeypatch.setattr(
             chat_bridge.engine_approvals,
             "answer",
-            lambda _run, request_id, *, user_id, allow: answered.append((request_id, allow)),
+            lambda _run, request_id, *, user_id, allow, note=None: answered.append(
+                (request_id, allow)
+            ),
         )
         frame = saving(tool, args, engine=engine)
         app = Messages()

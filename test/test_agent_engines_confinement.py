@@ -1479,7 +1479,7 @@ class TestEngineRequests:
         assert row["actor"] == USER
 
         status, body = _answer(client, request, "deny")
-        assert status == 409 and body["message"] == inbox.NOT_OPEN
+        assert (status, body["message"]) == (409, "Approved.")
 
         conversation_id = frames[0]["conversation_id"]
         stored = agent_db.list_messages(conversation_id)[-1]
