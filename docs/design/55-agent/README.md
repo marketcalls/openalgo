@@ -1885,7 +1885,9 @@ An agent that loops is a cost and a risk, not merely a bug.
   admits no other address.
 - OpenUI Lang renders through a fixed component library. The model chooses among
   known components and cannot introduce new ones at runtime. The library has
-  no image, script, HTML or form component; text is drawn as markdown with no
+  no image, embed, script or HTML component (Intelligent UI's `HtmlView`,
+  `Image`, `YouTube` and `Link` are removed), its `Svg` shapes take no link or
+  event, and a Form submits nowhere; text is drawn as markdown with no
   links, images or raw HTML; data shaped like a component is drawn as text.
 - A view reads only through `POST /agent/api/view-data`, a registry of
   read-only reads and Allow, read-only connector tools, not a proxy (see
@@ -2172,12 +2174,10 @@ browser against a running instance rather than asserted in a test:
 - Ask a question whose answer is numeric and get a **rendered chart in the
   conversation**, not a markdown table: "plot NIFTY's last 30 daily closes",
   "compare these three stocks", "show my position sizes as a bar chart".
-- The chart is OpenUI's own D3 chart component with OpenUI's `ocean` palette,
-  its colours assigned by the midpoint-outward rule rather than sequentially,
-  and **no entrance animation**, which is what OpenUI's own LLM path does; see
-  **OpenUI specifics**.
-- It renders progressively as the spec streams, and a half-written block never
-  flashes as broken output.
+- The chart is the Intelligent UI library's own `Chart` (D3, from
+  `@openuidev/react-components`), its series coloured with the theme's six
+  chart colours in order, and **no entrance animation**, as the library ships
+  it; see **OpenUI specifics**.
 - Tables, metric cards and callouts render the same way.
 - The data comes from a tool result, never from the model's memory. A chart of
   invented prices is worse than no chart.
@@ -2639,7 +2639,7 @@ fourth charting stack.
 | --- | --- | --- |
 | Candlesticks, OHLC, price with indicators | `openalgo-charts` 1.9.2 | `/trading` |
 | Option analytics: payoff, greeks, OI, GEX, max pain, vol surface | Plotly, via `lib/Plot2D.tsx` and `lib/Plot3D.tsx` | `/strategybuilder` and eight option pages |
-| Everything else: bar, line, area, pie, tables, figures, pickers, cards, callouts | OpenUI react-ui, through a library of its own (`lib/agent/openuiViews.ts`) | new here |
+| Everything else: bar, line, area, pie, tables, figures, pickers, cards, drawings | OpenUI's Intelligent UI library, less four components and plus six market ones (`lib/agent/openuiViews.ts`) | new here |
 
 `VizBlock` dispatches six `kind` values, not three: `candles`, `plotly`,
 `payoff`, and the three purpose-built cards `instrument`, `live_quotes` and
@@ -2675,24 +2675,22 @@ backend cannot break an older client mid-turn.
 
 ### OpenUI specifics
 
-- Three direct dependencies and no others: `@openuidev/react-lang`,
-  `@openuidev/react-ui` and `@openuidev/react-headless`. React 19 is supported.
-  The D3 modules the charts draw with are dependencies of
-  `@openuidev/react-ui`, and `zod` a peer of that package and of
-  `@openuidev/react-lang`, so they arrive with the install.
+- Three direct dependencies and no others: `@openuidev/react-lang` 1.3,
+  `@openuidev/intelligent-ui-library` 0.0.6 and `@openuidev/react-components`
+  0.0.6. React 19 is supported. The D3 modules the charts draw with are
+  dependencies of react-components, and `zod` a peer of it and of react-lang,
+  so they arrive with the install. Views use the library's components, styles
+  and animations unchanged; react-ui and react-headless are not used.
 - **`zustand` is the one thing that did not reconcile.** It has been a direct
   dependency of this frontend since the React app was initialised, and every
-  store in `src/stores/` is built on it, while `@openuidev/react-ui` and
-  `@openuidev/react-headless` name an older major as a peer. The `overrides`
-  entry in `package.json` points both at this app's own copy (`$zustand`).
-  Check that before reading a `zustand@4.5.7` in the tree as OpenUI's: that one
-  is a separate nested copy under `@xyflow/react`, for the Flow editor.
-- **react-lang 1.3, react-ui 0.20.3, react-headless 0.20.3**, upgraded
-  together (react-ui 0.18 and later need react-lang 1.x; react-ui 0.17 moved
-  the charts from Recharts to D3).
-  `OPENUI_TELEMETRY_DISABLED=1` is set wherever OpenUI is installed or built
-  (CI, the Dockerfile, `install/update.sh` and `update.bat`); nothing in the
-  packages calls out at runtime.
+  store in `src/stores/` is built on it, while `@openuidev/react-components`
+  names an older major as a peer. The `overrides` entry in `package.json`
+  points it at this app's own copy (`$zustand`). Check that before reading a
+  `zustand@4.5.7` in the tree as OpenUI's: that one is a separate nested copy
+  under `@xyflow/react`, for the Flow editor.
+- `OPENUI_TELEMETRY_DISABLED=1` is set wherever OpenUI is installed or built
+  (CI, the Dockerfile, `install/update.sh` and `update.bat`) and in the guide
+  generator; nothing in the packages calls out at runtime in a browser.
 - `<Renderer response={program} library={agentViewLibrary} isStreaming toolProvider onAction onStateUpdate initialState />`
   is the only renderer. Feed it the **whole program** each frame; its parser
   diffs internally and is O(new characters). `Renderer.Content` hides the
@@ -2740,26 +2738,40 @@ backend cannot break an older client mid-turn.
   survives.
 - **`render_ui` checks the markup on the server** with a small OpenUI Lang
   parser (`services/agent/openui_lang.py`, tested on OpenUI's own spec
-  fixtures). It refuses a non-empty Query default, any URL, a component or
-  action the library does not have, `Mutation`, and a Query on a read the view
-  registry does not list, as a tool error the model can fix in one retry.
-- **Guide cost, measured.** The view library's guide, with the view reads'
-  input and output shapes, is about 22,000 characters and is pinned by
-  `test_agent_prompt_size.py`. It costs nothing on a turn that draws no view.
+  fixtures). It refuses a non-empty Query default, any URL, a string holding
+  HTML, a script or data URL, an href or an event handler, a component,
+  function or action the library does not have, `Mutation`, `@Run` on anything
+  but a Query, and a Query on a read the view registry does not list, as a tool
+  error the model can fix in one retry.
+- **Guide cost, measured.** The guide carries the Intelligent UI library's own
+  examples and rules (through the same overrides), its 59 function signatures,
+  and the view reads' input and output shapes: 45,081 characters, pinned at
+  47,500 by `test_agent_prompt_size.py`. It costs nothing on a turn that draws
+  no view.
   The guide tool is offered on **chat and voice**, the two surfaces whose
   `render_ui` tool is registered, and never on the chart panel, which drives
   the real `/trading` chart and has no `render_ui`: a surface is never taught a
   tool it does not have.
-- **Do not reimplement palettes or animation.** `isAnimationActive` defaults
-  to `false` on every chart react-ui 0.20 draws, `PieChart` included, and
-  `@openuidev/react-lang` never passes the prop, so no chart animates on entry.
-  The charts assign colours with `getDistributedColors(palette, dataLength)`,
-  which starts at the palette midpoint and walks outward with wraparound, so a
-  two-series chart on `ocean` uses the middle indices rather than 0 and 1.
-  Sequential assignment is wrong, and so is doing this by hand. Named
-  palettes: `ocean`, `orchid`, `emerald`, `spectrum`, `sunset`, `vivid`.
-- `ThemeProvider` is nesting-aware; mount it around the chat panel only, so
-  `--openui-*` variables do not leak into the rest of OpenAlgo.
+- **Do not reimplement palettes or animation.** The library's `Chart` passes
+  `isAnimationActive={false}` to every chart type, so no chart animates on
+  entry, and colours series with the theme's `chart1` to `chart6` in order,
+  turning the list so react-components' midpoint-outward spread
+  (`getDistributedColors`) lands each colour on its own series. The library's
+  own motion (a Flashcard's flip, a Celebration's confetti, its hover and focus
+  transitions) is kept as shipped.
+- **The theme follows OpenAlgo's.** The library's `ThemeProvider` wraps each
+  view, with `mode` read from the theme store: light or dark as set, dark in
+  the analyzer. It switches live when the trader toggles the theme, and its
+  `--openui-*` variables are scoped to the view, so they do not leak into the
+  rest of OpenAlgo. Market cards sit in a frame that points the app's own
+  colour variables at the library's tokens (`lib/agent/viewTokens.ts`).
+  `OpenUiViz.test.tsx` checks text, muted text, chart axis labels and the card
+  against the library's dark theme, and body text at WCAG AA (4.5:1) on the
+  light, dark and analyzer pages.
+- **A view's links go nowhere.** `lib/agent/viewGuard.ts` strips URL
+  attributes from whatever the library draws and cancels a click on a link;
+  OpenAlgo's own market cards inside a view are left alone. A read's answer
+  shaped like a library element is drawn as text.
 
 The agent emits UI through a tool rather than in its prose, so ordinary answers
 stay markdown and a visualization is a deliberate act.

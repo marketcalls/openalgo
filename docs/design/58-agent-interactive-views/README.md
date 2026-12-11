@@ -33,13 +33,13 @@ renderer's `toolProvider`. So the model writes the *view* and the *queries*,
 and OpenAlgo supplies the *numbers*:
 
 ```
-root = Card([header, tfs, chart, legs])
-header = CardHeader("NIFTY ATM straddle")
+root = Col([title, tfs, chart, legs])
+title = Title("NIFTY ATM straddle", "lg")
 $tf = "5m"
-tfs = Select("tf", [SelectItem("1m", "1 min"), SelectItem("5m", "5 min")], null, null, $tf)
-prem = Query("combined_premium", {underlying: "NIFTY", expiry: "15-DEC-26", interval: $tf}, {})
-chart = LineChart(prem.rows.time, [Series("Straddle", prem.rows.value)])
-legs = LiveTable([{symbol: prem.ce, exchange: "NFO"}, {symbol: prem.pe, exchange: "NFO"}], "quote")
+tfs = SegmentedControl($tf, ["1m", "5m", "15m"])
+prem = Query("combined_premium", {underlying: "NIFTY", exchange: "NSE_INDEX", interval: $tf}, {})
+chart = Chart("line", prem.rows, "time", ["value"])
+legs = LiveCombo("NIFTY", "straddle")
 ```
 
 Nothing in that markup is a price. Changing the picker reruns the query in the
@@ -63,36 +63,69 @@ Agreed on 2026-12-11:
   Greeks reach a view only through market components and queries.
 - The OpenUI language guide moves out of the system prompt into the guide tool
   for every model, API models and engines alike.
+- Views use the exact design OpenUI's Intelligent UI library has for charts,
+  animations and the rest: its own components, styles and animations,
+  unchanged, with its theme following OpenAlgo's light or dark theme.
 
 Follows from the above:
 
-- Upgrade OpenUI to react-lang 1.3, react-ui 0.20 and react-headless 0.20 (all
-  three together; react-ui 0.18 and later need react-lang 1.x).
+- Upgrade OpenUI to react-lang 1.3 and draw views with the Intelligent UI
+  library 0.0.6 (`@openuidev/intelligent-ui-library`, on
+  `@openuidev/react-components` 0.0.6). react-ui and react-headless leave the
+  app; nothing else used them.
 
 ## Components
 
-The library is OpenUI's chat library cut to what a trading answer needs, plus
-OpenAlgo's own figures, pickers and market components
-(`frontend/src/lib/agent/openuiViews.ts`).
+Views are drawn with OpenUI's Intelligent UI library: its components, styles,
+charts and animations as OpenUI ships them, minus four, plus OpenAlgo's six
+market components (`frontend/src/lib/agent/openuiViews.ts`). The root is `Col`.
 
 | Group | Components | Notes |
 |---|---|---|
-| Layout and text | Card, CardHeader, TextContent, MarkDownRenderer, Callout, TextCallout, Separator, Tabs, SectionBlock and SectionItem, ListBlock and ListItem, TagBlock and Tag | as today, plus Tabs |
-| Charts | LineChart, AreaChart, BarChart, HorizontalBarChart, PieChart, ScatterChart, with Series and Slice | D3 in react-ui 0.17 and later: hover tooltips, click a legend entry to hide a series |
-| Figures and tables | Stat(label, value, change, unit), Table(columns, pageSize) with Col | built on react-ui: header sort, pagination, cells drawn as text |
-| Pickers | Select and SelectItem, Segmented | only set `$variables`; nothing submits |
-| Market (OpenAlgo) | Candlestick(symbol, exchange, interval, period), Payoff(legs or "positions"), LiveQuote(symbol, exchange, mode), LiveDepth(symbol, exchange), LiveTable(instruments, mode), LiveCombo(legs, formula) | fetch or stream their own data; take symbols, never prices |
+| Layout | Col, Row, Box, Grid, Card, Carousel, Popover, Divider, Spacer | Card has an outline and a soft (filled) variant |
+| Text | Title, Text, Caption, Label, Badge, List and ListItem, Markdown, Quote, Code, Math | Markdown escapes raw HTML; Math is KaTeX with `trust` off |
+| Inputs | Button, IconButton, Pressable, Input, TextArea, Select, SegmentedControl, Slider, Checkbox, RadioGroup, DatePicker, Timer, Form | set `$variables` or run an allowed action (see Actions); a Form never submits anywhere |
+| Data | Icon, Table, Chart (bar, line, area, pie, donut, scatter) | the library's D3 charts: tooltips, legend, animation |
+| Play | Flashcard, Celebration | as in the library |
+| Drawing | Svg, G, Circle, Ellipse, Rect, Line, Path, Polyline, Polygon, SvgText | shapes and text only: no href, foreignObject, script or event attribute |
+| Market (OpenAlgo) | Candlestick(symbol, exchange, interval, period), Payoff(legs or "positions", underlying), LiveQuote(symbol, exchange, mode), LiveDepth(symbol, exchange), LiveTable(instruments, mode), LiveCombo(legs or underlying, formula) | fetch or stream their own data; take symbols, never prices |
 
-Left out on purpose: every image component and `HtmlView` (a rendered image or
-script is a fetch to a URL the model chose); `Mutation` (nothing in a view
-writes); `@OpenUrl` (refused by the tool already); forms that submit.
+The library's 59 functions come with it (`@Format`, `@Sum`, `@Each`,
+`@GroupBy`, `@MovingAvg`, `@Percent` and the rest); `render_ui` reads their
+names from `docs/prompt/openui-components.json`.
 
-OpenUI's dashboard library is not used: it brings Recharts 3 next to react-ui's
-D3 charts, and a second theme system. Stat and the sortable Table are built on
-react-ui instead. A time series is a react-ui `LineChart` over a `history`
-Query, with a `Select` picker whose `$variable` is in the Query's arguments, so
-picking a candle size reruns the read with no new answer from the model (the
-guide's examples show it, and `OpenUiViz.test.tsx` pins it).
+Removed on purpose: `HtmlView` (it renders HTML the model wrote), `Image` (a
+fetch to a URL the model chose), `YouTube` (a player from another site) and
+`Link` (it opens a page). Also left out: `Mutation` (nothing in a view
+writes), `@OpenUrl` (refused by the tool) and forms that submit (a Form's
+values travel only with a `@ToAssistant`, into the box the trader types in).
+
+A time series is the library's `Chart` over a `history` Query, with a `Select`
+or `SegmentedControl` whose `$variable` is in the Query's arguments, so picking
+a candle size reruns the read with no new answer from the model. A `$kind`
+variable passed as the chart type switches a chart between line and bar with no
+new read. The guide's examples show both, and `OpenUiViz.test.tsx` pins them.
+
+### Theme
+
+A view sits in the library's `ThemeProvider`. Its mode follows OpenAlgo's
+theme store: light or dark as the trader set it, and dark in the analyzer,
+whose page is dark. It switches live when the trader toggles the theme. The
+library scopes its CSS variables to the view
+(`.openui-intelligent-theme-<id>`), so nothing leaks into the rest of the app.
+
+Market components are OpenAlgo's own cards. Each sits in a frame
+(`MARKET_SCOPE_STYLE` in `frontend/src/lib/agent/viewTokens.ts`) that points
+the app's colour variables (`--foreground`, `--card`, `--border`, the emerald,
+red and amber shades) at the library's tokens, so a market card is drawn in the
+library's ink, canvas, border and status colours in both modes. The payoff
+chart is Plotly and keeps its own palette, whose dark background is a little
+bluer than the library's card.
+
+A test renders a card in dark mode and checks that its text, muted text, chart
+axis labels and card background come from the library's dark theme, and that
+body text has at least 4.5:1 contrast (WCAG AA) on the dark page, the card and
+the analyzer page. The same check runs in light mode.
 
 Market components reuse what exists. Each sends its symbols to the view-data
 route, which runs the agent's own card tool (`plot_price_chart`,
@@ -187,14 +220,18 @@ the same checks through lang-core as a second line.
 
 ## Actions
 
-The renderer's `onAction` handles:
+`Button`, `IconButton` and `Pressable` may run only these, alone or in an
+`Action([...])`; `render_ui` refuses any other `@` name that is not one of the
+library's functions. The renderer's `onAction` handles:
 
 - `@ToAssistant("...")`: puts the text in the box the trader types in; the
-  trader sends it.
+  trader sends it. A button inside a `Form` adds the Form's values, so
+  "Size the trade" arrives as "Size the trade (size: 2 lots)".
 - `FillOrderTicket(symbol, exchange, action, quantity)`: fills the order form
   the instrument card's Buy and Sell use. It never places an order; orders go
   through the agent's tools and their approval cards.
-- `@Set`, `@Reset` and `@Run` on queries: local, no server writes.
+- `@Set`, `@Reset`, and `@Run` on a Query (`render_ui` refuses `@Run` on
+  anything else): local, no server writes.
 
 Anything else is refused and logged.
 
@@ -222,16 +259,22 @@ and the values come back as `initialState` after a reload.
 - `docs/prompt/openui-lang.md` is generated with lang-core 1.x
   `generateSystemPrompt`, from the same library object the browser renders
   with, with the view tools passed as `tools` (name, description, input and
-  output schema) so the model learns their JSON shapes.
+  output schema) so the model learns their JSON shapes. It carries the
+  Intelligent UI library's own prompt options: its examples (a shopping list,
+  a trip plan, an Svg bookcase) and its additional rules, put through the
+  overrides below, then OpenAlgo's five view examples.
 - The guide is read through the guide tool when the model draws, for API
   models and engines alike; the system prompt keeps a two-line pointer. The
   chat prompt went from 25,559 to 17,041 characters and the voice prompt from
-  26,380 to 17,862. The guide itself is about 22,000 characters and is read
-  only before a view is drawn.
+  26,380 to 17,862. The guide itself is 45,081 characters (pinned at 47,500)
+  and is read only before a view is drawn; the library's 59 function
+  signatures and its rules are most of it.
 - OpenUI's generated guide is post-processed (`buildAgentUiGuide`): the
   Mutation, Forms, Data Workflow, Interactive Filters and Action sections and
   the "default values" and "mock data" rules are replaced with OpenAlgo's own,
-  and the generator fails if any of that text survives.
+  the library's rules about images, photos, links and `@OpenUrl` are cut, and
+  the generator fails if any of that text survives (mock data, realistic,
+  condensed, Mutation, OpenUrl, a URL, HtmlView, YouTube, Image, Link, photo).
 - Connectors: the MCP prompt teaches "draw a connector's data with a Query on
   it", and `structuredContent` reaches the model so it can name the fields.
 
@@ -249,8 +292,20 @@ OpenAlgo's chat. (OpenUI's channels package is Node only.)
   The bot's switches and a connector tool's Allow are checked on every read,
   before a kept answer is served, so switching one off takes effect at once.
   A body with no length or over 16 KB is refused before it is parsed.
-- No URL leaves the browser from a view: no image or script component, no
-  `@OpenUrl`, and `render_ui` refuses any URL in markup.
+- No URL leaves the browser from a view: no image, embed or HTML component,
+  no `@OpenUrl`, and `render_ui` refuses any URL in markup and any string that
+  holds HTML, a script or data URL, an href or an event handler. In the
+  browser a guard (`frontend/src/lib/agent/viewGuard.ts`) strips `href`, `src`,
+  `srcset`, `action`, `formaction`, `poster`, `background`, `ping` and `data`
+  from whatever the library draws, watches for new ones, and cancels a click on
+  a link, so a link Markdown builds from a read's text goes nowhere. Market
+  cards are OpenAlgo's own code and are left as they are.
+- Everything the model or a read writes is drawn as text: the library renders
+  strings as React text, Markdown escapes raw HTML, Math runs KaTeX with
+  `trust` off, colours pass the library's CSS guard (no `url(`), Svg shapes
+  take no link or event, and a read's answer shaped like a library element
+  (`type: "element"`) is drawn as its JSON (`viewData.ts`), because the
+  library would otherwise render it as a real component.
 - A view never feeds data to the model by itself. `@ToAssistant` only fills
   the box; the trader sends it.
 - OpenUI's install telemetry (lang-core postinstall) is turned off with
@@ -260,8 +315,8 @@ OpenAlgo's chat. (OpenUI's channels package is Node only.)
   `OPENUI_RUNTIME_TELEMETRY_ENABLED`; the guide generator sets the disable flag
   anyway. react-lang's devtools widget, which loads a script from a CDN in
   development, is aliased to a stub in the Vite and Vitest configs. Checked
-  against react-lang 1.3.0, react-ui 0.20.3, react-headless 0.20.3 and
-  lang-core as installed with them.
+  against react-lang 1.3.0, intelligent-ui-library 0.0.6, react-components
+  0.0.6 and lang-core as installed with them.
 - Query results are shown, not executed: the renderer has no HTML or script
   path.
 
@@ -270,9 +325,11 @@ OpenAlgo's chat. (OpenUI's channels package is Node only.)
 - react-lang 1.x: `root` first; a program with no entry statement renders
   nothing; non-built-in `@Name(...)` is null; the prompt must be regenerated
   with lang-core 1.x.
-- react-ui 0.17: charts move from Recharts to D3; `theme` is gone and some
-  chart props are renamed. 0.20.3: series values may be null (gaps).
-- The `zustand` override stays; check the peer ranges.
+- Intelligent UI library 0.0.6: the root is `Col`; charts measure text on a
+  canvas, so tests stub `getContext`; its tokens are not exported, so
+  `viewTokens.ts` copies their expressions; its element check looks at `type`
+  only, hence the read guard above.
+- The `zustand` override moves to react-components; check the peer ranges.
 
 ## Tests
 
@@ -281,9 +338,12 @@ OpenAlgo's chat. (OpenUI's channels package is Node only.)
   route (owner only, registry only, bot switches, connector Allow and read-only
   checks, argument validation, rate limit, cache).
 - Frontend: rendering with a mocked `toolProvider`; a picker reruns its query;
-  live fields tick from a mocked socket and release on unmount; the Sources
-  line; several views in order and their state after a reload; `onAction`
-  routes.
+  a `$kind` switches the chart type; live fields tick from a mocked socket and
+  release on unmount; a market card ticks in place in the library's tokens;
+  the Sources line; several views in order and their state after a reload;
+  `onAction` routes and Form values; dark, light and analyzer colours with a
+  WCAG AA contrast check; no URL, link or script from markup, a read or an
+  Svg.
 - Engines: a `render_ui` with a Query, a picker, a live field and a market
   component from Claude Code and Codex reaches the browser as a view with its
   id (`test_agent_flagship_parity.py`).
@@ -314,7 +374,7 @@ OpenAlgo's chat. (OpenUI's channels package is Node only.)
   (`services/market_calendar_service.get_timings` exists); it joins the
   registry when one is added.
 - A time-series component with reference lines, bands and markers, and table
-  search, totals and sparkline columns, once react-ui has them or OpenUI's
-  dashboard library moves to react-ui's charts.
+  search, totals and sparkline columns, once the Intelligent UI library has
+  them.
 - Releasing a view's live fields while it is scrolled off screen, as the live
   cards do.

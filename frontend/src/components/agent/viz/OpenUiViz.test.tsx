@@ -663,4 +663,29 @@ describe('a view on real data', () => {
     expect(await within(container).findByText(/"typeName":"Button"/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Planted' })).toBeNull()
   })
+
+  it('draws an Svg as shapes and text only, whatever a read puts in it', async () => {
+    const label = '<script>alert(1)</script><foreignObject/>'
+    answer({ positions: () => ({ label, colour: 'url(javascript:alert(1))' }) })
+    const { container } = view(
+      [
+        'root = Col([d])',
+        'pos = Query("positions", {}, {})',
+        'd = Svg([Rect(0, 0, 40, 10, "surface", "ink", 1), SvgText(pos.label, 2, 8, 6), Path("M0 0 L40 10", null, pos.colour)], "0 0 40 10", "Leg")',
+      ].join('\n')
+    )
+
+    const drawing = await waitFor(() => {
+      const svg = container.querySelector('svg')
+      expect(svg?.textContent).toContain(label)
+      return svg as SVGSVGElement
+    })
+    expect(drawing.querySelector('script, foreignObject, foreignobject, use, image, a, iframe')).toBeNull()
+    for (const element of [drawing, ...drawing.querySelectorAll('*')]) {
+      for (const attribute of element.getAttributeNames()) {
+        expect(attribute).not.toMatch(/^on|href$/i)
+      }
+    }
+    expect(drawing.outerHTML).not.toContain('javascript')
+  })
 })

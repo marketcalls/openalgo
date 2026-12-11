@@ -30,11 +30,18 @@ fix, live in [docs/releases](releases/).
   data, rate limited, or stale) instead of showing a blank or a guessed
   number.
 - **Several cards in one answer**, each kept in the order it was drawn.
+- **OpenUI's own design.** Cards are drawn with OpenUI's Intelligent UI
+  library: its charts, tables, inputs, drawings and animations as OpenUI ships
+  them. The market cards inside take the same colours.
+- **Readable in dark mode.** Cards follow OpenAlgo's light or dark theme,
+  switch the moment you toggle it, and are dark in the analyzer. Text,
+  figures, labels and chart axes now use the dark theme's light text instead
+  of dark grey on a dark card.
 - **Buttons only fill your box.** A card's button can put a question in the
-  box you type in, or fill an order request there in the words the
-  instrument card's Buy and Sell use. Nothing is sent or placed until you send
-  it, and every order still waits for your approval. A card opens no link
-  and shows no image.
+  box you type in, with the values of the small form it sits in, or fill an
+  order request there in the words the instrument card's Buy and Sell use.
+  Nothing is sent or placed until you send it, and every order still waits
+  for your approval. A card opens no link and shows no image.
 - **The bot's switches apply.** A bot with its account tools off shows no
   positions in its cards, and connector tools set to Ask first or Blocked are
   never read by a card.
@@ -43,8 +50,9 @@ fix, live in [docs/releases](releases/).
   and Codex). A chat request is about 8,500 characters smaller.
 - **On WhatsApp and Telegram** the reply says in one line that the answer
   has a chart or card, which shows in OpenAlgo's chat.
-- OpenUI is upgraded to react-lang 1.3 and react-ui 0.20.3, with its install
-  telemetry turned off.
+- OpenUI is upgraded to react-lang 1.3 and the Intelligent UI library 0.0.6,
+  with its install telemetry turned off; react-ui and react-headless are
+  removed.
 
 ### Agent: Claude Code and Codex draw payoffs, stream live quotes, build cards, set up routines and save strategies
 

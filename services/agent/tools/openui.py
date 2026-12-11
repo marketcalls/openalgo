@@ -1,8 +1,8 @@
 """The rendering tool: views the model composes, on data OpenAlgo supplies.
 
 The markup is OpenUI Lang 1.x, drawn with OpenUI's Intelligent UI library.
-The model writes the *view*: cards, tables, charts, inputs and ``Query`` statements that name a read in
-:mod:`services.agent.views`. The browser runs each Query against
+The model writes the *view*: cards, tables, charts, inputs and ``Query``
+statements that name a read in :mod:`services.agent.views`. The browser runs each Query against
 ``/agent/api/view-data`` and binds the answer, so a view of positions, an
 option chain or a connector's screener carries numbers OpenAlgo read, not
 numbers the model typed. Market components (``Candlestick``, ``Payoff``,
@@ -23,6 +23,9 @@ What this file refuses, so the model can fix it in one retry
 * **A URL.** Markdown in a card can carry a link or an image, and a fetched URL
   is how data leaves the machine. Tool output reaches the model, so it is
   exposed to exactly the injection that would aim one.
+* **HTML, a script or data URL, a link or an event handler inside a
+  string.** The library draws strings as text and its ``Svg`` shapes take no
+  link, script or event, so a drawing holds shapes and words only.
 * **An unknown component, function or action, a ``Mutation``, ``@OpenUrl``,
   or ``@Run`` on anything but a Query.** Nothing in a view writes, and nothing
   in a view opens a page. The library's ``HtmlView``, ``Image``, ``YouTube``
@@ -79,6 +82,17 @@ COMPONENTS_DOC = Path(__file__).resolve().parents[3] / "docs" / "prompt" / "open
 #: and ``a // b`` are left alone.
 _URL = re.compile(r"https?://|//[^\s/]*\.[a-z]", re.IGNORECASE)
 _OPEN_URL = re.compile(r"open_?url", re.IGNORECASE)
+#: HTML tags, script schemes, data URLs, links and event handlers inside a
+#: string. The library draws strings as text, so none would run there; they
+#: are refused so that no stored view carries one to a renderer that might.
+_MARKUP_IN_STRING = re.compile(
+    r"</?(?:script|foreignobject|iframe|object|embed|img|image|use|svg|style|link|meta|a)\b"
+    r"|\b(?:xlink:)?href\b|\bsrc\s*="
+    r"|\bon(?:load|error|click|dblclick|mouse\w*|pointer\w*|key\w*|focus\w*|blur|begin|end"
+    r"|repeat|animation\w*|transition\w*|toggle|input|change|submit|wheel|scroll)\s*="
+    r"|\b(?:javascript|vbscript)\s*:|\bdata:[a-z]+/",
+    re.IGNORECASE,
+)
 
 _TOOL = "render_ui"
 
@@ -147,6 +161,13 @@ def check_markup(text: str) -> openui_lang.Program:
         _refuse(
             "it binds no 'root' to a component, so it would render nothing at all",
             "Begin with a line binding root, such as root = Col([title, chart]).",
+        )
+    if any(_MARKUP_IN_STRING.search(text) for text in program.strings()):
+        _refuse(
+            "a string in it holds HTML, a script, a link or an event handler, and a view "
+            "draws strings only as text",
+            "Write plain words. Draw shapes with Svg and its own shape components, which "
+            "take no link, script or event.",
         )
     _check_calls(program, known)
     _check_queries(program)

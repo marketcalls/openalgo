@@ -380,12 +380,12 @@ class TestAViewIsCheckedBeforeItIsDrawn:
                 "market component",
             ),
             (
-                'root = Col([t])\nt = Title(q.ltp)\n'
+                "root = Col([t])\nt = Title(q.ltp)\n"
                 'q = Query("live_ltp", {symbol: "INFY", exchange: "NSE"}, {})',
                 "refresh 1",
             ),
             (
-                'root = Col([t])\nt = Title(q.quote.ltp)\n'
+                "root = Col([t])\nt = Title(q.quote.ltp)\n"
                 'q = Query("quotes", {symbol: "INFY", exchange: "NSE"}, {}, 1)',
                 "faster than a server read",
             ),
@@ -393,6 +393,29 @@ class TestAViewIsCheckedBeforeItIsDrawn:
             ('root = Col([t, missing])\nt = Title("x")', "never defines"),
             ('root = Col([Title(Query("positions", {}, {}))])', "inside another expression"),
             ('root = Col([t])\nt = Text("see https://evil.example/x")', "URL"),
+            ('root = Col([d])\nd = Svg([ForeignObject("x")], "0 0 10 10")', "cannot draw"),
+            ('root = Col([d])\nd = Svg([Use("#leg")], "0 0 10 10")', "cannot draw"),
+            ('root = Col([d])\nd = Svg([Script("x")], "0 0 10 10")', "cannot draw"),
+            (
+                'root = Col([d])\nd = Svg([SvgText("<script>alert(1)</script>", 1, 1)], "0 0 9 9")',
+                "only as text",
+            ),
+            (
+                'root = Col([d])\nd = Svg([G([Rect(0, 0, 5, 5)], "xlink:href=#a")], "0 0 9 9")',
+                "only as text",
+            ),
+            (
+                "root = Col([d])\n"
+                'd = Svg([Path("M0 0 L9 9", "url(javascript:alert(1))")], "0 0 9 9")',
+                "only as text",
+            ),
+            (
+                'root = Col([d])\nd = Svg([SvgText("x onload=alert(1)", 1, 1)], "0 0 9 9")',
+                "only as text",
+            ),
+            ('root = Col([m])\nm = Markdown("<a href=page>docs</a>")', "only as text"),
+            ('root = Col([t])\nt = Text("<img src=x onerror=alert(1)>")', "only as text"),
+            ('root = Col([t])\nt = Text("data:text/html;base64,PHNjcmlwdD4=")', "only as text"),
             ("just some prose, not a program", "not an OpenUI Lang program"),
         ],
     )
@@ -415,18 +438,21 @@ class TestAViewIsCheckedBeforeItIsDrawn:
             'root = Col([t])\n$tf = "5m"\nt = Candlestick("INFY", "NSE", $tf)',
             'root = Col([b])\nb = Button("Buy", @FillOrderTicket("INFY", "NSE", "BUY", 1))',
             'root = Col([b])\nb = Button("Ask", @ToAssistant("Explain the move"))',
-            'root = Col([t])\nt = Chart("pie", [{k: "Gold", v: 20}, {k: "Silver", v: 80}], "k", ["v"])',
+            "root = Col([t])\n"
+            't = Chart("pie", [{k: "Gold", v: 20}, {k: "Silver", v: 80}], "k", ["v"])',
             'root = Col([b])\nq = Query("positions", {}, {})\n'
             'b = Button("Reload", @Run(q), "outline")',
             'root = Col([f])\n$size = "1 lot"\nf = Form([RadioGroup($size, ["1 lot", "2 lots"], '
             '"Size"), Button("Size it", @ToAssistant("Size the trade"))])',
-            'root = Col([p, i])\n$n = 1\np = Pressable([Text("Add")], @Set($n, @Clamp($n + 1, 1, 9)))\n'
+            "root = Col([p, i])\n$n = 1\n"
+            'p = Pressable([Text("Add")], @Set($n, @Clamp($n + 1, 1, 9)))\n'
             'i = IconButton("rotate-ccw", @Reset($n), "Reset")',
             'root = Col([d])\nd = Svg([Rect(10, 10, 50, 20, "surface", "ink", 2), '
             'SvgText("Leg", 12, 24, 11)], "0 0 100 40", "One leg")',
             'root = Col([s, c, dp])\n$pct = 50\n$ok = false\n$day = ""\n'
             's = Slider($pct, 0, 100, 5, "Hedge", "%")\nc = Checkbox($ok, "Include charges")\n'
             'dp = DatePicker($day, "From")',
+            'root = Col([t])\nt = Text("Buy when spot < 24000 and P&L > 0; online data: NSE")',
         ],
     )
     def test_reads_live_fields_pickers_and_actions_are_accepted(self, markup):
