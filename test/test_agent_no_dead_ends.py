@@ -22,8 +22,9 @@ import os
 import re
 import sys
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -178,6 +179,15 @@ def _context(chat: int, surface: str = SURFACE_CHAT, **fields: Any) -> ToolConte
     )
 
 
+def api_toolkits(context: ToolContext) -> list[Any]:
+    """The toolkits agno is handed for one run, through the tool factory as
+    ``build_agent`` wires it."""
+    state = builder.build_session_state(context)
+    run = SimpleNamespace(session_state=state, run_id=None, session_id=None)
+    factory = builder.tool_factory(replace(context, mcp_enabled=bool(state["mcp_enabled"])))
+    return factory(run)
+
+
 def colour(frame: dict[str, Any]) -> str:
     """How the chat draws a finished step."""
     if frame["ok"]:
@@ -261,7 +271,7 @@ class ApiChat:
         self.surface = surface
         self.sink = viz_sink.new_sink()
         self.context = _context(chat, surface, sink=self.sink)
-        self.tools = tool_directory.as_sent(surface, builder.run_toolkits(self.context))
+        self.tools = api_toolkits(self.context)
         self.listed = {name for kit in self.tools for name in kit.functions}
 
     def held(self, tool: str) -> bool:
@@ -673,10 +683,10 @@ def asked_api(chat: int, context: ToolContext) -> Asked:
         orders_named=told.orders_named,
     )
     sink = context.extras[viz_sink.SINK_KEY]
-    tools = tool_directory.as_sent(context.surface, builder.run_toolkits(context))
-    functions = {name: f for kit in tools for name, f in kit.functions.items()}
+    functions = {name: f for kit in api_toolkits(context) for name, f in kit.functions.items()}
     card = None
-    if switches.SETTING_TOOL in functions:
+    if told.lines:
+        assert switches.SETTING_TOOL in functions, told.lines
         switch = card_name(told.lines)
         from services.agent.engines import bridge_tools
 
@@ -685,7 +695,7 @@ def asked_api(chat: int, context: ToolContext) -> Asked:
         )
         assert not outcome.is_error, outcome.text
         frames = viz_sink.frame_hook(sink)(switches.SETTING_TOOL, outcome.text)
-        card = next(frame.to_dict() for frame in frames)
+        card = next((frame.to_dict() for frame in frames), None)
     return Asked(prompt, set(functions), card)
 
 
@@ -772,6 +782,23 @@ class TestSwitchOff:
         assert asked.card is not None
         assert asked.card["spec"]["path"] == "/agent?bot=7&settings=details"
         assert bot.may_trade is False
+
+    def test_a_chat_app_turn_with_trading_off_shows_the_apps_card_on_an_api_model(
+        self, chat: int, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(builder.settings, "is_trading_enabled", lambda **_k: True)
+        monkeypatch.setenv("HOST_SERVER", "https://algo.example.com")
+        off = frozenset({switches.Switch.CHAT_APP_TRADING.value})
+        context = replace(_context(chat), switches_off=off)
+
+        asked = asked_api(chat, context)
+
+        assert not ORDER_TOOLS & asked.offered
+        assert "[chat_app_trading]" in asked.prompt
+        assert asked.card is not None
+        assert asked.card["spec"]["path"] == "/agent/config/chat-apps"
+        line = switches.chat_app_line(asked.card["spec"])
+        assert line is not None and line.endswith("https://algo.example.com/agent/config/chat-apps")
 
     def test_a_bot_without_account_tools_names_that_switch(self, chat: int) -> None:
         bot = bots.Bot(id=7, name="Notes", toolkits=frozenset({"market"}))

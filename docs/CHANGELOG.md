@@ -19,7 +19,11 @@ fix, live in [docs/releases](releases/).
   tool's details", nothing runs, and the model calls it again straight away.
   A call that is still wrong after that shows red as before. A call with no
   arguments to a tool that would then change something or mean nothing, such
-  as a payoff with no legs or a price watch with no symbol, never runs.
+  as a price watch with no symbol, never runs.
+- **A payoff of your open positions is asked for by name.** The payoff tool
+  used to chart your open positions when it was called with no legs; it now
+  does so only with `include_open_positions=true`, and a call with neither
+  legs nor that flag is refused instead of guessing.
 - **An ability that is off says which switch turns it on.** Asking to buy with
   orders off, or asking a bot that may not place orders, now names the switch
   and where it is, and shows a card with a button that opens that settings

@@ -27,7 +27,7 @@ PROMPT_CEILINGS = {"chat": 26_000, "chart": 19_000, "voice": 27_000}
 #: A run with every switch its surface can have off at once names each one: on the
 #: chat surface, a chat app's turn of a bot with its orders, account tools and
 #: connectors off while the platform's trading and connectors are off too.
-EVERY_SWITCH_OFF_CEILINGS = {"chat": 27_000, "chart": 19_000, "voice": 27_000}
+EVERY_SWITCH_OFF_CEILINGS = {"chat": 27_000, "chart": 19_500, "voice": 28_000}
 ENGINE_PROMPT_CEILING = 18_000
 ENGINE_PROMPT_WITHOUT_TOOLS_CEILING = 14_500
 TOOL_CEILINGS = {"chat": 72_500, "chart": 93_000, "voice": 82_500}

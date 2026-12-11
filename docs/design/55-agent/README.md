@@ -1218,10 +1218,12 @@ surface the tools outside a core are reached by name
   (`bridge_tools.details_answer`),
   once a tool a turn, and the step shows grey, "Loaded the tool's details"
   (`ToolEnd.loaded`), not red. Nothing runs. A second wrong call, a wrong
-  value, or a wrong call after `describe_tools` stays red. The options tools an
-  engine is sent whole (`bridge_tools.OPENING_TOOLS`) stay behind the
-  directory here: listing them would add about 9,000 characters to every
-  chat request.
+  value, or a wrong call after `describe_tools` stays red. Of the tools an
+  engine is sent whole (`bridge_tools.OPENING_TOOLS`), the price and open
+  interest charts and the two skill tools are listed here too
+  (`NAMED_BY_PROMPT`); the option chain, Greeks, payoff and combined premium
+  stay behind the directory, since listing them would add about 5,700
+  characters to every chat request.
 - *What the chat shows.* A `call_tool` step is shown as the tool it ran, with
   that tool's arguments (`tool_directory.shown`, in the stream's tool frames).
 - *Where not.* The chart and voice surfaces keep every tool listed: their

@@ -74,10 +74,6 @@ CORE_TOOLS: frozenset[str] = frozenset(
         "profile_update",
     }
 )
-#: What an options, chart or skill question calls first, sent whole to an engine
-#: as well: the option chain and Greeks, the payoff, straddle, price and open
-#: interest charts, and the skill tools. An API chat keeps them behind its
-#: directory, because agno sends every listed definition with every model request.
 OPENING_TOOLS: frozenset[str] = frozenset(
     {
         "get_option_chain",
