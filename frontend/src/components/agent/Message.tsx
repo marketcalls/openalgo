@@ -71,6 +71,15 @@ import { CODE_OUTPUT, openingParts } from '@/lib/agent/openings'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { cn } from '@/lib/utils'
+import {
+  AnswerCell,
+  AnswerHeaderCell,
+  AnswerLinks,
+  AnswerTable,
+  AnswerTableBody,
+  AnswerTableHead,
+  AnswerTableRow,
+} from './AnswerTable'
 import { MissingDetails, RequestedCall } from './ApprovalParts'
 import { AttachmentChip } from './AttachmentChip'
 import { BotAvatar } from './BotAvatar'
@@ -134,11 +143,12 @@ const MARKDOWN_COMPONENTS: Components = {
       {children}
     </a>
   ),
-  table: ({ children }) => (
-    <div className="my-3 overflow-x-auto rounded-md border border-border">
-      <table className="w-full text-xs">{children}</table>
-    </div>
-  ),
+  table: AnswerTable,
+  thead: AnswerTableHead,
+  tbody: AnswerTableBody,
+  tr: AnswerTableRow,
+  th: AnswerHeaderCell,
+  td: AnswerCell,
 }
 
 const PROSE_CLASSES = cn(
@@ -154,10 +164,7 @@ const PROSE_CLASSES = cn(
   '[&_h4]:mt-4 [&_h4]:mb-2 [&_h4]:text-sm [&_h4]:font-semibold',
   '[&_strong]:font-semibold [&_em]:italic',
   '[&_blockquote]:my-3 [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground',
-  '[&_hr]:my-4 [&_hr]:border-border',
-  '[&_th]:border-b [&_th]:border-border [&_th]:bg-muted/50 [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_th]:font-medium',
-  '[&_td]:border-b [&_td]:border-border [&_td]:px-2 [&_td]:py-1',
-  '[&_tr:last-child_td]:border-b-0'
+  '[&_hr]:my-4 [&_hr]:border-border'
 )
 
 /**
@@ -168,9 +175,11 @@ const Prose = memo(function Prose({ text }: { text: string }) {
   if (!text) return null
   return (
     <div className={PROSE_CLASSES}>
-      <Markdown remarkPlugins={[remarkGfm]} skipHtml components={MARKDOWN_COMPONENTS}>
-        {text}
-      </Markdown>
+      <AnswerLinks text={text}>
+        <Markdown remarkPlugins={[remarkGfm]} skipHtml components={MARKDOWN_COMPONENTS}>
+          {text}
+        </Markdown>
+      </AnswerLinks>
     </div>
   )
 })

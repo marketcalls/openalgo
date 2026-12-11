@@ -1,0 +1,192 @@
+import { describe, expect, it } from 'vitest'
+import {
+  answerLinks,
+  cellTone,
+  columnKinds,
+  isBlank,
+  parseFigure,
+  tableCsv,
+  tableLinks,
+  tableTsv,
+} from './answerTable'
+
+describe('parseFigure', () => {
+  it.each([
+    ['3,071.20', 3071.2],
+    ['12,34,567.50', 1234567.5],
+    ['-0.40%', -0.4],
+    ['+1.69%', 1.69],
+    ['₹ 19,23,456 Cr', 1923456],
+    ['Rs. 450', 450],
+    ['1.38x', 1.38],
+    ['(1,250)', -1250],
+    ['-2.42 pts', -2.42],
+    ['\u22125.10', -5.1],
+    ['+ ₹ 1,200', 1200],
+    ['.5', 0.5],
+  ])('reads %s as %s', (text, value) => {
+    expect(parseFigure(text)).toBe(value)
+  })
+
+  it.each([
+    'RELIANCE',
+    'NSE',
+    'Q3 FY26',
+    '12 Dec 2026',
+    'Buy 50',
+    '1,2,3 and 4',
+    '',
+  ])('reads %s as no figure', (text) => {
+    expect(parseFigure(text)).toBeNull()
+  })
+})
+
+describe('columnKinds', () => {
+  const headers = ['Symbol', 'LTP', 'Change %', 'Volume', 'Sector']
+  const rows = [
+    ['RELIANCE', '3,071.20', '+1.20%', '45,12,300', 'Energy'],
+    ['TCS', '4,120.00', '-0.40%', '12,00,450', 'IT'],
+    ['INFY', '1,890.55', '0.00%', 'N/A', 'IT'],
+  ]
+
+  it('right-aligns figure columns, colours change columns and leaves text alone', () => {
+    expect(columnKinds(headers, rows)).toEqual(['text', 'figure', 'change', 'figure', 'text'])
+  })
+
+  it('treats a column whose figures carry a plus as a change, whatever its header', () => {
+    expect(
+      columnKinds(
+        ['Name', 'Since Dec'],
+        [
+          ['FIIs', '+1.10'],
+          ['DIIs', '-2.42'],
+        ]
+      )
+    ).toEqual(['text', 'change'])
+  })
+
+  it('keeps a plain column with negative figures uncoloured', () => {
+    expect(
+      columnKinds(
+        ['Name', 'Net debt'],
+        [
+          ['A', '-200'],
+          ['B', '340'],
+        ]
+      )
+    ).toEqual(['text', 'figure'])
+  })
+
+  it('keeps a column of mostly words as text', () => {
+    expect(columnKinds(['Note'], [['12'], ['strong buy'], ['hold']])).toEqual(['text'])
+  })
+
+  it('ignores blanks when deciding, and a column of only blanks is text', () => {
+    expect(
+      columnKinds(
+        ['P&L', 'Empty'],
+        [
+          ['-', '-'],
+          ['1,200', 'n/a'],
+        ]
+      )
+    ).toEqual(['change', 'text'])
+    expect(isBlank('N/A')).toBe(true)
+  })
+})
+
+describe('cellTone', () => {
+  it('colours a change by its sign, and nothing else', () => {
+    expect(cellTone('change', '+1.20%')).toBe('up')
+    expect(cellTone('change', '-0.40%')).toBe('down')
+    expect(cellTone('change', '(1,250)')).toBe('down')
+    expect(cellTone('change', '0.00%')).toBe('flat')
+    expect(cellTone('change', 'n/a')).toBeNull()
+    expect(cellTone('figure', '-200')).toBeNull()
+    expect(cellTone('text', '+5')).toBeNull()
+  })
+})
+
+describe('exports', () => {
+  const model = {
+    headers: ['Company', 'Market cap', 'Note'],
+    rows: [
+      ['Reliance', '₹ 19,23,456 Cr', 'Largest, by far'],
+      ['Bharti "Airtel"', '₹ 9,12,000 Cr', 'line\nbreak'],
+    ],
+    kinds: ['text', 'figure', 'text'] as const,
+    columnOf: new Map(),
+  }
+
+  it('writes CSV with every cell as written, quoting what needs it', () => {
+    expect(tableCsv({ ...model, kinds: [...model.kinds] })).toBe(
+      [
+        'Company,Market cap,Note',
+        'Reliance,"₹ 19,23,456 Cr","Largest, by far"',
+        '"Bharti ""Airtel""","₹ 9,12,000 Cr","line\nbreak"',
+      ].join('\r\n')
+    )
+  })
+
+  it('writes tab-separated text for pasting into a spreadsheet', () => {
+    expect(tableTsv({ ...model, kinds: [...model.kinds] }).split('\r\n')[2]).toBe(
+      'Bharti "Airtel"\t₹ 9,12,000 Cr\tline break'
+    )
+  })
+})
+
+describe('answerLinks', () => {
+  it('lists each page once, in the order the answer names them, by its site', () => {
+    const text = [
+      'From [Screener](https://www.screener.in/company/RELIANCE/) and',
+      'https://www.nseindia.com/get-quotes/equity?symbol=RELIANCE.',
+      'Again [here](https://www.screener.in/company/RELIANCE/).',
+    ].join(' ')
+    expect(answerLinks(text)).toEqual([
+      { url: 'https://www.screener.in/company/RELIANCE/', label: 'screener.in' },
+      {
+        url: 'https://www.nseindia.com/get-quotes/equity?symbol=RELIANCE',
+        label: 'nseindia.com',
+      },
+    ])
+  })
+
+  it('names a site once though the answer links two of its pages', () => {
+    const text =
+      '[a](https://www.screener.in/company/RELIANCE/) [b](https://www.screener.in/company/BHARTIARTL/)'
+    expect(answerLinks(text)).toEqual([
+      { url: 'https://www.screener.in/company/RELIANCE/', label: 'screener.in' },
+    ])
+  })
+
+  it('ignores links that are not web pages and keeps at most five', () => {
+    expect(answerLinks('[x](javascript:alert(1)) [y](mailto:a@b.c)')).toEqual([])
+    const many = Array.from({ length: 8 }, (_, i) => `https://site${i}.example/`).join(' ')
+    expect(answerLinks(many)).toHaveLength(5)
+  })
+})
+
+describe('tableLinks', () => {
+  const first = '| A | B |\n| --- | --- |\n| x | 1 |'
+  const second = '| C | D |\n| --- | --- |\n| y | 2 |'
+  const text = [
+    'From [MCX](https://www.mcxindia.com/market-data):',
+    '',
+    first,
+    '',
+    'From [Screener](https://www.screener.in/company/RELIANCE/):',
+    '',
+    second,
+  ].join('\n')
+  const span = (table: string) => [text.indexOf(table), text.indexOf(table) + table.length] as const
+
+  it('gives each table the sites linked since the table before it', () => {
+    expect(tableLinks(text, ...span(first)).map((link) => link.label)).toEqual(['mcxindia.com'])
+    expect(tableLinks(text, ...span(second)).map((link) => link.label)).toEqual(['screener.in'])
+  })
+
+  it('falls back to every site in the answer when none is linked near the table', () => {
+    const late = `${first}\n\nSee [NSE](https://www.nseindia.com/).`
+    expect(tableLinks(late, 0, first.length).map((link) => link.label)).toEqual(['nseindia.com'])
+  })
+})
