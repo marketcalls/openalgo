@@ -12,8 +12,17 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ChatMessage, ConversationDetail, InboxItem, InboxView } from '@/api/agent'
+import type {
+  BotRef,
+  BotValues,
+  BuiltinBot,
+  ChatMessage,
+  ConversationDetail,
+  InboxItem,
+  InboxView,
+} from '@/api/agent'
 import type { ChartContext } from '@/lib/trading/chartContract'
+import { builtinBot } from '@/test/botFixtures'
 import { render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import { AgentPanel } from './AgentPanel'
 
@@ -52,6 +61,10 @@ let tradingOn = false
 let stored: ConversationDetail | null = null
 let inboxView: InboxView = { rows: [], count: 0 }
 
+/** The built-in bot the panel runs, and every change saved to a bot. */
+let builtin: BuiltinBot = builtinBot()
+const saved: Array<[BotRef, BotValues]> = []
+
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   getStatus: async () => ({
@@ -74,6 +87,14 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     return stored
   },
   getInbox: async () => inboxView,
+  listBots: async () => ({ bots: [], builtin, toolkits: [] }),
+  updateBot: async (ref: BotRef, values: BotValues) => {
+    saved.push([ref, values])
+    builtin = { ...builtin, ...values }
+    return builtin
+  },
+  listConversations: async () => [],
+  listRoutines: async () => [],
 }))
 
 /** The registered models the picker offers; empty unless a test sets them. */
@@ -138,6 +159,8 @@ beforeEach(() => {
   models = []
   stored = null
   inboxView = { rows: [], count: 0 }
+  builtin = builtinBot()
+  saved.length = 0
   localStorage.clear()
 })
 
@@ -697,6 +720,76 @@ describe('AgentPanel model choice', () => {
     wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
 
     await waitFor(() => expect(localStorage.getItem('oa-agent-model')).toBeNull())
+    await userEvent.type(box(), 'read this chart{Enter}')
+    await waitFor(() => expect(streams).toHaveLength(1))
+    expect(streams[0].body).not.toHaveProperty('model_id')
+  })
+})
+
+describe('AgentPanel runs the built-in bot', () => {
+  it('draws the green hexagon and the name on a new install', async () => {
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+
+    const header = await screen.findByRole('button', { name: 'OpenAlgo' })
+    expect(header.querySelector('svg')).toHaveAttribute('data-mascot-shape', 'hexagon')
+    expect(screen.getByText('Ask OpenAlgo about this chart')).toBeInTheDocument()
+  })
+
+  it('draws the look and name the trader gave it', async () => {
+    builtin = builtinBot({ name: 'Desk', color: 'purple', shape: 'star' })
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+
+    const header = await screen.findByRole('button', { name: 'Desk' })
+    expect(header.querySelector('svg')).toHaveAttribute('data-mascot-shape', 'star')
+    expect(screen.getByText('Ask Desk about this chart')).toBeInTheDocument()
+  })
+
+  it('opens its panel over the column, and a change there is saved to it', async () => {
+    const user = userEvent.setup()
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+
+    await user.click(await screen.findByRole('button', { name: 'OpenAlgo' }))
+    const panel = await screen.findByRole('complementary', { name: 'OpenAlgo' })
+    await user.click(within(panel).getByRole('switch', { name: 'Trade on paper' }))
+    await user.click(within(panel).getByRole('button', { name: 'Settings' }))
+
+    await waitFor(() => expect(saved).toEqual([['builtin', { paper: true }]]))
+    expect(within(panel).queryByRole('button', { name: /^Delete/ })).toBeNull()
+  })
+
+  it("runs on the built-in bot's own API model until another is picked here", async () => {
+    models = [
+      model(1, 'gpt-4.1', { is_default: true }),
+      model(2, 'claude-sonnet-5-5', { provider_kind: 'anthropic' }),
+    ]
+    builtin = builtinBot({ model_id: 2 })
+    localStorage.setItem('oa-agent-model', '1')
+    const user = userEvent.setup()
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+
+    const picker = await screen.findByRole('button', { name: /claude-sonnet-5-5/ })
+    expect(picker).toHaveAttribute('title', "Uses OpenAlgo's model")
+    await user.type(box(), 'read this chart{Enter}')
+    await waitFor(() => expect(streams).toHaveLength(1))
+    expect(streams[0].body.model_id).toBe(2)
+
+    await user.click(picker)
+    expect(screen.getByRole('menuitemradio', { name: /Use OpenAlgo's model/ })).toBeChecked()
+    await user.click(screen.getByRole('menuitemradio', { name: /gpt-4\.1/ }))
+    await user.type(box(), 'and now{Enter}')
+    await waitFor(() => expect(streams).toHaveLength(2))
+    expect(streams[1].body.model_id).toBe(1)
+  })
+
+  it("keeps to the panel's own choice when the built-in bot's model is an engine", async () => {
+    models = [
+      model(1, 'gpt-4.1', { is_default: true }),
+      model(5, 'claude_code/default', { provider_kind: 'engine' }),
+    ]
+    builtin = builtinBot({ model_id: 5 })
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+
+    expect(await screen.findByRole('button', { name: /gpt-4\.1/ })).toBeInTheDocument()
     await userEvent.type(box(), 'read this chart{Enter}')
     await waitFor(() => expect(streams).toHaveLength(1))
     expect(streams[0].body).not.toHaveProperty('model_id')

@@ -751,7 +751,7 @@ export interface Bot {
   face_color: 'white' | 'black' | null
   /** The mascot's body, one of the server's `BODY_SHAPES`; null is the candle. */
   shape: string | null
-  /** Null runs on the default model. */
+  /** Null runs on the default model set in Agent settings. */
   model_id: number | null
   /** Null uses the model row's own. */
   reasoning_effort: ReasoningEffort | null
@@ -768,8 +768,34 @@ export interface Bot {
   /** Out of the sidebar and unable to answer until restored; its chats are kept. */
   archived: boolean
   position: number
+  /** Its routines start runs; off holds every one. */
+  automations_on: boolean
   created_at: string
   updated_at: string
+}
+
+/**
+ * The built-in bot every chat without a bot of its own belongs to, and the one
+ * the /trading panel runs: every field of a bot under id null. It is never
+ * archived or deleted.
+ */
+export type BuiltinBot = Omit<Bot, 'id'> & { id: null }
+
+/** One of the trader's bots, or the built-in bot. */
+export type AnyBot = Bot | BuiltinBot
+
+/** How a route names a bot: its id, or `builtin` for the built-in bot. */
+export type BotRef = number | 'builtin'
+
+export const BUILTIN_REF = 'builtin'
+
+export function botRef(bot: Pick<AnyBot, 'id'>): BotRef {
+  return bot.id ?? BUILTIN_REF
+}
+
+/** Whether a bot is one the trader made, which can be archived and deleted. */
+export function isOwnBot(bot: AnyBot): bot is Bot {
+  return bot.id !== null
 }
 
 /** The fields a bot is created or changed with. */
@@ -801,8 +827,7 @@ export interface BotToolkit {
 
 export interface BotListing {
   bots: Bot[]
-  /** The built-in bot every chat without a bot belongs to. It has no row. */
-  builtin: { id: null; name: string }
+  builtin: BuiltinBot
   toolkits: BotToolkit[]
 }
 
@@ -1566,7 +1591,7 @@ export interface ListConversationsParams {
   /** Clamped server side to between 1 and 200. Defaults to 100. */
   limit?: number
   /** One bot's chats: its id, or `builtin`. Absent lists every bot's. */
-  bot_id?: number | 'builtin'
+  bot_id?: BotRef
 }
 
 /**
@@ -2389,7 +2414,7 @@ export interface RoutineValues {
 }
 
 /** A bot named in a routine route: its id, or `builtin`. */
-export type RoutineBotRef = number | 'builtin'
+export type RoutineBotRef = BotRef
 
 /** Whose routines a listing reads: one bot's, or `all` for every bot's. */
 export type RoutineScope = RoutineBotRef | 'all'
@@ -2530,8 +2555,8 @@ export async function createBot(values: BotValues): Promise<Bot> {
 }
 
 /** Change the fields `values` names; the rest stay. */
-export async function updateBot(id: number, values: BotValues): Promise<Bot> {
-  const response = await webClient.patch<{ data: Bot }>(`${AGENT_API_BASE}/bots/${id}`, values)
+export async function updateBot(ref: BotRef, values: BotValues): Promise<AnyBot> {
+  const response = await webClient.patch<{ data: AnyBot }>(`${AGENT_API_BASE}/bots/${ref}`, values)
   return response.data.data
 }
 
@@ -2542,7 +2567,7 @@ export async function deleteBot(id: number): Promise<AgentAck> {
 }
 
 /** A bot's id, or `builtin` for the built-in bot, in a memory route. */
-export type MemoryOwner = number | 'builtin'
+export type MemoryOwner = BotRef
 
 /** A bot's file, as the server names it for download. */
 export interface BotFile {
@@ -2631,7 +2656,7 @@ export interface BotChange {
 }
 
 /** The bot's latest 50 changes, newest edit first. */
-export async function getBotChanges(botId: number): Promise<BotChange[]> {
+export async function getBotChanges(botId: BotRef): Promise<BotChange[]> {
   const response = await webClient.get<{ data: BotChange[] }>(
     `${AGENT_API_BASE}/bots/${botId}/changes`
   )
@@ -2915,7 +2940,7 @@ export const agentQueryKeys = {
     [...agentQueryKeys.all, 'conversations', params] as const,
   bots: () => [...agentQueryKeys.all, 'bots'] as const,
   botMemory: (owner: MemoryOwner) => [...agentQueryKeys.bots(), 'memory', owner] as const,
-  botChanges: (botId: number) => [...agentQueryKeys.bots(), 'changes', botId] as const,
+  botChanges: (botId: BotRef) => [...agentQueryKeys.bots(), 'changes', botId] as const,
   botMemoryChanges: (owner: MemoryOwner) =>
     [...agentQueryKeys.botMemory(owner), 'changes'] as const,
   botSkills: (owner: MemoryOwner) => [...agentQueryKeys.bots(), 'skills', owner] as const,

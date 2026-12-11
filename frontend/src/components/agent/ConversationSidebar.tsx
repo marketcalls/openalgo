@@ -57,13 +57,14 @@ import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useStat
 import { Link } from 'react-router'
 import {
   type AgentSurface,
+  type AnyBot,
   agentErrorMessage,
   agentQueryKeys,
   type Bot,
-  type BotListing,
   type Conversation,
   deleteConversation,
   getConversation,
+  isOwnBot,
   type ListConversationsParams,
   listBots,
   listConversations,
@@ -81,8 +82,8 @@ import {
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { automationsPath } from '@/lib/agent/automations'
+import { builtinOf } from '@/lib/agent/builtinBot'
 import { hydrateMessages } from '@/lib/agent/hydrate'
-import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
 import type { MemoryBot } from '@/lib/agent/memory'
 import { formatRelative } from '@/lib/agent/relativeTime'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
@@ -169,8 +170,10 @@ export interface ConversationSidebarProps {
   ) => void
   /** Bring a message of the conversation on screen into view, for a search result in it. */
   onFocusMessage?: (messageId: number) => void
-  /** Open a bot's settings, or a new bot's with null. Absent, bots are not edited here. */
-  onEditBot?: (bot: Bot | null) => void
+  /** Open a bot's settings, the built-in bot's too. Absent, bots are not edited here. */
+  onEditBot?: (bot: AnyBot) => void
+  /** Start a new bot. Absent, bots are not made here. */
+  onCreateBot?: () => void
   /** Open a bot's memory, the built-in bot's too. Absent, memory is not shown here. */
   onOpenMemory?: (bot: MemoryBot) => void
   /** Open a bot's journal, the built-in bot's too. Absent, the journal is not shown here. */
@@ -189,15 +192,14 @@ const CHATS_SHOWN = 6
 
 const NO_CHATS: Conversation[] = []
 
-/** What the list shows when the bots cannot be read: the built-in bot alone. */
-const NO_BOTS: BotListing = { bots: [], builtin: { id: null, name: 'OpenAlgo' }, toolkits: [] }
+const NO_OWN_BOTS: Bot[] = []
 
-/** A sidebar section: a bot, or the built-in bot with no row. */
+/** A sidebar section: one bot, the built-in bot first. */
 interface Section {
   id: number | null
   name: string
   color: string | null
-  bot: Bot | null
+  bot: AnyBot
 }
 
 function sectionKey(id: number | null): string {
@@ -237,6 +239,7 @@ export function ConversationSidebar({
   onSelect,
   onFocusMessage,
   onEditBot,
+  onCreateBot,
   onOpenMemory,
   onOpenJournal,
   onExportBot,
@@ -273,16 +276,17 @@ export function ConversationSidebar({
     queryFn: listBots,
     staleTime: 30_000,
   })
-  const botListing = listing.data ?? NO_BOTS
-  const { bots, builtin } = botListing
+  const bots = listing.data?.bots ?? NO_OWN_BOTS
+  const builtin = builtinOf(listing.data)
   const sections = useMemo<Section[]>(
-    () => [
-      { id: null, name: builtin.name, color: BUILTIN_COLOR, bot: null },
-      ...bots
-        .filter((bot) => !bot.archived)
-        .map((bot) => ({ id: bot.id, name: bot.name, color: bot.color, bot })),
-    ],
-    [bots, builtin.name]
+    () =>
+      [builtin, ...bots.filter((bot) => !bot.archived)].map((bot) => ({
+        id: bot.id,
+        name: bot.name,
+        color: bot.color,
+        bot,
+      })),
+    [bots, builtin]
   )
 
   useRefreshOn(`${answering}:${activeId}:${busy}`)
@@ -488,13 +492,13 @@ export function ConversationSidebar({
                 <span>{agentErrorMessage(listing.error, 'Could not load your bots')}</span>
               </p>
             )}
-            {onEditBot && (
+            {onCreateBot && (
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
                 className="w-full justify-start text-muted-foreground"
-                onClick={() => onEditBot(null)}
+                onClick={onCreateBot}
                 disabled={busy}
               >
                 <Plus className="h-4 w-4" aria-hidden />
@@ -600,7 +604,7 @@ interface BotSectionProps {
   busy: boolean
   onOpen: (id: number) => void
   onNewChat: (botId: number | null) => void
-  onEditBot?: (bot: Bot | null) => void
+  onEditBot?: (bot: AnyBot) => void
   onOpenMemory?: (bot: MemoryBot) => void
   onOpenJournal?: (bot: MemoryBot) => void
   onExportBot?: (bot: MemoryBot) => void
@@ -620,8 +624,8 @@ function SectionMascot({
   return (
     <BotAvatar
       color={section.color}
-      faceColor={section.bot?.face_color}
-      shape={section.bot?.shape}
+      faceColor={section.bot.face_color}
+      shape={section.bot.shape}
       size={26}
       state={chats.some((chat) => chat.running) ? 'working' : 'idle'}
     />
@@ -657,13 +661,14 @@ function SectionActions({
   menuOpen,
   onMenuOpenChange,
 }: SectionActionsProps) {
-  const bot = section.bot
+  const { bot } = section
+  const own = isOwnBot(bot) ? bot : null
   const opened = {
     id: section.id,
     name: section.name,
     color: section.color,
-    face_color: section.bot?.face_color ?? null,
-    shape: section.bot?.shape ?? null,
+    face_color: bot.face_color,
+    shape: bot.shape,
   }
   return (
     <>
@@ -681,12 +686,12 @@ function SectionActions({
         onOpenChange={onMenuOpenChange}
         className={ON_HOVER}
         busy={busy}
-        onEditProfile={onEditBot && bot ? () => onEditBot(bot) : undefined}
+        onEditProfile={onEditBot ? () => onEditBot(bot) : undefined}
         onOpenMemory={onOpenMemory ? () => onOpenMemory(opened) : undefined}
         onOpenJournal={onOpenJournal ? () => onOpenJournal(opened) : undefined}
         onExport={onExportBot ? () => onExportBot(opened) : undefined}
-        onArchive={onArchiveBot && bot ? () => onArchiveBot(bot) : undefined}
-        onDelete={onDeleteBot && bot ? () => onDeleteBot(bot) : undefined}
+        onArchive={onArchiveBot && own ? () => onArchiveBot(own) : undefined}
+        onDelete={onDeleteBot && own ? () => onDeleteBot(own) : undefined}
       />
     </>
   )
@@ -738,8 +743,8 @@ function SectionHeader({
   const [menuOpen, setMenuOpen] = useState(false)
   const { onOpenMemory, onOpenJournal, onExportBot, onEditBot, onDeleteBot, onArchiveBot } = actions
   const hasMenu =
-    Boolean(onOpenMemory || onOpenJournal || onExportBot) ||
-    Boolean(section.bot && (onEditBot || onDeleteBot || onArchiveBot))
+    Boolean(onOpenMemory || onOpenJournal || onExportBot || onEditBot) ||
+    Boolean(isOwnBot(section.bot) && (onDeleteBot || onArchiveBot))
   return (
     <div
       className="group flex items-center gap-0.5 rounded-lg pr-1 hover:bg-muted/60"

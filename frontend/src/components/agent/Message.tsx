@@ -65,7 +65,7 @@ import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import type { AgentEngineRequest } from '@/lib/agent/engineRequests'
 import { istTime } from '@/lib/agent/istTime'
-import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
+import { BUILTIN_LOOK } from '@/lib/agent/mascot/look'
 import { turnMedia } from '@/lib/agent/media'
 import { CODE_OUTPUT, openingParts } from '@/lib/agent/openings'
 import type { AgentReport } from '@/lib/agent/reports'
@@ -514,7 +514,7 @@ export interface MessageProps {
   busy?: boolean
   /** Whether the turn's tokens and cost show under it: the `show_usage` agent setting. */
   showUsage?: boolean
-  /** The colour of the bot answering, for its mascot while the turn runs. */
+  /** The colour of the bot answering, for its mascot while the turn runs; the built-in bot's look by default. */
   mascotColor?: string | null
   /** The face ink and body of the bot answering, for the same mascot. */
   mascotFace?: 'white' | 'black' | null
@@ -535,9 +535,9 @@ export const Message = memo(function Message({
   onAnswer,
   busy = false,
   showUsage = false,
-  mascotColor = BUILTIN_COLOR,
-  mascotFace = null,
-  mascotShape = null,
+  mascotColor = BUILTIN_LOOK.color,
+  mascotFace = BUILTIN_LOOK.face_color,
+  mascotShape = BUILTIN_LOOK.shape,
   className,
 }: MessageProps) {
   const [editing, setEditing] = useState(false)
