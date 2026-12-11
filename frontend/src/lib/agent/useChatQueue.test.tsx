@@ -22,6 +22,8 @@ const api = vi.hoisted(() => ({
   deleted: [] as number[],
   steered: [] as number[],
   takes: true,
+  nextId: 10,
+  gate: null as Promise<void> | null,
 }))
 
 vi.mock('@/api/agent', async (importOriginal) => ({
@@ -29,7 +31,9 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   listQueued: async () => api.waiting,
   queueMessage: async (_id: number, payload: { message: string }) => {
     api.queued.push(payload)
-    return { data: item(10, payload.message), started: api.started }
+    const added = item(api.nextId++, payload.message)
+    api.waiting = [...api.waiting, added]
+    return { data: added, started: api.started }
   },
   deleteQueued: async (_id: number, queuedId: number) => {
     api.deleted.push(queuedId)
@@ -39,6 +43,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   getConversation: async () => api.details.shift() ?? api.details[0],
   steerQueued: async (_id: number, queuedId: number) => {
     api.steered.push(queuedId)
+    if (api.gate) await api.gate
     if (api.takes) api.waiting = api.waiting.filter((entry) => entry.id !== queuedId)
     return { steered: api.takes, started: false, data: api.waiting }
   },
@@ -100,6 +105,8 @@ beforeEach(() => {
   api.deleted = []
   api.steered = []
   api.takes = true
+  api.nextId = 10
+  api.gate = null
 })
 
 describe('useChatQueue', () => {
@@ -217,6 +224,23 @@ describe('useChatQueue', () => {
 
       await waitFor(() => expect(api.steered).toEqual([10]))
       expect(result.current.error).toBeNull()
+    })
+
+    it('sends a second message typed while the first is still going in', async () => {
+      let open = () => {}
+      api.gate = new Promise((resolve) => {
+        open = resolve
+      })
+      const { result } = renderQueue({ steers: true })
+      await waitFor(() => expect(result.current.items).toEqual([]))
+
+      act(() => result.current.queue('Also show my positions', { trading_enabled: false }))
+      await waitFor(() => expect(api.steered).toEqual([10]))
+      act(() => result.current.queue('And the holdings', { trading_enabled: false }))
+      await waitFor(() => expect(api.queued).toHaveLength(2))
+      open()
+
+      await waitFor(() => expect(api.steered).toEqual([10, 11]))
     })
 
     it('leaves a message typed behind others waiting, in its turn', async () => {

@@ -46,7 +46,7 @@ import re
 import secrets
 import time
 import uuid
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -83,12 +83,14 @@ from services.agent import (
     bots,
     builder,
     catalog,
+    chat_bridge,
     chatgpt_models,
     chatgpt_oauth,
     chatgpt_plan,
     chatgpt_transfer,
     check_backs,
     compaction,
+    follow_ups,
     inbox,
     journal,
     learned_skills,
@@ -115,6 +117,7 @@ from services.agent import (
 from services.agent import channels as agent_channels
 from services.agent import events as agent_events
 from services.agent import settings as agent_settings
+from services.agent import steering as agent_steering
 from services.agent import stream as agent_stream
 from services.agent import tools as tools_module
 from services.agent import viz_sink as viz_sink_module
@@ -4557,11 +4560,16 @@ def channel_unpair(kind: str):
 @check_session_validity
 @_api_limit
 def conversation_queue(conversation_id: int):
-    """The questions waiting for a chat's answer to end, or add one.
+    """The messages sent while a chat answered and not yet taken in, or send one.
 
-    A question added while nothing runs there is sent at once, so one that
-    arrives just as the answer ended is not left waiting for a turn that will
-    not come. ``started`` says so.
+    ``follow_up`` is what the trader chose for it: ``steer`` it into the
+    running turn, ``queue`` it for a turn of its own, or ``restart`` the turn
+    with it. Absent means ``queue``, as an older page asks. The server decides
+    from what the turn can take (:func:`follow_ups.admit`): ``action`` says
+    whether it was steered or waits, and ``held`` why a message sent to steer
+    waits. A message sent while nothing runs there starts at once, which
+    ``started`` says, so one that arrives just as the answer ended is not left
+    waiting for a turn that will not come.
     """
     username, _row, error = _resolve_conversation(conversation_id)
     if error:
@@ -4572,30 +4580,167 @@ def conversation_queue(conversation_id: int):
     body, error = _json_body()
     if error:
         return error
+    follow_up = follow_ups.parse(body.get("follow_up"), follow_ups.QUEUE)
+    if follow_up is None:
+        return _error(f"follow_up must be one of: {', '.join(follow_ups.FOLLOW_UPS)}", 400)
+    item, refusal = _queue_from_body(conversation_id, username, body)
+    if refusal is not None:
+        return refusal
+    outcome = _follow_up(conversation_id, username, [item], follow_up)
+    return _ok(
+        {
+            "data": next((row for row in outcome.queue if row["id"] == item["id"]), item),
+            "queue": outcome.queue,
+            "action": outcome.action,
+            "held": outcome.held,
+            "started": outcome.started,
+        },
+        201,
+    )
+
+
+def _queue_from_body(
+    conversation_id: int, username: str, body: Mapping[str, Any], channel: Mapping | None = None
+) -> tuple[dict, Response | None]:
+    """Store a message from a send body to wait in the chat: its row, or the refusal."""
     message = str(body.get("message") or "").strip()
     if not message:
-        return _error("A message is required", 400)
+        return {}, _error("A message is required", 400)
     if len(message) > MAX_MESSAGE_CHARS:
-        return _error(f"A message may be at most {MAX_MESSAGE_CHARS} characters", 400)
-    effort, effort_error = _reasoning_effort_of(body)
+        return {}, _error(f"A message may be at most {MAX_MESSAGE_CHARS} characters", 400)
+    effort, effort_error = _reasoning_effort_of(dict(body))
     if effort_error:
-        return _error(effort_error, 400)
+        return {}, _error(effort_error, 400)
+    try:
+        files = agent_attachments.parse_attachments(body.get("attachments"))
+    except agent_attachments.AttachmentError as exc:
+        return {}, _error(exc.message, 400, {"kind": "input"})
     options: dict[str, Any] = {"trading_enabled": bool(body.get("trading_enabled"))}
     if body.get("web_search") is False:
         options["web_search"] = False
     if effort is not None:
         options["reasoning_effort"] = effort
-
+    if files:
+        options["attachments"] = list(body.get("attachments") or [])
+    if channel is not None:
+        options["channel"] = dict(channel)
     item, queue_error = agent_db.queue_message(conversation_id, username, message, options)
     if item is None:
-        return _error(
+        return {}, _error(
             queue_error or "Could not save the message",
             409 if queue_error == agent_db.QUEUE_FULL else 500,
         )
-    started = not live_turns.busy(conversation_id, username) and _drain_queue(
-        conversation_id, username
+    agent_events.queue_changed(conversation_id)
+    return item, None
+
+
+@dataclass(frozen=True)
+class _FollowedUp:
+    """What became of messages sent while a turn ran."""
+
+    action: str
+    held: str | None
+    started: bool
+    queue: list[dict]
+
+
+def _steer_target(
+    conversation_id: int, username: str
+) -> tuple[live_turns.LiveTurn | None, bool, bool]:
+    """The turn running in a chat that a message could join: ``(turn, can_steer, steers_images)``."""
+    turn = live_turns.running(conversation_id, username)
+    if turn is None or turn.stopping:
+        return None, False, False
+    run_id = turn.run_id or ""
+    if run_id and engine_run.is_engine_run(run_id):
+        return turn, True, engine_run.steers_images(run_id)
+    return turn, agent_steering.accepts(conversation_id), False
+
+
+def _steer_into(turn: live_turns.LiveTurn, text: str, files: list[Any]) -> bool:
+    """Send ``text`` into the running turn through its driver; whether it was taken."""
+    run_id = turn.run_id or ""
+    if run_id and engine_run.is_engine_run(run_id):
+        return engine_run.steer_run(run_id, text, engine_chat.images_of(files))
+    return agent_steering.steer(turn.conversation_id, text)
+
+
+def _files_of(items: Sequence[Mapping[str, Any]]) -> list[Any]:
+    """The files a group of queued messages carries, measured again; none when one is refused."""
+    raw = [file for item in items for file in (item.get("options") or {}).get("attachments") or []]
+    try:
+        return agent_attachments.parse_attachments(raw) if raw else []
+    except agent_attachments.AttachmentError:
+        logger.warning("Files of a queued message could not be read again")
+        return []
+
+
+def _follow_up(
+    conversation_id: int, username: str, items: Sequence[Mapping[str, Any]], follow_up: str
+) -> _FollowedUp:
+    """Steer, keep or restart with messages already waiting in the chat, as admission decides.
+
+    The one path every send takes while a turn runs: the composer, a queued
+    message's Steer, a second tab, a chat app. A message that cannot be
+    steered keeps its place, and starts at once when the turn ended meanwhile.
+    """
+    turn, can_steer, steers_images = _steer_target(conversation_id, username)
+    action, held = follow_ups.QUEUE, None
+    if turn is not None:
+        files = _files_of(items)
+        admission = follow_ups.admit(
+            follow_up,
+            can_steer=can_steer,
+            steers_images=steers_images,
+            carries_images=agent_attachments.has_image(files),
+            waits_on_person=turn.waits_on_person,
+        )
+        held = admission.held or (
+            follow_ups.HELD_RESTART if admission.chose == follow_ups.RESTART else None
+        )
+        ids = [int(item["id"]) for item in items]
+        if admission.action == follow_ups.STEER and _steer_group(conversation_id, turn, ids, files):
+            action, held = follow_ups.STEER, None
+        elif held is not None:
+            agent_db.hold_queued(conversation_id, ids, held)
+        if admission.chose == follow_ups.RESTART:
+            _stop_for_restart(turn)
+    started = (
+        action == follow_ups.QUEUE
+        and not live_turns.busy(conversation_id, username)
+        and _drain_queue(conversation_id, username)
     )
-    return _ok({"data": item, "started": started}, 201)
+    agent_events.queue_changed(conversation_id)
+    return _FollowedUp(action, held, started, agent_db.list_queued(conversation_id))
+
+
+def _steer_group(
+    conversation_id: int, turn: live_turns.LiveTurn, ids: list[int], files: list[Any]
+) -> bool:
+    """Mark ``ids`` as steering and send them into ``turn`` as one message; whether it took them.
+
+    They stay in the queue until the turn's ``steered`` frame says it took them
+    in, and go back to wait when it refuses them or ends first.
+    """
+    group = uuid.uuid4().hex
+    marked = agent_db.steer_queued(conversation_id, ids, group)
+    if marked is None:
+        return False
+    text = agent_db.steer_text(item["content"] for item in marked)
+    if _steer_into(turn, text, files):
+        return True
+    agent_db.unsteer_queued(conversation_id, group)
+    return False
+
+
+def _stop_for_restart(turn: live_turns.LiveTurn) -> None:
+    """Stop the running turn and the work it started; the queue then sends the held messages."""
+    run_id = turn.run_id
+    if run_id:
+        live_turns.mark_stopping(run_id)
+        _cancel_run_by_id(run_id)
+    else:
+        turn.abandon()
 
 
 @agent_bp.route(
@@ -4604,13 +4749,23 @@ def conversation_queue(conversation_id: int):
 @check_session_validity
 @_api_limit
 def delete_queued_message(conversation_id: int, queued_id: int):
-    """Remove a waiting question; 404 when it is gone or was just sent."""
+    """Remove a waiting message; 404 when it is gone, was just sent or is being steered."""
     _username, _row, error = _resolve_conversation(conversation_id)
     if error:
         return error
     if not agent_db.delete_queued(conversation_id, queued_id):
         return _error("That message is no longer waiting", 404)
+    agent_events.queue_changed(conversation_id)
     return _ok({"data": agent_db.list_queued(conversation_id)})
+
+
+def _queued_items(conversation_id: int, queued_id: int, every: bool) -> list[dict] | None:
+    """The waiting message ``queued_id``, or every waiting one from it on when ``every``."""
+    waiting = [row for row in agent_db.list_queued(conversation_id) if not row["steering"]]
+    ids = [row["id"] for row in waiting]
+    if queued_id not in ids:
+        return None
+    return waiting[ids.index(queued_id) :] if every else [waiting[ids.index(queued_id)]]
 
 
 @agent_bp.route(
@@ -4619,35 +4774,50 @@ def delete_queued_message(conversation_id: int, queued_id: int):
 @check_session_validity
 @_api_limit
 def steer_queued_message(conversation_id: int, queued_id: int):
-    """Send a waiting question into the answer running now, if its engine can take one.
+    """Send a waiting message into the answer running now, with the ones after it when ``all``.
 
-    ``steered`` false leaves it waiting: no answer runs, it runs on an API
-    model, or its engine cannot take a message now. Once sent it no longer
-    waits; the answer's stream says when the engine took it in. ``started``
-    says the answer ended meanwhile and the oldest waiting question was sent
-    as the next turn, as it would have been at the end.
+    Steered together they are one message. ``steered`` false leaves them
+    waiting: no answer runs, the answer cannot take a message now, or it waits
+    on the trader's own answer. Once steered they show as steering until the
+    answer's stream says it took them in. ``started`` says the answer ended
+    meanwhile and the oldest waiting messages were sent as the next turn, as
+    they would have been at the end.
     """
     username, _row, error = _resolve_conversation(conversation_id)
     if error:
         return error
-    turn = live_turns.running(conversation_id, username)
-    run_id = turn.run_id if turn is not None and not turn.stopping else None
-    steered = False
-    if run_id and engine_run.is_engine_run(run_id):
-        item = agent_db.take_queued(conversation_id, queued_id)
-        if item is None:
-            return _error("That message is no longer waiting", 404)
-        steered = engine_run.steer_run(run_id, item["content"])
-        if not steered:
-            agent_db.restore_queued(item)
-    started = (
-        not steered
-        and not live_turns.busy(conversation_id, username)
-        and _drain_queue(conversation_id, username)
-    )
+    body = request.get_json(silent=True) if request.data else {}
+    items = _queued_items(conversation_id, queued_id, bool((body or {}).get("all")))
+    if items is None:
+        return _error("That message is no longer waiting", 404)
+    outcome = _follow_up(conversation_id, username, items, follow_ups.STEER)
     return _ok(
-        {"steered": steered, "started": started, "data": agent_db.list_queued(conversation_id)}
+        {
+            "steered": outcome.action == follow_ups.STEER,
+            "held": outcome.held,
+            "started": outcome.started,
+            "data": outcome.queue,
+        }
     )
+
+
+@agent_bp.route(
+    "/api/conversations/<int:conversation_id>/queue/<int:queued_id>/restart", methods=["POST"]
+)
+@check_session_validity
+@_api_limit
+def restart_with_queued_message(conversation_id: int, queued_id: int):
+    """Stop the running answer and the work it started, then send a waiting message, or every
+    waiting one when ``all``, as the next turn."""
+    username, _row, error = _resolve_conversation(conversation_id)
+    if error:
+        return error
+    body = request.get_json(silent=True) if request.data else {}
+    items = _queued_items(conversation_id, queued_id, bool((body or {}).get("all")))
+    if items is None:
+        return _error("That message is no longer waiting", 404)
+    outcome = _follow_up(conversation_id, username, items, follow_ups.RESTART)
+    return _ok({"started": outcome.started, "data": outcome.queue})
 
 
 @agent_bp.route("/api/conversations/<int:conversation_id>/live", methods=["POST"])
@@ -5378,30 +5548,40 @@ def _carried[**P, R](work: Callable[P, R]) -> Callable[P, R]:
 
 
 def _send_next_queued(turn: live_turns.LiveTurn) -> None:
-    """Send the oldest question waiting in a conversation whose answer just ended.
+    """Send the messages waiting in a conversation whose answer just ended.
 
-    A run paused for the trader's approval has not ended for them: its
-    questions wait for the run it resumes into.
+    Messages steered into it that it never took in wait again, first. A run
+    paused for the trader's approval has not ended for them: its messages wait
+    for the run it resumes into. Nor has one that asked the trader questions:
+    their next message answers those, so a waiting one is never sent as the
+    answer for them.
     """
-    if not turn.paused:
-        _drain_queue(turn.conversation_id, turn.user_id)
+    conversation_id = turn.conversation_id
+    if agent_db.unsteer_queued(conversation_id):
+        agent_events.queue_changed(conversation_id)
+    if not turn.paused and not turn.asked:
+        _drain_queue(conversation_id, turn.user_id)
 
 
 def _drain_queue(conversation_id: int, username: str) -> bool:
-    """Start the oldest waiting question as the chat's next turn, with no page following it.
+    """Start the waiting messages as the chat's next turn, with no page following it.
 
-    A question that cannot start goes back in its place, for the trader to send
-    or remove.
+    The messages that go together (:func:`agent_db.take_queued_group`) are one
+    message to the bot. Ones that came from a chat app are followed there, so
+    the answer reaches the trader where they asked. Messages that cannot start
+    go back in their place, for the trader to send or remove.
 
     Returns:
         Whether a turn started.
     """
-    item = agent_db.take_queued(conversation_id)
-    if item is None:
+    items = agent_db.take_queued_group(conversation_id)
+    if not items:
         return False
+    options = dict(items[0]["options"])
+    channel = options.pop("channel", None)
     body = {
-        **item["options"],
-        "message": item["content"],
+        **options,
+        "message": agent_db.steer_text(item["content"] for item in items),
         "conversation_id": conversation_id,
         "surface": "chat",
     }
@@ -5417,10 +5597,14 @@ def _drain_queue(conversation_id: int, username: str) -> bool:
     except Exception:
         logger.exception("Could not send a waiting question in conversation %s", conversation_id)
         response = None
+    agent_events.queue_changed(conversation_id)
     if isinstance(response, Response) and response.is_streamed:
-        response.close()
+        if not isinstance(channel, Mapping) or not chat_bridge.deliver(
+            channel, username, conversation_id, _followed(response)
+        ):
+            response.close()
         return True
-    agent_db.restore_queued(item)
+    agent_db.restore_queued_group(items)
     logger.warning("A waiting question in conversation %s could not start", conversation_id)
     return False
 
@@ -5513,6 +5697,22 @@ def start_channel_turn(
     )
 
 
+def queue_channel_message(
+    user_id: str, conversation_id: int, words: str, channel: Mapping[str, Any]
+) -> bool:
+    """Keep words a chat app sent while the chat's turn ran, for the chat's next turn.
+
+    They are answered in the app they came from (:func:`chat_bridge.deliver`),
+    and start at once when the turn ended meanwhile. Whether they were kept.
+    """
+    body = {"message": words, "trading_enabled": bool(channel.get("trading"))}
+    item, refusal = _queue_from_body(conversation_id, user_id, body, channel=channel)
+    if refusal is not None:
+        return False
+    _follow_up(conversation_id, user_id, [item], follow_ups.QUEUE)
+    return True
+
+
 def start_channel_resume(
     user_id: str, conversation_id: int, resume: ChannelResume, trading: bool
 ) -> FollowedTurn:
@@ -5569,6 +5769,8 @@ def _store_steer(recorder: _TurnRecorder, conversation_id: int, payload: dict[st
     answer = _store_answer(recorder, conversation_id)
     recorder.restart()
     question, _error = agent_db.add_message(conversation_id, "user", content)
+    if agent_db.settle_steered(conversation_id, content):
+        agent_events.queue_changed(conversation_id)
     return sse(
         Steered(
             content=content,
@@ -6246,7 +6448,49 @@ def _chat_stream_body(ticket: stream_registry.StreamTicket):
     body, error = _json_body()
     if error:
         return error
+    busy = _busy_conversation(username, body.get("conversation_id"))
+    if busy is not None:
+        return _admit_busy_send(busy, username, body)
     return _start_chat_turn(ticket, username, api_key, body)
+
+
+def _busy_conversation(username: str, raw_id: Any) -> int | None:
+    """The trader's conversation ``raw_id`` when a turn runs there, else None."""
+    if raw_id in (None, "") or isinstance(raw_id, bool):
+        return None
+    try:
+        conversation_id = int(raw_id)
+    except (TypeError, ValueError):
+        return None
+    return conversation_id if live_turns.busy(conversation_id, username) else None
+
+
+def _admit_busy_send(conversation_id: int, username: str, body: dict) -> Response:
+    """A message a page sent as a new turn while one runs there: steered or queued, 202.
+
+    A second tab, or a page that missed the turn starting, gets what the
+    composer would have done with ``follow_up`` (steer, when it names none),
+    never a second turn beside the first.
+    """
+    follow_up = follow_ups.parse(body.get("follow_up"), follow_ups.DEFAULT_FOLLOW_UP)
+    if follow_up is None:
+        return _error(f"follow_up must be one of: {', '.join(follow_ups.FOLLOW_UPS)}", 400)
+    item, refusal = _queue_from_body(conversation_id, username, body)
+    if refusal is not None:
+        return refusal
+    outcome = _follow_up(conversation_id, username, [item], follow_up)
+    return _ok(
+        {
+            "follow_up": {
+                "conversation_id": conversation_id,
+                "action": outcome.action,
+                "held": outcome.held,
+                "started": outcome.started,
+            },
+            "queue": outcome.queue,
+        },
+        202,
+    )
 
 
 def _start_chat_turn(
@@ -6451,6 +6695,7 @@ def _start_chat_turn(
         model=_model_id_of(agent),
         tool_frames=viz_sink_module.frame_hook(viz_sink),
         user_message_id=user_message_id,
+        steering=agent_steering.open_turn(conversation_id),
     )
 
     return _stream_response(
@@ -7002,6 +7247,7 @@ def _backup_run(
             model=_model_id_of(agent),
             tool_frames=viz_sink_module.frame_hook(viz_sink),
             user_message_id=user_message_id,
+            steering=agent_steering.open_turn(conversation_id),
         )
 
     return stream
@@ -7430,6 +7676,7 @@ def _resume_paused_run(
                 model=_model_id_of(agent),
                 tool_frames=viz_sink_module.frame_hook(viz_sink),
                 shown_cards=_shown_cards(conversation_id, run_id, decisions),
+                steering=agent_steering.open_turn(conversation_id),
             ),
         )
 
@@ -7600,24 +7847,23 @@ def cancel_run(run_id: str):
     if not run_id:
         return _error("A run_id is required", 400)
     live_turns.mark_stopping(run_id)
+    if not _cancel_run_by_id(run_id):
+        return _error("The agent module requires the 'agno' package", 503)
+    logger.info("Run %s cancelled by %s", run_id, username)
+    return _ok({"message": "Cancellation requested", "run_id": run_id})
 
+
+def _cancel_run_by_id(run_id: str) -> bool:
+    """Stop a backup, engine or API run by the id its ``start`` frame gave; False without agno."""
     backup_run_id = _backup_runs.get(run_id)
     if backup_run_id is not None:
         _cancel_api_run(backup_run_id)
-        logger.info(
-            "Backup run %s of engine run %s cancelled by %s", backup_run_id, run_id, username
-        )
-        return _ok({"message": "Cancellation requested", "run_id": run_id})
-
+        return True
     if engine_run.cancel_run(run_id):
-        logger.info("Engine run %s cancelled by %s", run_id, username)
-        return _ok({"message": "Cancellation requested", "run_id": run_id})
-
+        return True
     try:
         from agno.agent import Agent
     except ImportError:
-        return _error("The agent module requires the 'agno' package", 503)
-
+        return False
     agent_stream.request_cancel(Agent, run_id)
-    logger.info("Agent run %s cancelled by %s", run_id, username)
-    return _ok({"message": "Cancellation requested", "run_id": run_id})
+    return True

@@ -9,7 +9,7 @@ registry around it.
 from __future__ import annotations
 
 import re
-from collections.abc import MutableMapping
+from collections.abc import MutableMapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -224,7 +224,10 @@ class TurnProtocol(Protocol):
         kill; empty when it has no such request."""
         ...
 
-    def steer(self, text: str, now: float) -> list[bytes] | None:
+    #: Whether :meth:`steer` passes pictures on; one that does not is never given any.
+    steers_images: bool
+
+    def steer(self, text: str, now: float, images: Sequence[TurnImage] = ()) -> list[bytes] | None:
         """The stdin lines that give the running turn ``text`` to take in, or None
         when it cannot take one now. A :class:`~services.agent.frames.Steered`
         frame follows once the CLI has taken it in."""

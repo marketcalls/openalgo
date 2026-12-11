@@ -17,7 +17,7 @@ want.
 - ``ag_skill_change``    one row per write to a bot's skills, before and after, for Undo
 - ``ag_conversation``    what the UI lists
 - ``ag_message``         what the UI renders
-- ``ag_queued_message``  a question typed while its chat answered, sent next
+- ``ag_queued_message``  a message sent while its chat answered: steered in, or sent next
 - ``ag_check_back``      a time a bot set to come back to a chat, and what to check
 - ``ag_watch``           a price or an order a bot watches in a chat
 - ``ag_routine``         a task a bot does on a schedule, each run in a chat of its own
@@ -160,6 +160,12 @@ MAX_ENGINE_CLI_PATH_CHARS = 4096
 
 #: How many questions may wait in one chat while its answer runs.
 MAX_QUEUED_PER_CONVERSATION = 10
+#: Why a message waits for the next turn though it was sent to steer: the turn
+#: cannot take its pictures, the turn waits on the trader's answer, or the
+#: trader stopped the turn to send it.
+QUEUE_HELD = ("images", "person", "restart")
+#: Messages queued this close together with the same switches run as one turn.
+QUEUE_COALESCE_SECONDS = 120
 
 QUEUE_FULL = (
     f"At most {MAX_QUEUED_PER_CONVERSATION} messages can wait in a chat. Send or remove one first."
@@ -543,12 +549,23 @@ class AgMessage(Base):
 
 
 class AgQueuedMessage(Base):
-    """A question typed while its chat was answering, sent as the next turn.
+    """A message sent while its chat was answering: waiting for the next turn, or
+    steered into the running one and not yet taken in.
 
-    The server sends the oldest one when the answer ends, whether or not a page
-    is open. ``options`` holds the turn's switches as the composer sent them
-    (``web_search``, ``trading_enabled``, ``reasoning_effort``); the model is
-    the chat's when the question is sent, not when it was typed.
+    The server sends the oldest waiting ones when the answer ends, whether or
+    not a page is open. ``options`` holds the turn's switches as the composer
+    sent them (``web_search``, ``trading_enabled``, ``reasoning_effort``), the
+    files it carries (``attachments``, as the composer sent them) and the chat
+    app it came from (``channel``); the model is the chat's when the message
+    is sent, not when it was typed.
+
+    ``steer_group`` is set while the message is steered into the running
+    turn: the messages steered together share it, and the row goes once the
+    turn takes them in. A turn that ends first puts them back to wait, so a
+    message is never lost between the two. ``held`` says why a message waits
+    when it did not choose to: ``images`` (the turn cannot take pictures),
+    ``person`` (the turn waits on the trader's answer) or ``restart`` (it
+    stopped the turn and goes first).
     """
 
     __tablename__ = "ag_queued_message"
@@ -563,6 +580,8 @@ class AgQueuedMessage(Base):
     user_id = Column(String(80), nullable=False)
     content = Column(Text, nullable=False)
     options = Column(JSON, nullable=True)
+    steer_group = Column(String(40), nullable=True)
+    held = Column(String(16), nullable=True)
 
     created_at = Column(
         DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
@@ -1108,6 +1127,9 @@ class AgMcpServer(Base):
 def init_db() -> None:
     """Create the agent tables if they do not exist, then add any missing connector row.
 
+    A message steered into a turn the last run of the app never finished waits
+    again, so a restart loses nothing.
+
     The connector rows are the ones ``upgrade/migrate_agent_mcp_connectors.py``
     adds too, through the same function, so either may run first.
 
@@ -1131,6 +1153,7 @@ def init_db() -> None:
         seed_connector_rows(engine)
     except Exception:
         logger.exception("Agent DB: could not add the MCP connector rows")
+    unsteer_all_queued()
     # Sealed by the app as the user it runs as, never by an upgrade script: an
     # update may run those as root, and a key file root makes is one the web
     # server cannot read.
@@ -3711,41 +3734,88 @@ def delete_messages(conversation_id: int) -> int:
 # ---------------------------------------------------------------------------
 
 
+def _queued_files(options: Mapping[str, Any] | None) -> list[dict]:
+    files = (options or {}).get("attachments")
+    if not isinstance(files, list):
+        return []
+    return [
+        {"name": str(item.get("name") or ""), "kind": str(item.get("kind") or "")}
+        for item in files
+        if isinstance(item, Mapping)
+    ]
+
+
 def queued_to_dict(row: AgQueuedMessage) -> dict:
-    """One waiting question as the page shows it; its options stay on the server."""
+    """One message sent while its chat answered, as the page shows it.
+
+    Its options stay on the server; only the names of the files it carries go out.
+    """
     return {
         "id": row.id,
         "conversation_id": row.conversation_id,
         "content": row.content or "",
         "created_at": _iso(row.created_at),
+        "steering": row.steer_group is not None,
+        "held": row.held,
+        "files": _queued_files(row.options),
     }
 
 
+def _queued_in(conversation_id: int):
+    return (
+        db_session.query(AgQueuedMessage)
+        .filter(AgQueuedMessage.conversation_id == conversation_id)
+        .order_by(AgQueuedMessage.created_at, AgQueuedMessage.id)
+    )
+
+
 def list_queued(conversation_id: int) -> list[dict]:
-    """The questions waiting in a conversation, oldest first."""
+    """The messages sent while a conversation answered and not yet taken in, oldest first."""
     try:
-        rows = (
-            db_session.query(AgQueuedMessage)
-            .filter(AgQueuedMessage.conversation_id == conversation_id)
-            .order_by(AgQueuedMessage.created_at, AgQueuedMessage.id)
-            .all()
-        )
-        return [queued_to_dict(row) for row in rows]
+        return [queued_to_dict(row) for row in _queued_in(conversation_id).all()]
     except Exception:
         logger.exception("Could not list the waiting questions of conversation %s", conversation_id)
         return []
 
 
+def queued_counts(conversation_ids: Iterable[int]) -> dict[int, int]:
+    """How many messages wait in each of ``conversation_ids`` that has any."""
+    ids = list(conversation_ids)
+    if not ids:
+        return {}
+    try:
+        rows = (
+            db_session.query(AgQueuedMessage.conversation_id, func.count(AgQueuedMessage.id))
+            .filter(AgQueuedMessage.conversation_id.in_(ids))
+            .group_by(AgQueuedMessage.conversation_id)
+            .all()
+        )
+        return {int(conversation_id): int(count) for conversation_id, count in rows}
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not count the waiting messages")
+        return {}
+
+
 def queue_message(
-    conversation_id: int, user_id: str, content: str, options: Mapping[str, Any] | None = None
+    conversation_id: int,
+    user_id: str,
+    content: str,
+    options: Mapping[str, Any] | None = None,
+    *,
+    held: str | None = None,
 ) -> tuple[dict | None, str | None]:
-    """Add a question to wait for the conversation's answer to end.
+    """Add a message to wait for the conversation's answer to end.
+
+    ``held`` is one of :data:`QUEUE_HELD`, or None for a message the trader chose to queue.
 
     Returns:
         ``(payload, error)``. Exactly one of the two is not None; the error is
         :data:`QUEUE_FULL` when the chat already has
         :data:`MAX_QUEUED_PER_CONVERSATION` waiting.
     """
+    if held is not None and held not in QUEUE_HELD:
+        return None, f"Unknown hold '{held}'"
     try:
         waiting = (
             db_session.query(AgQueuedMessage)
@@ -3759,6 +3829,7 @@ def queue_message(
             user_id=user_id,
             content=content,
             options=dict(options or {}),
+            held=held,
         )
         db_session.add(row)
         db_session.commit()
@@ -3770,13 +3841,15 @@ def queue_message(
 
 
 def delete_queued(conversation_id: int, queued_id: int) -> bool:
-    """Remove one waiting question; False when it is not there, or was just sent."""
+    """Remove one waiting message; False when it is not there, was just sent, or is
+    being steered into the running turn."""
     try:
         deleted = (
             db_session.query(AgQueuedMessage)
             .filter(
                 AgQueuedMessage.id == queued_id,
                 AgQueuedMessage.conversation_id == conversation_id,
+                AgQueuedMessage.steer_group.is_(None),
             )
             .delete(synchronize_session=False)
         )
@@ -5784,12 +5857,7 @@ def take_queued(conversation_id: int, queued_id: int | None = None) -> dict | No
             row = query.order_by(AgQueuedMessage.created_at, AgQueuedMessage.id).first()
             if row is None:
                 return None
-            taken = {
-                **queued_to_dict(row),
-                "user_id": row.user_id,
-                "options": dict(row.options or {}),
-                "queued_at": row.created_at,
-            }
+            taken = _taken_of(row)
             deleted = (
                 db_session.query(AgQueuedMessage)
                 .filter(AgQueuedMessage.id == row.id)
@@ -5804,6 +5872,204 @@ def take_queued(conversation_id: int, queued_id: int | None = None) -> dict | No
         return None
 
 
+def _taken_of(row: AgQueuedMessage) -> dict:
+    return {
+        **queued_to_dict(row),
+        "user_id": row.user_id,
+        "options": dict(row.options or {}),
+        "queued_at": row.created_at,
+    }
+
+
+def steer_queued(conversation_id: int, queued_ids: Sequence[int], group: str) -> list[dict] | None:
+    """Mark waiting messages as steered into the running turn together, as ``group``.
+
+    All or none: None when any of them no longer waits, is already being
+    steered, or could not be marked. The rows stay until the turn takes them
+    in (:func:`settle_steered`) or ends first (:func:`unsteer_queued`).
+
+    Returns:
+        The messages, options included, in the order they were queued.
+    """
+    ids = list(dict.fromkeys(queued_ids))
+    if not ids:
+        return None
+    try:
+        marked = (
+            db_session.query(AgQueuedMessage)
+            .filter(
+                AgQueuedMessage.conversation_id == conversation_id,
+                AgQueuedMessage.id.in_(ids),
+                AgQueuedMessage.steer_group.is_(None),
+            )
+            .update({AgQueuedMessage.steer_group: group}, synchronize_session=False)
+        )
+        if marked != len(ids):
+            db_session.rollback()
+            return None
+        db_session.commit()
+        rows = _queued_in(conversation_id).filter(AgQueuedMessage.steer_group == group).all()
+        return [_taken_of(row) for row in rows]
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not steer waiting messages of conversation %s", conversation_id)
+        return None
+
+
+def unsteer_queued(conversation_id: int, group: str | None = None, held: str | None = None) -> int:
+    """Put messages steered into a turn that did not take them in back to wait.
+
+    One ``group``, or every steered message of the conversation when None. They
+    keep their place, so they go first. ``held`` records why they wait.
+    """
+    try:
+        query = db_session.query(AgQueuedMessage).filter(
+            AgQueuedMessage.conversation_id == conversation_id,
+            AgQueuedMessage.steer_group.is_not(None),
+        )
+        if group is not None:
+            query = query.filter(AgQueuedMessage.steer_group == group)
+        values: dict[Any, Any] = {AgQueuedMessage.steer_group: None}
+        if held is not None:
+            values[AgQueuedMessage.held] = held
+        count = query.update(values, synchronize_session=False)
+        db_session.commit()
+        return int(count or 0)
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not put back steered messages of conversation %s", conversation_id)
+        return 0
+
+
+def hold_queued(conversation_id: int, queued_ids: Sequence[int], held: str) -> None:
+    """Record why waiting messages wait though they were sent to steer; one of :data:`QUEUE_HELD`."""
+    if held not in QUEUE_HELD:
+        return
+    try:
+        db_session.query(AgQueuedMessage).filter(
+            AgQueuedMessage.conversation_id == conversation_id,
+            AgQueuedMessage.id.in_(list(queued_ids)),
+            AgQueuedMessage.steer_group.is_(None),
+        ).update({AgQueuedMessage.held: held}, synchronize_session=False)
+        db_session.commit()
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not hold waiting messages of conversation %s", conversation_id)
+
+
+def unsteer_all_queued() -> int:
+    """At app start: every message steered into a turn that no longer runs waits again."""
+    try:
+        count = (
+            db_session.query(AgQueuedMessage)
+            .filter(AgQueuedMessage.steer_group.is_not(None))
+            .update({AgQueuedMessage.steer_group: None}, synchronize_session=False)
+        )
+        db_session.commit()
+        return int(count or 0)
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not put back the steered messages")
+        return 0
+
+
+def settle_steered(conversation_id: int, content: str) -> list[int]:
+    """Remove the steered messages the running turn just took in; their ids.
+
+    The group whose text is ``content`` goes, else the oldest group: a turn
+    takes in what it is sent in order.
+    """
+    try:
+        rows = _queued_in(conversation_id).filter(AgQueuedMessage.steer_group.is_not(None)).all()
+        groups: dict[str, list[AgQueuedMessage]] = {}
+        for row in rows:
+            groups.setdefault(row.steer_group, []).append(row)
+        if not groups:
+            return []
+        chosen = next(
+            (
+                members
+                for members in groups.values()
+                if steer_text(member.content or "" for member in members) == content
+            ),
+            next(iter(groups.values())),
+        )
+        ids = [row.id for row in chosen]
+        db_session.query(AgQueuedMessage).filter(AgQueuedMessage.id.in_(ids)).delete(
+            synchronize_session=False
+        )
+        db_session.commit()
+        return ids
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not settle steered messages of conversation %s", conversation_id)
+        return []
+
+
+def steer_text(contents: Iterable[str]) -> str:
+    """The one message several queued ones make when sent together."""
+    return "\n\n".join(contents)
+
+
+def _coalesce_key(row: AgQueuedMessage) -> str | None:
+    options = dict(row.options or {})
+    if options.get("attachments"):
+        return None
+    return json.dumps([options, row.held == "restart"], sort_keys=True, default=str)
+
+
+def take_queued_group(conversation_id: int) -> list[dict]:
+    """Remove and return the messages that run as the conversation's next turn.
+
+    The oldest waiting message, and the ones queued after it with the same
+    switches, each within :data:`QUEUE_COALESCE_SECONDS` of the one before. A
+    message carrying files runs on its own. Messages the trader stopped the
+    turn to send go together, however far apart, and without the others.
+    Steered messages are not taken.
+    """
+    try:
+        rows = (
+            _queued_in(conversation_id)
+            .filter(AgQueuedMessage.steer_group.is_(None))
+            .limit(MAX_QUEUED_PER_CONVERSATION)
+            .all()
+        )
+        if not rows:
+            return []
+        group = [rows[0]]
+        key = _coalesce_key(rows[0])
+        for row in rows[1:]:
+            gap = (row.created_at - group[-1].created_at).total_seconds()
+            close = rows[0].held == "restart" or 0 <= gap <= QUEUE_COALESCE_SECONDS
+            if key is None or _coalesce_key(row) != key or not close:
+                break
+            group.append(row)
+        taken = [_taken_of(row) for row in group]
+        deleted = (
+            db_session.query(AgQueuedMessage)
+            .filter(
+                AgQueuedMessage.id.in_([row.id for row in group]),
+                AgQueuedMessage.steer_group.is_(None),
+            )
+            .delete(synchronize_session=False)
+        )
+        if deleted != len(group):
+            db_session.rollback()
+            return []
+        db_session.commit()
+        return taken
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not take waiting messages of conversation %s", conversation_id)
+        return []
+
+
+def restore_queued_group(taken: Sequence[Mapping[str, Any]]) -> None:
+    """Put back messages :func:`take_queued_group` gave out that could not be sent, in place."""
+    for item in taken:
+        restore_queued(item)
+
+
 def restore_queued(taken: Mapping[str, Any]) -> None:
     """Put back a question :func:`take_queued` gave out that could not be sent, in its place."""
     try:
@@ -5813,6 +6079,7 @@ def restore_queued(taken: Mapping[str, Any]) -> None:
                 user_id=taken["user_id"],
                 content=taken["content"],
                 options=dict(taken.get("options") or {}),
+                held=taken.get("held"),
                 created_at=taken["queued_at"],
             )
         )

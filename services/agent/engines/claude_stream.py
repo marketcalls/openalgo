@@ -143,7 +143,9 @@ STEERED_START_GRACE_S = 2.0
 #: message before the reply is closed; its first other line ends the wait.
 STEERED_SILENCE_S = 30.0
 
-NOT_TAKEN_IN = "Claude Code finished before it read the message you sent mid-answer. Send it again."
+NOT_TAKEN_IN = (
+    "Claude Code finished before it read the message you sent mid-answer. It is sent next."
+)
 STEERED_SILENT = (
     "Claude Code began on the message you sent mid-answer, then went silent, so the reply "
     "was closed."
@@ -589,14 +591,16 @@ class ClaudeStream:
     def interrupt(self) -> list[bytes]:
         return []
 
-    def steer(self, text: str, now: float) -> list[bytes] | None:
+    steers_images = True
+
+    def steer(self, text: str, now: float, images: Sequence[TurnImage] = ()) -> list[bytes] | None:
         if self._ended or self._refused or not self._saw_init:
             return None
         ident = str(uuid.uuid4())
         self._steers[ident] = text
         if self._start_by is not None:
             self._start_by = now + STEERED_START_GRACE_S
-        return [user_message(text, ident)]
+        return [user_message(text, ident, images)]
 
     def on_line(self, line: bytes) -> Step:
         if self._refused:
