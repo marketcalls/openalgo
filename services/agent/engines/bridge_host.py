@@ -304,6 +304,8 @@ class BridgeSession:
         self._turn: tuple[str, str] | None = None
         self._request: tuple[str, RequestKind] | None = None
         self._parked: dict[str, _Job] = {}
+        self._parking: set[str] = set()
+        self._decided_early: dict[str, approvals.Decision] = {}
         self._live: deque[Frame] = deque()
         self._asked = False
 
@@ -1144,26 +1146,42 @@ def _park(host: _Host, job: _Job, kind: RequestKind) -> ToolOutcome | None:
         request = approvals.open_request(
             asker, ask, lambda decision: _decided(host, session, decision)
         )
+        with _lock:
+            session._parking.add(request.request_id)
     except BaseException:
         with _lock:
             session._request = None
         raise
     from services.agent import inbox
 
-    allowance = routine_trading.allowance_for(request)
-    frame = request.frame()
-    if allowance is None:
-        inbox.engine_request_opened(request)
-    else:
-        frame = replace(frame, answered_by=str(Source.ROUTINE))
+    try:
+        allowance = routine_trading.allowance_for(request)
+        frame = request.frame()
+        if allowance is None:
+            inbox.engine_request_opened(request)
+        else:
+            frame = replace(frame, answered_by=str(Source.ROUTINE))
+    except BaseException:
+        with _lock:
+            session._parking.discard(request.request_id)
+            session._decided_early.pop(request.request_id, None)
+            session._request = None
+        raise
     with _lock:
+        session._parking.discard(request.request_id)
+        early = session._decided_early.pop(request.request_id, None)
         closed = session._closed
-        session._request = (request.request_id, kind)
-        session._parked[request.request_id] = job
+        session._request = (request.request_id, kind) if early is None else None
+        if early is None:
+            session._parked[request.request_id] = job
         session._live.append(frame)
+        if early is not None:
+            session._live.append(early.frame())
+    if early is not None:
+        host.calls.put(_Decided(session=session, decision=early, parked=job))
     if closed:
         approvals.end_session(session.id, Source.TURN_END)
-    if allowance is not None:
+    if allowance is not None and early is None:
         _allow_for_routine(request, allowance)
     logger.info(
         "Engine reply %s asks the trader about %s (request %s)",
@@ -1191,9 +1209,18 @@ def _allow_for_routine(
 
 
 def _decided(host: _Host, session: BridgeSession, decision: approvals.Decision) -> None:
-    """A request ended: queue its resolved frame, and its parked call for a worker. Any thread."""
+    """A request ended: queue its resolved frame, and its parked call for a worker. Any thread.
+
+    One that ends while its call is still being parked (the trader answered
+    the Inbox item the moment it opened) is held for :func:`_park`, which
+    hands it on with the call once parked, so the engine always gets its
+    answer.
+    """
     request_id = decision.request.request_id
     with _lock:
+        if request_id in session._parking:
+            session._decided_early[request_id] = decision
+            return
         job = session._parked.pop(request_id, None)
         if session._request is not None and session._request[0] == request_id:
             session._request = None

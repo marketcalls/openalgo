@@ -555,7 +555,9 @@ still pings through Needs you. New ones choose as above.
   removes a report; an Inbox answer trades only when its question's turn did;
   two quick "Also send to" ticks both stick; a question only a stopped
   Telegram bot was to carry pings the other apps; two reports at once find one
-  main chat; a second migration run says nothing to do.
+  main chat; a second migration run says nothing to do; an engine request
+  denied the moment its Inbox item opens still reaches the engine, where the
+  turn used to hang.
 - `test/test_agent_flagship_parity.py`: an engine is offered `ask_trader`, and
   the same answer path and report rules hold for every model kind.
 - Frontend: the Inbox answers in place and opens the next item; a report shows

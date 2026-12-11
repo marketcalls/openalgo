@@ -86,7 +86,8 @@ fix, live in [docs/releases](releases/).
 - **Engines ask too.** Claude Code and Codex can ask you questions with the
   same card as an API model. The engine ends its turn on the question, nothing
   else it tries in that turn runs, and your answer arrives as your next message
-  in the same session.
+  in the same session. An engine's request answered the instant it appears in
+  the Inbox no longer leaves its turn hanging.
 
 ### Development: gthread problems are caught before CI
 

@@ -306,10 +306,12 @@ def test_an_engine_run_that_asks_with_ask_trader_reports_once_after_the_answer(
         agent_db.db_session.expire_all()
         return agent_db.run_of_chat(chat)["report"]
 
-    assert wait_until(lambda: reported() == "posted", 90)
-    reports_written = [
-        row["content"]
-        for row in agent_db.list_messages(main)
-        if any(notice.get("type") == "report" for notice in row.get("notices") or ())
-    ]
-    assert reports_written == [ANSWER]
+    def reports_written() -> list[str]:
+        return [
+            row["content"]
+            for row in agent_db.list_messages(main)
+            if any(notice.get("type") == "report" for notice in row.get("notices") or ())
+        ]
+
+    assert wait_until(lambda: reported() == "posted" and bool(reports_written()), 90)
+    assert reports_written() == [ANSWER]
