@@ -67,25 +67,21 @@ export function TransferImport({
   }
 
   const error = review.error ?? save.error
+  const blocked = review.data?.blocked ?? null
   return (
     <div className="space-y-4">
       {review.data ? (
         <TransferReviewView review={review.data} choices={choices} onChoices={setChoices} />
       ) : null}
       {review.isPending ? <Skeleton className="h-48 w-full" /> : null}
+      {blocked ? <AlertLine message={blocked} /> : null}
       {error ? (
-        <p
-          role="alert"
-          className="flex items-start gap-1.5 text-sm leading-relaxed text-destructive"
-        >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-          <span>
-            {agentErrorMessage(
-              error,
-              review.error ? 'Could not read the file' : 'Could not import the file'
-            )}
-          </span>
-        </p>
+        <AlertLine
+          message={agentErrorMessage(
+            error,
+            review.error ? 'Could not read the file' : 'Could not import the file'
+          )}
+        />
       ) : null}
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" onClick={onCancel} disabled={save.isPending}>
@@ -94,12 +90,27 @@ export function TransferImport({
         <Button
           type="button"
           onClick={() => save.mutate()}
-          disabled={!review.data || review.isFetching || save.isPending || review.isError}
+          disabled={
+            !review.data ||
+            review.isFetching ||
+            save.isPending ||
+            review.isError ||
+            blocked !== null
+          }
         >
           {save.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}
           Import
         </Button>
       </div>
     </div>
+  )
+}
+
+function AlertLine({ message }: { message: string }) {
+  return (
+    <p role="alert" className="flex items-start gap-1.5 text-sm leading-relaxed text-destructive">
+      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+      <span>{message}</span>
+    </p>
   )
 }

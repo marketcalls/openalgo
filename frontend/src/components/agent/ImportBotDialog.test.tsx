@@ -7,6 +7,7 @@ import { ImportBotDialog } from './ImportBotDialog'
 
 const state = vi.hoisted(() => ({
   refusal: null as string | null,
+  blocked: null as string | null,
   checked: [] as TransferChoices[],
   imported: [] as Array<[TransferUpload, TransferChoices]>,
 }))
@@ -20,6 +21,7 @@ vi.mock('@/api/agentTransfer', async (importOriginal) => ({
     counts.facts = { added: 3, skipped: 1 }
     counts.skills = { added: 1, skipped: 0 }
     return transferReview({
+      blocked: state.blocked,
       bots: [
         botReview({
           counts,
@@ -37,6 +39,7 @@ vi.mock('@/api/agentTransfer', async (importOriginal) => ({
 
 beforeEach(() => {
   state.refusal = null
+  state.blocked = null
   state.checked = []
   state.imported = []
 })
@@ -75,6 +78,16 @@ describe('ImportBotDialog', () => {
 
     await waitFor(() => expect(onImported).toHaveBeenCalledWith(9))
     expect(state.imported).toEqual([[{ kind: 'file', file: FILE }, {}]])
+  })
+
+  it('keeps the review on screen and Import off while a choice cannot be imported', async () => {
+    state.blocked = 'Two bots of the file go into the same bot. Choose another for one.'
+    renderDialog()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(state.blocked)
+    expect(screen.getByText('3 facts added, 1 already here')).toBeInTheDocument()
+    expect(screen.getByRole('combobox')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Import' })).toBeDisabled()
   })
 
   it('says why a file is refused, and imports nothing', async () => {

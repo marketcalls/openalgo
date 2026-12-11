@@ -20,7 +20,7 @@ from agent_engines_harness import agent_app, scratch_agent_db, signed_in
 from blueprints.agent_transfer import agent_transfer_bp
 from database import agent_db
 from limiter import limiter
-from services.agent import memory
+from services.agent import bots, memory
 from services.agent import settings as agent_settings
 from services.agent.skills import uploads
 from services.agent.transfer import archive, assistant
@@ -268,6 +268,36 @@ class TestHarmfulFiles:
         assert status == 200
         assert any("Once" in line for line in review["data"]["notes"])
         assert review["data"]["bots"][0]["counts"]["routines"]["added"] == 0
+
+
+class TestChoices:
+    def test_two_bots_of_one_name_never_go_into_the_same_bot_by_default(self, client: Any) -> None:
+        scout, _failure = agent_db.create_bot(USER, bots.checked({"name": "Scout"}, creating=True))
+        assert scout is not None
+        twin = {"key": "bot-2", "builtin": False, "profile": {"name": "Scout"}}
+        files = agent_file(extra={"bots/bot-2/bot.json": twin})
+
+        status, review = send(client, "check", zipped(files))
+
+        assert status == 200 and review["data"]["blocked"] is None
+        assert [bot["target"] for bot in review["data"]["bots"]] == [scout["id"], "new"]
+
+    def test_a_choice_that_cannot_be_imported_is_shown_and_refused_on_import(
+        self, client: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(bots, "MAX_BOTS", 1)
+        made, _failure = agent_db.create_bot(USER, bots.checked({"name": "Desk"}, creating=True))
+        assert made is not None
+        data = zipped(agent_file())
+
+        status, review = send(client, "check", data)
+
+        assert status == 200 and "keeps at most 1" in review["data"]["blocked"]
+        assert review["data"]["bots"][0]["targets"][0]["value"] == "new"
+        status, body = send(client, "import", data)
+        assert status == 400 and "keeps at most 1" in body["message"]
+        status, review = send(client, "check", data, choices={"bots": {"bot-1": made["id"]}})
+        assert status == 200 and review["data"]["blocked"] is None
 
 
 DAMAGED_REPLY = """Sure! Here is your export, ready for OpenAlgo:

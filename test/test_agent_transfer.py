@@ -572,10 +572,13 @@ class TestMerge:
         for choice in ("new", mine):
             status, body = send(client, "check", data, choices={"bots": {"builtin": choice}})
             assert status == 400 and "built-in bot" in body["message"]
-        status, body = send(
-            client, "check", data, choices={"bots": {"bot-1": "builtin", "builtin": "builtin"}}
-        )
+        both = {"bots": {"bot-1": "builtin", "builtin": "builtin"}}
+        status, review = send(client, "check", data, choices=both)
+        assert status == 200 and "same bot" in review["data"]["blocked"]
+        assert [bot["target"] for bot in review["data"]["bots"]] == ["builtin", "builtin"]
+        status, body = send(client, "import", data, choices=both)
         assert status == 400 and "same bot" in body["message"]
+        assert [row["id"] for row in bot_rows()] == [mine]
 
     def test_a_bot_of_a_file_may_merge_into_the_built_in_bot(
         self, client: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path

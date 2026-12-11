@@ -52,6 +52,7 @@ export function transferReview(overrides: Partial<TransferReview> = {}): Transfe
     settings: [],
     notes: [],
     nothing_new: false,
+    blocked: null,
     ...overrides,
   }
 }

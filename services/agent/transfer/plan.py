@@ -94,6 +94,8 @@ class Plan:
         settings: The file's settings that differ from these, offered or not.
         apply_settings: Whether the offered ones are applied.
         earlier: The id of the earlier import of this same file, if any.
+        blocked: Why these choices cannot be imported as they stand; the review still
+            shows them, so the trader can choose again.
     """
 
     package: package.Package
@@ -108,6 +110,7 @@ class Plan:
     apply_settings: bool = False
     earlier: int | None = None
     said: list[str] = field(default_factory=list)
+    blocked: str | None = None
 
     def offered_settings(self) -> dict[str, Any]:
         if not self.apply_settings:
@@ -149,8 +152,6 @@ def default_target(bot: package.Bot, here: Here) -> Target:
 
 
 def _chosen(raw: Any, bot: package.Bot, here: Here) -> Target:
-    if raw is None:
-        return default_target(bot, here)
     if bot.builtin and raw != BUILTIN:
         raise ChoiceRefused("The built-in bot of a file merges only into your built-in bot.")
     if raw in (NEW, BUILTIN):
@@ -160,23 +161,57 @@ def _chosen(raw: Any, bot: package.Bot, here: Here) -> Target:
     return raw
 
 
-def targets(pkg: package.Package, choices: Mapping[str, Any], here: Here) -> dict[str, Target]:
-    """Where each bot of the file goes, checked.
+@dataclass(frozen=True)
+class Targets:
+    """Where each bot of the file goes, by its key, and why that cannot be imported, if so."""
 
-    Raises:
-        ChoiceRefused: A choice names no bot, or two bots go into one.
-    """
-    found = {bot.key: _chosen(choices.get(bot.key), bot, here) for bot in pkg.bots}
+    found: dict[str, Target]
+    blocked: str | None
+
+
+def _defaults(pkg: package.Package, chosen: Mapping[str, Target], here: Here) -> dict[str, Target]:
+    """The default target of each bot the trader left to it, never one another bot takes."""
+    taken = {target for target in chosen.values() if target != NEW}
+    found: dict[str, Target] = {}
+    for bot in sorted(pkg.bots, key=lambda bot: not bot.builtin):
+        if bot.key in chosen:
+            continue
+        target = default_target(bot, here)
+        if target in taken and not bot.builtin:
+            target = NEW
+        if target != NEW:
+            taken.add(target)
+        found[bot.key] = target
+    return found
+
+
+def _blocked(found: Mapping[str, Target], here: Here) -> str | None:
     merged = [target for target in found.values() if target != NEW]
     if len(merged) != len(set(merged)):
-        raise ChoiceRefused("Two bots of the file go into the same bot. Choose another for one.")
+        return "Two bots of the file go into the same bot. Choose another for one."
     added = sum(1 for target in found.values() if target == NEW)
     if added and len(here.bots) + added > bots.MAX_BOTS:
-        raise ChoiceRefused(
+        return (
             f"You have {len(here.bots)} bots and OpenAlgo keeps at most {bots.MAX_BOTS}. "
             "Merge some of the file's bots into yours, or delete bots you no longer use."
         )
-    return found
+    return None
+
+
+def targets(pkg: package.Package, choices: Mapping[str, Any], here: Here) -> Targets:
+    """Where each bot of the file goes: the trader's choice, else a default no other takes.
+
+    Raises:
+        ChoiceRefused: A choice names no bot, or sends the built-in bot elsewhere.
+    """
+    chosen = {
+        bot.key: _chosen(choices[bot.key], bot, here)
+        for bot in pkg.bots
+        if choices.get(bot.key) is not None
+    }
+    found = {**chosen, **_defaults(pkg, chosen, here)}
+    ordered = {bot.key: found[bot.key] for bot in pkg.bots}
+    return Targets(ordered, _blocked(ordered, here))
 
 
 def _new_values(bot: package.Bot, connector_keys: Mapping[str, str]) -> dict[str, Any]:
@@ -494,7 +529,10 @@ def planned(pkg: package.Package, choices: Mapping[str, Any], here: Here) -> Pla
         raise FileRefused("The agent's store could not be read. Try again.")
     _packs(plan, stored_packs)
     chosen = targets(pkg, raw_bots, here)
-    plan.bots = [bot_plan(bot, chosen[bot.key], here, plan.connector_keys) for bot in pkg.bots]
+    plan.blocked = chosen.blocked
+    plan.bots = [
+        bot_plan(bot, chosen.found[bot.key], here, plan.connector_keys) for bot in pkg.bots
+    ]
     plan.settings = settings_policy.choices(pkg.settings)
     return plan
 
@@ -588,4 +626,5 @@ def view(plan: Plan, here: Here) -> dict[str, Any]:
         ],
         "notes": plan.said,
         "nothing_new": nothing_new(plan),
+        "blocked": plan.blocked,
     }

@@ -3462,8 +3462,11 @@ anything is stored:
 - Each bot goes into a new bot or merges into one here, chosen per bot. The
   built-in bot merges only into the built-in bot. The default is the bot this
   file made last time (`ag_transfer`), then a bot of the same name, then a new
-  one. A merged bot keeps its name, look, tools, model and every switch; only an
-  empty job or instructions take the file's.
+  one, and never a bot another bot of the file already goes into. Choices that
+  cannot be imported (two bots of the file into one bot, or past the bot limit)
+  stay in the review with the reason in `blocked`, and Import refuses them. A
+  merged bot keeps its name, look, tools, model and every switch; only an empty
+  job or instructions take the file's.
 - Nothing imported can act until the trader turns it on: a new bot may not
   trade and has no model, learned and uploaded skills arrive off, routines
   arrive paused with trading off and no approved code, watches arrive paused,

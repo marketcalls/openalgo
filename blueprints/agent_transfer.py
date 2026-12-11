@@ -254,6 +254,8 @@ def import_file() -> Reply:
         return _error("Not authenticated", 401)
     try:
         work, _here = _planned(user_id)
+        if work.blocked:
+            raise plan.ChoiceRefused(work.blocked)
         done = importer.run(user_id, work)
     except (FileRefused, plan.ChoiceRefused) as refusal:
         agent_db.db_session.rollback()

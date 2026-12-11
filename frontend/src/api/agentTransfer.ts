@@ -134,6 +134,8 @@ export interface TransferReview {
   settings: TransferSettingReview[]
   notes: string[]
   nothing_new: boolean
+  /** Why these choices cannot be imported as they stand; choosing again clears it. */
+  blocked: string | null
 }
 
 export interface TransferBotResult {
