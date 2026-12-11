@@ -947,10 +947,19 @@ engines is new work, proven per engine by its batch spike.
    chat allows the web. A name in `Confinement.lookup_tools` is a lookup call,
    and only on a turn with the bridge. Then:
    - Claude: a `tool_use` that is not a bridge, web or lookup call kills the
-     tree.
+     tree, except a bare lowercase name, such as `read_ui_guide` called
+     without its `mcp__<bridge>__` prefix, that the `init` report's tool list
+     does not hold (`CallClass.UNKNOWN`). Claude Code has no tool by that name,
+     answers the call with an error and runs nothing, so it is a failed step,
+     not a breach. A PascalCase name (every one of Claude Code's own tools,
+     listed or not), an `mcp__` name, a name the `init` list holds, any call
+     before `init`, and an unknown call whose result is not an error all still
+     kill the tree.
    - Codex: a command, file change, image view, or MCP call on another server
      that ran (not one that was declined), or a web search on a turn without
-     the web, kills the tree.
+     the web, kills the tree. A call by a name Codex cannot route never
+     becomes an app-server item (Codex answers the model "unsupported call"
+     itself), so a made-up or bare name cannot trip it.
    - ACP: a `tool_call` that reaches `in_progress`, `completed` or `failed`
      without OpenAlgo having answered its permission request with allow,
      and that is not a bridge call or one of the spec's vendor-internal tool

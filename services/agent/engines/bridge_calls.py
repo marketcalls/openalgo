@@ -20,6 +20,12 @@ WEB_FETCH = "web_fetch"
 NOT_BRIDGE_KINDS = frozenset({"read", "edit", "delete", "move", "search", "execute", "fetch"})
 #: A tool name an MCP server may list.
 _TOOL_NAME = re.compile(r"[A-Za-z0-9_.-]{1,128}")
+#: The only shape of name :attr:`CallClass.UNKNOWN` can be: a bare tool name as
+#: the bridge's are written. Claude Code's own tools are all PascalCase (Bash,
+#: Read, Write, Edit, MultiEdit, Glob, Grep, LS, NotebookEdit, Task, TodoWrite,
+#: WebFetch, ToolSearch and the rest, 2.1.337), and an MCP tool is ``mcp__...``,
+#: so neither can match.
+_BARE_NAME = re.compile(r"(?!mcp__)[a-z][a-z0-9_]{0,127}")
 
 
 class CallClass(StrEnum):
@@ -36,6 +42,11 @@ class CallClass(StrEnum):
     #: The engine's own tool lookup its spec declares, on a turn with the
     #: bridge: it loads a deferred bridge tool's schema and runs nothing.
     LOOKUP = "lookup"
+    #: A bare lowercase name the engine's own tool list for this turn does not
+    #: hold, such as a bridge tool called without its ``mcp__<bridge>__``
+    #: prefix. The engine has no such tool, so it answers with an error and
+    #: nothing runs; a result that shows otherwise is a breach.
+    UNKNOWN = "unknown"
     #: Anything else: one of the engine's own tools.
     OWN = "own"
 
@@ -46,6 +57,7 @@ def classify_call(
     kind: object = None,
     web: Collection[str] = (),
     lookup: Collection[str] = (),
+    listed: Collection[str] | None = None,
 ) -> CallClass:
     """Whether a tool call an engine reports is a call to this turn's bridge.
 
@@ -58,7 +70,10 @@ def classify_call(
     server under that name, so nothing else can answer it. A name in ``web``
     is :attr:`CallClass.WEB`: the engine's own web tool, which the turn
     allows only while its program runs behind the egress guard. A name in
-    ``lookup`` is :attr:`CallClass.LOOKUP` on a turn with the bridge.
+    ``lookup`` is :attr:`CallClass.LOOKUP` on a turn with the bridge. With
+    ``listed``, a bare lowercase name it does not hold is
+    :attr:`CallClass.UNKNOWN`; without it, and for any other name, the call is
+    :attr:`CallClass.OWN`.
 
     Args:
         name: The tool name as the engine reported it.
@@ -66,6 +81,8 @@ def classify_call(
         kind: The ACP tool kind, or None where the protocol has none.
         web: The engine's own web tools on this turn, empty when they are off.
         lookup: The engine's own tool lookup (``Confinement.lookup_tools``).
+        listed: Every tool the engine reported it has this turn, from the
+            report the launch check read; None before that report.
     """
     if not isinstance(name, str):
         return CallClass.OWN
@@ -82,6 +99,8 @@ def classify_call(
     prefix = f"mcp__{bridge.name}__"
     if name.startswith(prefix) and _TOOL_NAME.fullmatch(name[len(prefix) :]):
         return CallClass.NOT_OFFERED
+    if listed is not None and name not in listed and _BARE_NAME.fullmatch(name):
+        return CallClass.UNKNOWN
     return CallClass.OWN
 
 

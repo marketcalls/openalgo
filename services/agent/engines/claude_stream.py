@@ -537,8 +537,13 @@ class ClaudeStream:
         self._lookup_ids: set[str] = set()
         #: Bridge tools a lookup loaded the schema of, by their bare names.
         self._looked_up: set[str] = set()
-        #: Calls named under the bridge for a tool it does not offer this turn.
+        #: Calls named under the bridge for a tool it does not offer this turn,
+        #: and calls by a name the CLI does not have.
         self._not_offered: set[str] = set()
+        #: Calls by a name the CLI does not have (``CallClass.UNKNOWN``).
+        self._unknown: set[str] = set()
+        #: Every tool the CLI's ``init`` reported, once the launch check passed.
+        self._listed: frozenset[str] | None = None
         #: Content block indexes of bridge and web calls in the message streaming now.
         self._tool_blocks: set[int] = set()
 
@@ -744,6 +749,7 @@ class ClaudeStream:
         if refused is not None:
             return refused
         self._saw_init = True
+        self._listed = frozenset(_names_of(message["tools"]))
         if self._holding:
             self._start_by = None
             self._silent_by = time.monotonic() + STEERED_SILENCE_S
@@ -840,7 +846,7 @@ class ClaudeStream:
         if block.get("type") != "tool_use":
             return bridge_calls.CallClass.OWN
         return bridge_calls.classify_call(
-            block.get("name"), self._bridge, web=self._web, lookup=self._lookup
+            block.get("name"), self._bridge, web=self._web, lookup=self._lookup, listed=self._listed
         )
 
     def _is_allowed_block(self, block: Mapping[str, Any]) -> bool:
@@ -955,6 +961,11 @@ class ClaudeStream:
             name, field = WEB_CALLS.get(qualified, (bridge_calls.WEB_SEARCH, "query"))
             value = given.get(field) if isinstance(given, dict) else None
             args: object = {field: value} if isinstance(value, str) else {}
+        elif kind is bridge_calls.CallClass.UNKNOWN:
+            args = given
+            name = bounded_text(qualified, MAX_NAME_CHARS)
+            self._unknown.add(call_id)
+            self._not_offered.add(call_id)
         elif bridge is not None:
             args = given
             bare = bridge.bare_name(qualified)
@@ -987,6 +998,8 @@ class ClaudeStream:
             if call is None or not isinstance(call_id, str):
                 return Step(violation=Violation("tool_result"))
             name, started = call
+            if call_id in self._unknown and block.get("is_error") is not True:
+                return Step(violation=Violation("tool_use", tool_names([name])))
             ok = block.get("is_error") is not True and call_id not in self._not_offered
             text = _result_text(block.get("content"))
             frames.append(

@@ -47,6 +47,11 @@ arrives (every mode exits on stdin EOF, as the real CLI does):
 - ``bridge-stale``: calls ``mcp__<server>__<tool>`` for the ``tool`` knob
   (``web_search`` by default), a tool the mounted server does not list, as a
   resumed session remembering an earlier turn's tool does, then the happy answer
+- ``bare-name``: calls the ``tool`` knob (``read_ui_guide`` by default) by its
+  bare name, which the CLI does not have, and writes the error result 2.1.337
+  writes for it, then the happy answer
+- ``bare-name-ran``: the same call with a result that is not an error, as if
+  the CLI had a tool by that name and ran it
 - ``bridge-lost``: kills the mounted server's process, then calls its
   ``get_quote`` and writes the failed result, then the happy answer
 - ``tool-result-unknown``: a ``tool_result`` for a call that was never made
@@ -709,6 +714,15 @@ def play(
     elif mode == "bridge-stale":
         stale = settings.get("tool", "web_search")
         tool_call(session, mounts, "toolu_stale", f"mcp__{mounts.first_server()}__{stale}", {})
+        answer(session)
+    elif mode in ("bare-name", "bare-name-ran"):
+        bare = settings.get("tool", "read_ui_guide")
+        if mode == "bare-name":
+            text = f"<tool_use_error>No such tool available: {bare}</tool_use_error>"
+            result = {"content": [{"type": "text", "text": text}], "isError": True}
+        else:
+            result = {"content": [{"type": "text", "text": "done"}], "isError": False}
+        tool_call(session, mounts, "toolu_bare", bare, {"topic": "openui"}, builtin=result)
         answer(session)
     elif mode == "bridge-lost":
         server = mounts.first_server()

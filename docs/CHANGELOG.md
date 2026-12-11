@@ -33,6 +33,14 @@ fix, live in [docs/releases](releases/).
 - **The agent does the work.** It uses a live card for a live feed, a routine
   for a check every minute, a connector or a chart, and never asks you to run
   a script, open a terminal or install something to do what a tool does.
+- **Claude Code is no longer switched off for a tool name it does not have.**
+  When the model called an OpenAlgo tool by its short name, such as
+  `read_ui_guide`, Claude Code answered that it has no such tool and ran
+  nothing, yet OpenAlgo treated the call as Claude Code using one of its own
+  tools and switched it off for chats until a passing Test. Such a call now
+  shows as a failed step and the chat carries on. A call to one of Claude
+  Code's own tools, such as Bash or Read, still switches it off, and the
+  prompt now tells the model the full names to call.
 
 ### Development: gthread problems are caught before CI
 

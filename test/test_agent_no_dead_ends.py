@@ -600,6 +600,12 @@ class TestFirstCall:
 
         assert turn.steps == [(GREEN, "list_indicators")]
 
+    def test_an_engine_is_told_to_call_openalgo_tools_by_their_listed_names(self) -> None:
+        with_tools = prompts.build_engine_system_prompt(read_tools=True)
+
+        assert f"the one ending in __{prompts.UI_GUIDE_TOOL}" in with_tools
+        assert "__" + prompts.UI_GUIDE_TOOL not in prompts.build_engine_system_prompt()
+
     def test_the_schema_answer_teaches_the_call_and_runs_nothing(self, chat: int) -> None:
         engine = ClaudeChat(chat)
         try:

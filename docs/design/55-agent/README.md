@@ -1311,11 +1311,13 @@ tool executes, so an approved call reaches it on resume like any other.
   descriptions cut by about 40 percent: Claude Code 31,879 (22,012 before), its
   ceiling that plus 3 percent, and Codex 82,224 (88,803). The system prompts
   keep their ceilings with orders off and the switch named (chat 25,862, chart
-  18,761, voice 26,638, the engine 16,991), and with every switch a surface can
-  have off at once (chart 18,836, voice 26,887, the engine 17,322), except the
-  chat surface's every-switch case, a chat app's turn of a bot with its orders,
-  account tools and connectors off as well as the platform's: 26,193, under its
-  own ceiling of 27,000. The never-hand-back rule costs every prompt about 190.
+  18,761, voice 26,638, the engine 17,141). With every switch a surface can
+  have off at once (chat 26,193, a chat app's turn of a bot with its orders,
+  account tools and connectors off as well as the platform's; chart 18,836;
+  voice 26,887) each has its own ceiling by the same rule, 27,000, 19,500 and
+  28,000; the engine's, 17,472, stays under 18,000. The never-hand-back rule
+  costs every prompt about 190, and the line telling an engine to call
+  OpenAlgo's tools by their listed names about 150.
 
 **A long thread is condensed, not cut off** (`services/agent/compaction.py`).
 Agno replays at most `DEFAULT_NUM_HISTORY_RUNS` runs, so without a summary the

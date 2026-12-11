@@ -1585,6 +1585,13 @@ _ENGINE_BRIDGE_REPLACEMENTS: Mapping[str, PromptSection] = {
 }
 
 
+#: Said to an engine turn with the bridge, whose tool list names each OpenAlgo
+#: tool under the bridge's prefix while this prompt names it bare.
+ENGINE_TOOL_NAMES_LINE = (
+    "- Call each OpenAlgo tool by the full name in your tool list, which ends in the name "
+    f"used here: for {UI_GUIDE_TOOL}, the one ending in __{UI_GUIDE_TOOL}."
+)
+
 #: Said to an engine turn that has its own web search and page reading.
 ENGINE_WEB_LINE = (
     "- Beside OpenAlgo's tools you have your own web search and page reading, for news, "
@@ -1672,6 +1679,8 @@ def engine_runtime_section(
             "section tells you to use a tool, say plainly that it cannot be done here and "
             "never answer as though you had done it."
         )
+    if read_tools:
+        body = f"{body}\n{ENGINE_TOOL_NAMES_LINE}"
     if read_tools and web:
         body = f"{body}\n{ENGINE_WEB_LINE}"
     if read_tools and switch_lines:
