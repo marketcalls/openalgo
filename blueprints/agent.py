@@ -4691,9 +4691,11 @@ def _follow_up(
     The one path every send takes while a turn runs: the composer, a queued
     message's Steer, a second tab, a chat app. A message that cannot be
     steered keeps its place, and starts at once when the turn ended meanwhile.
+    Messages that stopped the turn are sent by its end, so no turn runs beside
+    the one still stopping.
     """
     turn, can_steer, steers_images = _steer_target(conversation_id, username)
-    action, held = follow_ups.QUEUE, None
+    action, held, stopped = follow_ups.QUEUE, None, None
     if turn is not None:
         files = _files_of(items)
         admission = follow_ups.admit(
@@ -4713,8 +4715,10 @@ def _follow_up(
             agent_db.hold_queued(conversation_id, ids, held)
         if admission.chose == follow_ups.RESTART:
             _stop_for_restart(turn)
+            stopped = turn
     started = (
         action == follow_ups.QUEUE
+        and (stopped is None or stopped.answered)
         and not live_turns.busy(conversation_id, username)
         and not _answer_awaited(conversation_id, username)
         and _drain_queue(conversation_id, username)
@@ -5568,7 +5572,8 @@ def _carried[**P, R](work: Callable[P, R]) -> Callable[P, R]:
 def _send_next_queued(turn: live_turns.LiveTurn) -> None:
     """Send the messages waiting in a conversation whose answer just ended.
 
-    Messages steered into it that it never took in wait again, first. A run
+    Messages steered into it that it never took in wait again, first. A newer
+    turn already running there sends them when it ends instead. A run
     paused for the trader's approval has not ended for them: its messages wait
     for the run it resumes into. Nor has one that asked the trader questions:
     their next message answers those, so a waiting one is never sent as the
@@ -5577,8 +5582,9 @@ def _send_next_queued(turn: live_turns.LiveTurn) -> None:
     conversation_id = turn.conversation_id
     if agent_db.unsteer_queued(conversation_id):
         agent_events.queue_changed(conversation_id)
-    if not turn.paused and not turn.asked:
-        _drain_queue(conversation_id, turn.user_id)
+    if turn.paused or turn.asked or live_turns.busy(conversation_id, turn.user_id):
+        return
+    _drain_queue(conversation_id, turn.user_id)
 
 
 def _drain_queue(conversation_id: int, username: str) -> bool:

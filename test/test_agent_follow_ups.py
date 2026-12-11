@@ -236,6 +236,25 @@ def test_the_chat_list_says_how_many_wait_in_each_chat(store):
     assert agent_db.queued_counts([chat, other, empty]) == {chat: 2, other: 1}
 
 
+def test_a_turn_that_ends_beside_a_newer_one_leaves_the_queue_to_it(store, monkeypatch):
+    chat = conversation()
+    queue(chat, "Waiting")
+    sent: list[int] = []
+    monkeypatch.setattr(agent_routes, "_drain_queue", lambda chat_id, _user: sent.append(chat_id))
+    live_turns._reset_for_tests()
+    stopped = live_turns.LiveTurn(chat, USER, keep_unwatched=True)
+    stopped.mark_answered()
+    newer = live_turns.begin(chat, USER, keep_unwatched=True)
+
+    agent_routes._send_next_queued(stopped)
+    assert sent == []
+
+    newer.mark_answered()
+    agent_routes._send_next_queued(newer)
+    assert sent == [chat]
+    live_turns._reset_for_tests()
+
+
 # ---------------------------------------------------------------------------
 # An API model's turn
 # ---------------------------------------------------------------------------
