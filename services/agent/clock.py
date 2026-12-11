@@ -3,9 +3,13 @@
 It reads its work from the database on every tick, so nothing it waits on is
 lost when OpenAlgo stops; a row it was starting when OpenAlgo stopped is failed
 at the next start, never started twice. Each tick checks the price watches
-first, so a watch met now starts its turn in the same tick. A webhook call or
-an event that records a routine run rings the bell, so that run starts at once
-rather than on the next tick. Each tick also starts the safety Test of an engine
+first, so a watch met now starts its turn in the same tick, then offers all
+that is due to the background run queue (``run_queue``) in one pass, earliest
+first; what finds no free slot stays due for a later tick. A webhook call or an
+event that records a routine run rings the bell, so that run starts at once
+rather than on the next tick, and so does a background run that ends while
+others wait. The clock also wakes when the spacing between starts lets the next
+one go. Each tick also starts the safety Test of an engine
 whose program changed since it passed (``services.agent.engines.retest``). At
 start it also listens for order updates and the events routines wait on, and
 settles the watches on orders that ended while OpenAlgo was not running.
@@ -25,6 +29,7 @@ from services.agent import (
     order_watches,
     routine_calls,
     routines,
+    run_queue,
     watches,
 )
 from services.agent.engines import retest as engine_retest
@@ -47,27 +52,38 @@ def tick(
     read_prices: watches.PriceReader = watches.read_prices,
 ) -> None:
     """Start what has come due. Never raises: a bad tick must not stop the clock."""
+    now = now_utc or routines.utcnow()
     try:
-        watches.check(read_prices, now_utc)
+        watches.check(read_prices, now)
     except Exception:
         logger.exception("The agent clock's watch check failed")
-    for work in (routine_calls.start_waiting, check_backs.run_due, routines.run_due):
+    due: list[run_queue.Work] = []
+    for source in (routine_calls.due_work, check_backs.due_work, routines.due_work):
         try:
-            work(start_turn, now_utc)
+            due.extend(source(start_turn, now))
         except Exception:
             logger.exception("The agent clock's tick failed")
+    try:
+        run_queue.start_due(due, now)
+    except Exception:
+        logger.exception("The agent clock could not start the runs that came due")
     try:
         engine_retest.check()
     except Exception:
         logger.exception("The agent clock's engine check failed")
 
 
-def start(app: Flask, start_turn: TurnStarter) -> bool:
-    """Run the clock for the life of the process; False when it already runs."""
+def start(app: Flask, start_turn: TurnStarter, engine_of: run_queue.EngineOf | None = None) -> bool:
+    """Run the clock for the life of the process; False when it already runs.
+
+    ``engine_of`` tells the run queue which engine a background turn runs on.
+    """
     with _start_lock:
         if _started.is_set():
             return False
         _started.set()
+    if engine_of is not None:
+        run_queue.resolve_engines_with(engine_of)
 
     def run() -> None:
         with app.app_context(), session_cleanup():
@@ -84,7 +100,7 @@ def start(app: Flask, start_turn: TurnStarter) -> bool:
         while True:
             with app.app_context(), session_cleanup():
                 tick(start_turn)
-            clock_bell.wait(TICK_SECONDS)
+            clock_bell.wait(run_queue.wait_seconds(routines.utcnow(), TICK_SECONDS))
 
     spawn_background(run, "AgentClock")
     return True

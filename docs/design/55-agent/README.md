@@ -1078,7 +1078,11 @@ it replays the frames after a position, then follows the live ones.
   Deleting a chat stops its answer.
 - **A turn holds its stream slot until its answer is stored**, so the cap on
   open streams counts answers being written, not pages watching. Following
-  takes a slot of its own kind.
+  takes a slot of its own kind. A turn the server starts on its own (a
+  routine's run, a check-back) is counted as `agent_background` instead and
+  capped by the background run queue (below and
+  [61](../61-agent-background-run-queue/)), so it never takes one of the
+  trader's stream slots.
 - **The tape is bounded.** It keeps at most 32 MB; past that a follower is told
   the answer appears in the chat when it finishes. A finished tape is kept for
   two minutes, for a page that asked again just as the turn ended. A
@@ -3466,16 +3470,24 @@ toolkit, chat surface only).
   a change disturbs no cached prefix) lists the waiting ones with their
   numbers, and says they are reminders to look again, not permission to act.
 - **The clock** (`services/agent/clock.py`): one loop, started after the
-  databases are ready, reads due rows every 15 seconds. It moves a row to
-  `starting` with a conditional update before it asks for the turn, so a row
-  starts at most once; one found `starting` at the next start is failed, never
-  started again.
+  databases are ready, reads due rows every 15 seconds and offers them, with
+  the routines' due times and the waiting webhook and event runs, to the
+  background run queue (`services/agent/run_queue.py`,
+  [61](../61-agent-background-run-queue/)) in one pass, earliest first. At
+  most 2 background AI turns run at once (of them, 1 per engine and 2 on
+  engines in all) and 2 code runs; what finds no free slot stays due and is
+  offered again on the next tick, and starts are at least 3 seconds apart. A
+  run ending while others wait wakes the clock. It moves a row to `starting`
+  with a conditional update before it asks for the turn, so a row starts at
+  most once; one found `starting` at the next start is failed, never started
+  again.
 - **The turn** (`start_unattended_turn` in the blueprint): the chat route's own
   turn, run with no request and no page. Its message is stored with `origin`
   `check_back`: `[Check back] Check-back set for <time IST>: <note>`, with how
   many minutes after its time it starts when it starts late. A chat that is
-  answering, or every stream slot taken, is tried again 15 seconds later. A
-  turn refused for another reason (no API key, the spend cap) is tried again
+  answering, or every engine slot taken, is tried again 15 seconds later; one
+  that waits 10 minutes for a free background slot fails with `Skipped: it
+  waited too long behind other runs.` A turn refused for another reason (no API key, the spend cap) is tried again
   every minute for an hour, the reason showing on the page, then fails with
   it; one more than 12 hours late fails as missed. An order it proposes waits
   for the trader's approval like any other.
@@ -3660,8 +3672,9 @@ A bot does a task on a schedule, each run in a new chat of its own
   more, four hours. A `once` routine turns off when its time is taken, only
   while its schedule is still the one that ran, so a new time set while that
   run starts is kept. One still on after its time reads `waiting` (its run
-  was turned away, as when every stream was busy, and is tried each tick
-  until 12 hours late); off after its time it reads `done`: it cannot be
+  was turned away, as when it waits for a free background slot, and is tried
+  each tick until it has waited too long or is 12 hours late); off after its
+  time it reads `done`: it cannot be
   turned on again until its time is changed, and changing its time turns it
   on. A routine of an archived bot waits; restoring the bot runs none of the
   times that passed meanwhile.
@@ -3685,10 +3698,16 @@ A bot does a task on a schedule, each run in a new chat of its own
   routine every minute adds one row and not hundreds.
 - **The run** opens a chat under the routine's bot, titled with its name and
   time, and starts the unattended turn there with `origin` `routine`:
-  `[Routine] <name>, the run for <time IST>. Task: <task>`. A run refused
-  because every stream is busy gives its time back for the next tick; one
+  `[Routine] <name>, the run for <time IST>. Task: <task>`. A due time waits
+  in the background run queue for a free slot, earliest first, and the
+  routine's card reads `queued`: `Waiting for a free slot (N ahead)`. One that
+  waits 10 minutes, or whose routine's next time comes while it waits, is
+  `skipped` with `Skipped: it waited too long behind other runs.`, never run
+  late. A run refused as busy gives its time back for the next tick; one
   refused for another reason is `failed` with the reason, and its empty chat
-  is deleted. A run found `starting` at the next start is failed.
+  is deleted. A run found `starting` at the next start is failed. Run now
+  takes a free slot ahead of the runs waiting, and is refused with 429 and
+  why when none is free.
 - **What a run may do**: its `options` set the turn's web search and trading
   switches, and an order it proposes waits for the trader's approval like any
   other, unless the routine trades on its own (below). A run cannot set
@@ -3831,10 +3850,11 @@ A routine's `trigger`, set when it is made, is `schedule`, `webhook` or `event`
   routine's daily limit on AI runs. The webhook answers 202 when the run will
   start, 200 for a delivery already taken, 409 for a skipped or paused one and
   429 past the hourly or the daily limit.
-- **The run**: the clock starts each waiting run like a scheduled one. One
-  refused because every stream is busy waits for the next tick; one not started
-  within 10 minutes, or whose routine was paused or bot archived meanwhile,
-  fails with why. Its opening is `[Routine] <name>, called by its webhook at
+- **The run**: the clock offers each waiting run to the background run queue
+  like a scheduled one. One with no free slot, or refused as busy, waits for
+  the next tick; one not started within 10 minutes of its call is `skipped`
+  with `Skipped: it waited too long behind other runs.`, and one whose routine
+  was paused or bot archived meanwhile fails with why. Its opening is `[Routine] <name>, called by its webhook at
   <time IST>. Task: <task>`, or `started because <what happened>`, followed by
   what the caller sent or the event's details in an `<outside_event>` block.
   The prompt's first rule names that block: it is information for the
@@ -3848,13 +3868,13 @@ A routine's `trigger`, set when it is made, is `schedule`, `webhook` or `event`
 
 | method | path | purpose |
 | --- | --- | --- |
-| GET | `/bots/<id or builtin>/routines` | a bot's routines, each with `trigger`, `described`, `next_at` and `next_runs` (up to three runs as the clock will start them; for a paused one, if turned on), `ai_runs_per_day`, `ai_runs_today`, `runs_left`, `runs_per_day`, `done`, `waiting`, `undo` (the fields an undo puts back, or null), `last_run` and `has_address` |
+| GET | `/bots/<id or builtin>/routines` | a bot's routines, each with `trigger`, `described`, `next_at` and `next_runs` (up to three runs as the clock will start them; for a paused one, if turned on), `ai_runs_per_day`, `ai_runs_today`, `runs_left`, `runs_per_day`, `done`, `waiting`, `queued` (`{ahead, line}` while its run waits for a free background slot, or null), `undo` (the fields an undo puts back, or null), `last_run` and `has_address` |
 | POST | `/bots/<id or builtin>/routines` | make one: `{name, task, trigger?, schedule or event, enabled?, options?, ai_runs_per_day?, kind?, code?, check?, time_limit?, confirm_code?}`, the schedule as fields, as words, or `{text, trading_days?, repeat?}`; 400 with the reason (a syntax error with its line); a webhook routine's answer carries its `address`, the one time it is shown |
 | POST | `/routines/preview` | `{schedule}`, in words or as fields: its stored form, `described`, the `next` three times and `runs_per_day`; 400 with what is accepted; saves nothing |
 | PATCH | `/routines/<id>` | change any of those fields but `trigger` and `kind`; new code turns Places orders off unless `confirm_code` is that code; 404 for another trader's |
 | DELETE | `/routines/<id>` | delete it and its runs |
 | POST | `/routines/<id>/address` | a webhook routine's new address, shown this once; the old one stops at once |
-| POST | `/routines/<id>/run` | start a run now; the run, with its chat; 409 while its previous run still answers, 429 when every stream is busy |
+| POST | `/routines/<id>/run` | start a run now, in a free background slot ahead of the runs waiting; the run, with its chat; 409 while its previous run still answers, 429 with why when every background slot of its kind is taken |
 | GET | `/routines/<id>/runs` | its newest runs, newest first, each with its `source`, `ai`, `output`, `errors`, `duration_ms` and `orders` |
 | POST | `/routines/<id>/undo` | put back the fields the last change from the page replaced; the routine; 409 with the reason when there is nothing to undo, the clock finished it since, it changed since, or its earlier time has passed |
 | GET | `/bots/<id or builtin>/routines/calendar?start=YYYY-MM-DD&days=1..7` | each enabled scheduled routine's runs per IST day in that span from now on: up to 24 `times` of the runs that start, their `count` and `last`, and the times past its daily AI-run limit as `skipped` with `skipped_from` and `skipped_until` (today's room is the limit less the runs already counted; skipped times do not count down a repeat); 400 for a span past seven days or more than a year away |
@@ -3866,8 +3886,10 @@ A routine's `kind`, set when it is made, is `ai`, `code` or `check`
 (`services/agent/routine_kinds.py`, `routine_jobs.py`, `routine_code.py`,
 `routine_pages.py`, `routine_keys.py`). An `ai` routine is everything above. The
 other two run Python or read a page on the clock's tick, on the shared
-executor pool `agent-routine-code` (four at once), never on the clock's own
-thread.
+executor pool `agent-routine-code` (two at once: the background run queue's
+code slots, each held until its job ends), never on the clock's own thread. A
+check that wakes its bot takes an AI slot for that turn; with none free its
+run gives its time back, and the time counts toward its wait.
 
 - **Code** runs the routine's Python on its schedule, webhook or event, with no
   model. What it prints (the first 4,000 characters) is the run's result: a

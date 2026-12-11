@@ -283,7 +283,7 @@ class TestClock:
         def broken(*_args: Any) -> int:
             raise RuntimeError("boom")
 
-        monkeypatch.setattr(check_backs, "run_due", broken)
+        monkeypatch.setattr(check_backs, "due_work", broken)
 
         clock.tick(Starter(), NOW)
 

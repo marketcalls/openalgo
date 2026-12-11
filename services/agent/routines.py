@@ -562,6 +562,7 @@ def _due(
         start=lambda slot: _claim_and_start(routine, due, once, start_turn, now, slot),
         skip=lambda when, reason: _pass_by(routine, when, once, "skipped", reason),
         routine_id=routine.id,
+        newer_due_replaces=True,
     )
 
 

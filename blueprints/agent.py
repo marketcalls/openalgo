@@ -106,6 +106,7 @@ from services.agent import (
     routine_triggers,
     routine_undo,
     routines,
+    run_queue,
     spend_cap,
     turn_context,
     usage_ledger,
@@ -171,9 +172,12 @@ AGENT_TEST_RATE_LIMIT = "12 per minute"
 #: gthread worker, where each one holds a pool thread for the whole turn, a
 #: stream over this many is refused with :data:`STREAMS_BUSY_MESSAGE`. Under
 #: eventlet and on the development server nothing is refused. A constant, like
-#: the budgets above.
+#: the budgets above. A turn the server starts on its own is counted under
+#: :data:`AGENT_BACKGROUND_KIND` instead and capped by ``run_queue``: it holds
+#: no request thread, and it never takes a slot of the trader's chats.
 MAX_CONCURRENT_STREAMS = 6
 AGENT_STREAM_KIND = "agent_stream"
+AGENT_BACKGROUND_KIND = "agent_background"
 #: A page following a turn it did not start, after a reload or a return to the chat.
 AGENT_FOLLOW_KIND = "agent_follow"
 STREAMS_BUSY_MESSAGE = (
@@ -3986,6 +3990,8 @@ def _routine_view(routine: dict, username: str) -> dict:
     while it is on. ``done`` marks a one-time routine that is off after its
     time, ``waiting`` one still on after its time whose run has yet to start,
     and ``runs_per_day`` is how often a scheduled one comes due on a day it runs.
+    ``queued`` is its run waiting for a free background slot, with how many
+    wait ahead of it, or null.
     """
     now = routines.utcnow()
     used = routine_limits.runs_today(routine["id"], now)
@@ -4003,6 +4009,7 @@ def _routine_view(routine: dict, username: str) -> dict:
         "runs_per_day": routines.runs_per_day(routine),
         "ai_runs_today": used,
         "last_run": newest[0] if newest else None,
+        "queued": run_queue.waiting_line(routine["id"]),
     }
 
 
@@ -4236,7 +4243,7 @@ def run_routine_now(routine_id: int):
         missing = message == agent_db.ROUTINE_NOT_FOUND
         return _error(message or "Could not start the run", 404 if missing else 409)
     if outcome.busy:
-        return _error(STREAMS_BUSY_MESSAGE, 429, {"kind": "busy"})
+        return _error(outcome.reason or STREAMS_BUSY_MESSAGE, 429, {"kind": "busy"})
     if not outcome.started:
         return _error(outcome.reason, 409)
     newest = agent_db.routine_runs(routine_id, username, limit=1) or []
@@ -5142,7 +5149,9 @@ def _record_stream(
                 ticket.release()
 
 
-def _with_stream_slot(body: Callable[[stream_registry.StreamTicket], Any]):
+def _with_stream_slot(
+    body: Callable[[stream_registry.StreamTicket], Any], *, background: bool = False
+):
     """Run a streaming route's body holding one of the agent's stream slots.
 
     The slot is taken before anything else, so a refused turn builds no agent
@@ -5153,13 +5162,19 @@ def _with_stream_slot(body: Callable[[stream_registry.StreamTicket], Any]):
 
     Args:
         body: The route's work, given the slot it holds.
+        background: A turn the server started on its own, counted under
+            :data:`AGENT_BACKGROUND_KIND`, whose cap is ``run_queue``'s.
 
     Returns:
         The route's response, or 429 with :data:`STREAMS_BUSY_MESSAGE` under
         the gthread worker when :data:`MAX_CONCURRENT_STREAMS` are open.
     """
-    ticket = stream_registry.admit(
-        AGENT_STREAM_KIND, stream_registry.enforced_limit(MAX_CONCURRENT_STREAMS)
+    ticket = (
+        stream_registry.admit(AGENT_BACKGROUND_KIND)
+        if background
+        else stream_registry.admit(
+            AGENT_STREAM_KIND, stream_registry.enforced_limit(MAX_CONCURRENT_STREAMS)
+        )
     )
     if ticket is None:
         return _error(STREAMS_BUSY_MESSAGE, 429, {"kind": "busy"})
@@ -5208,6 +5223,7 @@ def _stream_response(
     surface: str,
     cancel: Callable[[str | None], None] = _cancel_api_run,
     unattended: _Unattended | None = None,
+    background: bool = False,
 ) -> Response:
     """The SSE response for one turn, which the server drives to its end.
 
@@ -5215,12 +5231,18 @@ def _stream_response(
     follows it. A chat turn goes on when the page leaves, unless it is waiting
     on the trader to approve a call; any other surface's turn is stopped once
     nobody follows it. When it ends, the oldest question waiting in the
-    conversation is sent, and an ``unattended`` turn leaves its inbox line.
+    conversation is sent, and an ``unattended`` turn leaves its inbox line. An
+    ``unattended`` turn, or one marked ``background``, is the server's own:
+    its background slot (``run_queue``) is held until it ends.
     """
     if unattended is not None and unattended.allowance is not None:
         chunks = _routine_answers(chunks, unattended.allowance, username)
     turn = live_turns.begin(
-        conversation_id, username, keep_unwatched=surface == "chat", cancel=cancel
+        conversation_id,
+        username,
+        keep_unwatched=surface == "chat",
+        cancel=cancel,
+        background=background or unattended is not None,
     )
     approved: list[tuple[tuple[str, str], ...]] = []
 
@@ -5350,7 +5372,7 @@ def _resume_alone(
         return _resume_paused_run(ticket, username, api_key, body, unattended=unattended)
 
     try:
-        answer = _with_stream_slot(start)
+        answer = _with_stream_slot(start, background=True)
     except Exception:
         logger.exception("Could not resume a routine's run in conversation %s", conversation_id)
         return False
@@ -5450,7 +5472,11 @@ def _start_server_turn(
     options: Mapping[str, Any],
     origin: str | None,
 ) -> Any:
-    """Start a turn no request asked for: the streamed response, or the refusal."""
+    """Start a turn no request asked for: the streamed response, or the refusal.
+
+    A turn with an ``origin`` is the server's own, counted as background; one
+    without carries the trader's words from a chat app.
+    """
     search_words = str(options.get("search_words") or "")
     allowance = _allowance_of(options, origin)
     body = {
@@ -5475,7 +5501,7 @@ def _start_server_turn(
             allowance=allowance,
         )
 
-    return _with_stream_slot(start)
+    return _with_stream_slot(start, background=origin is not None)
 
 
 def start_unattended_turn(
@@ -5537,6 +5563,27 @@ def start_channel_resume(
         return _resume_paused_run(ticket, user_id, api_key, body)
 
     return _followed(_with_stream_slot(start))
+
+
+def background_engine(owner: run_queue.Owner) -> str | None:
+    """The engine kind a background turn of ``owner`` runs on; None for an API model.
+
+    Chosen as :func:`_turn_bot` chooses for the turn itself: the chat's own
+    model, else its bot's, else the default or the last pick. A model that
+    cannot be read answers None; the engine's own claim still holds an engine
+    turn to the background caps.
+    """
+    body: dict[str, Any] = (
+        {"bot_id": owner.bot_id}
+        if owner.conversation_id is None
+        else {"conversation_id": owner.conversation_id}
+    )
+    turn_bot, error = _turn_bot(owner.user_id, body, "chat")
+    if error is not None or turn_bot is None:
+        return None
+    row = engine_chat.engine_row(turn_bot.model_id)
+    named = engine_chat.parse_model_name(str(row.model_name or "")) if row is not None else None
+    return named.engine_kind if named is not None else None
 
 
 def _followed(answer: Any) -> FollowedTurn:
@@ -7084,6 +7131,7 @@ def _signed_out_backup(
         ticket,
         surface=ask.surface,
         cancel=cancel,
+        background=ask.origin is not None,
     )
 
 
@@ -7190,6 +7238,7 @@ def _engine_chat_turn(
             tools=tools,
             model=quick.model if quick is not None else None,
             files=ask.files,
+            background=ask.origin is not None,
         )
     except engine_chat.EngineRefusal as exc:
         _discard_empty_conversation(opened_here, conversation_id, username)

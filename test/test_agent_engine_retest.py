@@ -463,9 +463,9 @@ def never_starts(*_args: Any) -> TurnStart:
 def test_every_clock_tick_checks_the_engines(monkeypatch):
     checked: list[bool] = []
     monkeypatch.setattr(clock.watches, "check", lambda *_a: None)
-    monkeypatch.setattr(clock.routine_calls, "start_waiting", lambda *_a: None)
-    monkeypatch.setattr(clock.check_backs, "run_due", lambda *_a: None)
-    monkeypatch.setattr(clock.routines, "run_due", lambda *_a: None)
+    monkeypatch.setattr(clock.routine_calls, "due_work", lambda *_a: [])
+    monkeypatch.setattr(clock.check_backs, "due_work", lambda *_a: [])
+    monkeypatch.setattr(clock.routines, "due_work", lambda *_a: [])
     monkeypatch.setattr(clock.engine_retest, "check", lambda: checked.append(True))
 
     clock.tick(never_starts)

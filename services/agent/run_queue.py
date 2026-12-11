@@ -103,6 +103,10 @@ class Work:
             through :meth:`Slot.keep`; otherwise the slot is freed on return.
         skip: Records it as not run at the due time given, with the reason.
         routine_id: Its routine, for the Automations page.
+        newer_due_replaces: A newer due time under the same key is another
+            run, which replaces the one that waited, as a scheduled
+            routine's next time does; otherwise it is the same run put off,
+            as a check-back is while its chat answers, and waits afresh.
     """
 
     key: str
@@ -112,6 +116,7 @@ class Work:
     start: Callable[[Slot], bool]
     skip: Callable[[datetime, str], None]
     routine_id: int | None = None
+    newer_due_replaces: bool = False
 
 
 def key(source: str, ident: int) -> str:
@@ -311,18 +316,19 @@ def _skip(work: Work, due: datetime) -> None:
 def _waited_since(work: Work) -> datetime | None:
     """When ``work`` began to wait, after recording a time its routine has passed by.
 
-    A scheduled routine's newer time replaces the one that waited: that one
-    is recorded skipped, and the newer one starts a wait of its own.
+    A due time that moved starts a wait of its own; the time that waited is
+    recorded skipped when the newer one replaces it.
     """
     with _lock:
         waiting = _state.waiting.get(work.key)
-        superseded = waiting is not None and waiting.due != work.due
-        if superseded:
+        moved = waiting is not None and waiting.due != work.due
+        if moved:
             del _state.waiting[work.key]
     if waiting is None:
         return None
-    if superseded:
-        _skip(work, waiting.due)
+    if moved:
+        if work.newer_due_replaces:
+            _skip(work, waiting.due)
         return None
     return waiting.since
 
@@ -398,9 +404,7 @@ def _keep_waiting(left: _Left, now: datetime, offered: set[str], sources: Collec
     spacing = {work.key for work in left.for_spacing}
     ahead: dict[Lane, int] = {}
     with _lock:
-        gone = [
-            k for k in _state.waiting if k.partition(":")[0] in sources and k not in offered
-        ]
+        gone = [k for k in _state.waiting if k.partition(":")[0] in sources and k not in offered]
         for work_key in gone:
             del _state.waiting[work_key]
         for work in held:
@@ -439,9 +443,7 @@ def wait_seconds(now: datetime, longest: float) -> float:
 def _reap() -> None:
     """Free the slots of turns that ended without the call from ``live_turns``."""
     with _lock:
-        followed = [
-            (slot, slot.following) for slot in _state.running.values() if slot.following
-        ]
+        followed = [(slot, slot.following) for slot in _state.running.values() if slot.following]
     for slot, (conversation_id, user_id) in followed:
         if not live_turns.background_running(conversation_id, user_id):
             slot.release()
@@ -451,9 +453,7 @@ def _turn_ended(conversation_id: int, user_id: str) -> None:
     """Free the slot a background turn in a chat held, unless a turn of it goes on there."""
     with _lock:
         slots = [
-            slot
-            for slot in _state.running.values()
-            if slot.following == (conversation_id, user_id)
+            slot for slot in _state.running.values() if slot.following == (conversation_id, user_id)
         ]
     if slots and not live_turns.background_running(conversation_id, user_id):
         for slot in slots:
@@ -514,6 +514,4 @@ def waiting_line(routine_id: int) -> dict[str, Any] | None:
 
 def _reset_for_tests() -> None:
     with _lock:
-        listening = _state.listening
-        _state.__init__()  # type: ignore[misc]
-        _state.listening = listening
+        vars(_state).update(vars(_State(listening=_state.listening)))

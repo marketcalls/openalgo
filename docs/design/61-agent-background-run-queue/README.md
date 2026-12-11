@@ -163,7 +163,9 @@ processes, however many routines come due.
   space a routine out.
 - A check-back or a fired watch waits as its `pending` row; past `MAX_WAIT` in
   the queue it is failed with the reason and leaves its inbox line, as a
-  check-back that could not start does.
+  check-back that could not start does. One put off because its chat was
+  answering keeps its row with a later time, and waits afresh from it: only a
+  scheduled routine's newer time replaces the one that waited.
 - What was true stays true: a routine whose previous run is still going is
   skipped with "the run before it was still answering"; the daily limit on AI
   runs skips with its own reason; a time more than 12 hours late is missed.
@@ -173,7 +175,7 @@ processes, however many routines come due.
 - **The Automations page** reads `queued` on each routine in
   `GET /bots/<id>/routines`: null, or `{"ahead": N, "line": "Waiting for a free
   slot (N ahead)"}`, where N counts the runs of the same lane before it.
-- **Diagnostics.** `GET /api/system` (the admin runtime report, beside the
+- **Diagnostics.** `GET /admin/api/system` (the admin runtime report, beside the
   stream counts) carries `agent_background_runs`: running AI turns, running
   engine turns by engine, running code runs, queued runs by lane, and the
   caps.

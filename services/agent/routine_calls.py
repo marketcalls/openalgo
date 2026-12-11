@@ -507,9 +507,7 @@ def _start(
     return routines.start(_run_of(waiting), start_turn, now, slot).started
 
 
-def _work(
-    waiting: agent_db.WaitingRun, start_turn: TurnStarter, now: datetime
-) -> run_queue.Work:
+def _work(waiting: agent_db.WaitingRun, start_turn: TurnStarter, now: datetime) -> run_queue.Work:
     return run_queue.Work(
         key=run_queue.key(run_queue.RUN, waiting.id),
         due=waiting.scheduled_for,
