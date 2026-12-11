@@ -73,9 +73,14 @@ describe('the library', () => {
     )
   })
 
-  it('renders each kept component with the renderer the library ships', () => {
+  it('renders each kept component with the renderer the library ships, Table through Indian grouping', () => {
     for (const [name, component] of Object.entries(intelligentLibrary.components)) {
       if (REMOVED_COMPONENTS.includes(name)) continue
+      if (name === 'Table') {
+        expect(agentViewLibrary.components[name].component).not.toBe(component.component)
+        expect(agentViewLibrary.components[name].props).toBe(component.props)
+        continue
+      }
       expect(agentViewLibrary.components[name].component).toBe(component.component)
     }
   })
@@ -110,19 +115,31 @@ describe('the guide', () => {
     expect(guide).toContain('Never type a price')
   })
 
-  it('shows a line chart over a Query with a Select that reruns it', () => {
-    expect(guide).toContain('range = Select($interval, [')
-    expect(guide).toContain('interval: $interval}')
-    expect(guide).toContain('chart = Chart($kind, h.candles, "timestamp", ["close"])')
+  it('draws a price over time with Candlestick, never Chart, and a trend against its reference', () => {
+    expect(guide).toContain('chart = Candlestick("NIFTY", "NSE_INDEX", "D", $period, $kind)')
+    expect(guide).toContain('never with Chart')
+    expect(guide).not.toMatch(/Chart\([^)]*candles/)
+    expect(guide).toContain('Sparkline(a.candles.close, a.reference_close)')
+    expect(guide).toContain('call.matches[0].lotsize')
+    expect(guide).not.toMatch(/@FillOrderTicket\([^)]*, 75\)/)
   })
 
-  it('carries the examples and rules the library ships, without the ones about images', () => {
-    expect(guide).toContain('Pasta night for')
-    expect(guide).toContain('Three days in Lisbon')
-    expect(guide).toContain('Build a small bookcase')
+  it("carries the library's rules, but not its examples, streaming advice or images", () => {
     expect(guide).toContain('Compose the answer like a page')
+    for (const text of ['Pasta night for', 'Three days in Lisbon', 'Build a small bookcase']) {
+      expect(guide).not.toContain(text)
+    }
+    expect(guide).not.toContain('Hoisting & Streaming')
+    expect(guide).not.toContain('for optimal streaming')
     expect(guide).not.toContain('Use Image only')
     expect(guide).not.toContain('media row')
+    expect(guide.match(/@FillOrderTicket\b/g)?.length).toBeGreaterThan(0)
+    expect(guide).not.toMatch(/@FillOrderTicket, @Set, @Reset, @FillOrderTicket/)
+  })
+
+  it('names only the icons a view can draw', () => {
+    expect(guide).toContain('Icon by name, one of: activity, arrow-down')
+    expect(guide).not.toContain('Lucide icon by name')
   })
 
   it('is plain ASCII', () => {

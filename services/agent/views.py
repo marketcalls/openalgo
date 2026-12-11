@@ -1,12 +1,13 @@
-"""What an interactive view may read, and reading it.
+"""What an interactive view may read: the registry of view reads.
 
 A view is an OpenUI Lang program ``render_ui`` drew. Its ``Query`` statements
 name a view tool here, and its market components (``Candlestick``,
 ``LiveQuote`` and the rest) read a card tool here; the browser fetches both
-from ``POST /agent/api/view-data`` (``blueprints/agent_views.py``). This module
-is the one registry of those names: the route serves only what is listed, the
-model's guide lists the same entries (``docs/prompt/view-tools.json``, written
-from :func:`export`), and ``render_ui`` refuses a ``Query`` on anything else.
+from ``POST /agent/api/view-data``, which reads through
+:mod:`services.agent.view_reads`. This module is the one registry of those
+names: the route serves only what is listed, the model's guide lists the same
+entries (``docs/prompt/view-tools.json``, written from :func:`export`), and
+``render_ui`` refuses a ``Query`` on anything else.
 
 Security invariants
 -------------------
@@ -14,67 +15,52 @@ Security invariants
 * **A registry, not a proxy.** Every entry names one read tool of one toolkit.
   No order, money or settings tool is listed, and nothing reaches a tool by a
   name the request supplied.
-* **The bot's switches hold.** The tool runs in a context narrowed to the
-  chat's bot (:func:`services.agent.bots.scoped`), built only when that bot
-  may use the toolkit, and with trading and web search off.
 * **Arguments are checked twice.** Here against the entry's own parameters
   (names, types, sizes), then by the agent tool's own argument guard, exactly
   as a model's call is.
-* **A connector tool runs only when the trader set it to Allow and it reads.**
-  ``mcp:<connector>/<tool>`` passes the same name rules and permission the
-  agent's own ``call_mcp_tool`` uses, and needs a reviewed ``read`` access, or
-  for a custom connector the server's own ``readOnlyHint``.
+* **A read that reaches the account says so.** An entry whose arguments can
+  reach the position book names the account toolkit in ``needs``, and the
+  read is refused when the bot's account tools are off.
 """
 
 from __future__ import annotations
 
 import json
 import re
-import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any
+from dataclasses import dataclass, field
+from typing import Any
 
-from utils.logging import get_logger
-from utils.thread_safe_cache import LockedTTLCache
-
-if TYPE_CHECKING:  # pragma: no cover - typing only
-    from services.agent.bots import Bot
-    from services.agent.tools import ToolContext
-
-logger = get_logger(__name__)
+from services.agent.view_shapes import card, history_reference, oi_rows, premium_rows
 
 __all__ = [
     "CONNECTOR_PREFIX",
-    "MAX_ANSWER_CHARS",
     "MIN_REFRESH_SECONDS",
     "VIEWS",
     "Param",
     "View",
-    "ViewAnswer",
     "ViewRefused",
+    "checked_args",
+    "connector_tool",
     "export",
+    "live_names",
     "query_names",
-    "read",
+    "subject_of",
 ]
 
 CONNECTOR_PREFIX = "mcp:"
-#: A view's data travels to the browser on every rerun; a table of a few
-#: hundred rows fits well inside this.
-MAX_ANSWER_CHARS = 400_000
 #: The shortest rerun a Query on a server view may ask for. Live fields rerun
 #: every second from the browser's own socket cache and are not bound by it.
 MIN_REFRESH_SECONDS = 5
 MAX_STRING_CHARS = 120
 MAX_LIST_ITEMS = 40
-MAX_CACHE_ENTRIES = 512
+ACCOUNT_TOOLKIT = "account"
 
 SERVED_SERVER = "server"
 SERVED_BROWSER = "browser"
 SERVED_COMPONENT = "component"
 
 _CONNECTOR = re.compile(r"^mcp:([a-z0-9][a-z0-9_-]{0,63})/([A-Za-z0-9_.-]{1,128})$")
-_WRAPPED = re.compile(r"^<tool_result[^>]*>\n(.*)\n</tool_result>$", re.DOTALL)
 
 
 class ViewRefused(Exception):
@@ -123,6 +109,10 @@ class View:
             card a market component draws.
         ttl_s: How long the route reuses an answer for the same arguments.
         shape: Turns the tool's answer into the view's JSON.
+        finish: Adds what the view needs beside the tool's answer, given the
+            toolkit that answered, for a read the tool itself does not make.
+        needs: The toolkits a read with these arguments reaches beyond its
+            own, each of which the bot must be allowed.
     """
 
     name: str
@@ -136,6 +126,8 @@ class View:
     served: str = SERVED_SERVER
     ttl_s: float = 5.0
     shape: Callable[[Any, Sequence[Any]], Any] | None = None
+    finish: Callable[[Any, Any], Any] | None = None
+    needs: Callable[[Mapping[str, Any]], frozenset[str]] | None = None
 
     def input_schema(self) -> dict[str, Any]:
         return {
@@ -144,16 +136,6 @@ class View:
             "required": [param.name for param in self.params if param.required],
             "additionalProperties": False,
         }
-
-
-@dataclass(frozen=True)
-class ViewAnswer:
-    """What the route sends back for one read."""
-
-    data: Any
-    source: str
-    as_of: float
-    cached: bool = False
 
 
 def _object(**properties: str) -> dict[str, Any]:
@@ -166,10 +148,6 @@ def _object(**properties: str) -> dict[str, Any]:
             for name, kind in properties.items()
         },
     }
-
-
-def _rows(**columns: str) -> dict[str, Any]:
-    return {"type": "array", "items": _object(**columns)}
 
 
 _SYMBOL = Param("symbol", "string", "Trading symbol, e.g. NIFTY or RELIANCE", required=True)
@@ -188,6 +166,12 @@ _INSTRUMENTS = Param(
     'Instruments as [{symbol, exchange}], e.g. [{symbol: "INFY", exchange: "NSE"}]',
     required=True,
 )
+_SESSIONS = Param(
+    "sessions",
+    "integer",
+    "Keep only the last N trading sessions of the range, 1 to 60; with the last week of "
+    "dates and 1, the latest session that traded",
+)
 _LEGS = Param(
     "legs",
     "array",
@@ -196,70 +180,12 @@ _LEGS = Param(
 )
 
 
-def _plain_rows(rows: Any) -> list[Any]:
-    return [row for row in rows if isinstance(row, Mapping)] if isinstance(rows, list) else []
+def _positions_read(args: Mapping[str, Any]) -> frozenset[str]:
+    """The payoff card reads the position book with no legs, or when asked to add it."""
+    if not args.get("legs") or args.get("include_open_positions") is True:
+        return frozenset({ACCOUNT_TOOLKIT})
+    return frozenset()
 
-
-def _oi_rows(payload: Any, _frames: Sequence[Any]) -> dict[str, Any]:
-    chain = _plain_rows(payload.get("chain") if isinstance(payload, Mapping) else None)
-    rows = [
-        {
-            "strike": row.get("strike"),
-            "call_oi": (row.get("ce") or {}).get("oi"),
-            "put_oi": (row.get("pe") or {}).get("oi"),
-        }
-        for row in chain
-    ]
-    return {
-        "underlying": payload.get("underlying") if isinstance(payload, Mapping) else None,
-        "expiry_date": payload.get("expiry_date") if isinstance(payload, Mapping) else None,
-        "atm_strike": payload.get("atm_strike") if isinstance(payload, Mapping) else None,
-        "spot": payload.get("underlying_ltp") if isinstance(payload, Mapping) else None,
-        "rows": rows,
-    }
-
-
-def _premium_rows(_payload: Any, frames: Sequence[Any]) -> dict[str, Any]:
-    spec = _frame_spec(frames, "candles")
-    bars = _plain_rows(spec.get("bars"))
-    rows = [{"time": bar.get("time"), "value": bar.get("close")} for bar in bars]
-    return {
-        "title": spec.get("symbol"),
-        "subtitle": spec.get("subtitle"),
-        "interval": spec.get("interval"),
-        "value_label": spec.get("value_label"),
-        "rows": rows,
-        "last": rows[-1]["value"] if rows else None,
-        "notices": spec.get("notices") or [],
-    }
-
-
-def _card(kind: str) -> Callable[[Any, Sequence[Any]], Any]:
-    def shape(_payload: Any, frames: Sequence[Any]) -> dict[str, Any]:
-        for frame in frames:
-            if getattr(frame, "kind", None) == kind:
-                return {
-                    "kind": frame.kind,
-                    "spec": frame.spec,
-                    "title": frame.title,
-                    "source": frame.source,
-                }
-        raise ViewRefused(422, "No card came back for these instruments.", "no_data")
-
-    return shape
-
-
-def _frame_spec(frames: Sequence[Any], kind: str) -> Mapping[str, Any]:
-    for frame in frames:
-        if getattr(frame, "kind", None) == kind and isinstance(frame.spec, Mapping):
-            return frame.spec
-    raise ViewRefused(422, "No data came back for this view.", "no_data")
-
-
-_QUOTE_FIELDS = _object(
-    ltp="number", open="number", high="number", low="number", prev_close="number",
-    volume="number", bid="number", ask="number", oi="number",
-)  # fmt: skip
 
 VIEWS: dict[str, View] = {
     view.name: view
@@ -309,7 +235,8 @@ VIEWS: dict[str, View] = {
         View(
             "history",
             "Candles",
-            "Historical candles, newest last, at most 200 rows.",
+            "Historical candles, oldest first: up to 200 of the newest, fewer when they "
+            "would not fit the answer's size budget.",
             "market",
             "get_history",
             (
@@ -318,14 +245,19 @@ VIEWS: dict[str, View] = {
                 _INTERVAL,
                 Param("start_date", "string", "First day, YYYY-MM-DD"),
                 Param("end_date", "string", "Last day, YYYY-MM-DD"),
+                _SESSIONS,
             ),
             _object(
                 candles="array:each {timestamp, open, high, low, close, volume}",
                 summary="object",
                 interval="string",
+                reference_close="number:the price a line of these candles is coloured "
+                "against; intraday the previous session's close, else the first close",
+                reference_source="string:previous_close or first_bar",
             ),
             ("symbol", "interval"),
             ttl_s=30.0,
+            finish=history_reference,
         ),
         View(
             "intervals",
@@ -368,7 +300,12 @@ VIEWS: dict[str, View] = {
                 Param("query", "string", "Search text, e.g. RELIANCE", required=True),
                 Param("exchange", "string", "Exchange to search, empty for all"),
             ),
-            _object(results="array:each {symbol, exchange, name, lotsize, expiry, strike}"),
+            _object(
+                matches="array:each {symbol, exchange, name, instrumenttype, expiry, strike, "
+                "lotsize, tick_size}",
+                total_matches="integer",
+                returned="integer",
+            ),
             ("query",),
             ttl_s=300.0,
         ),
@@ -382,7 +319,7 @@ VIEWS: dict[str, View] = {
                 _UNDERLYING,
                 _INDEX_EXCHANGE,
                 _EXPIRY,
-                Param("strike_count", "integer", "Strikes each side of ATM, default 10"),
+                Param("strike_count", "integer", "Strikes each side of ATM, default 5"),
                 Param("with_greeks", "boolean", "Add delta, gamma, theta, vega and IV"),
             ),
             _object(
@@ -414,14 +351,14 @@ VIEWS: dict[str, View] = {
                 _UNDERLYING,
                 _INDEX_EXCHANGE,
                 _EXPIRY,
-                Param("strike_count", "integer", "Strikes each side of ATM, default 10"),
+                Param("strike_count", "integer", "Strikes each side of ATM, default 5"),
             ),
             _object(
                 atm_strike="number", spot="number", rows="array:each {strike, call_oi, put_oi}"
             ),
             ("underlying", "expiry_date"),
             ttl_s=30.0,
-            shape=_oi_rows,
+            shape=oi_rows,
         ),
         View(
             "combined_premium",
@@ -443,7 +380,7 @@ VIEWS: dict[str, View] = {
             ),
             ("underlying",),
             ttl_s=30.0,
-            shape=_premium_rows,
+            shape=premium_rows,
         ),
         View(
             "positions",
@@ -490,8 +427,10 @@ VIEWS: dict[str, View] = {
             "get_tradebook",
             (),
             _object(
-                rows="array:each {orderid, symbol, exchange, action, quantity, "
-                "average_price, timestamp}"
+                trades="array:each {orderid, symbol, exchange, action, product, quantity, "
+                "average_price, trade_value, timestamp}",
+                count="integer",
+                mode="string",
             ),
         ),
         View(
@@ -502,11 +441,10 @@ VIEWS: dict[str, View] = {
             "get_funds",
             (),
             _object(
-                availablecash="number",
-                collateral="number",
-                utiliseddebits="number",
-                m2mrealized="number",
-                m2munrealized="number",
+                funds="object:availablecash, collateral, utiliseddebits, m2mrealized, "
+                "m2munrealized, each a number or a numeric string",
+                mode="string",
+                currency="string",
             ),
             ttl_s=10.0,
         ),
@@ -518,14 +456,19 @@ VIEWS: dict[str, View] = {
             None,
             (_SYMBOL, _EXCHANGE),
             _object(
+                symbol="string",
+                exchange="string",
                 ltp="number",
                 open="number",
                 high="number",
                 low="number",
-                close="number",
+                prev_close="number",
                 volume="number",
                 change="number",
                 change_percent="number",
+                bid="number",
+                ask="number",
+                as_of="number:epoch milliseconds of the last tick",
             ),
             ("symbol",),
             served=SERVED_BROWSER,
@@ -537,7 +480,14 @@ VIEWS: dict[str, View] = {
             None,
             None,
             (_SYMBOL, _EXCHANGE),
-            _object(ltp="number", change="number", change_percent="number"),
+            _object(
+                symbol="string",
+                exchange="string",
+                ltp="number",
+                change="number",
+                change_percent="number",
+                as_of="number:epoch milliseconds of the last tick",
+            ),
             ("symbol",),
             served=SERVED_BROWSER,
         ),
@@ -549,11 +499,14 @@ VIEWS: dict[str, View] = {
             None,
             (_SYMBOL, _EXCHANGE),
             _object(
+                symbol="string",
+                exchange="string",
+                ltp="number",
                 bids="array:each {price, quantity}",
                 asks="array:each {price, quantity}",
-                ltp="number",
                 totalbuyqty="number",
                 totalsellqty="number",
+                as_of="number:epoch milliseconds of the last tick",
             ),
             ("symbol",),
             served=SERVED_BROWSER,
@@ -576,11 +529,12 @@ VIEWS: dict[str, View] = {
                     "The shape to draw",
                     enum=("candlestick", "line", "area", "baseline"),
                 ),
+                _SESSIONS,
             ),
             subject=("symbol", "interval"),
             served=SERVED_COMPONENT,
             ttl_s=30.0,
-            shape=_card("candles"),
+            shape=card("candles"),
         ),
         View(
             "payoff",
@@ -597,7 +551,8 @@ VIEWS: dict[str, View] = {
             subject=("underlying",),
             served=SERVED_COMPONENT,
             ttl_s=10.0,
-            shape=_card("payoff"),
+            shape=card("payoff"),
+            needs=_positions_read,
         ),
         View(
             "live_quotes",
@@ -612,7 +567,7 @@ VIEWS: dict[str, View] = {
             subject=("symbols",),
             served=SERVED_COMPONENT,
             ttl_s=30.0,
-            shape=_card("live_quotes"),
+            shape=card("live_quotes"),
         ),
         View(
             "live_combo",
@@ -631,7 +586,7 @@ VIEWS: dict[str, View] = {
             subject=("underlying", "structure"),
             served=SERVED_COMPONENT,
             ttl_s=30.0,
-            shape=_card("live_combo"),
+            shape=card("live_combo"),
         ),
     )
 }
@@ -752,143 +707,6 @@ def subject_of(view: View, args: Mapping[str, Any]) -> str:
         elif value not in (None, ""):
             parts.append(str(value))
     return " ".join(parts)[:120]
-
-
-# ---------------------------------------------------------------------------
-# Reading
-# ---------------------------------------------------------------------------
-
-_cache: LockedTTLCache = LockedTTLCache(maxsize=MAX_CACHE_ENTRIES, ttl=600.0)
-
-
-def clear_cache() -> None:
-    """Forget every kept answer."""
-    _cache.clear()
-
-
-def _cache_key(user: str, bot: Bot, name: str, args: Mapping[str, Any]) -> str:
-    canonical = json.dumps(args, sort_keys=True, separators=(",", ":"), default=str)
-    return f"{user}\x1f{bot.id}\x1f{name}\x1f{canonical}"
-
-
-def _kept(key: str, ttl_s: float) -> ViewAnswer | None:
-    kept = _cache.get(key)
-    if kept is None or time.time() - kept.as_of > ttl_s:
-        return None
-    return replace(kept, cached=True)
-
-
-def read(context: ToolContext, bot: Bot, name: str, args: Any) -> ViewAnswer:
-    """Read one view for the conversation ``context`` belongs to.
-
-    Args:
-        context: The chat's tool context, before the bot narrows it.
-        bot: The chat's bot.
-        name: A registry name, or ``mcp:<connector>/<tool>``.
-        args: The arguments the view sent.
-
-    Returns:
-        The answer.
-
-    Raises:
-        ViewRefused: The view is not served, or the read failed.
-    """
-    from services.agent import bots
-
-    scoped = replace(bots.scoped(context, bot), trading_enabled=False, web_search_enabled=False)
-    user = str(context.user_id or "")
-    connector = connector_tool(name)
-    if connector is not None:
-        from services.agent import view_connectors
-
-        view_connectors.permitted(scoped, *connector)
-        arguments = view_connectors.checked_arguments(args)
-        key = _cache_key(user, bot, name, arguments)
-        kept = _kept(key, view_connectors.CACHE_TTL_S)
-        if kept is not None:
-            return kept
-        data, label = view_connectors.read(scoped, *connector, arguments)
-        answer = _answer(data, label)
-        _cache[key] = answer
-        return answer
-
-    view = VIEWS.get(name)
-    if view is None:
-        raise ViewRefused(404, f"{str(name)[:60]!r} is not something a view can read.")
-    if view.served == SERVED_BROWSER:
-        raise ViewRefused(400, f"{view.label} comes from the market data socket in the browser.")
-    if view.toolkit is None or not bots.may_use(bot, view.toolkit):
-        raise ViewRefused(
-            403,
-            f"{bot.name} has its {view.toolkit} tools off, so this view cannot read "
-            f"{view.label.lower()}.",
-            "off",
-        )
-    checked = checked_args(view, args)
-    key = _cache_key(user, bot, name, checked)
-    kept = _kept(key, view.ttl_s)
-    if kept is not None:
-        return kept
-    data = _run(scoped, view, checked)
-    answer = _answer(data, subject_of(view, checked))
-    _cache[key] = answer
-    return answer
-
-
-def _answer(data: Any, source: str) -> ViewAnswer:
-    size = len(json.dumps(data, default=str))
-    if size > MAX_ANSWER_CHARS:
-        raise ViewRefused(
-            413,
-            "This answer is too large for a view. Ask for fewer rows or instruments.",
-            "too_large",
-        )
-    return ViewAnswer(data=data, source=source, as_of=time.time())
-
-
-def _run(context: ToolContext, view: View, args: dict[str, Any]) -> Any:
-    from services.agent import tools as agent_tools
-    from services.agent import viz_sink
-    from services.agent.engines import bridge_tools
-
-    assert view.toolkit is not None and view.tool is not None
-    sink = viz_sink.new_sink()
-    per_read = replace(context, extras={**context.extras, viz_sink.SINK_KEY: sink})
-    toolkits = agent_tools.build_toolkits(per_read, only={view.toolkit})
-    function = toolkits[0].get_functions().get(view.tool) if toolkits else None
-    if function is None:
-        raise ViewRefused(403, f"This chat has no {view.label.lower()} tool.", "off")
-    outcome = bridge_tools.run_function(bridge_tools.prepare(function), dict(args))
-    if outcome.is_error:
-        raise ViewRefused(422, plain_message(outcome.text), "failed")
-    payload = unwrap(outcome.text)
-    frames = [entry.frame for entry in sink]
-    if view.shape is not None:
-        return view.shape(payload, frames)
-    if not isinstance(payload, (dict, list)):
-        raise ViewRefused(422, plain_message(outcome.text), "no_data")
-    return payload
-
-
-def unwrap(text: str) -> Any:
-    """The JSON inside a ``<tool_result>`` block, or the block's text when it is not JSON."""
-    match = _WRAPPED.match(text.strip())
-    body = match.group(1) if match else text
-    try:
-        return json.loads(body)
-    except ValueError:
-        return body
-
-
-_TAG = re.compile(r"</?[a-z_]+[^>]*>", re.IGNORECASE)
-
-
-def plain_message(text: str) -> str:
-    """A tool's failure text without its block tags, short enough for a card."""
-    value = unwrap(text)
-    if isinstance(value, Mapping):
-        value = value.get("message") or value.get("error") or json.dumps(value)[:300]
-    return _TAG.sub("", str(value)).strip()[:300] or "The read failed."
 
 
 #: Where :func:`export` is written for the browser and the guide generator.

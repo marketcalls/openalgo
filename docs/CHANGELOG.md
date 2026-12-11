@@ -60,15 +60,20 @@ fix, live in [docs/releases](releases/).
   chart of figures from a page. The card lists the pages under "From the web"
   by site, title and full address, and labels the figures "From the web
   (site)". A card never loads a page or its icon; a page opens in a new tab
-  only when you click it. The bot can cite only pages its own search returned
-  this turn, on every model, so to refresh, ask again.
+  only when you click it. The bot can cite only pages it opened this turn, at
+  the address it opened, on every model, so to refresh, ask again.
 - **Green up days, red down days.** A price chart drawn as a line or an area
   is green when the price is at or above the previous close and red below it,
   with a matching fade under the area; a baseline chart splits green and red
   at the previous close. Daily and longer charts are measured from their first
-  close, and the chart says which one it used. A live chart changes colour the
-  moment the price crosses the line. Trend lines in a card's table and on a
+  close, and the chart says which one it used; candles stay coloured bar by
+  bar. The chart on an instrument card changes colour the moment the live
+  price crosses the line. Trend lines in a card's table and on a
   live straddle follow the same rule, in light, dark and Analyzer mode.
+- **Numbers the Indian way.** Figures in a card are grouped in lakhs and
+  crores (12,34,567.80), in rupees, and compact amounts read 12.3L and 1.2Cr.
+  A column of prices keeps one number of decimals, at least two (3,071.20
+  beside 2,921.75), percentages two, and quantities none.
 - **Several cards in one answer**, each kept in the order it was drawn.
 - **OpenUI's own design.** Cards are drawn with OpenUI's Intelligent UI
   library: its charts, tables, inputs, drawings and animations as OpenUI ships

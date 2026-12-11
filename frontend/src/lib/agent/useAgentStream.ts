@@ -566,7 +566,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
               ...draft.viz,
               {
                 kind: OPENUI_VIZ,
-                spec: openUiSpec(frame.delta, frame.view),
+                spec: openUiSpec(frame.delta, frame.view, undefined, frame.pages),
                 title: '',
                 source: '',
                 at: draft.content.length,

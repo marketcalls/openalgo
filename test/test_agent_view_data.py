@@ -11,16 +11,17 @@ message that drew the view, and nothing else.
 from __future__ import annotations
 
 import json
+import threading
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from agent_engines_harness import scratch_agent_db, signed_in
+from agent_engines_harness import scratch_agent_db, signed_in, wait_until
 from flask import Blueprint, Flask
 
 from database import agent_db
 from limiter import limiter
-from services.agent import bots, view_connectors, views
+from services.agent import bots, view_connectors, view_reads, views
 from services.agent.mcp import client as mcp_client
 from services.agent.mcp.registry import Connector, McpServerSpec
 from services.agent.tools import SURFACE_CHAT, ToolContext, agno_available
@@ -57,10 +58,11 @@ def chats(monkeypatch, tmp_path, rollover_half_a_day_away):
     import blueprints.agent_views as routes
 
     _session, cleanup = scratch_agent_db(monkeypatch, tmp_path)
+    _platform_is_live(monkeypatch)
     enabled = limiter.enabled
     monkeypatch.setattr(limiter, "enabled", False)
     monkeypatch.setattr(routes, "get_api_key_for_tradingview", lambda user: f"key-{user}")
-    views.clear_cache()
+    view_reads.clear_cache()
     mine, _ = agent_db.create_conversation(ALICE, title="mine")
     theirs, _ = agent_db.create_conversation(BOB, title="theirs")
     quiet_bot, failure = agent_db.create_bot(
@@ -70,9 +72,15 @@ def chats(monkeypatch, tmp_path, rollover_half_a_day_away):
     quiet, _ = agent_db.create_conversation(ALICE, title="quiet", bot_id=quiet_bot["id"])
     assert mine and theirs and quiet
     yield SimpleNamespace(mine=int(mine["id"]), theirs=int(theirs["id"]), quiet=int(quiet["id"]))
-    views.clear_cache()
+    view_reads.clear_cache()
     limiter.enabled = enabled
     cleanup()
+
+
+def _platform_is_live(monkeypatch) -> None:
+    from database import settings_db
+
+    monkeypatch.setattr(settings_db, "get_analyze_mode", lambda: False)
 
 
 @pytest.fixture
@@ -223,11 +231,11 @@ class TestWhatIsRefused:
             api_key="k", surface=SURFACE_CHAT, user_id=ALICE, trading_enabled=False
         )
         bot = bots.builtin()
-        assert views.read(context, bot, "quotes", INFY).cached is False
+        assert view_reads.read(context, bot, "quotes", INFY).cached is False
 
         notes_only = replaced(bot, toolkits=frozenset({"memory"}))
         with pytest.raises(views.ViewRefused) as refused:
-            views.read(context, notes_only, "quotes", INFY)
+            view_reads.read(context, notes_only, "quotes", INFY)
 
         assert refused.value.state == "off"
         assert len(quotes) == 1
@@ -340,6 +348,7 @@ LISTED = [
 
 @pytest.fixture
 def screener(monkeypatch):
+    _platform_is_live(monkeypatch)
     holder = SimpleNamespace(connector=_connector(), client=None, switch=True)
     holder.client = FakeClient(
         LISTED,
@@ -435,24 +444,24 @@ class TestAConnectorRead:
 
     def test_a_tool_set_to_ask_first_stops_a_kept_answer_too(self, screener):
         bot = bots.builtin()
-        views.read(_context(user_id=ALICE), bot, "mcp:screener/top_gainers", {})
+        view_reads.read(_context(user_id=ALICE), bot, "mcp:screener/top_gainers", {})
         screener.connector = _connector(default_permission="ask")
 
         with pytest.raises(views.ViewRefused) as refused:
-            views.read(_context(user_id=ALICE), bot, "mcp:screener/top_gainers", {})
+            view_reads.read(_context(user_id=ALICE), bot, "mcp:screener/top_gainers", {})
 
         assert refused.value.status == 403
         assert len(screener.client.calls) == 1
-        views.clear_cache()
+        view_reads.clear_cache()
 
     def test_a_connector_read_is_cached_per_user_and_bot(self, screener):
         bot = bots.builtin()
-        first = views.read(_context(user_id=ALICE), bot, "mcp:screener/top_gainers", {})
-        second = views.read(_context(user_id=ALICE), bot, "mcp:screener/top_gainers", None)
-        other = views.read(_context(user_id=BOB), bot, "mcp:screener/top_gainers", {})
+        first = view_reads.read(_context(user_id=ALICE), bot, "mcp:screener/top_gainers", {})
+        second = view_reads.read(_context(user_id=ALICE), bot, "mcp:screener/top_gainers", None)
+        other = view_reads.read(_context(user_id=BOB), bot, "mcp:screener/top_gainers", {})
         assert (first.cached, second.cached, other.cached) == (False, True, False)
         assert len(screener.client.calls) == 2
-        views.clear_cache()
+        view_reads.clear_cache()
 
     @pytest.mark.parametrize(
         "name", ["mcp:screener", "mcp:/top_gainers", "mcp:Screener/top_gainers", "mcp:a/b/c"]
@@ -491,15 +500,21 @@ def _put_state(client, chat: int, view: str, state: Any):
     return client.put(f"/agent/api/views/{chat}/{view}/state", json={"state": state})
 
 
-def _drawn(chat: int) -> int:
+def _drawn(chat: int, *views_drawn: str) -> int:
     row, failure = agent_db.add_message(
         chat,
         "assistant",
         "Here is the view.",
-        notices=[{"type": "ui", "content": "root = Col([])", "view": VIEW_ID}],
+        notices=[
+            {"type": "ui", "content": "root = Col([])", "view": view}
+            for view in views_drawn or (VIEW_ID,)
+        ],
     )
     assert row is not None, failure
     return int(row["id"])
+
+
+OTHER_VIEW = "abcdefabcdef"
 
 
 class TestAViewKeepsItsPickedValues:
@@ -528,7 +543,6 @@ class TestAViewKeepsItsPickedValues:
             {"$tf": {"nested": 1}},
             {"$tf": ["5m"]},
             {"$tf": "x" * 201},
-            {f"$k{index}": 1 for index in range(25)},
             "5m",
         ],
     )
@@ -536,6 +550,61 @@ class TestAViewKeepsItsPickedValues:
         _drawn(chats.mine)
         answer = _put_state(signed_in(_app(), ALICE), chats.mine, VIEW_ID, state)
         assert answer.status_code == 400
+
+    def test_up_to_48_values_are_kept_and_more_are_refused_in_words(self, chats):
+        _drawn(chats.mine)
+        client = signed_in(_app(), ALICE)
+        kept = _put_state(client, chats.mine, VIEW_ID, {f"$k{index}": 1 for index in range(48)})
+        refused = _put_state(client, chats.mine, VIEW_ID, {f"$k{index}": 1 for index in range(49)})
+
+        assert kept.status_code == 200
+        assert refused.status_code == 400
+        assert refused.get_json()["message"] == "A view keeps at most 48 picked values."
+        assert len(agent_db.turn_rows(chats.mine)[-1]["notices"][0]["state"]) == 48
+
+    def test_a_view_drawn_many_replies_ago_is_still_found(self, chats):
+        _drawn(chats.mine)
+        for index in range(201):
+            row, failure = agent_db.add_message(chats.mine, "assistant", f"Reply {index}.")
+            assert row is not None, failure
+
+        answer = _put_state(signed_in(_app(), ALICE), chats.mine, VIEW_ID, {"$tf": "5m"})
+
+        assert answer.status_code == 200
+
+    def test_a_view_id_written_in_a_reply_is_not_a_drawn_view(self, chats):
+        row, failure = agent_db.add_message(
+            chats.mine, "assistant", "x", notices=[{"type": "viz", "title": VIEW_ID}]
+        )
+        assert row is not None, failure
+        answer = _put_state(signed_in(_app(), ALICE), chats.mine, VIEW_ID, {"$tf": "5m"})
+        assert answer.status_code == 404
+
+    def test_two_views_of_one_message_saved_at_once_both_keep_their_values(
+        self, chats, monkeypatch
+    ):
+        _drawn(chats.mine, VIEW_ID, OTHER_VIEW)
+        writers = agent_db._view_state_writers
+        main = threading.current_thread()
+        real_commit = agent_db.db_session.commit
+        rival = threading.Thread(
+            target=lambda: _save_then_close(chats.mine, OTHER_VIEW, {"$tf": "15m"})
+        )
+
+        def commit_after_a_rival_save() -> None:
+            if threading.current_thread() is main and rival.ident is None:
+                rival.start()
+                assert wait_until(
+                    lambda: not rival.is_alive() or _writers_on(writers, chats.mine) == 2, 10
+                )
+            real_commit()
+
+        monkeypatch.setattr(agent_db.db_session, "commit", commit_after_a_rival_save)
+        assert agent_db.save_view_state(chats.mine, VIEW_ID, {"$tf": "5m"})
+        rival.join(10)
+
+        notices = agent_db.turn_rows(chats.mine)[-1]["notices"]
+        assert [entry.get("state") for entry in notices] == [{"$tf": "5m"}, {"$tf": "15m"}]
 
     @pytest.mark.parametrize("view", ["ABCDEF012345", "0123", "0123456789abc", "../../x"])
     def test_a_view_id_is_twelve_hex_digits(self, chats, view):
@@ -545,8 +614,20 @@ class TestAViewKeepsItsPickedValues:
         assert "state" not in agent_db.turn_rows(chats.mine)[-1]["notices"][0]
 
 
+def _save_then_close(chat: int, view: str, state: dict[str, Any]) -> None:
+    try:
+        assert agent_db.save_view_state(chat, view, state)
+    finally:
+        agent_db.db_session.remove()
+
+
+def _writers_on(writers: Any, chat: int) -> int:
+    entry = writers._entries.get(chat)
+    return entry.refs if entry is not None else 0
+
+
 def test_the_answer_size_is_capped():
     with pytest.raises(views.ViewRefused) as refused:
-        views._answer({"rows": ["x" * 1000] * 500}, "Quote")
+        view_reads._answer({"rows": ["x" * 1000] * 500}, "Quote")
     assert refused.value.status == 413
-    assert json.dumps(views._answer({"rows": [1]}, "Quote").data) == '{"rows": [1]}'
+    assert json.dumps(view_reads._answer({"rows": [1]}, "Quote").data) == '{"rows": [1]}'

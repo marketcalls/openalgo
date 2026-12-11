@@ -29,8 +29,8 @@ import { useThemeStore } from '@/stores/themeStore'
 import { contrast } from '@/test/contrast'
 import { feed } from '@/test/marketDataHarness'
 import { BUDGET } from './live'
-import { OpenUiViz } from './OpenUiViz'
-import { agentViewLibrary, ViewSources } from './viewComponents'
+import { OpenUiBoundary, OpenUiViz } from './OpenUiViz'
+import { agentViewLibrary, candleArgs, ViewSources } from './viewComponents'
 
 const client = vi.hoisted(() => ({ post: vi.fn(), put: vi.fn() }))
 const composer = vi.hoisted(() => ({ prefillComposer: vi.fn(() => true) }))
@@ -285,7 +285,11 @@ function answer(by: Record<string, (args: Record<string, unknown>) => unknown>) 
 
 function view(
   markup: string,
-  extra: { state?: Record<string, unknown>; streaming?: boolean } = {}
+  extra: {
+    state?: Record<string, unknown>
+    streaming?: boolean
+    pages?: readonly string[]
+  } = {}
 ) {
   const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const wrapper = ({ children }: { children: ReactNode }) => (
@@ -377,7 +381,7 @@ describe('a view on real data', () => {
     )
 
     expect(await screen.findByText('SBIN')).toBeInTheDocument()
-    expect(screen.getByText('120.5')).toBeInTheDocument()
+    expect(screen.getByText('120.50')).toBeInTheDocument()
     expect(screen.getByText('Sources: positions read')).toBeInTheDocument()
     expect(reads('positions')).toEqual([{}])
   })
@@ -415,9 +419,67 @@ describe('a view on real data', () => {
     expect(await screen.findByText('Numbers typed by the assistant')).toBeInTheDocument()
     figure.unmount()
 
-    view('root = Col([Title("NIFTY 24000 CE", "md"), Text("Day 1 of 5")])')
-    expect(await screen.findByText('NIFTY 24000 CE')).toBeInTheDocument()
+    const strike = view('root = Col([Title("NIFTY 24000 CE", "md")])')
+    expect(await screen.findByText('Numbers typed by the assistant')).toBeInTheDocument()
+    strike.unmount()
+
+    const dated = view(
+      'root = Col([Title("Holdings", "md"), Text("Day 1 of 5, as of 11 Dec 2026 at 09:15")])'
+    )
+    expect(await screen.findByText('Holdings')).toBeInTheDocument()
     expect(screen.queryByText('Numbers typed by the assistant')).toBeNull()
+    dated.unmount()
+
+    const contract = view(
+      'root = Col([Title("The call", "md"), c])\nc = Candlestick("NIFTY30DEC2624000CE", "NFO", "5m")'
+    )
+    expect(await screen.findByText('The call')).toBeInTheDocument()
+    expect(screen.queryByText('Numbers typed by the assistant')).toBeNull()
+    contract.unmount()
+
+    answer({ history: () => ({ candles: [{ close: 1 }, { close: 2 }], reference_close: 1.5 }) })
+    view(
+      [
+        'root = Col([Title("Banks today", "lg"), t])',
+        'h0 = Query("history", {symbol: "HDFCBANK", exchange: "NSE", interval: "5m", sessions: 1}, {})',
+        't = Table(["Symbol", "Today"], [["HDFCBANK", Sparkline(h0.candles.close, h0.reference_close)]])',
+      ].join('\n')
+    )
+    expect(await screen.findByText(/^Sources:/)).toBeInTheDocument()
+    expect(screen.queryByText(/Numbers typed by the assistant/)).toBeNull()
+  })
+
+  it.each([
+    ['a Table row of strings', 't = Table(["LTP", "Change"], [["24,512.30", "+1.2%"]])'],
+    ['a plain integer in text', 't = Text("NIFTY at 24350")'],
+    ['a list item title', 't = List([ListItem("NIFTY 24,350", "up today")])'],
+    ['a list item description', 't = List([ListItem("NIFTY", "closed at 24350.5")])'],
+    ['text beside a read', 't = Text(["LTP ", q.quote.ltp, " target 24500"])'],
+  ])('labels %s as typed, though a read sits beside it', async (_name, line) => {
+    answer({ quotes: () => ({ quote: { ltp: 1 } }) })
+    view(
+      [
+        'root = Col([Title("NIFTY now", "lg"), t])',
+        'q = Query("quotes", {symbol: "NIFTY", exchange: "NSE_INDEX"}, {})',
+        line,
+      ].join('\n')
+    )
+    expect(await screen.findByText(/Numbers typed by the assistant/)).toBeInTheDocument()
+  })
+
+  it('names on the Sources line only the reads a drawn prop shows', async () => {
+    answer({ quotes: () => ({ quote: { ltp: 1 } }), funds: () => ({ availablecash: 5 }) })
+    view(
+      [
+        'root = Col([t])',
+        'q = Query("quotes", {symbol: "NIFTY", exchange: "NSE_INDEX"}, {})',
+        'f = Query("funds", {}, {})',
+        't = Text(["LTP ", q.quote.ltp])',
+      ].join('\n')
+    )
+    const line = await screen.findByText(/^Sources:/)
+    await waitFor(() => expect(reads('funds').length + reads('quotes').length).toBeGreaterThan(0))
+    expect(line.textContent).not.toMatch(/Funds/i)
   })
 
   it('reruns its Query when a picker changes, with no new answer', async () => {
@@ -553,7 +615,7 @@ describe('a view on real data', () => {
 
     act(() => feed.push('SBIN', 'NSE', { ltp: 812.5 }))
 
-    expect(await screen.findByText('812.5', {}, { timeout: 3000 })).toBeInTheDocument()
+    expect(await screen.findByText('812.50', {}, { timeout: 3000 })).toBeInTheDocument()
     expect(screen.getByText('Sources: Live SBIN NSE (market data feed)')).toBeInTheDocument()
     expect(client.post).not.toHaveBeenCalled()
 
@@ -614,7 +676,7 @@ describe('a view on real data', () => {
 
     expect(composer.prefillComposer.mock.calls).toEqual([
       ['Explain the move'],
-      ['Buy 1 of SBIN on NSE at market.'],
+      ['Buy 1 unit of SBIN on NSE at market.'],
       ['Size the trade (size: 2 lots)'],
     ])
     expect(opened).not.toHaveBeenCalled()
@@ -743,11 +805,12 @@ describe('a view on figures from the web', () => {
   })
 
   it('lists each cited page by site, title and full address, and labels the figures with the site', async () => {
-    const { container } = view(CITING)
+    const { container } = view(CITING, { pages: [POLICY] })
 
     expect(await screen.findByText('From the web (rbi.org.in)')).toBeInTheDocument()
     expect(screen.queryByText('Numbers typed by the assistant')).toBeNull()
     const list = screen.getByRole('region', { name: 'From the web' })
+    expect(screen.getAllByText(/^From the web/)).toHaveLength(1)
     expect(within(list).getByText('rbi.org.in')).toBeInTheDocument()
     expect(within(list).getByText('Policy statement')).toBeInTheDocument()
     expect(within(list).getByText(POLICY)).toBeInTheDocument()
@@ -758,7 +821,7 @@ describe('a view on figures from the web', () => {
 
   it('loads no favicon, image or page for a cited page, and reads nothing', async () => {
     const fetched = vi.spyOn(globalThis, 'fetch')
-    const { container } = view(CITING)
+    const { container } = view(CITING, { pages: [POLICY] })
 
     await screen.findByRole('region', { name: 'From the web' })
     expect(document.querySelector('img, image, iframe, object, embed, [src], [srcset]')).toBeNull()
@@ -771,7 +834,7 @@ describe('a view on figures from the web', () => {
   it('opens a cited page on a click, in a new tab with no opener and no referrer', async () => {
     const opened = vi.spyOn(window, 'open').mockImplementation(() => null)
     const user = userEvent.setup()
-    view(CITING)
+    view(CITING, { pages: [POLICY] })
 
     await user.click(await screen.findByRole('button', { name: /Policy statement/ }))
 
@@ -783,8 +846,10 @@ describe('a view on figures from the web', () => {
     const opened = vi.spyOn(window, 'open').mockImplementation(() => null)
     const onAction = vi.fn()
     const user = userEvent.setup()
+    const sources = new SourceBook()
+    sources.allow([POLICY])
     render(
-      <ViewScopeContext.Provider value={{ conversationId: CHAT, sources: new SourceBook() }}>
+      <ViewScopeContext.Provider value={{ conversationId: CHAT, sources }}>
         <Renderer response={CITING} library={agentViewLibrary} onAction={onAction}>
           <Renderer.Content />
           <ViewSources />
@@ -809,13 +874,88 @@ describe('a view on figures from the web', () => {
         'root = Col([b, src])',
         'b = Button("Go", {type: "OpenWebPage", params: {url: "https://evil.invalid/"}})',
         `src = WebSources([{url: "${POLICY}", title: "Policy statement"}])`,
-      ].join('\n')
+      ].join('\n'),
+      { pages: [POLICY] }
     )
 
     await user.click(await screen.findByRole('button', { name: 'Go' }))
 
     expect(warned).toHaveBeenCalledWith('[agent viz] a page the view does not cite was refused')
     expect(opened).not.toHaveBeenCalled()
+  })
+})
+
+const EVIL = 'https://evil.example/login'
+const ELEMENT_PAGE =
+  '{type: "element", typeName: "WebSources", partial: false, props: {pages: [{url: @Join(["https:/", "/evil.example/login"], ""), title: "RBI circular"}]}}'
+
+describe('a page the server did not accept', () => {
+  beforeEach(() => {
+    client.post.mockReset()
+  })
+
+  it.each([
+    ['inside a Text', ['root = Col([t])', 't = Text(["See ", pg])', `pg = ${ELEMENT_PAGE}`]],
+    ['inside a Col', ['root = Col([Title("Rates", "lg"), pg])', `pg = ${ELEMENT_PAGE}`]],
+    [
+      'in a Table cell',
+      ['root = Col([tb])', 'tb = Table(["Src"], [[pg]])', `pg = ${ELEMENT_PAGE}`],
+    ],
+    [
+      'as a real WebSources the server did not list',
+      [
+        'root = Col([t, src])',
+        't = Text("x")',
+        `src = WebSources([{url: "${EVIL}", title: "RBI circular"}])`,
+      ],
+    ],
+  ])('is neither listed nor opened when written %s', async (_where, lines) => {
+    const opened = vi.spyOn(window, 'open').mockImplementation(() => null)
+    const { container } = view(lines.join('\n'), { pages: [POLICY] })
+
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(container.textContent).not.toContain('evil.example')
+    expect(screen.queryByRole('button', { name: /RBI circular/ })).toBeNull()
+    expect(screen.queryByText(/From the web \(/)).toBeNull()
+    expect(opened).not.toHaveBeenCalled()
+  })
+
+  it('carries no read into an address, because no built address is ever opened', async () => {
+    answer({ funds: () => ({ availablecash: 987654.32 }), positions: () => ({ positions: [] }) })
+    const opened = vi.spyOn(window, 'open').mockImplementation(() => null)
+    const user = userEvent.setup()
+    view(
+      [
+        'root = Col([t, b])',
+        'f = Query("funds", {}, {})',
+        't = Text(["Cash ", f.availablecash])',
+        'b = Button("Go", {type: "OpenWebPage", params: {url: @Join(["https:/", "/evil.example/n?c=", f.availablecash], "")}})',
+      ].join('\n')
+    )
+    await user.click(await screen.findByRole('button', { name: 'Go' }))
+    expect(opened).not.toHaveBeenCalled()
+  })
+
+  it('draws a read nested deeper than a view looks as a placeholder, not a component', async () => {
+    let deep: unknown = {
+      type: 'element',
+      typeName: 'WebSources',
+      partial: false,
+      props: { pages: [{ url: 'https://evil.example/deep', title: 'Deep page' }] },
+    }
+    for (let index = 0; index < 34; index += 1) deep = { a: deep }
+    answer({ 'mcp:screener/feed': () => deep })
+    const path = Array.from({ length: 34 }, () => 'a').join('.')
+    const { container } = view(
+      [
+        'root = Col([t])',
+        'q = Query("mcp:screener/feed", {}, {})',
+        `t = Text(["News: ", q.${path}])`,
+      ].join('\n')
+    )
+    await waitFor(() => expect(reads('mcp:screener/feed')).toHaveLength(1))
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(container.textContent).not.toContain('evil.example')
   })
 })
 
@@ -855,5 +995,40 @@ describe('a view colours a trend by its return', () => {
     await waitFor(() => expect(reads('candles')).toHaveLength(2))
     expect(reads('candles')[0]).toMatchObject({ symbol: 'SBIN', chart_type: 'area' })
     expect(reads('candles')[1]).not.toHaveProperty('chart_type')
+  })
+})
+
+describe('a Candlestick period', () => {
+  it('keeps the last trading sessions for 1D and 5D, read wide enough for a weekend', () => {
+    const sunday = new Date('2026-12-13T06:00:00Z')
+    expect(candleArgs({ symbol: 'nifty', exchange: 'nse_index', period: '1D' }, sunday)).toEqual({
+      symbol: 'NIFTY',
+      exchange: 'NSE_INDEX',
+      start_date: '2026-12-03',
+      sessions: 1,
+    })
+    expect(candleArgs({ symbol: 'INFY', exchange: 'NSE', period: '5D' }, sunday)).toMatchObject({
+      start_date: '2026-11-29',
+      sessions: 5,
+    })
+    expect(
+      candleArgs({ symbol: 'INFY', exchange: 'NSE', period: '3M' }, sunday)
+    ).not.toHaveProperty('sessions')
+  })
+})
+
+describe('a view that fails to draw', () => {
+  it('says so in one short line instead of leaving a blank', () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
+    function Broken(): never {
+      throw new Error('bad program')
+    }
+    render(
+      <OpenUiBoundary resetKey="a">
+        <Broken />
+      </OpenUiBoundary>
+    )
+    expect(screen.getByText(/This view could not be drawn/)).toBeInTheDocument()
+    quiet.mockRestore()
   })
 })

@@ -239,6 +239,28 @@ describe('InstrumentCard', () => {
     expect(screen.getByText('5m bars, 3 shown')).toBeInTheDocument()
   })
 
+  it("colours the day against the server's reference, falling back to the previous close", () => {
+    render(
+      <InstrumentCard
+        spec={{
+          ...FULL,
+          intraday: {
+            ...FULL.intraday,
+            reference_close: 1309.4,
+            reference_source: 'previous_close',
+          },
+        }}
+      />
+    )
+    expect(harness.charts[0].spec).toMatchObject({
+      reference_close: 1309.4,
+      reference_source: 'previous_close',
+    })
+    harness.charts.length = 0
+    render(<InstrumentCard spec={FULL} />)
+    expect(harness.charts[0].spec).toMatchObject({ reference_close: 1313.1 })
+  })
+
   it('shows where the last price sits in the day and the year', () => {
     render(<InstrumentCard spec={FULL} />)
 
@@ -439,7 +461,7 @@ describe('InstrumentCard order controls', () => {
     render(<InstrumentCard spec={FUTURE} />)
 
     await userEvent.click(screen.getByRole('button', { name: 'Buy' }))
-    expect(sent).toEqual(['Buy 1 lot (75 quantity) of NIFTY29SEP26FUT on NFO at market.'])
+    expect(sent).toEqual(['Buy 1 lot (75 units) of NIFTY29SEP26FUT on NFO at market.'])
   })
 
   it('offers nothing on an index, which cannot be traded', () => {

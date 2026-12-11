@@ -907,6 +907,25 @@ class TestWebSearch:
         assert mounted._pages.has("https://www.nseindia.com/market-data/52-week-high-equity-market")
         assert len(mounted._pages) == 1, "a search result with a domain and no URL is not a page"
 
+    def test_a_view_may_cite_the_page_codex_opened_and_not_one_it_only_searched(
+        self, engines, mounted
+    ):
+        from agno.exceptions import RetryAgentRun
+
+        from services.agent.tools.openui import check_markup
+
+        set_knobs(engines.home, "codex", turn="web-searched")
+        play(request(bridge=mounted, web=True))
+
+        def cites(url: str) -> str:
+            return f'root = Col([s])\ns = WebSources([{{url: "{url}", title: "NSE"}}])'
+
+        opened = "https://www.nseindia.com/market-data/52-week-high-equity-market"
+        assert check_markup(cites(opened), mounted._pages).entry is not None
+        with pytest.raises(RetryAgentRun) as caught:
+            check_markup(cites("https://www.nseindia.com/"), mounted._pages)
+        assert "Open the page, then cite the address you opened" in str(caught.value)
+
     def test_codex_runs_behind_the_guard_with_live_search(self, engines, mounted):
         set_knobs(engines.home, "codex", turn="happy")
 

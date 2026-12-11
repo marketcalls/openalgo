@@ -66,10 +66,38 @@ class TestTheTurnKeepsEachView:
         assert sum(entry["type"] == "ui" for entry in kept) == MAX_STORED_VIEWS
         assert sum(entry["type"] == "viz" for entry in kept) == MAX_STORED_VIZ
 
+    def test_the_pages_a_view_cites_are_kept_with_it(self):
+        page = "https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=61234"
+        recorder = self._recorder()
+        recorder.observe({**_ui("dddddddddddd"), "pages": [page, 7, None]})
+        recorder.observe({**_ui("eeeeeeeeeeee"), "pages": []})
+        recorder.observe({**_ui("ffffffffffff"), "pages": "not a list"})
+
+        kept = [entry for entry in recorder.sidecar() if entry["type"] == "ui"]
+
+        assert kept[0] == {
+            "type": "ui",
+            "content": 'root = Col([Text("x")])',
+            "view": "dddddddddddd",
+            "pages": [page],
+        }
+        assert "pages" not in kept[1] and "pages" not in kept[2]
+
     def test_a_turn_that_only_drew_a_view_is_worth_keeping(self):
         recorder = self._recorder()
         recorder.observe(_ui("cccccccccccc"))
         assert recorder.has_content()
+
+    def test_the_answer_after_a_message_sent_mid_answer_keeps_only_its_own_views(self):
+        recorder = self._recorder()
+        recorder.observe(_ui("aaaaaaaaaaaa"))
+        recorder.observe(_viz())
+
+        recorder.restart()
+        recorder.observe(_ui("bbbbbbbbbbbb"))
+
+        kept = [entry for entry in recorder.sidecar() if entry["type"] in ("ui", "viz")]
+        assert [entry.get("view") for entry in kept] == ["bbbbbbbbbbbb"]
 
 
 class FakeMessenger:

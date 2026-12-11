@@ -159,11 +159,7 @@ describe('useAgentStream visualizations', () => {
 
   it('closes an open markup block when a chart is drawn between two of them', async () => {
     const assistant = await runTurn(
-      START +
-        ui('root = Col([a])') +
-        viz('plotly', { engine: '2d' }) +
-        ui('root = Col([b])') +
-        DONE
+      START + ui('root = Col([a])') + viz('plotly', { engine: '2d' }) + ui('root = Col([b])') + DONE
     )
 
     expect(assistant.viz.map((item) => item.kind)).toEqual([OPENUI_VIZ, 'plotly', OPENUI_VIZ])

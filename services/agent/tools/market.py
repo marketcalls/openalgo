@@ -75,6 +75,7 @@ from services.agent.tools.base import (
     invalid_argument,
     json_safe,
 )
+from services.agent.tools.trading_sessions import last_sessions, session_count
 from services.indicator_service import MAX_HISTORY_CALENDAR_DAYS, calendar_days_for_bars
 from utils.constants import VALID_EXCHANGES
 from utils.logging import get_logger
@@ -1519,6 +1520,7 @@ class MarketToolkit(OpenAlgoToolkit):
         start_date: str | None = None,
         end_date: str | None = None,
         source: str = "api",
+        sessions: int | None = None,
     ) -> str:
         """Fetch historical candles for one instrument.
 
@@ -1556,6 +1558,9 @@ class MarketToolkit(OpenAlgoToolkit):
                 reads the local Historify store, which only holds what the
                 operator has already downloaded and answers with a download
                 instruction when it holds nothing for the request.
+            sessions: Keep only the last this many trading sessions of the
+                range, 1 to 60, before the summary is taken. The last week of
+                dates with ``sessions`` 1 is the latest session that traded.
 
         Returns:
             JSON carrying ``summary`` (first open, last close, highest high,
@@ -1574,6 +1579,7 @@ class MarketToolkit(OpenAlgoToolkit):
         # are rolled up, so the default range is sized in weeks or months.
         interval = rollup or fetched
         start, end = history_range(interval, start_date, end_date)
+        kept_sessions = session_count(sessions)
 
         response = self.service_call(
             history_service.get_history,
@@ -1592,6 +1598,11 @@ class MarketToolkit(OpenAlgoToolkit):
         columns = candle_columns(records[0]) if records else {}
         if rollup:
             records = roll_up_candles(records, columns, rollup)
+        if kept_sessions is not None:
+            time_key = columns.get("timestamp", "")
+            records = last_sessions(
+                records, kept_sessions, lambda row: epoch_seconds(row.get(time_key))
+            )
         total = len(records)
         summary = summarise_candles(records, columns)
 
@@ -1661,6 +1672,10 @@ class MarketToolkit(OpenAlgoToolkit):
             if self._intervals.error:
                 payload["error"] = self._intervals.error
         return self._wrapped("get_intervals", payload)
+
+    def daily_spelling(self) -> str:
+        """The connected broker's spelling of the daily interval."""
+        return daily_interval(self._intervals.accepted())
 
     # -- argument handling ---------------------------------------------------
 

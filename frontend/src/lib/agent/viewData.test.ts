@@ -10,12 +10,17 @@ import {
   inert,
   keptState,
   LiveFields,
+  liveShape,
+  MAX_CHAT_LIVE_FIELDS,
+  MAX_INERT_DEPTH,
   MAX_LIVE_FIELDS,
   readView,
   SourceBook,
   saveViewState,
   UNREAD_RELEASE_MS,
+  VIEW_REGISTRY,
   ViewReadError,
+  ViewVisibility,
   viewToolProvider,
 } from './viewData'
 
@@ -103,6 +108,13 @@ describe('inert', () => {
       type: 'stock',
       rows: [{ symbol: 'SBIN' }],
     })
+  })
+
+  it('shows anything nested deeper than a view looks as a placeholder', () => {
+    let deep: unknown = { type: 'element', typeName: 'WebSources', props: {} }
+    for (let index = 0; index <= MAX_INERT_DEPTH + 1; index += 1) deep = { a: deep }
+    expect(JSON.stringify(inert(deep))).not.toContain('"type":"element"')
+    expect(JSON.stringify(inert(deep))).toContain('nested too deep to show')
   })
 })
 
@@ -232,6 +244,91 @@ describe('live fields', () => {
   it('refuse a read that names no instrument', () => {
     expect(() => new LiveFields().read('live_quote', { symbol: 'SBIN' })).toThrow(ViewReadError)
   })
+
+  it('share one budget across the views of a chat', () => {
+    const views = [new LiveFields(11), new LiveFields(11), new LiveFields(11)]
+    for (let index = 0; index < MAX_CHAT_LIVE_FIELDS; index += 1) {
+      views[index % 3].read('live_ltp', { symbol: `C${index}`, exchange: 'NSE' })
+    }
+    expect(() => views[0].read('live_ltp', { symbol: 'MORE', exchange: 'NSE' })).toThrow(
+      /A chat follows at most 50 instruments live/
+    )
+    expect(new LiveFields(12).read('live_ltp', { symbol: 'MORE', exchange: 'NSE' })).toMatchObject({
+      symbol: 'MORE',
+    })
+    views[1].release()
+    expect(views[0].read('live_ltp', { symbol: 'MORE', exchange: 'NSE' })).toMatchObject({
+      symbol: 'MORE',
+    })
+    for (const view of views) view.release()
+  })
+
+  it.each(
+    VIEW_REGISTRY.views.filter((view) => view.served === 'browser').map((view) => [view.name])
+  )('answer %s with every field its outline names', (name) => {
+    const cached = {
+      data: {
+        ltp: 1,
+        open: 1,
+        high: 1,
+        low: 1,
+        close: 1,
+        volume: 1,
+        change: 1,
+        change_percent: 1,
+        bid_price: 1,
+        ask_price: 1,
+        depth: { buy: [], sell: [] },
+      },
+      lastUpdate: 1,
+      updateSource: 'websocket',
+    }
+    const entry = VIEW_REGISTRY.views.find((view) => view.name === name)
+    const outline = Object.keys(
+      (entry?.outputSchema as { properties?: Record<string, unknown> } | undefined)?.properties ??
+        {}
+    )
+    const shaped = liveShape(name, 'SBIN', 'NSE', cached as never)
+    expect(outline.length).toBeGreaterThan(0)
+    expect(Object.keys(shaped)).toEqual(expect.arrayContaining(outline))
+  })
+})
+
+describe('reads off screen', () => {
+  it('wait until the view is on screen, and a closed view reads nothing', async () => {
+    client.post.mockResolvedValue({
+      data: { status: 'success', data: { rows: [] }, source: 'Holdings', as_of: 1, cached: false },
+    })
+    const visibility = new ViewVisibility()
+    visibility.set(false)
+    const provider = viewToolProvider(7, new LiveFields(), new SourceBook(), visibility)
+
+    const read = provider.callTool({ name: 'holdings', arguments: {} })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(client.post).not.toHaveBeenCalled()
+
+    visibility.set(true)
+    await read
+    expect(client.post).toHaveBeenCalledTimes(1)
+
+    visibility.set(false)
+    const never = provider.callTool({ name: 'funds', arguments: {} })
+    visibility.close()
+    await never
+    expect(client.post).toHaveBeenCalledTimes(1)
+  })
+
+  it('share one read when two Queries ask the same thing at once', async () => {
+    client.post.mockResolvedValue({
+      data: { status: 'success', data: { rows: [] }, source: 'Holdings', as_of: 1, cached: false },
+    })
+    const provider = viewToolProvider(7, new LiveFields(), new SourceBook())
+    await Promise.all([
+      provider.callTool({ name: 'holdings', arguments: {} }),
+      provider.callTool({ name: 'holdings', arguments: {} }),
+    ])
+    expect(client.post).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('picked values', () => {
@@ -243,11 +340,22 @@ describe('picked values', () => {
 
   it('are put on the view in its chat', async () => {
     client.put.mockResolvedValue({ data: { status: 'success' } })
-    expect(await saveViewState(7, '0123456789ab', { $tf: '5m' })).toBe(true)
+    expect(await saveViewState(7, '0123456789ab', { $tf: '5m' })).toEqual({ kept: true })
     expect(client.put).toHaveBeenCalledWith('/agent/api/views/7/0123456789ab/state', {
       state: { $tf: '5m' },
     })
     client.put.mockRejectedValue(refusal(404, {}))
-    expect(await saveViewState(7, '0123456789ab', { $tf: '5m' })).toBe(false)
+    expect(await saveViewState(7, '0123456789ab', { $tf: '5m' })).toEqual({
+      kept: false,
+      retry: true,
+    })
+    client.put.mockRejectedValue(
+      refusal(400, { message: 'A view keeps at most 48 picked values.' })
+    )
+    expect(await saveViewState(7, '0123456789ab', { $tf: '5m' })).toEqual({
+      kept: false,
+      retry: false,
+      message: 'A view keeps at most 48 picked values.',
+    })
   })
 })

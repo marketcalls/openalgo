@@ -20,13 +20,17 @@ What this file refuses, so the model can fix it in one retry
 
 * **No entry.** A program must begin ``root = Col(...)``; without an entry it
   renders nothing at all.
+* **A component written as an object literal**, ``{type: "element",
+  typeName: ...}``. The renderer draws such a value as the component it names,
+  so ``WebSources`` written that way would skip every check below.
 * **A URL outside ``WebSources``.** Markdown in a card can carry a link or an
   image, and a fetched URL is how data leaves the machine. Tool output reaches
   the model, so it is exposed to exactly the injection that would aim one.
 * **A ``WebSources`` page no web step of this turn returned or opened**
   (:mod:`services.agent.web_sources`), or one that is not a plain http or
-  https address. A view never fetches a page; a cited one opens only when the
-  trader clicks it.
+  https address on the public web. A view never fetches a page; a cited one
+  opens only when the trader clicks it, and only an address the ``ui`` frame's
+  ``pages`` lists.
 * **HTML, a script or data URL, a link or an event handler inside a
   string.** The library draws strings as text and its ``Svg`` shapes take no
   link, script or event, so a drawing holds shapes and words only.
@@ -42,10 +46,13 @@ What this file refuses, so the model can fix it in one retry
   :data:`services.agent.views.MIN_REFRESH_SECONDS`.
 * **A reference to a name that is never defined**, which draws as a hole.
 
+* **A program nested deeper than the reader follows**
+  (:data:`services.agent.openui_lang.MAX_DEPTH`).
+
 Nothing here mutates anything, so the tool needs no confirmation and writes no
 audit row. The program goes on the run's sink as one
-:class:`~services.agent.frames.Ui` frame with its own view id; the model gets a
-line back.
+:class:`~services.agent.frames.Ui` frame with its own view id and the pages it
+cites; the model gets a line back.
 """
 
 from __future__ import annotations
@@ -69,7 +76,14 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 
 logger = get_logger(__name__)
 
-__all__ = ["COMPONENTS_DOC", "MAX_MARKUP_CHARS", "OpenUiToolkit", "check_markup", "library"]
+__all__ = [
+    "COMPONENTS_DOC",
+    "MAX_MARKUP_CHARS",
+    "OpenUiToolkit",
+    "check_markup",
+    "cited_pages",
+    "library",
+]
 
 #: Longest markup one call may render. A card, a table and a couple of charts
 #: come to a few thousand characters; well past this is a runaway string rather
@@ -160,6 +174,13 @@ def check_markup(text: str, pages: web_sources.WebPageLog | None = None) -> open
         actions=known["actions"],
     )
     codes = {code for code, _ in program.errors}
+    if "too-deep" in codes:
+        _refuse(
+            f"it nests its parts, or chains names that read the next one, more than "
+            f"{openui_lang.MAX_DEPTH} levels deep",
+            "Write a flatter view: fewer layers inside each other, and each name read "
+            "directly by the component that shows it.",
+        )
     if "parse-failed" in codes or not program.statements:
         if _URL.search(text):
             _refuse_url()
@@ -167,6 +188,7 @@ def check_markup(text: str, pages: web_sources.WebPageLog | None = None) -> open
             "it is not an OpenUI Lang program",
             f"Call {UI_GUIDE_TOOL} with topic openui and write the program the way it shows.",
         )
+    _check_element_literals(program)
     cited, cited_nodes = _web_citations(program)
     _check_urls(text, program, cited, cited_nodes)
     if "no-root" in codes:
@@ -191,6 +213,27 @@ def check_markup(text: str, pages: web_sources.WebPageLog | None = None) -> open
             "Define every name you use, once, outside any cycle.",
         )
     return program
+
+
+def cited_pages(program: openui_lang.Program) -> list[str]:
+    """The addresses a checked program's ``WebSources`` cite, as written, in order, once each."""
+    urls, _nodes = _web_citations(program)
+    return list(dict.fromkeys(urls))
+
+
+def _check_element_literals(program: openui_lang.Program) -> None:
+    for statement in program.statements.values():
+        for node in openui_lang.walk(statement.value):
+            if not isinstance(node, openui_lang.Obj):
+                continue
+            entries = dict(node.entries)
+            if "typeName" in entries or _constant(entries.get("type")) == "element":
+                _refuse(
+                    'it writes a component as an object literal, {type: "element", '
+                    "typeName: ...}, which would draw it past the checks a component gets",
+                    'Call the component by its name instead, e.g. WebSources([{url: "...", '
+                    'title: "..."}]) or Text("...").',
+                )
 
 
 def _refuse_url() -> NoReturn:
@@ -265,8 +308,8 @@ def _check_cited(cited: list[str], pages: web_sources.WebPageLog | None) -> None
             _refuse(
                 f"its WebSources cites {shown!r}, which no web search or page read of this "
                 "turn returned",
-                "Cite only pages this turn's web search, research or page reads returned, "
-                "each URL exactly as it came back. Search first, or leave the page out.",
+                "Open the page, then cite the address you opened, exactly as written. Or "
+                "leave the page out.",
             )
 
 
@@ -441,8 +484,9 @@ class OpenUiToolkit(OpenAlgoToolkit):
             )
 
         program = check_markup(text, web_sources.log_of(self.context))
+        frame = Ui(delta=text, view=secrets.token_hex(6), pages=tuple(cited_pages(program)))
 
-        drawn = emit_frame(self._sink, tool=_TOOL, frame=Ui(delta=text, view=secrets.token_hex(6)))
+        drawn = emit_frame(self._sink, tool=_TOOL, frame=frame)
         if not drawn:
             return wrap_tool_result(_TOOL, _NO_SINK)
 

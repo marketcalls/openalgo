@@ -60,7 +60,7 @@ export function orderTicketText(params: Record<string, unknown>): string | null 
   const side = params.action === 'BUY' ? 'Buy' : params.action === 'SELL' ? 'Sell' : ''
   const quantity = typeof params.quantity === 'number' ? params.quantity : Number.NaN
   if (!symbol || !exchange || !side || !Number.isFinite(quantity) || quantity <= 0) return null
-  return `${side} ${quantity} of ${symbol} on ${exchange} at market.`
+  return `${side} ${quantity} ${quantity === 1 ? 'unit' : 'units'} of ${symbol} on ${exchange} at market.`
 }
 
 /**

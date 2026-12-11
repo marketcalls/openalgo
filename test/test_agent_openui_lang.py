@@ -1,7 +1,9 @@
 """The server's OpenUI Lang reader agrees with OpenUI's own 1.0 conformance fixtures.
 
 The fixtures under ``test/fixtures/openui_spec`` are copied unchanged from
-OpenUI's ``spec/fixtures/1.0`` at cb7413a6 (MIT, see the LICENSE beside them). Each program
+OpenUI's ``spec/fixtures/1.0`` at cb7413a6 (MIT, see the LICENSE beside them),
+less its ``editing`` cases: a view is always a whole program, so nothing here
+merges an edit reply. Each program
 case is read here and compared on what the reader models: the entry, the
 references that do not resolve, the orphans, the errors it reports, the
 components the entry reaches, the state defaults that are constants, and on the
@@ -27,7 +29,7 @@ CODES = {"no-root", "parse-failed", "unknown-component", "inline-reserved", "unk
 def _cases() -> list[Path]:
     found = []
     for case in sorted(path for path in FIXTURES.glob("*/*") if path.is_dir()):
-        if case.parent.name == "editing" or not (case / "expected.json").exists():
+        if not (case / "expected.json").exists():
             continue
         if (case / "input.oui").exists() or (case / "chunks.json").exists():
             found.append(case)

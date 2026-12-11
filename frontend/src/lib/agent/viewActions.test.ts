@@ -14,10 +14,10 @@ describe('a view action', () => {
   it('fills an order request and never more', () => {
     const params = { symbol: 'nifty30dec2624000ce', exchange: 'nfo', action: 'BUY', quantity: 75 }
     expect(composerTextFor({ type: 'FillOrderTicket', params })).toBe(
-      'Buy 75 of NIFTY30DEC2624000CE on NFO at market.'
+      'Buy 75 units of NIFTY30DEC2624000CE on NFO at market.'
     )
     expect(orderTicketText({ ...params, action: 'SELL', quantity: 1 })).toBe(
-      'Sell 1 of NIFTY30DEC2624000CE on NFO at market.'
+      'Sell 1 unit of NIFTY30DEC2624000CE on NFO at market.'
     )
   })
 

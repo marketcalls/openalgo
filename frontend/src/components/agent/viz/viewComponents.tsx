@@ -17,18 +17,17 @@ import {
   useDataSources,
   useTriggerAction,
 } from '@openuidev/react-lang'
-import { MiniAreaChart, MiniLineChart } from '@openuidev/react-components'
 import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useEffect, useId, useMemo, useSyncExternalStore } from 'react'
-import { useIsDarkTheme } from '@/hooks/useIsDarkTheme'
 import { buildAgentLibrary, type ViewRenderers } from '@/lib/agent/openuiViews'
 import { readView, SourceBook, type SourceEntry, type ViewReadError } from '@/lib/agent/viewData'
-import { useViewScope } from '@/lib/agent/viewScope'
+import { useViewScope, useViewShown } from '@/lib/agent/viewScope'
 import { MARKET_SCOPE_STYLE, viewTokens } from '@/lib/agent/viewTokens'
 import { OPEN_WEB_PAGE, type WebPage, webPage } from '@/lib/agent/webSources'
-import { returnColors, returnTone } from '@/lib/trading/returnTone'
+import { returnTone } from '@/lib/trading/returnTone'
 import { CandleViz } from './CandleViz'
 import { LiveComboCard } from './LiveComboCard'
+import { TrendLine } from './live'
 import { LiveQuotesCard } from './LiveQuotesCard'
 import { PayoffCard } from './PayoffCard'
 
@@ -52,19 +51,35 @@ function nodes(value: unknown): NodeLike[] {
 // ---------------------------------------------------------------------------
 
 /** Props that hold figures: a Chart's or a Sparkline's data, a Table's rows, a Sparkline's reference. */
-const ROW_PROPS = new Set(['data', 'rows', 'reference'])
-/** A figure in text: a decimal, or digits grouped with commas. */
-const FIGURE = /\d\.\d|\d,\d{2}/
+const ROW_PROPS = new Set(['data', 'rows', 'reference', 'value', 'values'])
+/** A figure in text: three digits or more, a decimal, digits grouped with commas, or a percentage. */
+const FIGURE = /\d{3,}|\d\.\d|\d,\d|\d\s*%/
 const STRINGS = /"(?:[^"\\]|\\.)*"/g
+/** Dates and times, which are not figures: 2026-12-11, 11 Dec 2026, Dec 11, 2026, Dec 2026, 09:15. */
+const DATES =
+  /\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}\s+[A-Z][a-z]{2,8}\s+\d{4}\b|\b[A-Z][a-z]{2,8}\s+\d{1,2},?\s+\d{4}\b|\b[A-Z][a-z]{2,8}\s+\d{4}\b|\b\d{1,2}:\d{2}\b/g
 
-function writtenFigure(name: string, text: string): boolean {
-  if (ROW_PROPS.has(name)) return /\d/.test(text.replace(STRINGS, ''))
-  if (name !== 'text') return false
-  return (text.match(STRINGS) ?? []).some((literal) => FIGURE.test(literal))
+/** A contract's trading symbol, e.g. NIFTY30DEC2624000CE or CRUDEOIL19JAN26FUT: a name, not a figure. */
+const CONTRACTS = /\b[A-Z][A-Z0-9&-]*\d{2}[A-Z]{3}\d{2}[0-9.]*(?:CE|PE|FUT)\b/g
+
+function figureIn(literal: string): boolean {
+  return FIGURE.test(literal.replace(DATES, '').replace(CONTRACTS, ''))
+}
+
+/** A number literal in markup, not a digit inside a name such as `h0`. */
+const NUMBER_LITERAL = /(?<![\w$.])\d/
+
+function writtenFigure(name: string, text: string, read: boolean): boolean {
+  if ((text.match(STRINGS) ?? []).some(figureIn)) return true
+  return !read && ROW_PROPS.has(name) && NUMBER_LITERAL.test(text.replace(STRINGS, ''))
 }
 
 /**
  * Whether a figure in the view was written into the markup rather than read.
+ *
+ * A figure written as text counts wherever it is, beside a read or not: in a
+ * Table's rows, a Text, a ListItem's title or description, a Badge. A bare
+ * number counts in a prop that holds figures and reads nothing.
  *
  * @param sources - What `useDataSources` reports.
  */
@@ -72,12 +87,24 @@ export function hasTypedNumbers(sources: DataSources | null): boolean {
   if (!sources) return false
   for (const component of Object.values(sources.components)) {
     for (const [name, prop] of Object.entries(component.props)) {
-      if (prop.queries.length > 0 || prop.state.length > 0) continue
+      const read = prop.queries.length > 0 || prop.state.length > 0
       const written = [prop.expr, ...prop.via.map((step) => sources.formulas[step] ?? '')]
-      if (written.some((text) => writtenFigure(name, text))) return true
+      if (written.some((text) => writtenFigure(name, text, read))) return true
     }
   }
   return false
+}
+
+/** The Queries whose answers some drawn prop shows. */
+export function drawnQueries(sources: DataSources | null): string[] {
+  if (!sources) return []
+  const used = new Set<string>()
+  for (const component of Object.values(sources.components)) {
+    for (const prop of Object.values(component.props)) {
+      for (const query of prop.queries) used.add(query)
+    }
+  }
+  return Object.keys(sources.queries).filter((id) => used.has(id))
 }
 
 export const TYPED_BY_ASSISTANT = 'Numbers typed by the assistant'
@@ -95,6 +122,7 @@ const PAGE_CARD = {
   alignItems: 'flex-start',
   gap: 4,
   width: 220,
+  maxWidth: '100%',
   height: '100%',
   padding: 8,
   border: `1px solid ${viewTokens.border}`,
@@ -119,8 +147,11 @@ const PAGE_LOGO = {
   fontWeight: 600,
 } as const
 
-/** The pages a view cites, in the look of OpenUI's Sources list, each opened by a click. */
-function WebPageList({ pages }: { pages: readonly WebPage[] }) {
+/**
+ * The pages a view cites, in the look of OpenUI's Sources list, each opened by a click.
+ * It names itself only when the line above does not already say "From the web".
+ */
+function WebPageList({ pages, named }: { pages: readonly WebPage[]; named: boolean }) {
   const trigger = useTriggerAction()
   return (
     <section
@@ -128,10 +159,14 @@ function WebPageList({ pages }: { pages: readonly WebPage[] }) {
       data-view-web-pages=""
       style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}
     >
-      <span style={{ color: viewTokens.muted, fontSize: 13, fontWeight: 560 }}>{FROM_THE_WEB}</span>
+      {named ? null : (
+        <span style={{ color: viewTokens.muted, fontSize: 13, fontWeight: 560 }}>
+          {FROM_THE_WEB}
+        </span>
+      )}
       <ul style={{ display: 'flex', flexWrap: 'wrap', gap: 8, margin: 0, padding: 0 }}>
         {pages.map((page) => (
-          <li key={page.url} style={{ listStyle: 'none' }}>
+          <li key={page.url} style={{ listStyle: 'none', maxWidth: '100%' }}>
             <button
               type="button"
               title={page.url}
@@ -174,8 +209,9 @@ export function ViewSources() {
     )
     if (!twin) entries.push(entry)
   }
-  for (const query of Object.values(sources?.queries ?? {})) {
-    if (query.toolName) add(scope.sources.get(SourceBook.key(query.toolName, query.args)))
+  for (const id of drawnQueries(sources)) {
+    const query = sources?.queries[id]
+    if (query?.toolName) add(scope.sources.get(SourceBook.key(query.toolName, query.args)))
   }
   for (const entry of scope.sources.cards()) add(entry)
   const labels = [...new Set(entries.map((entry) => entry.label))]
@@ -209,7 +245,9 @@ export function ViewSources() {
         {labels.length > 0 && typed ? '. ' : null}
         {typed}
       </p>
-      {pages.length > 0 ? <WebPageList pages={pages} /> : null}
+      {pages.length > 0 ? (
+        <WebPageList pages={pages} named={typed.startsWith(FROM_THE_WEB)} />
+      ) : null}
     </div>
   )
 }
@@ -248,12 +286,14 @@ const CARD_STALE_MS: Record<string, number> = {
 
 function useViewCard(view: string, args: Record<string, unknown> | null) {
   const scope = useViewScope()
+  const shown = useViewShown()
   const id = useId()
   const query = useQuery({
     queryKey: ['agent-view-card', scope.conversationId, view, args],
     queryFn: () => readView(scope.conversationId, view, args ?? {}),
-    enabled: args !== null,
+    enabled: args !== null && shown,
     staleTime: CARD_STALE_MS[view] ?? 30_000,
+    refetchOnWindowFocus: false,
     retry: false,
   })
   const label = query.data?.source
@@ -353,14 +393,18 @@ function upper(value: unknown): string {
   return typeof value === 'string' ? value.trim().toUpperCase() : ''
 }
 
+/** Calendar days a period reads back; 1D and 5D read wide enough to hold the sessions they keep. */
 const PERIOD_DAYS: Record<string, number> = {
-  '1D': 1,
-  '5D': 7,
+  '1D': 10,
+  '5D': 14,
   '1M': 31,
   '3M': 92,
   '6M': 183,
   '1Y': 366,
 }
+
+/** Trading sessions a period keeps, so 1D is the last session on a holiday or a weekend too. */
+const PERIOD_SESSIONS: Record<string, number> = { '1D': 1, '5D': 5 }
 
 /**
  * The candle read a Candlestick asks for.
@@ -390,6 +434,8 @@ export function candleArgs(
     const start = new Date(today.getTime() - days * 86_400_000)
     args.start_date = start.toISOString().slice(0, 10)
   }
+  const sessions = typeof props.period === 'string' ? PERIOD_SESSIONS[props.period] : undefined
+  if (sessions) args.sessions = sessions
   if (typeof props.type === 'string' && CHART_TYPES.has(props.type)) args.chart_type = props.type
   return args
 }
@@ -524,17 +570,6 @@ export function citedPages(value: unknown): WebPage[] {
   return out.slice(0, MAX_CITED_PAGES)
 }
 
-const SPARK_POINTS = 6
-
-/** At most `count` of `values`, evenly spaced, always the first and the last. */
-function sampled(values: readonly number[], count: number): number[] {
-  if (values.length <= count) return [...values]
-  return Array.from(
-    { length: count },
-    (_, index) => values[Math.round((index * (values.length - 1)) / (count - 1))]
-  )
-}
-
 /** The finite numbers of a Sparkline's data, oldest first. */
 function sparkValues(value: unknown): number[] {
   return Array.isArray(value)
@@ -545,28 +580,21 @@ function sparkValues(value: unknown): number[] {
 const Sparkline: ComponentRenderer<{ data?: unknown; reference?: unknown; kind?: string }> = ({
   props,
 }) => {
-  const dark = useIsDarkTheme()
   const values = useMemo(() => sparkValues(props.data), [props.data])
   if (values.length < 2) return <CardState>Not enough values for a trend line.</CardState>
   const reference =
     typeof props.reference === 'number' && Number.isFinite(props.reference)
       ? props.reference
       : values[0]
-  const tone = returnTone(values[values.length - 1], reference)
-  const color = returnColors(dark)[tone]
-  // react-components 0.0.6 anchors a mini chart's scale at zero, which flattens
-  // a price, and at 100px draws only the latest 6 points; measured from its own
-  // low and sampled to 6 points from the first to the last, the whole line
-  // keeps its shape.
-  const low = Math.min(...values)
-  const shape = sampled(values, SPARK_POINTS).map((value) => value - low)
   return (
-    <div data-sparkline={tone}>
-      {props.kind === 'line' ? (
-        <MiniLineChart data={shape} lineColor={color} size={100} />
-      ) : (
-        <MiniAreaChart data={shape} areaColor={color} size={100} />
-      )}
+    <div data-sparkline={returnTone(values[values.length - 1], reference)}>
+      <TrendLine
+        values={values}
+        reference={reference}
+        area={props.kind === 'area'}
+        className="w-[100px]"
+        label={`Trend of ${values.length} values`}
+      />
     </div>
   )
 }

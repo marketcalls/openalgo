@@ -2796,8 +2796,9 @@ backend cannot break an older client mid-turn.
   close for an intraday chart (one daily read), the first bar's close for a
   daily one or when the previous close cannot be read, with a notice. The
   browser draws a line or area green at or above it and red below, a baseline
-  split at it, and recolours a live chart in place when the price crosses it
-  (`lib/trading/returnTone.ts`).
+  split at it, and recolours the instrument card's chart in place when the
+  live price crosses it (`lib/trading/returnTone.ts`). Candles stay coloured
+  bar by bar, and the footer says so.
 
 The agent emits UI through a tool rather than in its prose, so ordinary answers
 stay markdown and a visualization is a deliberate act.

@@ -129,6 +129,9 @@ export async function readView(
 
 /** Longest text an object shaped like a component is drawn as. */
 const MAX_INERT_TEXT = 2_000
+/** Deepest level of a read's answer a view sees; anything below is a placeholder. */
+export const MAX_INERT_DEPTH = 32
+const TOO_DEEP = '(nested too deep to show)'
 
 /**
  * Data with every object shaped like an OpenUI element node turned into text.
@@ -140,7 +143,8 @@ const MAX_INERT_TEXT = 2_000
  * object is drawn as its JSON text instead.
  */
 export function inert(value: unknown, depth = 0): unknown {
-  if (depth > 32 || value === null || typeof value !== 'object') return value
+  if (value === null || typeof value !== 'object') return value
+  if (depth > MAX_INERT_DEPTH) return TOO_DEEP
   if (Array.isArray(value)) return value.map((item) => inert(item, depth + 1))
   const record = value as Record<string, unknown>
   if (record.type === 'element') return JSON.stringify(record).slice(0, MAX_INERT_TEXT)
@@ -166,7 +170,11 @@ function text(value: unknown): string {
   return typeof value === 'string' ? value.trim().toUpperCase() : ''
 }
 
-function liveShape(name: string, symbol: string, exchange: string, cached: SymbolData) {
+/**
+ * One live field as a view reads it. Its keys are the registry outline's for
+ * that field (`services/agent/views.py`), which a test holds them to.
+ */
+export function liveShape(name: string, symbol: string, exchange: string, cached: SymbolData) {
   const data: MarketData = cached.data
   const base = {
     symbol,
@@ -175,7 +183,9 @@ function liveShape(name: string, symbol: string, exchange: string, cached: Symbo
     as_of: cached.lastUpdate ?? null,
     from: cached.updateSource ?? null,
   }
-  if (name === 'live_ltp') return base
+  if (name === 'live_ltp') {
+    return { ...base, change: data.change ?? null, change_percent: data.change_percent ?? null }
+  }
   if (name === 'live_depth') {
     const levels = (side: unknown) =>
       Array.isArray(side)
@@ -203,12 +213,42 @@ function liveShape(name: string, symbol: string, exchange: string, cached: Symbo
 
 /** The most instruments one view follows live at once. */
 export const MAX_LIVE_FIELDS = 25
+/** The most instruments all the views of one chat follow live at once. */
+export const MAX_CHAT_LIVE_FIELDS = 50
 /** A live field no Query has read for this long is let go: a picker moved off it. */
 export const UNREAD_RELEASE_MS = 30_000
+
+/** How many views of each chat follow each instrument. */
+const chatLive = new Map<number | null, Map<string, number>>()
+
+function claimChatField(chat: number | null, key: string): boolean {
+  const held = chatLive.get(chat) ?? new Map<string, number>()
+  const count = held.get(key) ?? 0
+  if (count === 0 && held.size >= MAX_CHAT_LIVE_FIELDS) return false
+  held.set(key, count + 1)
+  chatLive.set(chat, held)
+  return true
+}
+
+function freeChatField(chat: number | null, key: string): void {
+  const held = chatLive.get(chat)
+  const count = held?.get(key) ?? 0
+  if (!held || count === 0) return
+  if (count === 1) held.delete(key)
+  else held.set(key, count - 1)
+  if (held.size === 0) chatLive.delete(chat)
+}
 
 /** The live subscriptions one view holds. */
 export class LiveFields {
   private readonly held = new Map<string, { release: () => void; since: number; readAt: number }>()
+
+  private readonly chat: number | null
+
+  /** @param chat - The chat the view is in, whose views share one live budget. */
+  constructor(chat: number | null = null) {
+    this.chat = chat
+  }
 
   /** Every subscription this view holds, as `EXCHANGE:SYMBOL:MODE`. */
   keys(): string[] {
@@ -239,8 +279,19 @@ export class LiveFields {
           'refused'
         )
       }
+      if (!claimChatField(this.chat, key)) {
+        throw new ViewReadError(
+          `A chat follows at most ${MAX_CHAT_LIVE_FIELDS} instruments live across its views. ` +
+            'Views scrolled out of sight let theirs go after a while.',
+          'refused'
+        )
+      }
+      const unsubscribe = manager.subscribe(symbol, exchange, mode, () => {})
       entry = {
-        release: manager.subscribe(symbol, exchange, mode, () => {}),
+        release: () => {
+          unsubscribe()
+          freeChatField(this.chat, key)
+        },
         since: now,
         readAt: now,
       }
@@ -312,6 +363,7 @@ function samePages(a: readonly WebPage[], b: readonly WebPage[]): boolean {
 export class SourceBook {
   private readonly entries = new Map<string, SourceEntry>()
   private readonly pages = new Map<string, readonly WebPage[]>()
+  private allowed: ReadonlySet<string> = new Set()
   private readonly listeners = new Set<() => void>()
   private version = 0
 
@@ -349,19 +401,35 @@ export class SourceBook {
     if (this.pages.delete(key)) this.changed()
   }
 
-  /** Every page the view cites, once each, in the order cited. */
+  /**
+   * The addresses the server accepted for this view's `WebSources`.
+   *
+   * Security invariant: a page is listed, labelled and opened only when the
+   * view cites it at one of these exact addresses, so an element-shaped
+   * object or an address built from a read cannot add one.
+   */
+  allow(addresses: readonly string[]): void {
+    const next = new Set(addresses)
+    if (next.size === this.allowed.size && [...next].every((url) => this.allowed.has(url))) return
+    this.allowed = next
+    this.changed()
+  }
+
+  /** Every page the view cites at an address the server accepted, once each, in the order cited. */
   webPages(): WebPage[] {
     const seen = new Map<string, WebPage>()
     for (const list of this.pages.values()) {
-      for (const page of list) if (!seen.has(page.url)) seen.set(page.url, page)
+      for (const page of list) {
+        if (this.allowed.has(page.cited) && !seen.has(page.url)) seen.set(page.url, page)
+      }
     }
     return [...seen.values()]
   }
 
-  /** The cited page at `url`, or null when the view does not cite it. */
+  /** The cited page shown at `url`, or null when the view does not cite it. */
   citedPage(url: unknown): WebPage | null {
     const page = this.webPages().find((cited) => cited.url === url)
-    return page ? webPage(page) : null
+    return page ? webPage({ url: page.cited, title: page.title }) : null
   }
 
   /** What market components recorded with `cardKey`, in the order they drew. */
@@ -396,6 +464,55 @@ function labelOf(name: string, args: Record<string, unknown>): string {
   return BY_NAME.get(name)?.label ?? name
 }
 
+/**
+ * Whether a view is on screen. A view's reads wait while it is not, so a long
+ * chat reads only what the trader can see.
+ */
+export class ViewVisibility {
+  private shown = true
+  private closed = false
+  private waiting: Array<() => void> = []
+  private readonly listeners = new Set<() => void>()
+
+  set(shown: boolean): void {
+    if (this.closed || shown === this.shown) return
+    this.shown = shown
+    if (shown) this.wake()
+    for (const listener of this.listeners) listener()
+  }
+
+  /** The view is gone: nothing it was waiting to read is read. */
+  close(): void {
+    this.closed = true
+    this.wake()
+  }
+
+  get isClosed(): boolean {
+    return this.closed
+  }
+
+  /** Resolves once the view is on screen, or closed. */
+  whenShown(): Promise<void> {
+    if (this.shown || this.closed) return Promise.resolve()
+    return new Promise((resolve) => this.waiting.push(resolve))
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  snapshot = (): boolean => this.shown
+
+  private wake(): void {
+    const waiting = this.waiting
+    this.waiting = []
+    for (const resolve of waiting) resolve()
+  }
+}
+
 /** Failures where the last figures are still the latest the trader can have. */
 const TRANSIENT: ReadonlySet<ViewReadState> = new Set(['rate_limited', 'failed', 'waiting'])
 
@@ -406,45 +523,64 @@ const TRANSIENT: ReadonlySet<ViewReadState> = new Set(['rate_limited', 'failed',
  * It answers with no figures instead (or, for a passing failure, the figures of
  * the last good read, marked stale), and the Sources line says what went wrong.
  *
+ * A read waits while the view is off screen, and two Queries asking the same
+ * read at once share one.
+ *
  * @param conversationId - The chat the view is in.
  * @param live - The view's live subscriptions.
  * @param sources - Where each read is recorded for the Sources line.
+ * @param visibility - Whether the view is on screen; reads wait while it is not.
  */
 export function viewToolProvider(
   conversationId: number | null,
   live: LiveFields,
-  sources: SourceBook
+  sources: SourceBook,
+  visibility: ViewVisibility = new ViewVisibility()
 ): McpClientLike {
   const lastGood = new Map<string, unknown>()
+  const inFlight = new Map<string, Promise<unknown>>()
+
+  async function answer(name: string, args: Record<string, unknown>, key: string) {
+    await visibility.whenShown()
+    if (visibility.isClosed) return lastGood.get(key) ?? {}
+    let data: unknown
+    try {
+      if (name in LIVE_MODES) {
+        data = live.read(name, args)
+        sources.set(key, { label: liveLabel(name, args) })
+      } else {
+        const read = await readView(conversationId, name, args)
+        data = read.data
+        sources.set(key, { label: read.source || labelOf(name, args) })
+      }
+      lastGood.set(key, data)
+    } catch (error) {
+      const failed =
+        error instanceof ViewReadError
+          ? error
+          : new ViewReadError('This read failed in the browser.', 'failed')
+      const kept = TRANSIENT.has(failed.state) && lastGood.has(key)
+      data = kept ? lastGood.get(key) : {}
+      sources.set(key, {
+        label: labelOf(name, args),
+        problem: failed.message,
+        state: failed.state,
+        stale: kept,
+      })
+    }
+    return data
+  }
+
   return {
     async callTool({ name, arguments: raw }) {
       const args = raw ?? {}
       const key = SourceBook.key(name, args)
-      let data: unknown
-      try {
-        if (name in LIVE_MODES) {
-          data = live.read(name, args)
-          sources.set(key, { label: liveLabel(name, args) })
-        } else {
-          const answer = await readView(conversationId, name, args)
-          data = answer.data
-          sources.set(key, { label: answer.source || labelOf(name, args) })
-        }
-        lastGood.set(key, data)
-      } catch (error) {
-        const failed =
-          error instanceof ViewReadError
-            ? error
-            : new ViewReadError('This read failed in the browser.', 'failed')
-        const kept = TRANSIENT.has(failed.state) && lastGood.has(key)
-        data = kept ? lastGood.get(key) : {}
-        sources.set(key, {
-          label: labelOf(name, args),
-          problem: failed.message,
-          state: failed.state,
-          stale: kept,
-        })
+      let pending = inFlight.get(key)
+      if (!pending) {
+        pending = answer(name, args, key).finally(() => inFlight.delete(key))
+        inFlight.set(key, pending)
       }
+      const data = await pending
       return { content: [{ type: 'text', text: '' }], structuredContent: data }
     },
   }
@@ -453,6 +589,9 @@ export function viewToolProvider(
 // ---------------------------------------------------------------------------
 // A picker's value, kept with the view
 // ---------------------------------------------------------------------------
+
+/** The most picked values one view keeps, as the server checks too. */
+export const MAX_KEPT_PICKS = 48
 
 /** Only `$name` keys with short scalar values are kept, as the server checks too. */
 export function keptState(state: Record<string, unknown>): Record<string, unknown> {
@@ -465,24 +604,38 @@ export function keptState(state: Record<string, unknown>): Record<string, unknow
   return out
 }
 
+/** What became of a save: kept, worth trying again later, or refused with the reason. */
+export type SaveOutcome = { kept: true } | { kept: false; retry: boolean; message?: string }
+
 /**
  * Keep the values picked in one view with the message that drew it.
  *
- * @returns True when kept; false when the message is not saved yet or the
- *   request failed, which the caller retries on the next change.
+ * @returns Kept; or not, with `retry` when the message is not saved yet or
+ *   OpenAlgo could not be reached, and the server's reason when it refused.
  */
 export async function saveViewState(
   conversationId: number,
   view: string,
   state: Record<string, unknown>
-): Promise<boolean> {
+): Promise<SaveOutcome> {
   try {
     await webClient.put(`${AGENT_API_BASE}/views/${conversationId}/${view}/state`, {
       state: keptState(state),
     })
-    return true
-  } catch {
-    return false
+    return { kept: true }
+  } catch (error) {
+    const status = isAxiosError(error) ? error.response?.status : undefined
+    if (status === 400) {
+      const body = isAxiosError(error)
+        ? (error.response?.data as { message?: unknown } | undefined)
+        : undefined
+      const message =
+        typeof body?.message === 'string' && body.message
+          ? body.message
+          : 'These picks could not be kept.'
+      return { kept: false, retry: false, message }
+    }
+    return { kept: false, retry: true }
   }
 }
 

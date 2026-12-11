@@ -240,6 +240,18 @@ export interface LiveComboCardProps {
 }
 
 /**
+ * What the card says once spot has walked away from the strike its legs were
+ * chosen around: one whole sentence with or without a spot price.
+ */
+export function driftText(claimsAtm: boolean, strike: string, spot: string | undefined): string {
+  const moved = spot === undefined ? 'Spot has moved' : `Spot has moved to ${spot}`
+  if (claimsAtm) {
+    return `${moved}, so ${strike} is no longer the ATM strike. These legs are pinned and still the ones shown; the heading is stale, not the prices.`
+  }
+  return `${moved}, away from the ${strike} strike these legs were chosen around.`
+}
+
+/**
  * Draw one live combination card.
  *
  * @param spec - The frame's `spec`.
@@ -425,9 +437,11 @@ export function LiveComboCard({ spec, title, source, className }: LiveComboCardP
               : 'text-muted-foreground'
           )}
         >
-          {parsed.atm.claimsAtm
-            ? `Spot is ${spot === undefined ? 'away from' : money(spot)}, so ${plain(parsed.atm.strike)} is no longer the at the money strike. These legs are pinned and still the ones shown; the heading is stale, not the prices.`
-            : `Spot has moved to ${spot === undefined ? 'another strike' : money(spot)}, away from the ${plain(parsed.atm.strike)} these legs were chosen around.`}
+          {driftText(
+            parsed.atm.claimsAtm,
+            plain(parsed.atm.strike),
+            spot === undefined ? undefined : money(spot)
+          )}
         </p>
       )}
 

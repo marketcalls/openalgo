@@ -127,7 +127,7 @@ from typing import TYPE_CHECKING, Any
 import pytz
 
 from services import history_service, quotes_service, symbol_service
-from services.agent.tools.account import CURRENCY, current_mode, looks_flat
+from services.agent.tools.account import CURRENCY, account_allowed, current_mode, looks_flat
 from services.agent.tools.base import (
     OpenAlgoToolkit,
     as_number,
@@ -1561,6 +1561,13 @@ class OptionVizToolkit(OpenAlgoToolkit):
         named = self._named_legs(entries, base, shorthand_expiry, notices)
         held: list[dict[str, Any]] = []
         if not named or include_open_positions:
+            if not account_allowed(self.context):
+                invalid_argument(
+                    "legs",
+                    "this bot has its account tools off, so its position book is not read.",
+                    "Name the contracts of the structure in legs and leave "
+                    "include_open_positions out.",
+                )
             held = self._position_legs(excluded)
             sources.append("positionbook_service")
 

@@ -26,7 +26,7 @@ vi.mock('@/lib/MarketDataManager', () => import('@/test/marketDataHarness'))
 
 import { feed } from '@/test/marketDataHarness'
 import { RETURN_COLORS } from '@/lib/trading/returnTone'
-import { LiveComboCard } from './LiveComboCard'
+import { driftText, LiveComboCard } from './LiveComboCard'
 import { BUDGET } from './live'
 
 const HOUR = 3_600_000
@@ -253,13 +253,13 @@ describe('LiveComboCard roll', () => {
   it('says the strike is no longer at the money once spot walks past half an interval', () => {
     render(<LiveComboCard spec={STRADDLE} />)
     // 23,873.45 is 23.45 from the strike, inside the 25 point threshold.
-    expect(screen.queryByText(/no longer the at the money strike/)).toBeNull()
+    expect(screen.queryByText(/no longer the ATM strike/)).toBeNull()
 
     act(() => {
       feed.push('NIFTY', 'NSE_INDEX', { ltp: 23920 })
     })
 
-    expect(screen.getByText(/23,850 is no longer the at the money strike/)).toBeInTheDocument()
+    expect(screen.getByText(/23,850 is no longer the ATM strike/)).toBeInTheDocument()
     // And it keeps showing this combination rather than relabelling it or
     // quietly resubscribing to a different pair of contracts.
     expect(screen.getByText('NIFTY 08SEP26 23850 straddle')).toBeInTheDocument()
@@ -282,7 +282,7 @@ describe('LiveComboCard roll', () => {
       feed.push('NIFTY', 'NSE_INDEX', { ltp: 23920 })
     })
 
-    expect(screen.queryByText(/no longer the at the money strike/)).toBeNull()
+    expect(screen.queryByText(/no longer the ATM strike/)).toBeNull()
     expect(screen.getByText(/Spot has moved to 23,920.00/)).toBeInTheDocument()
   })
 })
@@ -388,3 +388,17 @@ function rgb(hex: string): string {
   const value = Number.parseInt(hex.slice(1), 16)
   return `rgb(${(value >> 16) & 255}, ${(value >> 8) & 255}, ${value & 255})`
 }
+
+describe('the drift line', () => {
+  it('is one whole sentence with or without a spot price', () => {
+    expect(driftText(true, '24,300', '24,412.50')).toMatch(
+      /^Spot has moved to 24,412\.50, so 24,300 is no longer the ATM strike\./
+    )
+    expect(driftText(true, '24,300', undefined)).toMatch(
+      /^Spot has moved, so 24,300 is no longer the ATM strike\./
+    )
+    expect(driftText(false, '24,300', undefined)).toBe(
+      'Spot has moved, away from the 24,300 strike these legs were chosen around.'
+    )
+  })
+})
