@@ -9,6 +9,7 @@ import { engineErrorMessage } from '@/api/agentEngines'
 import { Button } from '@/components/ui/button'
 import { ROUTINE_CODE_TOOL, ROUTINE_RESUME_TOOL } from '@/lib/agent/automations'
 import type { AgentEngineRequest, EngineRequestOutcome } from '@/lib/agent/engineRequests'
+import { isSaveTool } from '@/lib/agent/saves'
 import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
 import { MissingDetails, RequestedCall } from './ApprovalParts'
@@ -16,6 +17,7 @@ import { formatCountdown } from './config/deviceSignIn'
 import { useSecondsLeft } from './config/useSecondsLeft'
 import { McpActionRequest } from './McpActionRequest'
 import { RoutineCodeRequest, RoutineResumeRequest } from './RoutineCodeRequest'
+import { SaveRequest } from './SaveRequest'
 
 const APPROVED = 'Approved. The result follows below.'
 const REJECTED = 'Rejected.'
@@ -133,13 +135,18 @@ function RequestedItem({ request }: { request: EngineRequest }) {
   if (request.kind === 'confirmation' && request.tool === ROUTINE_RESUME_TOOL) {
     return <RoutineResumeRequest args={request.args} missing={request.missing} />
   }
+  if (request.kind === 'confirmation' && isSaveTool(request.tool)) {
+    return <SaveRequest tool={request.tool} args={request.args} missing={request.missing} />
+  }
   return <RequestedCall tool={request.tool} args={request.args} />
 }
 
 function hasOwnHeadline(request: EngineRequest): boolean {
   return (
     request.kind === 'confirmation' &&
-    (request.tool === ROUTINE_CODE_TOOL || request.tool === ROUTINE_RESUME_TOOL)
+    (request.tool === ROUTINE_CODE_TOOL ||
+      request.tool === ROUTINE_RESUME_TOOL ||
+      isSaveTool(request.tool))
   )
 }
 

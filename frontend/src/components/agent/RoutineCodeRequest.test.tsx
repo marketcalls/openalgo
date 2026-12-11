@@ -192,6 +192,31 @@ describe('the confirm card for resuming a routine', () => {
     expect(within(card).getByText('At most 30 a day')).toBeInTheDocument()
   })
 
+  it("shows an AI routine's task, which its runs are told", () => {
+    renderPending([
+      {
+        id: 'req-4',
+        tool_call_id: 'call-4',
+        tool_name: 'routine_resume',
+        args: {
+          routine: 8,
+          name: 'Open',
+          kind: 'ai',
+          when: 'Weekdays at 09:20 IST',
+          task: 'Buy SBIN at the open',
+          orders: 'It trades on its own: its orders go out without asking you.',
+          ai_runs_per_day: 30,
+        },
+        kind: 'confirmation',
+        missing: [],
+      },
+    ])
+
+    const card = screen.getByText('Resume routine #8: Open').closest('li') as HTMLElement
+    expect(within(card).getByText('Task')).toBeInTheDocument()
+    expect(within(card).getByText('Buy SBIN at the open')).toBeInTheDocument()
+  })
+
   it('cannot be approved for a routine that is not yours', () => {
     renderPending([
       {

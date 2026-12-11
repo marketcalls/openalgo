@@ -33,8 +33,24 @@ fix, live in [docs/releases](releases/).
   changed while the card waited, nothing is saved and the engine is told to
   ask again. Reject, or no answer within five minutes, saves nothing.
 - **Code is approved on the page only.** On WhatsApp or Telegram you are told
-  to approve a routine's code on the page, and you can still reject it there.
-  Resuming a routine can be approved from the app, as before.
+  to approve a routine's code, or a saved strategy, study or flow, on the
+  page, and you can still reject it there. Resuming a routine can be approved
+  from the app when its whole description fits there; it now names an AI
+  routine's task too.
+- **A save shows all of what it writes.** On every model the card for saving
+  a Python strategy, an OpenScript study or a flow holds the whole source or
+  workflow exactly as it will be written, nothing cut or masked, folded
+  behind "Show all N lines" when it is long. Anything that cannot be shown
+  faithfully is named on the card and Approve stays off. A save refuses an
+  invisible character that changes how text reads, and a flow that writes
+  out a password, key or token: the bot leaves a placeholder you fill in on
+  the Flow page.
+- **Approving a routine runs what you saw, on every model.** On an API model
+  too, if the routine changed while its card waited, nothing is changed and
+  the bot is told to ask again.
+- **Skills stay yours.** A routine run, a watch or a check-back can read the
+  bot's skills but never writes one, and a routine that trades on its own
+  does not read them at all.
 - **Skills and saves on an engine.** The engine reads the skills, and saving a
   Python strategy, an OpenScript study or a flow shows the same approval card
   as on an API model; nothing is saved until you approve, and a strategy is

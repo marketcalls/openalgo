@@ -44,6 +44,25 @@ def test_an_exclusion_names_its_reason() -> None:
         NotForEngines("  ")
 
 
+def test_a_toolkit_registered_without_an_engine_decision_is_refused() -> None:
+    from services.agent.tools import add_spec, register
+
+    class Probe:
+        """A stand-in toolkit."""
+
+    with pytest.raises(TypeError, match="engines"):
+        register(Probe, key="probe_undecided")  # type: ignore[call-arg]
+    with pytest.raises(ValueError, match="must say whether engines get it"):
+        add_spec(ToolkitSpec(key="probe_undecided", module="m", attr="Probe"))
+    assert "probe_undecided" not in {spec.key for spec in TOOLKITS}
+
+    register(Probe, key="probe_decided", engines=NotForEngines("A stand-in for this test."))
+    try:
+        assert "probe_decided" not in engine_keys()
+    finally:
+        TOOLKITS[:] = [spec for spec in TOOLKITS if spec.key != "probe_decided"]
+
+
 def test_a_decision_is_true_or_an_exclusion() -> None:
     with pytest.raises(ValueError, match="True or NotForEngines"):
         ToolkitSpec(key="x", module="m", attr="A", engines=False)  # type: ignore[arg-type]

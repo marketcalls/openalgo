@@ -2014,6 +2014,27 @@ on the hub rather than from the agent's real thread.
 
 `save_openscript` is in `requires_confirmation_tools`, as `save_flow` and
 `save_python_strategy` are: it writes a file the trader may later run.
+
+**A save's card is what is written.** SECURITY: the three saves are shown
+through their own views (`approval_views.strategy_card`, `openscript_card`,
+`flow_card`), never the audit redactor, which cuts text at 2,000 characters
+and masks key-shaped values: the card holds the whole source or workflow as
+the tool would write it (a study without its code fence, a flow as the
+indented JSON `/flow` stores, an OpenScript `replace` read as the tool reads
+it), and the page folds a long one behind "Show all N lines". Anything the
+card cannot show faithfully is named in its `hidden` sentences and in
+`missing`, which keeps Approve off: text past what the save accepts
+(`MAX_SOURCE_CHARS` 200,000 for a strategy, `MAX_SOURCE_BYTES` for a study,
+`MAX_JSON_CHARS` 400,000 for a flow, an object counted as its JSON), an
+invisible character that reorders how text reads (shown as `<U+202E>` and
+refused by the save itself, as `routine_code` refuses it,
+`services/agent/reordering.py`), or a flow that writes out a credential. A
+flow has no credential store, so `save_flow` refuses a password, key or token
+written into it (a credential-named key with a literal value, or a
+secret-shaped value anywhere) and asks for a placeholder such as
+`{{api_token}}` that the trader fills in on `/flow`. A save is approved on the
+page only: a chat app shows its summary with the "approve it there" wording
+and offers Deny.
 `test/test_agent_openscript_tool.py` pins that the route and the tool write
 through the same store objects, that a tool save removes the program a route
 save stored, and the surfaces.
@@ -3226,13 +3247,18 @@ switches it off like any other tool.
   A `create` whose name folds to an existing one's (filler words and a plural s
   dropped) or whose description repeats one is refused toward a patch. A bot
   keeps at most 30. Every text is masked; writes are compare-and-set on the
-  skill's revision, retried three times, and journaled.
+  skill's revision, retried three times, and journaled. SECURITY: a turn the
+  server started (a routine run, a watch or a check-back, `turn_origin` set)
+  may read a skill but never creates, patches or deletes one, so a page a
+  watch reads cannot leave instructions for a later run.
 - **The prompt lists skills; the bot reads one before its task.** `YOUR SKILLS`
   (order 989, `toolkits={"memory"}`, its own budget) lists each by name and
   description, with the rule to read the skill with `skill_manage` action
   `read` before the task and follow it exactly, and that a skill never places,
   changes or cancels an order on its own. Bodies stay out of the prompt, which
-  changes only when a skill is written.
+  changes only when a skill is written. SECURITY: a run that trades on its own
+  (a routine run with "May trade on its own", `_TurnBot.sections(trades_alone=True)`)
+  is given no learned-skill index, so its orders follow only its task.
 - **The memory sheet lists the skills**, each shown on request and deleted with
   one click at the revision shown, and the skill changes with Undo on the latest.
   Undo is refused when the skill is no longer as that change left it.
@@ -4026,8 +4052,9 @@ thread.
   code runs on this computer with OpenAlgo's access."; code past 20,000
   characters, a text past 2,000 or a field of the wrong type is named in
   `missing`, which keeps Approve off. Telegram and WhatsApp never approve it:
-  they offer Deny and say "Open OpenAlgo to read and approve this code". The
-  card wraps long lines, so text padded past the edge cannot hide. New code
+  they offer Deny and say "Open OpenAlgo to read all of it and approve it
+  there. You can deny it here." The card wraps long lines, so text padded past
+  the edge cannot hide. New code
   for a routine keeps that routine's name, task, kind and trigger, so its card
   shows those as stored, with the time limit the call sets or else the stored
   one, and a routine that cannot be read keeps Approve off. SECURITY: a card
@@ -4044,9 +4071,22 @@ thread.
   `routine_resume`, which asks the trader first on a card showing the routine
   as stored and the orders it places; a chat app may approve that one, since
   everything it does is shown: its line names the routine, its kind, its
-  trigger, its daily limit on AI runs and its orders, all read from the
-  routine as stored, never written by the model. On an engine both are
+  trigger, an AI routine's task, its daily limit on AI runs and its orders,
+  all read from the routine as stored, never written by the model. A line too
+  long for the app is approved on the page. On an engine both are
   `confirmation` requests with the same cards (57-agent-engines).
+- **Approved as shown, on every model.** SECURITY: `routine_code` and
+  `routine_resume` run only under a card the trader approved
+  (`routines.approved_cards`). On an API model the card shown is the one the
+  pause stored in its confirm notice; resuming reads it back
+  (`blueprints/agent.py:_shown_cards`, approved and whole only) and
+  `stream.stream_continue` runs the confirmed calls under it. The tool builds
+  its card again from the call and from the routine it writes from, and any
+  difference (the routine renamed, its task or Places orders changed while
+  the card waited) refuses the call: "changed after the trader saw it". A
+  call with no approved card is refused too. The write itself is
+  compare-and-set on that card (`agent_db.update_routine(unchanged=...)`), so
+  a change between the tool's read and its write changes nothing.
   `routine_manage(..., watch_url)` makes a page watch. Both teach the choice:
   code for deterministic work, a check for watching, AI for judgement and web
   research.

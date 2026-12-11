@@ -118,8 +118,9 @@ MISSING_TEXT = (
 )
 UNSHOWN_TEXT = (
     "{name} was not run and the trader was not asked: its {missing} cannot be shown to the "
-    "trader whole (missing, too long, of the wrong type, or a routine this chat does not "
-    "own). Call it again with that fixed."
+    "trader whole (missing, too long, of the wrong type, holding a character that reorders "
+    "how it reads, writing out a credential, or a routine this chat does not own). Call it "
+    "again with that fixed."
 )
 ONE_AT_A_TIME_TEXT = {
     RequestKind.ORDER: "Wait for the trader to answer the order already waiting.",
@@ -410,7 +411,7 @@ class BridgeSession:
         afresh, still allow it.
 
         SECURITY: a routine's confirmation runs under the card the trader
-        approved (``routines.approved_card``), and the tool refuses it unless the
+        approved (``routines.approved_cards``), and the tool refuses it unless the
         card it builds from its own read of the routine, the one it writes from,
         is that card. Any other confirmation runs the parked call as parked.
         """
@@ -421,10 +422,10 @@ class BridgeSession:
             return ToolOutcome(TRADING_OFF_TEXT, is_error=True)
         if request.kind is RequestKind.CONNECTOR and not switches.mcp:
             return ToolOutcome(CONNECTORS_OFF_TEXT, is_error=True)
-        from services.agent.tools.routines import APPROVAL_VIEWS, approved_card
+        from services.agent.tools.routines import APPROVAL_VIEWS, approved_cards
 
         if request.kind is RequestKind.CONFIRMATION and call.tool in APPROVAL_VIEWS:
-            with approved_card(request.args):
+            with approved_cards([(call.tool, request.args)]):
                 return self.run_call(call)
         return self.run_call(call)
 
@@ -1097,10 +1098,10 @@ def _park(host: _Host, job: _Job, kind: RequestKind) -> ToolOutcome | None:
     )
     if ask.missing:
         refusal = UNSHOWN_TEXT if kind is RequestKind.CONFIRMATION else MISSING_TEXT
-        return ToolOutcome(
-            refusal.format(name=call.tool[:80], missing=", ".join(ask.missing)),
-            is_error=True,
-        )
+        hidden = ask.args.get("hidden")
+        why = [str(sentence) for sentence in hidden] if isinstance(hidden, list) else []
+        said = refusal.format(name=call.tool[:80], missing=", ".join(ask.missing))
+        return ToolOutcome(" ".join([said, *why]), is_error=True)
     with _lock:
         if session._closed:
             return ToolOutcome(CLOSED_TEXT.format(name=call.tool[:80]), is_error=True)

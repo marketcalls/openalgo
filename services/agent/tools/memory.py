@@ -15,6 +15,16 @@ from utils.logging import get_logger
 logger = get_logger(__name__)
 
 
+#: SECURITY: a turn the trader did not start (a routine, a watch, a check-back)
+#: may have been woken by a page or a feed anyone can write, and a skill is
+#: followed exactly by later runs, some of which trade on their own.
+ORIGIN_SKILLS = (
+    "Not done. Skills change only when the trader asks in a chat, never on a routine, "
+    "watch or check-back turn. Tell the trader what you would change, and they can ask "
+    "you in the chat."
+)
+
+
 class MemoryToolkit(OpenAlgoToolkit):
     """Save to, change, forget from and search the memory of the bot this chat runs as,
     keep its skills, and change its name and description."""
@@ -131,6 +141,8 @@ class MemoryToolkit(OpenAlgoToolkit):
                 f"{action!r} is not an action.",
                 f"Use one of {', '.join(learned_skills.ACTIONS)}.",
             )
+        if action != "read" and self.context.turn_origin is not None:
+            return wrap_tool_result(learned_skills.TOOL, ORIGIN_SKILLS)
         request = learned_skills.Request(
             action=action,
             name=str(name or ""),

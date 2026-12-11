@@ -415,6 +415,33 @@ def test_an_engine_turn_is_taught_the_skills_it_can_read_and_a_bot_without_them_
         without.bridge.close()
 
 
+def test_an_engine_turn_the_trader_did_not_start_is_offered_no_save_and_told_so(bridge, switches):
+    from services.agent.engines import chat as engine_chat
+    from services.agent.tools import flow_gen, openscript_gen, strategy_gen
+
+    saves = {strategy_gen.SAVE_TOOL, openscript_gen.SAVE_TOOL, flow_gen.SAVE_TOOL}
+    listings = {"list_python_strategies", "list_openscripts", "validate_flow"}
+    nothing_saved = "Nothing can be saved on this turn"
+
+    def skills_of(tools):
+        return next(section.body for section in tools.sections if section.key == "skills")
+
+    asked = engine_chat.open_tools(_context(), CLAUDE_SPEC)
+    try:
+        assert saves | listings <= set(asked.bridge.tool_names)
+        assert nothing_saved not in skills_of(asked)
+    finally:
+        asked.bridge.close()
+    for origin in ("routine", "watch", "check_back"):
+        woken = engine_chat.open_tools(_context(turn_origin=origin), CLAUDE_SPEC)
+        try:
+            assert not saves & set(woken.bridge.tool_names)
+            assert listings <= set(woken.bridge.tool_names)
+            assert nothing_saved in skills_of(woken)
+        finally:
+            woken.bridge.close()
+
+
 def test_with_trading_off_an_engine_that_waits_gets_no_order_tool(bridge, switches):
     from services.agent.engines import chat as engine_chat
     from services.agent.tools.orders import MUTATING_TOOLS

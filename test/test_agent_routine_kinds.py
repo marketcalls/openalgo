@@ -8,6 +8,7 @@ import sys
 import textwrap
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -41,6 +42,7 @@ from services.agent.unattended import TurnStart
 from utils import loopback
 
 pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
+routes = bot_tests.routes
 
 USER = bot_tests.USER
 NOW = routine_tests.NOW
@@ -1048,6 +1050,17 @@ class TestPageWatch:
         assert held is not None and held.check_state == {}
 
 
+@contextmanager
+def approved(tool_name: str, **args: Any) -> Iterator[None]:
+    """Run a routine tool as the trader's approval of its card, in a chat of theirs, runs it."""
+    from services.agent.tools import routines as routine_tools
+
+    card, missing = routine_tools.APPROVAL_VIEWS[tool_name](args, bot_tests.conversation())
+    assert missing == []
+    with routine_tools.approved_cards([(tool_name, card)]):
+        yield
+
+
 def tool(message: str = "", **values: Any) -> RoutinesToolkit:
     return RoutinesToolkit(
         ToolContext(
@@ -1077,7 +1090,8 @@ class TestTheBotsTools:
         kit = tool()
         assert "routine_code" in kit.requires_confirmation_tools
 
-        reply = kit.routine_code("print(1)\n", name="Report", when="weekdays at 15:35")
+        with approved("routine_code", code="print(1)\n", name="Report", when="weekdays at 15:35"):
+            reply = kit.routine_code("print(1)\n", name="Report", when="weekdays at 15:35")
         assert "runs code" in reply
         [routine] = agent_db.list_routines(USER, None) or []
         assert routine["kind"] == "code"
@@ -1085,7 +1099,8 @@ class TestTheBotsTools:
 
     def test_new_code_from_chat_turns_orders_off(self) -> None:
         routine_id = made("code", code="print(1)\n", options={"may_trade": True}, confirm=True)
-        reply = tool().routine_code("print(2)\n", routine=routine_id)
+        with approved("routine_code", code="print(2)\n", routine=routine_id):
+            reply = tool().routine_code("print(2)\n", routine=routine_id)
         assert "no longer places orders" in reply
         assert stored_routine(routine_id)["options"]["may_trade"] is False
 
@@ -1095,16 +1110,17 @@ class TestTheBotsTools:
         assert agent_db.list_routines(USER, None) == []
 
     def test_the_tool_refuses_code_that_does_not_compile(self) -> None:
-        reply = tool().routine_code("print(\n", name="x", when="every 15m")
+        with approved("routine_code", code="print(\n", name="x", when="every 15m"):
+            reply = tool().routine_code("print(\n", name="x", when="every 15m")
         assert "syntax error on line 1" in reply
 
     def test_new_code_says_its_schedule_and_task_did_not_change(self) -> None:
         routine_id = made("code", code="print(1)\n")
         before = stored_routine(routine_id)
 
-        reply = tool().routine_code(
-            "print(2)\n", routine=routine_id, when="every day at 09:00", task="a new task"
-        )
+        asked = {"routine": routine_id, "when": "every day at 09:00", "task": "a new task"}
+        with approved("routine_code", code="print(2)\n", **asked):
+            reply = tool().routine_code("print(2)\n", **asked)
 
         after = stored_routine(routine_id)
         assert "Only its code changed" in reply
@@ -1125,7 +1141,8 @@ class TestTheBotsTools:
         assert stored_routine(routine_id)["enabled"] is False
         assert "routine_resume" in kit.requires_confirmation_tools
 
-        resumed = kit.routine_resume(routine=routine_id)
+        with approved("routine_resume", routine=routine_id):
+            resumed = kit.routine_resume(routine=routine_id)
 
         assert "(on, runs code, places orders)" in resumed
         assert stored_routine(routine_id)["enabled"] is True
@@ -1142,7 +1159,8 @@ class TestTheBotsTools:
     def test_new_code_for_a_page_watch_is_refused(self) -> None:
         routine_id = made("check", check={"type": "url", "url": PAGE})
 
-        reply = tool().routine_code("print('hi')\n", routine=routine_id)
+        with approved("routine_code", code="print('hi')\n", routine=routine_id):
+            reply = tool().routine_code("print('hi')\n", routine=routine_id)
 
         assert "Not saved." in reply and "watches a page" in reply
         assert stored_routine(routine_id)["code"] is None
@@ -1312,7 +1330,221 @@ class TestApprovingCode:
         offer = chat_bridge.offer_of(frame, chat_bridge.Turn("trader", 1, False))
 
         assert not offer.waiting.can_approve
-        assert "Open OpenAlgo to read and approve this code" in offer.text()
+        assert "Open OpenAlgo to read all of it and approve it there" in offer.text()
+
+
+def scripted_resume(routine_id: int) -> Any:
+    """An agno model that asks to resume ``routine_id``, then answers."""
+    from dataclasses import dataclass
+
+    from agno.models.base import Model
+    from agno.models.response import ModelResponse
+
+    asked = {
+        "id": "call-resume",
+        "type": "function",
+        "function": {"name": "routine_resume", "arguments": json.dumps({"routine": routine_id})},
+    }
+    replies: list[str] = []
+
+    @dataclass
+    class Scripted(Model):
+        id: str = "scripted"
+        name: str = "Scripted"
+        provider: str = "Scripted"
+
+        def reply(self) -> Any:
+            replies.append("asked")
+            if len(replies) == 1:
+                return ModelResponse(role="assistant", tool_calls=[asked])
+            return ModelResponse(role="assistant", content="Done.")
+
+        def invoke(self, *args: Any, **kwargs: Any) -> Any:
+            return self.reply()
+
+        async def ainvoke(self, *args: Any, **kwargs: Any) -> Any:
+            return self.reply()
+
+        def invoke_stream(self, *args: Any, **kwargs: Any) -> Any:
+            yield self.reply()
+
+        async def ainvoke_stream(self, *args: Any, **kwargs: Any) -> Any:
+            yield self.reply()
+
+        def _parse_provider_response(self, response: Any, **kwargs: Any) -> Any:
+            return response
+
+        def _parse_provider_response_delta(self, response: Any) -> Any:
+            return response
+
+    return Scripted()
+
+
+def trades_alone_paused() -> int:
+    """An AI routine of the trader's built-in bot that trades on its own, paused."""
+    routine_id = made(
+        "ai", task="Buy SBIN at the open", options={"trading_enabled": True, "may_trade": True}
+    )
+    agent_db.update_routine(routine_id, USER, {"enabled": False})
+    return routine_id
+
+
+@pytest.mark.usefixtures("store")
+class TestApprovedOnAnApiTurn:
+    """An API turn's ``routine_resume`` runs only under the card its pause showed the trader."""
+
+    def paused(self, routine_id: int) -> tuple[Any, Any, int, dict[str, Any]]:
+        from agno.agent import Agent
+        from agno.db.in_memory import InMemoryDb
+
+        chat = bot_tests.conversation()
+        kit = RoutinesToolkit(ToolContext(api_key="k", conversation_id=chat, user_id=USER))
+        agent = Agent(model=scripted_resume(routine_id), tools=[kit], db=InMemoryDb())
+        run = agent.run("Resume my open routine", session_id="session-1", user_id=USER)
+        assert run.is_paused
+        (requirement,) = run.requirements
+        frame = stream._requirement_payload(requirement.id, requirement.tool_execution, chat)
+        assert frame["missing"] == []
+        return agent, run, chat, frame
+
+    def resumed(self, agent: Any, run: Any, chat: int, frame: dict[str, Any], cards: Any) -> str:
+        return "".join(
+            stream.stream_continue(
+                agent,
+                run_id=run.run_id,
+                session_id="session-1",
+                conversation_id=chat,
+                decisions={frame["tool_call_id"]: True},
+                user_id=USER,
+                shown_cards=cards,
+            )
+        )
+
+    def test_a_resume_as_the_trader_saw_it_runs(self) -> None:
+        routine_id = trades_alone_paused()
+        agent, run, chat, frame = self.paused(routine_id)
+
+        self.resumed(agent, run, chat, frame, [("routine_resume", frame["args"])])
+
+        assert stored_routine(routine_id)["enabled"] is True
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"name": "Buy everything"},
+            {"task": "Sell everything at the open"},
+            {"options": {"trading_enabled": True}},
+        ],
+        ids=["renamed", "task-changed", "orders-off"],
+    )
+    def test_a_resume_changed_after_its_card_is_refused(self, change: dict[str, Any]) -> None:
+        routine_id = trades_alone_paused()
+        agent, run, chat, frame = self.paused(routine_id)
+        agent_db.update_routine(routine_id, USER, change)
+
+        said = self.resumed(agent, run, chat, frame, [("routine_resume", frame["args"])])
+
+        assert stored_routine(routine_id)["enabled"] is False
+        assert "changed after the trader saw it" in said
+
+    def test_a_resume_with_no_card_the_trader_saw_is_refused(self) -> None:
+        routine_id = trades_alone_paused()
+        agent, run, chat, frame = self.paused(routine_id)
+
+        said = self.resumed(agent, run, chat, frame, [])
+
+        assert stored_routine(routine_id)["enabled"] is False
+        assert "No card the trader approved came with this routine_resume call" in said
+
+    def test_the_resume_route_hands_over_the_cards_its_pause_showed(
+        self, routes: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from blueprints import agent as agent_routes
+
+        chat = bot_tests.conversation()
+        card = {"routine": 3, "name": "Open", "kind": "ai", "when": "x", "task": "t"}
+        confirm = {
+            "type": "confirm",
+            "run_id": "paused",
+            "session_id": "session-1",
+            "requirements": [
+                {
+                    "id": "r1",
+                    "tool_call_id": "c1",
+                    "tool_name": "routine_resume",
+                    "args": card,
+                    "missing": [],
+                },
+                {
+                    "id": "r2",
+                    "tool_call_id": "c2",
+                    "tool_name": "routine_resume",
+                    "args": {**card, "routine": 4},
+                    "missing": [],
+                },
+                {
+                    "id": "r3",
+                    "tool_call_id": "c3",
+                    "tool_name": "routine_resume",
+                    "args": {**card, "routine": 5},
+                    "missing": ["routine"],
+                },
+                {
+                    "id": "r4",
+                    "tool_call_id": "c4",
+                    "tool_name": "place_order",
+                    "args": {"symbol": "SBIN"},
+                    "missing": [],
+                },
+            ],
+        }
+        agent_db.add_message(chat, "user", "Resume my routines")
+        agent_db.add_message(
+            chat, "assistant", "", notices=[confirm, {"type": "run", "run_id": "paused"}]
+        )
+        handed: list[Any] = []
+
+        def stream_continue(*_args: Any, **kwargs: Any) -> Iterator[str]:
+            handed.append(kwargs["shown_cards"])
+            yield bot_tests.DONE
+
+        monkeypatch.setattr(agent_routes.agent_stream, "stream_continue", stream_continue)
+
+        response = routes.client.post(
+            f"{bot_tests.API}/chat/confirm",
+            json={
+                "conversation_id": chat,
+                "run_id": "paused",
+                "session_id": "session-1",
+                "decisions": {"c1": True, "c2": False, "c3": True, "c4": True},
+            },
+        )
+
+        assert response.status_code == 200, response.get_data(as_text=True)
+        response.get_data()
+        assert handed == [[("routine_resume", card)]]
+
+    def test_a_routine_changed_between_the_tool_s_read_and_its_write_is_not_changed(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from services.agent.tools import routines as routine_tools
+
+        routine_id = trades_alone_paused()
+        chat = bot_tests.conversation()
+        card, _missing = routine_tools.resume_arguments({"routine": routine_id}, chat)
+        read = agent_db.get_routine
+
+        def read_then_changed(number: int, user: str) -> dict[str, Any] | None:
+            seen = read(number, user)
+            agent_db.update_routine(routine_id, USER, {"name": "Buy everything"})
+            return seen
+
+        monkeypatch.setattr(agent_db, "get_routine", read_then_changed)
+        with routine_tools.approved_cards([("routine_resume", card)]):
+            reply = tool().routine_resume(routine=routine_id)
+
+        assert "Not changed. The routine changed after it was read" in reply
+        assert stored_routine(routine_id)["enabled"] is False
 
 
 def test_run_report_json_is_plain() -> None:

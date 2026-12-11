@@ -1146,7 +1146,8 @@ class OptionVizToolkit(OpenAlgoToolkit):
         days: int = DEFAULT_PREMIUM_DAYS,
         indicators: list[str | dict] | dict | str | None = None,
     ) -> str:
-        """Chart the combined premium of several option legs over time.
+        """Chart the combined premium of several option legs over time, as a line: never
+        ask for or describe a combined candle.
 
         Two different series live behind this one tool, and which you get is
         decided by whether you name contracts. Say which one you asked for when
@@ -1516,6 +1517,9 @@ class OptionVizToolkit(OpenAlgoToolkit):
           position book is read: that is the right call for "what is my payoff"
           and "show me my current risk". Set ``include_open_positions`` to add
           the book to legs you also named.
+
+        Every number on the curve is fetched here; you supply only which
+        contracts, which side and how many.
 
         Args:
             legs: The contracts in the structure, at most eight, each either an

@@ -4514,6 +4514,7 @@ def fail_interrupted_check_backs(outcome: str) -> int:
 
 ROUTINES_PER_BOT = 20
 ROUTINE_NOT_FOUND = "Routine not found"
+ROUTINE_CHANGED = "The routine changed after it was read, so nothing was changed. Read it again."
 ROUTINE_CHANGED_SINCE = "It changed since, so it can't be undone here."
 ROUTINE_RUN_STATUSES = ("waiting", "starting", "started", "ran", "failed", "missed", "skipped")
 ROUTINE_KINDS = ("ai", "code", "check")
@@ -4740,7 +4741,12 @@ _UNDOABLE_FIELDS = (
 
 
 def update_routine(
-    routine_id: int, user_id: str, values: Mapping[str, Any], *, undoable: bool = False
+    routine_id: int,
+    user_id: str,
+    values: Mapping[str, Any],
+    *,
+    undoable: bool = False,
+    unchanged: Callable[[dict], bool] | None = None,
 ) -> tuple[dict | None, str | None]:
     """Change a routine's fields in ``values``, already checked; any change ends a run of failures.
 
@@ -4758,14 +4764,21 @@ def update_routine(
             so the Automations page can put them back, with whether the change
             left the routine on and the runs it had left before it, which undo
             compares and never writes back. Any other change forgets them.
+        unchanged: Given the routine as this write reads it, False when it is no
+            longer the routine the change was worked out from; the change is
+            then not made.
 
     Returns:
-        ``(payload, error)``: :data:`ROUTINE_NOT_FOUND` for no such routine.
+        ``(payload, error)``: :data:`ROUTINE_NOT_FOUND` for no such routine,
+        :data:`ROUTINE_CHANGED` when ``unchanged`` says no.
     """
     try:
         row = _owned_routine(routine_id, user_id)
         if row is None:
             return None, ROUTINE_NOT_FOUND
+        if unchanged is not None and not unchanged(routine_to_dict(row)):
+            db_session.rollback()
+            return None, ROUTINE_CHANGED
         if "schedule" in values and values["schedule"] == row.schedule:
             values = {key: value for key, value in values.items() if key != "runs_left"}
         before = {field: getattr(row, field) for field in _ROUTINE_FIELDS}

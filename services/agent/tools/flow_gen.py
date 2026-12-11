@@ -40,7 +40,13 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from services.agent.prompts import wrap_tool_result
-from services.agent.tools.base import OpenAlgoToolkit, strip_code_fence
+from services.agent.safety import audit
+from services.agent.tools.base import (
+    OpenAlgoToolkit,
+    invalid_argument,
+    refuse_reordering,
+    strip_code_fence,
+)
 from services.flow_workflow_validator import (
     migrate_legacy_node_data,
     trigger_config,
@@ -74,6 +80,151 @@ MAX_NAME_CHARS = 200
 #: agent-imported workflow reads the same as a hand-imported one in the list.
 IMPORT_SUFFIX = " (imported)"
 SAVE_TOOL = "save_flow"
+
+
+def sent_chars(workflow_json: Any) -> int:
+    """How long ``workflow_json`` is as JSON text, the measure :data:`MAX_JSON_CHARS` is in."""
+    if isinstance(workflow_json, str):
+        return len(workflow_json)
+    try:
+        return len(json.dumps(workflow_json, ensure_ascii=False, default=str))
+    except (TypeError, ValueError):
+        return MAX_JSON_CHARS + 1
+
+
+def parsed_workflow(workflow_json: Any) -> tuple[dict[str, Any], list[str]]:
+    """Parse the workflow argument and upgrade any legacy node payloads.
+
+    The legacy migration is the one the ``/flow`` import endpoint applies, run
+    before validation for the same reason: an older exported workflow should
+    import as its canonical shape rather than being stored carrying a field no
+    reader honours.
+
+    Args:
+        workflow_json: The JSON document, as a string. A mapping is accepted
+            too, since some model runtimes deliver an object argument already
+            parsed.
+
+    Returns:
+        A shallow copy of the workflow object, safe to modify, and the
+        human-readable migration notes.
+
+    Raises:
+        RetryAgentRun: When it is not a string or a mapping, is too large,
+            does not parse as JSON, or does not parse to an object.
+    """
+    if not isinstance(workflow_json, (str, Mapping)):
+        invalid_argument(
+            "workflow_json",
+            f"it is a {type(workflow_json).__name__}, not a JSON string.",
+            f"Send the workflow object as JSON text, as described in {SCHEMA_DOC}.",
+        )
+    size = sent_chars(workflow_json)
+    if size > MAX_JSON_CHARS:
+        invalid_argument(
+            "workflow_json",
+            f"it is {size} characters, over the {MAX_JSON_CHARS} limit.",
+            "Build a smaller workflow.",
+        )
+    payload = dict(workflow_json) if isinstance(workflow_json, Mapping) else _parsed(workflow_json)
+    migrations: list[str] = []
+    nodes = payload.get("nodes")
+    if isinstance(nodes, list):
+        payload["nodes"], migrations = migrate_legacy_node_data(nodes)
+    return payload, migrations
+
+
+def _parsed(workflow_json: str) -> dict[str, Any]:
+    text = strip_code_fence(workflow_json)
+    if not text:
+        invalid_argument(
+            "workflow_json",
+            "it is empty.",
+            f"Send the whole workflow object as JSON text, as described in {SCHEMA_DOC}.",
+        )
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise RetryAgentRun(
+            f"The 'workflow_json' argument is not valid JSON: {exc.msg} at line "
+            f"{exc.lineno}, column {exc.colno}. Nothing was validated and nothing was "
+            "saved. Emit the JSON object alone, with no code fence, no comments and no "
+            f"trailing commas, as {SCHEMA_DOC} requires, and call the tool again."
+        ) from exc
+    if not isinstance(parsed, dict):
+        invalid_argument(
+            "workflow_json",
+            f"it parses to a JSON {type(parsed).__name__}, not an object.",
+            'The workflow must be {"name": ..., "nodes": [...], "edges": [...]}. '
+            f"See {SCHEMA_DOC}.",
+        )
+    return dict(parsed)
+
+
+def stored_parts(payload: Mapping[str, Any]) -> tuple[list[Any], list[Any], str | None]:
+    """The nodes, edges and description a save stores from a parsed workflow."""
+    description = payload.get("description")
+    return (
+        payload.get("nodes") or [],
+        payload.get("edges") or [],
+        description if isinstance(description, str) else None,
+    )
+
+
+def written_text(payload: Mapping[str, Any]) -> str:
+    """What a save stores from a parsed workflow besides its name, as indented JSON:
+    the text its approval card shows."""
+    nodes, edges, description = stored_parts(payload)
+    return json.dumps(
+        {"description": description, "nodes": nodes, "edges": edges},
+        indent=2,
+        ensure_ascii=False,
+        default=str,
+    )
+
+
+def literal_secret(value: Any, path: str = "") -> str | None:
+    """Where ``value`` writes out a password, key or token, such as
+    ``nodes[2].data.headers.Authorization``; None when it writes out none.
+
+    SECURITY: a saved flow is stored and shown in /flow in plain text, so it
+    carries a credential only as a ``{{placeholder}}`` the trader fills in
+    there. A value under a credential's name that is not a placeholder, and a
+    value shaped like a key wherever it is, both count; so does one inside a
+    JSON object written as a string, as an httpRequest's ``headers`` are.
+    """
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            where = f"{path}.{key}" if path else str(key)
+            if (
+                isinstance(item, str)
+                and item.strip()
+                and "{{" not in item
+                and audit.is_secret_key(str(key))
+            ):
+                return where
+            found = literal_secret(item, where)
+            if found is not None:
+                return found
+        return None
+    if isinstance(value, list):
+        for index, item in enumerate(value):
+            found = literal_secret(item, f"{path}[{index}]")
+            if found is not None:
+                return found
+        return None
+    if not isinstance(value, str):
+        return None
+    if audit.redact_secrets(value) != value:
+        return path
+    if value.lstrip().startswith("{"):
+        try:
+            inner = json.loads(value)
+        except ValueError:
+            return None
+        return literal_secret(inner, path) if isinstance(inner, dict) else None
+    return None
+
 
 #: Most validator errors handed back in one message. A graph with hundreds of
 #: errors has one root cause, and the first few carry it.
@@ -126,7 +277,7 @@ class FlowGenToolkit(OpenAlgoToolkit):
             ``edge_count``, the trigger configuration found, and any legacy
             fields that were upgraded during the check.
         """
-        payload, migrations = self._prepare(workflow_json)
+        payload, migrations = parsed_workflow(workflow_json)
         self._reject_if_invalid("validate_flow", payload, require_name=False)
 
         nodes = payload.get("nodes") or []
@@ -181,15 +332,14 @@ class FlowGenToolkit(OpenAlgoToolkit):
             next step the user takes in /flow.
         """
         clean_name = self._require_name(name)
-        payload, migrations = self._prepare(workflow_json)
+        payload, migrations = parsed_workflow(workflow_json)
         payload["name"] = clean_name
+        refuse_reordering("name", clean_name)
+        refuse_reordering("workflow_json", written_text(payload))
+        self._refuse_literal_secret(payload)
         self._reject_if_invalid("save_flow", payload, require_name=True)
 
-        nodes = payload.get("nodes") or []
-        edges = payload.get("edges") or []
-        description = payload.get("description")
-        if not isinstance(description, str):
-            description = None
+        nodes, edges, description = stored_parts(payload)
 
         stored_name = f"{clean_name}{IMPORT_SUFFIX}"
         audit_args = {
@@ -265,92 +415,18 @@ class FlowGenToolkit(OpenAlgoToolkit):
             )
         return cleaned
 
-    def _prepare(self, workflow_json: Any) -> tuple[dict[str, Any], list[str]]:
-        """Parse the workflow argument and upgrade any legacy node payloads.
-
-        The legacy migration is the one the ``/flow`` import endpoint applies,
-        run before validation for the same reason: an older exported workflow
-        should import as its canonical shape rather than being stored carrying a
-        field no reader honours.
-
-        Args:
-            workflow_json: The JSON document, as a string. A mapping is accepted
-                too, since some model runtimes deliver an object argument
-                already parsed.
-
-        Returns:
-            The parsed workflow object and the human-readable migration notes.
-
-        Raises:
-            RetryAgentRun: When the argument is not a JSON object.
-        """
-        payload = self._parse(workflow_json)
-
-        migrations: list[str] = []
-        nodes = payload.get("nodes")
-        if isinstance(nodes, list):
-            payload["nodes"], migrations = migrate_legacy_node_data(nodes)
-        return payload, migrations
-
-    def _parse(self, workflow_json: Any) -> dict[str, Any]:
-        """Turn the ``workflow_json`` argument into a mutable dictionary.
-
-        Args:
-            workflow_json: The argument as received.
-
-        Returns:
-            A shallow copy of the workflow object, safe to modify.
-
-        Raises:
-            RetryAgentRun: When it is not a string, is too large, does not parse
-                as JSON, or does not parse to an object.
-        """
-        if isinstance(workflow_json, Mapping):
-            return dict(workflow_json)
-
-        if not isinstance(workflow_json, str):
-            self.invalid_argument(
-                "workflow_json",
-                f"it is a {type(workflow_json).__name__}, not a JSON string.",
-                f"Send the workflow object as JSON text, as described in {SCHEMA_DOC}.",
-            )
-
-        if len(workflow_json) > MAX_JSON_CHARS:
-            self.invalid_argument(
-                "workflow_json",
-                f"it is {len(workflow_json)} characters, over the {MAX_JSON_CHARS} limit.",
-                "Build a smaller workflow.",
-            )
-
-        text = strip_code_fence(workflow_json)
-        if not text:
-            self.invalid_argument(
-                "workflow_json",
-                "it is empty.",
-                f"Send the whole workflow object as JSON text, as described in {SCHEMA_DOC}.",
-            )
-
-        try:
-            parsed = json.loads(text)
-        except json.JSONDecodeError as exc:
-            raise RetryAgentRun(
-                f"The 'workflow_json' argument is not valid JSON: {exc.msg} at line "
-                f"{exc.lineno}, column {exc.colno}. Nothing was validated and nothing was "
-                "saved. Emit the JSON object alone, with no code fence, no comments and no "
-                f"trailing commas, as {SCHEMA_DOC} requires, and call the tool again."
-            ) from exc
-
-        if not isinstance(parsed, dict):
-            self.invalid_argument(
-                "workflow_json",
-                f"it parses to a JSON {type(parsed).__name__}, not an object.",
-                'The workflow must be {"name": ..., "nodes": [...], "edges": [...]}. '
-                f"See {SCHEMA_DOC}.",
-            )
-
-        return dict(parsed)
-
     # -- validation ----------------------------------------------------------
+
+    def _refuse_literal_secret(self, payload: Mapping[str, Any]) -> None:
+        """Refuse a workflow that writes out a credential (:func:`literal_secret`)."""
+        where = literal_secret(payload)
+        if where is not None:
+            self.invalid_argument(
+                "workflow_json",
+                f"it writes out a password, key or token at {where}.",
+                "Put a placeholder such as {{api_token}} there instead, and tell the trader "
+                "to enter the real value in /flow. Nothing was saved.",
+            )
 
     def _reject_if_invalid(self, tool: str, payload: dict[str, Any], *, require_name: bool) -> None:
         """Run the real Flow validator and refuse the workflow if it reports anything.

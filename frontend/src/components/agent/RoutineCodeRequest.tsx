@@ -108,6 +108,7 @@ export function RoutineResumeRequest({
 }) {
   const routine = count(args.routine)
   const name = text(args.name)
+  const task = text(args.task)
   const aiRuns = count(args.ai_runs_per_day)
   const unread = missing.includes('routine')
 
@@ -126,6 +127,12 @@ export function RoutineResumeRequest({
           <dd>{kindWord(text(args.kind))}</dd>
           <dt className="text-muted-foreground">Runs</dt>
           <dd className="break-words">{text(args.when)}</dd>
+          {task ? (
+            <>
+              <dt className="text-muted-foreground">Task</dt>
+              <dd className="break-words">{task}</dd>
+            </>
+          ) : null}
           {aiRuns > 0 ? (
             <>
               <dt className="text-muted-foreground">AI runs</dt>
