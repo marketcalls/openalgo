@@ -28,6 +28,7 @@ from agent_engines_harness import scratch_agent_db, wait_until
 from services.agent import approval_views, builder, prompts, stream, tool_directory, viz_sink
 from services.agent.engines import approvals, bridge_host, bridge_tools
 from services.agent.frames import Question, Ui, Viz
+from services.agent.skills import registry as skill_registry
 from services.agent.tools import ToolContext, agno_available
 
 pytestmark = pytest.mark.skipif(not agno_available(), reason="the agno package is not installed")
@@ -146,9 +147,15 @@ def chat(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[int]:
 
 
 def _context(chat: int, sink: list[Any] | None = None) -> ToolContext:
+    """A chat of a bot with every skill turned on."""
     extras = {} if sink is None else {viz_sink.SINK_KEY: sink}
     return ToolContext(
-        api_key="k", conversation_id=chat, user_id=USER, web_search_enabled=False, extras=extras
+        api_key="k",
+        conversation_id=chat,
+        user_id=USER,
+        web_search_enabled=False,
+        extras=extras,
+        skills=frozenset(skill_registry.builtin_names()),
     )
 
 
@@ -185,7 +192,8 @@ class ApiChat:
         return stream._requirement_payload("r1", execution, self.chat)["args"]
 
     def skills_taught(self) -> bool:
-        return any(section.key == "skills" for section in builder.skill_prompt_sections("chat"))
+        taught = builder.skill_prompt_sections(_context(self.chat))
+        return any(section.key == "skills" for section in taught)
 
     def ends_turn_on(self, tool: str) -> bool:
         """agno ends the run on the call's result."""

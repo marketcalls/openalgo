@@ -73,16 +73,16 @@ export function useAnsweredElsewhere({
     id: null,
     open: new Set(),
   })
-  const shown = useRef(conversationId)
+  const shown = useRef({ id: conversationId, running })
   useEffect(() => {
-    shown.current = conversationId
+    shown.current = { id: conversationId, running }
   })
 
   const settledElsewhere = useEffectEvent((id: number) => {
     if (running || !showsWaiting(messages)) return
     void getConversation(id)
       .then((detail) => {
-        if (shown.current === id) reopen(id, detail)
+        if (shown.current.id === id && !shown.current.running) reopen(id, detail)
       })
       .catch(() => undefined)
   })

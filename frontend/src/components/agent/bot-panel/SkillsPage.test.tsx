@@ -102,7 +102,7 @@ describe("a bot's Skills page", () => {
     expect(openscript).not.toBeChecked()
     expect(screen.getByRole('switch', { name: 'Flow skill' })).not.toBeChecked()
     expect(screen.getByText('about 236 tokens a message while on')).toBeInTheDocument()
-    expect(screen.getByText(/none on, about 0 tokens a message/)).toBeInTheDocument()
+    expect(screen.getByText(', none on')).toBeInTheDocument()
     expect(screen.getByText(/also adds about 270 tokens/)).toBeInTheDocument()
   })
 

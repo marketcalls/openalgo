@@ -15,11 +15,25 @@ import { notifyIfHidden } from '@/lib/trading/alertNotify'
 
 const EMPTY: InboxView = { rows: [], count: 0 }
 
+/** The address that opens the Agent page with its Inbox open. */
+export const INBOX_PATH = '/agent/inbox'
+
+/** What the Inbox button says to a screen reader: how many items wait. */
+export function inboxLabel(count: number): string {
+  return count > 0 ? `Inbox, ${count} waiting on you` : 'Inbox'
+}
+
 export interface UseInboxResult {
   view: InboxView
+  /** Whether the list has been read at least once. */
+  ready: boolean
+  /** Why the list could not be read; null when it was. */
+  listError: string | null
+  retry: () => void
+  /** Why the last answer or dismissal failed. */
   error: string | null
-  /** The item being answered, while its answer is on its way. */
-  answering: number | null
+  /** The item whose answer or dismissal is on its way. */
+  sending: number | null
   /** Answer an item; resolves true once the server took the answer. */
   answer: (item: InboxItem, answer: InboxAnswer) => Promise<boolean>
   dismiss: (item: InboxItem) => Promise<boolean>
@@ -52,12 +66,20 @@ export function useInbox(): UseInboxResult {
       return false
     }
   }
+  const sending = answered.isPending
+    ? (answered.variables?.item.id ?? null)
+    : dismissed.isPending
+      ? (dismissed.variables?.id ?? null)
+      : null
   return {
     view: listing.data ?? EMPTY,
-    error:
-      error ??
-      (listing.isError ? agentErrorMessage(listing.error, 'Could not read the inbox') : null),
-    answering: answered.isPending ? (answered.variables?.item.id ?? null) : null,
+    ready: listing.data !== undefined,
+    listError: listing.isError
+      ? agentErrorMessage(listing.error, 'Could not read the inbox')
+      : null,
+    retry: () => void listing.refetch(),
+    error,
+    sending,
     answer: (item, answer) => settle(() => answered.mutateAsync({ item, answer })),
     dismiss: (item) => settle(() => dismissed.mutateAsync(item)),
   }
@@ -76,10 +98,12 @@ const NOTICE_TITLES: Record<InboxItem['kind'], string> = {
 /**
  * Tells the trader of each new item while the tab is hidden, if they allowed
  * notifications. Only items that need them: a routine's results never notify.
+ * What the first read of the list finds was there before; only later items notify.
  */
-export function useInboxNotices(view: InboxView): void {
+export function useInboxNotices(view: InboxView, ready: boolean): void {
   const seen = useRef<Set<number> | null>(null)
   useEffect(() => {
+    if (!ready) return
     const ids = new Set(view.rows.map((item) => item.id))
     if (seen.current !== null) {
       for (const item of view.rows) {
@@ -92,7 +116,7 @@ export function useInboxNotices(view: InboxView): void {
       }
     }
     seen.current = ids
-  }, [view.rows])
+  }, [view.rows, ready])
 }
 
 /** Who an engine's item is from: no bot, but the engines' safety test. */

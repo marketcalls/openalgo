@@ -5,10 +5,10 @@
  */
 
 import { ArrowLeft, Inbox as InboxIcon } from 'lucide-react'
-import { type ReactNode, useState } from 'react'
-import { Link } from 'react-router'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router'
 import type { BotListing, InboxAnswer, InboxItem } from '@/api/agent'
-import { MissingDetails, RequestedCall } from '@/components/agent/ApprovalParts'
+import { drawsOwnHeadline, MissingDetails, ParkedCall } from '@/components/agent/ApprovalParts'
 import { isConnectorPage } from '@/components/agent/config/mcpConnectors'
 import { sectionPath } from '@/components/agent/config/sections'
 import { QuestionCard } from '@/components/agent/QuestionCard'
@@ -29,7 +29,10 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet'
+import { routinePath } from '@/lib/agent/automations'
 import {
+  INBOX_PATH,
+  inboxLabel,
   nextAfter,
   senderOf,
   type UseInboxResult,
@@ -57,25 +60,47 @@ const ENGINES_PAGE = sectionPath('engines')
 /** Longest note the trader may add to a decision. */
 const NOTE_CHARS = 500
 
+/** How long the item that opens after an answer keeps its answers off, so a second click of a double-click lands on nothing. */
+const ARM_DELAY_MS = 500
+
 /** The OpenAlgo page an item links to and what the link says, for the pages an item may name. */
-function pageLink(link: string | null | undefined): { to: string; text: string } | null {
+function pageLink(item: InboxItem): { to: string; text: string } | null {
+  const { link } = item
   if (link === ENGINES_PAGE) return { to: link, text: 'Open the engine settings' }
   if (isConnectorPage(link)) return { to: link, text: "Open the connector's page" }
+  if (item.kind === 'failed' && item.origin === 'routine' && item.routine_id !== null) {
+    return {
+      to: routinePath(item.bot_id ?? 'builtin', item.routine_id),
+      text: 'Open the automation',
+    }
+  }
   return null
 }
 
-/** The calls an approval asks about, and whether any lacks an argument it needs. */
+/** A call's summary above its card, unless the card says what it does itself. */
+function CallSummary({ tool, summary }: { tool: string; summary: string | undefined }) {
+  if (!summary || drawsOwnHeadline(tool)) return null
+  return <p className="text-sm">{summary}</p>
+}
+
+/** The calls an approval asks about, drawn as the chat draws them, and whether any lacks an argument it needs. */
 function callsOf(item: InboxItem): { calls: ReactNode; lacks: boolean } {
   const { card } = item
   if (card.source === 'engine') {
+    const tool = card.tool ?? 'call'
     const missing = card.missing ?? []
     return {
       lacks: missing.length > 0,
       calls: (
         <>
-          {card.summary ? <p className="text-sm">{card.summary}</p> : null}
+          <CallSummary tool={tool} summary={card.summary} />
           <ul className="mt-2 space-y-2">
-            <RequestedCall tool={card.tool ?? 'call'} args={card.args ?? {}} />
+            <ParkedCall
+              tool={tool}
+              args={card.args ?? {}}
+              missing={missing}
+              connector={card.kind === 'connector'}
+            />
           </ul>
           <MissingDetails missing={missing} />
         </>
@@ -89,9 +114,14 @@ function callsOf(item: InboxItem): { calls: ReactNode; lacks: boolean } {
       <ul className="space-y-2">
         {requirements.map((requirement) => (
           <li key={requirement.id || requirement.tool_call_id} className="space-y-1">
-            <p className="text-sm">{requirement.summary}</p>
+            <CallSummary tool={requirement.tool_name} summary={requirement.summary} />
             <ul>
-              <RequestedCall tool={requirement.tool_name} args={requirement.args} />
+              <ParkedCall
+                tool={requirement.tool_name}
+                args={requirement.args}
+                missing={requirement.missing}
+                connector={requirement.kind === 'connector'}
+              />
             </ul>
             <MissingDetails missing={requirement.missing} />
           </li>
@@ -108,10 +138,18 @@ interface InboxButtonProps {
 }
 
 export function InboxButton({ bots, busy, onOpenChat }: InboxButtonProps) {
-  const [open, setOpen] = useState(false)
+  const { pathname } = useLocation()
+  const navigate = useNavigate()
+  const atAddress = pathname === INBOX_PATH
+  const [opened, setOpened] = useState(false)
   const inbox = useInbox()
-  useInboxNotices(inbox.view)
+  useInboxNotices(inbox.view, inbox.ready)
   const { count } = inbox.view
+  const open = opened || atAddress
+  const setOpen = (next: boolean) => {
+    setOpened(next)
+    if (!next && atAddress) navigate('/agent', { replace: true })
+  }
   return (
     <>
       <div className="shrink-0 px-2 pb-1">
@@ -121,7 +159,7 @@ export function InboxButton({ bots, busy, onOpenChat }: InboxButtonProps) {
           size="sm"
           className="w-full justify-start text-muted-foreground"
           onClick={() => setOpen(true)}
-          aria-label={count > 0 ? `Inbox, ${count} waiting on you` : 'Inbox'}
+          aria-label={inboxLabel(count)}
         >
           <InboxIcon className="h-4 w-4" aria-hidden />
           Inbox
@@ -169,11 +207,55 @@ interface InboxPanelProps {
 /** The list, or the item the trader opened from it. */
 export function InboxPanel({ inbox, bots, busy, onOpenChat, onLeave }: InboxPanelProps) {
   const [openId, setOpenId] = useState<number | null>(null)
+  /** The item opened because the one before it was answered, whose answers wait to be armed. */
+  const [followed, setFollowed] = useState<number | null>(null)
+  /** The row focus goes back to when the list shows again. */
+  const [returnTo, setReturnTo] = useState<number | null>(null)
+  const [said, setSaid] = useState('')
+  const acting = useRef(false)
   const { rows } = inbox.view
   const opened = rows.find((item) => item.id === openId) ?? null
-  const done = (item: InboxItem) => setOpenId(nextAfter(rows, item.id)?.id ?? null)
+
+  const openItem = (id: number) => {
+    setReturnTo(null)
+    setFollowed(null)
+    setOpenId(id)
+  }
+  const moveOn = (item: InboxItem, done: string) => {
+    const next = nextAfter(rows, item.id)
+    setOpenId(next?.id ?? null)
+    setFollowed(next?.id ?? null)
+    setSaid(
+      next
+        ? `${done} Next: ${next.subject}, from ${senderOf(next, bots)}.`
+        : `${done} Nothing else waits on you.`
+    )
+  }
+  const settle = async (item: InboxItem, work: () => Promise<boolean>, done: string) => {
+    if (acting.current) return
+    acting.current = true
+    try {
+      if (await work()) moveOn(item, done)
+    } finally {
+      acting.current = false
+    }
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      <p aria-live="polite" aria-atomic="true" className="sr-only">
+        {said}
+      </p>
+      {inbox.listError ? (
+        <div className="flex items-center gap-2 px-5 py-2">
+          <p role="alert" className="min-w-0 flex-1 text-xs text-destructive">
+            {inbox.listError}
+          </p>
+          <Button type="button" size="sm" variant="outline" onClick={inbox.retry}>
+            Retry
+          </Button>
+        </div>
+      ) : null}
       {inbox.error ? (
         <p role="alert" className="px-5 py-2 text-xs text-destructive">
           {inbox.error}
@@ -186,17 +268,23 @@ export function InboxPanel({ inbox, bots, busy, onOpenChat, onLeave }: InboxPane
           bots={bots}
           sender={senderOf(opened, bots)}
           busy={busy}
-          sending={inbox.answering === opened.id}
-          onBack={() => setOpenId(null)}
-          onAnswer={async (answer) => {
-            if (await inbox.answer(opened, answer)) done(opened)
+          sending={inbox.sending === opened.id}
+          arming={followed === opened.id}
+          onBack={() => {
+            setReturnTo(opened.id)
+            setOpenId(null)
           }}
-          onDismiss={async () => {
-            if (await inbox.dismiss(opened)) done(opened)
-          }}
+          onAnswer={(answer) => settle(opened, () => inbox.answer(opened, answer), 'Sent.')}
+          onDismiss={() => settle(opened, () => inbox.dismiss(opened), 'Dismissed.')}
           onOpenChat={onOpenChat}
           onLeave={onLeave}
         />
+      ) : !inbox.ready ? (
+        inbox.listError ? null : (
+          <output className="block px-5 py-8 text-center text-sm text-muted-foreground">
+            Reading the inbox
+          </output>
+        )
       ) : rows.length === 0 ? (
         <div className="px-5 py-8 text-center">
           <p className="text-sm font-medium">Nothing waits on you.</p>
@@ -212,7 +300,8 @@ export function InboxPanel({ inbox, bots, busy, onOpenChat, onLeave }: InboxPane
               key={item.id}
               item={item}
               sender={senderOf(item, bots)}
-              onOpen={() => setOpenId(item.id)}
+              refocus={item.id === returnTo}
+              onOpen={() => openItem(item.id)}
             />
           ))}
         </ol>
@@ -239,15 +328,23 @@ function KindLabel({ kind }: { kind: InboxItem['kind'] }) {
 function InboxRow({
   item,
   sender,
+  refocus,
   onOpen,
 }: {
   item: InboxItem
   sender: string
+  /** The trader came back to the list from this item. */
+  refocus: boolean
   onOpen: () => void
 }) {
+  const button = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (refocus) button.current?.focus()
+  }, [refocus])
   return (
     <li className="border-b border-border">
       <button
+        ref={button}
         type="button"
         className="block w-full px-4 py-2.5 text-left hover:bg-muted/50"
         onClick={onOpen}
@@ -267,12 +364,25 @@ function InboxRow({
   )
 }
 
+/** False for `ARM_DELAY_MS` after mount when `waits`, then true; true from the start otherwise. */
+function useArmed(waits: boolean): boolean {
+  const [armed, setArmed] = useState(!waits)
+  useEffect(() => {
+    if (armed) return
+    const timer = setTimeout(() => setArmed(true), ARM_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [armed])
+  return armed
+}
+
 interface InboxReadingProps {
   item: InboxItem
   bots: BotListing
   sender: string
   busy?: boolean
   sending: boolean
+  /** It opened because the item before it was answered, so its answers arm after a pause. */
+  arming: boolean
   onBack: () => void
   onAnswer: (answer: InboxAnswer) => Promise<void>
   onDismiss: () => Promise<void>
@@ -286,14 +396,21 @@ function InboxReading({
   sender,
   busy,
   sending,
+  arming,
   onBack,
   onAnswer,
   onDismiss,
   onOpenChat,
   onLeave,
 }: InboxReadingProps) {
-  const page = pageLink(item.link)
+  const page = pageLink(item)
   const chat = item.conversation_id
+  const armed = useArmed(arming)
+  const locked = sending || !armed
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    heading.current?.focus()
+  }, [])
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1.5">
@@ -310,16 +427,19 @@ function InboxReading({
             {istTime(item.created_at)}
           </span>
         </div>
-        <h3 className="text-sm font-medium">{item.subject}</h3>
+        <h3 ref={heading} tabIndex={-1} className="text-sm font-medium outline-none">
+          {item.subject}
+        </h3>
         {item.kind === 'approval' ? (
-          <ApprovalAnswer item={item} sending={sending} onAnswer={onAnswer} />
+          <ApprovalAnswer item={item} sending={sending} locked={locked} onAnswer={onAnswer} />
         ) : item.kind === 'question' ? (
-          <QuestionAnswer item={item} sending={sending} onAnswer={onAnswer} />
+          <QuestionAnswer item={item} sending={sending} locked={locked} onAnswer={onAnswer} />
         ) : item.kind === 'offer' ? (
           <SkillsOffer
             item={item}
             bots={bots}
             sending={sending}
+            locked={locked}
             onAnswer={onAnswer}
             onLeave={onLeave}
           />
@@ -331,7 +451,7 @@ function InboxReading({
               variant="outline"
               size="sm"
               onClick={() => void onDismiss()}
-              disabled={sending}
+              disabled={locked}
             >
               Dismiss
             </Button>
@@ -372,15 +492,16 @@ function InboxReading({
   )
 }
 
-function ApprovalAnswer({
-  item,
-  sending,
-  onAnswer,
-}: {
+interface AnswerProps {
   item: InboxItem
+  /** Its answer is on its way. */
   sending: boolean
+  /** Its answers are off: one is on its way, or it has just opened after an answer. */
+  locked: boolean
   onAnswer: (answer: InboxAnswer) => Promise<void>
-}) {
+}
+
+function ApprovalAnswer({ item, sending, locked, onAnswer }: AnswerProps) {
   const [note, setNote] = useState('')
   const { calls, lacks } = callsOf(item)
   const decide = (decision: 'approve' | 'reject') => {
@@ -411,7 +532,7 @@ function ApprovalAnswer({
           type="button"
           size="sm"
           onClick={() => decide('approve')}
-          disabled={sending || lacks}
+          disabled={locked || lacks}
         >
           Approve
         </Button>
@@ -420,7 +541,7 @@ function ApprovalAnswer({
           size="sm"
           variant="outline"
           onClick={() => decide('reject')}
-          disabled={sending}
+          disabled={locked}
         >
           Reject
         </Button>
@@ -434,16 +555,10 @@ const BUILTIN_CHOICE = 'builtin'
 function SkillsOffer({
   item,
   bots,
-  sending,
+  locked,
   onAnswer,
   onLeave,
-}: {
-  item: InboxItem
-  bots: BotListing
-  sending: boolean
-  onAnswer: (answer: InboxAnswer) => Promise<void>
-  onLeave?: () => void
-}) {
+}: AnswerProps & { bots: BotListing; onLeave?: () => void }) {
   const [choice, setChoice] = useState(BUILTIN_CHOICE)
   const choices = [
     { value: BUILTIN_CHOICE, name: bots.builtin.name },
@@ -454,20 +569,25 @@ function SkillsOffer({
   const botId = choice === BUILTIN_CHOICE ? null : Number(choice)
   const chosen = choices.find((entry) => entry.value === choice)?.name ?? bots.builtin.name
   const skills = item.card.skills ?? []
+  const titles = skills.map((skill) => skill.title).join(' and ')
   return (
     <div className="space-y-3">
-      <p className="text-sm whitespace-pre-wrap">{item.text}</p>
       {skills.length > 0 ? (
-        <p className="text-xs text-muted-foreground">
-          {skills.map((skill) => skill.title).join(' and ')} stay off for every other bot, and each
-          skill on adds to every message that bot gets.
-        </p>
-      ) : null}
+        <>
+          <p className="text-sm">Turn on {titles} for a bot?</p>
+          <p className="text-xs text-muted-foreground">
+            {titles} stay off for every other bot, and each skill on adds to every message that bot
+            gets.
+          </p>
+        </>
+      ) : (
+        <p className="text-sm whitespace-pre-wrap">{item.text}</p>
+      )}
       <div className="space-y-1">
         <Label htmlFor={`offer-bot-${item.id}`} className="text-xs">
           Bot
         </Label>
-        <Select value={choice} onValueChange={setChoice} disabled={sending}>
+        <Select value={choice} onValueChange={setChoice} disabled={locked}>
           <SelectTrigger id={`offer-bot-${item.id}`} size="sm" className="w-full">
             <SelectValue />
           </SelectTrigger>
@@ -484,7 +604,7 @@ function SkillsOffer({
         <Button
           type="button"
           size="sm"
-          disabled={sending}
+          disabled={locked}
           onClick={() => void onAnswer({ turn_on: true, bot_id: botId })}
         >
           Turn on
@@ -493,7 +613,7 @@ function SkillsOffer({
           type="button"
           size="sm"
           variant="outline"
-          disabled={sending}
+          disabled={locked}
           onClick={() => void onAnswer({ turn_on: false })}
         >
           Not now
@@ -510,20 +630,13 @@ function SkillsOffer({
   )
 }
 
-function QuestionAnswer({
-  item,
-  sending,
-  onAnswer,
-}: {
-  item: InboxItem
-  sending: boolean
-  onAnswer: (answer: InboxAnswer) => Promise<void>
-}) {
+function QuestionAnswer({ item, sending, locked, onAnswer }: AnswerProps) {
   const [attempt, setAttempt] = useState(0)
   const set = readQuestionSet({
     id: item.request_id ?? String(item.id),
     questions: item.card.questions,
   })
+  const trading = item.card.trading === true
   return (
     <div className="space-y-3">
       {item.card.report ? (
@@ -532,17 +645,21 @@ function QuestionAnswer({
         </p>
       ) : null}
       {set ? (
-        <QuestionCard
-          key={attempt}
-          set={set}
-          onAnswer={
-            sending
-              ? undefined
-              : (text) => {
-                  void onAnswer({ text }).finally(() => setAttempt((count) => count + 1))
-                }
-          }
-        />
+        <fieldset disabled={locked} className="min-w-0">
+          <QuestionCard
+            key={attempt}
+            set={set}
+            onAnswer={
+              sending
+                ? undefined
+                : (text) => {
+                    void onAnswer({ text, trading_enabled: trading }).finally(() =>
+                      setAttempt((count) => count + 1)
+                    )
+                  }
+            }
+          />
+        </fieldset>
       ) : (
         <p className="text-sm whitespace-pre-wrap">{item.text}</p>
       )}

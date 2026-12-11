@@ -377,10 +377,27 @@ describe('AutomationsPage', () => {
     await user.click(await screen.findByRole('button', { name: 'Open Open check' }))
 
     await user.click(
-      await within(await screen.findByRole('dialog')).findByRole('button', { name: 'See run' })
+      await within(await screen.findByRole('dialog')).findByRole('button', {
+        name: 'See run of Open check, Mon 07 Dec 2026, 09:20',
+      })
     )
 
     expect(onOpenChat).toHaveBeenCalledWith(40)
+  })
+
+  it('opens the card of the routine its address names', async () => {
+    server.routines = [routine(1), routine(2, { name: 'Close check' })]
+    renderWithQuery(
+      <AutomationsPage
+        bot={7}
+        bots={BOTS}
+        openRoutine={2}
+        onChangeBot={vi.fn()}
+        onOpenChat={vi.fn()}
+      />
+    )
+
+    expect(await screen.findByRole('dialog')).toHaveAccessibleName('Close check')
   })
 
   it('warns of a schedule that comes due more often than its limit, and opens its editor', async () => {

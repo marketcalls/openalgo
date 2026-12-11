@@ -1,9 +1,24 @@
-import { renderHook } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, renderHook, waitFor } from '@testing-library/react'
+import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { InboxItem, InboxView } from '@/api/agent'
-import { nextAfter, useInboxNotices } from './inbox'
+import { nextAfter, useInbox, useInboxNotices } from './inbox'
 
 const shown = vi.hoisted(() => ({ notices: [] as { title: string; tag: string }[] }))
+
+const server = vi.hoisted(() => ({
+  view: { rows: [], count: 0 } as InboxView,
+  dismissing: null as Promise<void> | null,
+}))
+
+vi.mock('@/api/agent', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/agent')>()),
+  getInbox: async () => server.view,
+  dismissInboxItem: async () => {
+    await server.dismissing
+  },
+}))
 
 vi.mock('@/lib/trading/alertNotify', () => ({
   notifyIfHidden: (notice: { title: string; tag: string }) => {
@@ -46,7 +61,7 @@ afterEach(() => {
 
 describe('useInboxNotices', () => {
   it('notifies of items that arrive after the page loaded, never of those already there', () => {
-    const { rerender } = renderHook(({ listed }) => useInboxNotices(listed), {
+    const { rerender } = renderHook(({ listed }) => useInboxNotices(listed, true), {
       initialProps: { listed: view([item(1)]) },
     })
     expect(shown.notices).toEqual([])
@@ -58,14 +73,53 @@ describe('useInboxNotices', () => {
     ])
   })
 
+  it('never notifies of the items a first read finds, even in a hidden tab', () => {
+    const { rerender } = renderHook(({ listed, ready }) => useInboxNotices(listed, ready), {
+      initialProps: { listed: view([]), ready: false },
+    })
+
+    rerender({ listed: view([item(1), item(2, { kind: 'question' })]), ready: true })
+    expect(shown.notices).toEqual([])
+
+    rerender({ listed: view([item(3), item(1), item(2)]), ready: true })
+    expect(shown.notices).toEqual([expect.objectContaining({ tag: 'agent-inbox-3' })])
+  })
+
   it('never notifies of a request the trader made in a chat they are in', () => {
-    const { rerender } = renderHook(({ listed }) => useInboxNotices(listed), {
+    const { rerender } = renderHook(({ listed }) => useInboxNotices(listed, true), {
       initialProps: { listed: view([]) },
     })
 
     rerender({ listed: view([item(3, { origin: 'chat' })]) })
 
     expect(shown.notices).toEqual([])
+  })
+})
+
+describe('useInbox', () => {
+  it('counts a dismissal on its way as the item being sent', async () => {
+    const failed = item(4, { kind: 'failed' })
+    server.view = view([failed])
+    let release = () => {}
+    server.dismissing = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const { result } = renderHook(() => useInbox(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    })
+    await waitFor(() => expect(result.current.ready).toBe(true))
+
+    let dismissed: Promise<boolean> = Promise.resolve(false)
+    act(() => {
+      dismissed = result.current.dismiss(failed)
+    })
+
+    await waitFor(() => expect(result.current.sending).toBe(4))
+    release()
+    expect(await dismissed).toBe(true)
   })
 })
 

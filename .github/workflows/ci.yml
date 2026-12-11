@@ -219,6 +219,9 @@ jobs:
             test/test_agent_sdk_guide.py \
             test/test_agent_show_usage_setting.py \
             test/test_agent_skills.py \
+            test/test_agent_skill_switches.py \
+            test/test_agent_skill_switches_engines.py \
+            test/test_agent_skill_uploads.py \
             test/test_agent_tool_arguments.py \
             test/test_agent_tool_guard.py \
             test/test_agent_viz_tool_arguments.py \
@@ -240,10 +243,13 @@ jobs:
             test/test_agent_bot_file.py \
             test/test_agent_order_watches.py \
             test/test_agent_inbox.py \
+            test/test_agent_reports.py \
+            test/test_agent_report_delivery.py \
             test/test_agent_chat_apps.py \
             test/test_agent_whatsapp_chat.py \
             test/test_agent_chat_markdown.py \
             test/test_agent_routine_triggers.py \
+            test/test_agent_switches_automations.py \
             test/test_agent_routine_trading.py \
             test/test_agent_routine_trading_engine.py \
             test/test_agent_routine_schedules.py \
@@ -576,6 +582,9 @@ jobs:
           test/test_agent_sdk_guide.py
           test/test_agent_show_usage_setting.py
           test/test_agent_skills.py
+          test/test_agent_skill_switches.py
+          test/test_agent_skill_switches_engines.py
+          test/test_agent_skill_uploads.py
           test/test_agent_tool_arguments.py
           test/test_agent_tool_guard.py
           test/test_agent_viz_tool_arguments.py
@@ -597,10 +606,13 @@ jobs:
           test/test_agent_bot_file.py
           test/test_agent_order_watches.py
           test/test_agent_inbox.py
+          test/test_agent_reports.py
+          test/test_agent_report_delivery.py
           test/test_agent_chat_apps.py
           test/test_agent_whatsapp_chat.py
           test/test_agent_chat_markdown.py
           test/test_agent_routine_triggers.py
+          test/test_agent_switches_automations.py
           test/test_agent_routine_trading.py
           test/test_agent_routine_trading_engine.py
           test/test_agent_routine_schedules.py

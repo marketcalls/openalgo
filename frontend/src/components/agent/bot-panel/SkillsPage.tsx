@@ -224,11 +224,9 @@ function SkillList({
     <Card
       label={
         <span>
-          Skills{' '}
+          Skills
           <span className="font-normal">
-            {anyOn
-              ? `, ${tokenCost(listing.tokens_on)} a message`
-              : `, none on, ${tokenCost(0)} a message`}
+            {anyOn ? `, ${tokenCost(listing.tokens_on)} a message` : ', none on'}
           </span>
         </span>
       }
@@ -271,7 +269,7 @@ function SkillRow({ skill, color, busy, onToggle, onReplace, onDelete }: SkillRo
           {uploaded ? <Badge variant="secondary">Uploaded</Badge> : null}
         </span>
         <span
-          className="mt-px block line-clamp-2 text-[13px] leading-[1.35] text-muted-foreground"
+          className="mt-px line-clamp-2 text-[13px] leading-[1.35] text-muted-foreground"
           title={skill.description}
         >
           {skill.description}
@@ -451,7 +449,7 @@ function LearnedSkillSwitches({ owner, color }: { owner: MemoryOwner; color: str
           <div key={skill.name} className={cn(ROW, 'items-start')}>
             <span className="min-w-0 flex-1">
               <span className="block text-[14px] font-medium break-words">{skill.name}</span>
-              <span className="mt-px block line-clamp-2 text-[13px] leading-[1.35] text-muted-foreground">
+              <span className="mt-px line-clamp-2 text-[13px] leading-[1.35] text-muted-foreground">
                 {skill.description}
               </span>
             </span>

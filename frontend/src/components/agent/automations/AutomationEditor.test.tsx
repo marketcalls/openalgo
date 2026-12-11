@@ -2,6 +2,7 @@ import { fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
+  ReportChannel,
   Routine,
   RoutineSchedule,
   RoutineScheduleWords,
@@ -16,6 +17,7 @@ const server = vi.hoisted(() => ({
   preview: null as SchedulePreview | null,
   previewRefuse: null as string | null,
   previewed: [] as Array<Partial<RoutineSchedule> | RoutineScheduleWords>,
+  channels: Promise.resolve([]) as Promise<ReportChannel[]>,
 }))
 
 vi.mock('@/api/agent', async (importOriginal) => ({
@@ -25,6 +27,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     if (server.previewRefuse) throw new Error(server.previewRefuse)
     return server.preview ?? WEEKDAYS_PREVIEW
   },
+  listReportChannels: () => server.channels,
 }))
 
 vi.mock('@/components/ui/python-editor', () => ({
@@ -64,6 +67,7 @@ beforeEach(() => {
   server.preview = null
   server.previewRefuse = null
   server.previewed = []
+  server.channels = Promise.resolve([])
 })
 
 describe('AutomationEditor', () => {
@@ -353,5 +357,21 @@ describe('AutomationEditor', () => {
         code: CODE,
       })
     })
+  })
+
+  it('says the alert channels are being read rather than asking to set one up', async () => {
+    let answer: (channels: ReportChannel[]) => void = () => {}
+    server.channels = new Promise((resolve) => {
+      answer = resolve
+    })
+    renderEditor()
+
+    expect(screen.getByText('Reading which alert channels are set up')).toBeInTheDocument()
+    expect(screen.queryByText(/Set up Telegram/)).toBeNull()
+
+    answer([])
+
+    expect(await screen.findByText(/Set up Telegram/)).toBeInTheDocument()
+    expect(screen.queryByText('Reading which alert channels are set up')).toBeNull()
   })
 })

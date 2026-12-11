@@ -16,6 +16,8 @@ import {
   rangeLabel,
   reportLines,
   reportWords,
+  routineOfAddress,
+  routinePath,
   ruleLine,
   stateOf,
   statusLine,
@@ -139,6 +141,14 @@ describe('automations', () => {
     expect(automationsPath(7)).toBe('/agent/automations/7')
     expect(botOfRoutine(routine(1, { bot_id: null }))).toBe('builtin')
     expect(botOfRoutine(routine(1, { bot_id: 7 }))).toBe(7)
+  })
+
+  it("addresses one routine's card, and reads that address back", () => {
+    expect(routinePath('builtin', 5)).toBe('/agent/automations/builtin?routine=5')
+    expect(routinePath(7, 6)).toBe('/agent/automations/7?routine=6')
+    expect(routineOfAddress(new URLSearchParams('routine=6'))).toBe(6)
+    expect(routineOfAddress(new URLSearchParams('routine=six'))).toBeNull()
+    expect(routineOfAddress(new URLSearchParams(''))).toBeNull()
   })
 
   it('names what runs in the list, and a code routine that places orders', () => {

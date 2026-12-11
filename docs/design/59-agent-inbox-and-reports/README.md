@@ -310,6 +310,32 @@ The panel beside the chart (`components/trading/AgentPanel.tsx`, surface
   surface).
 - The engine step that ends a turn on `ask_trader` is the bridge's, whatever
   the surface; the panel turns `ask` on once engines answer there.
+- The panel's header has an Inbox button with the open count ("Inbox, 2
+  waiting on you"), which opens `/agent/inbox`: the Agent page with the Inbox
+  open. Closing it goes back to `/agent`.
+
+### The Inbox page
+
+- **One answer per click.** An item whose answer or dismissal is on its way
+  has every action off, and the item that opens after an answer keeps its
+  actions off for 500 ms, so the second click of a double-click lands on
+  nothing.
+- **Focus follows the trader.** After an answer, focus moves to the next item
+  and a polite line names it; back at the list, focus returns to the row the
+  trader came from.
+- **Reading and failing are said.** Until the first read lands the Inbox says
+  it is reading; a failed read says why, with Retry. Items a first read finds
+  never notify, even in a hidden tab: they were there before.
+- **One card for a call.** The chat, the engine request card and the Inbox draw
+  a waiting call through one component (`ApprovalParts.ParkedCall`): a
+  routine's whole code, a resume, a delete, a save, a connector call, else the
+  call and its arguments. What the trader approves is what they read.
+- **A failed routine opens its card.** Its item links to
+  `/agent/automations/<bot>?routine=<id>`, which opens that routine's card.
+- **Try again** shows only under the bot's direct reply to the trader's own
+  last message, and only when that reply is the newest message: a retry
+  deletes what follows it, so a report or check-back after it hides the
+  button.
 
 ### Reporting a run
 
@@ -412,10 +438,12 @@ the model sent beside `ask_trader`, so such a call is refused; a read runs.
 - On an engine the bridge sees calls one at a time, not messages. A request
   still waiting when the questions are shown is declined with the source
   `asked` (`approvals.Source.ASKED`), and every later call is refused as
-  before. An engine that runs its calls one after another, as Claude Code
-  does, handles a call placed before the questions in the same message before
-  it reaches them: that call waits for the trader, or a trading routine's
-  allowance takes it, as any call before a question would.
+  before. Its card reads "Declined because the bot asked you a question
+  first: your answer may change it." An engine that runs its calls one after
+  another, as Claude Code does, handles a call placed before the questions in
+  the same message before it reaches them: that call waits for the trader, or
+  a trading routine's allowance takes it, as any call before a question
+  would.
 
 `ask_trader` stays in `bridge_tools.ALWAYS_LOADED`, so Claude Code is sent it
 whole, as an API chat is: behind a lookup an engine may ask in plain words instead,
@@ -510,7 +538,14 @@ still pings through Needs you. New ones choose as above.
 - Frontend: the Inbox answers in place and opens the next item; a report shows
   its caption and See run; the routine card shows report and delivery states;
   a chart item links to the Trading page, whose panel opens the conversation
-  and reads it again when its item is answered in the Inbox.
+  and reads it again when its item is answered in the Inbox. Each item of the
+  review round has a test that failed first: a double-click answers once, the
+  Try again placement, one card for a call, a written report refreshes the
+  chat, a question keeps its trading switch, the reading and failed states,
+  the link to a failed routine's card, focus after an answer, the panel's
+  Inbox button and `/agent/inbox`, a stored chat never replaces a turn that
+  started during its read, See run names its run, the chat a routine reports
+  into by title, and the check-back and watch "Also send to" menu.
 - The chart surface is in the needs-you tests where it applies: a panel turn
   that pauses or asks opens its item, the Inbox resumes it on the chart and it
   goes on unfollowed, reports never reach a panel or voice conversation, and

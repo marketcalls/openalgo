@@ -37,8 +37,9 @@
  */
 
 import { useQuery } from '@tanstack/react-query'
-import { AlertCircle, Bot, SquarePen } from 'lucide-react'
+import { AlertCircle, Bot, Inbox as InboxIcon, SquarePen } from 'lucide-react'
 import { useCallback, useMemo, useRef, useState } from 'react'
+import { Link } from 'react-router'
 import {
   agentQueryKeys,
   type ConversationDetail,
@@ -53,6 +54,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { type BacktestOnChart, BacktestOnChartContext } from '@/lib/agent/backtestOnChart'
 import { prefillComposer } from '@/lib/agent/composer'
+import { INBOX_PATH, inboxLabel, useInbox } from '@/lib/agent/inbox'
 import { showStored, useAnsweredElsewhere, useOpenStored } from '@/lib/agent/storedThread'
 import type { AgentChartCommand } from '@/lib/agent/stream'
 import { useAgentStream } from '@/lib/agent/useAgentStream'
@@ -150,6 +152,7 @@ export function AgentPanel({
     [getChartContext, onMarkBacktest]
   )
   const threadRef = useRef<HTMLDivElement>(null)
+  const waiting = useInbox().view.count
 
   // The same model as /agent, remembered in this browser, except an engine,
   // which answers only there. Effort belongs to the question, so it is per
@@ -232,6 +235,21 @@ export function AgentPanel({
       <div className={PANEL_HEADER}>
         <Bot className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
         <span className="min-w-0 flex-1 truncate text-[13px] font-medium">Assistant</span>
+        <Button
+          asChild
+          variant="ghost"
+          size="sm"
+          className="h-8 shrink-0 gap-1 px-2 text-muted-foreground hover:text-foreground"
+        >
+          <Link to={INBOX_PATH} aria-label={inboxLabel(waiting)} title="Inbox">
+            <InboxIcon className="h-4 w-4" aria-hidden />
+            {waiting > 0 ? (
+              <span className="rounded-full bg-primary px-1.5 text-[11px] font-medium text-primary-foreground">
+                {waiting}
+              </span>
+            ) : null}
+          </Link>
+        </Button>
         <Button
           type="button"
           variant="ghost"

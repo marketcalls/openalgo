@@ -8,6 +8,7 @@ import {
   type AgentEngineRequest,
   type EngineRequestOutcome,
   readEngineRequest,
+  withResolution,
 } from '@/lib/agent/engineRequests'
 import { createAgentMessage } from '@/lib/agent/useAgentStream'
 import type { AppMode } from '@/stores/themeStore'
@@ -264,6 +265,11 @@ describe('the engine request card', () => {
     ['deny', 'timeout', 'Expired after five minutes without an answer.'],
     ['deny', 'disconnect', 'Declined because the page closed.'],
     ['deny', 'turn_end', 'Declined because the reply ended.'],
+    [
+      'deny',
+      'asked',
+      'Declined because the bot asked you a question first: your answer may change it.',
+    ],
   ] as const)('reads %s from %s as a plain sentence, with no buttons', (decision, source, sentence) => {
     renderCard(engineRequest({}, { status: 'resolved', decision, source }))
 
@@ -308,6 +314,18 @@ describe('a routine request from an engine', () => {
       summary: 'Save a new code routine: Close report.',
     })
   }
+
+  it('ends when the bot asks the trader a question while it waits', () => {
+    const waiting = codeRequest()
+
+    const [ended] = withResolution([waiting], {
+      request_id: waiting.request.request_id,
+      decision: 'deny',
+      source: 'asked',
+    })
+
+    expect(ended.outcome).toEqual({ status: 'resolved', decision: 'deny', source: 'asked' })
+  })
 
   it('keeps its kind when it is read from the stream, and an unknown kind reads as an order', () => {
     expect(readEngineRequest({ kind: 'confirmation' }).kind).toBe('confirmation')

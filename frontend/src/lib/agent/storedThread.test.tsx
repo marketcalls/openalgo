@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { renderHook, waitFor } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ConversationDetail, InboxItem, InboxView } from '@/api/agent'
@@ -14,12 +14,14 @@ import type { AgentMessage } from './useAgentStream'
 
 let view: InboxView = { rows: [], count: 0 }
 const reads: number[] = []
+let reading: Promise<void> | null = null
 
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   getInbox: async () => view,
   getConversation: async (id: number) => {
     reads.push(id)
+    await reading
     if (id === 404) throw new Error('gone')
     return { conversation: { id, running: false }, messages: [], openRequests: [] }
   },
@@ -53,6 +55,7 @@ function wrapper() {
 beforeEach(() => {
   view = { rows: [], count: 0 }
   reads.length = 0
+  reading = null
 })
 
 describe('where a conversation is answered', () => {
@@ -124,6 +127,27 @@ describe('useAnsweredElsewhere', () => {
     await waitFor(() => expect(answeredHere.client.isFetching()).toBe(0))
     expect(answeredHere.reopen).not.toHaveBeenCalled()
     expect(reads).toEqual([])
+  })
+
+  it('never puts the stored chat over a turn that started during its read', async () => {
+    let release = () => {}
+    reading = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    view = { rows: [item(1, 7)], count: 1 }
+    const { reopen, client, hook } = follow(WAITING)
+    await waitFor(() => expect(client.getQueryData(['agent', 'inbox'])).toBeTruthy())
+
+    view = { rows: [], count: 0 }
+    await client.invalidateQueries()
+    await waitFor(() => expect(reads).toEqual([7]))
+    hook.rerender({ messages: [...WAITING, message({ role: 'user' })], running: true })
+    await act(async () => {
+      release()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+
+    expect(reopen).not.toHaveBeenCalled()
   })
 
   it('never reads again on the first listing it sees', async () => {

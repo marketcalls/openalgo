@@ -193,7 +193,8 @@ function EditorFields({
 
 /** Where its results go: the chat they report into, and the channels they also go to. */
 function ResultsSection({ draft, set }: { draft: AutomationDraft; set: SetDraft }) {
-  const setUp = new Set(useReportChannels())
+  const reading = useReportChannels()
+  const setUp = new Set(reading.channels)
   const chosen = new Set(draft.sendTo)
   const offered = REPORT_CHANNELS.filter((channel) => setUp.has(channel) || chosen.has(channel))
   const scheduled = triggerOf(draft) === 'schedule'
@@ -231,7 +232,20 @@ function ResultsSection({ draft, set }: { draft: AutomationDraft; set: SetDraft 
           work in.
         </p>
       )}
-      {offered.length === 0 ? (
+      {reading.loading ? (
+        <output className="block text-xs text-muted-foreground">
+          Reading which alert channels are set up
+        </output>
+      ) : reading.error ? (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <p role="alert" className="text-destructive">
+            {reading.error}
+          </p>
+          <Button type="button" size="sm" variant="outline" onClick={reading.retry}>
+            Retry
+          </Button>
+        </div>
+      ) : offered.length === 0 ? (
         <p className="text-xs text-muted-foreground">
           Set up Telegram, WhatsApp, Slack or Discord in the alert settings to send results there
           too.
