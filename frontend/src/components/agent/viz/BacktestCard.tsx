@@ -84,7 +84,18 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
-function Figure({ label, value, color }: { label: string; value: string; color?: string }) {
+function Figure({
+  label,
+  value,
+  note,
+  color,
+}: {
+  label: string
+  value: string
+  note?: string
+  color?: string
+}) {
+  const tone = color ? { color } : undefined
   return (
     <div className="min-w-0 rounded-[10px] bg-foreground/[0.04] px-2.5 py-2">
       <div className="truncate text-[10px] leading-4 tracking-wide text-muted-foreground uppercase">
@@ -92,10 +103,15 @@ function Figure({ label, value, color }: { label: string; value: string; color?:
       </div>
       <div
         className="truncate text-[13px] leading-5 font-semibold tabular-nums text-foreground"
-        style={color ? { color } : undefined}
+        style={tone}
       >
         {value}
       </div>
+      {note && (
+        <div className="truncate text-[11px] leading-4 font-medium tabular-nums" style={tone}>
+          {note}
+        </div>
+      )}
     </div>
   )
 }
@@ -115,7 +131,8 @@ function Strip({ view, pair }: { view: BacktestView; pair: Pair }) {
       <Figure label="CAGR" value={pct(m.cagrPct, true)} color={toneOf(m.cagrPct, pair)} />
       <Figure
         label="Max drawdown"
-        value={`${pct(m.maxDrawdownPct)} / ${rupees(m.maxDrawdownAmount)}`}
+        value={pct(m.maxDrawdownPct)}
+        note={m.maxDrawdownAmount === null ? undefined : rupees(m.maxDrawdownAmount)}
         color={m.maxDrawdownPct ? pair.down : undefined}
       />
       <Figure label="Trades" value={`${trades}${open}`} />

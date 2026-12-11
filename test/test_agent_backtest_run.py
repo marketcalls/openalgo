@@ -279,6 +279,7 @@ class TestEndToEnd:
         answer = json.loads(toolkit([]).run_backtest(code, START, END, CAPITAL))
 
         assert answer["status"] == "no_data"
+        assert answer["error"].count("No data found for NOSUCH:NSE") == 1
         assert "Historify" in answer["fix"]
         assert [call[-1] for call in history] == ["db", "api"]
 

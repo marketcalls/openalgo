@@ -63,6 +63,7 @@ db/backups/
 !all_symbols.csv
 !data/qtyfreeze.csv
 !docs/migration/*.csv
+!test/fixtures/backtest/*.csv
 
 # Environments 
 .env 

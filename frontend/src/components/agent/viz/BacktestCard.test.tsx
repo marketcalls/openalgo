@@ -29,7 +29,7 @@ describe('BacktestCard', () => {
       ['Net profit', 'Rs 6,67,089'],
       ['Return', '+66.71%'],
       ['CAGR', '+10.77%'],
-      ['Max drawdown', '-27.30% / Rs -4,12,345'],
+      ['Max drawdown', '-27.30%'],
       ['Trades', '17 (+1 open)'],
       ['Win rate', '47.06%'],
       ['Profit factor', '2.31'],
@@ -39,6 +39,9 @@ describe('BacktestCard', () => {
     ]) {
       expect(screen.getByText(label).nextElementSibling).toHaveTextContent(value)
     }
+    expect(
+      screen.getByText('Max drawdown').nextElementSibling?.nextElementSibling
+    ).toHaveTextContent('Rs -4,12,345')
   })
 
   it('draws the equity against the benchmark, the drawdown and the best and worst trades', () => {

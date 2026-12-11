@@ -225,7 +225,7 @@ class BacktestToolkit(OpenAlgoToolkit):
             }
         return None, {
             "error": f"No {interval} bars of {exchange}:{symbol} from {fetch_from} to {end}. "
-            + " ".join(part for part in missing if part),
+            + " ".join(dict.fromkeys(part for part in missing if part)),
             "fix": "Tell the trader: download the bars in Historify, or check the symbol, exchange and interval.",
         }
 
