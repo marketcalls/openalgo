@@ -64,8 +64,9 @@ __all__ = [
     "CHAT_SURFACE_SECTION",
     "DATA_NOT_INSTRUCTIONS",
     "ENGINE_CHAT_SURFACE_SECTION",
-    "ENGINE_BRIDGE_EXCLUDED_KEYS",
     "ENGINE_EXCLUDED_KEYS",
+    "ENGINE_LIVE_SECTION",
+    "ENGINE_OPENUI_SECTION",
     "ENGINE_SDK_SECTION",
     "INDICATORS_SECTION",
     "LIVE_SECTION",
@@ -78,6 +79,8 @@ __all__ = [
     "TAG_TOOL_RESULT",
     "TAG_USER_TEXT",
     "TAG_WEB_RESULT",
+    "UI_GUIDES",
+    "UI_GUIDE_TOOL",
     "build_engine_system_prompt",
     "build_system_prompt",
     "engine_runtime_section",
@@ -702,9 +705,32 @@ which return DataFrames. Check `response["status"] == "success"` before trusting
 a result, and report the `message` when it is not.
 """
 
+_SDK_ROUTINE_CODE = """
+CODE FOR A ROUTINE (routine_code)
+
+A routine's script reads OpenAlgo through the openalgo_routine module: client =
+openalgo_routine.client() is the openalgo package's api, with a key that works
+only while the run lasts. The run gets no environment variables of OpenAlgo's.
+Its order calls are refused unless the trader turns on Places orders for the
+routine on the Automations page after reading its code; you cannot turn that
+on, and new code turns it off until they confirm again. Even then each order
+call meets your own order limits, exactly as your order tools do, a basket's
+legs count one each toward 10 order calls a run, a run that starts more than 5
+minutes late places none, and only placeorder, basketorder, modifyorder,
+cancelorder, cancelgttorder, cancelallorder and closeposition are allowed. A
+run that started from an event or a webhook finds its details in
+openalgo_routine.call.
+"""
+
 #: The SDK reference a turn with tools reads on demand, as the result of
-#: :data:`SDK_GUIDE_TOOL`; a turn without tools carries it in its prompt.
-SDK_GUIDE = "WRITING PYTHON AGAINST OPENALGO: THE SDK GUIDE\n\n" + _SDK_REFERENCE.strip()
+#: :data:`SDK_GUIDE_TOOL`, with the part on a routine's code; a turn without
+#: tools carries the reference in its prompt.
+SDK_GUIDE = (
+    "WRITING PYTHON AGAINST OPENALGO: THE SDK GUIDE\n\n"
+    + _SDK_REFERENCE.strip()
+    + "\n\n"
+    + _SDK_ROUTINE_CODE.strip()
+)
 SDK_GUIDE_TOOL = "read_sdk_guide"
 SDK_GUIDE_TOOLKIT = "sdk_guide"
 
@@ -904,6 +930,17 @@ not have to ask you again.
   price now.
 """,
 )
+
+#: The tool an engine turn reads :data:`UI_GUIDES` with; an API turn carries
+#: both in its prompt.
+UI_GUIDE_TOOL = "read_ui_guide"
+
+#: What :data:`UI_GUIDE_TOOL` answers, by topic. A topic is the key of the
+#: toolkit it teaches and is offered only beside that toolkit.
+UI_GUIDES: Mapping[str, str] = {
+    "openui": OPENUI_LANG_SECTION.render(),
+    "live": LIVE_SECTION.render(),
+}
 
 ANSWER_STYLE_SECTION = PromptSection(
     key="answer_style",
@@ -1497,14 +1534,32 @@ ENGINE_BRIDGE_SDK_SECTION = replace(
     ),
 )
 
+#: The live card section of an engine turn with the bridge: what calls for a
+#: live card, and the guide to read before the first one.
+ENGINE_LIVE_SECTION = replace(
+    LIVE_SECTION,
+    toolkits=frozenset({"live"}),
+    body=f"""
+Stream, watch, track, live, monitor and "keep an eye on" mean a live card:
+stream_quotes or stream_combo. Call `{UI_GUIDE_TOOL}` with topic live before
+the first one in a conversation.
+""",
+)
+
+#: The OpenUI section of an engine turn with the bridge: the reference is read
+#: with :data:`UI_GUIDE_TOOL`, not sent with every request.
+ENGINE_OPENUI_SECTION = replace(
+    OPENUI_LANG_SECTION,
+    body=f"""
+Call `{UI_GUIDE_TOOL}` with topic openui before your first render_ui in a
+conversation and write the markup the way it shows, never from memory.
+""",
+)
+
 _ENGINE_BRIDGE_REPLACEMENTS: Mapping[str, PromptSection] = {
-    ENGINE_BRIDGE_SDK_SECTION.key: ENGINE_BRIDGE_SDK_SECTION
+    section.key: section
+    for section in (ENGINE_BRIDGE_SDK_SECTION, ENGINE_LIVE_SECTION, ENGINE_OPENUI_SECTION)
 }
-
-
-#: Left out of an engine turn that has the bridge's read tools: the live card
-#: and ``render_ui`` toolkits are not offered to engines.
-ENGINE_BRIDGE_EXCLUDED_KEYS: frozenset[str] = frozenset({LIVE_SECTION.key, OPENUI_LANG_SECTION.key})
 
 
 #: Said to an engine turn that has its own web search and page reading.
@@ -1552,8 +1607,9 @@ def engine_runtime_section(
             "- In this conversation you reach OpenAlgo only through its own tools: quotes, "
             "history, depth, charts, symbols, expiries, option chains and Greeks, "
             "indicators, funds, positions, holdings, the order book and the trade book, the "
-            "order tools, and the web search and data connectors when they are offered. "
-            f"{other_tools}\n"
+            "order tools, and the web search, data connectors, live and interactive cards, "
+            "watches, check-backs, routines, skills and saving a strategy, study or flow when "
+            f"they are offered. {other_tools}\n"
             "- Trading is enabled for this conversation. Every call to an order tool waits "
             "until the trader approves or rejects it on a card in this chat, and a risk check "
             "runs inside the tool after that approval. Make one order call at a time, wait "
@@ -1575,7 +1631,9 @@ def engine_runtime_section(
             "- In this conversation you reach OpenAlgo only through its own tools: quotes, "
             "history, depth, charts, symbols, expiries, option chains and Greeks, "
             "indicators, funds, positions, holdings, the order book and the trade book, and "
-            f"the web search and data connectors when they are offered. {other_tools}\n"
+            "the web search, data connectors, live and interactive cards, watches, check-backs, "
+            "routines, skills and saving a strategy, study or flow when they are offered. "
+            f"{other_tools}\n"
             "- You have no order tools: you cannot place, modify or cancel an order or close "
             "a position, so when the operator asks for that, say plainly that it cannot be "
             "done here and never answer as though you had done it."
@@ -1610,9 +1668,10 @@ def build_engine_system_prompt(
     The same assembly an agno chat turn gets, with :func:`engine_runtime_section`
     in place of the trading and analyzer lines. Without ``read_tools`` the
     sections in :data:`ENGINE_EXCLUDED_KEYS` are left out and
-    :data:`ENGINE_SDK_SECTION` stands in for the SDK section; with them, only
-    the sections in :data:`ENGINE_BRIDGE_EXCLUDED_KEYS` are left out and
-    :data:`ENGINE_BRIDGE_SDK_SECTION` stands in for it.
+    :data:`ENGINE_SDK_SECTION` stands in for the SDK section; with them,
+    :data:`ENGINE_BRIDGE_SDK_SECTION`, :data:`ENGINE_LIVE_SECTION` and
+    :data:`ENGINE_OPENUI_SECTION` stand in for theirs, each pointing to the
+    guide the engine reads with a tool.
 
     Args:
         override: The operator's replacement prompt from agent settings. The
@@ -1631,7 +1690,7 @@ def build_engine_system_prompt(
     Returns:
         The system prompt text, with the anti-injection rule first.
     """
-    excluded = ENGINE_BRIDGE_EXCLUDED_KEYS if read_tools else ENGINE_EXCLUDED_KEYS
+    excluded = frozenset() if read_tools else ENGINE_EXCLUDED_KEYS
     replacements = _ENGINE_BRIDGE_REPLACEMENTS if read_tools else _ENGINE_REPLACEMENTS
     sections = [
         replacements.get(section.key, section)

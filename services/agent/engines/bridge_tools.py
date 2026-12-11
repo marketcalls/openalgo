@@ -11,10 +11,15 @@ as its hook, so pydantic validation, the argument correction, the toolkit's
 service crossing to the hub, the result wrapping and the size caps all apply
 exactly as on an agno run.
 
-A turn that can ask the trader is also offered the order tools and
-``request_mcp_action``, as gated tools: the bridge host never runs one until
-the trader allows it (``approvals.py``), so the gate is inside the tool and no
-CLI permission setting can skip it.
+A turn that can ask the trader is also offered the order tools,
+``request_mcp_action``, ``routine_code`` and ``routine_resume``, as gated
+tools: the bridge host never runs one until the trader allows it
+(``approvals.py``), so the gate is inside the tool and no CLI permission
+setting can skip it.
+
+Beside the toolkits, a turn offered ``render_ui`` or the live cards gets
+:data:`~services.agent.prompts.UI_GUIDE_TOOL`, which answers the guide an API
+turn carries in its prompt.
 
 agno is imported only when a tool list is built, so the engine modules stay
 importable without it.
@@ -203,20 +208,44 @@ def run_function(function: Function, arguments: dict[str, Any]) -> ToolOutcome:
 
 
 def ask_for(
-    name: str, kind: RequestKind, arguments: Mapping[str, Any], *, paper: bool = False
+    name: str,
+    kind: RequestKind,
+    arguments: Mapping[str, Any],
+    *,
+    paper: bool = False,
+    chat: object = None,
 ) -> Ask:
     """The card for a gated call: what is shown, what approving does, what is missing.
 
     An order's arguments are redacted and bounded as the agno confirm card's
     are. A connector action's are shown exactly as they would be sent, so the
-    trader approves what leaves the machine. ``paper`` marks an order of a bot
-    that trades on paper.
+    trader approves what leaves the machine. A confirmation is shown through
+    the view the API-model card uses (``approval_views.VIEWS``): a routine's
+    whole code as it would be saved, a routine of ``chat``'s trader and bot as
+    stored, a saved strategy, study or flow redacted and bounded; a field it
+    cannot show whole is named in ``missing``. ``paper`` marks an order of a
+    bot that trades on paper.
     """
-    from services.agent.engines.approvals import connector_summary, order_summary
+    from services.agent.approval_views import VIEWS
+    from services.agent.engines.approvals import (
+        confirmation_summary,
+        connector_summary,
+        order_summary,
+    )
     from services.agent.safety.audit import redact
     from services.agent.tool_guard import missing_arguments
     from services.agent.tools.mcp import approval_arguments
 
+    if kind is RequestKind.CONFIRMATION:
+        shown, unshown = VIEWS[name](arguments, chat)
+        return Ask(
+            kind=kind,
+            tool=name,
+            server=None,
+            args=shown,
+            summary=confirmation_summary(name, shown),
+            missing=tuple(dict.fromkeys([*missing_arguments(name, arguments), *unshown])),
+        )
     if kind is RequestKind.CONNECTOR:
         shown, unsendable = approval_arguments(arguments)
         server = str(shown.get("server") or "")
@@ -251,18 +280,25 @@ def asks_a_person(function: Function) -> bool:
 
 
 def gated_kinds() -> dict[str, RequestKind]:
-    """Every tool the bridge runs only once the trader allows it, with its request kind."""
+    """Every tool the bridge runs only once the trader allows it, with its request kind.
+
+    SECURITY: a tool that asks for confirmation is gated only when its card can
+    show what approving runs (``approval_views.VIEWS``); any other is left out
+    of the bridge by :func:`prepared_functions`.
+    """
+    from services.agent.approval_views import VIEWS
     from services.agent.tools.mcp import MCP_ACTION_TOOL
     from services.agent.tools.orders import MUTATING_TOOLS
 
     return {
         **dict.fromkeys(MUTATING_TOOLS, RequestKind.ORDER),
         MCP_ACTION_TOOL: RequestKind.CONNECTOR,
+        **dict.fromkeys(VIEWS, RequestKind.CONFIRMATION),
     }
 
 
 def prepared_functions(
-    toolkits: Iterable[Any], *, approvals: bool = False
+    toolkits: Iterable[Any], *, approvals: bool = False, confirmations: bool = True
 ) -> tuple[dict[str, Function], dict[str, RequestKind]]:
     """The toolkits' functions, prepared as agno prepares them for a model.
 
@@ -271,7 +307,8 @@ def prepared_functions(
     the function sets it, and the agent's ``tool_hooks``. A function that
     would ask a person (confirmation, user input, external execution) is left
     out, except, with ``approvals``, the gated tools of :func:`gated_kinds`,
-    which the bridge asks the trader about itself.
+    which the bridge asks the trader about itself. Without ``confirmations``
+    the gated tools of kind ``confirmation`` are left out too.
 
     Returns:
         ``(functions, gated)``: every offered function by name, and the gated
@@ -282,7 +319,10 @@ def prepared_functions(
     gated: dict[str, RequestKind] = {}
     for toolkit in toolkits:
         for name, function in toolkit.get_functions().items():
+            confirmation = kinds.get(name) is RequestKind.CONFIRMATION
             if name in functions or (name in kinds and not approvals):
+                continue
+            if confirmation and not confirmations:
                 continue
             prepared = prepare(function)
             if name in kinds:
@@ -304,6 +344,71 @@ def prepare(function: Function) -> Function:
     return prepared
 
 
+def guide_tool(toolkits: Iterable[Any]) -> ExtraTool | None:
+    """The guide to the drawing tools among ``toolkits``, or None when none is offered.
+
+    Security invariant: every guide is a constant of ``services.agent.prompts``,
+    written in this repository like the system prompt and never built from
+    anything a person, a page or a tool sent, so it is returned as it is, not
+    wrapped as data.
+    """
+    from services.agent.prompts import UI_GUIDE_TOOL, UI_GUIDES
+
+    built = {getattr(toolkit, "name", "") for toolkit in toolkits}
+    topics = [topic for topic in UI_GUIDES if topic in built]
+    if not topics:
+        return None
+    about = {
+        "openui": "openui, the OpenUI Lang that render_ui takes",
+        "live": "live, when to open a live card with stream_quotes or stream_combo",
+    }
+
+    def read(arguments: dict[str, Any]) -> ToolOutcome:
+        topic = arguments.get("topic")
+        if topic in topics:
+            return ToolOutcome(UI_GUIDES[topic])
+        return ToolOutcome(
+            f"There is no guide named {str(topic)[:40]!r} here. The guides are: "
+            f"{', '.join(topics)}.",
+            is_error=True,
+        )
+
+    return ExtraTool(
+        name=UI_GUIDE_TOOL,
+        description=(
+            "Read a guide to drawing in this chat before your first call of the tools it "
+            "covers in a conversation, and again once its text has left it. Topics: "
+            + "; ".join(about[topic] for topic in topics)
+            + "."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {"topic": {"type": "string", "enum": topics}},
+            "required": ["topic"],
+            "additionalProperties": False,
+        },
+        run=read,
+    )
+
+
+def tools_of(
+    toolkits: Iterable[Any],
+    extra_tools: Iterable[ExtraTool] = (),
+    *,
+    approvals: bool = False,
+    confirmations: bool = True,
+) -> BridgeTools:
+    """The bridge's tools for ``toolkits``: their functions, the guide to the drawing
+    tools among them, and ``extra_tools``."""
+    toolkits = tuple(toolkits)
+    functions, gated = prepared_functions(
+        toolkits, approvals=approvals, confirmations=confirmations
+    )
+    guide = guide_tool(toolkits)
+    extras = (guide, *extra_tools) if guide is not None else tuple(extra_tools)
+    return BridgeTools(functions, extras, gated, toolkits)
+
+
 def engine_tools(
     context: ToolContext,
     extra_tools: Iterable[ExtraTool] = (),
@@ -316,7 +421,9 @@ def engine_tools(
         context: The turn's tool context.
         extra_tools: Offered beside the toolkits.
         approvals: The turn can ask the trader, so the order tools (while
-            trading is on) and ``request_mcp_action`` are offered, gated.
+            trading is on), ``request_mcp_action``, ``routine_code`` and
+            ``routine_resume`` are offered, gated. The routine pair only in a
+            turn the trader started in the chat: they refuse any other.
 
     Raises:
         RuntimeError: agno is not installed.
@@ -324,5 +431,9 @@ def engine_tools(
     from services.agent import builder
 
     toolkits = builder.run_toolkits(context, engine=True, orders=approvals)
-    functions, gated = prepared_functions(toolkits, approvals=approvals)
-    return BridgeTools(functions, extra_tools, gated, toolkits)
+    return tools_of(
+        toolkits,
+        extra_tools,
+        approvals=approvals,
+        confirmations=context.turn_origin is None,
+    )

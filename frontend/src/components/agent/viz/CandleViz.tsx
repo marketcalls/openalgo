@@ -40,6 +40,7 @@
 
 import type { Bar, Chart, SeriesStyle, SeriesType } from 'openalgo-charts'
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { useIsDarkTheme } from '@/hooks/useIsDarkTheme'
 import { useCardSnapshots } from '@/lib/agent/cardImage'
 import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
@@ -245,6 +246,7 @@ export function CandleViz({ spec, title, source, variant = 'figure', className }
   const inline = variant === 'inline'
   const mode = useThemeStore((state) => state.mode)
   const appMode = useThemeStore((state) => state.appMode)
+  const isDark = useIsDarkTheme()
   const hostRef = useRef<HTMLDivElement | null>(null)
   const [failed, setFailed] = useState(false)
   const snapshots = useCardSnapshots()
@@ -309,7 +311,7 @@ export function CandleViz({ spec, title, source, variant = 'figure', className }
           // Mark alone at rest; the wording unrolls to its right on hover, so
           // it names itself when looked at without occupying the corner always.
           label: 'OpenAlgo Charts',
-          labelColor: mode === 'dark' || appMode === 'analyzer' ? '#e4e8f4' : '#3c4354',
+          labelColor: isDark ? '#e4e8f4' : '#3c4354',
           href: 'https://openalgo.in',
         },
       })
@@ -423,7 +425,7 @@ export function CandleViz({ spec, title, source, variant = 'figure', className }
       // rather than stacking a second canvas on the first.
       host.innerHTML = ''
     }
-  }, [chartSpec, label, mode, appMode, inline, snapshots])
+  }, [chartSpec, label, mode, appMode, isDark, inline, snapshots])
 
   const heading = chartSpec?.symbol ?? asText(title) ?? 'Price chart'
   const overlayText = chartSpec?.overlays.map(overlayLabel).join(', ') ?? ''

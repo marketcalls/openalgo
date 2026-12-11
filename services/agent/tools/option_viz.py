@@ -1138,15 +1138,16 @@ class OptionVizToolkit(OpenAlgoToolkit):
         underlying: str = "",
         exchange: str = "",
         expiry_date: str = "",
-        legs: list[str | dict[str, str | int | float | bool | None]]
-        | dict[str, str | int | float | bool | None]
+        legs: list[str | dict[str, str | int | float | None]]
+        | dict[str, str | int | float | None]
         | str
         | None = None,
         interval: str = DEFAULT_PREMIUM_INTERVAL,
         days: int = DEFAULT_PREMIUM_DAYS,
         indicators: list[str | dict] | dict | str | None = None,
     ) -> str:
-        """Chart the combined premium of several option legs over time.
+        """Chart the combined premium of several option legs over time, as a line: never
+        ask for or describe a combined candle.
 
         Two different series live behind this one tool, and which you get is
         decided by whether you name contracts. Say which one you asked for when
@@ -1162,65 +1163,36 @@ class OptionVizToolkit(OpenAlgoToolkit):
           the strike this becomes a directional position, which the rolling
           series never is.
 
-        The series is built from closes and drawn as a line, deliberately. A
-        combined high is not the sum of the legs' highs: the legs move against
-        each other, so their highs happen at different moments inside one bar
-        and adding them invents a peak that never traded. Do not ask for a
-        combined candle and do not describe one.
-
-        Sensible defaults, so this usually answers in one call: the latest
-        session, five minute candles, and for the rolling series the nearest
-        listed expiry and whichever exchange the underlying is listed on. A
-        candle size this broker does not serve steps down to one minute rather
-        than refusing, because the operator asked to see a combination and the
-        size is incidental to that. The result says what was used, so correct it
-        on a second call only if the operator meant something else.
-
         Args:
             underlying: Underlying symbol for the rolling ATM series:
                 ``NIFTY``, ``BANKNIFTY``, ``SENSEX``, ``RELIANCE``,
                 ``CRUDEOIL``. Required when ``legs`` is empty. When ``legs`` is
                 given it is optional, and is only used to expand a shorthand leg
                 such as ``23850CE``.
-            exchange: Exchange of the **underlying**, not of the options:
-                ``NSE_INDEX`` for NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY;
-                ``BSE_INDEX`` for SENSEX, BANKEX; ``NSE`` or ``BSE`` for a
-                stock; ``MCX`` for a commodity. Leave it empty to have it looked
-                up in the instrument master, which is right almost always.
-            expiry_date: Which expiry to price. Either a date in DDMMMYY form,
-                for example ``08SEP26``, or one of ``current_week``,
-                ``next_week``, ``current_month`` and ``next_month``, which are
-                resolved against the listed expiries here. "The current month"
-                is the monthly contract, which is the last weekly of that
-                month, not the nearest one. Leave it empty for the nearest
-                listed expiry. Only the rolling series needs it; a named
-                contract carries its own.
-            legs: The contracts to sum, at most eight, each either an OpenAlgo
-                symbol such as ``"NIFTY08SEP2623850CE"``, an exchange-qualified
-                ``"NFO:NIFTY08SEP2623850CE"``, the shorthand ``"23850CE"`` when
-                ``underlying`` and ``expiry_date`` are set, or an object such as
-                ``{"symbol": "NIFTY08SEP2623850CE", "exchange": "NFO", "side":
-                "SELL", "lots": 1}``. ``side`` defaults to BUY, so a plain list
-                of two symbols is their sum; a sold leg is subtracted, which is
-                what makes a spread come out as a spread. ``action`` is read as
-                ``side``, and a ``quantity`` in units is converted to lots with
-                the contract's lot size. A contract that is not in the
-                instrument master is refused, never guessed.
+            exchange: Exchange of the **underlying** (NSE_INDEX, BSE_INDEX, NSE,
+                BSE or MCX), not of the options. Leave it empty to look it up,
+                which is right almost always.
+            expiry_date: A DDMMMYY date such as ``08SEP26``, or
+                ``current_week``, ``next_week``, ``current_month`` (the monthly
+                contract) or ``next_month``. Empty for the nearest listed
+                expiry. Only the rolling series needs it.
+            legs: The contracts to sum, at most eight: OpenAlgo symbols such as
+                ``"NIFTY08SEP2623850CE"`` or ``"NFO:NIFTY08SEP2623850CE"``, the
+                shorthand ``"23850CE"`` with ``underlying`` and ``expiry_date``
+                set, or objects such as ``{"symbol": "NIFTY08SEP2623850CE",
+                "side": "SELL", "lots": 1}``. ``side`` defaults to BUY and a sold
+                leg is subtracted. A contract not in the instrument master is
+                refused.
             interval: Candle size, defaulting to ``5m``. Call ``get_intervals``
                 for the ones this broker accepts. Case matters: ``1m`` is one
                 minute and ``M`` is one month.
             days: How many recent trading sessions the series spans, defaulting
                 to 1, which is the latest session. At most 5.
-            indicators: Studies the chart computes from the **combined** series,
-                at most six. Either shorthand strings such as
-                ``["supertrend", "ema:20", "rsi:14"]`` or objects such as
-                ``[{"id": "supertrend", "inputs": {"length": 10, "multiplier":
-                3}}]``. They read the combination, not its legs, so a
-                supertrend here is a supertrend on the straddle. Ids are the
-                chart's own: ``sma``, ``ema``, ``vwap``, ``bollinger``,
-                ``supertrend``, ``rsi``, ``macd``, ``atr``, ``adx`` and the
-                rest. Leave it out when the question is about the premium
-                alone.
+            indicators: Studies computed from the **combined** series, at most
+                six: strings such as ``["supertrend", "ema:20"]`` or objects
+                such as ``[{"id": "supertrend", "inputs": {"length": 10}}]``,
+                with the chart's ids (``sma``, ``ema``, ``vwap``, ``bollinger``,
+                ``rsi``, ``macd`` and the rest).
 
         Returns:
             One line naming which series was drawn, the last combined value and
@@ -1521,8 +1493,8 @@ class OptionVizToolkit(OpenAlgoToolkit):
 
     def plot_payoff(
         self,
-        legs: list[str | dict[str, str | int | float | bool | None]]
-        | dict[str, str | int | float | bool | None]
+        legs: list[str | dict[str, str | int | float | None]]
+        | dict[str, str | int | float | None]
         | str
         | None = None,
         underlying: str = "",
@@ -1546,16 +1518,8 @@ class OptionVizToolkit(OpenAlgoToolkit):
           and "show me my current risk". Set ``include_open_positions`` to add
           the book to legs you also named.
 
-        Every number on the curve is fetched here: the lot size and tick size
-        from the instrument master, the premium from the live quote or, for a
-        held position, its own average price, the implied volatility from the
-        platform's Black-76 inversion, and the spot from the underlying's quote.
-        You supply which contracts, which side and how many, and nothing else.
-
-        Cash equity is not on the curve, because a payoff leg is an option or a
-        future. When the operator holds shares in the same underlying, the card
-        says so and so must you: a covered call charted without its shares looks
-        like a naked short call.
+        Every number on the curve is fetched here; you supply only which
+        contracts, which side and how many.
 
         Args:
             legs: The contracts in the structure, at most eight, each either an

@@ -6373,7 +6373,10 @@ def _start_chat_turn(
             model_id=quick.row_id if quick is not None else body.get("model_id"),
             session_id=session_id,
             reasoning_effort="off" if quick is not None else effort,
-            extra_sections=(*history.sections(), *turn_bot.sections(conversation_id)),
+            extra_sections=(
+                *history.sections(),
+                *turn_bot.sections(conversation_id, trades_alone=allowance is not None),
+            ),
             require_vision=agent_attachments.has_image(files),
             require_pdf=agent_attachments.has_pdf(files),
             num_history_runs=history.runs,
@@ -6590,8 +6593,15 @@ class _TurnBot:
         """``context`` narrowed to the bot, and marked when the bot is setting itself up."""
         return replace(bots.scoped(context, self.bot), bot_setup=self.setup)
 
-    def sections(self, conversation_id: int | None) -> tuple[prompts.PromptSection, ...]:
-        """The bot's sections of this turn's prompt, held steady while the chat is active."""
+    def sections(
+        self, conversation_id: int | None, *, trades_alone: bool = False
+    ) -> tuple[prompts.PromptSection, ...]:
+        """The bot's sections of this turn's prompt, held steady while the chat is active.
+
+        SECURITY: a run that places orders without asking (``trades_alone``) is
+        not given the index of the skills the bot wrote, which tells a run to
+        follow them exactly.
+        """
         username = self.username
         if username is None:
             return () if self.bot.id is None else (bots.section(self.bot),)
@@ -6609,7 +6619,7 @@ class _TurnBot:
         if self.setup:
             found.append(bot_setup.SECTION)
         if bots.may_use(self.bot, memory.TOOLKIT):
-            found.extend((memory.RULES, context.skills, context.notes))
+            found.extend((memory.RULES, None if trades_alone else context.skills, context.notes))
         if bots.may_use(self.bot, check_backs.TOOLKIT):
             found.append(check_backs.section(conversation_id, username))
         if bots.may_use(self.bot, watches.TOOLKIT):
@@ -6970,7 +6980,7 @@ def _backup_run(
         session_id=session_id,
         extra_sections=(
             *((history,) if history else ()),
-            *ask.turn_bot.sections(conversation_id),
+            *ask.turn_bot.sections(conversation_id, trades_alone=ask.allowance is not None),
         ),
         require_vision=agent_attachments.has_image(ask.files),
         require_pdf=agent_attachments.has_pdf(ask.files),
@@ -7161,7 +7171,13 @@ def _engine_chat_turn(
         effort = None if quick is not None else engine_chat.effort_for(turn, ask.effort, row)
         sign_in_command = _engine_sign_in_command(turn.spec.kind)
         tools = engine_chat.open_tools(context, turn.spec, orders=quick is None)
-        tools = replace(tools, sections=(*tools.sections, *ask.turn_bot.sections(conversation_id)))
+        tools = replace(
+            tools,
+            sections=(
+                *tools.sections,
+                *ask.turn_bot.sections(conversation_id, trades_alone=ask.allowance is not None),
+            ),
+        )
         handed_over = (
             "" if opened_here else backup_model.carryover(conversation_id, turn.spec.title)
         )
@@ -7368,7 +7384,10 @@ def _resume_paused_run(
             reasoning_effort=effort,
             extra_sections=[
                 *history.sections(),
-                *turn_bot.sections(conversation_id),
+                *turn_bot.sections(
+                    conversation_id,
+                    trades_alone=unattended is not None and unattended.allowance is not None,
+                ),
                 prompts.approval_section(datetime.now(builder.IST)),
             ],
             num_history_runs=history.runs,
@@ -7410,6 +7429,7 @@ def _resume_paused_run(
                 user_id=username,
                 model=_model_id_of(agent),
                 tool_frames=viz_sink_module.frame_hook(viz_sink),
+                shown_cards=_shown_cards(conversation_id, run_id, decisions),
             ),
         )
 
@@ -7430,6 +7450,42 @@ def _resume_paused_run(
     except BaseException:
         agent_stream.release_resume(run_id)
         raise
+
+
+def _shown_cards(
+    conversation_id: int, run_id: str, decisions: Mapping[str, bool]
+) -> list[tuple[str, dict[str, Any]]]:
+    """The card of each approved call of ``run_id`` whose tool checks its card, as the
+    run's last ``confirm`` frame, stored with the answer that paused, showed it.
+
+    SECURITY: the server wrote these cards; the client sends only decisions. A
+    card that was not shown whole, or a pause not found, gives no card, and
+    such a tool then refuses to run (``routines.approved_cards``).
+    """
+    from services.agent.tools.routines import APPROVAL_VIEWS
+
+    for row in reversed(agent_db.list_messages(conversation_id, limit=50)):
+        for entry in row.get("notices") or ():
+            if not (
+                isinstance(entry, dict)
+                and entry.get("type") == "confirm"
+                and entry.get("run_id") == run_id
+            ):
+                continue
+            return [
+                (str(item["tool_name"]), item["args"])
+                for item in entry.get("requirements") or ()
+                if isinstance(item, dict)
+                and item.get("tool_name") in APPROVAL_VIEWS
+                and isinstance(item.get("args"), dict)
+                and not item.get("missing")
+                and any(
+                    decisions.get(str(key)) is True
+                    for key in (item.get("tool_call_id"), item.get("id"))
+                    if key
+                )
+            ]
+    return []
 
 
 def _read_decisions(raw: Any) -> tuple[dict[str, bool], dict[str, str], str | None]:

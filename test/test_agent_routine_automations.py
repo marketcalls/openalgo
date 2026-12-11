@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 import test_agent_bots as bot_tests
+import test_agent_routine_kinds as kinds_tests
 import test_agent_routines as routine_tests
 from agent_engines_harness import scratch_agent_db
 from flask import Flask
@@ -633,7 +634,8 @@ class TestNoTimeAlreadyPassed:
         at(monkeypatch, AFTERNOON)
 
         if trades:
-            tool().routine_resume(routine=routine_id)
+            with kinds_tests.approved("routine_resume", routine=routine_id):
+                tool().routine_resume(routine=routine_id)
         else:
             tool().routine_manage("resume", routine=routine_id)
 

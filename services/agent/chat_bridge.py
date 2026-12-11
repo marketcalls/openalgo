@@ -26,7 +26,9 @@ from database.agent_db import ChannelAccount
 from services.agent import bots, channel_approvals, live_turns, media_store
 from services.agent.channel_approvals import Waiting
 from services.agent.engines import approvals as engine_approvals
+from services.agent.tools import flow_gen, openscript_gen, strategy_gen
 from services.agent.tools.mcp import MCP_ACTION_TOOL
+from services.agent.tools.orders import MUTATING_TOOLS
 from services.agent.tools.routines import CODE_TOOL, RESUME_TOOL
 from services.agent.unattended import (
     ChannelResume,
@@ -60,10 +62,12 @@ TOO_LONG = (
     "approved here. Deny it, or answer it in the chat in OpenAlgo."
 )
 READ_CODE = (
-    "Your bot asks to:\n{what}\n\nOpen OpenAlgo to read and approve this code. "
+    "Your bot asks to:\n{what}\n\nOpen OpenAlgo to read all of it and approve it there. "
     "You can deny it here."
 )
 SAVES_CODE = "Save Python code for a routine"
+#: Calls that save what the trader reads whole before approving: approved in OpenAlgo only.
+SAVE_TOOLS = frozenset({strategy_gen.SAVE_TOOL, openscript_gen.SAVE_TOOL, flow_gen.SAVE_TOOL})
 KIND_WORDS = {"code": "Code", "ai": "AI", "check": "Check then AI"}
 MORE_MEDIA = "More images or videos from this answer are in the chat in OpenAlgo."
 MEDIA_NOT_SENT = (
@@ -192,17 +196,29 @@ def _shown_args(args: Any) -> Shown:
 
 
 def _call_line(tool: str, args: dict[str, Any]) -> Shown:
+    """A waiting call as the app shows it, from its card.
+
+    SECURITY: whole only for a tool whose line here says everything its card
+    in OpenAlgo does; any other call is approved there.
+    """
     if tool == MCP_ACTION_TOOL:
         shown = _shown_args(args)
         return Shown(f"Send this to a connector: {shown.text}", shown.whole)
+    if tool in MUTATING_TOOLS:
+        return Shown(engine_approvals.order_summary(tool, args))
+    if tool == RESUME_TOOL:
+        line = _resume_line(args)
+        return Shown(line, whole=len(line) <= ARGS_CHARS)
     if tool == CODE_TOOL:
         name = str(args.get("name") or "").strip()
         number = args.get("routine")
         about = f" #{number}" if number else f": {name}" if name else ""
-        return Shown(f"{SAVES_CODE}{about}.", whole=False, code=True)
-    if tool == RESUME_TOOL:
-        return Shown(_resume_line(args))
-    return Shown(engine_approvals.order_summary(tool, args))
+        orders = str(args.get("orders") or "").strip()
+        text = f"{SAVES_CODE}{about}." + (f"\n{orders}" if orders else "")
+        return Shown(text, whole=False, code=True)
+    if tool in SAVE_TOOLS:
+        return Shown(engine_approvals.confirmation_summary(tool, args), whole=False, code=True)
+    return Shown(f"Run {tool}.", whole=False)
 
 
 def _resume_line(args: dict[str, Any]) -> str:
@@ -215,6 +231,12 @@ def _resume_line(args: dict[str, Any]) -> str:
     when = str(args.get("when") or "").strip()
     if when:
         lines.append(f"Runs: {when}")
+    task = str(args.get("task") or "").strip()
+    if task:
+        lines.append(f"Task: {task}")
+    ai_runs = args.get("ai_runs_per_day")
+    if isinstance(ai_runs, int) and not isinstance(ai_runs, bool) and ai_runs > 0:
+        lines.append(f"AI runs: at most {ai_runs} a day")
     orders = str(args.get("orders") or "").strip()
     if orders:
         lines.append(orders)
@@ -245,18 +267,13 @@ def offer_of(frame: dict[str, Any], turn: Turn) -> Offer:
 
     SECURITY: a call is approved here only when every argument it sends was
     shown, so an argument past :data:`ARGS_CHARS` is approved in OpenAlgo only,
-    and so is a routine's code (``routine_code``), whatever its length.
+    and so are a routine's code (``routine_code``) and every save of
+    :data:`SAVE_TOOLS`, whatever their length, and any call this app has no
+    line for, from an API turn and an engine alike.
     """
     run_id = str(frame.get("run_id") or "")
     if frame.get("type") == "engine_request":
-        shown = Shown(
-            str(frame.get("summary") or engine_approvals.order_summary(str(frame.get("tool")), {}))
-        )
-        if frame.get("kind") == "connector":
-            args = _shown_args(frame.get("args") or {})
-            shown = Shown(f"{shown.text}\n{args.text}", args.whole)
-        if frame.get("paper"):
-            shown = Shown(f"{shown.text} (paper)", shown.whole)
+        shown = _engine_line(frame)
         missing = [str(name) for name in frame.get("missing") or ()]
         return Offer(
             Waiting(
@@ -270,6 +287,7 @@ def offer_of(frame: dict[str, Any], turn: Turn) -> Offer:
             ),
             missing,
             shown.whole,
+            code=shown.code,
         )
     asked = [item for item in frame.get("requirements") or () if isinstance(item, dict)]
     missing = [str(name) for item in asked for name in item.get("missing") or ()]
@@ -294,6 +312,21 @@ def offer_of(frame: dict[str, Any], turn: Turn) -> Offer:
         whole,
         code=any(line.code for line in lines),
     )
+
+
+def _engine_line(frame: dict[str, Any]) -> Shown:
+    """What an ``engine_request`` frame asks, as the app shows it."""
+    tool = str(frame.get("tool") or "")
+    args = frame.get("args") if isinstance(frame.get("args"), dict) else {}
+    if frame.get("kind") == "confirmation":
+        return _call_line(tool, args)
+    shown = Shown(str(frame.get("summary") or engine_approvals.order_summary(tool, {})))
+    if frame.get("kind") == "connector":
+        sent = _shown_args(args)
+        shown = Shown(f"{shown.text}\n{sent.text}", sent.whole)
+    if frame.get("paper"):
+        shown = Shown(f"{shown.text} (paper)", shown.whole)
+    return shown
 
 
 def offer(frame: dict[str, Any], turn: Turn, messenger: Messenger) -> None:

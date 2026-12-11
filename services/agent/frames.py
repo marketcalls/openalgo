@@ -387,11 +387,14 @@ class EngineRequest(Frame):
     Attributes:
         run_id: The engine turn.
         request_id: What the answer names.
-        kind: ``order`` or ``connector``.
-        tool: The bare tool name, ``place_order`` or ``request_mcp_action``.
-        server: The connector key for ``connector``, None for ``order``.
-        args: The arguments as the card shows them: redacted for an order, and
-            for a connector exactly as they would be sent.
+        kind: ``order``, ``connector`` or ``confirmation``.
+        tool: The bare tool name, such as ``place_order``,
+            ``request_mcp_action`` or ``routine_code``.
+        server: The connector key for ``connector``, None otherwise.
+        args: The arguments as the card shows them: redacted for an order, for
+            a connector exactly as they would be sent, and for a confirmation
+            as an API turn's confirm card shows them (a routine's whole code,
+            or the routine as stored).
         summary: One plain sentence saying what approving does.
         missing: Arguments the call lacks; Approve stays disabled while any is named.
         expires_at: Epoch seconds after which the request is denied.

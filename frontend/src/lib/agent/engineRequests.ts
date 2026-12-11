@@ -1,6 +1,7 @@
 import type {
   EngineRequest,
   EngineRequestDecision,
+  EngineRequestKind,
   EngineRequestResolution,
   EngineRequestSource,
 } from '@/api/agent'
@@ -41,12 +42,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+const KINDS: readonly EngineRequestKind[] = ['order', 'connector', 'confirmation']
+
 export function readEngineRequest(entry: Loose<EngineRequest>): EngineRequest {
   return {
     run_id: text(entry.run_id),
     request_id: text(entry.request_id),
     // An unknown kind is read as an order, which is the card that warns.
-    kind: entry.kind === 'connector' ? 'connector' : 'order',
+    kind: KINDS.find((known) => known === entry.kind) ?? 'order',
     tool: text(entry.tool),
     server: typeof entry.server === 'string' ? entry.server : null,
     args: isRecord(entry.args) ? entry.args : {},

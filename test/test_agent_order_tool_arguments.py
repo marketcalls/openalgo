@@ -535,10 +535,9 @@ def test_validate_flow_accepts_an_object(monkeypatch):
     toolkit = flow_gen_mod.FlowGenToolkit.__new__(flow_gen_mod.FlowGenToolkit)
     prepared = []
     monkeypatch.setattr(
-        toolkit,
-        "_prepare",
+        flow_gen_mod,
+        "parsed_workflow",
         lambda value: prepared.append(value) or ({"nodes": [], "edges": []}, []),
-        raising=False,
     )
     monkeypatch.setattr(toolkit, "_reject_if_invalid", lambda *a, **k: None, raising=False)
     monkeypatch.setattr(toolkit, "_result", lambda tool, payload: payload, raising=False)

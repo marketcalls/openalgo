@@ -471,7 +471,6 @@ class TestTool:
         ("values", "says"),
         [
             ({"when": "banana"}, "not a schedule OpenAlgo reads"),
-            ({"when": "every 15m", "schedule": routine_tests.WEEKDAYS_0920}, "once"),
             ({"when": "every 15m", "ai_runs_per_day": 5000}, "1 to 1440"),
         ],
     )

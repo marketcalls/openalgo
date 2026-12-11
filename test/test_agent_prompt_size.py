@@ -23,11 +23,11 @@ from services.agent.engines import bridge_tools
 from services.agent.tools import ToolContext
 
 PROMPT_CEILINGS = {"chat": 26_000, "chart": 19_000, "voice": 27_000}
-ENGINE_PROMPT_CEILING = 17_000
+ENGINE_PROMPT_CEILING = 18_000
 ENGINE_PROMPT_WITHOUT_TOOLS_CEILING = 14_500
-TOOL_CEILINGS = {"chat": 65_000, "chart": 93_000, "voice": 82_500}
-CLAUDE_CODE_TOOLS_CEILING = 22_000
-CODEX_TOOLS_CEILING = 60_500
+TOOL_CEILINGS = {"chat": 72_500, "chart": 93_000, "voice": 82_500}
+CLAUDE_CODE_TOOLS_CEILING = 23_000
+CODEX_TOOLS_CEILING = 92_000
 
 
 @pytest.fixture
@@ -90,6 +90,59 @@ def test_the_tool_definitions_of_each_surface_stay_under_their_ceiling(surface: 
     assert size <= TOOL_CEILINGS[surface], over(size, TOOL_CEILINGS[surface])
 
 
+#: Sentences a tool's description keeps however it is trimmed: each is what
+#: stops the model claiming a save ran, or drawing what never traded.
+SAFETY_SENTENCES = {
+    "save_python_strategy": ("This tool WRITES A FILE AND STOPS. It does not start the strategy",),
+    "save_openscript": (
+        "nothing compiles it here",
+        "Never say it compiled or is running.",
+    ),
+    "save_flow": ("this tool cannot activate a workflow and cannot execute one.",),
+    "plot_combined_premium": ("never ask for or describe a combined candle.",),
+    "plot_payoff": (
+        "Every number on the curve is fetched here; you supply only which contracts, which "
+        "side and how many.",
+    ),
+    "routine_code": (
+        "The trader approves this call with the code shown before anything is saved.",
+    ),
+}
+#: The same promises in the toolkit descriptions the bot setup lists.
+SPEC_SENTENCES = {
+    "strategy_gen": "Never starts it.",
+    "openscript_gen": "Never compiles or runs it.",
+    "flow_gen": "import a valid one as an inactive workflow.",
+}
+
+
+@pytest.mark.usefixtures("store")
+def test_the_safety_sentences_stay_in_the_tool_descriptions() -> None:
+    """Every tool whole, as it is listed or as describe_tools answers it."""
+    context = ToolContext(
+        api_key="k", conversation_id=7, trading_enabled=True, web_search_enabled=True
+    )
+    functions, _gated = bridge_tools.prepared_functions(
+        agent_tools.build_toolkits(context), approvals=True
+    )
+    engine = bridge_tools.tools_of(
+        agent_tools.build_toolkits(context, only=agent_tools.engine_keys()), approvals=True
+    ).listing(defer=False)
+    described = {
+        "api": {name: function.to_dict()["description"] for name, function in functions.items()},
+        "engine": {entry["name"]: entry["description"] for entry in engine},
+    }
+
+    for where, descriptions in described.items():
+        for tool, sentences in SAFETY_SENTENCES.items():
+            text = " ".join(descriptions[tool].split())
+            for sentence in sentences:
+                assert sentence in text, f"{where} {tool} lost: {sentence}"
+    specs = {spec.key: spec.description for spec in agent_tools.TOOLKITS}
+    for key, sentence in SPEC_SENTENCES.items():
+        assert sentence in " ".join(specs[key].split()), f"{key} lost: {sentence}"
+
+
 @pytest.mark.usefixtures("store")
 def test_the_bridge_tools_an_engine_is_sent_stay_under_their_ceilings() -> None:
     context = ToolContext(
@@ -99,9 +152,8 @@ def test_the_bridge_tools_an_engine_is_sent_stay_under_their_ceilings() -> None:
         web_search_enabled=False,
         mcp_enabled=False,
     )
-    toolkits = agent_tools.build_toolkits(context, only=builder.ENGINE_TOOLKITS)
-    functions, gated = bridge_tools.prepared_functions(toolkits, approvals=True)
-    tools = bridge_tools.BridgeTools(functions, (), gated, toolkits)
+    toolkits = agent_tools.build_toolkits(context, only=agent_tools.engine_keys())
+    tools = bridge_tools.tools_of(toolkits, approvals=True)
     deferred = tools.listing(defer=True)
     claude_code = chars(
         [entry for entry in deferred if "_meta" not in entry]
