@@ -28,7 +28,9 @@ type RowProps = Pick<CheckBacksProps, 'botName' | 'onCancel' | 'channels' | 'onS
   item: CheckBack
 }
 
-function CheckBackRow({ item, botName, onCancel, channels = [], onSendTo }: RowProps) {
+const NO_CHANNELS: readonly ReportChannel[] = []
+
+function CheckBackRow({ item, botName, onCancel, channels = NO_CHANNELS, onSendTo }: RowProps) {
   const failed = item.status === 'failed'
   const starting = item.status === 'starting'
   const also = failed ? '' : alsoSentLine(item.send_to)

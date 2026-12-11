@@ -28,6 +28,7 @@ interface AlsoSendMenuProps {
 
 export function AlsoSendMenu({ subject, chosen, setUp, onChange }: AlsoSendMenuProps) {
   const offered = offeredChannels(chosen, setUp)
+  const ticked = new Set(chosen)
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -52,7 +53,7 @@ export function AlsoSendMenu({ subject, chosen, setUp, onChange }: AlsoSendMenuP
           offered.map((channel) => (
             <DropdownMenuCheckboxItem
               key={channel}
-              checked={chosen.includes(channel)}
+              checked={ticked.has(channel)}
               onCheckedChange={(on) => onChange(toggledChannel(chosen, channel, on))}
             >
               {CHANNEL_LABELS[channel]}

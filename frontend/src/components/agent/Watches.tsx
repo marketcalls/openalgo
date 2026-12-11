@@ -28,7 +28,9 @@ type RowProps = Pick<WatchesProps, 'botName' | 'onCancel' | 'channels' | 'onSend
   item: Watch
 }
 
-function WatchRow({ item, botName, onCancel, channels = [], onSendTo }: RowProps) {
+const NO_CHANNELS: readonly ReportChannel[] = []
+
+function WatchRow({ item, botName, onCancel, channels = NO_CHANNELS, onSendTo }: RowProps) {
   const ended = item.status === 'expired'
   const also = ended ? '' : alsoSentLine(item.send_to)
   return (

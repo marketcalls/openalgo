@@ -3,7 +3,8 @@ import { CHANNEL_LABELS, REPORT_CHANNELS } from '@/lib/agent/automations'
 
 /** `Also sent to Telegram and WhatsApp.`; empty when the answer stays in its chat. */
 export function alsoSentLine(sendTo: readonly ReportChannel[]): string {
-  const names = REPORT_CHANNELS.filter((name) => sendTo.includes(name)).map(
+  const chosen = new Set(sendTo)
+  const names = REPORT_CHANNELS.filter((name) => chosen.has(name)).map(
     (name) => CHANNEL_LABELS[name]
   )
   if (names.length === 0) return ''
@@ -17,7 +18,8 @@ export function offeredChannels(
   chosen: readonly ReportChannel[],
   setUp: readonly ReportChannel[]
 ): ReportChannel[] {
-  return REPORT_CHANNELS.filter((name) => setUp.includes(name) || chosen.includes(name))
+  const offered = new Set([...setUp, ...chosen])
+  return REPORT_CHANNELS.filter((name) => offered.has(name))
 }
 
 /** `chosen` with `channel` ticked or not, in the channels' own order. */
@@ -26,5 +28,6 @@ export function toggledChannel(
   channel: ReportChannel,
   on: boolean
 ): ReportChannel[] {
-  return REPORT_CHANNELS.filter((name) => (name === channel ? on : chosen.includes(name)))
+  const kept = new Set(chosen)
+  return REPORT_CHANNELS.filter((name) => (name === channel ? on : kept.has(name)))
 }
