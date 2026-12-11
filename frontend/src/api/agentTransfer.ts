@@ -44,16 +44,35 @@ export interface AgentFile {
   blob: Blob
 }
 
+const EXPORT_FAILED = 'The file could not be made. Check your connection and try again.'
+
+/** A download's refusal as its sentence: the body arrives as a Blob, so it is read here. */
+async function exportRefusal(error: unknown): Promise<Error> {
+  const data = (error as { response?: { data?: unknown } } | null)?.response?.data
+  if (data instanceof Blob) {
+    try {
+      const parsed = JSON.parse(await data.text()) as { message?: unknown }
+      if (typeof parsed.message === 'string' && parsed.message.trim()) {
+        return new Error(parsed.message)
+      }
+    } catch {
+      return new Error(EXPORT_FAILED)
+    }
+  }
+  return new Error(EXPORT_FAILED)
+}
+
 export async function exportAgent(scope: ExportScope): Promise<AgentFile> {
   const params: Record<string, string> = {
     memory: scope.memory ? '1' : '0',
     chats: scope.chats ? '1' : '0',
   }
   if (scope.bot !== undefined) params.bot = String(scope.bot)
-  const response = await webClient.get<Blob>(`${TRANSFER_API}/export`, {
-    params,
-    responseType: 'blob',
-  })
+  const response = await webClient
+    .get<Blob>(`${TRANSFER_API}/export`, { params, responseType: 'blob' })
+    .catch(async (error: unknown) => {
+      throw await exportRefusal(error)
+    })
   const named = /filename="?([^";]+)"?/.exec(String(response.headers['content-disposition'] ?? ''))
   return { fileName: named?.[1] ?? 'openalgo-agent.zip', blob: response.data }
 }
