@@ -7,7 +7,11 @@ import {
 } from '@/api/agent'
 import { engineErrorMessage } from '@/api/agentEngines'
 import { Button } from '@/components/ui/button'
-import { ROUTINE_CODE_TOOL, ROUTINE_RESUME_TOOL } from '@/lib/agent/automations'
+import {
+  ROUTINE_CODE_TOOL,
+  ROUTINE_DELETE_TOOL,
+  ROUTINE_RESUME_TOOL,
+} from '@/lib/agent/automations'
 import type { AgentEngineRequest, EngineRequestOutcome } from '@/lib/agent/engineRequests'
 import { isSaveTool } from '@/lib/agent/saves'
 import { cn } from '@/lib/utils'
@@ -16,7 +20,11 @@ import { MissingDetails, RequestedCall } from './ApprovalParts'
 import { formatCountdown } from './config/deviceSignIn'
 import { useSecondsLeft } from './config/useSecondsLeft'
 import { McpActionRequest } from './McpActionRequest'
-import { RoutineCodeRequest, RoutineResumeRequest } from './RoutineCodeRequest'
+import {
+  RoutineCodeRequest,
+  RoutineDeleteRequest,
+  RoutineResumeRequest,
+} from './RoutineCodeRequest'
 import { SaveRequest } from './SaveRequest'
 
 const APPROVED = 'Approved. The result follows below.'
@@ -135,6 +143,9 @@ function RequestedItem({ request }: { request: EngineRequest }) {
   if (request.kind === 'confirmation' && request.tool === ROUTINE_RESUME_TOOL) {
     return <RoutineResumeRequest args={request.args} missing={request.missing} />
   }
+  if (request.kind === 'confirmation' && request.tool === ROUTINE_DELETE_TOOL) {
+    return <RoutineDeleteRequest args={request.args} missing={request.missing} />
+  }
   if (request.kind === 'confirmation' && isSaveTool(request.tool)) {
     return <SaveRequest tool={request.tool} args={request.args} missing={request.missing} />
   }
@@ -146,6 +157,7 @@ function hasOwnHeadline(request: EngineRequest): boolean {
     request.kind === 'confirmation' &&
     (request.tool === ROUTINE_CODE_TOOL ||
       request.tool === ROUTINE_RESUME_TOOL ||
+      request.tool === ROUTINE_DELETE_TOOL ||
       isSaveTool(request.tool))
   )
 }

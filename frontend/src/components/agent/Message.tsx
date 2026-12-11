@@ -63,7 +63,11 @@ import type { ConfirmRequirement, MessageOrigin } from '@/api/agent'
 import { isMcpActionRequirement } from '@/api/agentMcp'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
-import { isRoutineCodeRequirement, isRoutineResumeRequirement } from '@/lib/agent/automations'
+import {
+  isRoutineCodeRequirement,
+  isRoutineDeleteRequirement,
+  isRoutineResumeRequirement,
+} from '@/lib/agent/automations'
 import type { AgentEngineRequest } from '@/lib/agent/engineRequests'
 import { istTime } from '@/lib/agent/istTime'
 import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
@@ -85,7 +89,11 @@ import { MediaItems } from './MediaItems'
 import { MessageActions } from './MessageActions'
 import { MessageEditor } from './MessageEditor'
 import { QuestionCard } from './QuestionCard'
-import { RoutineCodeRequest, RoutineResumeRequest } from './RoutineCodeRequest'
+import {
+  RoutineCodeRequest,
+  RoutineDeleteRequest,
+  RoutineResumeRequest,
+} from './RoutineCodeRequest'
 import { SaveRequest } from './SaveRequest'
 import { ToolTimeline } from './ToolTimeline'
 import { UsageBadge } from './UsageBadge'
@@ -459,6 +467,12 @@ function PendingConfirm({
             />
           ) : isRoutineResumeRequirement(requirement) ? (
             <RoutineResumeRequest
+              key={requirement.id || requirement.tool_call_id}
+              args={requirement.args ?? {}}
+              missing={requirement.missing ?? []}
+            />
+          ) : isRoutineDeleteRequirement(requirement) ? (
+            <RoutineDeleteRequest
               key={requirement.id || requirement.tool_call_id}
               args={requirement.args ?? {}}
               missing={requirement.missing ?? []}

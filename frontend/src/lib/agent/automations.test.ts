@@ -163,7 +163,7 @@ describe('automations', () => {
     expect(undoneFields(['code', 'check_spec', 'approved_code'])).toBe('its code and check')
   })
 
-  it("says how a run reported and how each channel took it, a quiet run as nothing new", () => {
+  it('says how a run reported and how each channel took it, a quiet run as nothing new', () => {
     expect(reportLines(routineRun({ report: 'quiet' }))).toEqual([
       { text: 'Checked, nothing new', failed: false },
     ])

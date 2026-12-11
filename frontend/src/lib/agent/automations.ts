@@ -404,6 +404,13 @@ export function isRoutineResumeRequirement(requirement: ConfirmRequirement): boo
   return requirement.tool_name === ROUTINE_RESUME_TOOL
 }
 
+/** The bot's tool that deletes a routine, any bot's, only once the trader approves. */
+export const ROUTINE_DELETE_TOOL = 'routine_delete'
+
+export function isRoutineDeleteRequirement(requirement: ConfirmRequirement): boolean {
+  return requirement.tool_name === ROUTINE_DELETE_TOOL
+}
+
 /** What a routine's runs are, in a word or three. */
 export const KIND_WORD: Record<RoutineRunKind, string> = {
   ai: 'AI',

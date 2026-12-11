@@ -29,7 +29,7 @@ from services.agent.engines import approvals as engine_approvals
 from services.agent.tools import flow_gen, openscript_gen, strategy_gen
 from services.agent.tools.mcp import MCP_ACTION_TOOL
 from services.agent.tools.orders import MUTATING_TOOLS
-from services.agent.tools.routines import CODE_TOOL, RESUME_TOOL
+from services.agent.tools.routines import CODE_TOOL, DELETE_TOOL, RESUME_TOOL
 from services.agent.unattended import (
     ChannelResume,
     ChannelResumeStarter,
@@ -66,6 +66,7 @@ READ_CODE = (
     "You can deny it here."
 )
 SAVES_CODE = "Save Python code for a routine"
+DELETE_GOES = "It stops running, and its run history goes with it."
 #: Calls that save what the trader reads whole before approving: approved in OpenAlgo only.
 SAVE_TOOLS = frozenset({strategy_gen.SAVE_TOOL, openscript_gen.SAVE_TOOL, flow_gen.SAVE_TOOL})
 KIND_WORDS = {"code": "Code", "ai": "AI", "check": "Check then AI"}
@@ -209,6 +210,9 @@ def _call_line(tool: str, args: dict[str, Any]) -> Shown:
     if tool == RESUME_TOOL:
         line = _resume_line(args)
         return Shown(line, whole=len(line) <= ARGS_CHARS)
+    if tool == DELETE_TOOL:
+        line = _delete_line(args)
+        return Shown(line, whole=len(line) <= ARGS_CHARS)
     if tool == CODE_TOOL:
         name = str(args.get("name") or "").strip()
         number = args.get("routine")
@@ -240,6 +244,22 @@ def _resume_line(args: dict[str, Any]) -> str:
     orders = str(args.get("orders") or "").strip()
     if orders:
         lines.append(orders)
+    return "\n".join(lines)
+
+
+def _delete_line(args: dict[str, Any]) -> str:
+    """A delete as its card shows it; the server wrote all of it but the number."""
+    name = str(args.get("name") or "").strip()
+    kind = str(args.get("kind") or "")
+    fields = (
+        ("Bot", str(args.get("bot") or "").strip()),
+        ("Kind", KIND_WORDS.get(kind, kind)),
+        ("Runs", str(args.get("when") or "").strip()),
+        ("Task", str(args.get("task") or "").strip()),
+    )
+    lines = [f"Delete routine #{args.get('routine')}" + (f": {name}" if name else "")]
+    lines.extend(f"{label}: {value}" for label, value in fields if value)
+    lines.append(DELETE_GOES)
     return "\n".join(lines)
 
 

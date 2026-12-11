@@ -16,6 +16,11 @@ disabled, and a chat app never approves it. New code for a routine is shown
 with that routine's stored schedule, task and time limit, which is what it
 will run with.
 
+SECURITY: a routine is deleted only through ``routine_delete``, which waits
+for the trader's approval of a card showing the routine as stored, whichever
+bot it belongs to (:func:`delete_arguments`): a delete drops its run history
+and cannot be undone.
+
 SECURITY: a bot never turns its own trading back on. A routine set to place
 orders no one approves (``routines.places_orders_unasked``) is resumed only
 through ``routine_resume``, which waits for the trader's approval
@@ -53,6 +58,10 @@ from services.agent.tools.websearch import operator_history, operator_message
 TOOL = "routine_manage"
 CODE_TOOL = "routine_code"
 RESUME_TOOL = "routine_resume"
+DELETE_TOOL = "routine_delete"
+DELETE_ASKS = (
+    "The trader approves a delete first: call routine_delete with routine #{number}'s number."
+)
 RESUME_ASKS = (
     "Routine #{number} places orders on its own, so the trader approves its resume: "
     "call routine_resume with its number, or they resume it on the Automations page."
@@ -61,7 +70,7 @@ ONLY_CODE = (
     " Only its code{limit} changed: its name, task and schedule stay as they were; "
     "change those with routine_manage."
 )
-ACTIONS = ("list", "create", "change", "pause", "resume", "delete")
+ACTIONS = ("list", "create", "change", "pause", "resume")
 OTHER_BOTS_NOTE = (
     "Another bot's routine can be paused, resumed or deleted from here, never changed."
 )
@@ -128,7 +137,7 @@ class RoutinesToolkit(OpenAlgoToolkit):
     SECURITY: another bot's routines are listed, paused, resumed and deleted
     from here, never made, changed or given code, and one that places orders
     on its own is never resumed from here, so a bot never widens what another
-    bot may do.
+    bot may do. Every delete waits for the trader's approval.
     """
 
     def __init__(self, context: ToolContext) -> None:
@@ -137,8 +146,13 @@ class RoutinesToolkit(OpenAlgoToolkit):
         super().__init__(
             context,
             name=routines.TOOLKIT,
-            tools=[self.routine_manage, self.routine_code, self.routine_resume],
-            requires_confirmation_tools=[CODE_TOOL, RESUME_TOOL],
+            tools=[
+                self.routine_manage,
+                self.routine_code,
+                self.routine_resume,
+                self.routine_delete,
+            ],
+            requires_confirmation_tools=[CODE_TOOL, RESUME_TOOL, DELETE_TOOL],
         )
 
     def _reply(self, text: str, tool: str = TOOL) -> str:
@@ -195,8 +209,8 @@ class RoutinesToolkit(OpenAlgoToolkit):
         of mine is rejected, tell me why"). Each run is a new chat of yours that starts
         with the task. Only on the trader's own request in this chat. A routine started
         by a webhook (TradingView, Chartink and the like) is made on the Automations page,
-        never here. list shows every bot's routines; another bot's can be paused,
-        resumed or deleted, never changed.
+        never here. list shows every bot's routines; another bot's can be paused
+        or resumed, never changed. Delete with routine_delete.
 
         Pick what runs. An AI routine (this tool) is a turn of yours each run: for
         judgement, reading the news, web research. To watch something, a check
@@ -210,8 +224,8 @@ class RoutinesToolkit(OpenAlgoToolkit):
         which the trader approves.
 
         Args:
-            action: list, create, change, pause, resume or delete.
-            routine: The routine's number, for change, pause, resume and delete.
+            action: list, create, change, pause or resume.
+            routine: The routine's number, for change, pause and resume.
             name: A short name, for create or change.
             task: What to do each run, in the trader's words, for create or change.
             when: The schedule in words or as a cron line, all in IST, for a
@@ -242,6 +256,8 @@ class RoutinesToolkit(OpenAlgoToolkit):
         if refused:
             return refused
         action = str(action or "").strip().lower()
+        if action == "delete":
+            return self._reply(DELETE_ASKS.format(number=int(routine or 0)))
         if action not in ACTIONS:
             return self._reply(f"{action!r} is not an action: {', '.join(ACTIONS)}.")
         if action == "list":
@@ -339,6 +355,31 @@ class RoutinesToolkit(OpenAlgoToolkit):
         asked = _Asked("", "", None, None, 0)
         return self._change("resume", int(routine or 0), asked, tool=RESUME_TOOL, approved=True)
 
+    def routine_delete(self, routine: int) -> str:
+        """Delete a routine of the trader's, whichever bot's it is, when they ask in
+        this chat. The trader approves this call first, on a card showing the routine.
+
+        Args:
+            routine: The routine's number.
+
+        Returns:
+            What was deleted, or why not.
+        """
+        refused = self._refused(DELETE_TOOL)
+        if refused:
+            return refused
+        number = int(routine or 0)
+        stored = agent_db.get_routine(number, str(self.user_id)) if number > 0 else None
+        if stored is None:
+            return self._reply(f"No routine #{number} of yours. List them first.", DELETE_TOOL)
+        _check_approved(DELETE_TOOL, *_delete_card(number, stored, str(self.user_id)))
+        deleted, error = agent_db.delete_routine(number, str(self.user_id))
+        if not deleted:
+            return self._reply(f"Not deleted. {error}.", DELETE_TOOL)
+        inbox.routine_removed(number)
+        events.routines_changed()
+        return self._reply(f"Deleted routine #{number}.", DELETE_TOOL)
+
     def _new_code(self, number: int, called: Mapping[str, Any], *, ignored: bool) -> str:
         owned = agent_db.get_routine(number, str(self.user_id)) if number else None
         if owned is None or owned["bot_id"] != self.bot_id:
@@ -402,7 +443,7 @@ class RoutinesToolkit(OpenAlgoToolkit):
         bot = self._bot_names().get(stored["bot_id"], "another bot")
         if action == "resume" and routines.places_orders_unasked(stored):
             return self._reply(OTHER_BOTS_TRADING.format(number=number, bot=bot), tool)
-        if tool != TOOL or action not in ("pause", "resume", "delete") or asked.changes():
+        if tool != TOOL or action not in ("pause", "resume") or asked.changes():
             return self._reply(OTHER_BOTS_CHANGE.format(number=number, bot=bot), tool)
         return ""
 
@@ -464,11 +505,6 @@ class RoutinesToolkit(OpenAlgoToolkit):
         card = _resume_card(number, owned)
         if tool == RESUME_TOOL:
             _check_approved(RESUME_TOOL, *card)
-        if action == "delete":
-            agent_db.delete_routine(number, str(self.user_id))
-            inbox.routine_removed(number)
-            events.routines_changed()
-            return self._reply(f"Deleted routine #{number}.", tool)
         if action == "resume" and not approved and routines.places_orders_unasked(owned):
             return self._reply(RESUME_ASKS.format(number=number), tool)
         wanted = asked.changes()
@@ -754,6 +790,56 @@ def _check_approved(tool: str, shown: Mapping[str, Any], unshown: Sequence[str])
     raise RetryAgentRun((CARD_CHANGED if seen else CARD_UNSEEN).format(tool=tool))
 
 
+def delete_arguments(tool_args: Any, chat: object = None) -> tuple[dict[str, Any], list[str]]:
+    """What the approval card shows for one ``routine_delete`` call, and what it could not show.
+
+    Everything but the routine's number is read from the routine as stored,
+    any bot's of the chat's trader, never written by the model.
+
+    Args:
+        tool_args: The paused call's arguments as the model wrote them.
+        chat: The conversation the card is for; its trader owns the routines it may show.
+
+    Returns:
+        ``({"routine", "name", "bot", "kind", "when", "task"}, ["routine"] when it is
+        not the trader's or cannot be read)``.
+    """
+    raw = tool_args if isinstance(tool_args, Mapping) else {}
+    missing: list[str] = []
+    number = _shown_number(raw.get("routine"), "routine", missing)
+    user_id, _bot_id = agent_db.chat_owner(chat)
+    stored = agent_db.get_routine(number, user_id) if user_id and number > 0 else None
+    shown, unshown = _delete_card(number, stored, user_id or "")
+    return shown, list(dict.fromkeys([*missing, *unshown]))
+
+
+def _delete_card(
+    number: int, stored: Mapping[str, Any] | None, user_id: str
+) -> tuple[dict[str, Any], list[str]]:
+    """The card of a ``routine_delete`` call for routine ``number``, stored as ``stored``."""
+    when = _described(stored)
+    if stored is None or when is None:
+        empty = {"routine": number, "name": "", "bot": "", "kind": "", "when": "", "task": ""}
+        return empty, ["routine"]
+    return {
+        "routine": number,
+        "name": stored["name"],
+        "bot": _bot_name(stored["bot_id"], user_id),
+        "kind": stored["kind"],
+        "when": when,
+        "task": "" if stored["kind"] == "code" else stored["task"],
+    }, []
+
+
+def _bot_name(bot_id: int | None, user_id: str) -> str:
+    """The name of the trader's bot ``bot_id``; empty when it is gone or cannot be read."""
+    try:
+        bot = bots.by_id(bot_id, user_id)
+    except bots.BotUnreadable:
+        return ""
+    return bot.name if bot is not None else ""
+
+
 #: What the approval card of each tool here that waits for the trader shows, on
 #: an API turn's confirm card and an engine's request card alike. Each tool runs
 #: only under a card the trader approved (:func:`approved_cards`), checked on the
@@ -761,4 +847,5 @@ def _check_approved(tool: str, shown: Mapping[str, Any], unshown: Sequence[str])
 APPROVAL_VIEWS: Mapping[str, Callable[[Any, object], tuple[dict[str, Any], list[str]]]] = {
     CODE_TOOL: approval_arguments,
     RESUME_TOOL: resume_arguments,
+    DELETE_TOOL: delete_arguments,
 }

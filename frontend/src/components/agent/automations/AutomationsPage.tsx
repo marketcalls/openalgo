@@ -109,7 +109,9 @@ export function AutomationsPage({ bot, bots, onChangeBot, onOpenChat }: Automati
     onRun: (routine) => routines.runNow(routine, () => undefined),
     onEdit: edit,
     onDelete: (routine) =>
-      routines.remove(routine, () => setOpenId((current) => (current === routine.id ? null : current))),
+      routines.remove(routine, () =>
+        setOpenId((current) => (current === routine.id ? null : current))
+      ),
   }
 
   const saved = (routine: Routine) => {
@@ -460,7 +462,10 @@ function Rows({ listed, hooks, openId, actions, onOpen, label }: RowsProps) {
 }
 
 /** Every bot's automations, each bot's under its name and mascot, in the sidebar's order. */
-function GroupedByBot({ bots, ...rows }: Omit<RowsProps, 'label'> & { bots: readonly BotChoice[] }) {
+function GroupedByBot({
+  bots,
+  ...rows
+}: Omit<RowsProps, 'label'> & { bots: readonly BotChoice[] }) {
   const groups = groupByBot(
     rows.listed,
     bots.map((choice) => choice.ref)

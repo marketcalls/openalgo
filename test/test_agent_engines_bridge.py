@@ -484,8 +484,9 @@ DRAWING_AND_FOLLOW_UP = {
     "openui": {"render_ui"},
     "watch": {"watch_price", "watch_order"},
     "check_back": {"check_back"},
-    "routines": {"routine_manage", "routine_code", "routine_resume"},
+    "routines": {"routine_manage", "routine_code", "routine_resume", "routine_delete"},
 }
+ASKING_ROUTINE_TOOLS = {"routine_code", "routine_resume", "routine_delete"}
 
 
 @pytest.mark.parametrize(
@@ -515,10 +516,10 @@ def test_engines_get_the_drawing_live_and_follow_up_toolkits_on_their_declared_s
 def test_an_engine_that_waits_gets_the_routine_tools_that_ask_the_trader(bridge, switches):
     with bridge.open_session(_context()) as session:
         assert "routine_manage" in session.tool_names
-        assert not {"routine_code", "routine_resume"} & set(session.tool_names)
+        assert not ASKING_ROUTINE_TOOLS & set(session.tool_names)
     with bridge.open_session(_context(), ask_trader=True) as session:
-        assert session.gate("routine_code") is RequestKind.CONFIRMATION
-        assert session.gate("routine_resume") is RequestKind.CONFIRMATION
+        for name in ASKING_ROUTINE_TOOLS:
+            assert session.gate(name) is RequestKind.CONFIRMATION, name
         assert session.gate("routine_manage") is None
         assert session.gate(prompts.UI_GUIDE_TOOL) is None
 
@@ -567,7 +568,7 @@ def test_a_turn_no_one_started_in_the_chat_is_not_offered_the_routine_tools_that
 ):
     with bridge.open_session(_context(turn_origin=origin), ask_trader=True) as session:
         assert "routine_manage" in session.tool_names
-        assert not {"routine_code", "routine_resume"} & set(session.tool_names)
+        assert not ASKING_ROUTINE_TOOLS & set(session.tool_names)
 
 
 def test_the_guide_tool_answers_the_openui_reference_and_the_live_guidance(bridge):

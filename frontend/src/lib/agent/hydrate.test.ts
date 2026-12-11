@@ -316,9 +316,7 @@ describe('hydrateMessages', () => {
 
     expect(hydrateMessages(rows, [open])[0].pending?.runId).toBe('run-1')
     expect(hydrateMessages(rows.slice(0, 1), [])[0].pending).toBeNull()
-    expect(
-      hydrateMessages(rows, [{ ...open, card: { source: 'engine' } }])[0].pending
-    ).toBeNull()
+    expect(hydrateMessages(rows, [{ ...open, card: { source: 'engine' } }])[0].pending).toBeNull()
   })
 
   it("reads a routine's report: its routine, time and run, and the question it asked", () => {

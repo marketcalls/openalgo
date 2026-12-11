@@ -394,7 +394,7 @@ class TestClock:
 
 @pytest.mark.usefixtures("store")
 class TestTool:
-    def test_a_bot_makes_lists_pauses_and_deletes_its_own_routine(self) -> None:
+    def test_a_bot_makes_lists_and_pauses_its_own_routine_and_asks_before_a_delete(self) -> None:
         reply = tool().routine_manage(
             "create", name="Open check", task="Check my positions", when="weekdays at 09:20"
         )
@@ -403,8 +403,8 @@ class TestTool:
 
         assert "Open check (on)" in tool().routine_manage("list")
         assert "(paused)" in tool().routine_manage("pause", routine=routine["id"])
-        assert "Deleted" in tool().routine_manage("delete", routine=routine["id"])
-        assert agent_db.list_routines(USER, None) == []
+        assert "routine_delete" in tool().routine_manage("delete", routine=routine["id"])
+        assert [row["id"] for row in agent_db.list_routines(USER, None) or []] == [routine["id"]]
 
     def test_a_bot_s_task_searches_only_with_what_the_trader_typed(self) -> None:
         kit = tool(
@@ -442,16 +442,64 @@ class TestTool:
         assert listed.index("mossbot's:") < listed.index(f"#{theirs} Open check")
         assert routine_tools.OTHER_BOTS_NOTE in listed
 
-    def test_another_bot_s_routine_is_paused_resumed_and_deleted_from_here(self) -> None:
+    def test_another_bot_s_routine_is_paused_and_resumed_from_here_with_no_card(self) -> None:
         bot = bot_tests.new_bot(name="mossbot")
         theirs = made(bot_id=bot["id"])
+        kit = tool()
 
-        assert "(paused)" in tool().routine_manage("pause", routine=theirs)
+        assert "(paused)" in kit.routine_manage("pause", routine=theirs)
         assert agent_db.get_routine(theirs, USER)["enabled"] is False
-        assert "(on)" in tool().routine_manage("resume", routine=theirs)
+        assert "(on)" in kit.routine_manage("resume", routine=theirs)
         assert agent_db.get_routine(theirs, USER)["enabled"] is True
-        assert f"Deleted routine #{theirs}." in tool().routine_manage("delete", routine=theirs)
-        assert agent_db.get_routine(theirs, USER) is None
+        assert "routine_manage" not in kit.requires_confirmation_tools
+
+    @pytest.mark.parametrize("whose", ["own", "another bot's"])
+    def test_a_delete_waits_for_the_trader_to_approve_a_card_of_the_routine(
+        self, whose: str
+    ) -> None:
+        from agno.exceptions import RetryAgentRun
+
+        bot = bot_tests.new_bot(name="mossbot")
+        routine = made(bot_id=None if whose == "own" else bot["id"])
+        chat = bot_tests.conversation()
+        kit = RoutinesToolkit(
+            ToolContext(api_key="k", conversation_id=chat, user_id=USER, bot_id=None)
+        )
+
+        asked = kit.routine_manage("delete", routine=routine)
+        assert routine_tools.DELETE_ASKS.format(number=routine) in asked
+        assert routine_tools.DELETE_TOOL in kit.requires_confirmation_tools
+        with pytest.raises(RetryAgentRun):
+            kit.routine_delete(routine=routine)
+        assert agent_db.get_routine(routine, USER) is not None
+
+        stored = agent_db.get_routine(routine, USER)
+        assert stored is not None
+        card, missing = routine_tools.delete_arguments({"routine": routine}, chat)
+        assert missing == []
+        assert card == {
+            "routine": routine,
+            "name": "Open check",
+            "bot": "OpenAlgo" if whose == "own" else "mossbot",
+            "kind": "ai",
+            "when": routines.described(stored),
+            "task": "Check my positions",
+        }
+        with routine_tools.approved_cards([(routine_tools.DELETE_TOOL, card)]):
+            deleted = kit.routine_delete(routine=routine)
+
+        assert f"Deleted routine #{routine}." in deleted
+        assert agent_db.get_routine(routine, USER) is None
+
+    def test_a_delete_card_never_shows_another_trader_s_routine(self) -> None:
+        theirs = made(user="someone-else")
+
+        card, missing = routine_tools.delete_arguments(
+            {"routine": theirs}, bot_tests.conversation()
+        )
+
+        assert missing == ["routine"]
+        assert card["name"] == "" and card["task"] == ""
 
     @pytest.mark.parametrize(
         ("action", "given"),
@@ -487,7 +535,7 @@ class TestTool:
     def test_another_trader_s_routine_is_never_found(self) -> None:
         theirs = made(user="someone-else")
 
-        assert f"No routine #{theirs} of yours" in tool().routine_manage("delete", routine=theirs)
+        assert f"No routine #{theirs} of yours" in tool().routine_manage("pause", routine=theirs)
         assert "You have no routines." in tool().routine_manage("list")
 
     @pytest.mark.parametrize("origin", ["routine", "check_back"])

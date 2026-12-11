@@ -875,6 +875,23 @@ ENGINE_RESUME: dict[str, Any] = {
     "paper": False,
 }
 
+ENGINE_DELETE: dict[str, Any] = {
+    **ENGINE_ORDER,
+    "request_id": "req-delete",
+    "kind": "confirmation",
+    "tool": "routine_delete",
+    "args": {
+        "routine": 5,
+        "name": "NHPC quote",
+        "bot": "mossbot",
+        "kind": "ai",
+        "when": "Weekdays at 09:20 IST",
+        "task": "Quote NHPC",
+    },
+    "summary": "Delete routine #5: NHPC quote.",
+    "paper": False,
+}
+
 ENGINE_AI_RESUME: dict[str, Any] = {
     **ENGINE_RESUME,
     "request_id": "req-ai-resume",
@@ -1020,6 +1037,32 @@ class TestDeciding:
         assert can_approve
         assert chat_bridge.decide(link(), token, True, Messages()) == chat_bridge.APPROVED
         assert answered == [("req-resume", True)]
+
+    def test_an_engines_delete_shows_the_routine_and_its_bot_and_can_be_approved(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paired()
+        answered: list[tuple[Any, ...]] = []
+        monkeypatch.setattr(
+            chat_bridge.engine_approvals,
+            "answer",
+            lambda run_id, request_id, *, user_id, allow, note=None: answered.append(
+                (request_id, allow)
+            ),
+        )
+        app = Messages()
+        kept(ENGINE_DELETE)
+
+        chat_bridge.offer(ENGINE_DELETE, chat_bridge.Turn(USER, 7, True), app)
+
+        ((text, token, can_approve),) = app.asked
+        assert text == chat_bridge.ASKS.format(
+            what="Delete routine #5: NHPC quote\nBot: mossbot\nKind: AI\n"
+            "Runs: Weekdays at 09:20 IST\nTask: Quote NHPC\n" + chat_bridge.DELETE_GOES
+        )
+        assert can_approve
+        assert chat_bridge.decide(link(), token, True, Messages()) == chat_bridge.APPROVED
+        assert answered == [("req-delete", True)]
 
     def test_an_engines_resume_of_a_routine_that_trades_alone_shows_its_ai_run_limit(
         self, bridge: Any

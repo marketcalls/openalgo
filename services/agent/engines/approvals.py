@@ -439,7 +439,7 @@ def connector_summary(server: str, tool: str) -> str:
 def confirmation_summary(tool: str, shown: Mapping[str, Any]) -> str:
     """One sentence saying what approving a confirmation does, from its card."""
     from services.agent.tools import flow_gen, openscript_gen, strategy_gen
-    from services.agent.tools.routines import CODE_TOOL, RESUME_TOOL
+    from services.agent.tools.routines import CODE_TOOL, DELETE_TOOL, RESUME_TOOL
 
     name = str(shown.get("name") or "").strip()
     named = f": {name}" if name else ""
@@ -463,4 +463,6 @@ def confirmation_summary(tool: str, shown: Mapping[str, Any]) -> str:
         return f"Save {made}{named}."
     if tool == RESUME_TOOL:
         return f"Resume routine #{number}{named}."
+    if tool == DELETE_TOOL:
+        return f"Delete routine #{number}{named}."
     return f"Run {tool}."

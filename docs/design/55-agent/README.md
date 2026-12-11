@@ -3778,8 +3778,13 @@ A bot does a task on a schedule, each run in a new chat of its own
   ai_runs_per_day, watch_url)` makes, changes, pauses, resumes, lists and deletes
   the routines of the bot the chat runs as, at the trader's request in a chat.
   `list` shows every bot's routines, the chat's own bot first and each group
-  under its bot's name, and another bot's routine can be paused, resumed or
-  deleted from here too. SECURITY: another bot's routine is never made,
+  under its bot's name, and another bot's routine can be paused or resumed
+  from here too, with no card. SECURITY: a delete, of any bot's routine, is
+  `routine_delete`, which asks the trader first on a card showing the routine
+  as stored and its bot's name (`delete_arguments`), since a delete drops the
+  run history and cannot be undone; `routine_manage("delete")` names it. A
+  chat app may approve it, its line showing the whole card. Another bot's
+  routine is never made,
   changed or given code from here, and one that places orders on its own is
   never resumed from here (`OTHER_BOTS_TRADING`: the trader resumes it on the
   Automations page or in a chat with its bot), so a bot never widens what
@@ -4182,8 +4187,8 @@ thread.
   all read from the routine as stored, never written by the model. A line too
   long for the app is approved on the page. On an engine both are
   `confirmation` requests with the same cards (57-agent-engines).
-- **Approved as shown, on every model.** SECURITY: `routine_code` and
-  `routine_resume` run only under a card the trader approved
+- **Approved as shown, on every model.** SECURITY: `routine_code`,
+  `routine_resume` and `routine_delete` run only under a card the trader approved
   (`routines.approved_cards`). On an API model the card shown is the one the
   pause stored in its confirm notice; resuming reads it back
   (`blueprints/agent.py:_shown_cards`, approved and whole only) and

@@ -519,9 +519,9 @@ describe('AutomationsPage for every bot', () => {
     const rows = within(moss.getByRole('list', { name: "mossbot's automations" })).getAllByRole(
       'listitem'
     )
-    expect(rows.map((row) => within(row).getByRole('button', { name: /^Open / }).textContent)).toEqual(
-      ['NHPC quote', 'Gap watch']
-    )
+    expect(
+      rows.map((row) => within(row).getByRole('button', { name: /^Open / }).textContent)
+    ).toEqual(['NHPC quote', 'Gap watch'])
     expect(screen.getByText(/Or ask a bot in a chat/)).toBeInTheDocument()
   })
 
@@ -551,7 +551,7 @@ describe('AutomationsPage for every bot', () => {
     expect(await screen.findByRole('dialog')).toHaveTextContent('mossbot')
   })
 
-  it("says which other bots have automations when the bot shown has none, each opening its own", async () => {
+  it('says which other bots have automations when the bot shown has none, each opening its own', async () => {
     server.byScope = (scope) =>
       scope === 'all'
         ? [routine(1, { bot_id: 9 }), routine(2, { bot_id: null }), routine(3, { bot_id: null })]
@@ -561,10 +561,11 @@ describe('AutomationsPage for every bot', () => {
 
     expect(await screen.findByText('No automations yet')).toBeInTheDocument()
     const others = await screen.findByRole('list', { name: "Other bots' automations" })
-    expect(within(others).getAllByRole('button').map((link) => link.textContent)).toEqual([
-      'OpenAlgo has 2 automations',
-      'mossbot has 1 automation',
-    ])
+    expect(
+      within(others)
+        .getAllByRole('button')
+        .map((link) => link.textContent)
+    ).toEqual(['OpenAlgo has 2 automations', 'mossbot has 1 automation'])
 
     await user.click(within(others).getByRole('button', { name: 'mossbot has 1 automation' }))
     expect(onChangeBot).toHaveBeenCalledWith(9)

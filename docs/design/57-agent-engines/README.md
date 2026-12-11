@@ -1322,7 +1322,7 @@ OpenAlgo's MCP server for engines, and the only tool surface an engine has.
   most one order request may be pending per turn; a second gets "Wait for the
   trader to answer the order already waiting".
 - **Approval is enforced here.** For any tool in `MUTATING_TOOLS`, for
-  `request_mcp_action`, and for `routine_code` and `routine_resume`, the host
+  `request_mcp_action`, and for `routine_code`, `routine_resume` and `routine_delete`, the host
   opens an `engine_request` and parks the call.
   Only on allow is the toolkit method run, which then writes the attempt row,
   runs `RiskGuard`, calls the service and writes the result row. The CLI's own
@@ -1386,7 +1386,8 @@ section is bookkeeping only (`CLAUDE.md:535`).
     `routine_code` shows the whole code as it would be saved, its kind,
     schedule, time limit and orders line, `routine_resume` shows the routine
     as stored, with its kind, schedule, an AI routine's task and the orders
-    it places, and the three saves show the whole source or workflow exactly
+    it places, `routine_delete` shows the routine as stored and its bot's
+    name, and the three saves show the whole source or workflow exactly
     as it would be written, as the API card does. A tool that asks for
     confirmation and has no view there is not offered to an engine.
     - The code card's `orders` line says what saving does to Places orders,
