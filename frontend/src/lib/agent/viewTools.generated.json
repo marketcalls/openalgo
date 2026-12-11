@@ -774,6 +774,16 @@
           "end_date": {
             "type": "string",
             "description": "Last day, YYYY-MM-DD"
+          },
+          "chart_type": {
+            "type": "string",
+            "description": "The shape to draw",
+            "enum": [
+              "candlestick",
+              "line",
+              "area",
+              "baseline"
+            ]
           }
         },
         "required": [

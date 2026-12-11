@@ -4,7 +4,8 @@ A save and a routine's code wait for the trader on every kind of model, with one
 card drawn by one view (``approval_views``); every kind reads the same skills.
 Every kind draws the same interactive views, reads the same view guide with
 ``read_ui_guide``, and reaches every tool a view reads through
-``POST /agent/api/view-data``.
+``POST /agent/api/view-data``. A view on every kind cites a web page only when
+that kind's own web step of the turn returned it.
 
 An API chat model reaches each tool listed or behind ``call_tool``; Claude Code
 in its listing, most of it by name behind its own tool search; Codex in its
@@ -27,10 +28,19 @@ from typing import Any
 import pytest
 from agent_engines_harness import scratch_agent_db, wait_until
 
-from services.agent import approval_views, builder, prompts, stream, tool_directory, views, viz_sink
+from services.agent import (
+    approval_views,
+    builder,
+    prompts,
+    stream,
+    tool_directory,
+    views,
+    viz_sink,
+    web_sources,
+)
 from services.agent.engines import approvals, bridge_host, bridge_tools
 from services.agent.frames import Ui, Viz
-from services.agent.tools import ToolContext, agno_available
+from services.agent.tools import ToolContext, agno_available, websearch
 
 pytestmark = pytest.mark.skipif(not agno_available(), reason="the agno package is not installed")
 
@@ -174,7 +184,9 @@ def chat(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[int]:
 
 
 def _context(chat: int, sink: list[Any] | None = None) -> ToolContext:
-    extras = {} if sink is None else {viz_sink.SINK_KEY: sink}
+    extras: dict[str, Any] = {web_sources.KEY: web_sources.WebPageLog()}
+    if sink is not None:
+        extras[viz_sink.SINK_KEY] = sink
     return ToolContext(
         api_key="k", conversation_id=chat, user_id=USER, web_search_enabled=False, extras=extras
     )
@@ -186,8 +198,13 @@ class ApiChat:
     def __init__(self, chat: int) -> None:
         self.chat = chat
         self.sink: list[Any] = []
-        sent = tool_directory.as_sent("chat", builder.run_toolkits(_context(chat, self.sink)))
+        self.context = _context(chat, self.sink)
+        sent = tool_directory.as_sent("chat", builder.run_toolkits(self.context))
         self.functions = {name: f for kit in sent for name, f in kit.functions.items()}
+
+    def found(self, url: str) -> None:
+        """This turn's web search returned ``url``, as the search toolkit remembers a result."""
+        websearch.WebSearchToolkit(self.context)._remember_url(url)
 
     def reaches(self, tool: str) -> bool:
         if tool in self.functions:
@@ -232,6 +249,10 @@ class EngineChat:
         self.session.attach("run-parity", kind)
         self.client = StdioMcpClient.from_entry(self.session.mcp_server)
         self.client.initialize()
+
+    def found(self, url: str) -> None:
+        """The engine's own web search returned ``url``, as its stream reports one."""
+        self.session.note_web([url])
 
     def reaches(self, tool: str) -> bool:
         return tool in {entry["name"] for entry in self.session.listing}
@@ -343,3 +364,23 @@ def test_every_model_reaches_every_tool_a_view_reads(model: Any) -> None:
     for view in views.VIEWS.values():
         if view.tool is not None:
             assert model.reaches(view.tool), f"{view.name}: {view.tool}"
+
+
+def _citing(url: str) -> dict[str, str]:
+    return {
+        "markup": 'root = Col([t, src])\nt = Table(["Rate", "Now"], [["Repo", "5.25%"]])\n'
+        f'src = WebSources([{{url: "{url}", title: "Policy statement"}}])'
+    }
+
+
+def test_every_model_cites_only_a_page_its_own_web_step_returned_this_turn(model: Any) -> None:
+    searched = "https://www.rbi.org.in/Scripts/AnnualPolicy.aspx"
+    model.found(searched)
+
+    ran, frames = model.call("render_ui", _citing(searched))
+    refused, nothing = model.call("render_ui", _citing("https://example.com/never-searched"))
+    scripted, none = model.call("render_ui", _citing("javascript:alert(1)"))
+
+    assert ran and [type(frame) for frame in frames] == [Ui]
+    assert not refused and nothing == []
+    assert not scripted and none == []

@@ -80,7 +80,10 @@ import difflib
 import json
 import re
 from collections.abc import Mapping, Sequence
+from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
+
+from agno.exceptions import RetryAgentRun
 
 from services import history_service
 from services.agent.prompts import wrap_tool_result
@@ -92,9 +95,11 @@ from services.agent.tools.base import (
     json_safe,
 )
 from services.agent.tools.market import (
+    IST,
     BrokerIntervals,
     candle_columns,
     chart_bars,
+    daily_interval,
     history_range,
     normalise_pair,
     normalise_source,
@@ -462,6 +467,20 @@ def _overlay_label(indicator: Mapping[str, Any]) -> str:
     """
     length = indicator.get("inputs", {}).get(_LENGTH_KEY)
     return f"{indicator['id']}({length})" if length else str(indicator["id"])
+
+
+#: An intraday interval: seconds, minutes or hours, such as ``5m`` or ``1h``.
+_INTRADAY = re.compile(r"\d+[smh]")
+
+#: Calendar days searched back for the session before a chart's last one.
+_PREVIOUS_SESSION_DAYS = 10
+
+REFERENCE_PREVIOUS_CLOSE = "previous_close"
+REFERENCE_FIRST_BAR = "first_bar"
+
+
+def _bar_date(bar: Mapping[str, Any]) -> date:
+    return datetime.fromtimestamp(float(bar["time"]), IST).date()
 
 
 def _chart_type(value: Any) -> str:
@@ -865,6 +884,9 @@ class VizToolkit(OpenAlgoToolkit):
                 exchange=exchange,
             )
 
+        reference, reference_source = self._reference_close(
+            symbol, exchange, interval, bars, source, notices
+        )
         spec: dict[str, Any] = {
             "symbol": symbol,
             "exchange": exchange,
@@ -878,6 +900,8 @@ class VizToolkit(OpenAlgoToolkit):
             "bars": bars,
             "indicators": overlays,
             "summary": json_safe(summary),
+            "reference_close": reference,
+            "reference_source": reference_source,
         }
         if notices:
             spec["notices"] = list(notices)
@@ -909,6 +933,55 @@ class VizToolkit(OpenAlgoToolkit):
         return self._answer(
             "plot_price_chart", message, symbol=symbol, exchange=exchange, notices=notices
         )
+
+    def _reference_close(
+        self,
+        symbol: str,
+        exchange: str,
+        interval: str,
+        bars: Sequence[Mapping[str, Any]],
+        source: str,
+        notices: list[str],
+    ) -> tuple[float, str]:
+        """The price a chart's line, area or baseline is coloured against.
+
+        Intraday, the close of the session before the chart's last one, read as
+        one daily candle, so the colour is the day's return. Daily and longer,
+        the first bar's close. When the previous close cannot be read, the
+        first bar's close, with a notice saying so.
+
+        Returns:
+            The reference price and ``previous_close`` or ``first_bar``.
+        """
+        first = float(bars[0]["close"])
+        if not _INTRADAY.fullmatch(interval):
+            return first, REFERENCE_FIRST_BAR
+        last_day = _bar_date(bars[-1])
+        try:
+            response = self.service_call(
+                history_service.get_history,
+                symbol=symbol,
+                exchange=exchange,
+                interval=daily_interval(self._intervals.accepted()),
+                start_date=(last_day - timedelta(days=_PREVIOUS_SESSION_DAYS)).isoformat(),
+                end_date=(last_day - timedelta(days=1)).isoformat(),
+                source=source,
+            )
+        except RetryAgentRun:
+            response = None
+        rows = response.get("data") if isinstance(response, Mapping) else response
+        records = (
+            [row for row in rows if isinstance(row, Mapping)] if isinstance(rows, list) else []
+        )
+        daily = chart_bars(records, candle_columns(records[0]) if records else {})
+        earlier = [bar for bar in daily if _bar_date(bar) < last_day]
+        if earlier:
+            return float(earlier[-1]["close"]), REFERENCE_PREVIOUS_CLOSE
+        notices.append(
+            "The previous session's close could not be read, so the line is coloured against "
+            "the first bar's close instead of the day's return."
+        )
+        return first, REFERENCE_FIRST_BAR
 
     def plot_open_interest(
         self,

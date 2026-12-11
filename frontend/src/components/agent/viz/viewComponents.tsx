@@ -7,15 +7,26 @@
  * - Market components send symbols to OpenAlgo's own route and draw the card
  *   OpenAlgo builds; a price never comes from the markup.
  * - Data a read returned is drawn by the library as text, never as components.
+ * - A cited web page is drawn as text with no image or favicon, and its click
+ *   is an action the view's host decides on; nothing here opens it.
  */
 
-import { type ComponentRenderer, type DataSources, useDataSources } from '@openuidev/react-lang'
+import {
+  type ComponentRenderer,
+  type DataSources,
+  useDataSources,
+  useTriggerAction,
+} from '@openuidev/react-lang'
+import { MiniAreaChart, MiniLineChart } from '@openuidev/react-components'
 import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useEffect, useId, useMemo, useSyncExternalStore } from 'react'
+import { useIsDarkTheme } from '@/hooks/useIsDarkTheme'
 import { buildAgentLibrary, type ViewRenderers } from '@/lib/agent/openuiViews'
 import { readView, SourceBook, type SourceEntry, type ViewReadError } from '@/lib/agent/viewData'
 import { useViewScope } from '@/lib/agent/viewScope'
 import { MARKET_SCOPE_STYLE, viewTokens } from '@/lib/agent/viewTokens'
+import { OPEN_WEB_PAGE, type WebPage, webPage } from '@/lib/agent/webSources'
+import { returnColors, returnTone } from '@/lib/trading/returnTone'
 import { CandleViz } from './CandleViz'
 import { LiveComboCard } from './LiveComboCard'
 import { LiveQuotesCard } from './LiveQuotesCard'
@@ -40,8 +51,8 @@ function nodes(value: unknown): NodeLike[] {
 // Sources
 // ---------------------------------------------------------------------------
 
-/** Props that hold rows: a Chart's data and a Table's rows. */
-const ROW_PROPS = new Set(['data', 'rows'])
+/** Props that hold figures: a Chart's or a Sparkline's data, a Table's rows, a Sparkline's reference. */
+const ROW_PROPS = new Set(['data', 'rows', 'reference'])
 /** A figure in text: a decimal, or digits grouped with commas. */
 const FIGURE = /\d\.\d|\d,\d{2}/
 const STRINGS = /"(?:[^"\\]|\\.)*"/g
@@ -70,6 +81,85 @@ export function hasTypedNumbers(sources: DataSources | null): boolean {
 }
 
 export const TYPED_BY_ASSISTANT = 'Numbers typed by the assistant'
+export const FROM_THE_WEB = 'From the web'
+
+/** The label for figures written into a view that cites these pages. */
+export function typedLabel(pages: readonly WebPage[]): string {
+  if (pages.length === 0) return TYPED_BY_ASSISTANT
+  return `${FROM_THE_WEB} (${[...new Set(pages.map((page) => page.domain))].join(', ')})`
+}
+
+const PAGE_CARD = {
+  display: 'flex',
+  flexDirection: 'column',
+  alignItems: 'flex-start',
+  gap: 4,
+  width: 220,
+  height: '100%',
+  padding: 8,
+  border: `1px solid ${viewTokens.border}`,
+  borderRadius: 10,
+  background: 'transparent',
+  color: viewTokens.ink,
+  font: 'inherit',
+  textAlign: 'left',
+  cursor: 'pointer',
+} as const
+
+const PAGE_LOGO = {
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  flexShrink: 0,
+  width: 20,
+  height: 20,
+  border: `1px solid ${viewTokens.border}`,
+  borderRadius: 6,
+  fontSize: 11,
+  fontWeight: 600,
+} as const
+
+/** The pages a view cites, in the look of OpenUI's Sources list, each opened by a click. */
+function WebPageList({ pages }: { pages: readonly WebPage[] }) {
+  const trigger = useTriggerAction()
+  return (
+    <section
+      aria-label={FROM_THE_WEB}
+      data-view-web-pages=""
+      style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}
+    >
+      <span style={{ color: viewTokens.muted, fontSize: 13, fontWeight: 560 }}>{FROM_THE_WEB}</span>
+      <ul style={{ display: 'flex', flexWrap: 'wrap', gap: 8, margin: 0, padding: 0 }}>
+        {pages.map((page) => (
+          <li key={page.url} style={{ listStyle: 'none' }}>
+            <button
+              type="button"
+              title={page.url}
+              style={PAGE_CARD}
+              onClick={() =>
+                void trigger(page.title, undefined, {
+                  type: OPEN_WEB_PAGE,
+                  params: { url: page.url },
+                })
+              }
+            >
+              <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span aria-hidden="true" style={PAGE_LOGO}>
+                  {page.domain.charAt(0).toUpperCase()}
+                </span>
+                <span style={{ fontSize: 14 }}>{page.domain}</span>
+              </span>
+              <span style={{ color: viewTokens.muted, fontSize: 13 }}>{page.title}</span>
+              <span style={{ color: viewTokens.muted, fontSize: 11, wordBreak: 'break-all' }}>
+                {page.url}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
 
 /** Where the view's numbers came from, and any read that failed, under the view. */
 export function ViewSources() {
@@ -90,8 +180,9 @@ export function ViewSources() {
   for (const entry of scope.sources.cards()) add(entry)
   const labels = [...new Set(entries.map((entry) => entry.label))]
   const problems = entries.filter((entry) => entry.problem)
-  const typed = hasTypedNumbers(sources)
-  if (labels.length === 0 && !typed) return null
+  const pages = scope.sources.webPages()
+  const typed = hasTypedNumbers(sources) ? typedLabel(pages) : ''
+  if (labels.length === 0 && !typed && pages.length === 0) return null
   return (
     <div
       data-view-sources=""
@@ -116,8 +207,9 @@ export function ViewSources() {
       <p style={{ margin: 0, color: viewTokens.muted }}>
         {labels.length > 0 ? `Sources: ${labels.join(', ')}` : null}
         {labels.length > 0 && typed ? '. ' : null}
-        {typed ? TYPED_BY_ASSISTANT : null}
+        {typed}
       </p>
+      {pages.length > 0 ? <WebPageList pages={pages} /> : null}
     </div>
   )
 }
@@ -275,8 +367,16 @@ const PERIOD_DAYS: Record<string, number> = {
  *
  * @param today - Today, as the browser's clock has it.
  */
+const CHART_TYPES = new Set(['candlestick', 'line', 'area', 'baseline'])
+
 export function candleArgs(
-  props: { symbol?: unknown; exchange?: unknown; interval?: unknown; period?: unknown },
+  props: {
+    symbol?: unknown
+    exchange?: unknown
+    interval?: unknown
+    period?: unknown
+    type?: unknown
+  },
   today: Date
 ): Record<string, unknown> | null {
   const symbol = upper(props.symbol)
@@ -290,6 +390,7 @@ export function candleArgs(
     const start = new Date(today.getTime() - days * 86_400_000)
     args.start_date = start.toISOString().slice(0, 10)
   }
+  if (typeof props.type === 'string' && CHART_TYPES.has(props.type)) args.chart_type = props.type
   return args
 }
 
@@ -314,6 +415,7 @@ const Candlestick: ComponentRenderer<{
   exchange?: string
   interval?: string
   period?: string
+  type?: string
 }> = ({ props }) => {
   const day = new Date().toISOString().slice(0, 10)
   const args = useMemo(
@@ -324,10 +426,11 @@ const Candlestick: ComponentRenderer<{
           exchange: props.exchange,
           interval: props.interval,
           period: props.period,
+          type: props.type,
         },
         new Date(`${day}T00:00:00Z`)
       ),
-    [props.symbol, props.exchange, props.interval, props.period, day]
+    [props.symbol, props.exchange, props.interval, props.period, props.type, day]
   )
   return <MarketCard view="candles" args={args} what="Candles" />
 }
@@ -409,7 +512,79 @@ const LiveCombo: ComponentRenderer<{
   return <MarketCard view="live_combo" args={args} what="Live combo" />
 }
 
-/** The renderers of the market components. */
+const MAX_CITED_PAGES = 8
+
+/** The pages a `WebSources` call cites that may be opened, once each. */
+export function citedPages(value: unknown): WebPage[] {
+  const out: WebPage[] = []
+  for (const item of nodes(value)) {
+    const page = webPage(item.props ?? item)
+    if (page && !out.some((seen) => seen.url === page.url)) out.push(page)
+  }
+  return out.slice(0, MAX_CITED_PAGES)
+}
+
+const SPARK_POINTS = 6
+
+/** At most `count` of `values`, evenly spaced, always the first and the last. */
+function sampled(values: readonly number[], count: number): number[] {
+  if (values.length <= count) return [...values]
+  return Array.from(
+    { length: count },
+    (_, index) => values[Math.round((index * (values.length - 1)) / (count - 1))]
+  )
+}
+
+/** The finite numbers of a Sparkline's data, oldest first. */
+function sparkValues(value: unknown): number[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is number => typeof item === 'number' && Number.isFinite(item))
+    : []
+}
+
+const Sparkline: ComponentRenderer<{ data?: unknown; reference?: unknown; kind?: string }> = ({
+  props,
+}) => {
+  const dark = useIsDarkTheme()
+  const values = useMemo(() => sparkValues(props.data), [props.data])
+  if (values.length < 2) return <CardState>Not enough values for a trend line.</CardState>
+  const reference =
+    typeof props.reference === 'number' && Number.isFinite(props.reference)
+      ? props.reference
+      : values[0]
+  const tone = returnTone(values[values.length - 1], reference)
+  const color = returnColors(dark)[tone]
+  // react-components 0.0.6 anchors a mini chart's scale at zero, which flattens
+  // a price, and at 100px draws only the latest 6 points; measured from its own
+  // low and sampled to 6 points from the first to the last, the whole line
+  // keeps its shape.
+  const low = Math.min(...values)
+  const shape = sampled(values, SPARK_POINTS).map((value) => value - low)
+  return (
+    <div data-sparkline={tone}>
+      {props.kind === 'line' ? (
+        <MiniLineChart data={shape} lineColor={color} size={100} />
+      ) : (
+        <MiniAreaChart data={shape} areaColor={color} size={100} />
+      )}
+    </div>
+  )
+}
+
+/** Draws nothing in place: it hands its pages to the view's Sources line. */
+const WebSources: ComponentRenderer<{ pages?: unknown }> = ({ props }) => {
+  const scope = useViewScope()
+  const id = useId()
+  const pages = useMemo(() => citedPages(props.pages), [props.pages])
+  useEffect(() => {
+    const key = SourceBook.cardKey(id)
+    scope.sources.setPages(key, pages)
+    return () => scope.sources.deletePages(key)
+  }, [id, pages, scope.sources])
+  return null
+}
+
+/** The renderers of the market components and of `WebSources`. */
 const VIEW_RENDERERS: ViewRenderers = {
   Candlestick,
   Payoff,
@@ -417,6 +592,8 @@ const VIEW_RENDERERS: ViewRenderers = {
   LiveDepth,
   LiveTable,
   LiveCombo,
+  WebSources,
+  Sparkline,
 }
 
 /** The library views are drawn with in the browser. */

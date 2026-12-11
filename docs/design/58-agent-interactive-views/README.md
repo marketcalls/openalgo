@@ -78,7 +78,9 @@ Follows from the above:
 
 Views are drawn with OpenUI's Intelligent UI library: its components, styles,
 charts and animations as OpenUI ships them, minus four, plus OpenAlgo's six
-market components (`frontend/src/lib/agent/openuiViews.ts`). The root is `Col`.
+market components, `Sparkline` and `WebSources`
+(`frontend/src/lib/agent/openuiViews.ts`).
+The root is `Col`.
 
 | Group | Components | Notes |
 |---|---|---|
@@ -88,7 +90,9 @@ market components (`frontend/src/lib/agent/openuiViews.ts`). The root is `Col`.
 | Data | Icon, Table, Chart (bar, line, area, pie, donut, scatter) | the library's D3 charts: tooltips, legend, animation |
 | Play | Flashcard, Celebration | as in the library |
 | Drawing | Svg, G, Circle, Ellipse, Rect, Line, Path, Polyline, Polygon, SvgText | shapes and text only: no href, foreignObject, script or event attribute |
-| Market (OpenAlgo) | Candlestick(symbol, exchange, interval, period), Payoff(legs or "positions", underlying), LiveQuote(symbol, exchange, mode), LiveDepth(symbol, exchange), LiveTable(instruments, mode), LiveCombo(legs or underlying, formula) | fetch or stream their own data; take symbols, never prices |
+| Market (OpenAlgo) | Candlestick(symbol, exchange, interval, period, type), Payoff(legs or "positions", underlying), LiveQuote(symbol, exchange, mode), LiveDepth(symbol, exchange), LiveTable(instruments, mode), LiveCombo(legs or underlying, formula) | fetch or stream their own data; take symbols, never prices |
+| Trend (OpenAlgo) | Sparkline(data, reference, kind) | a small line or area of values a Query read, for a table cell; coloured by return (see below) |
+| Web (OpenAlgo) | WebSources(pages: [{url, title}]) | the pages this turn's web search returned that the view's figures came from; draws nothing in place, the Sources line lists them (see below) |
 
 The library's 59 functions come with it (`@Format`, `@Sum`, `@Each`,
 `@GroupBy`, `@MovingAvg`, `@Percent` and the rest); `render_ui` reads their
@@ -133,6 +137,63 @@ route, which runs the agent's own card tool (`plot_price_chart`,
 the browser draws it with the same card a chat answer uses (`CandleViz`,
 `PayoffCard`, `LiveQuotesCard`, `LiveComboCard`). The live ones tick on the
 shared `MarketDataManager` socket under the same `MAX_LIVE_CARDS` budget.
+
+### Price colour by return
+
+A price drawn as a line or an area is green on an up day and red on a down
+day. One rule, `returnTone(last, reference)` in
+`frontend/src/lib/trading/returnTone.ts`, decides it for every component: up
+when the last price is at or above the reference (flat counts as up), down
+below it.
+
+| Chart | Reference | Colour |
+|---|---|---|
+| `CandleViz` line, step, area (chat card, `Candlestick` with `type`) | the spec's `reference_close` | line in the tone; the area fades from the tone to transparent |
+| `CandleViz` baseline | the spec's `reference_close` as `baseValue` | green above the reference, red below |
+| `CandleViz` candles, Heikin Ashi, bars | none | per bar, as before |
+| `Sparkline` in a view table | `reference`, else the first value | line or area in the tone |
+| `LiveCombo` trend line | the combination at the previous close | up when the premium rose |
+
+The reference comes from the server. `plot_price_chart` (and so the
+`candles` view a `Candlestick` reads) adds `reference_close` and
+`reference_source` to the spec:
+
+- Intraday (`1m` to `Nh`): the close of the session before the chart's last
+  one, read as one daily candle from `history_service` over the ten days
+  before that session. `reference_source` is `previous_close`, so the colour
+  is the day's return.
+- Daily and longer: the first bar's close, `first_bar`.
+- When the previous close cannot be read (no daily row before the last
+  session, or the read fails), the first bar's close, `first_bar`, and a
+  notice in the spec and in the tool's answer that says so.
+
+The instrument card sets the reference from the quote's previous close. The
+chart footer names it ("Coloured against the previous close 24,020.5" or
+"against the first close"), and the header percent is measured from it.
+
+A live chart colours itself on each tick: the last price comes from the
+socket, and when it crosses the reference the series and the last-price tag
+change colour through `applyOptions` and `setTheme`, without creating the
+chart again. openalgo-charts 2.7.5 colours the last-price tag by the last
+bar's own move, so the tag takes the tone too; otherwise a down day ending on
+an up bar shows a green tag on a red line.
+
+The colours are the chart theme's buy and sell pair (`CANDLE_PAIRS` in
+`frontend/src/lib/trading/chartTheme.ts`, which is `RETURN_COLORS`): the
+candles' own green and red, chosen per ground, dark in dark mode and in the
+analyzer, light otherwise. Every up and down price colour in a view reads
+that one pair through `returnColors(dark)`, so candles, lines, areas and
+sparklines agree in light, dark and analyzer mode. The `--buy` and `--sell`
+CSS variables in `index.css` were not used: they are blue (217 91% 60%) and
+orange (25 95% 53%), the order buttons' colours, and the analyzer does not
+redefine them, so they would draw the light values on the analyzer's dark
+ground.
+
+react-components 0.0.6 draws a mini chart at 100px at least, keeps only the
+latest points that fit (one per 20px), and scales from zero. A `Sparkline`
+therefore samples its values to six points, first and last always kept, and
+measures them from their own low, so a price series keeps its shape instead
+of a flat line at the top of the cell.
 
 ## Data: the view-data route
 
@@ -211,6 +272,46 @@ reads (`dataSources` in lang-core, `useDataSources` in react-lang).
 - OpenUI's built-in prompt rules "use realistic mock data" and "put real data
   in condensed Query defaults" are overridden in `additionalRules`.
 
+### Figures from the web
+
+A web search answer gets a view too: news, results, a table or a chart of
+figures from a page the model read this turn. The view never fetches a page:
+there is no browser-side URL fetch and no web source in the view-data
+registry, so to refresh, the trader asks again.
+
+- **Citing.** The model lists the pages with
+  `WebSources([{url: "...", title: "..."}])`, at most 8, each written out in
+  the call. `render_ui` refuses a URL anywhere else in the markup, as before.
+- **Provenance.** A cited URL must be one this turn's own web steps returned
+  or opened. Each request gets a page record (`services/agent/web_sources.py`)
+  in `ToolContext.extras`, beside the viz sink, and an engine's bridge session
+  shares it:
+
+  | Model | Recorded from |
+  |---|---|
+  | API models | `web_search` results, `web_research` citations, `web_fetch` pages and where they redirected (`tools/websearch.py`) |
+  | Claude Code | `WebSearch` result URLs and `WebFetch` addresses, on a successful result in the stream (`claude_stream.py`, `WEB_CALLS`) |
+  | Codex | each finished `webSearch` item's result URLs and an `openPage` address (`codex_stream.py`) |
+
+  Pages match on host without `www.`, path and query, as `web_fetch` already
+  matches them. A citation outside the record is refused with "which no web
+  search or page read of this turn returned", and the model is told to search
+  first or leave the page out.
+- **Only plain web pages.** A cited URL is http or https with a host, no user
+  name or password, no white space, quote, bracket, backslash or control
+  character, and at most 2,048 characters, on the server (`citable`) and again
+  in the browser (`webSources.ts`). `javascript:` and `data:` never pass.
+- **The Sources line.** Figures typed into a view that cites pages are
+  labelled "From the web (rbi.org.in)" instead of "Numbers typed by the
+  assistant". Under the line, a "From the web" list in the look of OpenUI's
+  Sources list shows each page's site, title and full address. It loads no
+  favicon or other remote resource: the site's first letter stands in for
+  the icon.
+- **Opening a page.** A click raises an action the view's `onAction` handles.
+  It opens the page only if the view itself cites it and the address passes
+  the browser check, with `window.open(url, "_blank", "noopener,noreferrer")`.
+  This is the only way a view opens a page, so `Link` stays removed.
+
 `render_ui` checks the markup on the server so a refusal reaches the model as a
 tool error it can fix in one retry, not as a blank card. There is no OpenUI
 parser for Python, so a small one in `services/agent/openui_lang.py` covers
@@ -233,7 +334,9 @@ library's functions. The renderer's `onAction` handles:
 - `@Set`, `@Reset`, and `@Run` on a Query (`render_ui` refuses `@Run` on
   anything else): local, no server writes.
 
-Anything else is refused and logged.
+A click on a page in the Sources line's "From the web" list raises one more,
+which opens that page in a new tab only if the view cites it (see Figures
+from the web). Anything else is refused and logged.
 
 ## Several views in one answer
 
@@ -262,11 +365,12 @@ and the values come back as `initialState` after a reload.
   output schema) so the model learns their JSON shapes. It carries the
   Intelligent UI library's own prompt options: its examples (a shopping list,
   a trip plan, an Svg bookcase) and its additional rules, put through the
-  overrides below, then OpenAlgo's five view examples.
+  overrides below, then OpenAlgo's six view examples, one of them a table of
+  figures from a cited web page.
 - The guide is read through the guide tool when the model draws, for API
   models and engines alike; the system prompt keeps a two-line pointer. The
   chat prompt went from 25,559 to 17,041 characters and the voice prompt from
-  26,380 to 17,862. The guide itself is 45,081 characters (pinned at 47,500)
+  26,380 to 17,862. The guide itself is 46,636 characters (pinned at 48,500)
   and is read only before a view is drawn; the library's 59 function
   signatures and its rules are most of it.
 - OpenUI's generated guide is post-processed (`buildAgentUiGuide`): the
@@ -275,6 +379,7 @@ and the values come back as `initialState` after a reload.
   the library's rules about images, photos, links and `@OpenUrl` are cut, and
   the generator fails if any of that text survives (mock data, realistic,
   condensed, Mutation, OpenUrl, a URL, HtmlView, YouTube, Image, Link, photo).
+  A page address may stand only inside the `WebSources` example.
 - Connectors: the MCP prompt teaches "draw a connector's data with a Query on
   it", and `structuredContent` reaches the model so it can name the fields.
 
@@ -292,9 +397,12 @@ OpenAlgo's chat. (OpenUI's channels package is Node only.)
   The bot's switches and a connector tool's Allow are checked on every read,
   before a kept answer is served, so switching one off takes effect at once.
   A body with no length or over 16 KB is refused before it is parsed.
-- No URL leaves the browser from a view: no image, embed or HTML component,
-  no `@OpenUrl`, and `render_ui` refuses any URL in markup and any string that
-  holds HTML, a script or data URL, an href or an event handler. In the
+- No URL is fetched from a view: no image, embed or HTML component, no
+  `@OpenUrl`, and `render_ui` refuses any URL in markup outside `WebSources`
+  and any string that holds HTML, a script or data URL, an href or an event
+  handler. A `WebSources` page must be one this turn's web steps returned, is
+  never fetched, and opens only on the trader's click, with no opener and no
+  referrer. In the
   browser a guard (`frontend/src/lib/agent/viewGuard.ts`) strips `href`, `src`,
   `srcset`, `action`, `formaction`, `poster`, `background`, `ping` and `data`
   from whatever the library draws, watches for new ones, and cancels a click on
@@ -335,7 +443,11 @@ OpenAlgo's chat. (OpenUI's channels package is Node only.)
 ## Tests
 
 - Python: the parser on OpenUI's spec fixtures; `render_ui` refusals (non-empty
-  defaults, URL, unknown component, `Mutation`, unknown action); the view-data
+  defaults, URL, unknown component, `Mutation`, unknown action); web citations
+  (a page this turn returned passes; another page, `javascript:`, `data:`, a
+  user name or password, a page not written out, more than 8 are refused); the
+  page record from web search, research and fetch, and from the Claude Code
+  and Codex streams; the view-data
   route (owner only, registry only, bot switches, connector Allow and read-only
   checks, argument validation, rate limit, cache).
 - Frontend: rendering with a mocked `toolProvider`; a picker reruns its query;
@@ -344,10 +456,23 @@ OpenAlgo's chat. (OpenUI's channels package is Node only.)
   the Sources line; several views in order and their state after a reload;
   `onAction` routes and Form values; dark, light and analyzer colours with a
   WCAG AA contrast check; no URL, link or script from markup, a read or an
-  Svg.
+  Svg; cited pages listed by site, title and address, labelled "From the web",
+  with no favicon, image or read, opened only through `onAction` with
+  `noopener,noreferrer`, and never for a page the view does not cite.
+  Colour by return: up, down and flat (flat is up); the first-close fallback
+  and its footer; a baseline's `baseValue` is the reference; a live tick that
+  crosses the reference recolours the series and the last-price tag with one
+  chart; the pair in light, dark and analyzer mode is the chart theme's; a
+  `Sparkline` and the `LiveCombo` trend line flip on the same rule.
+- Python: `plot_price_chart` measures an intraday chart against the previous
+  session's close (read as daily candles ending the day before), a daily chart
+  against its first close, and falls back to the first close with a notice
+  when the previous close is missing, fails, or falls on the chart's own day.
 - Engines: a `render_ui` with a Query, a picker, a live field and a market
   component from Claude Code and Codex reaches the browser as a view with its
-  id (`test_agent_flagship_parity.py`).
+  id (`test_agent_flagship_parity.py`). On the API, Claude Code and Codex
+  alike, a view cites a page that model's own web step returned, and is
+  refused for any other page and for `javascript:`.
 - Parity: every view, component and view-data entry is reachable from every
   model kind (API chat, Claude Code, Codex) by the parity test Phase 1 adds; a
   model kind that loses one fails it.

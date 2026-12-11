@@ -29,7 +29,7 @@ TOOL_CEILINGS = {"chat": 72_500, "chart": 93_000, "voice": 80_000}
 CLAUDE_CODE_TOOLS_CEILING = 23_000
 CODEX_TOOLS_CEILING = 92_000
 #: The view guide ``read_ui_guide`` answers, read only before a view is drawn.
-OPENUI_GUIDE_CEILING = 47_500
+OPENUI_GUIDE_CEILING = 48_500
 
 
 @pytest.fixture

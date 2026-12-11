@@ -44,8 +44,17 @@ export const MARKET_COMPONENTS = [
 
 export type MarketComponent = (typeof MARKET_COMPONENTS)[number]
 
+/** The component a view cites web pages with. */
+export const WEB_SOURCES = 'WebSources'
+
+/** The trend line a view draws over values it read. */
+export const SPARKLINE = 'Sparkline'
+
 /** The renderers `buildAgentLibrary` takes, by component name. */
-export type ViewRenderers = Record<MarketComponent, ComponentRenderer<any>>
+export type ViewRenderers = Record<
+  MarketComponent | typeof WEB_SOURCES | typeof SPARKLINE,
+  ComponentRenderer<any>
+>
 
 const nothing: ComponentRenderer<any> = () => null
 
@@ -57,6 +66,8 @@ export const NO_RENDERERS: ViewRenderers = {
   LiveDepth: nothing,
   LiveTable: nothing,
   LiveCombo: nothing,
+  WebSources: nothing,
+  Sparkline: nothing,
 }
 
 const instrument = z.object({ symbol: z.string(), exchange: z.string() })
@@ -90,7 +101,53 @@ export const MARKET_GROUP: ComponentGroup = {
   notes: [
     '- They take symbols, never prices. Live ones tick off the market data feed while the view is on screen.',
     '- Each draws its own card; place it in a Col, a Grid cell or a Card like any other block.',
+    '- A Candlestick of type line or area is green when the last price is at or above its reference, red below.',
   ],
+}
+
+/** The guide's group for a trend line over values a view read. */
+export const TREND_GROUP: ComponentGroup = {
+  name: 'Trend',
+  components: [SPARKLINE],
+  notes: [
+    '- Green when the last value is at or above the reference (default: the first value), red below.',
+  ],
+}
+
+function sparkline(render: ViewRenderers) {
+  return defineComponent({
+    name: SPARKLINE,
+    props: z.object({
+      data: z.array(z.number()),
+      reference: z.number().optional(),
+      kind: z.enum(['line', 'area']).optional(),
+    }),
+    description:
+      'A small trend line of values a Query read, e.g. h.candles.close, for a Table cell; against reference, or its first value.',
+    component: render.Sparkline,
+  })
+}
+
+/** The guide's group for citing the web. */
+export const WEB_GROUP: ComponentGroup = {
+  name: "Web pages (figures from this answer's web search)",
+  components: [WEB_SOURCES],
+  notes: [
+    '- A view never fetches a page. Cite only pages your web search, research or page reads returned this turn, each URL exactly as returned; any other URL is refused.',
+    '- Figures you write from those pages are labelled with the page\'s site instead of "typed by the assistant".',
+  ],
+}
+
+function webSources(render: ViewRenderers) {
+  return defineComponent({
+    name: WEB_SOURCES,
+    props: z.object({
+      pages: z.array(z.object({ url: z.string(), title: z.string().optional() })),
+    }),
+    description:
+      "The web pages the figures in this view came from, listed under the view's Sources line by title and site; the trader opens one with a click. At most 8.",
+    component: render.WebSources,
+  })
 }
 
 function marketComponents(render: ViewRenderers) {
@@ -102,9 +159,10 @@ function marketComponents(render: ViewRenderers) {
         exchange: z.string(),
         interval: z.string().optional(),
         period: z.enum(['1D', '5D', '1M', '3M', '6M', '1Y']).optional(),
+        type: z.enum(['candlestick', 'line', 'area', 'baseline']).optional(),
       }),
       description:
-        'Candlestick chart of an instrument, fetched by OpenAlgo. interval e.g. "5m", "15m", "1h", "D" (default D); period default 3M for D, 5D intraday.',
+        'Price chart of an instrument, fetched by OpenAlgo. interval e.g. "5m", "15m", "1h", "D" (default D); period default 3M for D, 5D intraday; type default candlestick. A line or area is measured against the previous close intraday, the first close otherwise.',
       component: render.Candlestick,
     }),
     defineComponent({
@@ -167,8 +225,13 @@ function marketComponents(render: ViewRenderers) {
 export function buildAgentLibrary(render: ViewRenderers): Library {
   const trimmed = intelligentLibrary.extend({ components: { remove: [...REMOVED_COMPONENTS] } })
   return createLibrary({
-    components: [...Object.values(trimmed.components), ...marketComponents(render)],
-    componentGroups: [...(trimmed.componentGroups ?? []), MARKET_GROUP],
+    components: [
+      ...Object.values(trimmed.components),
+      ...marketComponents(render),
+      sparkline(render),
+      webSources(render),
+    ],
+    componentGroups: [...(trimmed.componentGroups ?? []), MARKET_GROUP, TREND_GROUP, WEB_GROUP],
     functions: Object.values(trimmed.functions ?? {}),
     root: trimmed.root,
     actions: [FillOrderTicket],
@@ -223,7 +286,7 @@ export function viewToolSpecs(registry: ViewRegistry): ToolSpec[] {
 export const AGENT_UI_RULES: readonly string[] = [
   'Every market or account figure in a view comes from a Query, a market component, a tool result you received, or a figure the operator gave you. Never type a price, a candle, open interest or a Greek: read it with a Query or draw it with a market component.',
   'Query defaults are always empty: {} or [] or null. The card shows defaults as if they were read, so a default holding data is a typed number in disguise and is refused.',
-  'No URLs, links or images anywhere. Title a card with literal figures for what it is, e.g. "Example allocation".',
+  'No URLs, links or images anywhere but the page addresses in WebSources. Title a card with literal figures for what it is, e.g. "Example allocation".',
 ]
 
 /** The library's own rules about components a view does not have, rewritten or left out. */
@@ -288,6 +351,11 @@ buy = Button("Buy 1 lot of the call", @FillOrderTicket("NIFTY30DEC2624000CE", "N
 root = Col([Title("Top gainers", "lg"), Caption("From the screener connector"), table])
 g = Query("mcp:screener/top_gainers", {}, {})
 table = Table(["Symbol", "Change %"], @Each(g.rows, "r", [r.symbol, r.change]))`,
+  `Figures from a page your web search returned this turn, citing it:
+
+root = Col([Title("RBI policy decision", "lg"), table, src])
+table = Table(["Rate", "Now", "Before"], [["Repo", "5.25%", "5.50%"], ["CRR", "3.0%", "3.0%"]])
+src = WebSources([{url: "https://example.com/rbi-policy", title: "Monetary policy statement"}])`,
 ]
 
 /** What the guide says about actions, in place of OpenUI's own section. */
@@ -318,7 +386,7 @@ const DATA_SECTION = `## Data in a view
 2. Query defaults are always empty ({} or [] or null), and the fourth argument is the refresh in seconds: 0 or 5 and more for a server read, 1 for live_quote, live_ltp and live_depth.
 3. Derive figures with the @functions (@Sum, @Format, @Each, @Filter, @Top, @Change) on Query results, and chart rows with Chart(type, q.rows, "x", ["y"]).
 4. A connector tool the operator set to Allow is read with Query("mcp:<connector>/<tool>", {args}, {}). Its fields are the ones it returned to you.
-5. Literal numbers are only for figures the operator gave you or a tool result you received; the card then says "Numbers typed by the assistant".`
+5. Literal numbers are only for figures the operator gave you, a tool result you received, or a page your web search returned this turn; cite such pages in WebSources and the card names them, else it says "Numbers typed by the assistant".`
 
 /** Sections of OpenUI's generated guide a view does not use, by heading. */
 const DROPPED_SECTIONS = /^## (Mutation|Forms|Data Workflow|Interactive Filters|Action)\b/
@@ -326,6 +394,16 @@ const DROPPED_SECTIONS = /^## (Mutation|Forms|Data Workflow|Interactive Filters|
 /** Text that must not survive into the guide. */
 export const FORBIDDEN_GUIDE_TEXT =
   /mock data|realistic|plausible|condensed|Mutation|OpenUrl|open_url|https?:\/\/|FormControl|HtmlView|YouTube|\bImage\(|\bLink\(|\bphotos?\b/i
+
+/** The guide's lines that teach something a view refuses; a page address may stand only in a WebSources call. */
+export function forbiddenGuideLines(guide: string): string[] {
+  return guide.split('\n').filter((line) => {
+    const checked = line.includes(`${WEB_SOURCES}(`)
+      ? line.replace(/"https?:\/\/[^"]*"/g, '""')
+      : line
+    return FORBIDDEN_GUIDE_TEXT.test(checked) || /\bundefined\(/.test(line)
+  })
+}
 
 function sections(text: string): string[] {
   const out: string[] = []

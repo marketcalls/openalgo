@@ -1213,6 +1213,15 @@ a search's query only when it completes, so its web calls are shown then, each
 start followed by its end. The chat labels them "Search the web" and "Open a
 web page", as it labels OpenAlgo's own web tools.
 
+**Pages a view may cite.** The pages an engine's web steps return or open
+are recorded for `render_ui`, which lets a view's `WebSources` cite only
+those (`services/agent/web_sources.py`). The stream calls
+`BridgeSession.note_web` on a successful result: Claude Code's `WebFetch`
+address and the URLs in its `WebSearch` result text, and each finished Codex
+`webSearch` item's result URLs and its `openPage` address. A Codex result
+that names only a domain is not a page and is not recorded. The bridge session
+uses the request's record, or opens its own when the request made none.
+
 **A denied fetch.** When the operator's own Claude settings deny a WebFetch
 domain, Claude Code writes `system/permission_denied` for the call and then its
 failed result. For a web call of this turn that is a failed call, not a breach;

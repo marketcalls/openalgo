@@ -570,6 +570,12 @@ VIEWS: dict[str, View] = {
                 _INTERVAL,
                 Param("start_date", "string", "First day, YYYY-MM-DD"),
                 Param("end_date", "string", "Last day, YYYY-MM-DD"),
+                Param(
+                    "chart_type",
+                    "string",
+                    "The shape to draw",
+                    enum=("candlestick", "line", "area", "baseline"),
+                ),
             ),
             subject=("symbol", "interval"),
             served=SERVED_COMPONENT,

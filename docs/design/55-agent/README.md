@@ -2738,15 +2738,16 @@ backend cannot break an older client mid-turn.
   survives.
 - **`render_ui` checks the markup on the server** with a small OpenUI Lang
   parser (`services/agent/openui_lang.py`, tested on OpenUI's own spec
-  fixtures). It refuses a non-empty Query default, any URL, a string holding
-  HTML, a script or data URL, an href or an event handler, a component,
+  fixtures). It refuses a non-empty Query default, any URL outside
+  `WebSources`, a `WebSources` page no web step of the turn returned, a string
+  holding HTML, a script or data URL, an href or an event handler, a component,
   function or action the library does not have, `Mutation`, `@Run` on anything
   but a Query, and a Query on a read the view registry does not list, as a tool
   error the model can fix in one retry.
 - **Guide cost, measured.** The guide carries the Intelligent UI library's own
   examples and rules (through the same overrides), its 59 function signatures,
-  and the view reads' input and output shapes: 45,081 characters, pinned at
-  47,500 by `test_agent_prompt_size.py`. It costs nothing on a turn that draws
+  and the view reads' input and output shapes: 46,636 characters, pinned at
+  48,500 by `test_agent_prompt_size.py`. It costs nothing on a turn that draws
   no view.
   The guide tool is offered on **chat and voice**, the two surfaces whose
   `render_ui` tool is registered, and never on the chart panel, which drives
@@ -2773,6 +2774,24 @@ backend cannot break an older client mid-turn.
   `document.body` included, and cancels a click on a link; OpenAlgo's own
   market cards inside a view are left alone. A read's answer
   shaped like a library element is drawn as text.
+- **A view cites the web pages its figures came from, and fetches none.**
+  `services/agent/web_sources.py` keeps, per request, the pages the turn's own
+  web steps returned or opened: `web_search`, `web_research` and `web_fetch`
+  on API models, and through `BridgeSession.note_web` Claude Code's
+  `WebSearch` and `WebFetch` results and Codex's `webSearch` items.
+  `render_ui` accepts a `WebSources([{url, title}])` page only from that
+  record and only as a plain http or https address. The browser lists the
+  pages under the Sources line with no favicon, labels typed figures "From the
+  web (site)", and opens a page only on a click, through the view's
+  `onAction`, in a new tab with `noopener,noreferrer`
+  (`lib/agent/webSources.ts`).
+- **A price line is coloured by its return.** `plot_price_chart` puts
+  `reference_close` and `reference_source` in its spec: the previous session's
+  close for an intraday chart (one daily read), the first bar's close for a
+  daily one or when the previous close cannot be read, with a notice. The
+  browser draws a line or area green at or above it and red below, a baseline
+  split at it, and recolours a live chart in place when the price crosses it
+  (`lib/trading/returnTone.ts`).
 
 The agent emits UI through a tool rather than in its prose, so ordinary answers
 stay markdown and a visualization is a deliberate act.

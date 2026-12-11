@@ -98,7 +98,7 @@ Polygon(points: string, fill?: Color, stroke?: Color, strokeWidth?: number, opac
 SvgText(text: string, x: number, y: number, size?: number, fill?: Color, anchor?: "start" | "middle" | "end", weight?: "normal" | "medium" | "semibold") - A text label at x, y; anchor sets which end sits on x.
 
 ### Market (OpenAlgo fetches or streams the data)
-Candlestick(symbol: string, exchange: string, interval?: string, period?: "1D" | "5D" | "1M" | "3M" | "6M" | "1Y") - Candlestick chart of an instrument, fetched by OpenAlgo. interval e.g. "5m", "15m", "1h", "D" (default D); period default 3M for D, 5D intraday.
+Candlestick(symbol: string, exchange: string, interval?: string, period?: "1D" | "5D" | "1M" | "3M" | "6M" | "1Y", type?: "candlestick" | "line" | "area" | "baseline") - Price chart of an instrument, fetched by OpenAlgo. interval e.g. "5m", "15m", "1h", "D" (default D); period default 3M for D, 5D intraday; type default candlestick. A line or area is measured against the previous close intraday, the first close otherwise.
 Payoff(legs: {symbol: string, exchange: string, action?: "BUY" | "SELL", quantity?: number}[] | "positions", underlying?: string) - Payoff at expiry of option legs, priced by OpenAlgo: a list of {symbol, exchange, action, quantity}, or "positions" for the open positions.
 LiveQuote(symbol: string, exchange: string, mode?: "LTP" | "Quote") - One instrument ticking live off the market data feed.
 LiveDepth(symbol: string, exchange: string) - Live five-level market depth of one instrument.
@@ -106,6 +106,16 @@ LiveTable(instruments: {symbol: string, exchange: string}[], mode?: "LTP" | "Quo
 LiveCombo(legs: string | {symbol: string, exchange: string, action?: "BUY" | "SELL", quantity?: number}[], formula?: "straddle" | "strangle" | "iron_fly" | "iron_condor" | "custom", expiry?: string, exchange?: string) - A combination's premium ticking live: an underlying such as "NIFTY" with a formula (default straddle, nearest expiry, ATM), or a list of legs.
 - They take symbols, never prices. Live ones tick off the market data feed while the view is on screen.
 - Each draws its own card; place it in a Col, a Grid cell or a Card like any other block.
+- A Candlestick of type line or area is green when the last price is at or above its reference, red below.
+
+### Trend
+Sparkline(data: number[], reference?: number, kind?: "line" | "area") - A small trend line of values a Query read, e.g. h.candles.close, for a Table cell; against reference, or its first value.
+- Green when the last value is at or above the reference (default: the first value), red below.
+
+### Web pages (figures from this answer's web search)
+WebSources(pages: {url: string, title?: string}[]) - The web pages the figures in this view came from, listed under the view's Sources line by title and site; the trader opens one with a click. At most 8.
+- A view never fetches a page. Cite only pages your web search, research or page reads returned this turn, each URL exactly as returned; any other URL is refused.
+- Figures you write from those pages are labelled with the page's site instead of "typed by the assistant".
 
 ## Built-in Functions
 
@@ -236,7 +246,7 @@ If a picker is shown, every Query and component it is about reads its $variable,
 2. Query defaults are always empty ({} or [] or null), and the fourth argument is the refresh in seconds: 0 or 5 and more for a server read, 1 for live_quote, live_ltp and live_depth.
 3. Derive figures with the @functions (@Sum, @Format, @Each, @Filter, @Top, @Change) on Query results, and chart rows with Chart(type, q.rows, "x", ["y"]).
 4. A connector tool the operator set to Allow is read with Query("mcp:<connector>/<tool>", {args}, {}). Its fields are the ones it returned to you.
-5. Literal numbers are only for figures the operator gave you or a tool result you received; the card then says "Numbers typed by the assistant".
+5. Literal numbers are only for figures the operator gave you, a tool result you received, or a page your web search returned this turn; cite such pages in WebSources and the card names them, else it says "Numbers typed by the assistant".
 
 ## Available Tools
 
@@ -381,6 +391,12 @@ root = Col([Title("Top gainers", "lg"), Caption("From the screener connector"), 
 g = Query("mcp:screener/top_gainers", {}, {})
 table = Table(["Symbol", "Change %"], @Each(g.rows, "r", [r.symbol, r.change]))
 
+Figures from a page your web search returned this turn, citing it:
+
+root = Col([Title("RBI policy decision", "lg"), table, src])
+table = Table(["Rate", "Now", "Before"], [["Repo", "5.25%", "5.50%"], ["CRR", "3.0%", "3.0%"]])
+src = WebSources([{url: "https://example.com/rbi-policy", title: "Monetary policy statement"}])
+
 ## Important Rules
 - Choose components that best represent the content (tables for comparisons, charts for trends, etc.)
 
@@ -411,4 +427,4 @@ Before finishing, walk your output and verify:
 - Answer a plain knowledge or safety question with Markdown text, adding a Quote only where it helps.
 - Every market or account figure in a view comes from a Query, a market component, a tool result you received, or a figure the operator gave you. Never type a price, a candle, open interest or a Greek: read it with a Query or draw it with a market component.
 - Query defaults are always empty: {} or [] or null. The card shows defaults as if they were read, so a default holding data is a typed number in disguise and is refused.
-- No URLs, links or images anywhere. Title a card with literal figures for what it is, e.g. "Example allocation".
+- No URLs, links or images anywhere but the page addresses in WebSources. Title a card with literal figures for what it is, e.g. "Example allocation".

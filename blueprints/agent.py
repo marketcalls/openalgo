@@ -119,6 +119,7 @@ from services.agent import stream as agent_stream
 from services.agent import tools as tools_module
 from services.agent import viz_sink as viz_sink_module
 from services.agent import voice as agent_voice
+from services.agent import web_sources as web_sources_module
 from services.agent.engines import approvals as engine_approvals
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import confinement as engine_confinement
@@ -5878,6 +5879,7 @@ def _build_context(
         extras["chart_context"] = chart_context
     if viz_sink is not None:
         extras[viz_sink_module.SINK_KEY] = viz_sink
+    extras[web_sources_module.KEY] = web_sources_module.WebPageLog()
     return ToolContext(
         api_key=api_key,
         conversation_id=conversation_id,

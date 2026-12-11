@@ -556,9 +556,9 @@ export function InstrumentCard({ spec, title, source, className }: InstrumentCar
   })
 
   // The chart's spec is a `candles` payload built once from the frame, so the
-  // engine is not torn down and rebuilt as ticks arrive. Nothing live reaches
-  // it: the served session is a finished series, and the price above it is
-  // where the current number belongs.
+  // engine is not torn down and rebuilt as ticks arrive. Only the live price
+  // reaches it, to colour the day against the previous close in place; the
+  // served session is a finished series.
   const chartSpec = useMemo(() => {
     if (!parsed?.intraday) return null
     return {
@@ -569,6 +569,9 @@ export function InstrumentCard({ spec, title, source, className }: InstrumentCar
       timezone: parsed.timezone,
       bars: parsed.intraday.bars,
       indicators: [],
+      ...(parsed.quote.prevClose
+        ? { reference_close: parsed.quote.prevClose, reference_source: 'previous_close' }
+        : {}),
     }
   }, [parsed])
 
@@ -749,6 +752,7 @@ export function InstrumentCard({ spec, title, source, className }: InstrumentCar
             title={`${parsed.symbol} ${parsed.exchange}`}
             source={source}
             variant="inline"
+            last={ltp}
           />
           <p className="px-3 pb-2 text-[11px] text-muted-foreground">
             {parsed.intraday?.interval ? `${parsed.intraday.interval} bars, ` : ''}

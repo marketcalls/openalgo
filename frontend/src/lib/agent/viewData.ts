@@ -27,6 +27,7 @@ import {
 } from '@/lib/MarketDataManager'
 import type { ViewRegistry, ViewToolEntry } from './openuiViews'
 import { AGENT_API_BASE } from './stream'
+import { type WebPage, webPage } from './webSources'
 import registryJson from './viewTools.generated.json'
 
 export const VIEW_REGISTRY = registryJson as ViewRegistry
@@ -300,9 +301,17 @@ function same(a: SourceEntry | undefined, b: SourceEntry): boolean {
   )
 }
 
-/** What the Sources line says about each read the view made, by call. */
+function samePages(a: readonly WebPage[], b: readonly WebPage[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((page, index) => page.url === b[index].url && page.title === b[index].title)
+  )
+}
+
+/** What the Sources line says about each read the view made, by call, and the web pages it cites. */
 export class SourceBook {
   private readonly entries = new Map<string, SourceEntry>()
+  private readonly pages = new Map<string, readonly WebPage[]>()
   private readonly listeners = new Set<() => void>()
   private version = 0
 
@@ -326,6 +335,33 @@ export class SourceBook {
 
   get(key: string): SourceEntry | undefined {
     return this.entries.get(key)
+  }
+
+  /** Record the pages one `WebSources` cites, under its own key. */
+  setPages(key: string, pages: readonly WebPage[]): void {
+    const before = this.pages.get(key)
+    if (before && samePages(before, pages)) return
+    this.pages.set(key, pages)
+    this.changed()
+  }
+
+  deletePages(key: string): void {
+    if (this.pages.delete(key)) this.changed()
+  }
+
+  /** Every page the view cites, once each, in the order cited. */
+  webPages(): WebPage[] {
+    const seen = new Map<string, WebPage>()
+    for (const list of this.pages.values()) {
+      for (const page of list) if (!seen.has(page.url)) seen.set(page.url, page)
+    }
+    return [...seen.values()]
+  }
+
+  /** The cited page at `url`, or null when the view does not cite it. */
+  citedPage(url: unknown): WebPage | null {
+    const page = this.webPages().find((cited) => cited.url === url)
+    return page ? webPage(page) : null
   }
 
   /** What market components recorded with `cardKey`, in the order they drew. */

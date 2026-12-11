@@ -9,7 +9,7 @@ registry around it.
 from __future__ import annotations
 
 import re
-from collections.abc import MutableMapping
+from collections.abc import Iterable, MutableMapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -55,6 +55,11 @@ class BridgeMount(Protocol):
     def take_live_frames(self) -> list[Frame]:
         """The ``engine_request`` and ``engine_request_resolved`` frames not yet taken.
         Never blocks."""
+        ...
+
+    def note_web(self, urls: Iterable[str]) -> None:
+        """Record pages the engine's own web steps returned or opened this turn, so
+        ``render_ui`` may cite them. Never blocks."""
         ...
 
     def close(self, source: str = "turn_end") -> None:

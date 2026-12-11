@@ -718,12 +718,18 @@ class Program:
     def queries(self) -> list[Statement]:
         return [s for s in self.statements.values() if s.kind == "query"]
 
-    def strings(self) -> Iterator[str]:
-        """Every string literal and object key the program holds."""
+    def strings(self, skip: frozenset[int] = frozenset()) -> Iterator[str]:
+        """Every string literal and object key the program holds.
+
+        Args:
+            skip: ``id()`` of literal nodes to leave out; equal literals are
+                equal nodes, so identity is what tells two of them apart.
+        """
         for statement in self.statements.values():
             for node in walk(statement.value):
                 if isinstance(node, Lit) and isinstance(node.value, str):
-                    yield node.value
+                    if id(node) not in skip:
+                        yield node.value
                 elif isinstance(node, Obj):
                     yield from (key for key, _value in node.entries)
                 elif isinstance(node, Member):

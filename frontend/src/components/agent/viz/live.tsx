@@ -62,10 +62,12 @@ import {
   useRef,
   useState,
 } from 'react'
+import { useIsDarkTheme } from '@/hooks/useIsDarkTheme'
 import { useMarketData } from '@/hooks/useMarketData'
 import type { MarketData, SubscriptionMode, SymbolData } from '@/lib/MarketDataManager'
+import { returnColors, returnTone } from '@/lib/trading/returnTone'
 import { cn } from '@/lib/utils'
-import { ago, type FeedState, TONE, type Tone } from './cards'
+import { ago, type FeedState, type Tone } from './cards'
 import { asNumber, asRecord, asText, nonZero } from './spec'
 
 /** Cards that may hold subscriptions at the same time in one browser tab. */
@@ -638,16 +640,21 @@ export function Tick({
  *
  * The buffer is capped, so a card left open through a whole session holds a
  * fixed amount of memory rather than a growing one.
+ *
+ * It is green while the value is at or above `reference` (the combination's
+ * previous close) and red below, as a price chart is; with no reference it
+ * compares the latest value with the first it saw.
  */
 export function Sparkline({
   value,
-  tone,
+  reference,
   className,
 }: {
   value: number | null
-  tone: Tone
+  reference?: number | null
   className?: string
 }) {
+  const dark = useIsDarkTheme()
   const [points, setPoints] = useState<number[]>([])
 
   useEffect(() => {
@@ -680,9 +687,13 @@ export function Sparkline({
     )
   }
 
+  const from = reference ?? points[0]
+  const tone = returnTone(points[points.length - 1], from)
   return (
     <svg
-      className={cn('h-6 w-full', TONE[tone], className)}
+      className={cn('h-6 w-full', className)}
+      style={{ color: returnColors(dark)[tone] }}
+      data-tone={tone}
       viewBox="0 0 100 24"
       preserveAspectRatio="none"
       role="img"

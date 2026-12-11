@@ -14,12 +14,15 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { CardSnapshotContext, CardSnapshots } from '@/lib/agent/cardImage'
+import { fade, RETURN_COLORS } from '@/lib/trading/returnTone'
+import { useThemeStore } from '@/stores/themeStore'
 import { CandleViz } from './CandleViz'
 
 interface SeriesStub {
   type: string
   options: Record<string, unknown>
   setData: ReturnType<typeof vi.fn>
+  applyOptions: ReturnType<typeof vi.fn>
   priceScale: () => { setOptions: ReturnType<typeof vi.fn> }
 }
 
@@ -34,6 +37,7 @@ interface ChartStub {
   addSeries: (type: string, options?: Record<string, unknown>) => SeriesStub
   addPrimitive: (primitive: unknown, pane: number) => void
   addIndicator: (id: string) => void
+  setTheme: ReturnType<typeof vi.fn>
   /** The price series' bars as drawn: what it was last fed, as no transform runs here. */
   primaryBars: () => unknown[]
   fitContent: () => void
@@ -70,6 +74,7 @@ const harness = vi.hoisted(() => {
           type,
           options: options ?? {},
           setData: vi.fn(),
+          applyOptions: vi.fn(),
           priceScale: () => ({ setOptions: vi.fn() }),
         }
         chart.series.push(series)
@@ -78,6 +83,7 @@ const harness = vi.hoisted(() => {
       addPrimitive: (primitive: unknown, pane: number) => {
         chart.primitives.push({ primitive, pane })
       },
+      setTheme: vi.fn(),
       addIndicator: (id: string) => {
         // An id this build does not know is exactly what the engine throws on.
         if (id === 'not-an-indicator') throw new Error('unknown indicator')
@@ -144,6 +150,7 @@ beforeEach(() => {
   harness.charts.length = 0
   harness.createChart.mockClear()
   harness.formed.elements = null
+  useThemeStore.setState({ mode: 'light', appMode: 'live' })
 })
 
 describe('CandleViz', () => {
@@ -311,5 +318,113 @@ describe('CandleViz', () => {
 
     view.unmount()
     expect(snapshots.within(document.body)).toEqual([])
+  })
+})
+
+describe('CandleViz colour by return', () => {
+  const INTRADAY = {
+    ...SPEC,
+    interval: '5m',
+    chart_type: 'area',
+    indicators: [],
+    bars: [bar(1780633800, 1310), bar(1780634100, 1316), bar(1780634400, 1322)],
+  }
+
+  async function priceStyle(spec: unknown, last?: number) {
+    render(<CandleViz spec={spec} title="RELIANCE NSE 5m" last={last} />)
+    await waitFor(() => expect(harness.charts).toHaveLength(1))
+    return harness.charts[0].series[0].options.style as Record<string, unknown>
+  }
+
+  it('draws an up day green, with a green fill fading to nothing', async () => {
+    const { up } = RETURN_COLORS.light
+    const style = await priceStyle({
+      ...INTRADAY,
+      reference_close: 1300,
+      reference_source: 'previous_close',
+    })
+    expect(style).toEqual({
+      color: up,
+      areaTopColor: fade(up, 0.22),
+      areaBottomColor: fade(up, 0),
+    })
+    expect(harness.charts[0].options.theme).toMatchObject({ lastPriceUp: up, lastPriceDown: up })
+    expect(screen.getByText('+1.69%')).toHaveAttribute('data-tone', 'up')
+    expect(screen.getByText('Coloured against the previous close 1,300')).toBeInTheDocument()
+  })
+
+  it('draws a down day red against the previous close, even when the day rose from its open', async () => {
+    const style = await priceStyle({
+      ...INTRADAY,
+      reference_close: 1330,
+      reference_source: 'previous_close',
+    })
+    expect(style.color).toBe(RETURN_COLORS.light.down)
+    expect(screen.getByText('-0.60%')).toHaveAttribute('data-tone', 'down')
+  })
+
+  it('counts a flat day as up', async () => {
+    const style = await priceStyle({ ...INTRADAY, chart_type: 'line', reference_close: 1322 })
+    expect(style).toEqual({ color: RETURN_COLORS.light.up })
+  })
+
+  it('measures against the first close when the spec carries no reference', async () => {
+    const style = await priceStyle({ ...SPEC, chart_type: 'line' })
+    expect(style).toEqual({ color: RETURN_COLORS.light.down })
+    expect(screen.getByText('Coloured against the first close 1,315')).toBeInTheDocument()
+  })
+
+  it('splits a baseline at the reference', async () => {
+    const style = await priceStyle({ ...INTRADAY, chart_type: 'baseline', reference_close: 1318.5 })
+    expect(style.baseValue).toBe(1318.5)
+    expect(style.topColor).toBe(RETURN_COLORS.light.up)
+    expect(style.bottomColor).toBe(RETURN_COLORS.light.down)
+  })
+
+  it('leaves candles coloured bar by bar', async () => {
+    const style = await priceStyle({ ...INTRADAY, chart_type: 'candlestick', reference_close: 1 })
+    expect(style).toEqual({})
+  })
+
+  it('flips the colour in place when a live price crosses the reference', async () => {
+    const spec = { ...INTRADAY, reference_close: 1320, reference_source: 'previous_close' }
+    const view = render(<CandleViz spec={spec} title="RELIANCE NSE 5m" last={1325} />)
+    await waitFor(() => expect(harness.charts).toHaveLength(1))
+    const price = harness.charts[0].series[0]
+    expect((price.options.style as Record<string, unknown>).color).toBe(RETURN_COLORS.light.up)
+
+    view.rerender(<CandleViz spec={spec} title="RELIANCE NSE 5m" last={1312} />)
+
+    await waitFor(() =>
+      expect(price.applyOptions).toHaveBeenLastCalledWith(
+        expect.objectContaining({ color: RETURN_COLORS.light.down })
+      )
+    )
+    expect(harness.createChart).toHaveBeenCalledTimes(1)
+    expect(harness.charts[0].setTheme).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        lastPriceUp: RETURN_COLORS.light.down,
+        lastPriceDown: RETURN_COLORS.light.down,
+      })
+    )
+    expect(screen.getByText('-0.61%')).toHaveAttribute('data-tone', 'down')
+
+    view.rerender(<CandleViz spec={spec} title="RELIANCE NSE 5m" last={1320} />)
+    await waitFor(() =>
+      expect(price.applyOptions).toHaveBeenLastCalledWith(
+        expect.objectContaining({ color: RETURN_COLORS.light.up })
+      )
+    )
+    expect(harness.createChart).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['dark', { mode: 'dark', appMode: 'live' }, RETURN_COLORS.dark.up],
+    ['the analyzer', { mode: 'light', appMode: 'analyzer' }, RETURN_COLORS.dark.up],
+    ['light', { mode: 'light', appMode: 'live' }, RETURN_COLORS.light.up],
+  ] as const)('takes the theme pair in %s', async (_name, theme, up) => {
+    useThemeStore.setState(theme)
+    const style = await priceStyle({ ...INTRADAY, chart_type: 'line', reference_close: 1300 })
+    expect(style.color).toBe(up)
   })
 })

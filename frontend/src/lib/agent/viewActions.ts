@@ -1,10 +1,12 @@
 /**
  * What a button in a view may do: put words in the composer, and nothing else.
  *
- * Security invariant: no action a view runs sends a message, places an order
- * or opens a page. `@ToAssistant` and a button with no action fill the
- * composer, with the values of the Form they sit in; `@FillOrderTicket` fills it with an order request for the trader
- * to read and send; anything else, `@OpenUrl` included, is refused.
+ * Security invariant: no action a view's markup runs sends a message, places
+ * an order or opens a page. `@ToAssistant` and a button with no action fill
+ * the composer, with the values of the Form they sit in; `@FillOrderTicket`
+ * fills it with an order request for the trader to read and send; anything
+ * else, `@OpenUrl` included, is refused. The one page a view opens is one its
+ * `WebSources` cites, when the trader clicks it.
  */
 
 import { BuiltinActionType } from '@openuidev/react-lang'

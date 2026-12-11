@@ -29,6 +29,20 @@ fix, live in [docs/releases](releases/).
   that failed says so on the card (refused, switched off for this bot, no
   data, rate limited, or stale) instead of showing a blank or a guessed
   number.
+- **Cards from a web search.** When the bot searched the web or read a page
+  this turn, it can draw what it found as a card: news, results, or a table or
+  chart of figures from a page. The card lists the pages under "From the web"
+  by site, title and full address, and labels the figures "From the web
+  (site)". A card never loads a page or its icon; a page opens in a new tab
+  only when you click it. The bot can cite only pages its own search returned
+  this turn, on every model, so to refresh, ask again.
+- **Green up days, red down days.** A price chart drawn as a line or an area
+  is green when the price is at or above the previous close and red below it,
+  with a matching fade under the area; a baseline chart splits green and red
+  at the previous close. Daily and longer charts are measured from their first
+  close, and the chart says which one it used. A live chart changes colour the
+  moment the price crosses the line. Trend lines in a card's table and on a
+  live straddle follow the same rule, in light, dark and Analyzer mode.
 - **Several cards in one answer**, each kept in the order it was drawn.
 - **OpenUI's own design.** Cards are drawn with OpenUI's Intelligent UI
   library: its charts, tables, inputs, drawings and animations as OpenUI ships
@@ -41,7 +55,8 @@ fix, live in [docs/releases](releases/).
   box you type in, with the values of the small form it sits in, or fill an
   order request there in the words the instrument card's Buy and Sell use.
   Nothing is sent or placed until you send it, and every order still waits
-  for your approval. A card opens no link and shows no image.
+  for your approval. A card shows no image and opens no link except a cited
+  web page you click.
 - **The bot's switches apply.** A bot with its account tools off shows no
   positions in its cards, and connector tools set to Ask first or Blocked are
   never read by a card.

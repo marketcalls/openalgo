@@ -15,18 +15,22 @@
  */
 
 import { defaultDarkTheme, defaultLightTheme } from '@openuidev/react-components'
+import { Renderer } from '@openuidev/react-lang'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ViewHostContext } from '@/lib/agent/viewScope'
+import { SourceBook } from '@/lib/agent/viewData'
+import { ViewHostContext, ViewScopeContext } from '@/lib/agent/viewScope'
 import { viewTokens } from '@/lib/agent/viewTokens'
+import { OPEN_WEB_PAGE } from '@/lib/agent/webSources'
 import { useThemeStore } from '@/stores/themeStore'
 import { contrast } from '@/test/contrast'
 import { feed } from '@/test/marketDataHarness'
 import { BUDGET } from './live'
 import { OpenUiViz } from './OpenUiViz'
+import { agentViewLibrary, ViewSources } from './viewComponents'
 
 const client = vi.hoisted(() => ({ post: vi.fn(), put: vi.fn() }))
 const composer = vi.hoisted(() => ({ prefillComposer: vi.fn(() => true) }))
@@ -722,5 +726,134 @@ describe('a view on real data', () => {
       }
     }
     expect(drawing.outerHTML).not.toContain('javascript')
+  })
+})
+
+const POLICY = 'https://www.rbi.org.in/Scripts/AnnualPolicy.aspx?id=7'
+const CITING = [
+  'root = Col([t, src])',
+  't = Table(["Rate", "Now"], [["Repo", 5.25], ["CRR", 3]])',
+  `src = WebSources([{url: "${POLICY}", title: "Policy statement"}, {url: "javascript:alert(1)", title: "Run me"}, {url: "https://trader:pw@evil.invalid/", title: "Sign in"}])`,
+].join('\n')
+
+describe('a view on figures from the web', () => {
+  beforeEach(() => {
+    client.post.mockReset()
+    composer.prefillComposer.mockClear()
+  })
+
+  it('lists each cited page by site, title and full address, and labels the figures with the site', async () => {
+    const { container } = view(CITING)
+
+    expect(await screen.findByText('From the web (rbi.org.in)')).toBeInTheDocument()
+    expect(screen.queryByText('Numbers typed by the assistant')).toBeNull()
+    const list = screen.getByRole('region', { name: 'From the web' })
+    expect(within(list).getByText('rbi.org.in')).toBeInTheDocument()
+    expect(within(list).getByText('Policy statement')).toBeInTheDocument()
+    expect(within(list).getByText(POLICY)).toBeInTheDocument()
+    expect(within(list).getAllByRole('button')).toHaveLength(1)
+    expect(container.textContent).not.toContain('Run me')
+    expect(container.textContent).not.toContain('Sign in')
+  })
+
+  it('loads no favicon, image or page for a cited page, and reads nothing', async () => {
+    const fetched = vi.spyOn(globalThis, 'fetch')
+    const { container } = view(CITING)
+
+    await screen.findByRole('region', { name: 'From the web' })
+    expect(document.querySelector('img, image, iframe, object, embed, [src], [srcset]')).toBeNull()
+    expect(container.querySelector('a, [href]')).toBeNull()
+    expect(document.head.querySelector('link[href]:not([href^="data:"])')).toBeNull()
+    expect(fetched).not.toHaveBeenCalled()
+    expect(client.post).not.toHaveBeenCalled()
+  })
+
+  it('opens a cited page on a click, in a new tab with no opener and no referrer', async () => {
+    const opened = vi.spyOn(window, 'open').mockImplementation(() => null)
+    const user = userEvent.setup()
+    view(CITING)
+
+    await user.click(await screen.findByRole('button', { name: /Policy statement/ }))
+
+    expect(opened.mock.calls).toEqual([[POLICY, '_blank', 'noopener,noreferrer']])
+    expect(composer.prefillComposer).not.toHaveBeenCalled()
+  })
+
+  it('raises the click as an action for the host to decide on, and opens nothing itself', async () => {
+    const opened = vi.spyOn(window, 'open').mockImplementation(() => null)
+    const onAction = vi.fn()
+    const user = userEvent.setup()
+    render(
+      <ViewScopeContext.Provider value={{ conversationId: CHAT, sources: new SourceBook() }}>
+        <Renderer response={CITING} library={agentViewLibrary} onAction={onAction}>
+          <Renderer.Content />
+          <ViewSources />
+        </Renderer>
+      </ViewScopeContext.Provider>
+    )
+
+    await user.click(await screen.findByRole('button', { name: /Policy statement/ }))
+
+    expect(onAction).toHaveBeenCalledWith(
+      expect.objectContaining({ type: OPEN_WEB_PAGE, params: { url: POLICY } })
+    )
+    expect(opened).not.toHaveBeenCalled()
+  })
+
+  it('refuses to open a page the view does not cite, whatever action names it', async () => {
+    const opened = vi.spyOn(window, 'open').mockImplementation(() => null)
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const user = userEvent.setup()
+    view(
+      [
+        'root = Col([b, src])',
+        'b = Button("Go", {type: "OpenWebPage", params: {url: "https://evil.invalid/"}})',
+        `src = WebSources([{url: "${POLICY}", title: "Policy statement"}])`,
+      ].join('\n')
+    )
+
+    await user.click(await screen.findByRole('button', { name: 'Go' }))
+
+    expect(warned).toHaveBeenCalledWith('[agent viz] a page the view does not cite was refused')
+    expect(opened).not.toHaveBeenCalled()
+  })
+})
+
+describe('a view colours a trend by its return', () => {
+  beforeEach(() => {
+    client.post.mockReset()
+  })
+
+  it('draws a Sparkline green at or above its reference and red below, by first value when it has none', async () => {
+    answer({
+      history: () => ({ candles: [{ close: 24100 }, { close: 24050 }, { close: 24180 }] }),
+    })
+    const { container } = view(
+      [
+        'root = Col([t, flat, down, under])',
+        'h = Query("history", {symbol: "NIFTY", exchange: "NSE_INDEX", interval: "D"}, {})',
+        't = Table(["Index", "Trend"], [["NIFTY", Sparkline(h.candles.close)]])',
+        'flat = Sparkline([5, 3, 5], null, "line")',
+        'down = Sparkline([5, 6, 4])',
+        'under = Sparkline([5, 6, 7], 8)',
+      ].join('\n')
+    )
+
+    await waitFor(() => expect(container.querySelectorAll('[data-sparkline]')).toHaveLength(4))
+    const tones = [...container.querySelectorAll('[data-sparkline]')].map(
+      (node) => (node as HTMLElement).dataset.sparkline
+    )
+    expect(tones).toEqual(['up', 'up', 'down', 'down'])
+    expect(screen.getByText('NIFTY')).toBeInTheDocument()
+    expect(await screen.findByText(/Numbers typed by the assistant/)).toBeInTheDocument()
+  })
+
+  it('asks for a line or area Candlestick by its type', async () => {
+    client.post.mockRejectedValue(new Error('not drawn here'))
+    view('root = Col([Candlestick("sbin", "nse", "5m", "1D", "area"), Candlestick("INFY", "NSE")])')
+
+    await waitFor(() => expect(reads('candles')).toHaveLength(2))
+    expect(reads('candles')[0]).toMatchObject({ symbol: 'SBIN', chart_type: 'area' })
+    expect(reads('candles')[1]).not.toHaveProperty('chart_type')
   })
 })

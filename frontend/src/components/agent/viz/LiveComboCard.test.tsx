@@ -25,6 +25,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('@/lib/MarketDataManager', () => import('@/test/marketDataHarness'))
 
 import { feed } from '@/test/marketDataHarness'
+import { RETURN_COLORS } from '@/lib/trading/returnTone'
 import { LiveComboCard } from './LiveComboCard'
 import { BUDGET } from './live'
 
@@ -355,3 +356,35 @@ describe('LiveComboCard malformed frames', () => {
     expect(feed.live()).toEqual([])
   })
 })
+
+describe('LiveComboCard trend line', () => {
+  it('is green while the premium is at or above its previous close and turns red in place below it', () => {
+    const { container } = render(<LiveComboCard spec={STRADDLE} />)
+
+    act(() => {
+      feed.push('NIFTY08SEP2623850CE', 'NFO', { ltp: 130.5 })
+    })
+    const line = container.querySelector('svg[data-tone]') as SVGSVGElement
+    // 225.75 against a previous close of 118.00 + 99.50 = 217.50.
+    expect(line.dataset.tone).toBe('up')
+    expect(line.style.color).toBe(rgb(RETURN_COLORS.light.up))
+
+    act(() => {
+      feed.push('NIFTY08SEP2623850CE', 'NFO', { ltp: 110 })
+    })
+    expect(container.querySelector('svg[data-tone]')).toBe(line)
+    expect(line.dataset.tone).toBe('down')
+    expect(line.style.color).toBe(rgb(RETURN_COLORS.light.down))
+
+    act(() => {
+      feed.push('NIFTY08SEP2623850CE', 'NFO', { ltp: 122.25 })
+    })
+    // 122.25 + 95.25 is the previous close exactly: flat reads as up.
+    expect(line.dataset.tone).toBe('up')
+  })
+})
+
+function rgb(hex: string): string {
+  const value = Number.parseInt(hex.slice(1), 16)
+  return `rgb(${(value >> 16) & 255}, ${(value >> 8) & 255}, ${value & 255})`
+}

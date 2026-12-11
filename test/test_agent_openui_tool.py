@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import pytest
 
-from services.agent import prompts, viz_sink
+from services.agent import prompts, viz_sink, web_sources
 from services.agent.builder import DEFAULT_MAX_PROMPT_CHARS
 from services.agent.frames import Ui
 from services.agent.tools import (
@@ -157,7 +157,12 @@ class TestTheLanguageIsTaught:
         ["mock data", "realistic", "condensed", "Mutation", "OpenUrl", "http://", "https://"],
     )
     def test_the_guide_teaches_nothing_a_view_refuses(self, taught):
-        assert taught not in prompts.UI_GUIDES["openui"]
+        lines = prompts.UI_GUIDES["openui"].splitlines()
+        assert not [line for line in lines if taught in line and "WebSources(" not in line]
+
+    def test_a_page_address_in_the_guide_stands_only_in_a_web_citation(self):
+        cited = [line for line in prompts.UI_GUIDES["openui"].splitlines() if "https://" in line]
+        assert cited and all(line.startswith("src = WebSources([{url: ") for line in cited)
 
     def test_the_guide_is_read_with_a_tool_and_not_sent_with_every_request(self):
         chat = prompts.build_system_prompt(surface=SURFACE_CHAT)
@@ -327,19 +332,20 @@ def _guide_examples() -> list[str]:
 class TestAViewIsCheckedBeforeItIsDrawn:
     """Each refusal reaches the model as a tool error it can fix in one retry."""
 
-    def _kit(self, sink):
+    def _kit(self, sink, pages: web_sources.WebPageLog | None = None):
         from services.agent.tools.openui import OpenUiToolkit
 
-        return OpenUiToolkit(
-            ToolContext(api_key="k", surface=SURFACE_CHAT, extras={viz_sink.SINK_KEY: sink})
-        )
+        extras = {viz_sink.SINK_KEY: sink, web_sources.KEY: pages or web_sources.WebPageLog()}
+        return OpenUiToolkit(ToolContext(api_key="k", surface=SURFACE_CHAT, extras=extras))
 
     def test_every_example_the_guide_teaches_is_accepted(self):
         examples = _guide_examples()
         assert len(examples) >= 8
+        searched = web_sources.WebPageLog()
+        searched.note(web_sources.urls_in("\n".join(examples)))
         for example in examples:
             sink = viz_sink.new_sink()
-            self._kit(sink).render_ui(example)
+            self._kit(sink, searched).render_ui(example)
             assert len(viz_sink.drain(sink)) == 1, example
 
     @pytest.mark.parametrize(
@@ -486,3 +492,132 @@ class TestAViewIsCheckedBeforeItIsDrawn:
         assert not {"Image", "HtmlView", "YouTube", "Link"} & set(names["components"])
         assert names["actions"] == ["FillOrderTicket"]
         assert {"Format", "Clamp", "Toggle", "GroupBy"} <= set(names["functions"])
+
+
+# ---------------------------------------------------------------------------
+# Web pages a view cites: only the ones this turn's web steps returned
+# ---------------------------------------------------------------------------
+
+PAGE = "https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=61234"
+
+
+def _cites(*pages: str, more: str = "") -> str:
+    listed = ", ".join(f'{{url: "{url}", title: "RBI"}}' for url in pages)
+    return (
+        "root = Col([t, src])\n"
+        't = Table(["Rate", "Now"], [["Repo", "5.25%"]])\n'
+        f"src = WebSources([{listed}])" + more
+    )
+
+
+@requires_agno
+class TestAViewCitesOnlyThisTurnsWebPages:
+    """A cited page must be one this turn's search, research or page reads returned."""
+
+    def _render(self, markup: str, pages: web_sources.WebPageLog | None) -> list:
+        from services.agent.tools.openui import OpenUiToolkit
+
+        sink = viz_sink.new_sink()
+        extras: dict = {viz_sink.SINK_KEY: sink}
+        if pages is not None:
+            extras[web_sources.KEY] = pages
+        OpenUiToolkit(ToolContext(api_key="k", surface=SURFACE_CHAT, extras=extras)).render_ui(
+            markup
+        )
+        return viz_sink.drain(sink)
+
+    def _searched(self, *urls: str) -> web_sources.WebPageLog:
+        log = web_sources.WebPageLog()
+        log.note(urls)
+        return log
+
+    def _refused(self, markup: str, pages: web_sources.WebPageLog | None) -> str:
+        from agno.exceptions import RetryAgentRun
+
+        with pytest.raises(RetryAgentRun) as caught:
+            self._render(markup, pages)
+        return str(caught.value)
+
+    def test_a_page_this_turns_search_returned_is_cited(self):
+        frames = self._render(_cites(PAGE), self._searched(PAGE))
+        assert len(frames) == 1 and PAGE in frames[0].delta
+
+    def test_the_same_page_without_www_or_with_a_fragment_is_the_same_page(self):
+        searched = self._searched(PAGE.replace("www.", "") + "#minutes")
+        assert len(self._render(_cites(PAGE), searched)) == 1
+
+    def test_a_page_no_web_step_of_this_turn_returned_is_refused(self):
+        said = self._refused(_cites("https://example.com/made-up"), self._searched(PAGE))
+        assert "no web search or page read of this turn returned" in said
+        assert "Search first" in said
+
+    def test_a_turn_with_no_page_record_cites_nothing(self):
+        assert "no web search" in self._refused(_cites(PAGE), None)
+
+    @pytest.mark.parametrize(
+        ("url", "said"),
+        [
+            ("javascript:alert(1)", "only http and https"),
+            ("data:text/html,hi", "only http and https"),
+            ("JAVASCRIPT:alert(1)", "only http and https"),
+            ("https://trader:secret@example.com/a", "user name or password"),
+            ("https://@example.com/a", "user name or password"),
+            ("ftp://example.com/a", "only http and https"),
+        ],
+    )
+    def test_an_address_that_is_not_a_plain_web_page_is_refused_even_if_recorded(self, url, said):
+        searched = web_sources.WebPageLog()
+        searched.note([url])
+        assert len(searched) == 0, "the record keeps only plain http and https pages"
+        assert said in self._refused(_cites(url), searched)
+
+    @pytest.mark.parametrize(
+        ("markup", "said"),
+        [
+            (_cites(PAGE, more='\nnote = Text("' + PAGE + '")'), "URL outside WebSources"),
+            (
+                'root = Col([src])\np = [{url: "' + PAGE + '"}]\nsrc = WebSources(p)',
+                "pages in the call itself",
+            ),
+            ("root = Col([src])\nsrc = WebSources([])", "pages in the call itself"),
+            (
+                'root = Col([src])\n$u = "x"\nsrc = WebSources([{url: $u}])',
+                "written-out text",
+            ),
+            (
+                'root = Col([src])\nsrc = WebSources([{url: "' + PAGE + '", icon: "x"}])',
+                "written-out text",
+            ),
+            (_cites(*[f"{PAGE}&n={n}" for n in range(9)]), "more than the 8"),
+        ],
+    )
+    def test_a_citation_written_any_other_way_is_refused(self, markup, said):
+        searched = self._searched(PAGE, *[f"{PAGE}&n={n}" for n in range(9)])
+        assert said in self._refused(markup, searched)
+
+
+class TestThePageRecord:
+    """What the turn's record keeps, and what it never holds."""
+
+    def test_a_search_result_text_gives_its_page_addresses(self):
+        text = (
+            'Links: [{"title":"A","url":"https://a.example/x?y=1"}] '
+            "and see https://b.example/p. or (https://c.example/q)"
+        )
+        assert web_sources.urls_in(text) == [
+            "https://a.example/x?y=1",
+            "https://b.example/p",
+            "https://c.example/q",
+        ]
+
+    def test_it_is_keyed_without_scheme_www_trailing_slash_or_fragment(self):
+        log = web_sources.WebPageLog()
+        log.note(["https://www.Example.com/a/#top", None, 7, "javascript:x"])
+        assert len(log) == 1
+        assert log.has("http://example.com/a")
+        assert not log.has("https://example.com/b")
+
+    def test_it_holds_a_bounded_number_of_pages(self):
+        log = web_sources.WebPageLog()
+        log.note([f"https://example.com/{n}" for n in range(web_sources.MAX_PAGES + 50)])
+        assert len(log) == web_sources.MAX_PAGES

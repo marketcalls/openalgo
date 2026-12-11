@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import Any
 
 from services.agent import stream as agent_stream
+from services.agent import web_sources
 from services.agent.catalog import input_window
 from services.agent.engines import bridge_calls, egress, limits, procs
 from services.agent.engines.lines import decode_object
@@ -532,6 +533,8 @@ class ClaudeStream:
         self._arguments: dict[str, object] = {}
         self._call_ids: set[str] = set()
         self._web_ids: set[str] = set()
+        #: WebFetch calls not answered yet: ``tool_use`` id to the page asked for.
+        self._web_pages: dict[str, str] = {}
         #: Lookup calls started; they show no step.
         self._lookup_ids: set[str] = set()
         #: Calls named under the bridge for a tool it does not offer this turn.
@@ -952,6 +955,8 @@ class ClaudeStream:
             name, field = WEB_CALLS.get(qualified, (bridge_calls.WEB_SEARCH, "query"))
             value = given.get(field) if isinstance(given, dict) else None
             args: object = {field: value} if isinstance(value, str) else {}
+            if name == bridge_calls.WEB_FETCH and isinstance(value, str):
+                self._web_pages[call_id] = value
         elif bridge is not None:
             args = given
             bare = bridge.bare_name(qualified)
@@ -994,10 +999,21 @@ class ClaudeStream:
                 )
             )
             arguments = self._arguments.pop(call_id, None)
-            if ok and self._bridge is not None and call_id not in self._web_ids:
+            if call_id in self._web_ids:
+                self._note_web(call_id, ok, block.get("content"))
+            elif ok and self._bridge is not None:
                 own = self._bridge.take_frames(name, arguments)
                 frames.extend(for_call(own, call_id))
         return Step(frames)
+
+    def _note_web(self, call_id: str, ok: bool, content: object) -> None:
+        """Record the page a WebFetch opened, or the pages a WebSearch returned."""
+        opened = self._web_pages.pop(call_id, None)
+        if not ok or self._bridge is None:
+            return
+        self._bridge.note_web(
+            [opened] if opened is not None else web_sources.urls_in(_result_text(content))
+        )
 
     def _result(self, message: dict[str, Any]) -> Step:
         origin = message.get("origin")

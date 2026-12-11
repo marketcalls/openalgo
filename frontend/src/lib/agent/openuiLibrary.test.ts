@@ -26,9 +26,12 @@ import {
 } from './openuiLibrary'
 import {
   FORBIDDEN_GUIDE_TEXT,
+  forbiddenGuideLines,
   MARKET_COMPONENTS,
   REMOVED_COMPONENTS,
   type ViewRegistry,
+  SPARKLINE,
+  WEB_SOURCES,
 } from './openuiViews'
 import registryJson from './viewTools.generated.json'
 
@@ -63,7 +66,7 @@ describe('the library', () => {
     const kept = Object.keys(intelligentLibrary.components).filter(
       (name) => !REMOVED_COMPONENTS.includes(name)
     )
-    expect(names).toEqual([...kept, ...MARKET_COMPONENTS])
+    expect(names).toEqual([...kept, ...MARKET_COMPONENTS, SPARKLINE, WEB_SOURCES])
     expect(agentViewLibrary.root).toBe('Col')
     expect(Object.keys(agentViewLibrary.functions ?? {})).toEqual(
       Object.keys(intelligentLibrary.functions ?? {})
@@ -94,7 +97,10 @@ describe('the guide', () => {
   })
 
   it('teaches nothing a view refuses', () => {
-    for (const line of guide.split('\n')) expect(line).not.toMatch(FORBIDDEN_GUIDE_TEXT)
+    expect(forbiddenGuideLines(guide)).toEqual([])
+    for (const line of guide.split('\n')) {
+      if (!line.includes('WebSources(')) expect(line).not.toMatch(FORBIDDEN_GUIDE_TEXT)
+    }
     expect(guide).not.toContain('## Mutation')
     expect(guide).not.toContain('### Default values')
   })

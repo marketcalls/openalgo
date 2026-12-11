@@ -69,6 +69,7 @@ class StubBridge:
     def __init__(self, name: str = "oa_1234abcd") -> None:
         self.name = name
         self.tool_names = ("get_quote",)
+        self.web: list[str] = []
 
     @property
     def allowed_tools(self) -> tuple[str, ...]:
@@ -96,6 +97,9 @@ class StubBridge:
 
     def take_live_frames(self) -> list[Any]:
         return []
+
+    def note_web(self, urls: Any) -> None:
+        self.web.extend(urls)
 
     def close(self, source: str = "turn_end") -> None:
         pass
@@ -900,6 +904,8 @@ class TestWebSearch:
         }
         assert frames[-1]["reason"] == "stop"
         assert run._guard is not None and run._guard.closed
+        assert mounted._pages.has("https://www.nseindia.com/market-data/52-week-high-equity-market")
+        assert len(mounted._pages) == 1, "a search result with a domain and no URL is not a page"
 
     def test_codex_runs_behind_the_guard_with_live_search(self, engines, mounted):
         set_knobs(engines.home, "codex", turn="happy")

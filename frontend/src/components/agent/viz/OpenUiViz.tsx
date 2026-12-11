@@ -4,7 +4,8 @@
  * - **Reads go through one provider per view.** `Query` statements call
  *   `viewToolProvider`, which posts to OpenAlgo's view-data route or reads the
  *   browser's market data cache; live subscriptions are released on unmount.
- * - **Actions only fill the composer** (`lib/agent/viewActions.ts`).
+ * - **Actions only fill the composer** (`lib/agent/viewActions.ts`), but
+ *   one: a click on a page the view cites opens it (`lib/agent/webSources.ts`).
  * - **Picked values are kept** with the message that drew the view, so a
  *   reload shows the same timeframe, and are handed back as `initialState`.
  * - **Partial markup is the normal case.** While the turn streams, the program
@@ -12,7 +13,7 @@
  * - **Drawn by the Intelligent UI library, unchanged.** Its `ThemeProvider`
  *   scopes its variables to the view and follows OpenAlgo's light or dark
  *   mode; the analyzer's theme is a dark one.
- * - **No URL leaves the browser** (`lib/agent/viewGuard.ts`).
+ * - **No URL is fetched** (`lib/agent/viewGuard.ts`).
  */
 
 import { ThemeProvider } from '@openuidev/intelligent-ui-library'
@@ -30,7 +31,7 @@ import {
 } from 'react'
 import { useIsDarkTheme } from '@/hooks/useIsDarkTheme'
 import { prefillComposer } from '@/lib/agent/composer'
-import { composerTextFor } from '@/lib/agent/viewActions'
+import { composerTextFor, type ViewActionEvent } from '@/lib/agent/viewActions'
 import {
   keptState,
   LiveFields,
@@ -40,6 +41,7 @@ import {
 } from '@/lib/agent/viewData'
 import { guardView } from '@/lib/agent/viewGuard'
 import { useViewHost, ViewScopeContext } from '@/lib/agent/viewScope'
+import { OPEN_WEB_PAGE, openWebPage } from '@/lib/agent/webSources'
 import { cn } from '@/lib/utils'
 import { agentViewLibrary, ViewSources } from './viewComponents'
 
@@ -113,7 +115,13 @@ function useKeptState(conversationId: number | null, view: string) {
   )
 }
 
-function onViewAction(event: LibraryActionEvent<typeof agentViewLibrary>) {
+function onViewAction(event: ViewActionEvent, sources: SourceBook) {
+  if (event.type === OPEN_WEB_PAGE) {
+    const page = sources.citedPage(event.params?.url)
+    if (page) openWebPage(page)
+    else console.warn('[agent viz] a page the view does not cite was refused')
+    return
+  }
   const text = composerTextFor(event)
   if (text === null) {
     console.warn('[agent viz] a view action was refused:', event.type)
@@ -151,6 +159,10 @@ export const OpenUiViz = memo(function OpenUiViz({
   )
   const scope = useMemo(() => ({ conversationId, sources }), [conversationId, sources])
   const keep = useKeptState(conversationId, view)
+  const onAction = useCallback(
+    (event: LibraryActionEvent<typeof agentViewLibrary>) => onViewAction(event, sources),
+    [sources]
+  )
 
   const frame = useRef<HTMLDivElement>(null)
 
@@ -175,7 +187,7 @@ export const OpenUiViz = memo(function OpenUiViz({
               library={agentViewLibrary}
               isStreaming={streaming}
               toolProvider={provider}
-              onAction={onViewAction}
+              onAction={onAction}
               onStateUpdate={keep}
               initialState={state}
               onError={() => undefined}

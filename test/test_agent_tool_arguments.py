@@ -25,6 +25,7 @@ from pydantic import TypeAdapter  # noqa: E402
 import services.agent.tools.market as market  # noqa: E402
 import services.agent.tools.options as options  # noqa: E402
 import services.agent.tools.viz as viz  # noqa: E402
+from services.agent import viz_sink  # noqa: E402
 from services.agent.tools import ToolContext  # noqa: E402
 from services.agent.tools.market import (  # noqa: E402
     IST,
@@ -647,3 +648,83 @@ class TestWeeklyAndMonthlyFromDailyCandles:
         assert '"interval":"W"' in compact
         assert '"rows_total":2' in compact
         assert "built from its daily ones" in result
+
+
+class TestAPriceChartCarriesItsReference:
+    """A line or area chart is green at or above its reference and red below, so
+    the spec says which price that is and where it came from."""
+
+    def _bars(self, day: datetime, closes: list[float], step: timedelta) -> list[dict]:
+        return [
+            {
+                "timestamp": (day + step * index).isoformat(),
+                "open": close,
+                "high": close + 1,
+                "low": close - 1,
+                "close": close,
+                "volume": 10,
+            }
+            for index, close in enumerate(closes)
+        ]
+
+    def _draw(self, monkeypatch, interval: str, daily: object) -> tuple[dict, list, str]:
+        session = datetime(2026, 12, 11, 9, 15, tzinfo=IST)
+        if interval == "D":
+            rows = self._bars(session - timedelta(days=4), [1310.0, 1315.0, 1318.5], timedelta(1))
+        else:
+            rows = self._bars(session, [1305.0, 1312.0, 1322.0], timedelta(minutes=5))
+        asked: list[dict] = []
+
+        def fake_service_call(fn, *_args, **kwargs):
+            if fn is viz.get_intervals:
+                return {"data": {"minutes": ["5m"], "days": ["D"]}}
+            asked.append(kwargs)
+            if len(asked) == 1:
+                return {"data": rows}
+            if isinstance(daily, Exception):
+                raise daily
+            return {"data": daily}
+
+        sink = viz_sink.new_sink()
+        kit = viz.VizToolkit(ToolContext(api_key="k", extras={viz_sink.SINK_KEY: sink}))
+        monkeypatch.setattr(kit, "service_call", fake_service_call)
+        result = kit.plot_price_chart(
+            "INFY", "NSE", interval=interval, start_date="2026-12-07", end_date="2026-12-11"
+        )
+        (frame,) = viz_sink.drain(sink)
+        return frame.spec, asked, result
+
+    def test_an_intraday_chart_is_measured_against_the_previous_session_close(
+        self, listed, monkeypatch
+    ):
+        previous = self._bars(
+            datetime(2026, 12, 9, 9, 15, tzinfo=IST), [1296.0, 1300.0], timedelta(1)
+        )
+        spec, asked, _ = self._draw(monkeypatch, "5m", previous)
+
+        assert (spec["reference_close"], spec["reference_source"]) == (1300.0, "previous_close")
+        assert asked[1]["interval"] == "D"
+        assert asked[1]["end_date"] == "2026-12-10"
+        assert "notices" not in spec
+
+    def test_a_daily_chart_is_measured_against_its_first_close(self, listed, monkeypatch):
+        spec, asked, _ = self._draw(monkeypatch, "D", [])
+
+        assert (spec["reference_close"], spec["reference_source"]) == (1310.0, "first_bar")
+        assert len(asked) == 1
+
+    @pytest.mark.parametrize(
+        "daily", [[], RetryAgentRun("the broker is busy")], ids=["no rows", "failed"]
+    )
+    def test_an_unreadable_previous_close_falls_back_and_says_so(self, listed, monkeypatch, daily):
+        spec, _, result = self._draw(monkeypatch, "5m", daily)
+
+        assert (spec["reference_close"], spec["reference_source"]) == (1305.0, "first_bar")
+        assert any("previous session's close could not be read" in n for n in spec["notices"])
+        assert "previous session's close could not be read" in result
+
+    def test_a_previous_close_on_the_charts_own_day_is_not_taken(self, listed, monkeypatch):
+        today = self._bars(datetime(2026, 12, 11, 9, 15, tzinfo=IST), [1330.0], timedelta(1))
+        spec, _, _ = self._draw(monkeypatch, "5m", today)
+
+        assert spec["reference_source"] == "first_bar"

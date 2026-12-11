@@ -20,9 +20,13 @@ What this file refuses, so the model can fix it in one retry
 
 * **No entry.** A program must begin ``root = Col(...)``; without an entry it
   renders nothing at all.
-* **A URL.** Markdown in a card can carry a link or an image, and a fetched URL
-  is how data leaves the machine. Tool output reaches the model, so it is
-  exposed to exactly the injection that would aim one.
+* **A URL outside ``WebSources``.** Markdown in a card can carry a link or an
+  image, and a fetched URL is how data leaves the machine. Tool output reaches
+  the model, so it is exposed to exactly the injection that would aim one.
+* **A ``WebSources`` page no web step of this turn returned or opened**
+  (:mod:`services.agent.web_sources`), or one that is not a plain http or
+  https address. A view never fetches a page; a cited one opens only when the
+  trader clicks it.
 * **HTML, a script or data URL, a link or an event handler inside a
   string.** The library draws strings as text and its ``Svg`` shapes take no
   link, script or event, so a drawing holds shapes and words only.
@@ -51,9 +55,9 @@ import re
 import secrets
 from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NoReturn, TypeGuard
 
-from services.agent import openui_lang, views
+from services.agent import openui_lang, views, web_sources
 from services.agent.frames import Ui
 from services.agent.prompts import UI_GUIDE_TOOL, wrap_tool_result
 from services.agent.tools.base import OpenAlgoToolkit, invalid_argument, strip_code_fence
@@ -103,6 +107,10 @@ _NO_SINK = (
 
 _ALLOWED_ACTIONS = frozenset({"Set", "Reset", "Run", "ToAssistant"})
 
+#: The component a view cites web pages with, and how many pages one view cites.
+WEB_SOURCES = "WebSources"
+MAX_CITED_PAGES = 8
+
 
 @cache
 def library() -> dict[str, Any]:
@@ -125,21 +133,21 @@ def library() -> dict[str, Any]:
     }
 
 
-def _refuse(reason: str, fix: str) -> None:
+def _refuse(reason: str, fix: str) -> NoReturn:
     invalid_argument("markup", reason, fix)
 
 
-def check_markup(text: str) -> openui_lang.Program:
+def check_markup(text: str, pages: web_sources.WebPageLog | None = None) -> openui_lang.Program:
     """Parse a whole program and refuse what a view may not hold.
+
+    Args:
+        text: The program.
+        pages: The pages this turn's web steps returned or opened, the only
+            ones ``WebSources`` may cite; None when the turn has no record.
 
     Raises:
         RetryAgentRun: Through :func:`invalid_argument`, naming what to fix.
     """
-    if _URL.search(text):
-        _refuse(
-            "it carries a URL, and a rendered card never fetches one",
-            "Remove the link or image and state the fact in text instead.",
-        )
     if _OPEN_URL.search(text):
         _refuse("it opens a page, and a view never does", "Remove the OpenUrl action.")
 
@@ -153,22 +161,27 @@ def check_markup(text: str) -> openui_lang.Program:
     )
     codes = {code for code, _ in program.errors}
     if "parse-failed" in codes or not program.statements:
+        if _URL.search(text):
+            _refuse_url()
         _refuse(
             "it is not an OpenUI Lang program",
             f"Call {UI_GUIDE_TOOL} with topic openui and write the program the way it shows.",
         )
+    cited, cited_nodes = _web_citations(program)
+    _check_urls(text, program, cited, cited_nodes)
     if "no-root" in codes:
         _refuse(
             "it binds no 'root' to a component, so it would render nothing at all",
             "Begin with a line binding root, such as root = Col([title, chart]).",
         )
-    if any(_MARKUP_IN_STRING.search(text) for text in program.strings()):
+    if any(_MARKUP_IN_STRING.search(text) for text in program.strings(cited_nodes)):
         _refuse(
             "a string in it holds HTML, a script, a link or an event handler, and a view "
             "draws strings only as text",
             "Write plain words. Draw shapes with Svg and its own shape components, which "
             "take no link, script or event.",
         )
+    _check_cited(cited, pages)
     _check_calls(program, known)
     _check_queries(program)
     if program.unresolved:
@@ -178,6 +191,83 @@ def check_markup(text: str) -> openui_lang.Program:
             "Define every name you use, once, outside any cycle.",
         )
     return program
+
+
+def _refuse_url() -> NoReturn:
+    _refuse(
+        "it carries a URL outside WebSources, and a rendered card never fetches one",
+        "Remove the link or image and state the fact in text. To name a page this turn's "
+        "web search returned, cite it in WebSources.",
+    )
+
+
+def _is_text(node: openui_lang.Node | None) -> TypeGuard[openui_lang.Lit]:
+    return isinstance(node, openui_lang.Lit) and isinstance(node.value, str)
+
+
+def _web_citations(program: openui_lang.Program) -> tuple[list[str], frozenset[int]]:
+    """The URLs the program's ``WebSources`` cite, and the literals that hold them."""
+    urls: list[str] = []
+    nodes: set[int] = set()
+    for _statement, call in program.calls():
+        if call.at or call.name != WEB_SOURCES:
+            continue
+        pages = call.args[0] if call.args else None
+        if not isinstance(pages, openui_lang.Arr) or not pages.items:
+            _refuse(
+                "its WebSources does not list its pages in the call itself",
+                'Write each page in place, e.g. WebSources([{url: "...", title: "..."}]).',
+            )
+        for page in pages.items:
+            entries = dict(page.entries) if isinstance(page, openui_lang.Obj) else {}
+            url, title = entries.get("url"), entries.get("title")
+            if (
+                not _is_text(url)
+                or (title is not None and not _is_text(title))
+                or set(entries) - {"url", "title"}
+            ):
+                _refuse(
+                    "its WebSources names a page with something other than written-out text",
+                    'Write each page out as {url: "...", title: "..."}, the URL exactly as '
+                    "the web search returned it.",
+                )
+            urls.append(url.value)
+            nodes.add(id(url))
+    if len(urls) > MAX_CITED_PAGES:
+        _refuse(
+            f"it cites {len(urls)} pages, more than the {MAX_CITED_PAGES} a view may",
+            "Cite the pages the figures came from.",
+        )
+    return urls, frozenset(nodes)
+
+
+def _check_urls(
+    text: str, program: openui_lang.Program, cited: list[str], cited_nodes: frozenset[int]
+) -> None:
+    rest = text
+    for url in cited:
+        rest = rest.replace(f'"{url}"', '""').replace(f"'{url}'", "''")
+    if _URL.search(rest) or any(_URL.search(value) for value in program.strings(cited_nodes)):
+        _refuse_url()
+
+
+def _check_cited(cited: list[str], pages: web_sources.WebPageLog | None) -> None:
+    for url in cited:
+        shown = url[:200]
+        reason = web_sources.citable(url)
+        if reason is not None:
+            _refuse(
+                f"its WebSources cites {shown!r}, and {reason}",
+                "Cite the http or https address exactly as this turn's web search or page "
+                "read returned it.",
+            )
+        if pages is None or not pages.has(url):
+            _refuse(
+                f"its WebSources cites {shown!r}, which no web search or page read of this "
+                "turn returned",
+                "Cite only pages this turn's web search, research or page reads returned, "
+                "each URL exactly as it came back. Search first, or leave the page out.",
+            )
 
 
 def _check_calls(program: openui_lang.Program, known: dict[str, Any]) -> None:
@@ -312,7 +402,9 @@ class OpenUiToolkit(OpenAlgoToolkit):
         Literal numbers are fine for figures the operator gave you or a tool
         result you received; the card's Sources line then says "Numbers typed
         by the assistant". Title such a card for what it is: "Example
-        allocation", not "Your allocation".
+        allocation", not "Your allocation". Figures from pages this turn's web
+        search or page reads returned may be written in too: cite the pages in
+        WebSources, each URL exactly as returned.
 
         Several render_ui calls in one answer draw several views, in order.
         Ordinary answers stay markdown.
@@ -348,7 +440,7 @@ class OpenUiToolkit(OpenAlgoToolkit):
                 "Render fewer rows or fewer series, or answer in markdown instead.",
             )
 
-        program = check_markup(text)
+        program = check_markup(text, web_sources.log_of(self.context))
 
         drawn = emit_frame(self._sink, tool=_TOOL, frame=Ui(delta=text, view=secrets.token_hex(6)))
         if not drawn:

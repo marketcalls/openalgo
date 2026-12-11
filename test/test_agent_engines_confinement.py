@@ -94,6 +94,7 @@ class StubBridge:
         self.name = name
         self.tool_names = tuple(tools)
         self.frames: list[Any] = []
+        self.web: list[str] = []
         self.closed = False
 
     @property
@@ -126,11 +127,16 @@ class StubBridge:
     def take_live_frames(self) -> list[Any]:
         return []
 
+    def note_web(self, urls: Any) -> None:
+        self.web.extend(urls)
+
     def close(self, source: str = "turn_end") -> None:
         self.closed = True
 
 
-def stub_stream(bridge: StubBridge | None = None) -> tuple[ClaudeStream, StubBridge]:
+def stub_stream(
+    bridge: StubBridge | None = None, web: bool = False
+) -> tuple[ClaudeStream, StubBridge]:
     bridge = bridge or StubBridge()
     request = TurnRequest(
         engine_kind="claude_code",
@@ -138,6 +144,7 @@ def stub_stream(bridge: StubBridge | None = None) -> tuple[ClaudeStream, StubBri
         message="hi",
         system_prompt="SYSTEM",
         bridge=bridge,
+        web=web,
     )
     return ClaudeStream(SPEC, request), bridge
 
@@ -561,6 +568,47 @@ class TestToolCalls:
         stream, bridge = stub_stream()
         step = stream.on_line(tool_use("toolu_1", f"mcp__{bridge.name}__get_quote"))
         assert step.violation is not None and step.violation.reason == "no_init"
+
+
+class TestWebPagesAViewMayCite:
+    """Claude Code's own web steps record the pages a view of this turn may cite."""
+
+    def started(self) -> tuple[ClaudeStream, StubBridge]:
+        stream, bridge = stub_stream(web=True)
+        step = stream.on_line(
+            init_line(
+                [*bridge.allowed_tools, "WebSearch", "WebFetch"],
+                [{"name": bridge.name, "status": "connected"}],
+            )
+        )
+        assert step.violation is None
+        return stream, bridge
+
+    def test_a_search_records_the_pages_it_returned_and_a_fetch_the_page_it_opened(self):
+        stream, bridge = self.started()
+        found = (
+            'Web search results for query: "RBI repo rate"\n\nLinks: [{"title":"Policy",'
+            '"url":"https://www.rbi.org.in/Scripts/Policy.aspx?id=7"},{"title":"News",'
+            '"url":"https://example.com/rbi"}]\n\nThe repo rate is 5.25 percent.'
+        )
+        stream.on_line(tool_use("w1", "WebSearch", {"query": "RBI repo rate"}))
+        searched = stream.on_line(tool_result("w1", [{"type": "text", "text": found}]))
+        stream.on_line(tool_use("w2", "WebFetch", {"url": "https://example.org/a", "prompt": "x"}))
+        fetched = stream.on_line(tool_result("w2", "The page mentions https://elsewhere.test/b"))
+
+        assert searched.violation is None and fetched.violation is None
+        assert bridge.web == [
+            "https://www.rbi.org.in/Scripts/Policy.aspx?id=7",
+            "https://example.com/rbi",
+            "https://example.org/a",
+        ]
+
+    def test_a_failed_web_step_records_nothing(self):
+        stream, bridge = self.started()
+        stream.on_line(tool_use("w1", "WebFetch", {"url": "https://example.org/a"}))
+        stream.on_line(tool_result("w1", "blocked", is_error=True))
+
+        assert bridge.web == []
 
 
 class TestClassifier:

@@ -48,13 +48,15 @@
     "Select",
     "Slider",
     "Spacer",
+    "Sparkline",
     "Svg",
     "SvgText",
     "Table",
     "Text",
     "TextArea",
     "Timer",
-    "Title"
+    "Title",
+    "WebSources"
   ],
   "actions": [
     "FillOrderTicket"

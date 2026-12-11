@@ -392,7 +392,7 @@ export function LiveComboCard({ spec, title, source, className }: LiveComboCardP
         </div>
 
         <div className="mt-1.5">
-          <Sparkline value={value} tone={tone} />
+          <Sparkline value={value} reference={baseline} />
         </div>
 
         <p className="mt-1 text-[11px] text-muted-foreground">

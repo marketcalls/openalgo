@@ -23,7 +23,7 @@ import {
   renderAgentUiPromptFile,
   VIEW_REGISTRY_PATH,
 } from '../src/lib/agent/openuiLibrary.ts'
-import { FORBIDDEN_GUIDE_TEXT } from '../src/lib/agent/openuiViews.ts'
+import { forbiddenGuideLines } from '../src/lib/agent/openuiViews.ts'
 
 // @openuidev/lang-core 1.x reports prompt generation and parses to its
 // PostHog host from Node when OPENUI_RUNTIME_TELEMETRY_ENABLED is set; this
@@ -35,9 +35,7 @@ const repoRoot = resolve(scriptDir, '..', '..')
 const registry = JSON.parse(await readFile(join(repoRoot, VIEW_REGISTRY_PATH), 'utf8'))
 
 const guide = buildAgentUiPrompt(registry)
-const problems = guide
-  .split('\n')
-  .filter((line) => FORBIDDEN_GUIDE_TEXT.test(line) || /\bundefined\(/.test(line))
+const problems = forbiddenGuideLines(guide)
 if (problems.length > 0) {
   console.error(`The guide still holds text a view must not be taught:\n${problems.join('\n')}`)
   process.exit(1)
