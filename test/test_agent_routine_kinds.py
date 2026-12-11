@@ -351,14 +351,30 @@ class TestTheRunner:
             """
             import resource
             for name in ("RLIMIT_CPU", "RLIMIT_NOFILE"):
-                soft, hard = resource.getrlimit(getattr(resource, name))
-                print(name, soft == hard)
+                print(name, *resource.getrlimit(getattr(resource, name)))
             """
         )
 
         outcome = routine_code.run(script, seconds=20, handed={})
 
-        assert outcome.output == "RLIMIT_CPU True\nRLIMIT_NOFILE True", outcome
+        cpu, files = outcome.output.splitlines()
+        assert cpu == "RLIMIT_CPU 20 21", outcome
+        name, soft, hard = files.split()
+        assert name == "RLIMIT_NOFILE" and soft == hard, outcome
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="RLIMIT_CPU is POSIX")
+    def test_a_run_busy_past_its_time_is_stopped_for_its_time(self) -> None:
+        script = code(
+            """
+            while True:
+                pass
+            """
+        )
+
+        outcome = routine_code.run(script, seconds=3, handed={})
+
+        assert outcome.stopped == routine_code.STOPPED_FOR_TIME, outcome
+        assert outcome.failure() == "It ran past its time limit of 3 seconds, so it was stopped."
 
     @pytest.mark.skipif(sys.platform != "win32", reason="a Job Object is Windows")
     def test_a_run_starts_at_most_its_share_of_processes(

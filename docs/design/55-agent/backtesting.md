@@ -24,9 +24,9 @@ works the same on every model kind (API models, Claude Code, Codex) and in the
 4. A summary from the run's own numbers only, ending with a line that past
    results do not guarantee future returns.
 
-In the `/trading` panel, a card for the chart's own symbol has a "Show trades
-on chart" button, which puts the trades on the chart with the same marks the
-chart's Backtest panel draws. On Telegram and WhatsApp the card arrives as two
+In the `/trading` panel, a card for the chart's own symbol and interval has a
+"Show trades on chart" button, which puts the trades on the chart with the same
+marks the chart's Backtest panel draws. On Telegram and WhatsApp the card arrives as two
 lines of figures and the tearsheet's link.
 
 ## The pieces
@@ -63,9 +63,9 @@ whole schema without a lookup.
 3. **Run.** A child process runs `bt.backtest(Strategy, None, data=bars, ...)`
    with `client=None`: no client, no API key and no network. It uses Code
    routines' sandbox (`services/agent/routine_code.py`, `run_script`): its own
-   folder, an environment with no server secret, a 90 second time limit, an
-   output cap, a memory cap, and on Windows a Job Object that ends every
-   process it started. Two runs at once at most; a third is told to wait.
+   folder, an environment with no server secret, a 90 second time limit
+   (also its CPU time limit on Linux and macOS), an output cap, a memory cap,
+   and on Windows a Job Object that ends every process it started. Two runs at once at most; a third is told to wait.
 4. **Keep.** The code, the settings, the result, the trades CSV and the HTML
    tearsheet are kept in `db/agent_backtests/<owner>/<run id>/`, the newest
    200 per trader. `<owner>` is a digest of the user name, so a run is only

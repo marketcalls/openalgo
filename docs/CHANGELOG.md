@@ -22,8 +22,8 @@ fix, live in [docs/releases](releases/).
   equity curve against NIFTY, the drawdown, each year's return in green or
   red, the best and worst trades, and buttons for the tearsheet, the trades
   CSV and the code that ran. In the /trading Assistant panel, a backtest of
-  the chart's own symbol can put its trades on the chart. On Telegram and
-  WhatsApp you get the main figures and the tearsheet's link.
+  the chart's own symbol and interval can put its trades on the chart. On
+  Telegram and WhatsApp you get the main figures and the tearsheet's link.
 - **Every model.** API models, Claude Code and Codex all backtest the same
   way, through the new Backtesting skill.
 - **Safe to run without asking.** The strategy is checked against a strict
@@ -31,6 +31,9 @@ fix, live in [docs/releases](releases/).
   and no secrets, under a time limit and memory and output caps. It cannot
   place an order, reach the network or read your files. Your last 200 runs
   are kept, and only you can open their tearsheets and trades.
+- **Code routines say why a busy script stopped.** On Linux and macOS, a
+  routine's Python that keeps the processor busy past its time limit is
+  reported as past its time limit, not as a bare exit code.
 
 ### Development: gthread problems are caught before CI
 

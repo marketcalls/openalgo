@@ -14,7 +14,10 @@ real threads read and count, so it is stopped as soon as the two together pass
 :data:`OUTPUT_BYTES`, and no more than that is ever read. It is also stopped
 past its time limit, or past :data:`MEMORY_MB` of memory, which is also set as
 ``RLIMIT_AS`` and ``RLIMIT_DATA`` where the OS has them, hard limit equal to
-soft. Whether it ends by itself or is stopped, everything it started is killed
+soft. The time limit is also its ``RLIMIT_CPU`` soft limit, with the hard limit
+a second later: Linux sends a run at its soft limit ``SIGXCPU``, read as past its
+time limit, where equal limits would send ``SIGKILL``, which says nothing of why.
+Whether it ends by itself or is stopped, everything it started is killed
 with it: on Windows every process it starts is in a Job Object that is ended
 then and lets it run at most :data:`PROCESSES` at once. Its first process
 starts suspended and runs only once it is in the job, since a venv's
@@ -117,21 +120,21 @@ try:
 except ImportError:
     resource = None
 if resource is not None:
-    for name, value in (
-        ("RLIMIT_AS", megabytes * 1024 * 1024),
-        ("RLIMIT_DATA", megabytes * 1024 * 1024),
-        ("RLIMIT_CPU", seconds),
-        ("RLIMIT_NOFILE", files),
-        ("RLIMIT_NPROC", processes),
+    for name, soft, hard in (
+        ("RLIMIT_AS", megabytes * 1024 * 1024, megabytes * 1024 * 1024),
+        ("RLIMIT_DATA", megabytes * 1024 * 1024, megabytes * 1024 * 1024),
+        ("RLIMIT_CPU", seconds, seconds + 1),
+        ("RLIMIT_NOFILE", files, files),
+        ("RLIMIT_NPROC", processes, processes),
     ):
         limit = getattr(resource, name, None)
         if limit is None:
             continue
         try:
-            hard = resource.getrlimit(limit)[1]
-            if hard != resource.RLIM_INFINITY:
-                value = min(value, hard)
-            resource.setrlimit(limit, (value, value))
+            ceiling = resource.getrlimit(limit)[1]
+            if ceiling != resource.RLIM_INFINITY:
+                soft, hard = min(soft, ceiling), min(hard, ceiling)
+            resource.setrlimit(limit, (soft, hard))
         except (ValueError, OSError):
             pass
 routine = types.ModuleType("openalgo_routine")
@@ -320,10 +323,16 @@ def _run_in(
         output=output.shown(),
         errors=output.errors(),
         seconds=time.monotonic() - started,
-        stopped=stopped,
+        stopped=stopped or _past_cpu_time(process.returncode),
         limit=seconds,
         written=output.total,
     )
+
+
+def _past_cpu_time(exit_code: int | None) -> str:
+    """:data:`STOPPED_FOR_TIME` when the OS ended the run at its ``RLIMIT_CPU`` soft limit."""
+    cpu_signal = getattr(signal, "SIGXCPU", None)
+    return STOPPED_FOR_TIME if cpu_signal is not None and exit_code == -cpu_signal else ""
 
 
 def _user_tasks() -> int:
