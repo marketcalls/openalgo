@@ -48,16 +48,12 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Skeleton } from '@/components/ui/skeleton'
 import { formatRelative } from '@/lib/agent/relativeTime'
+import { tokenCost } from '@/lib/agent/skills'
 import { cn } from '@/lib/utils'
 import { BotSwitch, Card, ROW } from './rows'
 import { SkillFilesDialog } from './SkillFilesDialog'
 
 const PACK_TYPES = '.zip,.md'
-
-/** "about 230 tokens" */
-export function tokenCost(tokens: number): string {
-  return `about ${tokens.toLocaleString('en-IN')} token${tokens === 1 ? '' : 's'}`
-}
 
 export function SkillsPage({ owner, color }: { owner: MemoryOwner; color: string | null }) {
   const client = useQueryClient()
@@ -315,7 +311,7 @@ function UploadedActions({
   const [deleting, setDeleting] = useState(false)
   return (
     <>
-      <DropdownMenu>
+      <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild>
           <Button
             type="button"

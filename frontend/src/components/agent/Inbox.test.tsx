@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import type { BotListing, InboxAnswer, InboxItem } from '@/api/agent'
 import type { UseInboxResult } from '@/lib/agent/inbox'
-import { InboxPanel, skillsSettingsPath } from './Inbox'
+import { InboxPanel } from './Inbox'
 
 const BOTS = {
   bots: [{ id: 3, name: 'Desk' }],
@@ -274,15 +274,13 @@ describe('InboxPanel', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Turn on' }))
     expect(state.answer).toHaveBeenCalledWith(offer, { turn_on: true, bot_id: null })
 
+    await open(/Skills are now turned on per bot/)
     await userEvent.click(screen.getByRole('button', { name: 'Not now' }))
     expect(state.answer).toHaveBeenLastCalledWith(offer, { turn_on: false })
-    await userEvent.click(link)
-    expect(onLeave).toHaveBeenCalled()
-  })
 
-  it("links the offer to a created bot's Skills settings", () => {
-    expect(skillsSettingsPath(3)).toBe('/agent?bot=3&settings=skills')
-    expect(skillsSettingsPath(null)).toBe('/agent?settings=skills')
+    await open(/Skills are now turned on per bot/)
+    await userEvent.click(screen.getByRole('link', { name: "Open OpenAlgo's Skills settings" }))
+    expect(onLeave).toHaveBeenCalled()
   })
 
   it('says what shows up here when nothing waits', () => {

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LearnedSkill } from '@/api/agent'
 import type { SkillListing, SkillSwitch } from '@/api/agentSkills'
 import { render, screen, userEvent, waitFor, within } from '@/test/test-utils'
-import { SkillsPage, tokenCost } from './SkillsPage'
+import { SkillsPage } from './SkillsPage'
 
 function skill(values: Partial<SkillSwitch>): SkillSwitch {
   return {
@@ -171,12 +171,5 @@ describe("a bot's Skills page", () => {
 
     await waitFor(() => expect(state.switched).toEqual([['trade-plan', false]]))
     expect(screen.getByText(/An off skill is kept but not read/)).toBeInTheDocument()
-  })
-})
-
-describe('tokenCost', () => {
-  it('reads as an estimate in Indian grouping', () => {
-    expect(tokenCost(1)).toBe('about 1 token')
-    expect(tokenCost(123456)).toBe('about 1,23,456 tokens')
   })
 })
