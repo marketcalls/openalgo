@@ -405,9 +405,12 @@ class TestHolding:
         claims = _WatchedClaims(getattr(live_turns, "_claims", None))
         monkeypatch.setattr(live_turns, "_claims", claims, raising=False)
         begun = threading.Event()
-        starter = threading.Thread(
-            target=lambda: (live_turns.begin(chat, USER, keep_unwatched=True), begun.set())
-        )
+
+        def start_a_turn() -> None:
+            live_turns.begin(chat, USER, keep_unwatched=True)
+            begun.set()
+
+        starter = threading.Thread(target=start_a_turn)
         during: list[bool] = []
         write = agent_db.add_message
 

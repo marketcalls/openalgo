@@ -21,6 +21,7 @@ from services import whatsapp_alert_service as whatsapp_module
 from services import whatsapp_bot_service as whatsapp_bot_module
 from services.agent import inbox as inbox_module
 from services.agent import outbound, report_delivery, routines
+from services.agent.report_delivery import Outgoing
 from services.alerts import settings as alert_settings
 from services.alerts.channels.base import DeliveryResult
 
@@ -198,12 +199,10 @@ class TestSending:
         (run,) = agent_db.routine_runs(routine_id, USER, limit=1) or []
 
         outcomes = report_delivery.send_all(
-            run["id"],
-            routine_id,
-            USER,
+            Outgoing(
+                run["id"], routine_id, USER, "Open check, 09:20 IST", f"Found it. Key {SECRET}"
+            ),
             ["telegram", "whatsapp", "slack"],
-            "Open check, 09:20 IST",
-            f"Found it. Key {SECRET}",
         )
 
         assert outcomes == dict.fromkeys(("telegram", "whatsapp", "slack"), "delivered")
@@ -234,7 +233,7 @@ class TestSending:
         channels["discord"].configured = False
 
         outcomes = report_delivery.send_all(
-            run["id"], routine_id, USER, ["slack", "discord"], "Scan", "Found it."
+            Outgoing(run["id"], routine_id, USER, "Scan", "Found it."), ["slack", "discord"]
         )
 
         assert outcomes == {
@@ -252,7 +251,7 @@ class TestSending:
         channels["slack"].accepts = True
         channels["discord"].configured = True
         report_delivery.send_all(
-            run["id"], routine_id, USER, ["slack", "discord"], "Scan", "Again."
+            Outgoing(run["id"], routine_id, USER, "Scan", "Again."), ["slack", "discord"]
         )
 
         routine = agent_db.get_routine(routine_id, USER)
@@ -327,7 +326,7 @@ class TestSending:
         )
         text = "x" * (room - 21) + " " + HEX + " " + "y" * 300
 
-        report_delivery.send_all(1, 1, USER, ["slack"], "Scan", text)
+        report_delivery.send_all(Outgoing(1, 1, USER, "Scan", text), ["slack"])
 
         (sent,) = channels["slack"].sent
         assert HEX[:20] not in sent
@@ -335,7 +334,9 @@ class TestSending:
     def test_telegram_gets_the_markdown_characters_escaped(
         self, channels: dict[str, Channel], phones: dict[str, list[tuple[Any, ...]]]
     ) -> None:
-        report_delivery.send_all(1, 1, USER, ["telegram"], "Gap_scan", "NIFTY_50 at [24,450]")
+        report_delivery.send_all(
+            Outgoing(1, 1, USER, "Gap_scan", "NIFTY_50 at [24,450]"), ["telegram"]
+        )
 
         ((_chat, text),) = phones["telegram"]
         assert text == "Gap\\_scan\n\nNIFTY\\_50 at \\[24,450]"
@@ -359,13 +360,8 @@ class TestQuestions:
         self, channels: dict[str, Channel], phones: dict[str, list[tuple[Any, ...]]]
     ) -> None:
         report_delivery.send_all(
-            1,
-            1,
-            USER,
+            Outgoing(1, 1, USER, "Gap scan", "Question: Buy SBIN?", "Buy SBIN?"),
             ["telegram", "whatsapp"],
-            "Gap scan",
-            "Question: Buy SBIN?",
-            question="Buy SBIN?",
         )
 
         ((_chat, telegram),) = phones["telegram"]
@@ -388,13 +384,8 @@ class TestQuestions:
         )
 
         report_delivery.send_all(
-            1,
-            1,
-            USER,
+            Outgoing(1, 1, USER, "Gap scan", "Question: Buy SBIN?", "Buy SBIN?"),
             ["telegram", "whatsapp"],
-            "Gap scan",
-            "Question: Buy SBIN?",
-            question="Buy SBIN?",
         )
 
         (ping,) = pings
@@ -412,7 +403,7 @@ class TestQuestions:
         pings: list[Any] = []
         monkeypatch.setattr(inbox_module.bus, "publish", pings.append)
 
-        report_delivery.send_all(1, 1, USER, ["telegram"], "Gap scan", "All quiet.")
+        report_delivery.send_all(Outgoing(1, 1, USER, "Gap scan", "All quiet."), ["telegram"])
 
         assert pings == []
 

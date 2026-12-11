@@ -447,9 +447,7 @@ def busy(conversation_id: int, user_id: str) -> bool:
 
 
 @contextmanager
-def while_idle(
-    conversation_id: int, user_id: str, timeout: float | None = None
-) -> Iterator[bool]:
+def while_idle(conversation_id: int, user_id: str, timeout: float | None = None) -> Iterator[bool]:
     """Whether no turn runs in a conversation, with no turn registering there until the block ends.
 
     For a write that belongs between turns, such as a routine's report: the

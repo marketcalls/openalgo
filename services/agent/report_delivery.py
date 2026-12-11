@@ -291,22 +291,12 @@ def _after(name: str, outcome: str, report: Outgoing) -> None:
     inbox.ping_question(report.user_id, report.bot_id, report.heading, report.question, others)
 
 
-def send_all(
-    run_id: int,
-    routine_id: int,
-    user_id: str,
-    channels: Iterable[str],
-    heading: str,
-    text: str,
-    *,
-    question: str = "",
-    bot_id: int | None = None,
-) -> dict[str, str]:
-    """Send a report to each channel in turn, keep how each went, and tell the page; the outcomes."""
-    report = Outgoing(run_id, routine_id, user_id, heading, text, question, bot_id)
+def send_all(report: Outgoing, channels: Iterable[str]) -> dict[str, str]:
+    """Send a run's report to each channel in turn, keep how each went, and tell the page;
+    the outcomes."""
     outcomes = {name: _send(name, report) for name in channels}
-    if outcomes:
-        _record(run_id, routine_id, outcomes)
+    if outcomes and report.run_id is not None and report.routine_id is not None:
+        _record(report.run_id, report.routine_id, outcomes)
     for name, outcome in outcomes.items():
         _after(name, outcome, report)
     return outcomes

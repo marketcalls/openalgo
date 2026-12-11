@@ -981,7 +981,10 @@ class TestReportQuestions:
         assert item_id is not None
         monkeypatch.setattr(report_delivery, "send_one", lambda *_args: report_delivery.DELIVERED)
         report_delivery.send_all(
-            run_id, 1, USER, ["telegram"], "Gap scan", "Question: Buy SBIN?", question="Buy SBIN?"
+            report_delivery.Outgoing(
+                run_id, 1, USER, "Gap scan", "Question: Buy SBIN?", "Buy SBIN?"
+            ),
+            ["telegram"],
         )
         return main, item_id
 
