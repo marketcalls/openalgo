@@ -123,7 +123,6 @@ def test_images_are_tagged_only_after_the_test_jobs_pass():
         "backend-lint-changed",
         "backend-test",
         "frontend-build",
-        "security-scan",
         "gunicorn-boot",
         "eventlet-fallback",
         "gthread-gates",

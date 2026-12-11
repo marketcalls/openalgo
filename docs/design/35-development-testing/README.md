@@ -53,7 +53,6 @@ Playwright starts Vite on port 5173. Its local configuration defines Chromium, F
 - An explicit credential-free backend pytest subset.
 - Real Gunicorn boot/shutdown tests for eventlet and gthread, eventlet fallback tests, gthread source gates, the complete Linux gthread migration suite, and portable concurrency tests on Windows/macOS/Linux ARM64.
 - Frontend Biome lint, TypeScript/Vite build, Vitest, coverage, and Chromium E2E.
-- Bandit and pip-audit (also continue-on-error in main CI).
 - Production frontend bundle upload and main-branch auto-commit.
 - Native amd64 and arm64 Docker builds beside the tests, Kaleido/Chromium smoke test on PRs, and on main, once the test jobs pass, manifest assembly under `latest` and the commit SHA and a Trivy scan.
 
@@ -73,7 +72,7 @@ Use Linux/WSL with the checkout on its Linux filesystem. Windows skips most Guni
 
 ## Scheduled Security Workflow
 
-`.github/workflows/security.yml` runs weekly and on demand. It uploads Bandit SARIF/JSON and pip-audit JSON. A fallback creates valid empty SARIF when Bandit's formatter fails, while the JSON artifact retains actual findings.
+`.github/workflows/security.yml` runs weekly and on demand. It is the only place Bandit, pip-audit and npm audit run: none of them is part of the per-push CI. It uploads Bandit SARIF/JSON, pip-audit JSON and npm audit JSON, and warns when pip-audit or npm audit wrote no report. A fallback creates valid empty SARIF when Bandit's formatter fails, while the JSON artifact retains actual findings.
 
 ## Test Selection By Change
 
