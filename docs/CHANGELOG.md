@@ -8,6 +8,42 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: skills, automations, alerts and chat links switch on and off per bot, and skills start off
+
+- **Every skill starts off, for every bot.** A skill on adds its guidance to
+  every message a bot gets, so none is on until you turn it on. Each bot, the
+  built-in bot too, has a Skills page in its panel with one switch per skill,
+  what the skill is for, and about how many tokens it adds a message. A bot
+  with no skill on carries no skills guidance and no skill tools at all.
+- **Asking for a skill that is off is not a dead end.** The bot says which
+  skill is off for it and shows a card with a button to its Skills page. It
+  never turns a skill on itself.
+- **Upgrading asks once.** An install that was in use gets one Inbox item:
+  "Skills are now turned on per bot. Turn on OpenScript and Flow for a bot?",
+  answered right there with a bot picker, Turn on or Not now. It never comes
+  back. A new install is asked nothing.
+- **Upload your own skills.** Upload a .zip of a skill folder or a single
+  SKILL.md on the Skills page. A skill is text only (.md, .txt, .json,
+  .oscript); a pack with a script or any other file is refused with the files
+  named, and so is one over 1 MB, over 50 files, or with a file over 200 kB.
+  An uploaded skill arrives off for every bot, and you can view its files,
+  download, replace (each bot keeps its switch) or delete it. Nothing a skill
+  says can widen what a bot may do: every order still asks you.
+- **Skills a bot learned have switches too.** An off one is kept, and can be
+  changed or deleted, but the bot does not read it.
+- **The Trading page's assistant follows the built-in bot.** It offers the
+  OpenScript skill only when the built-in bot has it on.
+- **Automations on, per bot, and Pause all.** A bot's Automations page has an
+  Automations on switch, and All bots has Pause all. Either stops new runs and
+  keeps each routine's own switch. A webhook to a paused routine gets a clear
+  paused answer instead of an error.
+- **Price watches and check-backs pause too.** They show on the Automations
+  page with a switch each. A paused watch is not checked, and a check-back that
+  falls due while paused waits until you resume it.
+- **Chat-app links switch off.** Each Telegram or WhatsApp link has an Answer
+  switch. While it is off, a message there gets one short reply saying the bot
+  is paused here, and nothing else runs.
+
 ### Agent: the Inbox shows only what needs you, and routine results report into the bot's chat
 
 - **The Inbox is what waits on you.** An order or a call to approve, a save or

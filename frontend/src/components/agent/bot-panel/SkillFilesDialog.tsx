@@ -71,12 +71,11 @@ function Files({ name }: { name: string }) {
               </li>
             ))}
           </ul>
-          <pre
-            aria-label={shown ?? 'File'}
-            className="max-h-[60vh] min-w-0 flex-1 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-muted/40 p-3 font-mono text-[12px]"
-          >
-            {shown ? skill.data.files[shown] : ''}
-          </pre>
+          <figure aria-label={shown ?? 'File'} className="m-0 min-w-0 flex-1">
+            <pre className="max-h-[60vh] overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-muted/40 p-3 font-mono text-[12px]">
+              {shown ? skill.data.files[shown] : ''}
+            </pre>
+          </figure>
         </div>
       ) : null}
     </>

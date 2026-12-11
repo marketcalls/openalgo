@@ -31,9 +31,10 @@ describe('the card for a skill that is off', () => {
     expect(screen.getByTestId('setting-off-card')).toHaveTextContent(
       "The OpenScript skill is off. Turn on OpenScript in Desk's Skills settings."
     )
-    expect(
-      screen.getByRole('link', { name: "Open Desk's Skills settings" })
-    ).toHaveAttribute('href', '/agent/c/12?bot=7&settings=skills')
+    expect(screen.getByRole('link', { name: "Open Desk's Skills settings" })).toHaveAttribute(
+      'href',
+      '/agent/c/12?bot=7&settings=skills'
+    )
   })
 
   it("goes to the agent page from the Trading page's panel, for the built-in bot", () => {
@@ -44,9 +45,10 @@ describe('the card for a skill that is off', () => {
       path: '/agent?settings=skills',
     })
 
-    expect(
-      screen.getByRole('link', { name: "Open OpenAlgo's Skills settings" })
-    ).toHaveAttribute('href', '/agent?settings=skills')
+    expect(screen.getByRole('link', { name: "Open OpenAlgo's Skills settings" })).toHaveAttribute(
+      'href',
+      '/agent?settings=skills'
+    )
   })
 
   it('opens the Skills page over the details tab', () => {

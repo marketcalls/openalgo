@@ -11,7 +11,7 @@ panel follows the built-in bot's switches.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -27,11 +27,13 @@ from services.agent import bots, builder, prompts, tool_directory  # noqa: E402
 from services.agent import tools as agent_tools  # noqa: E402
 from services.agent import viz_sink as viz_sink_module  # noqa: E402
 from services.agent.engines import bridge_tools  # noqa: E402
+from services.agent.frames import Viz  # noqa: E402
 from services.agent.skills import registry  # noqa: E402
 from services.agent.skills.prompt import OFF_KEY  # noqa: E402
 from services.agent.skills.registry import SkillSpec  # noqa: E402
 from services.agent.tools import SURFACE_CHART, SURFACE_CHAT, ToolContext  # noqa: E402
-from services.agent.tools.skill_card import SETTING_CARD  # noqa: E402
+from services.agent.tools.skill_card import SETTING_CARD, SkillCardToolkit  # noqa: E402
+from services.agent.tools.skills import SkillsToolkit  # noqa: E402
 
 USER = "skills-tests"
 SKILL_TOOLS = {"get_skill_instructions", "get_skill_reference"}
@@ -58,6 +60,45 @@ def asked(surface: str = SURFACE_CHAT, **values: Any) -> ToolContext:
         extras={viz_sink_module.SINK_KEY: sink},
         **values,
     )
+
+
+def skills_kit(context: ToolContext) -> SkillsToolkit:
+    (kit,) = agent_tools.build_toolkits(context, only={"skills"})
+    assert isinstance(kit, SkillsToolkit)
+    return kit
+
+
+def card_kit(toolkits: Iterable[object]) -> SkillCardToolkit:
+    (kit,) = [kit for kit in toolkits if isinstance(kit, SkillCardToolkit)]
+    return kit
+
+
+def shown(context: ToolContext) -> Viz:
+    sink = viz_sink_module.sink_of(context)
+    assert sink is not None
+    (entry,) = sink
+    assert isinstance(entry.frame, Viz)
+    return entry.frame
+
+
+def new_bot(name: str = "Desk") -> int:
+    created, failure = agent_db.create_bot(USER, bots.checked({"name": name}, creating=True))
+    assert created is not None, failure
+    return int(created["id"])
+
+
+def skills_of(bot_id: int | None) -> frozenset[str]:
+    found = bots.builtin() if bot_id is None else bots.by_id(bot_id, USER)
+    assert found is not None
+    return found.skills
+
+
+def learned() -> list[agent_db.LearnedSkill]:
+    from services.agent import memory
+
+    found = agent_db.list_learned_skills(USER, memory.BUILTIN_BOT)
+    assert found is not None
+    return found
 
 
 def bot(*skills: str, **values: Any) -> bots.Bot:
@@ -142,9 +183,8 @@ class TestPromptPerBot:
 
     def test_a_skill_that_is_off_cannot_be_read_even_by_name(self) -> None:
         context = bots.scoped(asked(), bot("flow-builder"))
-        (toolkit,) = agent_tools.build_toolkits(context, only={"skills"})
 
-        answer = toolkit.get_skill_instructions("openscript")
+        answer = skills_kit(context).get_skill_instructions("openscript")
 
         assert "is off for this bot" in answer
         assert '"available_skills":["flow-builder"]' in answer
@@ -154,18 +194,15 @@ class TestPromptPerBot:
 class TestOffSkillCard:
     @pytest.mark.parametrize("engine", [False, True], ids=["api_model", "engine"])
     def test_asking_an_off_skill_shows_the_card_to_the_bots_skills_page(self, engine: bool) -> None:
-        created, failure = agent_db.create_bot(USER, bots.checked({"name": "Desk"}, creating=True))
-        assert created is not None, failure
-        desk = bots.by_id(int(created["id"]), USER)
+        desk_id = new_bot()
+        desk = bots.by_id(desk_id, USER)
         assert desk is not None
         context = bots.scoped(asked(), desk)
-        toolkits = builder.run_toolkits(context, engine=engine)
-        (card,) = [kit for kit in toolkits if kit.name == "skill_card"]
+        card = card_kit(builder.run_toolkits(context, engine=engine))
 
         answer = card.show_skill_setting("openscript")
 
-        (entry,) = viz_sink_module.sink_of(context)
-        frame = entry.frame
+        frame = shown(context)
         assert frame.kind == SETTING_CARD
         assert frame.spec == {
             "switch": "skill",
@@ -174,14 +211,14 @@ class TestOffSkillCard:
             "ability": "The OpenScript skill",
             "name": "OpenScript",
             "where": "Desk's Skills settings",
-            "path": f"/agent?bot={desk.id}&settings=skills",
+            "path": f"/agent?bot={desk_id}&settings=skills",
         }
         assert "Nothing was changed" in answer
-        assert agent_db.get_bot(int(created["id"]), USER).skills in (None, [])
+        assert skills_of(desk_id) == frozenset()
 
     def test_the_card_names_only_skills_that_are_off(self) -> None:
         context = bots.scoped(asked(), bot("openscript"))
-        (card,) = agent_tools.build_toolkits(context, only={"skill_card"})
+        card = card_kit(agent_tools.build_toolkits(context, only={"skill_card"}))
 
         answer = card.show_skill_setting("openscript")
 
@@ -190,9 +227,8 @@ class TestOffSkillCard:
 
     def test_with_the_skill_on_the_bot_reads_it(self) -> None:
         context = bots.scoped(asked(), bot("openscript"))
-        (toolkit,) = agent_tools.build_toolkits(context, only={"skills"})
 
-        answer = toolkit.get_skill_instructions("openscript")
+        answer = skills_kit(context).get_skill_instructions("openscript")
 
         assert '"ok":true' in answer
         assert '"skill":"openscript"' in answer
@@ -221,11 +257,10 @@ class TestBuiltInBotAndChart:
         assert SKILL_TOOLS <= set(api_tools(on))
 
     def test_a_bot_s_switches_are_its_own(self) -> None:
-        created, failure = agent_db.create_bot(USER, bots.checked({"name": "Desk"}, creating=True))
-        assert created is not None, failure
-        bots.set_skills(int(created["id"]), USER, ["flow-builder"])
+        desk_id = new_bot()
+        bots.set_skills(desk_id, USER, ["flow-builder"])
 
-        assert bots.by_id(int(created["id"]), USER).skills == {"flow-builder"}
+        assert skills_of(desk_id) == {"flow-builder"}
         assert bots.builtin().skills == frozenset()
 
     def test_an_unknown_skill_is_refused_by_name(self) -> None:
@@ -296,18 +331,18 @@ class TestLearnedSkillSwitch:
             description="Use when planning a trade",
             body="- Size first",
         )
-        assert agent_db.list_learned_skills(USER, memory.BUILTIN_BOT)[0].enabled is True
+        assert learned()[0].enabled is True
 
         assert agent_db.set_learned_skill_enabled(USER, memory.BUILTIN_BOT, "trade-plan", False)
 
-        (stored,) = agent_db.list_learned_skills(USER, memory.BUILTIN_BOT)
+        (stored,) = learned()
         assert stored.enabled is False
         assert learned_skills.index_section(USER, None) is None
         with pytest.raises(RetryAgentRun, match="switched it off"):
             kit.skill_manage("read", name="trade-plan")
         patched = kit.skill_manage("patch", name="trade-plan", old="Size first", new="Size last")
         assert "trade-plan" in patched
-        (stored,) = agent_db.list_learned_skills(USER, memory.BUILTIN_BOT)
+        (stored,) = learned()
         assert stored.body == "- Size last"
         assert stored.enabled is False
 
@@ -408,8 +443,7 @@ class TestAnsweringTheOffer:
         self, client: Any
     ) -> None:
         item_id = self.offered()
-        created, _failure = agent_db.create_bot(USER, bots.checked({"name": "Desk"}, creating=True))
-        desk = int(created["id"])
+        desk = new_bot()
 
         answered = client.post(
             f"/agent/api/inbox/{item_id}/answer", json={"turn_on": True, "bot_id": desk}
@@ -420,7 +454,7 @@ class TestAnsweringTheOffer:
 
         assert answered.status_code == 200, answered.get_json()
         assert answered.get_json()["data"]["outcome"] == "Turned on OpenScript and Flow for Desk."
-        assert bots.by_id(desk, USER).skills == {"openscript", "flow-builder"}
+        assert skills_of(desk) == {"openscript", "flow-builder"}
         assert bots.builtin().skills == frozenset()
         assert again.status_code == 409
         assert item_rows() == []

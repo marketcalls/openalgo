@@ -136,5 +136,7 @@ def upload(file_name: str, data: bytes, *, replacing: str | None = None) -> dict
         if error == agent_db.UPLOADED_SKILL_NOT_FOUND:
             raise UploadRefused(f"No uploaded skill is named {replacing}. Upload it as new.")
         raise RuntimeError(error or "Could not save the skill")
+    if replacing is None:
+        agent_db.turn_skill_off_everywhere(pack.name)
     changed = before is None or before.get("sha256") != stored["sha256"]
     return {**stored, "changed": changed}

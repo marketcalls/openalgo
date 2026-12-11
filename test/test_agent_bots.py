@@ -889,7 +889,7 @@ class TestRoutes:
         ((asked, kwargs),) = routes.built
         assert asked.bot_id == bot["id"]
         assert asked.paper is True
-        assert asked.toolkits == {"market", bots.ORDERS_TOOLKIT, bots.SKILL_CARD_TOOLKIT}
+        assert asked.toolkits == {"market", bots.ORDERS_TOOLKIT}
         (section,) = [s for s in kwargs["extra_sections"] if s.key == bots.SECTION_KEY]
         assert "Watch the open" in section.body
 

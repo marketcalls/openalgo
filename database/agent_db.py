@@ -7515,7 +7515,7 @@ def store_uploaded_skill(pack: UploadedPack, *, replacing: bool) -> tuple[dict |
 
 
 def delete_uploaded_skill(name: str) -> bool | None:
-    """Delete an uploaded skill and turn it off for every bot, in one write.
+    """Delete an uploaded skill, then turn it off for every bot.
 
     Returns:
         True when it was deleted, False when there was none, None when the
@@ -7528,20 +7528,78 @@ def delete_uploaded_skill(name: str) -> bool | None:
         if not deleted:
             db_session.rollback()
             return False
-        for bot in db_session.query(AgBot).filter(AgBot.skills.is_not(None)).all():
-            if name in (bot.skills or []):
-                bot.skills = [skill for skill in bot.skills if skill != name]
-        setting = db_session.query(AgSetting).filter_by(key=SETTING_BUILTIN_BOT_SKILLS).first()
-        if setting is not None:
-            kept = [skill for skill in _json_names(setting.value) if skill != name]
-            setting.value = json.dumps(kept)
         db_session.commit()
-        _settings_cache.invalidate(SETTING_BUILTIN_BOT_SKILLS)
-        return True
     except Exception:
         db_session.rollback()
         logger.exception("Could not delete the uploaded skill %s", name)
         return None
+    turn_skill_off_everywhere(name)
+    return True
+
+
+def turn_skill_off_everywhere(name: str) -> bool:
+    """Take ``name`` off every bot's switches, the built-in bot's too.
+
+    Returns:
+        False when a bot kept it on: its switches kept changing, or the write failed.
+    """
+    for _attempt in range(_SWITCH_ATTEMPTS):
+        try:
+            if _turn_skill_off_everywhere(name):
+                return True
+        except Exception:
+            db_session.rollback()
+            logger.exception("Could not turn the skill %s off for every bot", name)
+            return False
+    logger.warning("The skill %s stayed on for a bot whose switches kept changing", name)
+    return False
+
+
+#: Tries at turning a deleted skill off while the trader changes the same switches.
+_SWITCH_ATTEMPTS = 5
+
+
+def _turn_skill_off_everywhere(name: str) -> bool:
+    """Take ``name`` off every bot's switches, each row only as it was read.
+
+    A bot or the built-in setting written since it was read is left for the
+    next try, so a switch the trader changes meanwhile is never overwritten.
+
+    Returns:
+        True when no bot has ``name`` on any more.
+    """
+    settled = True
+    rows = db_session.query(AgBot.id, AgBot.skills, AgBot.updated_at).filter(
+        AgBot.skills.is_not(None)
+    )
+    for bot_id, skills, stamp in rows.all():
+        if name not in (skills or []):
+            continue
+        written = (
+            db_session.query(AgBot)
+            .filter(AgBot.id == bot_id, AgBot.updated_at == stamp)
+            .update(
+                {
+                    AgBot.skills: [skill for skill in skills if skill != name],
+                    AgBot.updated_at: utcnow(),
+                },
+                synchronize_session=False,
+            )
+        )
+        settled = settled and written == 1
+    raw = db_session.query(AgSetting.value).filter_by(key=SETTING_BUILTIN_BOT_SKILLS).scalar()
+    names = _json_names(raw)
+    if name in names:
+        kept = json.dumps([skill for skill in names if skill != name])
+        written = (
+            db_session.query(AgSetting)
+            .filter(AgSetting.key == SETTING_BUILTIN_BOT_SKILLS, AgSetting.value == raw)
+            .update({AgSetting.value: kept}, synchronize_session=False)
+        )
+        settled = settled and written == 1
+    db_session.commit()
+    _settings_cache.invalidate(SETTING_BUILTIN_BOT_SKILLS)
+    return settled
 
 
 def _json_names(raw: str | None) -> list[str]:

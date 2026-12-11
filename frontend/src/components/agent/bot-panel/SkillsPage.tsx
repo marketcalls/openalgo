@@ -149,7 +149,9 @@ function UploadButton({ busy, onFile }: { busy: boolean; onFile: (file: File) =>
   const input = useRef<HTMLInputElement>(null)
   return (
     <div className="flex items-center justify-between gap-2 px-1 pt-2">
-      <span className="text-[12px] text-muted-foreground">A .zip of a skill folder, or a SKILL.md</span>
+      <span className="text-[12px] text-muted-foreground">
+        A .zip of a skill folder, or a SKILL.md
+      </span>
       <Button
         type="button"
         size="sm"
@@ -284,7 +286,9 @@ function SkillRow({ skill, color, busy, onToggle, onReplace, onDelete }: SkillRo
           {uploaded && (skill.revision ?? 1) > 1 ? `, version ${skill.revision}` : ''}
         </span>
       </span>
-      {uploaded ? <UploadedActions skill={skill} onReplace={onReplace} onDelete={onDelete} /> : null}
+      {uploaded ? (
+        <UploadedActions skill={skill} onReplace={onReplace} onDelete={onDelete} />
+      ) : null}
       <BotSwitch
         tint={color}
         checked={skill.on}
@@ -428,7 +432,13 @@ function LearnedSkillSwitches({ owner, color }: { owner: MemoryOwner; color: str
       switchLearnedSkill(owner, skill.name, enabled),
     onSuccess: (next) => client.setQueryData(agentQueryKeys.botSkills(owner), next),
   })
-  if (learned.isPending) return null
+  if (learned.isPending) {
+    return (
+      <Card label="Learned from you">
+        <Skeleton className="m-3.5 h-10" />
+      </Card>
+    )
+  }
   const skills = learned.data ?? []
   return (
     <Card label="Learned from you">

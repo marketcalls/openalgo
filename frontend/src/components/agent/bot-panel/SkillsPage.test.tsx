@@ -112,9 +112,7 @@ describe("a bot's Skills page", () => {
     await userEvent.click(await screen.findByRole('switch', { name: 'Flow skill' }))
 
     await waitFor(() => expect(state.setOn).toEqual([[7, ['flow-builder']]]))
-    await waitFor(() =>
-      expect(screen.getByRole('switch', { name: 'Flow skill' })).toBeChecked()
-    )
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Flow skill' })).toBeChecked())
   })
 
   it('works the same for the built-in bot', async () => {

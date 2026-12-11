@@ -13,13 +13,7 @@ export interface PanelView {
 }
 
 /** A page of a bot's panel, opened over its details. */
-export type PanelPage =
-  | 'settings'
-  | 'instructions'
-  | 'tools'
-  | 'connectors'
-  | 'skills'
-  | 'history'
+export type PanelPage = 'settings' | 'instructions' | 'tools' | 'connectors' | 'skills' | 'history'
 
 /** The pages the built-in bot has too: the rest are a created bot's alone. */
 export const BUILTIN_PAGES: ReadonlySet<PanelPage> = new Set<PanelPage>(['skills'])

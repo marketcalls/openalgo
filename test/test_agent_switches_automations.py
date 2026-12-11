@@ -167,7 +167,7 @@ class TestPauseAll:
         assert trigger_tests.runs(event_routine) == []
         assert all(enabled(routine) for routine in (mine, builtin_routine, event_routine))
         stored = agent_db.get_bot(bot["id"], USER)
-        assert stored is not None and stored.automations_on is True
+        assert stored is not None and bool(stored.automations_on)
         assert agent_db.builtin_automations_on() is True
 
     def test_resuming_runs_none_of_the_times_missed_while_paused(self) -> None:
@@ -239,7 +239,7 @@ class TestAutomationRoutes:
         status, body = call(routes, "patch", f"/bots/{bot['id']}/automations", {"on": False})
         assert status == 200 and body["data"] == {"on": False}
         stored = agent_db.get_bot(bot["id"], USER)
-        assert stored is not None and stored.automations_on is False
+        assert stored is not None and not stored.automations_on
 
         assert call(routes, "patch", "/bots/builtin/automations", {"on": False})[0] == 200
         assert agent_db.builtin_automations_on() is False
@@ -265,7 +265,7 @@ class TestAutomationRoutes:
 
         assert status == 404
         stored = agent_db.get_bot(theirs["id"], OTHER)
-        assert stored is not None and stored.automations_on is True
+        assert stored is not None and bool(stored.automations_on)
 
     def test_pause_all_is_read_and_set_from_the_page(self, routes: Any) -> None:
         assert call(routes, "get", "/automations/pause")[1]["data"] == {"paused": False}

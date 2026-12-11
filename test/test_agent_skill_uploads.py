@@ -12,7 +12,7 @@ import io
 import json
 import stat
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +28,7 @@ from services.agent import tools as agent_tools  # noqa: E402
 from services.agent.skills import switches, uploads  # noqa: E402
 from services.agent.skills.uploads import UploadRefused, checked_pack  # noqa: E402
 from services.agent.tools import SURFACE_CHART, SURFACE_CHAT, ToolContext  # noqa: E402
+from services.agent.tools.skills import SkillsToolkit  # noqa: E402
 
 USER = "uploads-tests"
 API = "/agent/api"
@@ -37,7 +38,7 @@ SKILL_MD = (
 )
 
 
-def pack(files: dict[str, str | bytes], *, links: tuple[str, ...] = ()) -> bytes:
+def pack(files: Mapping[str, str | bytes], *, links: tuple[str, ...] = ()) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         for path, text in files.items():
@@ -64,6 +65,18 @@ def store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
 def payload(block: str) -> dict[str, Any]:
     lines = block.strip().splitlines()
     return json.loads("\n".join(lines[1:-1]))
+
+
+def new_bot() -> int:
+    created, failure = agent_db.create_bot(USER, bots.checked({"name": "Desk"}, creating=True))
+    assert created is not None, failure
+    return int(created["id"])
+
+
+def skills_of(bot_id: int) -> frozenset[str]:
+    found = bots.by_id(bot_id, USER)
+    assert found is not None
+    return found.skills
 
 
 def context(bot: bots.Bot, surface: str = SURFACE_CHAT, **values: Any) -> ToolContext:
@@ -161,24 +174,17 @@ class TestAPackIsChecked:
     ) -> None:
         bomb = pack({"SKILL.md": SKILL_MD, "reference/zeros.md": "0" * 50_000_000})
         assert len(bomb) < 100_000
-        reads: list[int] = []
+        opened: list[Any] = []
         real_open = zipfile.ZipFile.open
 
         def watched(self: zipfile.ZipFile, name: Any, *args: Any, **kwargs: Any) -> Any:
-            handle = real_open(self, name, *args, **kwargs)
-            real_read = handle.read
-
-            def read(size: int = -1) -> bytes:
-                reads.append(size)
-                return real_read(size)
-
-            handle.read = read
-            return handle
+            opened.append(name)
+            return real_open(self, name, *args, **kwargs)
 
         monkeypatch.setattr(zipfile.ZipFile, "open", watched)
 
         assert "a skill may be at most 1,000,000 bytes" in refused("bomb.zip", bomb)
-        assert reads == []
+        assert opened == []
 
     def test_a_file_that_lies_about_its_size_is_refused_as_damaged(self) -> None:
         data = bytearray(pack({"SKILL.md": SKILL_MD, "reference/big.md": "y" * 300_000}))
@@ -246,6 +252,7 @@ class TestAStoredSkill:
         assert "- option-plan: Use when planning an options trade." in listed.body
         assert "cannot run any script" in listed.body
         (toolkit,) = agent_tools.build_toolkits(on, only={"skills"})
+        assert isinstance(toolkit, SkillsToolkit)
         instructions = payload(toolkit.get_skill_instructions("option-plan"))
         assert instructions["ok"] is True
         assert "Size from the stop first." in instructions["content"]
@@ -263,8 +270,8 @@ class TestAStoredSkill:
 
     def test_a_replace_keeps_every_bots_switch_and_says_whether_it_changed(self) -> None:
         self.upload()
-        created, _failure = agent_db.create_bot(USER, bots.checked({"name": "Desk"}, creating=True))
-        bots.set_skills(int(created["id"]), USER, ["option-plan"])
+        desk = new_bot()
+        bots.set_skills(desk, USER, ["option-plan"])
 
         same = switches.upload("p.zip", pack({"SKILL.md": SKILL_MD}), replacing="option-plan")
         changed = switches.upload(
@@ -274,7 +281,7 @@ class TestAStoredSkill:
         assert same["changed"] is False
         assert changed["changed"] is True
         assert changed["revision"] == 3
-        assert bots.by_id(int(created["id"]), USER).skills == {"option-plan"}
+        assert skills_of(desk) == {"option-plan"}
         with pytest.raises(UploadRefused, match="is the skill option-plan, not other"):
             switches.upload("p.zip", pack({"SKILL.md": SKILL_MD}), replacing="other")
 
@@ -286,13 +293,13 @@ class TestAStoredSkill:
 
     def test_a_delete_turns_it_off_everywhere(self) -> None:
         self.upload()
-        created, _failure = agent_db.create_bot(USER, bots.checked({"name": "Desk"}, creating=True))
-        bots.set_skills(int(created["id"]), USER, ["option-plan"])
+        desk = new_bot()
+        bots.set_skills(desk, USER, ["option-plan"])
         bots.set_skills(None, USER, ["openscript", "option-plan"])
 
         assert agent_db.delete_uploaded_skill("option-plan") is True
 
-        assert bots.by_id(int(created["id"]), USER).skills == frozenset()
+        assert skills_of(desk) == frozenset()
         assert bots.builtin().skills == {"openscript"}
         assert agent_db.get_uploaded_skill("option-plan") is None
         assert agent_db.delete_uploaded_skill("option-plan") is False
