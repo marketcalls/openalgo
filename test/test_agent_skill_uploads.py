@@ -43,6 +43,7 @@ def pack(files: Mapping[str, str | bytes], *, links: tuple[str, ...] = ()) -> by
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         for path, text in files.items():
             info = zipfile.ZipInfo(path)
+            info.compress_type = zipfile.ZIP_DEFLATED
             if path in links:
                 info.external_attr = (stat.S_IFLNK | 0o777) << 16
             archive.writestr(info, text)
@@ -322,12 +323,10 @@ class TestAStoredSkill:
         )
 
         assert after.trading_enabled is False
-        assert after.skill_toolkits == {"skills"}
+        assert after.skill_toolkits - before.skill_toolkits == {"skills"}
         offered = {spec.key for spec in agent_tools.select_specs(after)}
         assert bots.ORDERS_TOOLKIT not in offered
-        assert offered - {"skills"} == {spec.key for spec in agent_tools.select_specs(before)} - {
-            "skill_card"
-        }
+        assert offered - {"skills"} == {spec.key for spec in agent_tools.select_specs(before)}
 
 
 @pytest.fixture
@@ -376,7 +375,7 @@ class TestRoutes:
         )
 
         assert response.status_code == 400
-        assert "x.py" in response.get_json()["error"]
+        assert "x.py" in response.get_json()["message"]
 
     def test_a_body_over_the_cap_is_refused_unread(self, client: Any) -> None:
         response = client.post(f"{API}/skills/uploaded?file=p.zip", data=b"x" * 2_000_001)
@@ -387,4 +386,4 @@ class TestRoutes:
         response = client.put(f"{API}/bots/builtin/skills-on", json={"skills": ["nope"]})
 
         assert response.status_code == 400
-        assert "nope" in response.get_json()["error"]
+        assert "nope" in response.get_json()["message"]

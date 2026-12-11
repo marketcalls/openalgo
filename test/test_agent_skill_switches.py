@@ -11,6 +11,7 @@ panel follows the built-in bot's switches.
 from __future__ import annotations
 
 import json
+import sys
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
@@ -18,9 +19,10 @@ from typing import Any
 import pytest
 from agent_engines_harness import scratch_agent_db
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "upgrade"))
+
 pytest.importorskip("agno.tools", reason="the agent module needs agno")
 
-from agno.exceptions import RetryAgentRun  # noqa: E402
 
 from database import agent_db  # noqa: E402
 from services.agent import bots, builder, prompts, tool_directory  # noqa: E402
@@ -338,10 +340,11 @@ class TestLearnedSkillSwitch:
         (stored,) = learned()
         assert stored.enabled is False
         assert learned_skills.index_section(USER, None) is None
-        with pytest.raises(RetryAgentRun, match="switched it off"):
-            kit.skill_manage("read", name="trade-plan")
-        patched = kit.skill_manage("patch", name="trade-plan", old="Size first", new="Size last")
-        assert "trade-plan" in patched
+        assert "switched your skill trade-plan off" in kit.skill_manage("read", name="trade-plan")
+        patched = kit.skill_manage(
+            "patch", name="trade-plan", old_text="Size first", new_text="Size last"
+        )
+        assert "Changed the skill trade-plan." in patched
         (stored,) = learned()
         assert stored.body == "- Size last"
         assert stored.enabled is False

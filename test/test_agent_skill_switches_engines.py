@@ -30,7 +30,9 @@ codex_engines = codex_turns.engines
 
 @pytest.fixture
 def store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
-    _session, cleanup = scratch_agent_db(monkeypatch, tmp_path / "db")
+    folder = tmp_path / "db"
+    folder.mkdir()
+    _session, cleanup = scratch_agent_db(monkeypatch, folder)
     yield
     cleanup()
 
