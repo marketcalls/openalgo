@@ -1,19 +1,25 @@
-"""The check-then-act and sleep gates catch what they claim, and the tree passes them.
+"""The check-then-act and sleep gates catch what they claim, on any set of files.
 
 Each rule is driven with a small synthetic module written to tmp_path, both
-the shape it must flag and the shape it must leave alone. The last tests run
-both gates over the real tree with their reviewed lists, which is what the
-``gthread-gates`` CI job does.
+the shape it must flag and the shape it must leave alone. Whether the real
+tree passes is the ``gthread-gates`` CI job's question alone, so one finding
+fails one job: these tests never run a gate over the tree. The runner that
+pre-commit and ``lint_changed.py`` call, ``scripts/gthread_gates.py``, is
+driven the same way, as the command those hooks run.
 """
 
 from __future__ import annotations
 
 import importlib.util
+import re
+import shlex
+import subprocess
 import sys
 import textwrap
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -30,6 +36,17 @@ def _load(name: str):
 
 cta = _load("gthread_check_then_act")
 sleep_gate = _load("gthread_sleep_gate")
+gates = _load("gthread_gates")
+
+LAZY_GLOBAL = """
+_client = None
+
+def get_client():
+    global _client
+    if _client is None:
+        _client = object()
+    return _client
+"""
 
 
 def _module(tmp_path: Path, name: str, source: str) -> Path:
@@ -233,11 +250,212 @@ def test_long_and_endless_sleeps_are_flagged_until_reviewed(tmp_path, capsys):
     assert _run(sleep_gate, tmp_path, path, lines) == 0
 
 
-# ------------------------------------------------------------- the real tree
+# ------------------------------------------------- scope, stale and advice
 
 
 @pytest.mark.parametrize("gate", [cta, sleep_gate], ids=["check-then-act", "sleep"])
-def test_the_tree_passes_the_gate(gate, capsys):
-    status = gate.main([])
+@pytest.mark.parametrize(
+    ("rel", "scanned"),
+    [
+        ("app.py", True),
+        ("blueprints/agent.py", True),
+        ("services/agent/live_turns.py", True),
+        ("broker/zerodha/api/order_api.py", True),
+        ("broker/zerodha/streaming/zerodha_adapter.py", False),
+        ("broker/zerodha/mapping/order_data.py", False),
+        ("websocket_proxy/server.py", False),
+        ("test/test_gthread_deploy_gates.py", False),
+        ("scripts/gthread_gates.py", False),
+        ("services/__pycache__/x.py", False),
+        ("docs/gthread/README.md", False),
+    ],
+)
+def test_a_named_file_is_scanned_only_when_the_tree_scan_covers_it(gate, rel, scanned):
+    assert gate.in_scope(rel) is scanned
+
+
+@pytest.mark.parametrize("gate", [cta, sleep_gate], ids=["check-then-act", "sleep"])
+def test_the_tree_scan_and_the_scope_agree(gate):
+    roots = gate.DEFAULT_ROOTS if gate is cta else gate.REQUEST_ROOTS
+    files = gate._files(list(roots))
+    assert files, "the tree scan found no files"
+    assert all(gate.in_scope(path.relative_to(ROOT).as_posix()) for path in files)
+
+
+def test_named_repository_files_outside_the_scope_are_not_scanned(capsys):
+    assert cta.main([str(ROOT / "test" / "test_gthread_deploy_gates.py"), "--quiet"]) == 0
+    assert "check-then-act: 0 files" in capsys.readouterr().out
+
+
+def test_with_paths_only_the_entries_for_scanned_or_missing_files_are_judged(tmp_path, capsys):
+    path = _module(tmp_path, "lazy.py", LAZY_GLOBAL)
+    display = path.resolve().as_posix()
+    elsewhere = "utils/lazy.py::LazyInit.get::_value"
+    gone = "services/this_file_does_not_exist.py::load::_cache"
+    lines = [
+        f"{display}::get_client::_client  # benign: test",
+        f"{elsewhere}  # benign: test",
+        f"{gone}  # benign: test",
+    ]
+    assert _run(cta, tmp_path, path, lines, ["--strict"]) == 1
     out = capsys.readouterr().out
-    assert status == 0, out[-4000:]
+    assert f"STALE {gone}" in out
+    assert elsewhere not in out
+
+
+def test_the_stale_check_reads_only_the_listed_files(tmp_path, capsys):
+    path = _module(tmp_path, "lazy.py", LAZY_GLOBAL)
+    display = path.resolve().as_posix()
+    allowlist = tmp_path / "reviewed.txt"
+    allowlist.write_text(f"{display}::get_client::_client  # benign: test\n", encoding="utf-8")
+    assert cta.main(["--stale", "--allowlist", str(allowlist)]) == 0
+    assert "1 entries, 0 stale" in capsys.readouterr().out
+
+    allowlist.write_text(f"{display}::renamed::_client  # benign: test\n", encoding="utf-8")
+    assert cta.main(["--stale", "--allowlist", str(allowlist)]) == 1
+    out = capsys.readouterr().out
+    assert f"STALE {display}::renamed::_client" in out
+
+
+def test_a_sleep_entry_whose_site_moved_is_stale(tmp_path, capsys):
+    path = _module(
+        tmp_path,
+        "loops.py",
+        """
+        from time import sleep
+
+        def poll():
+            while True:
+                sleep(0.25)
+        """,
+    )
+    display = path.resolve().as_posix()
+    allowlist = tmp_path / "reviewed.txt"
+    allowlist.write_text(f"{display}::old_poll  # benign: test\n", encoding="utf-8")
+    assert sleep_gate.main(["--stale", "--allowlist", str(allowlist)]) == 1
+    assert f"STALE {display}::old_poll" in capsys.readouterr().out
+
+
+def test_a_failure_prints_the_fix_and_the_line_to_review_it_with(tmp_path, capsys):
+    path = _module(tmp_path, "lazy.py", LAZY_GLOBAL)
+    assert _run(cta, tmp_path, path, extra=["--quiet"]) == 1
+    out = capsys.readouterr().out
+    assert "utils.lazy.LazyInit" in out
+    assert f"{path.resolve().as_posix()}::get_client::_client  # benign:" in out
+    assert "REVIEWED" not in out
+
+
+def test_a_sleep_under_a_lock_is_never_offered_a_review_line(tmp_path, capsys):
+    path = _module(
+        tmp_path,
+        "held.py",
+        """
+        import time
+
+        def connect(lock):
+            with lock:
+                time.sleep(1)
+        """,
+    )
+    assert _run(sleep_gate, tmp_path, path, extra=["--quiet"]) == 1
+    out = capsys.readouterr().out
+    assert "release it, then wait" in out
+    assert "# benign:" not in out
+
+
+# ------------------------------------------- the runner pre-commit calls
+
+
+def _gates_command(*args):
+    return subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "gthread_gates.py"), *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+        timeout=120,
+    )
+
+
+def test_the_runner_fails_on_a_finding_in_a_named_file(tmp_path):
+    path = _module(tmp_path, "lazy.py", LAZY_GLOBAL)
+
+    result = _gates_command(str(path))
+
+    assert result.returncode == 1, result.stdout
+    assert "lazy-global _client" in result.stdout
+    assert "sleep gate: 1 files" in result.stdout
+
+
+def test_the_runner_passes_clean_files_and_ignores_what_is_not_python(tmp_path):
+    path = _module(
+        tmp_path,
+        "clean.py",
+        """
+        def add(a, b):
+            return a + b
+        """,
+    )
+    notes = tmp_path / "notes.md"
+    notes.write_text("not python\n", encoding="utf-8")
+
+    result = _gates_command(str(path), str(notes))
+
+    assert result.returncode == 0, result.stdout
+    assert "check-then-act: 1 files, 0 sites" in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("paths", "tree", "expected"),
+    [
+        (["a.py", "b.md"], False, [["a.py", "--strict", "--quiet"], ["--stale"]]),
+        (["scripts/gthread_sleep_reviewed.txt"], False, [["--stale"]]),
+        ([], False, [["--stale"]]),
+        (["a.py"], True, [["--strict"]]),
+    ],
+)
+def test_the_runner_scans_the_python_files_then_checks_the_reviewed_list(paths, tree, expected):
+    assert gates.gate_arguments(paths, tree) == expected
+
+
+def _pre_commit_hook() -> dict:
+    config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+    hooks = [hook for repo in config["repos"] for hook in repo["hooks"]]
+    return next(hook for hook in hooks if hook["id"] == "gthread-gates")
+
+
+@pytest.mark.parametrize(
+    ("path", "runs"),
+    [
+        ("blueprints/agent.py", True),
+        ("test/test_gthread_deploy_gates.py", True),
+        ("scripts/gthread_check_then_act_reviewed.txt", True),
+        ("scripts/gthread_sleep_reviewed.txt", True),
+        ("docs/gthread/README.md", False),
+        ("frontend/src/main.tsx", False),
+    ],
+)
+def test_pre_commit_runs_the_gates_on_python_files_and_the_reviewed_lists(path, runs):
+    hook = _pre_commit_hook()
+    assert bool(re.search(hook["files"], path)) is runs
+    assert hook.get("pass_filenames", True) is True
+
+
+def test_the_pre_commit_hook_command_fails_on_a_finding(tmp_path):
+    hook = _pre_commit_hook()
+    program, *arguments = shlex.split(hook["entry"])
+    assert hook["language"] == "python" and program == "python"
+    path = _module(tmp_path, "lazy.py", LAZY_GLOBAL)
+
+    result = subprocess.run(
+        [sys.executable, *arguments, str(path)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+        timeout=120,
+    )
+
+    assert result.returncode == 1, result.stdout
+    assert "lazy-global _client" in result.stdout
