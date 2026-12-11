@@ -39,16 +39,24 @@
 import { useQuery } from '@tanstack/react-query'
 import { AlertCircle, Bot, SquarePen } from 'lucide-react'
 import { useCallback, useRef, useState } from 'react'
-import { agentQueryKeys, getSettings, type ReasoningEffort } from '@/api/agent'
+import {
+  agentQueryKeys,
+  type ConversationDetail,
+  getSettings,
+  type ReasoningEffort,
+} from '@/api/agent'
 import { AgentSetupGate, useAgentConfigured } from '@/components/agent/AgentSetupGate'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { Message } from '@/components/agent/Message'
 import { ModelPicker } from '@/components/agent/ModelPicker'
+import { QueuedMessages } from '@/components/agent/QueuedMessages'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { prefillComposer } from '@/lib/agent/composer'
+import { hydrateMessages } from '@/lib/agent/hydrate'
 import type { AgentChartCommand } from '@/lib/agent/stream'
 import { useAgentStream } from '@/lib/agent/useAgentStream'
+import { useFollowUps } from '@/lib/agent/useFollowUps'
 import { useModelChoice } from '@/lib/agent/useModelChoice'
 import { usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
 import type { ChartContext } from '@/lib/trading/chartContract'
@@ -131,7 +139,18 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
   const tradingEnabled = settings.data?.data.trading_enabled ?? false
   const showUsage = settings.data?.data.show_usage ?? false
 
-  const { messages, running, error, send, stop, confirm, reset } = useAgentStream({
+  const {
+    messages,
+    running,
+    error,
+    conversationId,
+    send,
+    stop,
+    confirm,
+    reset,
+    rejoin,
+    setConversation,
+  } = useAgentStream({
     surface: 'chart',
     modelId,
     reasoningEffort: effort === 'off' ? null : effort,
@@ -144,6 +163,23 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
   })
 
   usePinNewestQuestion(threadRef, messages)
+
+  const reopen = useCallback(
+    (id: number, detail: ConversationDetail) => {
+      setConversation(id, hydrateMessages(detail.messages))
+      if (detail.conversation.running) void rejoin()
+    },
+    [rejoin, setConversation]
+  )
+  const followUps = useFollowUps({
+    conversationId,
+    running,
+    messages,
+    reopen,
+    tradingEnabled,
+    effort,
+    followUpDefault: settings.data?.data.follow_up_default,
+  })
 
   const handleSend = useCallback(
     (text: string, turn: ComposerTurn) => void send(text, turn),
@@ -260,9 +296,25 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
                 ))}
               </div>
             )}
+            <QueuedMessages
+              items={followUps.queue.items}
+              running={running}
+              canSteer={followUps.steers}
+              waitsOnCard={followUps.waitsOnCard}
+              botName="the assistant"
+              error={followUps.queue.error}
+              onRemove={followUps.queue.remove}
+              onEdit={followUps.onEdit}
+              onSteer={followUps.queue.steer}
+              onRestart={followUps.queue.restart}
+            />
             <Composer
               onSend={handleSend}
               onStop={handleStop}
+              onFollowUp={followUps.onFollowUp}
+              steers={followUps.steers}
+              followUpDefault={followUps.followUpDefault}
+              botName="The assistant"
               running={running}
               placeholder="Ask about this chart"
               // The row the picker shows, so the attach control and the turn

@@ -18,6 +18,10 @@
  * optional: while an IME composition is open, Enter commits the composition and
  * must not send. Indian language input and every CJK keyboard rely on that.
  *
+ * While the bot works, Enter does the trader's default for a message sent then
+ * (steer it into the running turn, or queue it) and Ctrl or Cmd with Enter does
+ * the other; see `lib/agent/followUp.ts`.
+ *
  * It also registers itself as the destination for a prefill, which is how a
  * Buy or Sell control inside an answer starts an order without being wired to
  * an order tool. See `lib/agent/composer.ts`: text arrives, the operator reads
@@ -53,7 +57,7 @@
  *   answer is assembled rather than read off the model row.
  */
 
-import { Camera, Globe, ListPlus, Loader2, Paperclip, Plus, Send, Square } from 'lucide-react'
+import { Camera, Globe, Loader2, Paperclip, Plus, Send, Square } from 'lucide-react'
 import type { ChangeEvent, ClipboardEvent, DragEvent, ReactNode } from 'react'
 import {
   type KeyboardEvent,
@@ -85,10 +89,20 @@ import {
 } from '@/lib/agent/attachments'
 import { subscribeComposerPrefill } from '@/lib/agent/composer'
 import { type CommandHandler, composerCommand } from '@/lib/agent/composerCommands'
+import {
+  DEFAULT_FOLLOW_UP,
+  type FollowUp,
+  type FollowUpDefault,
+  followUpChoices,
+  followUpPlaceholder,
+  isAlternateSend,
+  resolveFollowUp,
+} from '@/lib/agent/followUp'
 import { asTyped, insertIntoBox, pastedText } from '@/lib/agent/pastedText'
 import { useVisionCapable } from '@/lib/agent/useVisionCapable'
 import { cn } from '@/lib/utils'
 import { AttachmentChip } from './AttachmentChip'
+import { FollowUpSend } from './FollowUpSend'
 
 /** The textarea stops growing here and scrolls inside itself. */
 const MAX_HEIGHT_PX = 200
@@ -107,13 +121,16 @@ export interface ComposerProps {
   /** Called when the operator stops a running turn. */
   onStop: () => void
   /**
-   * Called instead of `onSend` while a turn runs, with a message to send once
-   * it ends. Without it nothing can be sent until the turn ends. Files do not
-   * wait.
+   * Called instead of `onSend` while a turn runs, with what the trader chose
+   * to do with the message. Without it nothing can be sent until the turn ends.
    */
-  onQueue?: (text: string, turn: Omit<ComposerTurn, 'attachments'>) => void
-  /** A message kept while a turn runs goes into that turn, as an engine takes it. */
+  onFollowUp?: (text: string, turn: ComposerTurn, followUp: FollowUp) => void
+  /** The running turn takes a message now: it is not waiting on the trader's own answer. */
   steers?: boolean
+  /** What Enter does with a message sent while the bot works. */
+  followUpDefault?: FollowUpDefault
+  /** The bot answering, as the composer names it while it works. */
+  botName?: string
   /**
    * Runs a bare `/compact` or `/context` instead of sending it. Without it
    * they are sent as typed.
@@ -158,13 +175,13 @@ export interface ComposerProps {
   onCaptureChart?: () => Promise<File | null>
 }
 
-const FILES_DO_NOT_WAIT = 'Files cannot wait for the answer. Send them once it ends.'
-
 export function Composer({
   onSend,
   onStop,
-  onQueue,
+  onFollowUp,
   steers = false,
+  followUpDefault = DEFAULT_FOLLOW_UP,
+  botName = '',
   onCommand,
   running,
   controls,
@@ -276,38 +293,47 @@ export function Composer({
     setAttachError(null)
   }, [])
 
-  const submit = useCallback(() => {
-    const element = textareaRef.current
-    if (!element || disabled || (running && !onQueue)) return
-    const text = element.value.trim()
-    if (!text) return
-    const command = attachmentsRef.current.length === 0 ? composerCommand(text) : null
-    if (onCommand && command) {
-      const refusal = onCommand(command)
-      setCommandRefusal(refusal)
-      if (refusal !== null) return
+  const followUpFor = useCallback(
+    (alternate: boolean) =>
+      resolveFollowUp({
+        running: running && Boolean(onFollowUp),
+        alternate,
+        preferred: followUpDefault,
+        canSteer: steers,
+      }),
+    [followUpDefault, onFollowUp, running, steers]
+  )
+
+  const submit = useCallback(
+    (choice: FollowUp | null = followUpFor(false)) => {
+      const element = textareaRef.current
+      if (!element || disabled || (running && !onFollowUp)) return
+      const text = element.value.trim()
+      if (!text) return
+      const command = attachmentsRef.current.length === 0 ? composerCommand(text) : null
+      if (onCommand && command) {
+        const refusal = onCommand(command)
+        setCommandRefusal(refusal)
+        if (refusal !== null) return
+        element.value = ''
+        hasTextRef.current = false
+        setHasText(false)
+        resize()
+        return
+      }
+      const carried = attachmentsRef.current
       element.value = ''
       hasTextRef.current = false
       setHasText(false)
+      attachmentsRef.current = []
+      setAttachments([])
+      setAttachError(null)
       resize()
-      return
-    }
-    if (running && attachmentsRef.current.length > 0) {
-      setAttachError(FILES_DO_NOT_WAIT)
-      return
-    }
-
-    const carried = attachmentsRef.current
-    element.value = ''
-    hasTextRef.current = false
-    setHasText(false)
-    attachmentsRef.current = []
-    setAttachments([])
-    setAttachError(null)
-    resize()
-    if (running) onQueue?.(text, { webSearch })
-    else onSend(text, { attachments: carried, webSearch })
-  }, [disabled, onCommand, onQueue, onSend, resize, running, webSearch])
+      if (running && choice) onFollowUp?.(text, { attachments: carried, webSearch }, choice)
+      else onSend(text, { attachments: carried, webSearch })
+    },
+    [disabled, followUpFor, onCommand, onFollowUp, onSend, resize, running, webSearch]
+  )
 
   useEffect(
     () =>
@@ -334,9 +360,9 @@ export function Composer({
       // An open IME composition owns this Enter: it commits the candidate.
       if (event.nativeEvent.isComposing) return
       event.preventDefault()
-      submit()
+      submit(followUpFor(isAlternateSend(event)))
     },
-    [submit]
+    [followUpFor, submit]
   )
 
   /**
@@ -420,6 +446,9 @@ export function Composer({
     }
   }, [addFiles, onCaptureChart])
 
+  const enterDoes = followUpFor(false)
+  const runningPlaceholder = enterDoes ? followUpPlaceholder(botName, enterDoes) : null
+
   return (
     <div className={cn('space-y-1.5', className)}>
       {/* A drop target, not a control: the same files go in through the menu
@@ -467,7 +496,7 @@ export function Composer({
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
           disabled={disabled}
-          placeholder={placeholder}
+          placeholder={runningPlaceholder ?? placeholder}
           aria-label="Message the agent"
           className="max-h-[200px] min-h-[24px] flex-1 resize-none bg-transparent px-1.5 py-1 text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
         />
@@ -531,13 +560,22 @@ export function Composer({
             </DropdownMenu>
             {controls}
           </div>
-          <SendControls
-            running={running}
-            canQueue={Boolean(onQueue) && hasText}
-            canSend={!disabled && hasText}
-            onSubmit={submit}
-            onStop={onStop}
-          />
+          {running && onFollowUp ? (
+            <FollowUpSend
+              choices={followUpChoices(followUpDefault, steers)}
+              botName={botName}
+              canSend={!disabled && hasText}
+              onSend={submit}
+              onStop={onStop}
+            />
+          ) : (
+            <SendControls
+              running={running}
+              canSend={!disabled && hasText}
+              onSubmit={() => submit()}
+              onStop={onStop}
+            />
+          )}
         </div>
       </div>
 
@@ -567,7 +605,7 @@ export function Composer({
         {running ? (
           <span className="inline-flex items-center gap-1.5">
             <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
-            {runningHint(Boolean(onQueue), steers)}
+            {runningHint(enterDoes)}
           </span>
         ) : (
           idleHint(attachments.length > 0, hasText)
@@ -578,11 +616,10 @@ export function Composer({
   )
 }
 
-function runningHint(queues: boolean, steers: boolean): string {
-  if (!queues) return 'Running. Stop ends the turn on the server, not just here.'
-  return steers
-    ? 'Running. Enter sends your message into this answer.'
-    : 'Running. Enter keeps your message for when it ends.'
+function runningHint(enterDoes: FollowUp | null): string {
+  if (enterDoes === 'steer') return 'Running. Enter steers your message into this answer.'
+  if (enterDoes === 'queue') return 'Running. Enter keeps your message for when it ends.'
+  return 'Running. Stop ends the turn on the server, not just here.'
 }
 
 function idleHint(hasFiles: boolean, hasText: boolean): string {
@@ -593,15 +630,13 @@ function idleHint(hasFiles: boolean, hasText: boolean): string {
 
 interface SendControlsProps {
   running: boolean
-  /** A running turn with text in the box that can wait for it. */
-  canQueue: boolean
   canSend: boolean
   onSubmit: () => void
   onStop: () => void
 }
 
-/** Send when idle; Stop, and keep for later when there is text, while a turn runs. */
-function SendControls({ running, canQueue, canSend, onSubmit, onStop }: SendControlsProps) {
+/** Send when idle; Stop while a turn runs on a surface that cannot send then. */
+function SendControls({ running, canSend, onSubmit, onStop }: SendControlsProps) {
   if (!running) {
     return (
       <Button
@@ -617,29 +652,15 @@ function SendControls({ running, canQueue, canSend, onSubmit, onStop }: SendCont
     )
   }
   return (
-    <div className="flex shrink-0 items-center gap-1">
-      {canQueue && (
-        <Button
-          type="button"
-          size="icon-sm"
-          variant="secondary"
-          onClick={onSubmit}
-          aria-label="Send after this answer"
-          title="Send after this answer"
-        >
-          <ListPlus className="h-3.5 w-3.5" aria-hidden />
-        </Button>
-      )}
-      <Button
-        type="button"
-        size="icon-sm"
-        variant="outline"
-        onClick={onStop}
-        aria-label="Stop the running turn"
-        title="Stop"
-      >
-        <Square className="h-3.5 w-3.5 fill-current" aria-hidden />
-      </Button>
-    </div>
+    <Button
+      type="button"
+      size="icon-sm"
+      variant="outline"
+      onClick={onStop}
+      aria-label="Stop the running turn"
+      title="Stop"
+    >
+      <Square className="h-3.5 w-3.5 fill-current" aria-hidden />
+    </Button>
   )
 }

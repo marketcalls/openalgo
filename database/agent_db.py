@@ -163,7 +163,7 @@ MAX_QUEUED_PER_CONVERSATION = 10
 #: Why a message waits for the next turn though it was sent to steer: the turn
 #: cannot take its pictures, the turn waits on the trader's answer, or the
 #: trader stopped the turn to send it.
-QUEUE_HELD = ("images", "person", "restart")
+QUEUE_HELD = ("files", "person", "restart")
 #: Messages queued this close together with the same switches run as one turn.
 QUEUE_COALESCE_SECONDS = 120
 
@@ -563,7 +563,7 @@ class AgQueuedMessage(Base):
     turn: the messages steered together share it, and the row goes once the
     turn takes them in. A turn that ends first puts them back to wait, so a
     message is never lost between the two. ``held`` says why a message waits
-    when it did not choose to: ``images`` (the turn cannot take pictures),
+    when it did not choose to: ``files`` (the turn cannot take the files it carries),
     ``person`` (the turn waits on the trader's answer) or ``restart`` (it
     stopped the turn and goes first).
     """
@@ -6015,17 +6015,37 @@ def _coalesce_key(row: AgQueuedMessage) -> str | None:
     options = dict(row.options or {})
     if options.get("attachments"):
         return None
-    return json.dumps([options, row.held == "restart"], sort_keys=True, default=str)
+    return json.dumps(options, sort_keys=True, default=str)
+
+
+def _close_after(rows: Sequence[AgQueuedMessage]) -> list[AgQueuedMessage]:
+    """The first of ``rows`` and the ones right after it that go with it."""
+    group = [rows[0]]
+    key = _coalesce_key(rows[0])
+    for row in rows[1:]:
+        gap = (row.created_at - group[-1].created_at).total_seconds()
+        if key is None or _coalesce_key(row) != key or not 0 <= gap <= QUEUE_COALESCE_SECONDS:
+            break
+        group.append(row)
+    return group
+
+
+def _alike(rows: Sequence[AgQueuedMessage]) -> list[AgQueuedMessage]:
+    """The first of ``rows`` and every later one with its switches, however far apart."""
+    key = _coalesce_key(rows[0])
+    if key is None:
+        return [rows[0]]
+    return [row for row in rows if _coalesce_key(row) == key]
 
 
 def take_queued_group(conversation_id: int) -> list[dict]:
     """Remove and return the messages that run as the conversation's next turn.
 
-    The oldest waiting message, and the ones queued after it with the same
-    switches, each within :data:`QUEUE_COALESCE_SECONDS` of the one before. A
-    message carrying files runs on its own. Messages the trader stopped the
-    turn to send go together, however far apart, and without the others.
-    Steered messages are not taken.
+    Messages the trader stopped the turn to send go first, together however
+    far apart when their switches match. Otherwise the oldest waiting message, and the ones queued after
+    it with the same switches, each within :data:`QUEUE_COALESCE_SECONDS` of
+    the one before. A message carrying files runs on its own. Steered messages
+    are not taken.
     """
     try:
         rows = (
@@ -6036,14 +6056,8 @@ def take_queued_group(conversation_id: int) -> list[dict]:
         )
         if not rows:
             return []
-        group = [rows[0]]
-        key = _coalesce_key(rows[0])
-        for row in rows[1:]:
-            gap = (row.created_at - group[-1].created_at).total_seconds()
-            close = rows[0].held == "restart" or 0 <= gap <= QUEUE_COALESCE_SECONDS
-            if key is None or _coalesce_key(row) != key or not close:
-                break
-            group.append(row)
+        restart = [row for row in rows if row.held == "restart"]
+        group = _alike(restart) if restart else _close_after(rows)
         taken = [_taken_of(row) for row in group]
         deleted = (
             db_session.query(AgQueuedMessage)

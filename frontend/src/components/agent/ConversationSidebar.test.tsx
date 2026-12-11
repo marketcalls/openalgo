@@ -61,6 +61,7 @@ const deskChats = Array.from({ length: 8 }, (_, index) =>
 
 const asked = vi.hoisted(() => [] as Array<ListConversationsParams | undefined>)
 const answering = vi.hoisted(() => new Set<number>())
+const waiting = vi.hoisted(() => new Map<number, number>())
 const searched = vi.hoisted(() => [] as SearchMessagesParams[])
 const opened = vi.hoisted(() => [] as Array<[number, number | undefined]>)
 const shelf = vi.hoisted(() => ({ bots: [] as Bot[], updated: [] as Array<[number, unknown]> }))
@@ -93,7 +94,11 @@ vi.mock('@/api/agent', async (importOriginal) => ({
       params?.bot_id === OPTIONS_DESK.id
         ? deskChats
         : [conversation(1, 'On Claude Code', 'claude_code'), conversation(2, 'On GPT')]
-    return rows.map((row) => ({ ...row, running: answering.has(row.id) }))
+    return rows.map((row) => ({
+      ...row,
+      running: answering.has(row.id),
+      queued: waiting.get(row.id) ?? 0,
+    }))
   },
   searchMessages: async (params: SearchMessagesParams) => {
     searched.push(params)
@@ -113,6 +118,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
 beforeEach(() => {
   asked.length = 0
   answering.clear()
+  waiting.clear()
   searched.length = 0
   opened.length = 0
   shelf.bots = []
@@ -347,6 +353,18 @@ describe('ConversationSidebar answering', () => {
     )
     expect(screen.getByRole('button', { name: 'New chat' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Delete On GPT' })).toBeEnabled()
+  })
+
+  it('says how many messages wait in a chat, answering or not', async () => {
+    answering.add(2)
+    waiting.set(2, 2)
+    waiting.set(1, 1)
+    renderSidebar({ activeId: 1 })
+
+    const answeringRow = await screen.findByRole('button', { name: /^On GPT/ })
+    expect(within(answeringRow).getByText('Answering · 2 queued')).toBeInTheDocument()
+    const idleRow = screen.getByRole('button', { name: /^On Claude Code/ })
+    expect(within(idleRow).getByText('1 queued')).toBeInTheDocument()
   })
 
   it('reads the chats again as the chat on screen starts and stops answering', async () => {

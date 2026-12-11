@@ -470,47 +470,138 @@ describe('the "+" menu', () => {
 })
 
 describe('while a turn runs', () => {
-  it('keeps the message for when the answer ends, and clears the box', async () => {
+  it('steers the message into the turn on Enter by default, and clears the box', async () => {
     const user = userEvent.setup()
     const onSend = vi.fn()
-    const onQueue = vi.fn()
-    renderComposer(<Composer onSend={onSend} onStop={vi.fn()} onQueue={onQueue} running />)
+    const onFollowUp = vi.fn()
+    renderComposer(
+      <Composer onSend={onSend} onStop={vi.fn()} onFollowUp={onFollowUp} steers running />
+    )
 
     await user.type(box(), 'and BANKNIFTY?{Enter}')
 
-    expect(onQueue).toHaveBeenCalledWith('and BANKNIFTY?', { webSearch: true })
+    expect(onFollowUp).toHaveBeenCalledWith(
+      'and BANKNIFTY?',
+      { attachments: [], webSearch: true },
+      'steer'
+    )
     expect(onSend).not.toHaveBeenCalled()
     expect(box().value).toBe('')
   })
 
-  it('offers a button for it beside Stop once there is text', async () => {
+  it('does the other with Ctrl or Cmd and Enter', async () => {
     const user = userEvent.setup()
-    const onQueue = vi.fn()
-    renderComposer(<Composer onSend={vi.fn()} onStop={vi.fn()} onQueue={onQueue} running />)
-    expect(screen.queryByRole('button', { name: 'Send after this answer' })).toBeNull()
+    const onFollowUp = vi.fn()
+    renderComposer(
+      <Composer onSend={vi.fn()} onStop={vi.fn()} onFollowUp={onFollowUp} steers running />
+    )
 
-    await user.type(box(), 'and BANKNIFTY?')
-    await user.click(screen.getByRole('button', { name: 'Send after this answer' }))
+    await user.type(box(), 'later{Control>}{Enter}{/Control}')
+    await user.type(box(), 'and later{Meta>}{Enter}{/Meta}')
 
-    expect(onQueue).toHaveBeenCalledTimes(1)
+    expect(onFollowUp.mock.calls.map((call) => call[2])).toEqual(['queue', 'queue'])
+  })
+
+  it("queues on Enter when that is the trader's default, and Ctrl and Enter steers", async () => {
+    const user = userEvent.setup()
+    const onFollowUp = vi.fn()
+    renderComposer(
+      <Composer
+        onSend={vi.fn()}
+        onStop={vi.fn()}
+        onFollowUp={onFollowUp}
+        steers
+        followUpDefault="queue"
+        running
+      />
+    )
+
+    await user.type(box(), 'first{Enter}')
+    await user.type(box(), 'second{Control>}{Enter}{/Control}')
+
+    expect(onFollowUp.mock.calls.map((call) => call[2])).toEqual(['queue', 'steer'])
+  })
+
+  it('queues when the turn waits on the trader, whatever the key', async () => {
+    const user = userEvent.setup()
+    const onFollowUp = vi.fn()
+    renderComposer(
+      <Composer onSend={vi.fn()} onStop={vi.fn()} onFollowUp={onFollowUp} steers={false} running />
+    )
+
+    await user.type(box(), 'first{Enter}')
+    await user.type(box(), 'second{Control>}{Enter}{/Control}')
+
+    expect(onFollowUp.mock.calls.map((call) => call[2])).toEqual(['queue', 'queue'])
+  })
+
+  it('names the bot and what Enter does in the empty box', () => {
+    renderComposer(
+      <Composer
+        onSend={vi.fn()}
+        onStop={vi.fn()}
+        onFollowUp={vi.fn()}
+        steers
+        botName="Options desk"
+        running
+      />
+    )
+
+    expect(box()).toHaveAttribute(
+      'placeholder',
+      'Options desk is working. Enter sends this into the running turn'
+    )
+  })
+
+  it('offers Steer now, Queue and Stop and send beside Send', async () => {
+    const user = userEvent.setup()
+    const onFollowUp = vi.fn()
+    renderComposer(
+      <Composer
+        onSend={vi.fn()}
+        onStop={vi.fn()}
+        onFollowUp={onFollowUp}
+        steers
+        botName="Options desk"
+        running
+      />
+    )
+    await user.type(box(), 'start over with BANKNIFTY')
+
+    await user.click(screen.getByRole('button', { name: 'Ways to send while the bot works' }))
+    const items = screen.getAllByRole('menuitem').map((item) => item.textContent ?? '')
+    expect(items).toHaveLength(3)
+    expect(items[0]).toContain('Steer now')
+    expect(items[1]).toContain('Queue')
+    expect(items[2]).toContain('Stop and send')
+    await user.click(screen.getAllByRole('menuitem')[2])
+
+    expect(onFollowUp).toHaveBeenCalledWith(
+      'start over with BANKNIFTY',
+      { attachments: [], webSearch: true },
+      'restart'
+    )
     expect(screen.getByRole('button', { name: 'Stop the running turn' })).toBeInTheDocument()
   })
 
-  it('does not keep files, and says so', async () => {
+  it('sends files with the message too, for the server to steer or hold', async () => {
     const user = userEvent.setup()
-    const onQueue = vi.fn()
-    renderComposer(<Composer onSend={vi.fn()} onStop={vi.fn()} onQueue={onQueue} running />)
+    const onFollowUp = vi.fn()
+    renderComposer(
+      <Composer onSend={vi.fn()} onStop={vi.fn()} onFollowUp={onFollowUp} steers running />
+    )
 
     await user.upload(picker(), new File(['abc'], 'note.txt', { type: 'text/plain' }))
     await screen.findByText('note.txt')
     await user.type(box(), 'what is in this file{Enter}')
 
-    expect(onQueue).not.toHaveBeenCalled()
-    expect(screen.getByRole('alert')).toHaveTextContent('Files cannot wait')
-    expect(box().value).toBe('what is in this file')
+    expect(onFollowUp).toHaveBeenCalledTimes(1)
+    const [, turn, choice] = onFollowUp.mock.calls[0]
+    expect(turn.attachments.map((file: { name: string }) => file.name)).toEqual(['note.txt'])
+    expect(choice).toBe('steer')
   })
 
-  it('sends nothing on a surface that cannot keep a message', async () => {
+  it('sends nothing on a surface that cannot take a message mid-turn', async () => {
     const user = userEvent.setup()
     const onSend = vi.fn()
     renderComposer(<Composer onSend={onSend} onStop={vi.fn()} running />)
@@ -540,15 +631,21 @@ describe('commands', () => {
 
   it('keeps the text and says why when the command cannot run, until the box changes', async () => {
     const user = userEvent.setup()
-    const onQueue = vi.fn()
+    const onFollowUp = vi.fn()
     const onCommand = vi.fn(() => 'Stop the answer first, then compact the chat.')
     renderComposer(
-      <Composer onSend={vi.fn()} onStop={vi.fn()} onQueue={onQueue} onCommand={onCommand} running />
+      <Composer
+        onSend={vi.fn()}
+        onStop={vi.fn()}
+        onFollowUp={onFollowUp}
+        onCommand={onCommand}
+        running
+      />
     )
 
     await user.type(box(), '/compact{Enter}')
 
-    expect(onQueue).not.toHaveBeenCalled()
+    expect(onFollowUp).not.toHaveBeenCalled()
     expect(box().value).toBe('/compact')
     expect(screen.getByText('Stop the answer first, then compact the chat.')).toBeInTheDocument()
 

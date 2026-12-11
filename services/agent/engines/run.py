@@ -526,7 +526,7 @@ class _StderrLog:
 class _SteerAsk:
     """A page's message waiting for the turn's reader, and what became of it."""
 
-    def __init__(self, text: str, images: Sequence[TurnImage]) -> None:
+    def __init__(self, text: str, images: Sequence[TurnImage] = ()) -> None:
         self.text = text
         self.images = tuple(images)
         self.answered = real_threading.Event()

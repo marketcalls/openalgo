@@ -7,7 +7,8 @@ Three choices, the same for every model and every surface:
 - ``queue`` keeps it for a turn of its own once this one ends;
 - ``restart`` stops the turn, and the work it started, and sends it then.
 
-Steering is the default. :func:`admit` is the one decision, made on the server
+Steering is the default unless the trader set queue (``follow_up_default``
+in the agent settings). :func:`admit` is the one decision, made on the server
 from what the running turn can take, so a second tab or an old page gets the
 same answer as the composer.
 """
@@ -20,9 +21,8 @@ STEER = "steer"
 QUEUE = "queue"
 RESTART = "restart"
 FOLLOW_UPS = (STEER, QUEUE, RESTART)
-DEFAULT_FOLLOW_UP = STEER
 
-HELD_IMAGES = "images"
+HELD_FILES = "files"
 HELD_PERSON = "person"
 HELD_RESTART = "restart"
 
@@ -34,8 +34,8 @@ class Admission:
     Attributes:
         action: ``steer`` or ``queue``.
         chose: The trader's own ``queue`` or ``restart``, when that decided it.
-        held: Why a message sent to steer waits instead: ``images`` (the turn
-            cannot take its pictures) or ``person`` (the turn waits on the
+        held: Why a message sent to steer waits instead: ``files`` (the turn
+            cannot take what it carries) or ``person`` (the turn waits on the
             trader's own answer, which a message must never give for them).
     """
 
@@ -48,8 +48,8 @@ def admit(
     follow_up: str,
     *,
     can_steer: bool,
-    steers_images: bool,
-    carries_images: bool,
+    steers_files: bool,
+    carries_files: bool,
     waits_on_person: bool,
 ) -> Admission:
     """Decide a message sent while a turn runs.
@@ -57,8 +57,8 @@ def admit(
     Args:
         follow_up: The trader's choice, one of :data:`FOLLOW_UPS`.
         can_steer: The running turn takes messages now.
-        steers_images: It takes pictures with them.
-        carries_images: The message carries pictures.
+        steers_files: It takes the message's files with it.
+        carries_files: The message carries files.
         waits_on_person: The turn waits on the trader to approve a call or
             answer a request.
     """
@@ -70,8 +70,8 @@ def admit(
         return Admission(QUEUE)
     if waits_on_person:
         return Admission(QUEUE, held=HELD_PERSON)
-    if carries_images and not steers_images:
-        return Admission(QUEUE, held=HELD_IMAGES)
+    if carries_files and not steers_files:
+        return Admission(QUEUE, held=HELD_FILES)
     return Admission(STEER)
 
 

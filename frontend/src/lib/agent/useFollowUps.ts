@@ -1,0 +1,87 @@
+/**
+ * Everything a chat surface needs for messages sent while its bot works: the
+ * waiting list, what Enter does, and the composer's and the list's handlers.
+ *
+ * The chat page and the trading panel both use it, so a message sent while
+ * the bot works behaves the same on each.
+ */
+
+import { useCallback } from 'react'
+import type { ConversationDetail, QueuedMessage, ReasoningEffort } from '@/api/agent'
+import type { ComposerTurn } from '@/components/agent/Composer'
+import { prefillComposer } from './composer'
+import {
+  type FollowUp,
+  type FollowUpDefault,
+  parseFollowUpDefault,
+  waitsOnTrader,
+} from './followUp'
+import type { AgentMessage } from './useAgentStream'
+import { type UseChatQueueResult, useChatQueue } from './useChatQueue'
+
+export interface UseFollowUpsOptions {
+  conversationId: number | null
+  running: boolean
+  messages: readonly AgentMessage[]
+  reopen: (id: number, detail: ConversationDetail) => void
+  tradingEnabled: boolean
+  effort: ReasoningEffort
+  /** The trader's `follow_up_default` setting, as read. */
+  followUpDefault: unknown
+}
+
+export interface UseFollowUpsResult {
+  queue: UseChatQueueResult
+  /** The running turn takes a message now. */
+  steers: boolean
+  /** The newest answer holds a card for the trader, so waiting messages wait for their answer. */
+  waitsOnCard: boolean
+  followUpDefault: FollowUpDefault
+  /** For the composer; undefined until the chat exists. */
+  onFollowUp: ((text: string, turn: ComposerTurn, followUp: FollowUp) => void) | undefined
+  /** Take a waiting message back into the composer once the server has deleted it. */
+  onEdit: (item: QueuedMessage) => void
+}
+
+export function useFollowUps({
+  conversationId,
+  running,
+  messages,
+  reopen,
+  tradingEnabled,
+  effort,
+  followUpDefault,
+}: UseFollowUpsOptions): UseFollowUpsResult {
+  const queue = useChatQueue({ conversationId, running, messages, reopen })
+  const { followUp, remove } = queue
+
+  const onFollowUp = useCallback(
+    (text: string, turn: ComposerTurn, choice: FollowUp) =>
+      followUp(
+        text,
+        {
+          ...(turn.webSearch ? {} : { web_search: false as const }),
+          trading_enabled: tradingEnabled,
+          reasoning_effort: effort === 'off' ? null : effort,
+        },
+        choice,
+        turn.attachments
+      ),
+    [effort, followUp, tradingEnabled]
+  )
+
+  const onEdit = useCallback(
+    (item: QueuedMessage) => remove(item, () => prefillComposer(item.content)),
+    [remove]
+  )
+
+  const waitsOnCard = waitsOnTrader(messages)
+  return {
+    queue,
+    steers: running && !waitsOnCard,
+    waitsOnCard,
+    followUpDefault: parseFollowUpDefault(followUpDefault),
+    onFollowUp: conversationId === null ? undefined : onFollowUp,
+    onEdit,
+  }
+}

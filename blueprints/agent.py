@@ -3380,7 +3380,15 @@ def list_conversations():
 
     rows = agent_db.list_conversations(username, surface=surface, limit=limit, of_bot=of_bot)
     running = live_turns.running_ids(username)
-    return _ok({"data": [{**row, "running": row["id"] in running} for row in rows]})
+    queued = agent_db.queued_counts(row["id"] for row in rows)
+    return _ok(
+        {
+            "data": [
+                {**row, "running": row["id"] in running, "queued": queued.get(row["id"], 0)}
+                for row in rows
+            ]
+        }
+    )
 
 
 @agent_bp.route("/api/conversations/<int:conversation_id>/model", methods=["PUT"])
@@ -4691,8 +4699,8 @@ def _follow_up(
         admission = follow_ups.admit(
             follow_up,
             can_steer=can_steer,
-            steers_images=steers_images,
-            carries_images=agent_attachments.has_image(files),
+            steers_files=steers_images and all(item.kind == "image" for item in files),
+            carries_files=bool(files),
             waits_on_person=turn.waits_on_person,
         )
         held = admission.held or (
@@ -4708,10 +4716,20 @@ def _follow_up(
     started = (
         action == follow_ups.QUEUE
         and not live_turns.busy(conversation_id, username)
+        and not _answer_awaited(conversation_id, username)
         and _drain_queue(conversation_id, username)
     )
     agent_events.queue_changed(conversation_id)
     return _FollowedUp(action, held, started, agent_db.list_queued(conversation_id))
+
+
+def _answer_awaited(conversation_id: int, username: str) -> bool:
+    """Whether the turn that just ended waits on the trader: it paused for approval or asked.
+
+    Their next message answers it, so a waiting one is not sent as that answer.
+    """
+    turn = live_turns.following(conversation_id, username)
+    return turn is not None and (turn.paused or turn.asked)
 
 
 def _steer_group(
@@ -6469,10 +6487,10 @@ def _admit_busy_send(conversation_id: int, username: str, body: dict) -> Respons
     """A message a page sent as a new turn while one runs there: steered or queued, 202.
 
     A second tab, or a page that missed the turn starting, gets what the
-    composer would have done with ``follow_up`` (steer, when it names none),
-    never a second turn beside the first.
+    composer would have done with ``follow_up`` (the trader's default, when it
+    names none), never a second turn beside the first.
     """
-    follow_up = follow_ups.parse(body.get("follow_up"), follow_ups.DEFAULT_FOLLOW_UP)
+    follow_up = follow_ups.parse(body.get("follow_up"), agent_settings.get_follow_up_default())
     if follow_up is None:
         return _error(f"follow_up must be one of: {', '.join(follow_ups.FOLLOW_UPS)}", 400)
     item, refusal = _queue_from_body(conversation_id, username, body)
