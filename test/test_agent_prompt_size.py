@@ -113,6 +113,7 @@ SPEC_SENTENCES = {
     "strategy_gen": "Never starts it.",
     "openscript_gen": "Never compiles or runs it.",
     "flow_gen": "import a valid one as an inactive workflow.",
+    "backtest": "Never places an order.",
 }
 
 
