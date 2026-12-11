@@ -2555,6 +2555,8 @@ export async function createBot(values: BotValues): Promise<Bot> {
 }
 
 /** Change the fields `values` names; the rest stay. */
+export function updateBot(ref: number, values: BotValues): Promise<Bot>
+export function updateBot(ref: BotRef, values: BotValues): Promise<AnyBot>
 export async function updateBot(ref: BotRef, values: BotValues): Promise<AnyBot> {
   const response = await webClient.patch<{ data: AnyBot }>(`${AGENT_API_BASE}/bots/${ref}`, values)
   return response.data.data
