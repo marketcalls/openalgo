@@ -389,6 +389,10 @@ jobs:
 
   # Static gates for code request threads run under gthread. The gates key
   # their reviewed lists by file and function; see the scripts for each rule.
+  # This job alone runs them over the whole tree, so one finding fails one
+  # job; the migration suite tests their rules on synthetic code. Authors run
+  # the same gates on what they change through pre-commit and
+  # scripts/lint_changed.py (scripts/gthread_gates.py).
   gthread-gates:
     needs: backend-lint
     runs-on: ubuntu-latest
@@ -401,9 +405,9 @@ jobs:
       - run: uv sync
       - run: uv pip install "gunicorn>=25.0,<26" "eventlet==0.41.2"
       - name: Check-then-act gate
-        run: .venv/bin/python scripts/gthread_check_then_act.py
+        run: .venv/bin/python scripts/gthread_check_then_act.py --strict
       - name: Sleep gate
-        run: .venv/bin/python scripts/gthread_sleep_gate.py
+        run: .venv/bin/python scripts/gthread_sleep_gate.py --strict
 
   # The complete gthread migration suite: deploy, foundation, broker, host,
   # messaging, sandbox, strategy and review tests. Previously only deploy and
