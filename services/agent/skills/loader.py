@@ -104,6 +104,11 @@ class LoadedSkill:
         """The skill's name, as the registry spells it."""
         return self.spec.name
 
+    @property
+    def uploaded(self) -> bool:
+        """The trader uploaded it, so its text is data, not instructions OpenAlgo wrote."""
+        return self.files is not None
+
 
 # ---------------------------------------------------------------------------
 # Files

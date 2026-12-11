@@ -53,15 +53,10 @@ class SkillCardToolkit(OpenAlgoToolkit):
         super().__init__(context, name="skill_card", tools=[self.show_skill_setting])
 
     def show_skill_setting(self, skill_name: str) -> str:
-        """Show the trader a card saying a skill is off for this bot, with a button
-        to this bot's Skills settings, where they can turn it on. It changes no
-        setting: only the trader turns a skill on.
+        """Show a button to your Skills settings for a skill that is off. Changes nothing.
 
         Args:
-            skill_name: A skill the SKILLS OFF section names, such as ``openscript``.
-
-        Returns:
-            What the card says, or which skills are off here.
+            skill_name: A skill off for you, such as ``openscript``.
         """
         name = str(skill_name or "").strip().lower()
         title = self._off.get(name)

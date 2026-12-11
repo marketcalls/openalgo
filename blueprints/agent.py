@@ -4517,7 +4517,8 @@ def routine_webhook(token: str):
 
     An oversized body is refused from its declared length before it is read.
     The answer never waits for the run: 202 when it will start, 200 for a
-    delivery already taken, 409 or 429 when it was skipped.
+    delivery already taken, 409 when it was skipped or the routine is paused,
+    429 past a limit.
     """
     declared = request.content_length
     if declared is not None and declared > routine_triggers.MAX_BODY_BYTES:
@@ -6897,6 +6898,7 @@ def _start_chat_turn(
             viz_sink=viz_sink,
             web_search=web_search,
         ),
+        trades_alone=allowance is not None,
     )
     context = replace(context, turn_origin=origin)
     quick = (
@@ -7133,12 +7135,18 @@ class _TurnBot:
     #: The turn is the bot setting itself up (:mod:`services.agent.bot_setup`).
     setup: bool = False
 
-    def scoped(self, context: ToolContext) -> ToolContext:
-        """``context`` narrowed to the bot, and marked when the bot is setting itself up."""
-        return replace(bots.scoped(context, self.bot), bot_setup=self.setup)
+    def scoped(self, context: ToolContext, *, trades_alone: bool) -> ToolContext:
+        """``context`` narrowed to the bot, and marked when the bot is setting itself up.
+
+        SECURITY: a run that places orders without asking (``trades_alone``) is
+        offered no uploaded skill.
+        """
+        return replace(
+            bots.scoped(context, self.bot, trades_alone=trades_alone), bot_setup=self.setup
+        )
 
     def sections(
-        self, conversation_id: int | None, *, trades_alone: bool = False
+        self, conversation_id: int | None, *, trades_alone: bool
     ) -> tuple[prompts.PromptSection, ...]:
         """The bot's sections of this turn's prompt, held steady while the chat is active.
 
@@ -7516,6 +7524,7 @@ def _backup_run(
             viz_sink=viz_sink,
             web_search=ask.web_search,
         ),
+        trades_alone=ask.allowance is not None,
     )
     context = replace(context, turn_origin=ask.origin)
     history = backup_model.history_section(conversation_id, before=before)
@@ -7705,6 +7714,7 @@ def _engine_chat_turn(
             _operator_words(ask.message, ask.origin, conversation_id),
             web_search=ask.web_search,
         ),
+        trades_alone=ask.allowance is not None,
     )
     context = replace(context, turn_origin=ask.origin)
     quick = (
@@ -7928,6 +7938,7 @@ def _resume_paused_run(
             viz_sink=viz_sink,
             web_search=web_search,
         ),
+        trades_alone=unattended is not None and unattended.allowance is not None,
     )
     context = replace(
         context, paper=context.paper or stored.paper, turn_origin=last_user.get("origin")

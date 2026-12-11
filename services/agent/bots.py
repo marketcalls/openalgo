@@ -205,16 +205,19 @@ def may_use(bot: Bot, toolkit: str) -> bool:
     return bot.toolkits is None or toolkit in bot.toolkits
 
 
-def scoped(context: ToolContext, bot: Bot) -> ToolContext:
+def scoped(context: ToolContext, bot: Bot, *, trades_alone: bool = False) -> ToolContext:
     """``context`` narrowed to what ``bot`` may use.
 
     The web and connector switches go off with their toolkits, which also keeps
     their prompt sections and an engine's own web tools out of the run. A paper
     bot's run is a paper run, and never the other way round.
+
+    SECURITY: a run that places orders without asking (``trades_alone``) is
+    offered no uploaded skill.
     """
     from services.agent.skills import catalog
 
-    skills = catalog.for_run(bot.skills, context.surface)
+    skills = catalog.for_run(bot.skills, context.surface, uploaded=not trades_alone)
     brought = (
         skills.toolkits
         | ({SKILLS_TOOLKIT} if skills.on else frozenset())

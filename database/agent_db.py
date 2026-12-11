@@ -637,7 +637,9 @@ class AgCheckBack(Base):
     also sent to. ``sent`` keeps how each of them took it. The trader may pause a
     pending row (``paused``) and resume it (``pending`` again); one that came due
     while paused starts on the next tick, and ``resumed_at`` is when it was
-    resumed, so its lateness counts from then.
+    resumed, so its lateness counts from then. Its bot's automations switch and
+    Pause all hold a pending row the same way, and turning them back on sets
+    ``resumed_at`` too.
     """
 
     __tablename__ = "ag_check_back"
@@ -3227,6 +3229,7 @@ def update_bot(
             db_session.query(AgRoutine).filter_by(
                 bot_id=bot_id, user_id=user_id, enabled=True
             ).update({AgRoutine.due_from: row.updated_at}, synchronize_session=False)
+            _held_check_backs_resumed(AgCheckBack.bot_id == bot_id)
         after = bot_to_dict(row)
         if journal is not None:
             changes = journal(before, after)
@@ -4270,8 +4273,10 @@ class DueCheckBack:
     watch_id: int | None = None
     #: What a fired watch saw, put before its note in the opening.
     seen: str = ""
-    #: When the trader last resumed it after a pause; None when never paused.
+    #: When the trader last resumed it after a pause, or turned its bot's
+    #: automations back on; None when never held.
     resumed_at: datetime | None = None
+    bot_id: int | None = None
 
     @property
     def late_from(self) -> datetime:
@@ -4287,6 +4292,7 @@ def due_check_backs(now: datetime, limit: int = 20) -> list[DueCheckBack]:
             .filter(
                 AgCheckBack.status == "pending",
                 func.coalesce(AgCheckBack.retry_at, AgCheckBack.due_at) <= now,
+                _automations_on(AgCheckBack.bot_id),
             )
             .order_by(AgCheckBack.due_at, AgCheckBack.id)
             .limit(limit)
@@ -4308,6 +4314,7 @@ def due_check_backs(now: datetime, limit: int = 20) -> list[DueCheckBack]:
             watch_id=row.watch_id,
             seen=seen.get(row.watch_id, "") if row.watch_id is not None else "",
             resumed_at=row.resumed_at,
+            bot_id=row.bot_id,
         )
         for row in rows
     ]
@@ -4517,6 +4524,21 @@ def cancel_watch(watch_id: int, conversation_id: int, user_id: str) -> tuple[boo
         return False, "Could not cancel the watch"
 
 
+def watch_of(watch_id: int, user_id: str) -> dict | None:
+    """One of the trader's watches as it stands now; None when there is none or the read failed."""
+    try:
+        row = (
+            db_session.query(AgWatch)
+            .filter(AgWatch.id == watch_id, AgWatch.user_id == user_id)
+            .first()
+        )
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read watch %s", watch_id)
+        return None
+    return watch_to_dict(row) if row is not None else None
+
+
 def set_watch_paused(watch_id: int, user_id: str, paused: bool) -> tuple[dict | None, str | None]:
     """Pause a watch, which is then not checked, or resume a paused one, with a compare-and-set.
 
@@ -4587,8 +4609,9 @@ class ActiveWatch:
 
 
 def active_watches(now: datetime) -> list[ActiveWatch]:
-    """Every price watch still watching and not past its end, oldest first."""
-    return _watching(now, AgWatch.orderid.is_(None))
+    """Every price watch still watching, not past its end and not held by its bot's
+    automations or Pause all, oldest first."""
+    return _watching(now, AgWatch.orderid.is_(None), only_switched_on=True)
 
 
 def order_watches(user_id: str, orderid: str, now: datetime) -> list[ActiveWatch]:
@@ -4596,8 +4619,9 @@ def order_watches(user_id: str, orderid: str, now: datetime) -> list[ActiveWatch
     return _watching(now, AgWatch.user_id == user_id, AgWatch.orderid == orderid)
 
 
-def watched_orders(now: datetime) -> list[WatchedOrder]:
-    """Each order a watch still waits on."""
+def watched_orders(now: datetime, one: tuple[str, str] | None = None) -> list[WatchedOrder]:
+    """Each order a watch still waits on; only the trader's order ``one`` names when given."""
+    only = () if one is None else (AgWatch.user_id == one[0], AgWatch.orderid == one[1])
     try:
         rows = (
             db_session.query(AgWatch.user_id, AgWatch.orderid, AgWatch.paper)
@@ -4605,6 +4629,7 @@ def watched_orders(now: datetime) -> list[WatchedOrder]:
                 AgWatch.status == "watching",
                 AgWatch.expires_at > now,
                 AgWatch.orderid.is_not(None),
+                *only,
             )
             .distinct()
             .all()
@@ -4616,11 +4641,12 @@ def watched_orders(now: datetime) -> list[WatchedOrder]:
     return sorted(WatchedOrder(str(row.user_id), str(row.orderid), bool(row.paper)) for row in rows)
 
 
-def _watching(now: datetime, *criteria: Any) -> list[ActiveWatch]:
+def _watching(now: datetime, *criteria: Any, only_switched_on: bool = False) -> list[ActiveWatch]:
     try:
+        switched = (_automations_on(AgWatch.bot_id),) if only_switched_on else ()
         rows = (
             db_session.query(AgWatch)
-            .filter(AgWatch.status == "watching", AgWatch.expires_at > now, *criteria)
+            .filter(AgWatch.status == "watching", AgWatch.expires_at > now, *criteria, *switched)
             .order_by(AgWatch.id)
             .all()
         )
@@ -4813,30 +4839,9 @@ def open_inbox_item(
     An item of a run's own chat carries the run's routine, so deleting the
     routine settles it.
     """
-    if item.kind not in INBOX_KINDS:
-        raise ValueError(f"Unknown inbox kind {item.kind!r}")
+    _known_kind(item)
     try:
-        routine_id = item.routine_id
-        if routine_id is None and conversation_id is not None:
-            chat = db_session.get(AgConversation, conversation_id)
-            if chat is not None and chat.kind == "run":
-                routine_id = chat.routine_id
-        row = AgInbox(
-            user_id=user_id,
-            bot_id=bot_id,
-            conversation_id=conversation_id,
-            kind=item.kind,
-            origin=item.origin,
-            subject=item.subject[:200],
-            text=item.text,
-            link=item.link[:200] if item.link else None,
-            state=INBOX_OPEN,
-            card=dict(item.card) if item.card is not None else None,
-            run_id=item.run_id[:64] if item.run_id else None,
-            request_id=item.request_id[:64] if item.request_id else None,
-            routine_id=routine_id,
-            expires_at=item.expires_at,
-        )
+        row = _inbox_row(user_id, bot_id, conversation_id, item)
         db_session.add(row)
         db_session.flush()
         _prune_settled(user_id)
@@ -4846,6 +4851,69 @@ def open_inbox_item(
         db_session.rollback()
         logger.exception("Could not store an inbox item")
         return None
+
+
+def _known_kind(item: NewInboxItem) -> None:
+    if item.kind not in INBOX_KINDS:
+        raise ValueError(f"Unknown inbox kind {item.kind!r}")
+
+
+def _inbox_row(
+    user_id: str, bot_id: int | None, conversation_id: int | None, item: NewInboxItem
+) -> AgInbox:
+    routine_id = item.routine_id
+    if routine_id is None and conversation_id is not None:
+        chat = db_session.get(AgConversation, conversation_id)
+        if chat is not None and chat.kind == "run":
+            routine_id = chat.routine_id
+    return AgInbox(
+        user_id=user_id,
+        bot_id=bot_id,
+        conversation_id=conversation_id,
+        kind=item.kind,
+        origin=item.origin,
+        subject=item.subject[:200],
+        text=item.text,
+        link=item.link[:200] if item.link else None,
+        state=INBOX_OPEN,
+        card=dict(item.card) if item.card is not None else None,
+        run_id=item.run_id[:64] if item.run_id else None,
+        request_id=item.request_id[:64] if item.request_id else None,
+        routine_id=routine_id,
+        expires_at=item.expires_at,
+    )
+
+
+def claim_setting(
+    key: str, value: str, item: tuple[str, NewInboxItem] | None = None
+) -> tuple[bool, int | None]:
+    """Write setting ``key`` once, and the trader's Inbox ``item`` in the same commit.
+
+    Only the writer that inserts the row claims it; a write that fails stores
+    neither, so the next writer can still claim it.
+
+    Returns:
+        ``(claimed, item id)``: ``(False, None)`` when another writer claimed it first.
+
+    Raises:
+        SQLAlchemyError: The write failed for another reason.
+    """
+    if item is not None:
+        _known_kind(item[1])
+    try:
+        db_session.add(AgSetting(key=key, value=value))
+        row = None if item is None else _inbox_row(item[0], None, None, item[1])
+        if row is not None:
+            db_session.add(row)
+        db_session.commit()
+    except IntegrityError:
+        db_session.rollback()
+        return False, None
+    except Exception:
+        db_session.rollback()
+        raise
+    _settings_cache.invalidate(key)
+    return True, None if row is None else int(row.id)
 
 
 def refresh_failure_item(
@@ -5641,15 +5709,40 @@ def _running_bot() -> Any:
     Raises:
         SQLAlchemyError: A switch could not be read.
     """
+    return _automations_on(AgRoutine.bot_id, AgBot.archived.is_(False))
+
+
+def _automations_on(bot_column: Any, *bot_criteria: Any) -> Any:
+    """Rows whose bot, matching ``bot_criteria``, has its automations on; none under Pause all.
+
+    Raises:
+        SQLAlchemyError: A switch could not be read.
+    """
     if _switch_now(SETTING_AUTOMATIONS_PAUSED, False):
         return false()
-    switched_on = db_session.query(AgBot.id).filter(
-        AgBot.archived.is_(False), AgBot.automations_on.is_(True)
-    )
-    own = AgRoutine.bot_id.in_(switched_on)
+    switched_on = db_session.query(AgBot.id).filter(AgBot.automations_on.is_(True), *bot_criteria)
+    own = bot_column.in_(switched_on)
     if _switch_now(SETTING_BUILTIN_BOT_AUTOMATIONS, True):
-        return or_(AgRoutine.bot_id.is_(None), own)
+        return or_(bot_column.is_(None), own)
     return own
+
+
+def bot_automations_on(bot_id: int | None) -> bool:
+    """Whether bot ``bot_id``'s work may start now; False when a switch cannot be read."""
+    try:
+        return automations_on_now(bot_id)
+    except SQLAlchemyError:
+        db_session.rollback()
+        logger.exception("Could not read the automation switches of bot %s", bot_id)
+        return False
+
+
+def _held_check_backs_resumed(*criteria: Any) -> None:
+    """Count the lateness of check-backs a switch held from now, so none is missed for it."""
+    now = utcnow()
+    db_session.query(AgCheckBack).filter(
+        AgCheckBack.status == "pending", AgCheckBack.due_at <= now, *criteria
+    ).update({AgCheckBack.resumed_at: now}, synchronize_session=False)
 
 
 def automations_on_now(bot_id: int | None) -> bool:
@@ -5691,6 +5784,7 @@ def set_builtin_automations(user_id: str, on: bool) -> bool:
     """
     try:
         if on and not builtin_automations_on():
+            _held_check_backs_resumed(AgCheckBack.user_id == user_id, AgCheckBack.bot_id.is_(None))
             _due_from_now(AgRoutine.user_id == user_id, AgRoutine.bot_id.is_(None))
     except Exception:
         db_session.rollback()
@@ -5707,6 +5801,7 @@ def set_automations_paused(paused: bool) -> bool:
     """
     try:
         if not paused and automations_paused():
+            _held_check_backs_resumed()
             _due_from_now()
     except Exception:
         db_session.rollback()

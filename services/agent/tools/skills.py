@@ -247,23 +247,30 @@ class SkillsToolkit(OpenAlgoToolkit):
                 )
             measured = len(dumps_capped(payload, limit=sys.maxsize))
             if measured <= budget or size <= 1:
-                return self._result(tool, payload)
+                return self._result(tool, payload, uploaded=skill.uploaded)
             # Shrink in proportion to the overshoot, and always by at least one
             # character, so the loop ends.
             size = max(1, min(size - 1, int(size * budget / measured * 0.95)))
 
-    def _result(self, tool: str, payload: Any) -> str:
+    def _result(self, tool: str, payload: Any, *, uploaded: bool = False) -> str:
         """Serialise a payload and label it as data for the model.
 
         Skill text is written by the repository's owner, but it is still text
         the model did not write, so it crosses the same boundary as any tool
-        result.
+        result. SECURITY: an uploaded skill's page is labelled operator-supplied,
+        as an attachment is: the trader uploaded it and did not necessarily
+        write it.
 
         Args:
             tool: The tool name, written into the block's opening tag.
             payload: The result to return.
+            uploaded: The page is an uploaded skill's.
 
         Returns:
             A ``<tool_result>`` block wrapping the capped JSON.
         """
-        return wrap_tool_result(tool, dumps_capped(payload, SKILL_RESULT_CHARS))
+        return wrap_tool_result(
+            tool,
+            dumps_capped(payload, SKILL_RESULT_CHARS),
+            trust="operator-supplied" if uploaded else None,
+        )

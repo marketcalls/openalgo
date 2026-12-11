@@ -250,11 +250,18 @@ class TestAStoredSkill:
         bots.set_skills(None, USER, ["option-plan"])
         on = context(bots.builtin())
         (listed,) = [s for s in builder.skill_prompt_sections(on) if s.key == "skills"]
-        assert "- option-plan: Use when planning an options trade." in listed.body
+        assert (
+            '- option-plan: <attachment name="option-plan" trust="operator-supplied">\n'
+            "Use when planning an options trade.\n</attachment>"
+        ) in listed.body
         assert "cannot run any script" in listed.body
         (toolkit,) = agent_tools.build_toolkits(on, only={"skills"})
         assert isinstance(toolkit, SkillsToolkit)
-        instructions = payload(toolkit.get_skill_instructions("option-plan"))
+        read = toolkit.get_skill_instructions("option-plan")
+        assert read.startswith(
+            '<tool_result tool="get_skill_instructions" trust="operator-supplied">'
+        )
+        instructions = payload(read)
         assert instructions["ok"] is True
         assert "Size from the stop first." in instructions["content"]
         assert instructions["references"] == ["reference/greeks.md"]

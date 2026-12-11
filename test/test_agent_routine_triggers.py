@@ -296,7 +296,7 @@ class TestWebhookCalls:
         agent_db.update_routine(routine, USER, {"enabled": False})
 
         assert post(routes, token, {"a": 1}) == (
-            200,
+            409,
             {"status": "paused", "message": routine_calls.PAUSED},
         )
         assert runs(routine) == []

@@ -7,8 +7,9 @@ for a bot. A new install is asked nothing.
 
 The first of the upgrade script and the app's start to run decides, once: it
 claims :data:`agent_db.SETTING_SKILLS_OFFER` by inserting its row, which only
-one writer can do, and only that writer opens the item. So the item is made at
-most once, and answering it, either way, never brings it back.
+one writer can do, and opens the item in the same commit. So the item is made
+at most once, a write that fails leaves the decision to the next start, and
+answering it, either way, never brings it back.
 """
 
 from __future__ import annotations
@@ -16,8 +17,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
-
-from sqlalchemy.exc import IntegrityError
 
 from database import agent_db
 from services.agent import bots
@@ -37,19 +36,6 @@ def titles() -> str:
     """The shipped skills by title, as the item names them: ``OpenScript and Flow``."""
     names = [spec.title or spec.name for spec in registry.SKILLS]
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
-
-
-def _claim(value: str) -> bool:
-    """Write the marker once: True only for the writer that wrote it."""
-    session = agent_db.db_session
-    try:
-        session.add(agent_db.AgSetting(key=agent_db.SETTING_SKILLS_OFFER, value=value))
-        session.commit()
-    except IntegrityError:
-        session.rollback()
-        return False
-    agent_db._settings_cache.invalidate(agent_db.SETTING_SKILLS_OFFER)
-    return True
 
 
 def _user_in_use() -> str | None:
@@ -72,31 +58,32 @@ def settle_install() -> int | None:
         if agent_db.get_setting(agent_db.SETTING_SKILLS_OFFER) is not None:
             return None
         user_id = _user_in_use()
-        if not _claim(OFFERED if user_id else FRESH) or user_id is None:
-            return None
-        return agent_db.open_inbox_item(
-            user_id,
-            None,
-            None,
-            agent_db.NewInboxItem(
-                kind=KIND,
-                origin="setup",
-                subject=SUBJECT,
-                text=f"{SUBJECT}. Turn on {titles()} for a bot?",
-                link="/agent?settings=skills",
-                card={
-                    "offer": "skills",
-                    "skills": [
-                        {"name": spec.name, "title": spec.title or spec.name}
-                        for spec in registry.SKILLS
-                    ],
-                },
-            ),
+        _claimed, item_id = agent_db.claim_setting(
+            agent_db.SETTING_SKILLS_OFFER,
+            OFFERED if user_id else FRESH,
+            None if user_id is None else (user_id, _item()),
         )
+        return item_id
     except Exception:
         agent_db.db_session.rollback()
         logger.exception("Could not decide whether to ask about skills on this install")
         return None
+
+
+def _item() -> agent_db.NewInboxItem:
+    return agent_db.NewInboxItem(
+        kind=KIND,
+        origin="setup",
+        subject=SUBJECT,
+        text=f"{SUBJECT}. Turn on {titles()} for a bot?",
+        link="/agent?settings=skills",
+        card={
+            "offer": "skills",
+            "skills": [
+                {"name": spec.name, "title": spec.title or spec.name} for spec in registry.SKILLS
+            ],
+        },
+    )
 
 
 @dataclass(frozen=True)

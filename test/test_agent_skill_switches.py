@@ -247,7 +247,7 @@ class TestBuiltInBotAndChart:
         off = bots.scoped(asked(SURFACE_CHART), bots.builtin())
         assert "skills" not in sections(off)
         assert not SKILL_TOOLS & set(api_tools(off))
-        assert sections(off)[OFF_KEY].body.startswith("These skills are off for you: openscript.")
+        assert sections(off)[OFF_KEY].body.startswith("Off for you: openscript.")
 
         bots.set_skills(None, USER, ["openscript", "flow-builder"])
         on = bots.scoped(asked(SURFACE_CHART), bots.builtin())
@@ -398,6 +398,31 @@ class TestTheUpgradeAsksOnce:
         assert row["bot_id"] is None
         assert [skill["name"] for skill in row["card"]["skills"]] == ["openscript", "flow-builder"]
         assert bots.builtin().skills == frozenset()
+        assert agent_db.get_setting(agent_db.SETTING_SKILLS_OFFER) == offer.OFFERED
+
+    def test_an_item_that_could_not_be_stored_is_offered_at_the_next_start(self) -> None:
+        from sqlalchemy import event
+
+        from services.agent.skills import offer
+
+        self.used_before()
+        failed: list[bool] = []
+
+        def fail_once(*_args: object) -> None:
+            if not failed:
+                failed.append(True)
+                raise RuntimeError("the disk is full")
+
+        event.listen(agent_db.AgInbox, "before_insert", fail_once)
+        try:
+            assert offer.settle_install() is None
+        finally:
+            event.remove(agent_db.AgInbox, "before_insert", fail_once)
+
+        assert failed == [True]
+        assert agent_db.get_setting(agent_db.SETTING_SKILLS_OFFER) is None
+        assert offer.settle_install() is not None
+        assert len(item_rows()) == 1
         assert agent_db.get_setting(agent_db.SETTING_SKILLS_OFFER) == offer.OFFERED
 
     def test_a_fresh_install_gets_no_item(self) -> None:

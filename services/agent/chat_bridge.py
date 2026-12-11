@@ -36,6 +36,7 @@ from services.agent.unattended import (
     ChannelTurnStarter,
     FollowedTurn,
 )
+from utils.config import build_external_url
 from utils.db_sessions import session_cleanup
 from utils.logging import get_logger
 from utils.runtime import spawn_background
@@ -53,6 +54,8 @@ NOT_CONNECTED = "OpenAlgo is still starting. Send it again in a moment."
 NO_ANSWER = "The bot ended without an answer."
 FAILED = "OpenAlgo could not answer this message. Try again in a moment."
 PAUSED_HERE = "{bot} is paused here. Turn it back on in OpenAlgo, Agent settings, Chat apps."
+OFF_HERE = "{app} is off for {bot}, so this request waits in OpenAlgo: {url}"
+APP_NAMES = {"telegram": "Telegram", "whatsapp": "WhatsApp"}
 ASKS = "Your bot asks to:\n{what}\n\nApprove it?"
 LACKS = (
     "Your bot asks to:\n{what}\n\nIt lacks {missing}, so it cannot be approved. "
@@ -121,6 +124,19 @@ class _Paused:
 def paused_here(bot_name: str) -> str:
     """The one line a message to a pairing switched off gets."""
     return PAUSED_HERE.format(bot=bot_name)
+
+
+def off_here(link: dict[str, Any], token: str) -> str:
+    """The one line an Approve or Deny pressed in a pairing switched off gets: where its
+    request waits, its chat when the request is still held, else the Inbox."""
+    user_id = str(link["user_id"])
+    waiting = channel_approvals.peek(token, user_id)
+    path = "/agent/inbox" if waiting is None else f"/agent/c/{waiting.conversation_id}"
+    return OFF_HERE.format(
+        app=APP_NAMES.get(str(link.get("kind")), "This chat app"),
+        bot=_name_of(link.get("bot_id"), user_id),
+        url=build_external_url(path),
+    )
 
 
 def _answers(link: dict[str, Any]) -> bool:
@@ -635,10 +651,11 @@ def decide(link: dict[str, Any], token: str, approve: bool, messenger: Messenger
     on. A paused API run is resumed, and followed to its answer. A refusal says
     why; one that may pass, such as a store that could not be read or a stream
     slot still taken, keeps the buttons for another press. A pairing switched off
-    answers nothing, so its request waits for OpenAlgo's own page.
+    answers no call: it says where the request waits in OpenAlgo, with a link, and
+    keeps the buttons.
     """
     if not _answers(link):
-        return paused_here(_name_of(link.get("bot_id"), str(link["user_id"])))
+        return off_here(link, token)
     waiting = channel_approvals.take(token, str(link["user_id"]))
     if waiting is None or (approve and not waiting.can_approve):
         return ENDED
