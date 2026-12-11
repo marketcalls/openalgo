@@ -129,7 +129,9 @@ export function AgentPanel({
         ? {
             chart: () => {
               const context = getChartContext()
-              return context ? { symbol: context.symbol, exchange: context.exchange } : null
+              return context
+                ? { symbol: context.symbol, exchange: context.exchange, interval: context.interval }
+                : null
             },
             mark: onMarkBacktest,
           }

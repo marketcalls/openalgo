@@ -601,4 +601,20 @@ describe('AgentPanel backtest card', () => {
     expect(await screen.findByText('Backtest: SupertrendLong')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Show trades on chart' })).not.toBeInTheDocument()
   })
+
+  it('offers no chart button when the chart shows the symbol at another interval', async () => {
+    replies = [card]
+    wrap(
+      <AgentPanel
+        getChartContext={() => context({ symbol: 'SBIN', interval: '5m' })}
+        onChartCommand={vi.fn()}
+        onMarkBacktest={vi.fn()}
+      />
+    )
+
+    await userEvent.type(box(), 'backtest a supertrend on SBIN{Enter}')
+
+    expect(await screen.findByText('Backtest: SupertrendLong')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Show trades on chart' })).not.toBeInTheDocument()
+  })
 })

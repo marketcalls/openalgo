@@ -194,15 +194,16 @@ export function readBacktest(spec: Record<string, unknown>): BacktestView | null
   }
 }
 
-/** Whether a backtest ran on the instrument a chart shows. */
+/** Whether a backtest ran on the instrument and interval a chart shows. */
 export function isOnChart(
-  view: Pick<BacktestView, 'symbol' | 'exchange'>,
-  chart: { symbol: string; exchange: string } | null
+  view: Pick<BacktestView, 'symbol' | 'exchange' | 'interval'>,
+  chart: { symbol: string; exchange: string; interval: string } | null
 ): boolean {
   if (!chart) return false
   return (
     view.symbol.toUpperCase() === chart.symbol.toUpperCase() &&
-    view.exchange.toUpperCase() === chart.exchange.toUpperCase()
+    view.exchange.toUpperCase() === chart.exchange.toUpperCase() &&
+    view.interval === chart.interval
   )
 }
 

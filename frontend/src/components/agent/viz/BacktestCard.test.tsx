@@ -131,7 +131,7 @@ describe('BacktestCard', () => {
     const mark = vi.fn(() => true)
     render(
       <BacktestOnChartContext.Provider
-        value={{ chart: () => ({ symbol: 'sbin', exchange: 'NSE' }), mark }}
+        value={{ chart: () => ({ symbol: 'sbin', exchange: 'NSE', interval: 'D' }), mark }}
       >
         <BacktestCard spec={BACKTEST_SPEC} />
       </BacktestOnChartContext.Provider>
@@ -150,7 +150,7 @@ describe('BacktestCard', () => {
   it('offers no chart button when the chart shows another symbol', () => {
     render(
       <BacktestOnChartContext.Provider
-        value={{ chart: () => ({ symbol: 'INFY', exchange: 'NSE' }), mark: vi.fn() }}
+        value={{ chart: () => ({ symbol: 'INFY', exchange: 'NSE', interval: 'D' }), mark: vi.fn() }}
       >
         <BacktestCard spec={BACKTEST_SPEC} />
       </BacktestOnChartContext.Provider>
