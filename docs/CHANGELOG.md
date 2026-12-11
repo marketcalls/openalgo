@@ -8,6 +8,53 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: the Inbox shows only what needs you, and routine results report into the bot's chat
+
+- **The Inbox is what waits on you.** An order or a call to approve, a save or
+  a routine's code to confirm, a connector action, a bot's question, a sign-in
+  a run waits on, a routine that could not run, and an engine its safety test
+  switched off. Nothing else lands there: what a routine, a watch or a
+  check-back found goes to the bot's chat.
+- **Answer it right there.** Approve or Reject with an optional note, pick an
+  answer to a question or write your own, or dismiss a failure once fixed. The
+  next item opens after each answer. The Inbox goes through the same checks as
+  the chat, so it refuses exactly what the chat would refuse, and an item
+  answered in the chat, on Telegram or WhatsApp, or settled by a routine
+  disappears from the Inbox by itself.
+- **One count that means "needs you now".** The Inbox count is what waits on
+  you, browser notifications fire only for those items, and the phone alerts
+  group "Bot reports" is now "Needs you". A routine that keeps failing tells
+  you once per streak, saying what to fix.
+- **After a restart.** An approval that was waiting when OpenAlgo stopped is
+  closed with "It expired when OpenAlgo restarted, so nothing was done. Ask the
+  bot again." rather than left looking answerable. Questions and failures stay.
+- **Routine results in the bot's chat.** Each run reports its answer once, as
+  a normal bot message with the routine's name, the time in IST and "See run"
+  to open the run itself. A webhook or event routine, or one that runs more
+  often than every 15 minutes, reports into its own "Results" chat. A report
+  never interrupts a reply being written: it waits and is written right after,
+  in order, and survives a restart.
+- **Quiet runs stay quiet.** A run whose last line is NOTHING NEW posts
+  nothing and notifies nobody; its card says "Checked, nothing new". A run
+  whose last line is NEEDS INPUT asks you a question you can answer from the
+  Inbox or the chat, and the bot reads your answer with the report.
+- **Also send to.** Each routine chooses Telegram, WhatsApp, Slack or Discord
+  for its results, among the channels you have set up. Routines get the
+  channels the old Bot reports group reached. Keys and tokens are masked
+  before anything leaves OpenAlgo, and a failed send shows on the routine's
+  card with the reason without counting as a failed run.
+- **Run history on the routine card.** Each run shows whether it reported,
+  found nothing new or could not be sent, with See run.
+- **The Trading page's panel too.** Orders, confirmations and questions from
+  the assistant beside the chart wait in the same Inbox. Open one there to go
+  straight to that conversation in the panel; an answer in either place clears
+  it in the other, and the reply goes on even with the panel closed. Routine
+  results never go to the panel.
+- **Engines ask too.** Claude Code and Codex can ask you questions with the
+  same card as an API model. The engine ends its turn on the question, nothing
+  else it tries in that turn runs, and your answer arrives as your next message
+  in the same session.
+
 ### Agent: Claude Code and Codex draw payoffs, stream live quotes, build cards, set up routines and save strategies
 
 - **Option charts on an engine.** On a chat answered by Claude Code or Codex,

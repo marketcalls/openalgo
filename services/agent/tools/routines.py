@@ -34,7 +34,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from database import agent_db
-from services.agent import events, routine_code, routine_kinds, routine_limits, routines
+from services.agent import events, inbox, routine_code, routine_kinds, routine_limits, routines
 from services.agent import routine_schedule as schedules
 from services.agent.journal import DAY_ZONE as IST
 from services.agent.prompts import wrap_tool_result
@@ -412,6 +412,7 @@ class RoutinesToolkit(OpenAlgoToolkit):
             _check_approved(RESUME_TOOL, *card)
         if action == "delete":
             agent_db.delete_routine(number, str(self.user_id))
+            inbox.routine_removed(number)
             events.routines_changed()
             return self._reply(f"Deleted routine #{number}.", tool)
         if action == "resume" and not approved and routines.places_orders_unasked(owned):

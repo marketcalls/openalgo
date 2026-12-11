@@ -1,5 +1,6 @@
 import type {
   ConfirmRequirement,
+  ReportChannel,
   Routine,
   RoutineBotRef,
   RoutineCalendarDay,
@@ -133,6 +134,59 @@ export function runLine(run: RoutineRun): string {
   const status =
     run.times > 1 ? `${RUN_STATUS[run.status]} ${run.times} times in a row` : RUN_STATUS[run.status]
   return `${status}, ${istWhen(run.scheduled_for)}${RUN_SOURCE[run.source]}`
+}
+
+/** What each "Also send to" channel is called. */
+export const CHANNEL_LABELS: Record<ReportChannel, string> = {
+  telegram: 'Telegram',
+  whatsapp: 'WhatsApp',
+  slack: 'Slack',
+  discord: 'Discord',
+}
+
+/** The channels, in the order they are offered. */
+export const REPORT_CHANNELS: readonly ReportChannel[] = [
+  'telegram',
+  'whatsapp',
+  'slack',
+  'discord',
+]
+
+const REPORT_WORDS: Record<NonNullable<RoutineRun['report']>, string | null> = {
+  quiet: 'Checked, nothing new',
+  held: 'Report waits for its chat to be free',
+  posted: 'Reported in the chat',
+  asked: 'Reported in the chat, with a question for you',
+  none: null,
+}
+
+/** How a run reported, and how each "Also send to" channel took it; empty for a run that has not. */
+export function reportLines(run: RoutineRun): { text: string; failed: boolean }[] {
+  const said = run.report ? REPORT_WORDS[run.report] : null
+  const lines = said ? [{ text: said, failed: false }] : []
+  for (const channel of REPORT_CHANNELS) {
+    const outcome = run.sent?.[channel]
+    if (outcome === undefined) continue
+    const label = CHANNEL_LABELS[channel]
+    lines.push(
+      outcome === 'delivered'
+        ? { text: `Sent to ${label}`, failed: false }
+        : { text: `Not sent to ${label}: ${outcome}`, failed: true }
+    )
+  }
+  return lines
+}
+
+/** Where a routine's results go, in words. */
+export function reportWords(routine: Routine): string[] {
+  const chosen = routine.options.send_to ?? []
+  const apart = routine.reports_apart || routine.options.report_to === 'results'
+  return [
+    apart ? 'Reports to its results chat' : "Reports to the bot's chat",
+    chosen.length > 0
+      ? `Also sends to ${chosen.map((channel) => CHANNEL_LABELS[channel]).join(', ')}`
+      : 'Sends nowhere else',
+  ]
 }
 
 /** A run that went wrong. */

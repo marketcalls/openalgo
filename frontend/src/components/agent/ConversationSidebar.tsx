@@ -301,7 +301,12 @@ export function ConversationSidebar({
       try {
         const detail = await getConversation(id, focus)
         if (openToken.current !== token) return
-        onSelect(id, hydrateMessages(detail.messages), detail.conversation, focus)
+        onSelect(
+          id,
+          hydrateMessages(detail.messages, detail.openRequests),
+          detail.conversation,
+          focus
+        )
       } catch (cause) {
         if (openToken.current !== token) return
         setOpenError(agentErrorMessage(cause, 'Could not open that conversation'))

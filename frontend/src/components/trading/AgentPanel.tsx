@@ -39,7 +39,12 @@
 import { useQuery } from '@tanstack/react-query'
 import { AlertCircle, Bot, SquarePen } from 'lucide-react'
 import { useCallback, useRef, useState } from 'react'
-import { agentQueryKeys, getSettings, type ReasoningEffort } from '@/api/agent'
+import {
+  agentQueryKeys,
+  type ConversationDetail,
+  getSettings,
+  type ReasoningEffort,
+} from '@/api/agent'
 import { AgentSetupGate, useAgentConfigured } from '@/components/agent/AgentSetupGate'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { Message } from '@/components/agent/Message'
@@ -47,6 +52,7 @@ import { ModelPicker } from '@/components/agent/ModelPicker'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { prefillComposer } from '@/lib/agent/composer'
+import { showStored, useAnsweredElsewhere, useOpenStored } from '@/lib/agent/storedThread'
 import type { AgentChartCommand } from '@/lib/agent/stream'
 import { useAgentStream } from '@/lib/agent/useAgentStream'
 import { useModelChoice } from '@/lib/agent/useModelChoice'
@@ -105,12 +111,21 @@ export interface AgentPanelProps {
    * question is about.
    */
   onCaptureChart?: () => Promise<File | null>
+  /** A stored conversation of this panel to open, as the Inbox's link asks; then `onOpened`. */
+  openConversation?: number | null
+  onOpened?: () => void
 }
 
 const ENGINE_ONLY =
   'Engines answer only in the Agent chat. To ask about charts here, add an API model and make it the default.'
 
-export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: AgentPanelProps) {
+export function AgentPanel({
+  getChartContext,
+  onChartCommand,
+  onCaptureChart,
+  openConversation = null,
+  onOpened,
+}: AgentPanelProps) {
   const { configured, loading, apiDefault } = useAgentConfigured()
   const threadRef = useRef<HTMLDivElement>(null)
 
@@ -131,7 +146,18 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
   const tradingEnabled = settings.data?.data.trading_enabled ?? false
   const showUsage = settings.data?.data.show_usage ?? false
 
-  const { messages, running, error, send, stop, confirm, reset } = useAgentStream({
+  const {
+    messages,
+    running,
+    error,
+    send,
+    stop,
+    confirm,
+    reset,
+    conversationId,
+    setConversation,
+    rejoin,
+  } = useAgentStream({
     surface: 'chart',
     modelId,
     reasoningEffort: effort === 'off' ? null : effort,
@@ -144,6 +170,18 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
   })
 
   usePinNewestQuestion(threadRef, messages)
+
+  const reopen = useCallback(
+    (id: number, detail: ConversationDetail) => showStored({ setConversation, rejoin }, id, detail),
+    [setConversation, rejoin]
+  )
+  useAnsweredElsewhere({ conversationId, messages, running, reopen })
+  const [openError, setOpenError] = useState<string | null>(null)
+  useOpenStored(openConversation, reopen, (failure) => {
+    setOpenError(failure)
+    onOpened?.()
+  })
+  const shownError = error ?? openError
 
   const handleSend = useCallback(
     (text: string, turn: ComposerTurn) => void send(text, turn),
@@ -227,10 +265,10 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
           </div>
 
           <div className="shrink-0 space-y-2 border-t border-border px-3 py-2.5">
-            {error && (
+            {shownError && (
               <Alert variant="destructive" className="py-2">
                 <AlertCircle className="h-4 w-4" aria-hidden />
-                <AlertDescription className="text-xs">{error}</AlertDescription>
+                <AlertDescription className="text-xs">{shownError}</AlertDescription>
               </Alert>
             )}
             {engineSetAside && (

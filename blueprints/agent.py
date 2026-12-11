@@ -99,6 +99,8 @@ from services.agent import (
     prompts,
     providers,
     quick_model,
+    report_delivery,
+    reports,
     routine_calendar,
     routine_calls,
     routine_limits,
@@ -3961,6 +3963,7 @@ def get_conversation(conversation_id: int):
         {
             "data": {**agent_db.conversation_to_dict(row, engine_kind), "running": running},
             "messages": messages,
+            "open_requests": agent_db.open_items_in(conversation_id, username),
         }
     )
 
@@ -3986,6 +3989,9 @@ def _routine_view(routine: dict, username: str) -> dict:
     while it is on. ``done`` marks a one-time routine that is off after its
     time, ``waiting`` one still on after its time whose run has yet to start,
     and ``runs_per_day`` is how often a scheduled one comes due on a day it runs.
+    ``reports_apart`` marks one whose results go to its own results chat
+    whatever it chose: a webhook or event routine, or one that runs more often
+    than every 15 minutes.
     """
     now = routines.utcnow()
     used = routine_limits.runs_today(routine["id"], now)
@@ -4001,6 +4007,7 @@ def _routine_view(routine: dict, username: str) -> dict:
         "done": routines.done(routine, now),
         "waiting": routines.waiting(routine, now),
         "runs_per_day": routines.runs_per_day(routine),
+        "reports_apart": reports.reports_apart(routine),
         "ai_runs_today": used,
         "last_run": newest[0] if newest else None,
     }
@@ -4057,6 +4064,16 @@ def list_bot_routines(bot_ref: str):
     if found is None:
         return _error("Could not read the routines", 500)
     return _ok({"data": [_routine_view(routine, username) for routine in found]})
+
+
+@agent_bp.route("/api/routines/send-to", methods=["GET"])
+@check_session_validity
+@_api_limit
+def routine_channels():
+    """The channels set up now, which a routine's "Also send to" may choose."""
+    if not _current_user():
+        return _error("Not authenticated", 401)
+    return _ok({"data": report_delivery.channels_set_up()})
 
 
 @agent_bp.route("/api/bots/<bot_ref>/routines", methods=["POST"])
@@ -4173,6 +4190,7 @@ def remove_routine(routine_id: int):
     if not done:
         missing = message == agent_db.ROUTINE_NOT_FOUND
         return _error(message or "Could not delete the routine", 404 if missing else 500)
+    inbox.routine_removed(routine_id)
     agent_events.routines_changed()
     return _ok()
 
@@ -4333,70 +4351,138 @@ def cancel_watch(conversation_id: int, watch_id: int):
 @check_session_validity
 @_api_limit
 def inbox_list():
-    """The trader's newest inbox lines, how many of all are unread, and the chats they are in."""
+    """What waits on the trader now, newest first, and how many items are open."""
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
     listed = agent_db.inbox_of(username)
     if listed is None:
         return _error("Could not read the inbox", 500)
-    return _ok(
-        {
-            "data": {
-                "rows": listed.rows,
-                "unread": listed.unread,
-                "unread_chats": listed.unread_chats,
-            }
-        }
-    )
+    return _ok({"data": {"rows": listed.rows, "count": listed.count}})
 
 
-def _line_ref(body: dict, key: str) -> tuple[int | None, bool]:
-    """``body[key]`` as an id; ``ok`` False when it is there and not one."""
-    value = body.get(key)
-    if value is None:
-        return None, True
-    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        return None, False
-    return value, True
-
-
-@agent_bp.route("/api/inbox/read", methods=["POST"])
+@agent_bp.route("/api/inbox/<int:item_id>/answer", methods=["POST"])
 @check_session_validity
 @_api_limit
-def inbox_read():
-    """Mark read one line (``id``), a chat's lines (``conversation_id``), or with neither, all."""
+def inbox_answer(item_id: int):
+    """Answer an item in place, through the same gate and path as the chat.
+
+    Body: ``{"decision": "approve" | "reject", "note"?: str}`` for an approval;
+    ``{"text": str, "trading_enabled"?: bool}`` for a question, the trader's
+    answer as the chat's question card writes it. 404 for an item not the
+    trader's, 409 for one already settled or an approval that lacks an
+    argument, 503 when the items could not be read.
+    """
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
     body, error = _json_body()
     if error:
         return error
-    line_id, line_ok = _line_ref(body, "id")
-    conversation_id, chat_ok = _line_ref(body, "conversation_id")
-    if not (line_ok and chat_ok):
-        return _error("'id' and 'conversation_id' are ids when given", 400)
-    changed = agent_db.read_inbox(username, line_id=line_id, conversation_id=conversation_id)
-    if changed is None:
-        return _error("Could not mark the inbox read", 500)
-    if changed:
-        agent_events.inbox_changed()
-    return _ok({"data": {"read": changed}})
+    note = body.get("note")
+    if note is not None and not isinstance(note, str):
+        return _error("note must be text", 400, {"kind": "input"})
+    try:
+        item = inbox.check(username, item_id)
+        if item["kind"] == "approval":
+            decision = body.get("decision")
+            if decision not in ("approve", "reject"):
+                return _error('decision must be "approve" or "reject"', 400, {"kind": "input"})
+            inbox.check(username, item_id, approve=decision == "approve")
+            return _answer_approval(username, item, decision == "approve", note)
+        if item["kind"] == "question":
+            text = body.get("text")
+            if not isinstance(text, str) or not text.strip():
+                return _error("text is the answer, and it is required", 400, {"kind": "input"})
+            if len(text) > MAX_MESSAGE_CHARS:
+                return _error(f"An answer may be at most {MAX_MESSAGE_CHARS} characters", 400)
+            return _answer_question(username, item, text.strip(), body.get("trading_enabled"))
+    except inbox.Refused as refused:
+        return _error(refused.message, refused.status, {"kind": "input"})
+    return _error(inbox.NOT_ANSWERED_HERE, 409, {"kind": "input"})
 
 
-@agent_bp.route("/api/inbox/<int:line_id>", methods=["DELETE"])
+def _answer_approval(username: str, item: dict, approve: bool, note: str | None):
+    card = item.get("card") or {}
+    if card.get("source") == "engine":
+        inbox.answer_engine(
+            username, str(item["run_id"]), str(item["request_id"]), allow=approve, note=note
+        )
+        return _ok({"data": {"settled": True}})
+    body = {
+        "run_id": item["run_id"],
+        "session_id": card.get("session_id"),
+        "conversation_id": item["conversation_id"],
+        "surface": _surface_of_chat(item["conversation_id"], username),
+        "decisions": [
+            {
+                "id": requirement.get("tool_call_id") or requirement.get("id"),
+                "approved": approve,
+                "tool": requirement.get("tool_name"),
+            }
+            for requirement in card.get("requirements") or ()
+        ],
+        "note": note,
+        "web_search": True,
+        "trading_enabled": bool(card.get("trading")),
+    }
+
+    def start(ticket: stream_registry.StreamTicket):
+        api_key, error = _preconditions_for(username, api_model=False)
+        if error:
+            return error
+        return _resume_paused_run(ticket, username, api_key, body)
+
+    answer = _with_stream_slot(start)
+    if isinstance(answer, Response) and answer.is_streamed:
+        live_turns.go_on_unfollowed(item["conversation_id"], username)
+        answer.close()
+        return _ok({"data": {"settled": True, "conversation_id": item["conversation_id"]}})
+    return answer
+
+
+def _surface_of_chat(conversation_id: Any, username: str) -> str:
+    """The surface a stored conversation was asked on, which its next turn runs on too."""
+    try:
+        row = agent_db.get_conversation(int(conversation_id), username)
+    except (TypeError, ValueError):
+        return "chat"
+    return str(row.surface) if row is not None and row.surface else "chat"
+
+
+def _answer_question(username: str, item: dict, text: str, trading: Any):
+    conversation_id = item.get("conversation_id")
+    if conversation_id is None:
+        return _error(inbox.NOT_ANSWERED_HERE, 409, {"kind": "input"})
+    if not inbox.claim_question(item):
+        return _error(inbox.NOT_OPEN, 409, {"kind": "input"})
+    queued, queue_error = agent_db.queue_message(
+        conversation_id, username, text, {"trading_enabled": trading is True}
+    )
+    if queued is None:
+        inbox.release(int(item["id"]))
+        return _error(
+            queue_error or "Could not send the answer",
+            409 if queue_error == agent_db.QUEUE_FULL else 500,
+        )
+    started = not live_turns.busy(conversation_id, username) and _drain_queue(
+        conversation_id, username
+    )
+    return _ok({"data": {"settled": True, "conversation_id": conversation_id, "started": started}})
+
+
+@agent_bp.route("/api/inbox/<int:item_id>", methods=["DELETE"])
 @check_session_validity
 @_api_limit
-def inbox_clear(line_id: int):
-    """Remove one line of the trader's inbox."""
+def inbox_dismiss(item_id: int):
+    """Dismiss an item that asks no decision on a call: a question, a failure, an engine, a sign-in."""
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
-    done, message = agent_db.clear_inbox_line(username, line_id)
-    if not done:
-        missing = message == agent_db.INBOX_NOT_FOUND
-        return _error(message or "Could not clear the line", 404 if missing else 500)
-    agent_events.inbox_changed()
+    try:
+        inbox.dismiss(username, item_id)
+    except inbox.Refused as refused:
+        return _error(refused.message, refused.status, {"kind": "input"})
     return _ok()
 
 
@@ -5034,6 +5120,18 @@ class _TurnRecorder:
         """The assistant's prose for this turn."""
         return "".join(self.text)
 
+    def questions(self) -> list[dict[str, Any]]:
+        """The question cards this turn showed."""
+        return [entry for entry in self.notices if entry.get("type") == Question.FRAME_TYPE]
+
+    def errors(self) -> tuple[str, ...]:
+        """The error messages this turn ended with."""
+        return tuple(
+            str(entry.get("message") or "")
+            for entry in self.notices
+            if entry.get("type") == "error"
+        )
+
     def connector_page(self) -> str | None:
         """The page of the first connector this turn asked the trader to sign in to, if any."""
         from services.agent.tools.mcp import CONNECTOR_CARD
@@ -5208,51 +5306,75 @@ def _stream_response(
     surface: str,
     cancel: Callable[[str | None], None] = _cancel_api_run,
     unattended: _Unattended | None = None,
+    trading: bool = False,
 ) -> Response:
     """The SSE response for one turn, which the server drives to its end.
 
     The turn holds ``ticket`` until its answer is stored, and the response only
     follows it. A chat turn goes on when the page leaves, unless it is waiting
-    on the trader to approve a call; any other surface's turn is stopped once
-    nobody follows it. When it ends, the oldest question waiting in the
-    conversation is sent, and an ``unattended`` turn leaves its inbox line.
+    on the trader to approve a call and was asked from a page or a chat app;
+    one the server started waits for an answer from the Inbox until the
+    request expires. Any other surface's turn is stopped once nobody follows
+    it, unless it was started for an answer given in the Inbox
+    (:func:`live_turns.go_on_unfollowed`).
+
+    Once its answer is stored, and before the turn reads as answered, what it
+    leaves waiting on the trader opens in the Inbox (:func:`inbox.turn_ended`). When it ends, a routine run's turn
+    reports (:func:`reports.turn_ended`), the reports held for this chat are
+    written, and then the oldest question waiting in the conversation is sent.
+    ``trading`` is the switch the turn was asked with, which an approval
+    answered from the Inbox resumes with.
     """
     if unattended is not None and unattended.allowance is not None:
         chunks = _routine_answers(chunks, unattended.allowance, username)
+    if unattended is not None:
+        chunks = _pinged_requests(chunks, username)
     turn = live_turns.begin(
-        conversation_id, username, keep_unwatched=surface == "chat", cancel=cancel
+        conversation_id,
+        username,
+        keep_unwatched=surface == "chat",
+        waits_unwatched=unattended is not None,
+        cancel=cancel,
     )
     approved: list[tuple[tuple[str, str], ...]] = []
 
-    def leave_inbox_line() -> None:
-        if unattended is not None:
-            inbox.turn_ended(
-                username,
-                conversation_id,
-                unattended.origin,
-                unattended.opening,
-                paused=recorder.paused,
-                answer="".join(recorder.text),
-                link=recorder.connector_page(),
-            )
+    def leave_items() -> None:
+        confirm = recorder.confirm if recorder.paused else None
+        inbox.turn_ended(
+            username,
+            conversation_id,
+            unattended.origin if unattended is not None else None,
+            inbox.subject_of(unattended.opening) if unattended is not None else "",
+            inbox.TurnLeft(
+                confirm=None if confirm is None else {**confirm, "trading": trading},
+                questions=recorder.questions(),
+                link=recorder.connector_page() if unattended is not None else None,
+            ),
+        )
 
     def recorded() -> None:
+        calls = _approved_alone(recorder, unattended)
+        if calls is None:
+            leave_items()
+        else:
+            approved.append(calls)
         turn.mark_answered()
         if on_recorded is not None:
             on_recorded()
-        calls = _approved_alone(recorder, unattended)
-        if calls is None:
-            leave_inbox_line()
-        else:
-            approved.append(calls)
 
     def then(ended: live_turns.LiveTurn) -> None:
+        if approved and (
+            unattended is None
+            or not _resume_alone(username, conversation_id, recorder, unattended, approved[0])
+        ):
+            leave_items()
+        if not recorder.paused:
+            reports.turn_ended(
+                conversation_id, username, recorder.content(), errors=recorder.errors()
+            )
+        reports.flush(conversation_id)
         if not approved:
             _send_next_queued(ended)
-        elif unattended is None or not _resume_alone(
-            username, conversation_id, recorder, unattended, approved[0]
-        ):
-            leave_inbox_line()
 
     follower = turn.drive(
         _record_stream(chunks, recorder, conversation_id, username, ticket, recorded),
@@ -5281,6 +5403,36 @@ def _routine_answers(
         close = getattr(chunks, "close", None)
         if close is not None:
             close()
+
+
+def _pinged_requests(chunks: Iterable[str], username: str) -> Iterator[str]:
+    """``chunks``, each engine request still waiting on the trader pinged to their phone.
+
+    A request a trading routine allowed is passed on marked as answered, and
+    pings nobody.
+    """
+    try:
+        for chunk in chunks:
+            if chunk.startswith("data: ") and '"engine_request"' in chunk:
+                _ping_request(chunk, username)
+            yield chunk
+    finally:
+        close = getattr(chunks, "close", None)
+        if close is not None:
+            close()
+
+
+def _ping_request(chunk: str, username: str) -> None:
+    try:
+        frame = json.loads(chunk[6:])
+    except ValueError:
+        return
+    if (
+        isinstance(frame, dict)
+        and frame.get("type") == "engine_request"
+        and frame.get("answered_by") is None
+    ):
+        inbox.ping_request(username, str(frame.get("request_id") or ""))
 
 
 def _allowed_by_routine(chunk: str, allowance: routine_trading.Allowance, username: str) -> str:
@@ -5403,7 +5555,7 @@ def _drain_queue(conversation_id: int, username: str) -> bool:
         **item["options"],
         "message": item["content"],
         "conversation_id": conversation_id,
-        "surface": "chat",
+        "surface": _surface_of_chat(conversation_id, username),
     }
 
     def start(ticket: stream_registry.StreamTicket):
@@ -5418,6 +5570,7 @@ def _drain_queue(conversation_id: int, username: str) -> bool:
         logger.exception("Could not send a waiting question in conversation %s", conversation_id)
         response = None
     if isinstance(response, Response) and response.is_streamed:
+        live_turns.go_on_unfollowed(conversation_id, username)
         response.close()
         return True
     agent_db.restore_queued(item)
@@ -6429,6 +6582,8 @@ def _start_chat_turn(
     # are local counters, so the row it just created has to travel back in the
     # start frame. Without it an edit has nothing to name and fails silently.
     user_message_id = (stored_user or {}).get("id") or ""
+    if stored_user is not None and origin is None:
+        inbox.trader_wrote(username, conversation_id)
 
     # A text attachment is prompt text and travels inside the message; an image
     # is a media part and travels beside it. Both are what the model sees this
@@ -6466,6 +6621,7 @@ def _start_chat_turn(
         ),
         surface=surface,
         unattended=None if origin is None else _Unattended(origin, message, allowance),
+        trading=context.trading_enabled,
     )
 
 
@@ -6624,6 +6780,7 @@ class _TurnBot:
             found.append(check_backs.section(conversation_id, username))
         if bots.may_use(self.bot, watches.TOOLKIT):
             found.append(watches.section(conversation_id, username))
+        found.append(reports.section(conversation_id, username))
         return tuple(section for section in found if section is not None)
 
     def _context(self, username: str) -> turn_context.BotContext:
@@ -7064,6 +7221,8 @@ def _signed_out_backup(
     if stored_user is None:
         _discard_empty_conversation(opened_here, conversation_id, username)
         return _error("OpenAlgo could not save your message. Try again.", 500)
+    if ask.origin is None:
+        inbox.trader_wrote(username, conversation_id)
     if not conversation.title:
         agent_db.update_conversation(conversation_id, username, title=ask.message[:80])
     chunks = stream(stored_user.get("id") or "")
@@ -7084,6 +7243,7 @@ def _signed_out_backup(
         ticket,
         surface=ask.surface,
         cancel=cancel,
+        unattended=None if ask.origin is None else _Unattended(ask.origin, ask.message),
     )
 
 
@@ -7213,6 +7373,8 @@ def _engine_chat_turn(
             run.abandon()
             _discard_empty_conversation(opened_here, conversation_id, username)
             return _error("OpenAlgo could not save your message. Try again.", 500)
+        if ask.origin is None:
+            inbox.trader_wrote(username, conversation_id)
         user_message_id = stored_user.get("id") or ""
         run.set_question(user_message_id)
         cancel = _TurnCancel(run)
@@ -7251,6 +7413,7 @@ def _engine_chat_turn(
             unattended=(
                 None if ask.origin is None else _Unattended(ask.origin, ask.message, ask.allowance)
             ),
+            trading=context.trading_enabled,
         )
     except BaseException:
         run.abandon()
@@ -7400,6 +7563,13 @@ def _resume_paused_run(
 
     if not agent_stream.claim_resume(run_id):
         return _error(RUN_BEING_RESUMED, 409, {"kind": "input"})
+    item_id = None
+    if unattended is None or unattended.allowance is None:
+        try:
+            item_id = inbox.claim_api(username, run_id, conversation_id, decisions)
+        except inbox.Refused as refused:
+            agent_stream.release_resume(run_id)
+            return _error(refused.message, refused.status, {"kind": "input"})
     try:
         # The human decision is recorded before the run is resumed, so an
         # approval is in the trail even if the resumed run then fails. The audit
@@ -7446,9 +7616,11 @@ def _resume_paused_run(
             ),
             surface=surface,
             unattended=unattended,
+            trading=context.trading_enabled,
         )
     except BaseException:
         agent_stream.release_resume(run_id)
+        inbox.release(item_id)
         raise
 
 
@@ -7556,17 +7728,16 @@ def answer_engine_request(run_id: str, request_id: str):
     if note is not None and not isinstance(note, str):
         return _error("note must be text", 400, {"kind": "input"})
     try:
-        engine_approvals.answer(
+        inbox.answer_engine(
+            username,
             (run_id or "").strip(),
             (request_id or "").strip(),
-            user_id=username,
             allow=decision == "allow",
             note=note,
         )
-    except engine_approvals.UnknownRequest:
-        return _error(REQUEST_NOT_FOUND, 404)
-    except engine_approvals.AlreadyAnswered:
-        return _error(engine_approvals.ALREADY_ANSWERED, 409)
+    except inbox.Refused as refused:
+        message = REQUEST_NOT_FOUND if refused.status == 404 else refused.message
+        return _error(message, refused.status)
     logger.info(f"Engine request {request_id} on reply {run_id}: {decision} by {username}")
     return _ok({"decision": decision, "run_id": run_id, "request_id": request_id})
 

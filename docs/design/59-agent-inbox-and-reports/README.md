@@ -161,7 +161,7 @@ open items are never pruned.
 | column | notes |
 | --- | --- |
 | `report` | `quiet` (NOTHING NEW), `held` (waiting for its chat), `posted`, `asked` (posted with a question), `none` (nothing to post) |
-| `report_text` | the report while it is held, cleared once posted |
+| `report_text` | what the run found; kept after it is posted, as the chat's prompt reads the newest reports from it |
 | `report_to` | the chat it reports into |
 | `report_message` | the message it posted |
 | `finished_at` | when its turn ended: held reports are written in this order |
@@ -191,11 +191,17 @@ Index `ix_ag_routine_run_report (report, finished_at)` serves the held queue.
 ### Opening an item
 
 - **An API approval**: a turn whose stream ends on a `confirm` frame opens one
-  `approval` item for the paused run, from the stream's own end, unless a
-  routine that trades on its own approved the calls itself.
-- **An engine approval**: `engines.approvals.open_request` opens one item per
-  request, and every end of the request (answer, routine, timeout, turn end)
-  settles it in the same call.
+  `approval` item for the paused run, from the stream's own end and before the
+  turn reads as answered, unless a routine that trades on its own approved the
+  calls itself.
+- **An engine approval**: the bridge opens one item per request as it parks
+  the call (`bridge_host._park`), without a ping; the turn pings it once its
+  stream shows it still waiting, so a call a trading routine allows itself
+  pings nobody. Every end of the request (answer, routine, timeout, turn end)
+  settles it in the bridge worker (`_finish_decided`), and an answer from the
+  Inbox settles it before it returns. A turn the server started waits for an
+  answer from the Inbox until the request expires (`live_turns`
+  `waits_unwatched`), where a chat turn nobody follows is given up.
 - **A question**: a turn that showed an `ask_trader` card opens a `question`
   item for it; a routine run whose last line is `NEEDS INPUT:` opens one for
   its report.
@@ -233,6 +239,34 @@ Inbox or a chat app, goes through it:
      trader's own words, through the chat's own path (a new turn, or the queue
      when the chat is answering). Any message the trader sends in that chat
      settles its open questions.
+
+A turn the Inbox starts (an approved run resumed, an answer sent as the next
+message) runs on its conversation's own surface, read from the stored row, and
+goes on with nobody following it (`live_turns.go_on_unfollowed`): a chart
+panel's turn would otherwise stop the moment the Inbox closes its response.
+
+### The Trading page's panel
+
+The panel beside the chart (`components/trading/AgentPanel.tsx`, surface
+`chart`) is one more place a turn is asked, not a second model:
+
+- Its turns go through the same `_stream_response`, so a paused order, a
+  confirmation and a question open the same items, in the same table, through
+  the same gate as a chat's.
+- Each listed item carries its conversation's `surface`. The Inbox links a
+  `chart` item to `/trading?agent_chat=<id>`, which opens the panel on that
+  conversation (`storedThread.useOpenStored`); every other item opens in the
+  Agent chat.
+- An item answered in the Inbox clears in the panel, and one answered in the
+  panel clears in the Inbox: the panel and the Agent chat both watch the
+  Inbox's list (`storedThread.useAnsweredElsewhere`), and when an item of the
+  conversation on screen settles while its card still waits there, they read
+  the conversation again and follow the turn the answer started.
+- Routine results never go to the panel: a report's target is always an Agent
+  chat (`reports.target` passes over a chosen conversation of another
+  surface).
+- The engine step that ends a turn on `ask_trader` is the bridge's, whatever
+  the surface; the panel turns `ask` on once engines answer there.
 
 ### Reporting a run
 
@@ -276,13 +310,24 @@ delivery failure with that reason. Text is laid out for a phone
 
 ### Engines ask
 
-`ask_trader` is offered to engines (`ToolkitSpec.engines` is `True`). The
-bridge marks the turn as asked when the tool returns; the engine run then ends
-the turn on that tool result, as a finished turn and not a stop: the CLI's
-process is closed after the result is delivered, the engine session id is kept
-for the next turn, and no further output is read. The question card is shown
-and the `question` item opened exactly as on an API model, and the trader's
-answer is the next message, which resumes the session.
+`ask_trader` is offered to engines (`ToolkitSpec.engines` is `True`). Its
+result tells the engine its turn ends with the questions, and from that result
+on the bridge refuses every other call of the turn (`bridge_host.ASKED_TEXT`),
+gated or not, so the engine cannot act before the trader picks. The engine
+then ends its turn itself, as a finished turn and not a stop, so its session
+is whole and kept for the next turn. The question card is shown and the
+`question` item opened exactly as on an API model, and the trader's answer is
+the next message, which resumes the session.
+
+Why not close the CLI as soon as the result is delivered: a CLI killed right
+after a tool result may not have stored that result in its session yet, and
+neither Claude Code nor Codex promises to repair a session with a tool call
+and no result when it is resumed. Refusing every further call keeps the safety
+property (nothing runs on the trader's behalf) without that risk; the cost is
+that an engine that ignores the result may write a few more words, which the
+chat shows as it shows any reply. A call the engine sent in the same message
+as the questions, before their result, is not refused: it is handled as any
+call is, so a read runs and a gated call waits for the trader.
 
 ## Migration
 
@@ -347,4 +392,10 @@ them still pings through Needs you.
 - `test/test_agent_flagship_parity.py`: an engine is offered `ask_trader`, and
   the same answer path and report rules hold for every model kind.
 - Frontend: the Inbox answers in place and opens the next item; a report shows
-  its caption and See run; the routine card shows report and delivery states.
+  its caption and See run; the routine card shows report and delivery states;
+  a chart item links to the Trading page, whose panel opens the conversation
+  and reads it again when its item is answered in the Inbox.
+- The chart surface is in the needs-you tests where it applies: a panel turn
+  that pauses or asks opens its item, the Inbox resumes it on the chart and it
+  goes on unfollowed, reports never reach a panel or voice conversation, and
+  the bridge's ask step holds on the chart surface too.

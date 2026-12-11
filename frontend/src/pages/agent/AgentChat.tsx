@@ -111,15 +111,15 @@ import { useComposerCommands } from '@/lib/agent/composerCommands'
 import { contextReading, showsContext } from '@/lib/agent/context'
 import { conversationPin } from '@/lib/agent/engines'
 import { hydrateCompaction, hydrateMessages } from '@/lib/agent/hydrate'
-import { useReadOpenChat } from '@/lib/agent/inbox'
 import { BUILTIN_COLOR, freeColor } from '@/lib/agent/mascot/palette'
 import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
 import type { MemoryBot } from '@/lib/agent/memory'
 import type { PanelView } from '@/lib/agent/panelPages'
 import { offersSetup } from '@/lib/agent/setup'
+import { useAnsweredElsewhere } from '@/lib/agent/storedThread'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
-import { useLastPick } from '@/lib/agent/useModelChoice'
 import { useChatQueue } from '@/lib/agent/useChatQueue'
+import { useLastPick } from '@/lib/agent/useModelChoice'
 import { useThreadEngine } from '@/lib/agent/useThreadEngine'
 import { useFocusMessage, usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
 import type { VoiceController, VoiceTranscriptLine } from '@/lib/agent/voice'
@@ -566,7 +566,7 @@ export default function AgentChat() {
       if (await rejoin()) return
       const detail = await getConversation(id).catch(() => null)
       if (detail && conversationIdRef.current === id) {
-        setConversation(id, hydrateMessages(detail.messages))
+        setConversation(id, hydrateMessages(detail.messages, detail.openRequests))
       }
     },
     [rejoin, setConversation]
@@ -592,9 +592,14 @@ export default function AgentChat() {
 
   const reopenChat = useCallback(
     (id: number, detail: ConversationDetail) =>
-      showConversation(id, hydrateMessages(detail.messages), detail.conversation),
+      showConversation(
+        id,
+        hydrateMessages(detail.messages, detail.openRequests),
+        detail.conversation
+      ),
     [showConversation]
   )
+  useAnsweredElsewhere({ conversationId, messages, running, reopen: reopenChat })
   const waiting = useChatQueue({
     conversationId,
     running,
@@ -607,7 +612,6 @@ export default function AgentChat() {
   const { queue: queueNext, remove: removeQueued } = waiting
   const checkBacks = useCheckBacks(conversationId)
   const watches = useWatches(conversationId)
-  useReadOpenChat(conversationId)
   const tradingEnabled = settings.data?.data.trading_enabled ?? false
   const showUsage = settings.data?.data.show_usage ?? false
 
@@ -726,7 +730,11 @@ export default function AgentChat() {
     void getConversation(id)
       .then((detail) => {
         if (routeToken.current !== token) return
-        showConversation(id, hydrateMessages(detail.messages), detail.conversation)
+        showConversation(
+          id,
+          hydrateMessages(detail.messages, detail.openRequests),
+          detail.conversation
+        )
       })
       .catch((cause) => {
         if (routeToken.current !== token) return

@@ -41,7 +41,14 @@ import {
   tradesAlone,
   triggerOf,
 } from '@/lib/agent/automationDraft'
-import { comesDueLine, istWhen, overLimit, runsPerDayLine } from '@/lib/agent/automations'
+import {
+  CHANNEL_LABELS,
+  comesDueLine,
+  istWhen,
+  overLimit,
+  REPORT_CHANNELS,
+  runsPerDayLine,
+} from '@/lib/agent/automations'
 import {
   DAYS,
   EVENTS,
@@ -50,6 +57,7 @@ import {
   MAX_REPEAT,
   MIN_EVERY,
   SCHEDULE_TEXT_CHARS,
+  useReportChannels,
   useSchedulePreview,
 } from '@/lib/agent/routines'
 import { CheckFields, CodeFields, ConfirmCodeDialog, KindChoice } from './KindFields'
@@ -178,7 +186,77 @@ function EditorFields({
       ) : null}
       {code ? null : <AiRunLimit draft={draft} set={set} />}
       {code ? <CodeOrders draft={draft} set={set} /> : <RunSwitches draft={draft} set={set} />}
+      <ResultsSection draft={draft} set={set} />
     </>
+  )
+}
+
+/** Where its results go: the chat they report into, and the channels they also go to. */
+function ResultsSection({ draft, set }: { draft: AutomationDraft; set: SetDraft }) {
+  const setUp = new Set(useReportChannels())
+  const chosen = new Set(draft.sendTo)
+  const offered = REPORT_CHANNELS.filter((channel) => setUp.has(channel) || chosen.has(channel))
+  const scheduled = triggerOf(draft) === 'schedule'
+  return (
+    <section aria-label="Where results go" className="space-y-4">
+      <GroupHeading>Where results go</GroupHeading>
+      {scheduled ? (
+        <Field
+          label="Report to"
+          hint="A routine that runs more often than every 15 minutes reports to its own results chat."
+        >
+          {(id) => (
+            <Select
+              value={String(draft.reportTo)}
+              onValueChange={(value) =>
+                set('reportTo', value === 'main' || value === 'results' ? value : Number(value))
+              }
+            >
+              <SelectTrigger id={id}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="main">The bot's chat</SelectItem>
+                <SelectItem value="results">Its own results chat</SelectItem>
+                {typeof draft.reportTo === 'number' ? (
+                  <SelectItem value={String(draft.reportTo)}>The chat it was made in</SelectItem>
+                ) : null}
+              </SelectContent>
+            </Select>
+          )}
+        </Field>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          Its results go to its own results chat, so calls and events never interrupt a chat you
+          work in.
+        </p>
+      )}
+      {offered.length === 0 ? (
+        <p className="text-xs text-muted-foreground">
+          Set up Telegram, WhatsApp, Slack or Discord in the alert settings to send results there
+          too.
+        </p>
+      ) : (
+        offered.map((channel) => (
+          <SwitchField
+            key={channel}
+            label={`Also send to ${CHANNEL_LABELS[channel]}`}
+            hint={
+              setUp.has(channel)
+                ? undefined
+                : `${CHANNEL_LABELS[channel]} is not set up now, so nothing reaches it.`
+            }
+            checked={chosen.has(channel)}
+            onChange={(on) =>
+              set(
+                'sendTo',
+                REPORT_CHANNELS.filter((name) => (name === channel ? on : chosen.has(name)))
+              )
+            }
+          />
+        ))
+      )}
+    </section>
   )
 }
 

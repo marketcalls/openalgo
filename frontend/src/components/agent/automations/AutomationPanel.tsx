@@ -27,6 +27,8 @@ import {
   orderLines,
   placesOrders,
   problemOf,
+  reportLines,
+  reportWords,
   runFailed,
   runLine,
   STATE_WORD,
@@ -96,6 +98,12 @@ export function AutomationPanel(props: AutomationPanelProps) {
           <Badge variant="outline">{KIND_WORD[routine.kind]}</Badge>
           {placesOrders(routine) ? <Badge variant="outline">Places orders</Badge> : null}
         </div>
+        {routine.delivery_error ? (
+          <p className="text-sm text-destructive">
+            A result could not be sent on ({routine.delivery_error}). Its run still counts as done;
+            fix the channel in the alert settings, or choose another in Edit.
+          </p>
+        ) : null}
         <When routine={routine} />
         {routine.kind === 'code' ? null : (
           <section aria-label="AI runs" className="space-y-1">
@@ -274,12 +282,14 @@ function settingWords(routine: Routine): string[] {
     return [
       ...(placesOrders(routine) ? [] : ['Places no orders']),
       `Stops after ${routine.time_limit ?? DEFAULT_TIME_LIMIT} s`,
+      ...reportWords(routine),
     ]
   }
   return [
     options.web_search ? 'Searches the web' : 'No web search',
     options.trading_enabled ? 'May offer orders' : 'Offers no orders',
     ...(tradesOnItsOwn(routine) ? ['Trades on its own'] : []),
+    ...reportWords(routine),
   ]
 }
 
@@ -396,6 +406,17 @@ function RecentRuns({
                   {run.outcome && run.status !== 'started' ? (
                     <span className="block text-xs text-muted-foreground">{run.outcome}</span>
                   ) : null}
+                  {reportLines(run).map((line) => (
+                    <span
+                      key={line.text}
+                      className={cn(
+                        'block text-xs',
+                        line.failed ? 'text-destructive' : 'text-muted-foreground'
+                      )}
+                    >
+                      {line.text}
+                    </span>
+                  ))}
                   {run.orders.length > 0 ? <OrderList orders={run.orders} /> : null}
                 </div>
                 {chat !== null ? (
@@ -406,7 +427,7 @@ function RecentRuns({
                     className="shrink-0"
                     onClick={() => onOpenChat(chat)}
                   >
-                    Open chat
+                    See run
                   </Button>
                 ) : null}
               </li>

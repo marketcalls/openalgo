@@ -914,8 +914,30 @@ PAUSED_ORDER: dict[str, Any] = {
 }
 
 
+def kept(frame: dict[str, Any]) -> None:
+    """Open the Inbox item of an engine request, as the bridge does when it parks the call."""
+    if frame.get("type") != "engine_request":
+        return
+    opened = agent_db.open_inbox_item(
+        USER,
+        None,
+        None,
+        agent_db.NewInboxItem(
+            kind="approval",
+            origin="chat",
+            subject="Asked from the app",
+            text=str(frame.get("summary") or ""),
+            card={"source": "engine", "missing": list(frame.get("missing") or [])},
+            run_id=str(frame["run_id"]),
+            request_id=str(frame["request_id"]),
+        ),
+    )
+    assert opened is not None
+
+
 def offered(frame: dict[str, Any]) -> str:
     """Offer ``frame`` from the paired trader's chat 7: the token its buttons carry."""
+    kept(frame)
     app = Messages()
     chat_bridge.offer(frame, chat_bridge.Turn(USER, 7, True), app)
     ((_text, token, _can),) = app.asked
@@ -982,6 +1004,7 @@ class TestDeciding:
             lambda run_id, request_id, *, user_id, allow: answered.append((request_id, allow)),
         )
         app = Messages()
+        kept(ENGINE_RESUME)
 
         chat_bridge.offer(ENGINE_RESUME, chat_bridge.Turn(USER, 7, True), app)
 

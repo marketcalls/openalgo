@@ -100,6 +100,9 @@ class LiveTurn:
         conversation_id: The conversation the turn answers in.
         user_id: The owner; only they can follow it.
         keep_unwatched: Whether the turn goes on with nobody following.
+        waits_unwatched: Whether it also goes on, with nobody following, while
+            a request waits on the trader: a turn the server started, whose
+            requests the trader answers from the Inbox until they expire.
         cancel: Stops the run at once, given its run id once known. Called
             when the turn is abandoned, so a run waiting on the trader does not
             wait for the pump's next heartbeat to find out.
@@ -109,6 +112,7 @@ class LiveTurn:
     user_id: str
     keep_unwatched: bool
     cancel: Callable[[str | None], None] | None = None
+    waits_unwatched: bool = False
     run_id: str | None = field(default=None, init=False)
     _frames: list[str] = field(default_factory=list, init=False)
     _size: int = field(default=0, init=False)
@@ -194,7 +198,7 @@ class LiveTurn:
         return (
             self._followers == 0
             and self._finished_at is None
-            and (not self.keep_unwatched or bool(self._waiting))
+            and (not self.keep_unwatched or (bool(self._waiting) and not self.waits_unwatched))
         )
 
     def frames_after(self, position: int) -> tuple[list[str], bool, bool]:
@@ -230,6 +234,11 @@ class LiveTurn:
             self.cancel(self.run_id)
         except Exception:
             logger.exception("Could not cancel the turn in conversation %s", self.conversation_id)
+
+    def go_on_unfollowed(self) -> None:
+        """Let the turn go on with nobody following, as a turn the server starts does."""
+        with self._lock:
+            self.keep_unwatched = True
 
     def _join(self) -> None:
         with self._lock:
@@ -402,6 +411,18 @@ def read_settled[T](conversation_id: int, user_id: str, read: Callable[[], T]) -
     return result, was_running
 
 
+def go_on_unfollowed(conversation_id: int, user_id: str) -> None:
+    """Let the turn running in a conversation go on once its response is closed.
+
+    For a turn the server started for the trader, who answered from somewhere
+    other than the conversation's own page: an approval or an answer from the
+    Inbox. A chat's turn goes on anyway; a chart panel's would stop.
+    """
+    turn = running(conversation_id, user_id)
+    if turn is not None:
+        turn.go_on_unfollowed()
+
+
 def following(conversation_id: int, user_id: str) -> LiveTurn | None:
     """The turn to follow in a conversation, running or just finished, or None."""
     with _registry_lock:
@@ -449,6 +470,7 @@ def begin(
     user_id: str,
     *,
     keep_unwatched: bool,
+    waits_unwatched: bool = False,
     cancel: Callable[[str | None], None] | None = None,
 ) -> LiveTurn:
     """Register a turn in a conversation, to be driven with :meth:`LiveTurn.drive`.
@@ -457,9 +479,11 @@ def begin(
         conversation_id: The conversation the turn answers in.
         user_id: Its owner.
         keep_unwatched: Whether the turn goes on once nobody follows it.
+        waits_unwatched: Whether it goes on unfollowed while a request waits;
+            see :class:`LiveTurn`.
         cancel: Stops the run at once when it is abandoned; see :class:`LiveTurn`.
     """
-    turn = LiveTurn(conversation_id, user_id, keep_unwatched, cancel)
+    turn = LiveTurn(conversation_id, user_id, keep_unwatched, cancel, waits_unwatched)
     with _registry_lock:
         _purge(time.monotonic())
         _turns[conversation_id] = turn

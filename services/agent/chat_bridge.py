@@ -23,7 +23,7 @@ from flask import Flask
 
 from database import agent_db
 from database.agent_db import ChannelAccount
-from services.agent import bots, channel_approvals, live_turns, media_store
+from services.agent import bots, channel_approvals, inbox, live_turns, media_store
 from services.agent.channel_approvals import Waiting
 from services.agent.engines import approvals as engine_approvals
 from services.agent.tools import flow_gen, openscript_gen, strategy_gen
@@ -548,10 +548,8 @@ def decide(link: dict[str, Any], token: str, approve: bool, messenger: Messenger
         return ENDED
     if waiting.request_id:
         try:
-            engine_approvals.answer(
-                waiting.run_id, waiting.request_id, user_id=waiting.user_id, allow=approve
-            )
-        except (engine_approvals.UnknownRequest, engine_approvals.AlreadyAnswered):
+            inbox.answer_engine(waiting.user_id, waiting.run_id, waiting.request_id, allow=approve)
+        except inbox.Refused:
             return ENDED
         return APPROVED if approve else DENIED
     return _resume(waiting, approve, messenger)

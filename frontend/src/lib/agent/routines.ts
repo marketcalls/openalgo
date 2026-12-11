@@ -5,9 +5,11 @@ import {
   agentQueryKeys,
   createRoutine,
   deleteRoutine,
+  listReportChannels,
   listRoutineRuns,
   listRoutines,
   previewSchedule,
+  type ReportChannel,
   type Routine,
   type RoutineBotRef,
   type RoutineEventName,
@@ -151,6 +153,17 @@ export function useRoutineRuns(id: number) {
     loading: runs.isPending,
     error: runs.isError ? agentErrorMessage(runs.error, 'Could not read its runs') : null,
   }
+}
+
+const NO_CHANNELS: ReportChannel[] = []
+
+/** The channels set up now, which a routine's "Also send to" may choose. */
+export function useReportChannels(): ReportChannel[] {
+  const channels = useQuery({
+    queryKey: agentQueryKeys.reportChannels(),
+    queryFn: listReportChannels,
+  })
+  return channels.data ?? NO_CHANNELS
 }
 
 /** Where a bot's scheduled routines fall on `days` IST days from `start`. */

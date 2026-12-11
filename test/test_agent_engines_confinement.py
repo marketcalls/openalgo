@@ -37,6 +37,7 @@ from agent_engines_harness import (
 import blueprints.agent as agent_routes
 from database import agent_db, agent_engines_db
 from limiter import limiter
+from services.agent import inbox
 from services.agent import settings as agent_settings
 from services.agent import stream as agent_stream
 from services.agent.engines import bridge_host, confinement, discovery, procs
@@ -1478,7 +1479,7 @@ class TestEngineRequests:
         assert row["actor"] == USER
 
         status, body = _answer(client, request, "deny")
-        assert status == 409 and body["message"] == "This request was already answered"
+        assert status == 409 and body["message"] == inbox.NOT_OPEN
 
         conversation_id = frames[0]["conversation_id"]
         stored = agent_db.list_messages(conversation_id)[-1]

@@ -68,7 +68,7 @@ from services.agent.engines.bridge_tools import (
     ask_for,
     engine_tools,
 )
-from services.agent.frames import Frame
+from services.agent.frames import Frame, Question
 from services.agent.tools import ToolContext
 from utils import real_threading, runtime
 from utils.db_sessions import remove_all_scoped_sessions
@@ -128,6 +128,10 @@ ONE_AT_A_TIME_TEXT = {
     RequestKind.CONFIRMATION: "Wait for the trader to answer the request already waiting.",
 }
 NO_TRADER_TEXT = "OpenAlgo cannot ask the trader here, so {name} was not run."
+ASKED_TEXT = (
+    "You asked the trader, so {name} was not run: this turn ends with your questions. "
+    "End your turn now; their answer arrives as their next message."
+)
 TRADING_OFF_TEXT = (
     "Trading was switched off in OpenAlgo before this could run, so nothing was sent to the broker."
 )
@@ -301,6 +305,7 @@ class BridgeSession:
         self._request: tuple[str, RequestKind] | None = None
         self._parked: dict[str, _Job] = {}
         self._live: deque[Frame] = deque()
+        self._asked = False
 
     @property
     def allowed_tools(self) -> tuple[str, ...]:
@@ -378,6 +383,16 @@ class BridgeSession:
         """The request ``tool`` needs before it runs, or None."""
         return self._tools.gate(tool)
 
+    def refusal_after_asking(self, tool: str) -> ToolOutcome | None:
+        """The refusal of any call once the turn showed the trader questions, or None.
+
+        The questions end the turn as ``ask_trader`` ends an API model's run:
+        nothing runs on the trader's behalf before they pick.
+        """
+        with _lock:
+            asked = self._asked
+        return ToolOutcome(ASKED_TEXT.format(name=tool[:80]), is_error=True) if asked else None
+
     @property
     def paper(self) -> bool:
         """Whether this turn's orders go to the sandbox because its bot trades on paper."""
@@ -442,6 +457,8 @@ class BridgeSession:
             finished = _CallFrames(call.tool, _arguments_key(call.arguments), tuple(frames))
             with _lock:
                 self._frames.append(finished)
+                if any(isinstance(frame, Question) for frame in frames):
+                    self._asked = True
         _call_hook(self._hooks.on_call_end, call, outcome)
         return outcome
 
@@ -1073,8 +1090,10 @@ def _work(host: _Host) -> None:
         call = job.call
         outcome: ToolOutcome | None
         try:
-            kind = job.session.gate(call.tool)
-            outcome = job.session.run_call(call) if kind is None else _park(host, job, kind)
+            outcome = job.session.refusal_after_asking(call.tool)
+            if outcome is None:
+                kind = job.session.gate(call.tool)
+                outcome = job.session.run_call(call) if kind is None else _park(host, job, kind)
         except Exception:
             logger.exception("Engine bridge call %s failed", call.tool)
             outcome = ToolOutcome(TOOL_FAILED.format(name=call.tool[:80]), is_error=True)
@@ -1126,6 +1145,9 @@ def _park(host: _Host, job: _Job, kind: RequestKind) -> ToolOutcome | None:
         with _lock:
             session._request = None
         raise
+    from services.agent import inbox
+
+    inbox.engine_request_opened(request)
     with _lock:
         closed = session._closed
         session._request = (request.request_id, kind)
@@ -1155,9 +1177,12 @@ def _decided(host: _Host, session: BridgeSession, decision: approvals.Decision) 
 
 def _finish_decided(host: _Host, decided: _Decided) -> None:
     """Write the decision's audit row, then run the allowed call or answer the denial."""
+    from services.agent import inbox
+
     decision, job = decided.decision, decided.parked
     outcome: ToolOutcome | None = None
     try:
+        inbox.engine_request_ended(decision)
         decision.record()
         if job is None:
             return

@@ -575,13 +575,9 @@ TOOLKITS: list[ToolkitSpec] = [
     ),
     ToolkitSpec(
         key="ask",
-        engines=NotForEngines(
-            reason=(
-                "ask_trader ends the turn with the call (agno's stop_after_tool_call). An engine's "
-                "CLI goes on after a tool result and the bridge has no step that ends the "
-                "engine's turn there, so it would answer before the trader picks."
-            )
-        ),
+        # An engine's CLI goes on after a tool result, so the bridge refuses
+        # the turn's later calls and the engine ends the turn itself.
+        engines=True,
         module="services.agent.tools.ask",
         attr="AskToolkit",
         surfaces=CHAT_ONLY,

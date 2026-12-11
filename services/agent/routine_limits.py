@@ -129,16 +129,11 @@ def room_to_start(routine: LimitedRoutine, now_utc: datetime) -> Limit:
 
 
 def tell_once(routine: LimitedRoutine, now_utc: datetime, origin: str) -> bool:
-    """Leave the day's one inbox line for a routine that reached its limit; True when this left it."""
+    """Open the day's one Inbox item for a routine that reached its limit; True when this opened it."""
     today = _ist_date(now_utc).date().isoformat()
     if not agent_db.mark_routine_capped(routine.id, today):
         return False
-    inbox.start_failed(
-        routine.user_id,
-        None,
-        origin,
-        routine.name,
-        notice(routine.ai_runs_per_day),
-        bot_id=routine.bot_id,
+    inbox.routine_notice(
+        routine.user_id, routine.bot_id, routine.id, routine.name, notice(routine.ai_runs_per_day)
     )
     return True

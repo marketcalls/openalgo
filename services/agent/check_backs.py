@@ -159,7 +159,7 @@ def stored_time(iso: str) -> datetime:
 
 def _failed(row: agent_db.DueCheckBack, origin: str, reason: str) -> None:
     agent_db.settle_check_back(row.id, "failed", outcome=reason)
-    inbox.start_failed(row.user_id, row.conversation_id, origin, row.note, reason)
+    inbox.check_back_failed(row.user_id, row.conversation_id, row.note, reason)
 
 
 def _start(row: agent_db.DueCheckBack, start_turn: TurnStarter, now: datetime) -> bool:

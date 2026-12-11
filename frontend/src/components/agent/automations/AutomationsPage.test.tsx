@@ -319,7 +319,7 @@ describe('AutomationsPage', () => {
     await user.click(await screen.findByRole('button', { name: 'Open Open check' }))
 
     await user.click(
-      await within(await screen.findByRole('dialog')).findByRole('button', { name: 'Open chat' })
+      await within(await screen.findByRole('dialog')).findByRole('button', { name: 'See run' })
     )
 
     expect(onOpenChat).toHaveBeenCalledWith(40)

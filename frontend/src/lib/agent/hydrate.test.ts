@@ -11,7 +11,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import type { ChatMessage } from '@/api/agent'
+import type { ChatMessage, InboxItem } from '@/api/agent'
 import { sumUsage } from '@/components/agent/UsageBadge'
 import { hydrateMessages } from './hydrate'
 import { OPENUI_VIZ } from './viz'
@@ -295,6 +295,55 @@ describe('hydrateMessages', () => {
       sessionId: 'session-1',
       requirements: confirm.requirements,
     })
+  })
+
+  it('offers a confirmation again only while its approval is open, wherever it sits', () => {
+    const confirm = {
+      type: 'confirm' as const,
+      run_id: 'run-1',
+      session_id: 'session-1',
+      requirements: [],
+    }
+    const open = {
+      kind: 'approval',
+      run_id: 'run-1',
+      card: { source: 'api' },
+    } as unknown as InboxItem
+    const rows = [
+      storedMessage({ id: 1, notices: [confirm] }),
+      storedMessage({ id: 2, content: 'A report.' }),
+    ]
+
+    expect(hydrateMessages(rows, [open])[0].pending?.runId).toBe('run-1')
+    expect(hydrateMessages(rows.slice(0, 1), [])[0].pending).toBeNull()
+    expect(
+      hydrateMessages(rows, [{ ...open, card: { source: 'engine' } }])[0].pending
+    ).toBeNull()
+  })
+
+  it("reads a routine's report: its routine, time and run, and the question it asked", () => {
+    const [report] = hydrateMessages([
+      storedMessage({
+        content: 'NIFTY gapped up 1.2%.',
+        notices: [
+          {
+            type: 'report',
+            routine_id: 4,
+            routine: 'Gap scan',
+            run_id: 9,
+            run_chat: 31,
+            at: '2026-12-07T03:51:10+00:00',
+            question: 'Widen the band to 3%?',
+            item: 'run-9',
+          },
+        ],
+      }),
+    ])
+
+    expect(report.report).toMatchObject({ routine: 'Gap scan', runId: 9, runChat: 31 })
+    expect(report.questions).toEqual([
+      { id: 'run-9', questions: [{ question: 'Widen the band to 3%?', options: [] }] },
+    ])
   })
 
   it('survives a row whose sidecar is missing fields', () => {

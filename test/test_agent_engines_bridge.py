@@ -468,7 +468,7 @@ def test_only_the_engine_toolkits_are_offered(bridge, switches):
     guide = {prompts.UI_GUIDE_TOOL}
     saves = {"save_python_strategy", "save_openscript", "save_flow"}
     assert {"render_ui", "routine_code", "place_order", "get_skill_instructions"} | saves <= allowed
-    assert "ask_trader" in others
+    assert "ask_trader" in allowed
     with bridge.open_session(context) as session:
         assert set(session.tool_names) == (allowed - gated) | guide
         assert not set(session.tool_names) & others
@@ -521,6 +521,44 @@ def test_an_engine_that_waits_gets_the_routine_tools_that_ask_the_trader(bridge,
         assert session.gate("routine_resume") is RequestKind.CONFIRMATION
         assert session.gate("routine_manage") is None
         assert session.gate(prompts.UI_GUIDE_TOOL) is None
+
+
+@pytest.mark.parametrize("surface", ["chat", "chart"])
+def test_once_the_trader_is_asked_every_other_call_of_the_turn_is_refused(
+    bridge, switches, quotes, monkeypatch, surface
+):
+    ask = next(spec for spec in TOOLKITS if spec.key == "ask")
+    monkeypatch.setattr(ask, "surfaces", ask.surfaces | {surface})
+    switches["trading"] = True
+    questions = {"questions": [{"question": "Which expiry?", "options": [{"label": "Weekly"}]}]}
+    order = {
+        "symbol": "SBIN",
+        "exchange": "NSE",
+        "action": "BUY",
+        "quantity": 1,
+        "product": "MIS",
+        "price_type": "MARKET",
+    }
+    context = _context(trading_enabled=True, surface=surface)
+    with bridge.open_session(context, ask_trader=True) as session:
+        session.attach("engine-run", "claude_code")
+        client = _client(session)
+        try:
+            client.initialize()
+            asked = client.call_tool("ask_trader", questions)
+            read = client.call_tool("get_quote", {"symbol": "INFY", "exchange": "NSE"})
+            placed = client.call_tool("place_order", order)
+        finally:
+            client.close()
+        assert asked["isError"] is False
+        assert [frame.FRAME_TYPE for frame in session.take_frames("ask_trader", questions)] == [
+            "question"
+        ]
+        for name, result in (("get_quote", read), ("place_order", placed)):
+            assert result["isError"] is True
+            assert result["content"][0]["text"] == bridge_host.ASKED_TEXT.format(name=name)
+        assert quotes.seen == []
+        assert session.take_live_frames() == []
 
 
 @pytest.mark.parametrize("origin", ["routine", "check_back", "watch"])
