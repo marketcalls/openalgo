@@ -23,7 +23,15 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertCircle, ExternalLink, History, SquarePen } from 'lucide-react'
-import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react'
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useInsertionEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { useNavigate } from 'react-router'
 import {
   agentErrorMessage,
@@ -62,7 +70,7 @@ import { hydrateMessages } from '@/lib/agent/hydrate'
 import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
 import { formatRelative } from '@/lib/agent/relativeTime'
 import type { AgentChartCommand } from '@/lib/agent/stream'
-import { useAgentStream } from '@/lib/agent/useAgentStream'
+import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
 import { useLastPick } from '@/lib/agent/useModelChoice'
 import { useThreadEngine } from '@/lib/agent/useThreadEngine'
 import { usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
@@ -217,6 +225,111 @@ function EmptyThread({ botName, tradingEnabled }: { botName: string; tradingEnab
           ? 'Orders you ask for wait for your approval here before they are placed.'
           : 'Trading is off in the agent settings, so it places no orders.'}
       </p>
+    </div>
+  )
+}
+
+function PanelHeader({
+  botName,
+  running,
+  blocked,
+  conversationId,
+  canStartChat,
+  onOpen,
+  onStartChat,
+}: {
+  botName: string
+  running: boolean
+  blocked: boolean
+  conversationId: number | null
+  canStartChat: boolean
+  onOpen: (id: number) => void
+  onStartChat: () => void
+}) {
+  const navigate = useNavigate()
+  return (
+    <div className={PANEL_HEADER}>
+      <BotAvatar
+        color={BUILTIN_COLOR}
+        size={20}
+        state={running ? 'working' : 'idle'}
+        className="shrink-0"
+      />
+      <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{botName}</span>
+      {!blocked && (
+        <RecentChats
+          conversationId={conversationId}
+          disabled={running}
+          onOpen={onOpen}
+          onOpenOnAgentPage={(id) => navigate(`/agent/c/${id}`)}
+        />
+      )}
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className="h-8 w-8 shrink-0 text-muted-foreground hover:text-foreground"
+        onClick={onStartChat}
+        disabled={running || !canStartChat}
+        aria-label="Start a new conversation"
+        title="New conversation"
+      >
+        <SquarePen className="h-4 w-4" aria-hidden />
+      </Button>
+    </div>
+  )
+}
+
+function PanelThread({
+  threadRef,
+  messages,
+  running,
+  showUsage,
+  botName,
+  tradingEnabled,
+  onConfirm,
+  onAnswer,
+}: {
+  threadRef: RefObject<HTMLDivElement | null>
+  messages: AgentMessage[]
+  running: boolean
+  showUsage: boolean
+  botName: string
+  tradingEnabled: boolean
+  onConfirm: (decisions: Record<string, boolean>) => void
+  onAnswer: (text: string) => void
+}) {
+  const lastAssistantIndex = useMemo(() => {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      if (messages[index].role === 'assistant') return index
+    }
+    return -1
+  }, [messages])
+  const answerable = !running && lastAssistantIndex === messages.length - 1
+
+  return (
+    // The one scrolling region. Positioned, because the pin reads offsetTop against it.
+    <div ref={threadRef} className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
+      {messages.length === 0 ? (
+        <EmptyThread botName={botName} tradingEnabled={tradingEnabled} />
+      ) : (
+        <div className="space-y-5 px-3 py-3">
+          {messages.map((message, index) => (
+            <Message
+              key={message.id}
+              message={message}
+              mascotColor={BUILTIN_COLOR}
+              busy={running}
+              showUsage={showUsage}
+              onConfirm={onConfirm}
+              onAnswer={answerable && index === lastAssistantIndex ? onAnswer : undefined}
+            />
+          ))}
+          {/* Lets the newest question reach the top even when the answer
+              under it is a line long. */}
+          <div className="h-[40vh]" aria-hidden />
+        </div>
+      )}
     </div>
   )
 }
@@ -452,13 +565,6 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
     [conversationId, moveModel, rememberPick]
   )
 
-  const lastAssistantIndex = useMemo(() => {
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
-      if (messages[index].role === 'assistant') return index
-    }
-    return -1
-  }, [messages])
-
   const shownError = error || modelError || openError
   const blocked = !loading && !configured
 
@@ -469,72 +575,30 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
       storageKey="oa-trading-agent-width"
       defaultWidth={400}
     >
-      {/* No instrument here: the pane toolbar beside it already names it. */}
-      <div className={PANEL_HEADER}>
-        <BotAvatar
-          color={BUILTIN_COLOR}
-          size={20}
-          state={running ? 'working' : 'idle'}
-          className="shrink-0"
-        />
-        <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{botName}</span>
-        {!blocked && (
-          <RecentChats
-            conversationId={conversationId}
-            disabled={running}
-            onOpen={openChat}
-            onOpenOnAgentPage={(id) => navigate(`/agent/c/${id}`)}
-          />
-        )}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="h-8 w-8 shrink-0 text-muted-foreground hover:text-foreground"
-          onClick={startChat}
-          disabled={running || (messages.length === 0 && conversationId === null)}
-          aria-label="Start a new conversation"
-          title="New conversation"
-        >
-          <SquarePen className="h-4 w-4" aria-hidden />
-        </Button>
-      </div>
+      <PanelHeader
+        botName={botName}
+        running={running}
+        blocked={blocked}
+        conversationId={conversationId}
+        canStartChat={messages.length > 0 || conversationId !== null}
+        onOpen={openChat}
+        onStartChat={startChat}
+      />
 
       {blocked ? (
         <AgentSetupGate compact reason={engineReason} />
       ) : (
         <ViewHostContext.Provider value={viewHost}>
-          {/* The one scrolling region. Positioned, because the pin reads
-              offsetTop against it. */}
-          <div
-            ref={threadRef}
-            className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
-          >
-            {messages.length === 0 ? (
-              <EmptyThread botName={botName} tradingEnabled={tradingEnabled} />
-            ) : (
-              <div className="space-y-5 px-3 py-3">
-                {messages.map((message, index) => (
-                  <Message
-                    key={message.id}
-                    message={message}
-                    mascotColor={BUILTIN_COLOR}
-                    busy={running}
-                    showUsage={showUsage}
-                    onConfirm={handleConfirm}
-                    onAnswer={
-                      !running && index === lastAssistantIndex && index === messages.length - 1
-                        ? handleAnswer
-                        : undefined
-                    }
-                  />
-                ))}
-                {/* Lets the newest question reach the top even when the answer
-                    under it is a line long. */}
-                <div className="h-[40vh]" aria-hidden />
-              </div>
-            )}
-          </div>
+          <PanelThread
+            threadRef={threadRef}
+            messages={messages}
+            running={running}
+            showUsage={showUsage}
+            botName={botName}
+            tradingEnabled={tradingEnabled}
+            onConfirm={handleConfirm}
+            onAnswer={handleAnswer}
+          />
 
           <div className="shrink-0 space-y-2 border-t border-border px-3 py-2.5">
             {shownError && (
