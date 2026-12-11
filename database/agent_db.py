@@ -5695,9 +5695,7 @@ def set_builtin_automations(user_id: str, on: bool) -> bool:
     """
     try:
         if on and not builtin_automations_on():
-            _held_check_backs_resumed(
-                AgCheckBack.user_id == user_id, AgCheckBack.bot_id.is_(None)
-            )
+            _held_check_backs_resumed(AgCheckBack.user_id == user_id, AgCheckBack.bot_id.is_(None))
             _due_from_now(AgRoutine.user_id == user_id, AgRoutine.bot_id.is_(None))
     except Exception:
         db_session.rollback()

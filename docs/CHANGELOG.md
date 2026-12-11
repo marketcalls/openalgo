@@ -6,7 +6,7 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
-## [Unreleased]
+## [2.0.4.3] - not yet released
 
 ### Agent: skills, automations, alerts and chat links switch on and off per bot, and skills start off
 
@@ -51,6 +51,8 @@ fix, live in [docs/releases](releases/).
   is paused here, and nothing else runs. An Approve or Deny pressed there gets
   one line saying the app is off for that bot and the request waits in
   OpenAlgo, with a link to it.
+
+## [Unreleased]
 
 ### Agent: the Inbox shows only what needs you, and routine results report into the bot's chat
 

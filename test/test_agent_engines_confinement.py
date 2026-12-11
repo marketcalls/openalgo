@@ -1515,6 +1515,28 @@ class TestEngineRequests:
         assert orders.placed == []
         assert orders.decisions[0]["note"] == "too late in the day"
 
+    def test_an_order_answered_while_its_call_is_still_being_parked_ends_the_turn(
+        self, app, engines, ready, orders, monkeypatch
+    ):
+        from services.agent.engines import approvals
+
+        def answered_first(request):
+            approvals.answer(
+                request.run_id, request.request_id, user_id=request.user_id, allow=False
+            )
+
+        monkeypatch.setattr(inbox, "engine_request_opened", answered_first)
+        thread, outcome = _ask_in_thread(app, ready["id"])
+        thread.join(30)
+
+        assert not thread.is_alive(), "the engine still waits on a call the trader declined"
+        frames = parse(outcome["text"])
+        types = [frame["type"] for frame in frames]
+        assert types.index("engine_request") < types.index("engine_request_resolved")
+        end = next(frame for frame in frames if frame["type"] == "tool_end")
+        assert end["ok"] is False and "declined" in json.dumps(end["result"])
+        assert orders.placed == []
+
     def test_another_trader_cannot_answer_and_a_bad_decision_is_refused(
         self, app, client, engines, ready, orders
     ):

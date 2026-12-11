@@ -604,12 +604,12 @@ class _Job:
 
 @dataclass(frozen=True)
 class _Decided:
-    """A request that ended, for the workers: its audit row, then its parked call, if
-    one is still parked, run on allow or answered with the denial."""
+    """A request that ended, for the workers: its audit row, then its parked call, run on
+    allow or answered with the denial."""
 
     session: BridgeSession
     decision: approvals.Decision
-    parked: _Job | None
+    parked: _Job
 
 
 _lock = real_threading.Lock()
@@ -1142,7 +1142,7 @@ def _park(host: _Host, job: _Job, kind: RequestKind) -> ToolOutcome | None:
             engine_kind=turn[1],
         )
         request = approvals.open_request(
-            asker, ask, lambda decision: _decided(host, session, decision)
+            asker, ask, lambda decision: _decided(host, session, decision, job)
         )
     except BaseException:
         with _lock:
@@ -1152,15 +1152,17 @@ def _park(host: _Host, job: _Job, kind: RequestKind) -> ToolOutcome | None:
 
     allowance = routine_trading.allowance_for(request)
     frame = request.frame()
-    if allowance is None:
-        inbox.engine_request_opened(request)
-    else:
+    if allowance is not None:
         frame = replace(frame, answered_by=str(Source.ROUTINE))
     with _lock:
         closed = session._closed
-        session._request = (request.request_id, kind)
-        session._parked[request.request_id] = job
-        session._live.append(frame)
+        waiting = session._request == ("", kind)
+        if waiting:
+            session._request = (request.request_id, kind)
+            session._parked[request.request_id] = job
+            session._live.append(frame)
+    if waiting and allowance is None:
+        inbox.engine_request_opened(request)
     if closed:
         approvals.end_session(session.id, Source.TURN_END)
     if allowance is not None:
@@ -1190,12 +1192,19 @@ def _allow_for_routine(
         logger.warning("A routine's order request had already ended")
 
 
-def _decided(host: _Host, session: BridgeSession, decision: approvals.Decision) -> None:
-    """A request ended: queue its resolved frame, and its parked call for a worker. Any thread."""
+def _decided(host: _Host, session: BridgeSession, decision: approvals.Decision, job: _Job) -> None:
+    """A request ended: queue its resolved frame, and its parked call for a worker. Any thread.
+
+    It can end as soon as it is open, before :func:`_park` has queued its own
+    frame (the trader may answer from the Inbox, or a test from the pending
+    list), so its frame goes out first then and :func:`_park` leaves it be.
+    """
     request_id = decision.request.request_id
     with _lock:
-        job = session._parked.pop(request_id, None)
-        if session._request is not None and session._request[0] == request_id:
+        session._parked.pop(request_id, None)
+        if session._request is not None and session._request[0] in ("", request_id):
+            if not session._request[0]:
+                session._live.append(decision.request.frame())
             session._request = None
         session._live.append(decision.frame())
     host.calls.put(_Decided(session=session, decision=decision, parked=job))
@@ -1210,8 +1219,6 @@ def _finish_decided(host: _Host, decided: _Decided) -> None:
     try:
         inbox.engine_request_ended(decision)
         decision.record()
-        if job is None:
-            return
         if decision.allow:
             outcome = job.session.run_allowed(job.call, decision.request)
         else:
@@ -1221,7 +1228,7 @@ def _finish_decided(host: _Host, decided: _Decided) -> None:
         outcome = ToolOutcome(TOOL_FAILED.format(name=decision.request.tool[:80]), is_error=True)
     finally:
         remove_all_scoped_sessions()
-    if outcome is not None and job is not None:
+    if outcome is not None:
         _send(host, job.conn, _result_frame(job.seq, outcome))
 
 

@@ -519,6 +519,8 @@ def taught(context: ToolContext) -> str:
     from services.agent import builder
 
     return "\n".join(section.render() for section in builder.skill_prompt_sections(context))
+
+
 PLACED = [data({"type": "token", "delta": "Bought 1 SBIN."}), DONE]
 
 
