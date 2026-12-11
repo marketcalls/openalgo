@@ -11,6 +11,7 @@ import {
 } from '@/lib/agent/engineRequests'
 import { createAgentMessage } from '@/lib/agent/useAgentStream'
 import type { AppMode } from '@/stores/themeStore'
+import { darkVariantSelector } from '@/test/darkVariant'
 import { customConnector, listingOf } from '@/test/mcpFixtures'
 import { EngineRequestCard } from './EngineRequestCard'
 import { Message } from './Message'
@@ -354,6 +355,45 @@ describe('a routine request from an engine', () => {
     expect(screen.getByText('Weekdays at 09:20 IST')).toBeInTheDocument()
     expect(screen.getByText(ORDERS_ON)).toBeInTheDocument()
     expect(screen.queryByText(LIVE_WARNING)).toBeNull()
+  })
+})
+
+describe('the engine request card in Analyzer mode', () => {
+  const WAITING = 'This turn is waiting for your approval.'
+
+  function renderSave() {
+    renderCard(
+      engineRequest({
+        kind: 'confirmation',
+        tool: 'save_python_strategy',
+        args: { filename: 'ema', description: '', source: 'print(1)\n', hidden: [] },
+        summary: 'Save the Python strategy ema.',
+      })
+    )
+    return screen.getByText(WAITING)
+  }
+
+  afterEach(() => {
+    document.documentElement.classList.remove('analyzer')
+    theme.appMode = 'live'
+  })
+
+  it('takes its dark colours, since the Analyzer page is dark', () => {
+    theme.appMode = 'analyzer'
+    document.documentElement.classList.add('analyzer')
+    const waiting = renderSave()
+    const card = waiting.parentElement as HTMLElement
+
+    expect(card.className).toContain('dark:bg-amber-950/40')
+    expect(waiting.className).toContain('dark:text-amber-200')
+    expect(card.matches(darkVariantSelector())).toBe(true)
+    expect(waiting.matches(darkVariantSelector())).toBe(true)
+  })
+
+  it('keeps its light colours on a light page', () => {
+    const waiting = renderSave()
+
+    expect((waiting.parentElement as HTMLElement).matches(darkVariantSelector())).toBe(false)
   })
 })
 

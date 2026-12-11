@@ -41,9 +41,9 @@ import { Renderer } from '@openuidev/react-lang'
 import { ThemeProvider } from '@openuidev/react-ui'
 import '@openuidev/react-ui/components.css'
 import { Component, memo, type ReactNode } from 'react'
+import { useIsDarkTheme } from '@/hooks/useIsDarkTheme'
 import { agentUiLibrary } from '@/lib/agent/openuiLibrary'
 import { cn } from '@/lib/utils'
-import { useThemeStore } from '@/stores/themeStore'
 
 /**
  * The selector `--openui-*` is written to, and the class that receives it.
@@ -140,14 +140,14 @@ export const OpenUiViz = memo(function OpenUiViz({
   streaming = false,
   className,
 }: OpenUiVizProps) {
-  const mode = useThemeStore((state) => state.mode)
+  const isDark = useIsDarkTheme()
 
   // Nothing at all until there is something to parse. An empty wrapper would
   // otherwise reserve margins in the thread before the first token lands.
   if (!markup.trim()) return null
 
   return (
-    <ThemeProvider mode={mode} cssSelector={`.${OPENUI_SCOPE}`}>
+    <ThemeProvider mode={isDark ? 'dark' : 'light'} cssSelector={`.${OPENUI_SCOPE}`}>
       <div className={cn(OPENUI_SCOPE, 'my-3 min-w-0', className)}>
         <OpenUiBoundary resetKey={markup}>
           <Renderer

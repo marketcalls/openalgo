@@ -16,8 +16,9 @@
  *   every page in OpenAlgo.
  */
 
-import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { act, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it } from 'vitest'
+import { type AppMode, type ThemeMode, useThemeStore } from '@/stores/themeStore'
 import { OpenUiViz } from './OpenUiViz'
 
 const FINISHED = [
@@ -33,7 +34,33 @@ function openuiStyleSelectors(): string[] {
   )
 }
 
+/** The `--openui-*` values a block draws with under one theme, without the selector. */
+function drawnTheme(mode: ThemeMode, appMode: AppMode): string {
+  act(() => useThemeStore.setState({ mode, appMode }))
+  const before = new Set(document.head.querySelectorAll('style[data-openui-theme]'))
+  const view = render(<OpenUiViz markup={FINISHED} />)
+  const added = [...document.head.querySelectorAll('style[data-openui-theme]')].filter(
+    (node) => !before.has(node)
+  )
+  view.unmount()
+  expect(added).toHaveLength(1)
+  const css = added[0].textContent ?? ''
+  return css.slice(css.indexOf('{'))
+}
+
 describe('OpenUiViz', () => {
+  afterEach(() => {
+    act(() => useThemeStore.setState({ mode: 'light', appMode: 'live' }))
+  })
+
+  it('draws with the dark theme in Analyzer mode, whose page is dark', () => {
+    const dark = drawnTheme('dark', 'live')
+
+    expect(drawnTheme('light', 'live')).not.toBe(dark)
+    expect(drawnTheme('light', 'analyzer')).toBe(dark)
+    expect(drawnTheme('dark', 'analyzer')).toBe(dark)
+  })
+
   it('renders nothing at all before the first token', () => {
     const { container } = render(<OpenUiViz markup="" />)
     expect(container).toBeEmptyDOMElement()

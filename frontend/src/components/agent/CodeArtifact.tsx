@@ -39,7 +39,7 @@ import typescript from 'react-syntax-highlighter/dist/esm/languages/prism/typesc
 import oneDark from 'react-syntax-highlighter/dist/esm/styles/prism/one-dark'
 import oneLight from 'react-syntax-highlighter/dist/esm/styles/prism/one-light'
 import { Button } from '@/components/ui/button'
-import { useThemeStore } from '@/stores/themeStore'
+import { useIsDarkTheme } from '@/hooks/useIsDarkTheme'
 
 SyntaxHighlighter.registerLanguage('python', python)
 SyntaxHighlighter.registerLanguage('json', json)
@@ -151,10 +151,7 @@ export interface CodeArtifactProps {
  *   streaming: Whether the fence is still open.
  */
 export function CodeArtifact({ code, language, streaming = false }: CodeArtifactProps) {
-  const { mode, appMode } = useThemeStore()
-  // Analyzer mode is always the dark purple theme, so it reads as dark here
-  // regardless of the light and dark setting. This matches PythonEditor.
-  const isDark = mode === 'dark' || appMode === 'analyzer'
+  const isDark = useIsDarkTheme()
   const prism = prismLanguage(language)
   const label = language?.trim() || 'text'
 
