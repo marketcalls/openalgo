@@ -602,7 +602,7 @@ def _run_one(routine: agent_db.ScheduledRoutine, start_turn: TurnStarter, now: d
     if spaced is not None and now < spaced:
         return False
     once = schedule.kind == "once"
-    if _held(routine, due, now, once):
+    if _held(routine, due, now, once) or not agent_db.bot_automations_on(routine.bot_id):
         return False
     run_id = agent_db.claim_routine_run(
         routine.id, routine.user_id, due, "starting", ai=routine.kind == "ai"

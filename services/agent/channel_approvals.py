@@ -57,6 +57,15 @@ def hold(waiting: Waiting, now: float | None = None) -> str:
     return token
 
 
+def peek(token: str, user_id: str, now: float | None = None) -> Waiting | None:
+    """The call a press would answer, left held, and only for its own trader; None otherwise."""
+    now = time.monotonic() if now is None else now
+    entry = _held.get(token)
+    if entry is None or entry[0].user_id != user_id or now - entry[1] >= LIFE_SECONDS:
+        return None
+    return entry[0]
+
+
 def take(token: str, user_id: str, now: float | None = None) -> Waiting | None:
     """The call a press answers, once, and only for its own trader; None otherwise."""
     now = time.monotonic() if now is None else now

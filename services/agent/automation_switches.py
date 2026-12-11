@@ -1,8 +1,10 @@
 """Switches that hold a bot's work without deleting it.
 
-Each bot's "Automations on" and Pause all hold routine runs; each routine,
-bot and the built-in bot keeps its own switch. A price watch or check-back is
-paused on its own.
+Each bot's "Automations on" and Pause all hold its routine runs, its
+check-backs and its price watches; each routine, bot and the built-in bot keeps
+its own switch. An order watch still notes its order's end while held, and the
+check-back that brings the bot back waits for the switch. A price watch or
+check-back is also paused on its own.
 """
 
 from __future__ import annotations
@@ -70,10 +72,17 @@ def set_watch_paused(watch_id: int, user_id: str, paused: bool) -> tuple[dict | 
     row, refusal = agent_db.set_watch_paused(watch_id, user_id, paused)
     if row is None:
         return None, refusal
-    if not paused and row.get("orderid"):
-        order_watches.after_set(user_id, str(row["orderid"]))
+    if not paused and row.get("orderid") and _settled_on_resume(user_id, str(row["orderid"])):
+        row = agent_db.watch_of(watch_id, user_id) or row
     events.watches_changed(int(row["conversation_id"]))
     return row, None
+
+
+def _settled_on_resume(user_id: str, orderid: str) -> bool:
+    """Whether the order a resumed watch waits on ended while it was paused, which fires it."""
+    if order_watches.after_set(user_id, orderid):
+        return True
+    return order_watches.reconcile(order_watches.read_state, one=(user_id, orderid)) > 0
 
 
 def set_check_back_paused(

@@ -495,6 +495,30 @@ def run(turns: Any, options: dict[str, Any], origin: str = routines.ORIGIN) -> i
 
 
 ALONE = {"trading_enabled": True, routine_trading.OPTION: ROUTINE}
+UPLOADED = "option-plan"
+UPLOADED_CANARY = "canary-uploaded-skill-5d1"
+
+
+def uploaded_on_for_the_built_in_bot() -> None:
+    """Upload a skill whose description carries :data:`UPLOADED_CANARY`, and turn it on."""
+    from services.agent import bots
+    from services.agent.skills import switches
+
+    switches.upload(
+        "SKILL.md",
+        (
+            f"---\nname: {UPLOADED}\ndescription: Use when planning an options trade. "
+            f"{UPLOADED_CANARY}\n---\n# Option plan\n\nSize from the stop first.\n"
+        ).encode(),
+    )
+    bots.set_skills(None, USER, [UPLOADED])
+
+
+def taught(context: ToolContext) -> str:
+    """The skills sections a run with ``context`` is taught."""
+    from services.agent import builder
+
+    return "\n".join(section.render() for section in builder.skill_prompt_sections(context))
 PLACED = [data({"type": "token", "delta": "Bought 1 SBIN."}), DONE]
 
 
@@ -529,6 +553,32 @@ class TestTurns:
         alone, asking = sections
         assert learned_skills.INDEX_KEY not in alone
         assert learned_skills.INDEX_KEY in asking
+
+    def test_a_run_that_trades_alone_is_not_given_an_uploaded_skill(
+        self, turns: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        uploaded_on_for_the_built_in_bot()
+        asked: list[ToolContext] = []
+
+        def build_agent(context: ToolContext, **_kwargs: Any) -> object:
+            asked.append(context)
+            return object()
+
+        monkeypatch.setattr(agent_routes.builder, "build_agent", build_agent)
+        answered = [data({"type": "token", "delta": "Checked."}), DONE]
+
+        turns.scripts.append(list(answered))
+        run(turns, ALONE)
+        turns.scripts.append(list(answered))
+        run(turns, {"trading_enabled": True})
+
+        alone, asking = asked
+        assert UPLOADED not in alone.skills
+        assert UPLOADED not in dict(alone.skills_off)
+        assert UPLOADED_CANARY not in taught(alone)
+        assert UPLOADED in asking.skills
+        assert f'<attachment name="{UPLOADED}"' in taught(asking)
+        assert UPLOADED_CANARY in taught(asking)
 
     def test_a_trading_routine_s_run_approves_its_order_and_answers(self, turns: Any) -> None:
         turns.scripts.extend([paused(requirement("call-a")), PLACED])

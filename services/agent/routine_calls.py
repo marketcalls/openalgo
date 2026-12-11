@@ -196,7 +196,7 @@ def handle_webhook(
     if routine is None:
         return {"status": "error", "message": UNKNOWN_ADDRESS}, 404
     if not routine.enabled or not routine.automations_on:
-        return {"status": "paused", "message": PAUSED}, 200
+        return {"status": "paused", "message": PAUSED}, 409
     payload, refusal = triggers.read_payload(raw, content_type)
     if payload is None:
         return {"status": "error", "message": refusal}, 400

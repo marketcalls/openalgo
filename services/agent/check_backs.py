@@ -198,7 +198,8 @@ def _start(row: agent_db.DueCheckBack, start_turn: TurnStarter, now: datetime) -
 
 
 def run_due(start_turn: TurnStarter, now_utc: datetime | None = None) -> int:
-    """Start every check-back that has come due; how many turns started.
+    """Start every check-back that has come due and whose bot's automations are on,
+    read again as each is taken; how many turns started.
 
     A chat that is answering is tried again shortly, until the check-back is
     :data:`LATE_LIMIT` late; a start refused for another reason, every
@@ -208,5 +209,5 @@ def run_due(start_turn: TurnStarter, now_utc: datetime | None = None) -> int:
     return sum(
         _start(row, start_turn, now)
         for row in agent_db.due_check_backs(now)
-        if agent_db.claim_check_back(row.id)
+        if agent_db.bot_automations_on(row.bot_id) and agent_db.claim_check_back(row.id)
     )

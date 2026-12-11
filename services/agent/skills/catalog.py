@@ -79,13 +79,19 @@ class RunSkills:
     toolkits: frozenset[str]
 
 
-def for_run(names: Collection[str], surface: str) -> RunSkills:
-    """Split what ``surface`` offers into the skills ``names`` turn on and the rest."""
+def for_run(names: Collection[str], surface: str, *, uploaded: bool = True) -> RunSkills:
+    """Split what ``surface`` offers into the skills ``names`` turn on and the rest.
+
+    SECURITY: with ``uploaded`` false, a run is offered no uploaded skill, on or
+    off: a run that places orders without asking never reads text the trader
+    uploaded and did not necessarily write.
+    """
     wanted = frozenset(names)
     builtin = registry.skills_for_surface(surface)
-    uploaded = sorted(_uploaded_names()) if surface in UPLOADED_SURFACES else []
+    offers_uploaded = uploaded and surface in UPLOADED_SURFACES
+    uploaded_names = sorted(_uploaded_names()) if offers_uploaded else []
     offered = [(spec.name, spec.title or spec.name) for spec in builtin]
-    offered.extend((name, name) for name in uploaded)
+    offered.extend((name, name) for name in uploaded_names)
     on = frozenset(name for name, _title in offered if name in wanted)
     return RunSkills(
         on=on,

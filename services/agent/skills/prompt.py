@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from services.agent.prompts import PromptSection
+from services.agent.prompts import PromptSection, wrap_attachment
 from services.agent.skills.loader import LoadedSkill
 
 #: Sort weight: after the code-writing rules (50), before the drawing rules (55).
@@ -65,10 +65,13 @@ def skills_section(skills: Sequence[LoadedSkill], *, saves: bool = True) -> Prom
 
 
 def entry(skill: LoadedSkill) -> str:
-    """One skill's lines in the SKILLS section: what each skill on costs a message."""
-    return (
-        f"- {skill.name}: {skill.description}\n  Here: {' '.join(skill.spec.agent_notes.split())}"
-    )
+    """One skill's lines in the SKILLS section: what each skill on costs a message.
+
+    SECURITY: an uploaded skill's description is fenced as an attachment, so
+    its words carry no more authority than a file the trader attached.
+    """
+    about = wrap_attachment(skill.name, skill.description) if skill.uploaded else skill.description
+    return f"- {skill.name}: {about}\n  Here: {' '.join(skill.spec.agent_notes.split())}"
 
 
 def base_text() -> str:
@@ -89,18 +92,12 @@ def off_section(off: Sequence[tuple[str, str]], *, card: bool) -> PromptSection 
         return None
     names = ", ".join(name for name, _title in off)
     show = (
-        "call show_skill_setting with its name so the chat shows a button to your Skills settings, "
-        if card
-        else "say it is turned on in your Skills settings, "
+        "call show_skill_setting with its name" if card else "say it is off in your Skills settings"
     )
     return PromptSection(
         key=OFF_KEY,
         title="SKILLS OFF",
         order=SKILLS_SECTION_ORDER,
         toolkits=frozenset({"skill_card"}) if card else frozenset(),
-        body=(
-            f"These skills are off for you: {names}. When the trader asks for work one of them "
-            f"covers, say in one line which skill is off for you, naming yourself, {show}then "
-            "offer what you can do without it. Only the trader turns a skill on: never say it is."
-        ),
+        body=f"Off for you: {names}. Asked for one, {show}. Only the trader turns skills on.",
     )

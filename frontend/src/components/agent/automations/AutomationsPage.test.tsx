@@ -758,7 +758,7 @@ describe('Switching automations off', () => {
 
     expect(server.botSwitched).toEqual([[7, false]])
     expect(
-      await screen.findByText(/Options desk's automations are off, so none of them runs/)
+      await screen.findByText(/Options desk's automations are off, so none of its routines, check-backs or price watches runs/)
     ).toBeInTheDocument()
     expect(screen.getByRole('switch', { name: 'Options desk: Automations on' })).not.toBeChecked()
     expect(server.updated).toEqual([])
@@ -773,7 +773,7 @@ describe('Switching automations off', () => {
 
     expect(server.pausedAll).toEqual([true])
     expect(
-      await screen.findByText(/Pause all is on, so no automation of any bot runs/)
+      await screen.findByText(/Pause all is on, so no routine, check-back or price watch of any bot runs/)
     ).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Resume all' }))
     expect(server.pausedAll).toEqual([true, false])

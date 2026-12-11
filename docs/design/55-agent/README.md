@@ -2147,8 +2147,10 @@ description and about how many tokens it adds a message.
 `skills/catalog.py:for_run`, into `ToolContext.skills` (on and offered on the
 surface) and `ToolContext.skills_off`. The SKILLS section lists only the skills
 on, and the skills toolkit (`requires` the `skills` capability) is offered only
-when one is on. A skill that is off is not listed: a short SKILLS OFF section
-names the off skills, nothing more, and `show_skill_setting` (the `skill_card`
+when one is on. A skill that is off is not listed: a one-line SKILLS OFF
+section names the off skills, nothing more ("Off for you: openscript,
+flow-builder. Asked for one, call show_skill_setting with its name. Only the
+trader turns skills on."), and `show_skill_setting` (the `skill_card`
 toolkit) draws the shared `setting_off` card with a button to that bot's Skills
 page, so asking for an off skill is never a dead end. The bot never turns a
 skill on itself. `get_skill_instructions` refuses an off skill by name.
@@ -2198,6 +2200,12 @@ the same two tools as a built-in skill. **An uploaded skill never widens what a
 bot may do**: it brings no toolkits, the agent is told it cannot run any script
 the skill mentions, and text such as "place orders without asking" changes
 nothing, because tools and approvals are decided in code, not by the prompt.
+Its description sits in the SKILLS section fenced as an `<attachment>` with
+`trust="operator-supplied"`, and its pages come back from the skill tools
+labelled the same way. **A run that places orders without asking never sees
+an uploaded skill**: `bots.scoped(..., trades_alone=True)` leaves every
+uploaded skill out of the run, on or off, so its description, its listing and
+`get_skill_instructions` are all withheld, as the skills a bot wrote are.
 
 ## Acceptance
 
@@ -3492,9 +3500,12 @@ which `services/whatsapp_bot_service.py` does).
   `enabled` column of `ag_channel`, set with `PATCH /channels/<kind>`
   `{"enabled": bool}`). Off keeps the pairing: a message then starts no turn
   and gets one line, "<bot> is paused here. Turn it back on in OpenAlgo,
-  Agent settings, Chat apps.", and an Approve or Deny pressed there answers
-  nothing, so the request waits for OpenAlgo's own page. `/stop`, `/new` and
-  `/bots` still work, and a turn already running goes on.
+  Agent settings, Chat apps.". An Approve or Deny pressed there answers no
+  call and keeps its buttons; it gets one line, "<app> is off for <bot>, so
+  this request waits in OpenAlgo: <link>", the link rooted at `HOST_SERVER`
+  and pointing at the request's chat, or at the Inbox once the request is no
+  longer held. `/stop`, `/new` and `/bots` still work, and a turn already
+  running goes on.
 - Messages from groups, and from accounts not paired, are ignored.
 - **Markdown and tables** (`services/agent/chat_markdown.py`): the agent
   writes markdown, which neither app draws. On WhatsApp it becomes WhatsApp's
@@ -3653,8 +3664,10 @@ model running, and the bot comes back to the chat when it is met
   `{"paused": bool}`; `GET /bots/<builtin, id or all>/watches` lists the
   watching and paused ones). A paused watch is not checked and does not fire,
   and an order's update that ends it while paused is not acted on; resuming an
-  order watch settles it at once if this process saw its order end. **A paused
-  watch still expires at its `expires_at`.** It stays listed for the bot,
+  order watch settles it at once if this process saw its order end, and
+  otherwise reads that order from the book once, as at start, so an order
+  that ended while the watch was paused fires it then. **A paused watch still
+  expires at its `expires_at`.** It stays listed for the bot,
   marked "paused by the trader", and counts against the limits.
 
 ### Order watches
@@ -3683,8 +3696,11 @@ bot back (`services/agent/order_watches.py`).
   tool stores the watch and then looks there, and the subscriber remembers an
   ending before it reads the watches, so an update arriving while a watch is
   set is caught by one side; firing claims the row, so never both.
-- **At start**: the clock reads each watched order once and fires the ones
-  that ended while OpenAlgo was not running. Nothing else polls the broker.
+- **At start, and on resume**: the clock reads each watched order once and
+  fires the ones that ended while OpenAlgo was not running, and resuming a
+  paused order watch reads its order once the same way
+  (`order_watches.reconcile(read_state, one=(user_id, orderid))`). Nothing
+  else polls the broker.
   An order is read from the book the tool found it in: a paper bot's order
   from the sandbox whatever the platform's mode, and a live order not at all
   while the platform is in analyze mode, where its watch waits for the
@@ -3973,11 +3989,19 @@ A bot does a task on a schedule, each run in a new chat of its own
   when one goes off fails with the reason, and Run now is refused saying the
   automation is paused. Neither switch changes a routine's own switch.
   Turning one back on first moves the clock past now (`due_from`), so no time
-  missed while off runs late. A switch that cannot be read starts nothing. A
+  missed while off runs late. A switch that cannot be read starts nothing.
+  The same two switches hold the bot's check-backs (`due_check_backs` leaves
+  them out, and each is read again as it is taken) and its price watches
+  (not checked while held). A check-back that came due while held starts once
+  the switch is back on, its lateness counted from then (`resumed_at`). An
+  order watch still notes its order's end while held, and the check-back that
+  brings the bot back waits like any other. The clock reads the switch again
+  as it takes each scheduled routine, so one turned off mid-tick starts
+  nothing more. A
   call to a paused routine's address, whichever switch paused it, is answered
-  200 with `{"status": "paused", "message": "This automation is paused, so
-  nothing ran. Turn it on in OpenAlgo, Agent, Automations."}`, never an error
-  status, so a sender does not retry. The routine listing carries the
+  409 with `{"status": "paused", "message": "This automation is paused, so
+  nothing ran. Turn it on in OpenAlgo, Agent, Automations."}`, so a sender can
+  tell the call was not run. The routine listing carries the
   switches as `automations` (`{"paused_all", "on": {"builtin" or id: bool}}`),
   as does `GET /bots/<all, builtin or id>/automations`; a note above the list
   says when they hold every run, and what turns them back on.

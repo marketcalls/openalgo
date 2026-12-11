@@ -28,21 +28,29 @@ fix, live in [docs/releases](releases/).
   named, and so is one over 1 MB, over 50 files, or with a file over 200 kB.
   An uploaded skill arrives off for every bot, and you can view its files,
   download, replace (each bot keeps its switch) or delete it. Nothing a skill
-  says can widen what a bot may do: every order still asks you.
+  says can widen what a bot may do, and a routine that trades without asking
+  never reads an uploaded skill.
 - **Skills a bot learned have switches too.** An off one is kept, and can be
   changed or deleted, but the bot does not read it.
 - **The Trading page's assistant follows the built-in bot.** It offers the
   OpenScript skill only when the built-in bot has it on.
 - **Automations on, per bot, and Pause all.** A bot's Automations page has an
-  Automations on switch, and All bots has Pause all. Either stops new runs and
-  keeps each routine's own switch. A webhook to a paused routine gets a clear
-  paused answer instead of an error.
+  Automations on switch, and All bots has Pause all. Either holds the bot's
+  routines, check-backs and price watches, and keeps each one's own switch. A
+  check-back that came due meanwhile starts once the switch is back on, and an
+  order that ended meanwhile still brings the bot back then. A webhook to a
+  paused routine gets a 409 with status "paused", so the sender can tell
+  nothing ran.
 - **Price watches and check-backs pause too.** They show on the Automations
   page with a switch each. A paused watch is not checked, and a check-back that
-  falls due while paused waits until you resume it.
+  falls due while paused waits until you resume it. Resuming an order watch
+  looks the order up at once, so a fill while it was paused still brings the
+  bot back.
 - **Chat-app links switch off.** Each Telegram or WhatsApp link has an Answer
   switch. While it is off, a message there gets one short reply saying the bot
-  is paused here, and nothing else runs.
+  is paused here, and nothing else runs. An Approve or Deny pressed there gets
+  one line saying the app is off for that bot and the request waits in
+  OpenAlgo, with a link to it.
 
 ### Agent: the Inbox shows only what needs you, and routine results report into the bot's chat
 
