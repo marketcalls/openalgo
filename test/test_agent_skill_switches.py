@@ -257,7 +257,7 @@ class TestBuiltInBotAndChart:
         listed = sections(on)["skills"].body
         assert "- openscript:" in listed
         assert "flow-builder" not in listed
-        assert OFF_KEY not in sections(on)
+        assert sections(on)[OFF_KEY].body.startswith("These skills are off for you: backtesting.")
         assert SKILL_TOOLS <= set(api_tools(on))
 
     def test_a_bot_s_switches_are_its_own(self) -> None:
