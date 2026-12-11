@@ -39,6 +39,7 @@ import {
 } from '@/api/agentFollowUps'
 import { useSocketContext } from '@/components/socket/SocketProvider'
 import { type AgentAttachment, attachmentPayload } from './attachments'
+import { prefillComposer } from './composer'
 import type { FollowUp } from './followUp'
 import { newestShownQuestion, showsNextTurn } from './nextTurn'
 import { AGENT_EVENTS } from './pageEvents'
@@ -193,8 +194,9 @@ export function useChatQueue({
       setError(null)
       settled(id, result.queue, result.started)
     },
-    onError: (cause, { id }) => {
+    onError: (cause, { id, payload }) => {
       setError(agentErrorMessage(cause, 'Could not send that message'))
+      prefillComposer(payload.message)
       void refresh(id)
     },
   })

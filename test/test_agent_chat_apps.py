@@ -595,6 +595,27 @@ class TestTheBridge:
 
         assert (bridge.started, app.said) == ([], [chat_bridge.BUSY])
 
+    def test_a_message_sent_while_the_chat_answers_waits_for_its_turn(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paired()
+        monkeypatch.setattr(live_turns, "busy", lambda *_args: True)
+        queued: list[tuple[str, str, dict]] = []
+
+        def keep(user_id: str, _conversation_id: int, words: str, channel: Any) -> bool:
+            queued.append((user_id, words, dict(channel)))
+            return True
+
+        monkeypatch.setattr(chat_bridge._connection, "queue", keep)
+        app = Messages()
+
+        chat_bridge.answer(account(), "And my positions?", app)
+
+        assert (bridge.started, app.said) == ([], [chat_bridge.QUEUED])
+        assert [(user, words, channel["kind"]) for user, words, channel in queued] == [
+            (USER, "And my positions?", "telegram")
+        ]
+
     def test_a_turn_that_cannot_start_says_why(self, bridge: Any) -> None:
         paired()
         bridge.refusal = TurnStart(reason="Options desk is archived.")

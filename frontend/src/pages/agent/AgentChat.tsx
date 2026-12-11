@@ -118,7 +118,7 @@ import type { MemoryBot } from '@/lib/agent/memory'
 import type { PanelView } from '@/lib/agent/panelPages'
 import { offersSetup } from '@/lib/agent/setup'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
-import { useFollowUps } from '@/lib/agent/useFollowUps'
+import { useAnswerAfterTurn, useFollowUps } from '@/lib/agent/useFollowUps'
 import { useLastPick } from '@/lib/agent/useModelChoice'
 import { useThreadEngine } from '@/lib/agent/useThreadEngine'
 import { useFocusMessage, usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
@@ -622,22 +622,11 @@ export default function AgentChat() {
   const answerable = !running || conversationId !== null
   const mascotState = running ? 'working' : 'idle'
   const headerBeat = useTurnBeat(running, botId == null ? 'builtin' : String(botId), error != null)
-  // A card answered while the turn that asked is still ending is sent as the
-  // next turn once it has: a message waiting in the queue never answers a card.
-  const answerAfterTurn = useRef<string | null>(null)
-  const handleAnswer = useCallback(
-    (text: string) => {
-      if (running) answerAfterTurn.current = text
-      else handleSend(text, { webSearch: lastWebSearch.current, attachments: [] })
-    },
-    [handleSend, running]
+  const sendAnswer = useCallback(
+    (text: string) => handleSend(text, { webSearch: lastWebSearch.current, attachments: [] }),
+    [handleSend]
   )
-  useEffect(() => {
-    const text = answerAfterTurn.current
-    if (running || text === null) return
-    answerAfterTurn.current = null
-    handleSend(text, { webSearch: lastWebSearch.current, attachments: [] })
-  }, [handleSend, running])
+  const handleAnswer = useAnswerAfterTurn(running, sendAnswer)
 
   const handleSelectConversation = useCallback(
     (id: number, loaded: AgentMessage[], conversation: Conversation, focus?: number) => {

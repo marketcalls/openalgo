@@ -15,7 +15,7 @@ import threading
 import time
 import zlib
 from collections.abc import Callable, Iterator
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -149,10 +149,13 @@ def test_messages_queued_close_together_with_the_same_switches_run_as_one_turn(s
 
 def test_a_message_queued_long_after_the_one_before_runs_on_its_own(store):
     chat = conversation()
-    queue(chat, "Morning")
+    first = queue(chat, "Morning")
     later = queue(chat, "Afternoon")
-    row = agent_db.db_session.get(agent_db.AgQueuedMessage, later["id"])
-    row.created_at = row.created_at + timedelta(seconds=agent_db.QUEUE_COALESCE_SECONDS + 1)
+    gap = timedelta(seconds=agent_db.QUEUE_COALESCE_SECONDS + 1)
+    first_at = datetime.fromisoformat(first["created_at"]).replace(tzinfo=None)
+    agent_db.db_session.query(agent_db.AgQueuedMessage).filter_by(id=later["id"]).update(
+        {"created_at": first_at + gap}
+    )
     agent_db.db_session.commit()
 
     assert [item["content"] for item in agent_db.take_queued_group(chat)] == ["Morning"]

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatMessage, ConversationDetail, QueuedMessage } from '@/api/agent'
 import { testSocket as socket } from '@/test/fakeSocket'
 import { act, renderHook, waitFor } from '@/test/test-utils'
+import { subscribeComposerPrefill } from './composer'
 import type { AgentMessage } from './useAgentStream'
 import { NOT_TAKEN_NOW, type UseChatQueueOptions, useChatQueue } from './useChatQueue'
 
@@ -31,6 +32,7 @@ const api = vi.hoisted(() => ({
   steeredWaiting: [] as [number, boolean][],
   restarted: [] as [number, boolean][],
   takes: true,
+  fails: false,
   nextId: 10,
   gate: null as Promise<void> | null,
 }))
@@ -48,6 +50,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
 
 vi.mock('@/api/agentFollowUps', () => ({
   sendFollowUp: async (_id: number, payload: Sent) => {
+    if (api.fails) throw new Error('offline')
     if (api.gate && api.sent.length === 0) {
       api.sent.push(payload)
       await api.gate
@@ -136,6 +139,7 @@ beforeEach(() => {
   api.steeredWaiting = []
   api.restarted = []
   api.takes = true
+  api.fails = false
   api.nextId = 10
   api.gate = null
 })
@@ -341,6 +345,20 @@ describe('useChatQueue', () => {
       act(() => result.current.steer(false))
 
       await waitFor(() => expect(api.steeredWaiting).toEqual([[2, false]]))
+    })
+
+    it('puts a message the server could not take back into the box, with the reason', async () => {
+      api.fails = true
+      const prefilled: string[] = []
+      const unsubscribe = subscribeComposerPrefill((text) => prefilled.push(text), true)
+      const { result } = renderQueue()
+      await waitFor(() => expect(result.current.items).toEqual([]))
+
+      act(() => result.current.followUp('And BANKNIFTY?', { trading_enabled: false }, 'steer'))
+
+      await waitFor(() => expect(result.current.error).toBe('offline'))
+      expect(prefilled).toEqual(['And BANKNIFTY?'])
+      unsubscribe()
     })
 
     it('says so when the answer cannot take the message, which keeps waiting', async () => {

@@ -6,7 +6,7 @@
  * the bot works behaves the same on each.
  */
 
-import { useCallback } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import type { ConversationDetail, QueuedMessage, ReasoningEffort } from '@/api/agent'
 import type { ComposerTurn } from '@/components/agent/Composer'
 import { prefillComposer } from './composer'
@@ -84,4 +84,31 @@ export function useFollowUps({
     onFollowUp: conversationId === null ? undefined : onFollowUp,
     onEdit,
   }
+}
+
+/**
+ * Send the answer to a question card, once the turn that asked has ended.
+ *
+ * A card can be answered while the turn that asked is still ending; sent then,
+ * the answer would wait in the queue behind the card it answers. It is held
+ * here and sent as the next turn as soon as the turn ends.
+ */
+export function useAnswerAfterTurn(
+  running: boolean,
+  send: (text: string) => void
+): (text: string) => void {
+  const held = useRef<string | null>(null)
+  useEffect(() => {
+    const text = held.current
+    if (running || text === null) return
+    held.current = null
+    send(text)
+  }, [running, send])
+  return useCallback(
+    (text: string) => {
+      if (running) held.current = text
+      else send(text)
+    },
+    [running, send]
+  )
 }
