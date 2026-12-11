@@ -41,7 +41,14 @@ interface ChartStub {
   /** The price series' bars as drawn: what it was last fed, as no transform runs here. */
   primaryBars: () => unknown[]
   fitContent: () => void
-  timeScale: { barSpacing: number; setBarSpacing: (value: number) => void }
+  timeScale: {
+    barSpacing: number
+    setBarSpacing: (value: number) => void
+    getVisibleLogicalRange: () => { from: number; to: number }
+  }
+  /** Every range the card asked for, in order. */
+  ranges: Array<{ from: number; to: number }>
+  setVisibleLogicalRange: (range: { from: number; to: number }) => void
   takeScreenshot: () => { toDataURL: (type: string) => string }
   destroy: () => void
 }
@@ -51,6 +58,8 @@ const harness = vi.hoisted(() => {
   // What a transform formed from the bars, when a test stands one in: the
   // stub runs no transform of its own.
   const formed: { elements: unknown[] | null } = { elements: null }
+  /** The bar spacing a fit leaves: a fresh chart opens wide, as a one-bar range would leave it. */
+  const fit = { spacing: 120 }
   const createChart = vi.fn((_host: HTMLElement, options: Record<string, unknown>) => {
     const chart: ChartStub = {
       options,
@@ -60,14 +69,17 @@ const harness = vi.hoisted(() => {
       destroyed: 0,
       fitted: 0,
       spacing: [],
-      // A fresh chart opens wide, which is what a one-bar range would leave it
-      // at and what the bar-spacing cap exists to pull back.
+      ranges: [],
       timeScale: {
-        barSpacing: 120,
+        barSpacing: fit.spacing,
         setBarSpacing: (value: number) => {
           chart.spacing.push(value)
           chart.timeScale.barSpacing = value
         },
+        getVisibleLogicalRange: () => ({ from: -0.5, to: 59.5 }),
+      },
+      setVisibleLogicalRange: (range: { from: number; to: number }) => {
+        chart.ranges.push(range)
       },
       addSeries: (type: string, options?: Record<string, unknown>) => {
         const series: SeriesStub = {
@@ -111,7 +123,7 @@ const harness = vi.hoisted(() => {
       this.options = options
     }
   }
-  return { charts, createChart, LogoWatermark, formed }
+  return { charts, createChart, LogoWatermark, formed, fit }
 })
 
 vi.mock('openalgo-charts', () => ({
@@ -150,6 +162,7 @@ beforeEach(() => {
   harness.charts.length = 0
   harness.createChart.mockClear()
   harness.formed.elements = null
+  harness.fit.spacing = 120
   useThemeStore.setState({ mode: 'light', appMode: 'live' })
 })
 
@@ -187,7 +200,33 @@ describe('CandleViz', () => {
     const chart = harness.charts[0]
     expect(chart.fitted).toBe(1)
     expect(chart.spacing).toEqual([24])
+    expect(chart.ranges).toEqual([])
     expect(screen.getByText('1 bar')).toBeInTheDocument()
+  })
+
+  it('leaves room left of the first bar so its date label is not cut at the edge', async () => {
+    harness.fit.spacing = 7
+    render(<CandleViz spec={SPEC} />)
+
+    await waitFor(() => expect(harness.charts).toHaveLength(1))
+    expect(harness.charts[0].ranges).toEqual([{ from: -0.5 - 28 / 7, to: 59.5 }])
+  })
+
+  it('prints axis prices with Indian grouping and the instrument decimals', async () => {
+    render(<CandleViz spec={{ ...SPEC, exchange: 'NSE' }} />)
+    await waitFor(() => expect(harness.charts).toHaveLength(1))
+    const format = harness.charts[0].options.priceFormatter as (price: number) => string
+    expect(format(24191)).toBe('24,191.00')
+    expect(format(1234567.5)).toBe('12,34,567.50')
+    expect(format(1315.05)).toBe('1,315.05')
+  })
+
+  it('keeps four decimals on a currency pair', async () => {
+    render(<CandleViz spec={{ ...SPEC, exchange: 'CDS' }} />)
+    await waitFor(() => expect(harness.charts).toHaveLength(1))
+    const format = harness.charts[0].options.priceFormatter as (price: number) => string
+    expect(format(83.2525)).toBe('83.2525')
+    expect(format(84)).toBe('84.0000')
   })
 
   it('draws a range whose high equals its low', async () => {
@@ -350,7 +389,7 @@ describe('CandleViz colour by return', () => {
     })
     expect(harness.charts[0].options.theme).toMatchObject({ lastPriceUp: up, lastPriceDown: up })
     expect(screen.getByText('+1.69%')).toHaveAttribute('data-tone', 'up')
-    expect(screen.getByText('Coloured against the previous close 1,300')).toBeInTheDocument()
+    expect(screen.getByText('Coloured against the previous close 1,300.00')).toBeInTheDocument()
   })
 
   it('draws a down day red against the previous close, even when the day rose from its open', async () => {
@@ -371,7 +410,7 @@ describe('CandleViz colour by return', () => {
   it('measures against the first close when the spec carries no reference', async () => {
     const style = await priceStyle({ ...SPEC, chart_type: 'line' })
     expect(style).toEqual({ color: RETURN_COLORS.light.down })
-    expect(screen.getByText('Coloured against the first close 1,315')).toBeInTheDocument()
+    expect(screen.getByText('Coloured against the first close 1,315.00')).toBeInTheDocument()
   })
 
   it('splits a baseline at the reference', async () => {

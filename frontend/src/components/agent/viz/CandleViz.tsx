@@ -49,6 +49,7 @@ import type {
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { useIsDarkTheme } from '@/hooks/useIsDarkTheme'
 import { useCardSnapshots } from '@/lib/agent/cardImage'
+import { fmtPrice } from '@/lib/trading/format'
 import { returnColors, returnStyle, returnTag, returnTone } from '@/lib/trading/returnTone'
 import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
@@ -68,6 +69,17 @@ const MAX_NOTICES = 4
  * three of them. Capping the spacing keeps a short range looking like a chart.
  */
 const MAX_BAR_SPACING = 24
+
+/** Room left of the first bar, so the date label centred on it is not cut at the card's edge. */
+const FIRST_LABEL_ROOM_PX = 28
+
+/** Currency pairs quote to a 0.0025 tick; everything else a chart draws reads in paise. */
+const FOUR_DECIMAL_EXCHANGES = new Set(['CDS', 'BCD'])
+
+/** A price on this chart's axis, tag and footer: Indian grouping, the instrument's decimals. */
+function chartPrice(exchange: string | null, price: number): string {
+  return fmtPrice(price, exchange && FOUR_DECIMAL_EXCHANGES.has(exchange) ? 0.0025 : 0.05, price)
+}
 
 // ---------------------------------------------------------------------------
 // Reading the frame
@@ -196,7 +208,7 @@ function changeLabel(percent: number): string {
 /** How the chart is coloured, in the footer's words: by return for a line, bar by bar otherwise. */
 function colourLabel(spec: CandleChartSpec, series: string): string {
   if (!returnStyle(series, 'up', spec.reference, false)) return 'Coloured bar by bar'
-  const price = spec.reference.toLocaleString('en-IN', { maximumFractionDigits: 2 })
+  const price = chartPrice(spec.exchange, spec.reference)
   return spec.referenceSource === 'previous_close'
     ? `Coloured against the previous close ${price}`
     : `Coloured against the first close ${price}`
@@ -393,7 +405,8 @@ export function CandleViz({
 
       const created = core.createChart(host, {
         theme: tag ? { ...chartTheme, ...tag } : chartTheme,
-        priceAxisWidth: 64,
+        priceAxisWidth: 72,
+        priceFormatter: (value: number) => chartPrice(chartSpec.exchange, value),
         ariaLabel: label,
         // See the module docstring: the composer owns the keyboard, and a
         // compact card carries no hover rail.
@@ -453,6 +466,12 @@ export function CandleViz({
       created.fitContent()
       if (created.timeScale.barSpacing > MAX_BAR_SPACING) {
         created.timeScale.setBarSpacing(MAX_BAR_SPACING)
+      } else {
+        const fitted = created.timeScale.getVisibleLogicalRange()
+        created.setVisibleLogicalRange({
+          from: fitted.from - FIRST_LABEL_ROOM_PX / created.timeScale.barSpacing,
+          to: fitted.to,
+        })
       }
 
       if (chartSpec.overlays.length === 0) return
