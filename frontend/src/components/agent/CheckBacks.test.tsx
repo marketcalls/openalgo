@@ -1,10 +1,46 @@
-import { render, screen } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import type { CheckBack } from '@/api/agent'
+import type { CheckBack, ReportChannel } from '@/api/agent'
+import { useCheckBacks } from '@/lib/agent/checkBacks'
 import { createAgentMessage } from '@/lib/agent/useAgentStream'
 import { CheckBacks } from './CheckBacks'
 import { Message } from './Message'
+
+const server = vi.hoisted(() => ({
+  rows: [] as CheckBack[],
+  sent: [] as ReportChannel[][],
+  answered: [] as (() => void)[],
+}))
+
+vi.mock('@/api/agent', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/agent')>()),
+  listCheckBacks: async () => server.rows,
+  changeCheckBackSendTo: (_chat: number, _id: number, sendTo: ReportChannel[]) => {
+    server.sent.push(sendTo)
+    return new Promise<void>((resolve) => {
+      server.answered.push(() => {
+        server.rows = server.rows.map((row) => ({ ...row, send_to: sendTo }))
+        resolve()
+      })
+    })
+  },
+}))
+
+function Live() {
+  const checkBacks = useCheckBacks(7)
+  return (
+    <CheckBacks
+      items={checkBacks.items}
+      error={checkBacks.error}
+      botName="Desk"
+      onCancel={checkBacks.cancel}
+      channels={['telegram', 'slack']}
+      onSendTo={checkBacks.sendTo}
+    />
+  )
+}
 
 function checkBack(id: number, values: Partial<CheckBack> = {}): CheckBack {
   return {
@@ -42,7 +78,33 @@ describe('CheckBacks', () => {
     )
     await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Slack' }))
 
-    expect(onSendTo).toHaveBeenCalledWith(item, ['telegram', 'slack'])
+    expect(onSendTo).toHaveBeenCalledWith(item, 'slack', true)
+  })
+
+  it('keeps both of two channels ticked before the first change is answered', async () => {
+    server.rows = [checkBack(5)]
+    server.sent = []
+    server.answered = []
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <Live />
+      </QueryClientProvider>
+    )
+    const menu = await screen.findByRole('button', { name: 'Also send to: Has NIFTY held 24000?' })
+
+    await userEvent.click(menu)
+    await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Telegram' }))
+    await userEvent.click(menu)
+    await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Slack' }))
+    for (let index = 0; index < 2; index += 1) {
+      await waitFor(() => expect(server.answered.length).toBeGreaterThan(index))
+      server.answered[index]()
+    }
+
+    await waitFor(() => expect(server.sent).toHaveLength(2))
+    expect(server.sent.at(-1)).toEqual(['telegram', 'slack'])
+    expect(await screen.findByText('Also sent to Telegram and Slack.')).toBeInTheDocument()
   })
 
   it('says when the bot comes back and what for, and cancels one', async () => {

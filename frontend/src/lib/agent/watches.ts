@@ -9,6 +9,7 @@ import {
   type ReportChannel,
   type Watch,
 } from '@/api/agent'
+import { toggledChannel } from '@/lib/agent/alsoSend'
 import { istTime } from '@/lib/agent/istTime'
 
 const NONE: Watch[] = []
@@ -44,7 +45,8 @@ export interface UseWatchesResult {
   items: Watch[]
   error: string | null
   cancel: (item: Watch) => void
-  sendTo: (item: Watch, sendTo: ReportChannel[]) => void
+  /** Tick or untick one channel its answer also goes to, on top of the changes still on their way. */
+  sendTo: (item: Watch, channel: ReportChannel, on: boolean) => void
 }
 
 /** The price watches of the chat on screen, kept current by the `agent_watches` event. */
@@ -65,17 +67,31 @@ export function useWatches(conversationId: number | null): UseWatchesResult {
     onSettled: (_result, _failure, item) => reread(item),
   })
   const changing = useMutation({
+    scope: { id: `watch-send-to-${conversationId ?? 0}` },
     mutationFn: ({ item, sendTo }: { item: Watch; sendTo: ReportChannel[] }) =>
       changeWatchSendTo(item.conversation_id, item.id, sendTo),
-    onMutate: () => setError(null),
+    onMutate: async ({ item, sendTo }) => {
+      setError(null)
+      const key = agentQueryKeys.watches(item.conversation_id)
+      await queryClient.cancelQueries({ queryKey: key })
+      queryClient.setQueryData<Watch[]>(key, (rows) =>
+        rows?.map((row) => (row.id === item.id ? { ...row, send_to: sendTo } : row))
+      )
+    },
     onError: (failure) =>
       setError(agentErrorMessage(failure, 'Could not change where its answer also goes')),
     onSettled: (_result, _failure, { item }) => reread(item),
   })
+  const sendTo = (item: Watch, channel: ReportChannel, on: boolean) => {
+    const shown = queryClient
+      .getQueryData<Watch[]>(agentQueryKeys.watches(item.conversation_id))
+      ?.find((row) => row.id === item.id)
+    changing.mutate({ item, sendTo: toggledChannel((shown ?? item).send_to, channel, on) })
+  }
   return {
     items: conversationId === null ? NONE : (listing.data ?? NONE),
     error,
     cancel: mutate,
-    sendTo: (item, sendTo) => changing.mutate({ item, sendTo }),
+    sendTo,
   }
 }

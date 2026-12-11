@@ -20,7 +20,7 @@ interface CheckBacksProps {
   /** The alert channels set up now, which "Also send to" offers. */
   channels?: readonly ReportChannel[]
   /** Change where a waiting one's answer also goes; no menu without it. */
-  onSendTo?: (item: CheckBack, sendTo: ReportChannel[]) => void
+  onSendTo?: (item: CheckBack, channel: ReportChannel, on: boolean) => void
   className?: string
 }
 
@@ -62,7 +62,7 @@ function CheckBackRow({ item, botName, onCancel, channels = NO_CHANNELS, onSendT
           subject={item.note}
           chosen={item.send_to}
           setUp={channels}
-          onChange={(sendTo) => onSendTo(item, sendTo)}
+          onToggle={(channel, on) => onSendTo(item, channel, on)}
         />
       ) : null}
       {!starting && (

@@ -101,6 +101,19 @@ function panel(state: UseInboxResult, onOpenChat = vi.fn(), onLeave = vi.fn()) {
 
 const open = (name: RegExp) => userEvent.click(screen.getByRole('button', { name }))
 
+const armed = (name: string) =>
+  waitFor(() => expect(screen.getByRole('button', { name })).toBeEnabled())
+
+const openArmed = async (name: RegExp, action: string) => {
+  await open(name)
+  await armed(action)
+}
+
+const openToAnswer = async (name: RegExp) => {
+  await open(name)
+  await waitFor(() => expect(screen.getByRole('textbox')).toBeEnabled())
+}
+
 describe('InboxPanel', () => {
   it('lists what waits on the trader, each labelled by what it asks', () => {
     panel(
@@ -122,7 +135,7 @@ describe('InboxPanel', () => {
     const state = inbox([item(1), item(2, { subject: 'Evening scan' })])
     panel(state)
 
-    await open(/Morning scan/)
+    await openArmed(/Morning scan/, 'Approve')
     await userEvent.type(screen.getByLabelText('A note for the bot'), 'Only this once')
     await userEvent.click(screen.getByRole('button', { name: 'Approve' }))
 
@@ -137,7 +150,7 @@ describe('InboxPanel', () => {
     const state = inbox([item(1)])
     panel(state)
 
-    await open(/Morning scan/)
+    await openArmed(/Morning scan/, 'Reject')
     await userEvent.click(screen.getByRole('button', { name: 'Reject' }))
 
     expect(state.answer).toHaveBeenCalledWith(state.view.rows[0], { decision: 'reject' })
@@ -148,7 +161,7 @@ describe('InboxPanel', () => {
     const state = inbox([item(1), item(2, { subject: 'Evening scan' })], false)
     panel(state)
 
-    await open(/Morning scan/)
+    await openArmed(/Morning scan/, 'Approve')
     await userEvent.click(screen.getByRole('button', { name: 'Approve' }))
 
     expect(screen.getByRole('heading', { name: 'Morning scan' })).toBeInTheDocument()
@@ -162,7 +175,7 @@ describe('InboxPanel', () => {
     }))
     panel(inbox([lacking]))
 
-    await open(/Morning scan/)
+    await openArmed(/Morning scan/, 'Reject')
 
     expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Reject' })).toBeEnabled()
@@ -185,7 +198,7 @@ describe('InboxPanel', () => {
     ])
     panel(state)
 
-    await open(/Morning scan/)
+    await openArmed(/Morning scan/, 'Approve')
 
     expect(screen.getByText('Buy 5 TCS.')).toBeInTheDocument()
     expect(screen.getByText(/expires at Mon 7 Dec, 09:30 IST/)).toBeInTheDocument()
@@ -207,7 +220,7 @@ describe('InboxPanel', () => {
     const state = inbox([asked])
     panel(state)
 
-    await open(/Gap scan/)
+    await openToAnswer(/Gap scan/)
     expect(screen.getByText('Nothing gapped more than 2% today.')).toBeInTheDocument()
     await userEvent.type(screen.getByRole('textbox'), 'Yes, 3%')
     await userEvent.keyboard('{Enter}')
@@ -256,7 +269,7 @@ describe('InboxPanel', () => {
   it("opens an item asked beside the chart in the Trading page's panel", async () => {
     const { onOpenChat, onLeave } = panel(inbox([item(1, { surface: 'chart' })]))
 
-    await open(/Morning scan/)
+    await openArmed(/Morning scan/, 'Approve')
     const link = screen.getByRole('link', { name: 'Open on the Trading page' })
     expect(link).toHaveAttribute('href', '/trading?agent_chat=41')
     expect(screen.queryByRole('button', { name: 'Open the chat' })).toBeNull()
@@ -272,7 +285,7 @@ describe('InboxPanel', () => {
     const state = inbox([failed])
     panel(state)
 
-    await open(/Morning scan/)
+    await openArmed(/Morning scan/, 'Dismiss')
     await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
 
     expect(state.dismiss).toHaveBeenCalledWith(failed)
@@ -288,7 +301,7 @@ describe('InboxPanel', () => {
     const state = inbox([item(1), item(2, { subject: 'Evening scan' })])
     panel(state)
 
-    await open(/Morning scan/)
+    await openArmed(/Morning scan/, 'Approve')
     await userEvent.click(screen.getByRole('button', { name: 'Approve' }))
     await screen.findByRole('heading', { name: 'Evening scan' })
     await userEvent.click(screen.getByRole('button', { name: 'Approve' }))
@@ -297,6 +310,19 @@ describe('InboxPanel', () => {
     expect(state.answer).toHaveBeenCalledWith(state.view.rows[0], { decision: 'approve' })
     expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled()
     await waitFor(() => expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled())
+  })
+
+  it('approves nothing when the click that opened an item from the list lands again on Approve', async () => {
+    const state = inbox([item(1)])
+    panel(state)
+
+    await open(/Morning scan/)
+    await userEvent.click(screen.getByRole('button', { name: 'Approve' }))
+
+    expect(state.answer).not.toHaveBeenCalled()
+    await armed('Approve')
+    await userEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    expect(state.answer).toHaveBeenCalledTimes(1)
   })
 
   it('keeps every action of an item off while its answer or dismissal is on its way', async () => {
@@ -381,7 +407,7 @@ describe('InboxPanel', () => {
     const state = inbox([question])
     panel(state)
 
-    await open(/Gap scan/)
+    await openToAnswer(/Gap scan/)
     await userEvent.type(screen.getByRole('textbox'), 'Yes')
     await userEvent.keyboard('{Enter}')
 
@@ -447,7 +473,7 @@ describe('InboxPanel', () => {
   it('moves focus to the next item after an answer and says which it is', async () => {
     panel(inbox([item(1), item(2, { subject: 'Evening scan' })]))
 
-    await open(/Morning scan/)
+    await openArmed(/Morning scan/, 'Reject')
     await userEvent.click(screen.getByRole('button', { name: 'Reject' }))
 
     const heading = await screen.findByRole('heading', { name: 'Evening scan' })

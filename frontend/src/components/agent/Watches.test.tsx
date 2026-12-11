@@ -47,7 +47,7 @@ describe('Watches', () => {
     expect(screen.queryByRole('menuitemcheckbox', { name: 'Slack' })).not.toBeInTheDocument()
     await userEvent.click(telegram)
 
-    expect(onSendTo).toHaveBeenCalledWith(item, ['whatsapp'])
+    expect(onSendTo).toHaveBeenCalledWith(item, 'telegram', false)
   })
 
   it('offers no menu for a watch that ended', () => {

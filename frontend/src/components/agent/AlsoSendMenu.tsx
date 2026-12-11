@@ -14,7 +14,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { alsoSentLine, offeredChannels, toggledChannel } from '@/lib/agent/alsoSend'
+import { alsoSentLine, offeredChannels } from '@/lib/agent/alsoSend'
 import { CHANNEL_LABELS } from '@/lib/agent/automations'
 
 interface AlsoSendMenuProps {
@@ -23,10 +23,10 @@ interface AlsoSendMenuProps {
   chosen: readonly ReportChannel[]
   /** The channels set up now. */
   setUp: readonly ReportChannel[]
-  onChange: (sendTo: ReportChannel[]) => void
+  onToggle: (channel: ReportChannel, on: boolean) => void
 }
 
-export function AlsoSendMenu({ subject, chosen, setUp, onChange }: AlsoSendMenuProps) {
+export function AlsoSendMenu({ subject, chosen, setUp, onToggle }: AlsoSendMenuProps) {
   const offered = offeredChannels(chosen, setUp)
   const ticked = new Set(chosen)
   return (
@@ -54,7 +54,7 @@ export function AlsoSendMenu({ subject, chosen, setUp, onChange }: AlsoSendMenuP
             <DropdownMenuCheckboxItem
               key={channel}
               checked={ticked.has(channel)}
-              onCheckedChange={(on) => onChange(toggledChannel(chosen, channel, on))}
+              onCheckedChange={(on) => onToggle(channel, on)}
             >
               {CHANNEL_LABELS[channel]}
             </DropdownMenuCheckboxItem>
