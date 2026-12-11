@@ -59,6 +59,7 @@ The current plugin inventory contains 39 broker directories with `plugin.json`. 
 | [42 Action Center](./42-action-center/) | Semi-auto order approval |
 | [54 Scalping Terminal](./54-scalping-terminal/) | Keyboard trading, charts, persisted stops, risk monitor |
 | [55 Agent](./55-agent/) | LLM agent on chat and chart: providers, tools, streaming, generators |
+| [61 Agent Background Run Queue](./61-agent-background-run-queue/) | The caps, order and wait bound for the runs the agent starts on its own |
 
 ## UI, Tools, And Integrations
 
