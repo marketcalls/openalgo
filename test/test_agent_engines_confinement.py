@@ -14,7 +14,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import threading
+import traceback
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -1425,12 +1427,23 @@ def _ask_in_thread(app, model_id) -> tuple[threading.Thread, dict[str, Any]]:
     return thread, outcome
 
 
-def _waiting_request(timeout: float = 30.0):
+def _waiting_request(thread: threading.Thread, outcome: dict[str, Any], timeout: float = 30.0):
+    """The one request waiting on the trader, or a failure that says where the turn stopped."""
     from services.agent.engines import approvals
 
-    assert wait_until(lambda: approvals.pending(), timeout), "no request reached the trader"
-    (request,) = approvals.pending()
-    return request
+    wait_until(lambda: approvals.pending() or not thread.is_alive(), timeout)
+    pending = approvals.pending()
+    if pending:
+        (request,) = pending
+        return request
+    if not thread.is_alive():
+        pytest.fail(
+            f"the turn ended without asking the trader: {outcome.get('status')}\n"
+            f"{outcome.get('text', '')[-2000:]}"
+        )
+    frame = sys._current_frames().get(thread.ident)
+    where = "".join(traceback.format_stack(frame)) if frame else "(no frame)"
+    pytest.fail(f"no request reached the trader in {timeout:g}s; the turn is at:\n{where}")
 
 
 def _answer(client, request, decision: str, note: str | None = None) -> tuple[int, Any]:
@@ -1450,7 +1463,7 @@ class TestEngineRequests:
         self, app, client, engines, ready, orders
     ):
         thread, outcome = _ask_in_thread(app, ready["id"])
-        request = _waiting_request()
+        request = _waiting_request(thread, outcome)
         assert orders.placed == []
 
         status, body = _answer(client, request, "allow")
@@ -1489,7 +1502,7 @@ class TestEngineRequests:
         self, app, client, engines, ready, orders
     ):
         thread, outcome = _ask_in_thread(app, ready["id"])
-        request = _waiting_request()
+        request = _waiting_request(thread, outcome)
 
         status, _body = _answer(client, request, "deny", note="too late in the day")
         thread.join(60)
@@ -1505,7 +1518,7 @@ class TestEngineRequests:
         self, app, client, engines, ready, orders
     ):
         thread, outcome = _ask_in_thread(app, ready["id"])
-        request = _waiting_request()
+        request = _waiting_request(thread, outcome)
 
         status, body = ask(
             signed_in(app, "someone-else"),
@@ -1534,7 +1547,7 @@ class TestEngineRequests:
         self, app, client, engines, ready, orders
     ):
         thread, outcome = _ask_in_thread(app, ready["id"])
-        request = _waiting_request()
+        request = _waiting_request(thread, outcome)
 
         status, _body = ask(client, "post", f"{API}/chat/{request.run_id}/cancel")
         thread.join(60)
