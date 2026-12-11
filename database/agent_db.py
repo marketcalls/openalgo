@@ -6042,19 +6042,30 @@ def record_run_report(
         return False
 
 
-def run_report_state(run_id: int, user_id: str) -> str | None:
-    """How a trader's run reported (``held``, ``posted`` ...); None for none or unreadable."""
+@dataclass(frozen=True)
+class ComingQuestion:
+    """A run's report question whose Inbox item is not open yet, and the bot that asks it."""
+
+    bot_id: int | None
+
+
+def coming_question(run_id: int, user_id: str) -> ComingQuestion | None:
+    """The trader's run's report question still on its way: held for its chat, or written
+    and its item not yet open; None for none or unreadable."""
     try:
         found = (
-            db_session.query(AgRoutineRun.report)
+            db_session.query(AgRoutineRun.report, AgRoutineRun.report_question, AgRoutine.bot_id)
+            .join(AgRoutine, AgRoutine.id == AgRoutineRun.routine_id)
             .filter(AgRoutineRun.id == run_id, AgRoutineRun.user_id == user_id)
             .first()
         )
-        return None if found is None else found[0]
     except Exception:
         db_session.rollback()
-        logger.exception("Could not read how run %s reported", run_id)
+        logger.exception("Could not read the question of run %s", run_id)
         return None
+    if found is None or not found[1] or found[0] not in ("held", "posted"):
+        return None
+    return ComingQuestion(found[2])
 
 
 def held_reports(conversation_id: int | None = None, limit: int = 50) -> list[dict]:
@@ -6082,6 +6093,18 @@ def held_reports(conversation_id: int | None = None, limit: int = 50) -> list[di
         db_session.rollback()
         logger.exception("Could not read the held reports")
         return []
+
+
+def mark_report_asked(run_id: int) -> None:
+    """Mark a written report as one that asked, once its question's item is open."""
+    try:
+        db_session.query(AgRoutineRun).filter(
+            AgRoutineRun.id == run_id, AgRoutineRun.report == "posted"
+        ).update({AgRoutineRun.report: "asked"}, synchronize_session=False)
+        db_session.commit()
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not mark the report of run %s as asking", run_id)
 
 
 def take_held_report(run_id: int, report: str) -> bool:
@@ -6166,13 +6189,22 @@ def reports_in(conversation_id: int, limit: int = 3) -> list[dict]:
         return []
 
 
-def record_sent(run_id: int, routine_id: int, sent: Mapping[str, str]) -> None:
+def _in_order(order: Sequence[str]) -> Callable[[tuple[str, str]], tuple[int, str]]:
+    rank = {channel: place for place, channel in enumerate(order)}
+    return lambda entry: (rank.get(entry[0], len(rank)), entry[0])
+
+
+def record_sent(
+    run_id: int, routine_id: int, sent: Mapping[str, str], *, order: Sequence[str] = ()
+) -> None:
     """Add how some "Also send to" channels took a run's report to what the run keeps.
 
-    The routine's delivery error is then the run's failures, unless a newer run
-    of the routine has sends of its own: an older run's late failure never hides
-    a newer one's success. A failed send is never a run failure. The caller
-    holds the run's write, so two channels' outcomes are never added at once.
+    The routine's delivery error is then the run's failures in ``order``
+    (channels it lacks last, by name), whichever channel finished first, unless
+    a newer run of the routine has sends of its own: an older run's late
+    failure never hides a newer one's success. A failed send is never a run
+    failure. The caller holds the run's write, so two channels' outcomes are
+    never added at once.
     """
     try:
         run = db_session.get(AgRoutineRun, run_id)
@@ -6186,7 +6218,9 @@ def record_sent(run_id: int, routine_id: int, sent: Mapping[str, str]) -> None:
         )
         if not any(kept for (kept,) in newer):
             failures = [
-                f"{channel}: {why}" for channel, why in merged.items() if why != "delivered"
+                f"{channel}: {why}"
+                for channel, why in sorted(merged.items(), key=_in_order(order))
+                if why != "delivered"
             ]
             db_session.query(AgRoutine).filter(AgRoutine.id == routine_id).update(
                 {

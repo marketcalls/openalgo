@@ -54,6 +54,7 @@ PREVIEW_CHARS = 600
 SUBJECT_CHARS = 200
 ENGINE_ORIGIN = "engine"
 CHAT_ORIGIN = "chat"
+ROUTINE_ORIGIN = "routine"
 #: Who an engine's item is from: no bot, but the engines' safety test.
 ENGINE_SENDER = "Engine safety test"
 
@@ -128,12 +129,13 @@ def _open(
     """Store an item, tell the page, and ping the phone when nobody is in the turn.
 
     An item a deleted routine's run leaves is stored already settled, and pings
-    nobody: nothing that run asks for can be approved.
+    nobody: nothing that run asks for can be approved. One the trader's own
+    turn opens in that run's chat afterwards is theirs, and opens as usual.
     """
     try:
         if conversation_id is not None:
             bot_id = _bot_of(conversation_id, user_id)
-        if agent_db.run_chat_routine_gone(conversation_id):
+        if item.origin == ROUTINE_ORIGIN and agent_db.run_chat_routine_gone(conversation_id):
             agent_db.open_inbox_item(user_id, bot_id, conversation_id, item, settled=REMOVED)
             events.inbox_changed()
             return None

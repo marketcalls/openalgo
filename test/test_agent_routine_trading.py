@@ -431,6 +431,60 @@ class TestRoutineChangedMidRun:
         (kept,) = agent_db.db_session.query(agent_db.AgInbox).all()
         assert (kept.state, kept.outcome) == (agent_db.INBOX_SETTLED, inbox_service.REMOVED)
 
+    def test_the_trader_s_own_turn_in_a_deleted_routine_s_run_chat_opens_as_usual(
+        self, store: None
+    ) -> None:
+        from services.agent import inbox as inbox_service
+
+        routine = trading_routine()
+        chat = conversation()
+        agent_db.mark_run_chat(chat, routine)
+        agent_db.delete_routine(routine, USER)
+
+        inbox_service.turn_ended(
+            USER,
+            chat,
+            inbox_service.CHAT_ORIGIN,
+            "Open",
+            inbox_service.TurnLeft(confirm=paused_frame(requirement("call-a")), trading=True),
+        )
+
+        (item,) = inbox()
+        assert item["state"] == agent_db.INBOX_OPEN
+        assert inbox_service.ROUTINE_ORIGIN == routines.ORIGIN
+
+    @pytest.mark.parametrize(
+        ("change", "resumed"),
+        [
+            (lambda _routine: None, True),
+            (lambda routine: agent_db.update_routine(routine, USER, {"enabled": False}), False),
+            (lambda routine: agent_db.delete_routine(routine, USER), False),
+        ],
+        ids=["unchanged", "paused", "deleted"],
+    )
+    def test_a_self_approved_order_resumes_only_while_the_routine_still_trades(
+        self,
+        store: None,
+        monkeypatch: pytest.MonkeyPatch,
+        change: Callable[[int], Any],
+        resumed: bool,
+    ) -> None:
+        routine = trading_routine()
+        calls: list[Any] = []
+        monkeypatch.setattr(agent_routes, "_preconditions_for", lambda *_a, **_k: ("key", None))
+        monkeypatch.setattr(
+            agent_routes, "_resume_paused_run", lambda *args, **_k: calls.append(args)
+        )
+        unattended = agent_routes._Unattended(
+            routines.ORIGIN, "Open", allowance=routine_trading.Allowance(routine, USER)
+        )
+        recorder = types.SimpleNamespace(confirm={"run_id": "run-1", "session_id": "s-1"})
+
+        change(routine)
+        agent_routes._resume_alone(USER, 7, recorder, unattended, (("call-a", "place_order"),))
+
+        assert bool(calls) is resumed
+
 
 class TestAllowanceLifetime:
     def test_a_turn_that_cannot_begin_leaves_no_allowance_behind(

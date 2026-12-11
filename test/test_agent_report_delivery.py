@@ -259,7 +259,10 @@ class TestSending:
         }
         routine = agent_db.get_routine(routine_id, USER)
         assert routine is not None
-        assert routine["delivery_error"].startswith("slack: Slack refused the message.")
+        assert routine["delivery_error"] == (
+            "slack: Slack refused the message.; discord: "
+            + report_delivery.NOT_SET_UP.format(label="Discord")
+        )
         assert routine["delivery_failed_at"] is not None
         assert routine["failures"] == 0
         (after,) = agent_db.routine_runs(routine_id, USER, limit=1) or []
@@ -272,6 +275,26 @@ class TestSending:
         routine = agent_db.get_routine(routine_id, USER)
         assert routine is not None
         assert routine["delivery_error"] is None
+
+    @pytest.mark.parametrize("first", ["slack", "discord"])
+    def test_the_delivery_error_names_channels_in_one_order_whichever_finished_first(
+        self, first: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(routines, "trading_day", lambda _day: True)
+        routine_id = routine_tests.made()
+        routines.run_due(routine_tests.Starter(), routine_tests.NOW)
+        (run,) = agent_db.routine_runs(routine_id, USER, limit=1) or []
+        failed = {"slack": "Slack refused the message.", "discord": "Discord timed out."}
+        second = "discord" if first == "slack" else "slack"
+
+        report_delivery._record(run["id"], routine_id, {first: failed[first]})
+        report_delivery._record(run["id"], routine_id, {second: failed[second]})
+
+        routine = agent_db.get_routine(routine_id, USER)
+        assert routine is not None
+        assert routine["delivery_error"] == (
+            "slack: Slack refused the message.; discord: Discord timed out."
+        )
 
     def test_a_channel_switched_off_or_with_nobody_linked_says_why(
         self,

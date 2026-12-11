@@ -1348,9 +1348,11 @@ section is bookkeeping only (`CLAUDE.md:535`).
   (`blueprints/agent.py:2955-2964`), enqueues the parked call on the worker
   pool with its decision, and returns at once. A second answer gets 409 "This
   request was already answered". A decision that lands while the call is
-  still being parked (the trader answered the Inbox item the moment it
-  opened) is held and handed on with the call once it is parked, so the
-  engine always gets its answer and the turn's one-request slot is freed.
+  still being parked, from the moment the request is registered (the trader
+  answered the Inbox item the moment it opened, or a Stop), is held for that
+  request alone and handed on with the call once it is parked, so the engine
+  always gets its answer and the turn's one-request slot is freed. If parking
+  fails after such a decision, its audit row is still written.
 - **Fail closed.** `ENGINE_REQUEST_TIMEOUT_S = 300`. The `engine-bridge`
   thread checks deadlines on each select tick. Each case below ends in deny and
   an `engine_request_resolved` frame with the given source:

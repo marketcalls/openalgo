@@ -3784,7 +3784,9 @@ A bot does a task on a schedule, each run in a new chat of its own
   approval reads the routine again first (`routine_trading.still_trades`): a
   routine deleted, paused or with its switch turned off during the run
   approves nothing more, and what its run asks for after a delete is stored
-  settled. The allowance answers its chat's engine requests only once the
+  settled. An API run's self-approved orders are checked once more just
+  before the run resumes on them; a routine changed in between leaves them
+  for the trader. The allowance answers its chat's engine requests only once the
   turn has begun, and stops when the turn ends or fails to start. The risk
   guard, the global trading switch and the order alerts apply as to any
   approved order.

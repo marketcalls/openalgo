@@ -237,11 +237,15 @@ def _still_there(held: Mapping[str, Any]) -> int | None:
 
 
 def _write(chat: int, held: Mapping[str, Any]) -> bool:
-    """Write one held report into ``chat``; False when another flush took it or it failed."""
+    """Write one held report into ``chat``; False when another flush took it or it failed.
+
+    A report that asks is marked ``asked`` only once its question's item is
+    open, so a chat app's reply in between is told to wait, not lost.
+    """
     run_id = int(held["id"])
     text = str(held.get("report_text") or "")
     question = str(held.get("report_question") or "")
-    if not agent_db.take_held_report(run_id, "asked" if question else "posted"):
+    if not agent_db.take_held_report(run_id, "posted"):
         return False
     routine = held["routine"]
     notice: dict[str, Any] = {
@@ -263,6 +267,7 @@ def _write(chat: int, held: Mapping[str, Any]) -> bool:
     agent_db.report_written(run_id, int(row["id"]))
     if question:
         inbox.report_question(chat, held, question)
+        agent_db.mark_report_asked(run_id)
     events.report_written(chat)
     events.routines_changed()
     return True

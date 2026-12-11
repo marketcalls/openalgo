@@ -229,7 +229,7 @@ def laid_out(name: str, heading: str, text: str, *, asks: bool = False) -> str:
 
 def _record(run_id: int, routine_id: int, sent: Mapping[str, str]) -> None:
     with _recording.hold(("run", run_id)):
-        agent_db.record_sent(run_id, routine_id, sent)
+        agent_db.record_sent(run_id, routine_id, sent, order=CHANNELS)
     events.routines_changed()
 
 

@@ -666,3 +666,68 @@ class TestAnsweredAsItOpens:
         assert result["isError"] is False
         assert len(_saved()) == 1
         assert [row["approved"] for row in recorded] == [False, True]
+
+    @staticmethod
+    def answer_as_registered(monkeypatch: pytest.MonkeyPatch, answer: Callable[[Any], Any]) -> None:
+        register = approvals.open_request
+
+        def at_once(asker: Any, ask: Any, on_decided: Any) -> Any:
+            request = register(asker, ask, on_decided)
+            answer(request)
+            return request
+
+        monkeypatch.setattr(approvals, "open_request", at_once)
+
+    def test_a_denial_before_the_item_opens_reaches_the_engine(
+        self, mounted: Any, recorded: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        session, client = mounted
+        self.answer_as_registered(
+            monkeypatch,
+            lambda request: approvals.answer(
+                request.run_id, request.request_id, user_id=USER, allow=False
+            ),
+        )
+
+        result = _result(client, _send(client, "routine_code", NEW_ROUTINE), timeout=10)
+
+        assert result["isError"] is True
+        assert _saved() == []
+        assert [row["approved"] for row in recorded] == [False]
+        self.ended_as(session, "deny", "user")
+
+    def test_a_stop_before_the_item_opens_reaches_the_engine_and_parks_nothing(
+        self, mounted: Any, recorded: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        session, client = mounted
+        self.answer_as_registered(
+            monkeypatch,
+            lambda _request: approvals.end_session(session.id, approvals.Source.TURN_END),
+        )
+
+        result = _result(client, _send(client, "routine_code", NEW_ROUTINE), timeout=10)
+
+        assert result["isError"] is True
+        assert _saved() == []
+        self.ended_as(session, "deny", "turn_end")
+        assert approvals.pending() == []
+
+    def test_a_decision_held_while_parking_fails_still_writes_its_audit_row(
+        self, mounted: Any, recorded: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from services.agent import inbox
+
+        session, client = mounted
+
+        def denied_then_broken(request: Any) -> None:
+            approvals.answer(request.run_id, request.request_id, user_id=USER, allow=False)
+            raise RuntimeError("the inbox broke")
+
+        monkeypatch.setattr(inbox, "engine_request_opened", denied_then_broken)
+
+        result = _result(client, _send(client, "routine_code", NEW_ROUTINE), timeout=10)
+
+        assert result["isError"] is True
+        assert _saved() == []
+        assert wait_until(lambda: [row["approved"] for row in recorded] == [False], 10)
+        assert session._parked == {} and session._request is None

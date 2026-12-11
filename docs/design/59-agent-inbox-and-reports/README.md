@@ -245,7 +245,9 @@ Index `ix_ag_routine_run_report (report, finished_at)` serves the held queue.
 Each opening emits `agent_inbox` and publishes a `NeedsYouEvent` for the
 alert channels ticked for **Needs you**; a refreshed failure item does not ping
 again. An item a deleted routine's run leaves after the delete is stored
-already settled ("The routine was deleted.") and pings nobody.
+already settled ("The routine was deleted.") and pings nobody. Only items whose
+origin is the routine are settled so: a turn the trader starts in that run's
+chat afterwards opens its items as usual.
 
 ### Answering an item
 
@@ -283,11 +285,15 @@ open, goes through the same gate into the chat the report is in (not the chat
 app's own chat), and the reply is followed back to the app as any of its turns
 is; it may trade only when both the pairing and the question allow it. Only a
 pairing that talks to the report's bot answers it: another bot's pairing sends
-its message to its own chat and the question waits for the next one. A reply
-that comes before the report reaches its chat (the chat was still answering)
-is told so ("Send your answer again in a minute") and the question stays
-held. A turn that cannot start opens the item again and keeps the question for
-the next message.
+its message to its own chat and the question waits for the next one, and this
+is checked first, even before the question's item opens. A reply that comes
+before the item opens (the chat was still answering, or the report is being
+written) is told so ("Send your answer again in a minute") and the question
+stays held. A report that asks is marked `asked` only once its item is open,
+and `agent_db.coming_question` reads a question as on its way while its report
+is `held` or `posted`. A turn that cannot start opens the item again and keeps
+the question for the next message. A question held again keeps the 30 minutes
+it was first given, and never replaces a newer question held meanwhile.
 
 A turn the Inbox starts (an approved run resumed, an answer sent as the next
 message) runs on its conversation's own surface, read from the stored row, and
@@ -405,7 +411,10 @@ sends.
 - **The newest run speaks for the routine.** Each channel's outcome is added
   to the run's `sent`; the routine's delivery error follows the run's
   failures unless a newer run has sends of its own, so an older run's late
-  failure never hides a newer success.
+  failure never hides a newer success. The failures are listed in the order
+  the Also send to menu shows the channels (Telegram, WhatsApp, Slack,
+  Discord), so the text does not depend on which channel's worker finished
+  first.
 - **A question that missed a channel.** A report that asks pings, as "Needs
   you", every Needs-you channel except the report's other channels; so a
   question only a stopped Telegram bot was to carry still reaches the trader's

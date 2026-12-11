@@ -5570,7 +5570,11 @@ def _resume_alone(
     unattended: _Unattended,
     calls: tuple[tuple[str, str], ...],
 ) -> bool:
-    """Resume a trading routine's run on the order calls it approved; False when it cannot."""
+    """Resume a trading routine's run on the order calls it approved; False when it cannot,
+    as when the routine was deleted, paused or stopped trading on its own since."""
+    allowance = unattended.allowance
+    if allowance is None:
+        return False
     confirm = recorder.confirm or {}
     body = {
         "run_id": str(confirm.get("run_id") or ""),
@@ -5583,6 +5587,8 @@ def _resume_alone(
     }
 
     def start(ticket: stream_registry.StreamTicket):
+        if not routine_trading.still_trades(allowance.routine_id, allowance.user_id):
+            return None
         api_key, error = _preconditions_for(username, api_model=False)
         if error:
             return error

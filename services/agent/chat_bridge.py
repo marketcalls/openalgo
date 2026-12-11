@@ -517,16 +517,16 @@ class _Answering:
 
     turn: Turn
     item_id: int
-    request_id: str
+    held: channel_approvals.HeldQuestion
 
 
 class _NotOpenYet(Exception):
     """The report that asks is still waiting for its chat, so its question is not open yet."""
 
 
-def _report_waits(request_id: str, user_id: str) -> bool:
+def _coming_question(request_id: str, user_id: str) -> agent_db.ComingQuestion | None:
     run_id = request_id.removeprefix(inbox.REPORT_REQUEST)
-    return run_id.isdigit() and agent_db.run_report_state(int(run_id), user_id) == "held"
+    return agent_db.coming_question(int(run_id), user_id) if run_id.isdigit() else None
 
 
 def _answering(account: ChannelAccount) -> _Answering | None:
@@ -544,21 +544,26 @@ def _answering(account: ChannelAccount) -> _Answering | None:
     if link is None:
         return None
     user_id = str(link["user_id"])
-    request_id = channel_approvals.take_question(account.kind, user_id)
-    if request_id is None:
+    held = channel_approvals.take_question(account.kind, user_id)
+    if held is None:
         return None
     try:
-        found = agent_db.inbox_item_of(user_id, request_id=request_id)
+        found = agent_db.inbox_item_of(user_id, request_id=held.request_id)
     except agent_db.InboxUnreadable:
-        channel_approvals.hold_question(account.kind, user_id, request_id)
+        channel_approvals.give_back_question(account.kind, user_id, held)
         return None
-    if found is None and _report_waits(request_id, user_id):
-        channel_approvals.hold_question(account.kind, user_id, request_id)
+    if found is None:
+        coming = _coming_question(held.request_id, user_id)
+        if coming is None:
+            return None
+        channel_approvals.give_back_question(account.kind, user_id, held)
+        if coming.bot_id != link.get("bot_id"):
+            return None
         raise _NotOpenYet
-    if found is None or found["kind"] != "question" or found.get("conversation_id") is None:
-        return None
     if found.get("bot_id") != link.get("bot_id"):
-        channel_approvals.hold_question(account.kind, user_id, request_id)
+        channel_approvals.give_back_question(account.kind, user_id, held)
+        return None
+    if found["kind"] != "question" or found.get("conversation_id") is None:
         return None
     try:
         item = inbox.check(user_id, int(found["id"]))
@@ -568,13 +573,13 @@ def _answering(account: ChannelAccount) -> _Answering | None:
         return None
     trading = bool(link.get("trading")) and (item.get("card") or {}).get("trading") is True
     turn = Turn(user_id, int(item["conversation_id"]), trading)
-    return _Answering(turn, int(item["id"]), request_id)
+    return _Answering(turn, int(item["id"]), held)
 
 
 def _not_answered(answering: _Answering | None, kind: str) -> None:
     if answering is not None:
         inbox.release(answering.item_id)
-        channel_approvals.hold_question(kind, answering.turn.user_id, answering.request_id)
+        channel_approvals.give_back_question(kind, answering.turn.user_id, answering.held)
 
 
 def answer(account: ChannelAccount, words: str, messenger: Messenger) -> None:

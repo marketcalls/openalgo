@@ -69,7 +69,15 @@ def take(token: str, user_id: str, now: float | None = None) -> Waiting | None:
     return waiting if now - held_at < LIFE_SECONDS else None
 
 
-_questions: dict[tuple[str, str], tuple[str, float]] = {}
+@dataclass(frozen=True)
+class HeldQuestion:
+    """A report's question a chat app's next message answers, and when it was first held."""
+
+    request_id: str
+    held_at: float
+
+
+_questions: dict[tuple[str, str], HeldQuestion] = {}
 
 
 def hold_question(kind: str, user_id: str, request_id: str, now: float | None = None) -> None:
@@ -77,17 +85,22 @@ def hold_question(kind: str, user_id: str, request_id: str, now: float | None = 
 
     A newer question replaces the one held before it.
     """
-    _questions[(kind, user_id)] = (request_id, time.monotonic() if now is None else now)
+    _questions[(kind, user_id)] = HeldQuestion(request_id, time.monotonic() if now is None else now)
 
 
-def take_question(kind: str, user_id: str, now: float | None = None) -> str | None:
-    """The request whose question this message answers, once; None when none is held."""
-    entry = _questions.pop((kind, user_id), None)
-    if entry is None:
+def take_question(kind: str, user_id: str, now: float | None = None) -> HeldQuestion | None:
+    """The question this message answers, once; None when none is held or its life is over."""
+    held = _questions.pop((kind, user_id), None)
+    if held is None:
         return None
-    request_id, held_at = entry
     now = time.monotonic() if now is None else now
-    return request_id if now - held_at < QUESTION_LIFE_SECONDS else None
+    return held if now - held.held_at < QUESTION_LIFE_SECONDS else None
+
+
+def give_back_question(kind: str, user_id: str, held: HeldQuestion) -> None:
+    """Hold ``held`` again for the next message, with the life it had; a newer question held
+    meanwhile stays."""
+    _questions.setdefault((kind, user_id), held)
 
 
 def is_held(token: str) -> bool:

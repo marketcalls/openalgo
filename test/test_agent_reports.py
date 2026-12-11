@@ -15,7 +15,15 @@ import test_agent_routines as routine_tests
 
 from blueprints import agent as agent_routes
 from database import agent_db
-from services.agent import compaction, events, live_turns, report_delivery, reports, routines
+from services.agent import (
+    compaction,
+    events,
+    inbox,
+    live_turns,
+    report_delivery,
+    reports,
+    routines,
+)
 
 pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
 
@@ -243,6 +251,24 @@ class TestARun:
         assert item["card"]["report"].startswith("NIFTY broke out.")
         assert report_of(run["id"]) == "asked"
 
+    def test_a_report_is_marked_asked_only_once_its_question_s_item_is_open(
+        self, store: list[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        run = started_run()
+        opened = inbox.report_question
+        while_opening: list[str | None] = []
+
+        def watched(chat: int, held: Any, question: str) -> int | None:
+            while_opening.append(report_of(run["id"]))
+            return opened(chat, held, question)
+
+        monkeypatch.setattr(inbox, "report_question", watched)
+
+        reports.turn_ended(run["conversation_id"], USER, "Breakout.\nNEEDS INPUT: Buy it?")
+
+        assert while_opening == ["posted"]
+        assert report_of(run["id"]) == "asked"
+
     def test_a_chosen_chat_is_used_only_when_it_is_the_traders(self, store: list[str]) -> None:
         mine, theirs = check_back_tests.conversation(), check_back_tests.conversation(OTHER)
         routine = {"id": 1, "name": "Scan", "trigger": "schedule", "bot_id": None}
@@ -325,12 +351,24 @@ class TestMainChat:
 
 @pytest.mark.usefixtures("every_day", "sent")
 class TestQuestionsAndChats:
-    def test_how_a_run_reported_is_read_for_its_own_trader_only(self, store: list[str]) -> None:
+    def test_a_question_is_on_its_way_until_its_report_is_marked_asked(
+        self, store: list[str]
+    ) -> None:
         run = started_run()
         assert agent_db.record_run_report(run["id"], "held", text="A gap.", question="Buy?")
 
-        assert agent_db.run_report_state(run["id"], USER) == "held"
-        assert agent_db.run_report_state(run["id"], "someone-else") is None
+        assert agent_db.coming_question(run["id"], USER) == agent_db.ComingQuestion(None)
+        assert agent_db.coming_question(run["id"], "someone-else") is None
+        assert agent_db.take_held_report(run["id"], "posted")
+        assert agent_db.coming_question(run["id"], USER) == agent_db.ComingQuestion(None)
+        agent_db.mark_report_asked(run["id"])
+        assert agent_db.coming_question(run["id"], USER) is None
+
+    def test_a_report_without_a_question_has_none_on_its_way(self, store: list[str]) -> None:
+        run = started_run()
+        assert agent_db.record_run_report(run["id"], "held", text="A gap.")
+
+        assert agent_db.coming_question(run["id"], USER) is None
 
     def test_a_report_ending_in_a_question_line_of_its_own_opens_no_item(
         self, store: list[str]

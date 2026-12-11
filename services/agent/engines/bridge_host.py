@@ -304,8 +304,6 @@ class BridgeSession:
         self._turn: tuple[str, str] | None = None
         self._request: tuple[str, RequestKind] | None = None
         self._parked: dict[str, _Job] = {}
-        self._parking: set[str] = set()
-        self._decided_early: dict[str, approvals.Decision] = {}
         self._live: deque[Frame] = deque()
         self._asked = False
 
@@ -612,6 +610,18 @@ class _Decided:
     session: BridgeSession
     decision: approvals.Decision
     parked: _Job | None
+
+
+@dataclass
+class _Parking:
+    """One request whose call is still being parked, and a decision that ended it meanwhile.
+
+    Its request's own callback carries it, so only that request's decision is
+    held, from the moment the request is registered.
+    """
+
+    parked: bool = False
+    early: approvals.Decision | None = None
 
 
 _lock = real_threading.Lock()
@@ -1143,11 +1153,10 @@ def _park(host: _Host, job: _Job, kind: RequestKind) -> ToolOutcome | None:
             conversation_id=session.conversation_id,
             engine_kind=turn[1],
         )
+        parking = _Parking()
         request = approvals.open_request(
-            asker, ask, lambda decision: _decided(host, session, decision)
+            asker, ask, lambda decision: _decided(host, session, decision, parking)
         )
-        with _lock:
-            session._parking.add(request.request_id)
     except BaseException:
         with _lock:
             session._request = None
@@ -1163,13 +1172,15 @@ def _park(host: _Host, job: _Job, kind: RequestKind) -> ToolOutcome | None:
             frame = replace(frame, answered_by=str(Source.ROUTINE))
     except BaseException:
         with _lock:
-            session._parking.discard(request.request_id)
-            session._decided_early.pop(request.request_id, None)
+            parking.parked = True
+            dropped = parking.early
             session._request = None
+        if dropped is not None:
+            host.calls.put(_Decided(session=session, decision=dropped, parked=None))
         raise
     with _lock:
-        session._parking.discard(request.request_id)
-        early = session._decided_early.pop(request.request_id, None)
+        parking.parked = True
+        early = parking.early
         closed = session._closed
         session._request = (request.request_id, kind) if early is None else None
         if early is None:
@@ -1208,18 +1219,20 @@ def _allow_for_routine(
         logger.warning("A routine's order request had already ended")
 
 
-def _decided(host: _Host, session: BridgeSession, decision: approvals.Decision) -> None:
+def _decided(
+    host: _Host, session: BridgeSession, decision: approvals.Decision, parking: _Parking
+) -> None:
     """A request ended: queue its resolved frame, and its parked call for a worker. Any thread.
 
-    One that ends while its call is still being parked (the trader answered
-    the Inbox item the moment it opened) is held for :func:`_park`, which
-    hands it on with the call once parked, so the engine always gets its
-    answer.
+    One that ends while its call is still being parked (answered the moment
+    its Inbox item opened, or stopped) is held in ``parking`` for
+    :func:`_park`, which hands it on with the call once parked, so the engine
+    always gets its answer.
     """
     request_id = decision.request.request_id
     with _lock:
-        if request_id in session._parking:
-            session._decided_early[request_id] = decision
+        if not parking.parked:
+            parking.early = decision
             return
         job = session._parked.pop(request_id, None)
         if session._request is not None and session._request[0] == request_id:
