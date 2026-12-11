@@ -29,8 +29,8 @@ fix, live in [docs/releases](releases/).
 - **Safe to run without asking.** The strategy is checked against a strict
   allowlist before it runs, then runs in a separate process with no API key
   and no secrets, under a time limit and memory and output caps. It cannot
-  place an order, reach the network or read your files. Your last 200 runs are kept, and only
-  you can open their tearsheets and trades.
+  place an order, reach the network or read your files. Your last 200 runs
+  are kept, and only you can open their tearsheets and trades.
 
 ### Development: gthread problems are caught before CI
 
