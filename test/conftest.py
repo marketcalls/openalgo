@@ -57,6 +57,11 @@ os.environ["LOG_DIR"] = "log/test"
 os.environ["AGENT_VAULT_STORE"] = "file"
 os.environ.pop("AGENT_VAULT_DIR", None)
 
+# agno posts usage telemetry from a daemon thread through its own httpx client,
+# which outlives the test that built the agent and reaches any test that patches
+# httpx for the whole process.
+os.environ["AGNO_TELEMETRY"] = "false"
+
 # utils.broker_keys reads the .env file itself to learn which broker .env sets
 # (os.environ holds whichever broker was logged in last). Point it at a file
 # that does not exist, so no test reads the operator's broker keys and every
