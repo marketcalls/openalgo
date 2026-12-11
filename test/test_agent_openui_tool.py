@@ -29,7 +29,7 @@ from services.agent import prompts, viz_sink, web_sources
 from services.agent.builder import DEFAULT_MAX_PROMPT_CHARS
 from services.agent.frames import Ui
 from services.agent.tools import (
-    CHAT_AND_VOICE,
+    ALL_SURFACES,
     SURFACE_CHART,
     SURFACE_CHAT,
     SURFACE_VOICE,
@@ -69,20 +69,19 @@ class TestTheRenderingTierIsRegistered:
         assert spec.module == "services.agent.tools.openui"
         assert spec.attr == "OpenUiToolkit"
 
-    def test_it_is_offered_where_there_is_a_screen_and_withheld_from_the_chart_panel(self):
-        # The chart panel drives the real /trading terminal and is never taught
-        # the language, so it must never be handed the tool either. Voice does
-        # get it: a spoken turn renders on screen exactly as a typed one does,
-        # and withholding it made "show me my order book" answerable by typing
-        # and refused by voice in the same conversation.
-        assert _spec("openui").surfaces == CHAT_AND_VOICE
+    def test_it_is_offered_on_every_surface_with_a_screen(self):
+        # Voice gets it because a spoken turn renders on screen exactly as a
+        # typed one does; withholding it made "show me my order book" answerable
+        # by typing and refused by voice in the same conversation. The trading
+        # panel is the same bot as the Agent chat, so it draws the same views.
+        assert _spec("openui").surfaces == ALL_SURFACES
 
         chat = {spec.key for spec in select_specs(ToolContext(api_key="k", surface=SURFACE_CHAT))}
         voice = {spec.key for spec in select_specs(ToolContext(api_key="k", surface=SURFACE_VOICE))}
         chart = {spec.key for spec in select_specs(ToolContext(api_key="k", surface=SURFACE_CHART))}
         assert "openui" in chat
         assert "openui" in voice
-        assert "openui" not in chart
+        assert "openui" in chart
 
     def test_it_needs_no_trading_permission(self):
         # Rendering a card mutates nothing, so a read-only session gets it.
@@ -171,14 +170,11 @@ class TestTheLanguageIsTaught:
         assert "## Component Signatures" in prompts.UI_GUIDES["openui"]
 
     def test_it_is_taught_wherever_render_ui_is_offered_and_nowhere_else(self):
-        # Voice is offered render_ui, and its description points at this
-        # section, so voice is taught it; the chart panel has no render_ui.
-        chat = prompts.build_system_prompt(surface=SURFACE_CHAT)
-        voice = prompts.build_system_prompt(surface=SURFACE_VOICE)
-        chart = prompts.build_system_prompt(surface=SURFACE_CHART)
-        assert prompts.OPENUI_LANG_SECTION.title in chat
-        assert prompts.OPENUI_LANG_SECTION.title in voice
-        assert prompts.OPENUI_LANG_SECTION.title not in chart
+        # Every surface is offered render_ui, and its description points at
+        # this section, so every surface is taught it.
+        for surface in (SURFACE_CHAT, SURFACE_VOICE, SURFACE_CHART):
+            prompt = prompts.build_system_prompt(surface=surface)
+            assert prompts.OPENUI_LANG_SECTION.title in prompt, surface
 
     def test_the_prompt_forbids_drawing_a_chart_out_of_characters(self):
         # The observed failure was an ASCII bar chart in a code fence, and it

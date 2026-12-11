@@ -172,15 +172,14 @@ class TestTool:
     def test_a_turn_with_no_chat_sets_nothing(self) -> None:
         assert "no chat to come back to" in toolkit(None).check_back(note="x", in_minutes=5)
 
-    def test_it_is_offered_on_the_chat_surface_only(self) -> None:
-        keys = {kit.name for kit in build_toolkits(ToolContext(api_key="k", conversation_id=1))}
-        chart = {
-            kit.name
-            for kit in build_toolkits(ToolContext(api_key="k", conversation_id=1, surface="chart"))
-        }
+    def test_it_is_offered_on_the_typed_surfaces_only(self) -> None:
+        def names(surface: str) -> set[str]:
+            context = ToolContext(api_key="k", conversation_id=1, surface=surface)
+            return {kit.name for kit in build_toolkits(context)}
 
-        assert check_backs.TOOLKIT in keys
-        assert check_backs.TOOLKIT not in chart
+        assert check_backs.TOOLKIT in names("chat")
+        assert check_backs.TOOLKIT in names("chart")
+        assert check_backs.TOOLKIT not in names("voice")
 
 
 @pytest.mark.usefixtures("store")

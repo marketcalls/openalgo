@@ -145,14 +145,15 @@ class Directory:
 
 
 def as_sent(surface: str, toolkits: Sequence[Any]) -> list[Any]:
-    """The toolkits a run on ``surface`` sends: a chat's behind the directory, the rest whole.
+    """The toolkits a run on ``surface`` sends: a typed chat's behind the directory, the
+    rest whole.
 
-    The chart and voice surfaces keep every tool listed: their turns are short
-    and a lookup would cost them a round trip.
+    The voice surface keeps every tool listed: its turns are short and a lookup
+    would cost it a round trip.
     """
-    from services.agent.tools import SURFACE_CHAT
+    from services.agent.tools import CHAT_SURFACES
 
-    return behind_directory(toolkits) if surface == SURFACE_CHAT else list(toolkits)
+    return behind_directory(toolkits) if surface in CHAT_SURFACES else list(toolkits)
 
 
 def behind_directory(toolkits: Sequence[Any]) -> list[Any]:

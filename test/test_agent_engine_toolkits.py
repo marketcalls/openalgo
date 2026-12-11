@@ -9,10 +9,6 @@ from services.agent.tools import TOOLKITS, NotForEngines, ToolkitSpec, engine_ke
 #: The toolkits engines are not offered today, with the reason each spec gives.
 #: A change here changes what Claude Code and Codex can do in OpenAlgo.
 NOT_FOR_ENGINES = {
-    "chart": (
-        "Engine turns run only in the chat (engines/chat.py refuses another surface), "
-        "and these tools read and draw on the chart panel's own chart."
-    ),
     "ask": (
         "ask_trader ends the turn with the call (agno's stop_after_tool_call). An engine's "
         "CLI goes on after a tool result and the bridge has no step that ends the "

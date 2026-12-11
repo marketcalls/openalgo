@@ -254,6 +254,11 @@ MAX_TEST_ERROR_CHARS = 2000
 
 NOT_FOUND = "Conversation not found"
 BUILTIN_BOT_PARAM = "builtin"
+#: The agent panel on /trading is the built-in bot, and asks only in its chats.
+TRADING_PANEL_BOT = (
+    "The agent panel on the trading page is the OpenAlgo bot. Open this chat on the Agent "
+    "page to ask its own bot."
+)
 REQUEST_NOT_FOUND = "Request not found"
 
 #: Sidecar entry the stream route writes on the user's own message so the resume
@@ -280,11 +285,6 @@ MAX_STORED_VIEWS = 8
 #: How many media items one stored turn keeps across its calls. Each is a short
 #: description and a path on this server; the bytes are in the chat's folder.
 MAX_STORED_MEDIA = 24
-
-#: How many chart-context bullets reach the prompt. The panel reads its context
-#: fresh at send time, so without a cap this is an operator-supplied prompt of
-#: unbounded length.
-MAX_RUNTIME_LINES = 10
 
 #: Refused outright as a base URL host. The cloud metadata address is the one
 #: destination an operator never means to type, and reaching it from this
@@ -3379,8 +3379,13 @@ def list_conversations():
         if not raw_bot.isdigit():
             return _error(f"bot_id must be a bot's id or {BUILTIN_BOT_PARAM}", 400)
         of_bot = agent_db.OfBot(int(raw_bot))
+    opened_on = request.args.get("opened_on")
+    if opened_on is not None and opened_on not in agent_db.OPENED_ON:
+        return _error(f"opened_on must be one of: {', '.join(agent_db.OPENED_ON)}", 400)
 
-    rows = agent_db.list_conversations(username, surface=surface, limit=limit, of_bot=of_bot)
+    rows = agent_db.list_conversations(
+        username, surface=surface, limit=limit, of_bot=of_bot, opened_on=opened_on
+    )
     running = live_turns.running_ids(username)
     return _ok({"data": [{**row, "running": row["id"] in running} for row in rows]})
 
@@ -3910,8 +3915,9 @@ def undo_bot_skill_change(bot_ref: str, change_id: int):
 def create_conversation():
     """Open a conversation on one surface, under the bot ``bot_id`` names on chat.
 
-    Optional: ``/chat/stream`` creates one when the request names none, so the
-    first message of a new conversation is a single round trip.
+    A conversation opened on the chart surface is the built-in bot's chat, opened
+    on trading. Optional: ``/chat/stream`` creates one when the request names
+    none, so the first message of a new conversation is a single round trip.
     """
     username = _current_user()
     if not username:
@@ -3928,6 +3934,8 @@ def create_conversation():
     bot, error = _named_bot(username, body.get("bot_id"))
     if error:
         return error
+    if bot.id is not None and surface == tools_module.SURFACE_CHART:
+        return _error(TRADING_PANEL_BOT, 400)
     if bot.id is not None and surface != "chat":
         return _error("Only a chat conversation belongs to a bot", 400)
 
@@ -5223,15 +5231,18 @@ def _stream_response(
     """The SSE response for one turn, which the server drives to its end.
 
     The turn holds ``ticket`` until its answer is stored, and the response only
-    follows it. A chat turn goes on when the page leaves, unless it is waiting
-    on the trader to approve a call; any other surface's turn is stopped once
-    nobody follows it. When it ends, the oldest question waiting in the
+    follows it. A chat turn, on the Agent page or the trading panel, goes on when
+    the page leaves, unless it is waiting on the trader to approve a call; a
+    spoken turn is stopped once nobody follows it. When it ends, the oldest question waiting in the
     conversation is sent, and an ``unattended`` turn leaves its inbox line.
     """
     if unattended is not None and unattended.allowance is not None:
         chunks = _routine_answers(chunks, unattended.allowance, username)
     turn = live_turns.begin(
-        conversation_id, username, keep_unwatched=surface == "chat", cancel=cancel
+        conversation_id,
+        username,
+        keep_unwatched=surface in tools_module.CHAT_SURFACES,
+        cancel=cancel,
     )
     approved: list[tuple[tuple[str, str], ...]] = []
 
@@ -5649,7 +5660,7 @@ def _api_model_gate(surface: str, model_id: Any):
         return None
     if not _engine_chat_ready():
         return _not_configured()
-    if surface == "chat":
+    if surface in tools_module.CHAT_SURFACES:
         sentence = (
             "No model is picked yet. Make a model the default in Agent settings, and chats "
             "from your chat apps and routines run on it. Or pick an engine in the Agent "
@@ -5657,8 +5668,8 @@ def _api_model_gate(surface: str, model_id: Any):
         )
     else:
         sentence = (
-            "Engines answer only in the Agent chat. To ask here, add an API model and make it "
-            "the default."
+            "Engines answer in the Agent chat and the trading panel. To ask here, add an API "
+            "model and make it the default."
         )
     return _error(sentence, 409, {"kind": "config"})
 
@@ -5717,33 +5728,6 @@ def _reasoning_effort_of(body: dict) -> tuple[str | None, str | None]:
     if effort not in agent_db.REASONING_EFFORTS:
         return None, (f"reasoning_effort must be one of: {', '.join(agent_db.REASONING_EFFORTS)}")
     return effort, None
-
-
-def _runtime_lines(chart_context: Any) -> list[str]:
-    """Render a chart panel's context as prompt bullets.
-
-    Only scalars, only a handful, and each one short. The panel reads its
-    context fresh at send time and this is what reaches the model, so an
-    oversized payload here would be an operator-supplied prompt of unbounded
-    length.
-
-    Args:
-        chart_context: Whatever the client sent, which may be anything.
-
-    Returns:
-        At most ten ``key: value`` lines.
-    """
-    if not isinstance(chart_context, dict):
-        return []
-    lines: list[str] = []
-    for key in sorted(chart_context):
-        value = chart_context[key]
-        if not isinstance(value, str | int | float | bool):
-            continue
-        lines.append(f"{str(key)[:40]}: {str(value)[:120]}")
-        if len(lines) >= MAX_RUNTIME_LINES:
-            break
-    return lines
 
 
 def _model_id_of(agent: Any) -> str | None:
@@ -6132,7 +6116,11 @@ def _run_options_of(row: dict[str, Any]) -> _RunOptions:
             effort = ""
         raw_lines = entry.get("runtime_lines")
         lines = (
-            [str(line)[:200] for line in raw_lines[:MAX_RUNTIME_LINES] if isinstance(line, str)]
+            [
+                str(line)[:200]
+                for line in raw_lines[: prompts.MAX_CHART_CONTEXT_LINES]
+                if isinstance(line, str)
+            ]
             if isinstance(raw_lines, list)
             else []
         )
@@ -6355,7 +6343,7 @@ def _start_chat_turn(
         agent_db.update_conversation(conversation_id, username, title=message[:80])
     history = compaction.History() if opened_here else _history_of(conversation_id, wait=True)
 
-    runtime_lines = _runtime_lines(body.get("chart_context"))
+    runtime_lines = prompts.chart_context_lines(body.get("chart_context"))
     viz_sink = viz_sink_module.new_sink()
     context = turn_bot.scoped(
         _build_context(
@@ -6600,6 +6588,9 @@ class _TurnBot:
     username: str | None = None
     #: The turn is the bot setting itself up (:mod:`services.agent.bot_setup`).
     setup: bool = False
+    #: A chat turn on the Agent page in a chat opened beside the chart, which has
+    #: no chart here.
+    chart_away: bool = False
 
     def scoped(self, context: ToolContext) -> ToolContext:
         """``context`` narrowed to the bot, and marked when the bot is setting itself up."""
@@ -6636,6 +6627,8 @@ class _TurnBot:
             found.append(check_backs.section(conversation_id, username))
         if bots.may_use(self.bot, watches.TOOLKIT):
             found.append(watches.section(conversation_id, username))
+        if self.chart_away:
+            found.append(prompts.CHART_AWAY_SECTION)
         return tuple(section for section in found if section is not None)
 
     def _context(self, username: str) -> turn_context.BotContext:
@@ -6714,9 +6707,11 @@ def _turn_bot(username: str, body: dict, surface: str):
     """``(turn_bot, error_response)``: whose turn this is and which model it runs on.
 
     A ``model_id`` in the request wins, then the conversation's own model, then
-    its bot's, then :func:`_last_pick`. A new conversation names its bot with ``bot_id``; only the chat
-    surface opens one under a bot. A turn on another surface in a bot's chat,
-    such as a spoken question, still runs as that bot and within its limits.
+    its bot's, then :func:`_last_pick`. A new conversation names its bot with
+    ``bot_id``; only the chat surface opens one under a bot. The chart surface
+    is the built-in bot's: it opens and continues only that bot's chats, and
+    resolves its model as a chat turn does. A turn on the voice surface in a
+    bot's chat still runs as that bot and within its limits.
     """
     conversation = None
     raw_id = body.get("conversation_id")
@@ -6738,26 +6733,39 @@ def _turn_bot(username: str, body: dict, surface: str):
         if error:
             return None, error
         bot = named
+    if surface == tools_module.SURFACE_CHART and bot.id is not None:
+        return None, _error(TRADING_PANEL_BOT, 400)
     if bot.archived:
         return None, _archived(bot)
-    if surface != "chat":
+    if surface not in tools_module.CHAT_SURFACES:
         return _TurnBot(bot, body.get("model_id")), None
     setup, error = _setup_of(bot, conversation, asked_setup)
     if error:
         return None, error
+    away = (
+        surface == "chat"
+        and conversation is not None
+        and conversation.get("opened_on") == agent_db.OPENED_ON_TRADING
+    )
     asked = body.get("model_id")
     if asked in (None, ""):
         model = bots.model_for(bot, conversation)
         if model is not None:
-            return _TurnBot(bot, model, username=username, setup=setup), None
+            return _TurnBot(bot, model, username=username, setup=setup, chart_away=away), None
         picked = _last_pick(username, conversation)
         own = picked if conversation is None else None
-        return _TurnBot(bot, picked, own, username=username, setup=setup), None
+        return (
+            _TurnBot(bot, picked, own, username=username, setup=setup, chart_away=away),
+            None,
+        )
     own = _whole(asked) if conversation is None else None
     if own is not None:
         _remember_pick(own)
     own_model = own if own != bot.model_id else None
-    return _TurnBot(bot, asked, own_model, username=username, setup=setup), None
+    return (
+        _TurnBot(bot, asked, own_model, username=username, setup=setup, chart_away=away),
+        None,
+    )
 
 
 def _setup_of(bot: bots.Bot, conversation: dict | None, asked: bool):
@@ -7000,6 +7008,7 @@ def _backup_run(
     model_input = prompts.with_turn_context(
         agent_attachments.with_text_files(ask.message, ask.files),
         now=datetime.now(builder.IST),
+        extra_lines=prompts.chart_context_lines(body.get("chart_context")),
     )
 
     def stream(user_message_id: int | str) -> Iterator[str]:
@@ -7040,7 +7049,7 @@ def _signed_out_backup(
     opened_here = conversation is None
     if conversation is None:
         conversation, _opened, error = _open_conversation(
-            username, None, ask.message, "chat", ask.turn_bot
+            username, None, ask.message, ask.surface, ask.turn_bot
         )
         if error:
             return error
@@ -7107,9 +7116,10 @@ def _engine_chat_turn(
     row: agent_db.AgProviderModel,
     ask: _EngineAsk,
 ):
-    """A chat turn on an engine row: every refusal, the bridge, the claim, then the stream.
+    """A chat or chart turn on an engine row: every refusal, the bridge, the claim, then
+    the stream.
 
-    Refused before the response opens: another surface (400 ``input``), an
+    Refused before the response opens: the voice surface (400 ``input``), an
     engine that is off, untested, changed since its safety
     Test, missing, outdated or signed out (400 ``config``), a conversation
     that runs on something else (409), a turn already running in it (409) and
@@ -7122,7 +7132,7 @@ def _engine_chat_turn(
     raw_id = body.get("conversation_id")
     if raw_id not in (None, ""):
         conversation, _opened, error = _open_conversation(
-            username, raw_id, ask.message, "chat", ask.turn_bot
+            username, raw_id, ask.message, ask.surface, ask.turn_bot
         )
         if error:
             return error
@@ -7148,7 +7158,7 @@ def _engine_chat_turn(
     opened_here = conversation is None
     if conversation is None:
         conversation, _opened, error = _open_conversation(
-            username, None, ask.message, "chat", ask.turn_bot
+            username, None, ask.message, ask.surface, ask.turn_bot
         )
         if error:
             return error
@@ -7162,7 +7172,7 @@ def _engine_chat_turn(
             api_key,
             body,
             conversation_id,
-            "chat",
+            ask.surface,
             _operator_words(ask.message, ask.origin, conversation_id),
             web_search=ask.web_search,
         ),
@@ -7202,6 +7212,7 @@ def _engine_chat_turn(
             tools=tools,
             model=quick.model if quick is not None else None,
             files=ask.files,
+            context_lines=prompts.chart_context_lines(body.get("chart_context")),
         )
     except engine_chat.EngineRefusal as exc:
         _discard_empty_conversation(opened_here, conversation_id, username)

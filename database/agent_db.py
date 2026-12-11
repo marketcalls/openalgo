@@ -145,6 +145,11 @@ REASONING_EFFORTS = ("off", "low", "medium", "high")
 
 SURFACES = ("chat", "chart", "voice")
 
+#: ``ag_conversation.opened_on`` of a chat opened in the agent panel on /trading.
+#: Such a chat is stored as the built-in bot's ``chat``: the panel is that bot.
+OPENED_ON_TRADING = "trading"
+OPENED_ON = (OPENED_ON_TRADING,)
+
 MESSAGE_ROLES = ("user", "assistant", "system", "tool", "compaction")
 MESSAGE_ORIGINS = ("check_back", "routine", "watch")
 
@@ -496,6 +501,9 @@ class AgConversation(Base):
     #: Opened by a pick on a new bot's setup card; its turns are setup until the bot
     #: has instructions.
     setting_up = Column(Boolean, nullable=False, default=False, server_default=false())
+    #: Where the chat was opened when not the Agent page: ``trading`` for the
+    #: agent panel beside the chart (:data:`OPENED_ON_TRADING`), else None.
+    opened_on = Column(String(20), nullable=True)
 
     created_at = Column(
         DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
@@ -1338,6 +1346,7 @@ def conversation_to_dict(row: AgConversation, engine_kind: str | None = None) ->
         "bot_id": row.bot_id,
         "model_id": row.model_id,
         "setting_up": bool(row.setting_up),
+        "opened_on": row.opened_on,
         "created_at": _iso(row.created_at),
         "updated_at": _iso(row.updated_at),
     }
@@ -2510,11 +2519,15 @@ def create_conversation(
 ) -> tuple[dict | None, str | None]:
     """Open a conversation on one surface.
 
+    A conversation opened from the chart surface is the built-in bot's chat,
+    stored as ``chat`` and opened on :data:`OPENED_ON_TRADING`, so it is listed,
+    continued and remembered as every other chat of that bot is.
+
     Args:
         user_id: The session username.
         title: Optional title. The UI derives one from the first message when
             this is None.
-        surface: ``chat`` or ``chart``.
+        surface: ``chat``, ``chart`` or ``voice``.
         agno_session_id: The agno session this conversation is joined to, when
             it is already known.
         bot_id: The bot it belongs to, None for the built-in one.
@@ -2526,15 +2539,19 @@ def create_conversation(
     """
     if surface not in SURFACES:
         return None, f"Unknown surface '{surface}'"
+    if surface == "chart" and bot_id is not None:
+        return None, "A chat opened beside the chart belongs to the built-in bot"
+    trading = surface == "chart"
     try:
         row = AgConversation(
             user_id=user_id,
             title=(title or None),
-            surface=surface,
+            surface="chat" if trading else surface,
             agno_session_id=agno_session_id,
             bot_id=bot_id,
             model_id=model_id,
             setting_up=setting_up,
+            opened_on=OPENED_ON_TRADING if trading else None,
         )
         db_session.add(row)
         db_session.commit()
@@ -2599,6 +2616,7 @@ def list_conversations(
     surface: str | Sequence[str] | None = None,
     limit: int = 100,
     of_bot: OfBot | None = None,
+    opened_on: str | None = None,
 ) -> list[dict]:
     """A user's conversations, most recently updated first.
 
@@ -2610,6 +2628,7 @@ def list_conversations(
             hid every spoken session an operator had ever had.
         limit: Maximum rows to return.
         of_bot: Restrict to one bot's conversations; None lists every bot's.
+        opened_on: Restrict to the chats opened there, one of :data:`OPENED_ON`.
 
     Returns:
         A list of conversation dicts.
@@ -2626,6 +2645,8 @@ def list_conversations(
                 if of_bot.bot_id is None
                 else AgConversation.bot_id == of_bot.bot_id
             )
+        if opened_on is not None:
+            query = query.filter(AgConversation.opened_on == opened_on)
         rows = (
             query.order_by(AgConversation.updated_at.desc(), AgConversation.id.desc())
             .limit(limit)

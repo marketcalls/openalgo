@@ -47,11 +47,19 @@ UNKNOWN_TOOL = "OpenAlgo offers no tool named {name} in this conversation."
 #: ``tools/list`` entry carries this ``_meta`` key set to False (checked on 2.1.337).
 ALWAYS_LOAD_META = "anthropic/alwaysLoad"
 #: Sent whole to an engine with a tool lookup: the tools most trading questions
-#: call first, and the bot's own memory tools, which a request to remember,
-#: forget or rename calls at once. The rest go by name, and one lookup loads a
-#: schema when needed.
+#: call first, the bot's own memory tools, which a request to remember, forget
+#: or rename calls at once, and the chart tools a question beside the chart
+#: calls first (built only on that surface). The rest go by name, and one lookup
+#: loads a schema when needed.
 ALWAYS_LOADED: frozenset[str] = frozenset(
     {
+        "read_chart",
+        "analyse_chart",
+        "find_patterns",
+        "draw_levels",
+        "draw_trendline",
+        "draw_zone",
+        "clear_drawings",
         "get_quote",
         "get_quotes",
         "show_instrument",
