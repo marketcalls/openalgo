@@ -36,6 +36,7 @@ NOW = datetime(2026, 12, 7, 4, 30)
 SPACING = run_queue.START_SPACING
 OWNED = ("agent-turn-", "agent-run", "engine-claude_code-", "openalgo-routine-")
 SLOW_RUNNER_S = 90
+WAIT_NOT_UNDER_TEST = timedelta(days=1)
 
 
 def owned_threads(prefix: str = "") -> list[str]:
@@ -125,6 +126,7 @@ def api_turns(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[threa
     _session, cleanup = scratch_agent_db(monkeypatch, tmp_path)
     monkeypatch.setattr(routines, "trading_day", lambda _day: True)
     monkeypatch.setattr(clock.engine_retest, "check", lambda: None)
+    monkeypatch.setattr(run_queue, "MAX_WAIT", WAIT_NOT_UNDER_TEST)
     monkeypatch.setattr(limiter, "enabled", False)
     monkeypatch.setattr(agent_routes, "_openalgo_api_key", lambda _username: "oa-test-key")
     gate = threading.Event()
@@ -162,9 +164,9 @@ def test_api_turns_run_two_at_once_and_leave_no_thread(api_turns: threading.Even
     def all_ran() -> bool:
         nonlocal now
         now = ticks(agent_routes.start_unattended_turn, now, 1)
-        return all(runs_of(routine_id, user) for routine_id in routine_ids) and not any(
-            live_turns.running_ids(user)
-        )
+        statuses = [[run["status"] for run in runs_of(r, user)] for r in routine_ids]
+        each_once = all(len(found) == 1 and found[0] in ("started", "ran") for found in statuses)
+        return each_once and not live_turns.running_ids(user)
 
     assert wait_until(all_ran, SLOW_RUNNER_S)
     assert wait_until(lambda: not owned_threads(), SLOW_RUNNER_S), owned_threads()
@@ -184,6 +186,7 @@ def test_one_engine_turn_per_engine_runs_and_leaves_no_thread_or_process(
     user = engine_chat_tests.USER
     monkeypatch.setattr(routines, "trading_day", lambda _day: True)
     monkeypatch.setattr(clock.engine_retest, "check", lambda: None)
+    monkeypatch.setattr(run_queue, "MAX_WAIT", WAIT_NOT_UNDER_TEST)
     live_turns._reset_for_tests()
     assert client.post(f"{engine_chat_tests.API}/models/{ready['id']}/default").status_code == 200
     set_knobs(engines.home, "claude", turn="hang")
@@ -222,6 +225,7 @@ def code_store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None
     _session, cleanup = scratch_agent_db(monkeypatch, tmp_path)
     monkeypatch.setattr(routines, "trading_day", lambda _day: True)
     monkeypatch.setattr(clock.engine_retest, "check", lambda: None)
+    monkeypatch.setattr(run_queue, "MAX_WAIT", WAIT_NOT_UNDER_TEST)
     yield
     cleanup()
 

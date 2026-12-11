@@ -136,6 +136,17 @@ def _agent_background_runs_forgotten():
 
 
 @pytest.fixture
+def background_starts_not_spaced(monkeypatch):
+    """Background runs start with no time between them, for a test that starts
+    several at one instant and is not about the spacing."""
+    from datetime import timedelta
+
+    from services.agent import run_queue
+
+    monkeypatch.setattr(run_queue, "START_SPACING", timedelta(0))
+
+
+@pytest.fixture
 def rollover_half_a_day_away(monkeypatch):
     """The daily session rollover twelve hours from now, so a sign-in stamped
     with the real clock lasts the whole test."""

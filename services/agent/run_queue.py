@@ -204,6 +204,7 @@ class _Waiting:
 class _State:
     running: dict[int, Slot] = field(default_factory=dict)
     waiting: dict[str, _Waiting] = field(default_factory=dict)
+    held: dict[str, tuple[datetime, datetime]] = field(default_factory=dict)
     last_start: datetime | None = None
     told_full: bool = False
     listening: bool = False
@@ -288,12 +289,17 @@ def full_sentence(lane: Lane) -> str:
 
 
 def held_back(work_key: str, due: datetime, lane: Lane, routine_id: int | None) -> None:
-    """Note that a started run found no slot later on, as a check that woke the bot can, so
-    the time it waits counts toward :data:`MAX_WAIT` when it is offered again."""
+    """Note that a started run found no slot later on, as a check that woke the bot can.
+
+    Its wait counts from the first time its due time was held back, however
+    often it starts again meanwhile, so it reaches :data:`MAX_WAIT` like any.
+    """
     now = _utcnow()
     with _lock:
-        if work_key not in _state.waiting:
-            _state.waiting[work_key] = _Waiting(due, now, lane, routine_id)
+        first = _state.held.get(work_key)
+        since = first[1] if first is not None and first[0] == due else now
+        _state.held[work_key] = (due, since)
+        _state.waiting.setdefault(work_key, _Waiting(due, since, lane, routine_id))
 
 
 def _spaced(now: datetime) -> bool:
@@ -407,6 +413,8 @@ def _keep_waiting(left: _Left, now: datetime, offered: set[str], sources: Collec
         gone = [k for k in _state.waiting if k.partition(":")[0] in sources and k not in offered]
         for work_key in gone:
             del _state.waiting[work_key]
+        for work_key in [k for k, (_due, since) in _state.held.items() if now - since > MAX_WAIT]:
+            del _state.held[work_key]
         for work in held:
             before = _state.waiting.get(work.key)
             _state.waiting[work.key] = _Waiting(
@@ -424,8 +432,10 @@ def _keep_waiting(left: _Left, now: datetime, offered: set[str], sources: Collec
         running = _counts()
     if tell:
         logger.info(
-            "Background runs are at their limit (%s); %s more wait for a free slot",
-            running,
+            "Background runs are at their limit: %s AI turns and %s code runs running, "
+            "%s more waiting for a free slot",
+            running["ai"],
+            running["code"],
             for_slot,
         )
 

@@ -650,3 +650,33 @@ def test_the_numbers_live_in_one_place() -> None:
     assert routine_calls.WAIT_LIMIT == run_queue.MAX_WAIT
     assert run_queue.MAX_ENGINE_TURNS <= run_queue.MAX_AI_TURNS
     assert min(check_backs.LATE_LIMIT, routines.LATE_LIMIT) > run_queue.MAX_WAIT
+
+
+def test_a_check_put_off_for_its_turn_keeps_counting_its_wait(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock_now = [NOW]
+    monkeypatch.setattr(run_queue, "_utcnow", lambda: clock_now[0])
+    due = NOW - timedelta(minutes=5)
+    checks: list[datetime] = []
+    skipped: list[tuple[datetime, str]] = []
+
+    work = run_queue.Work(
+        key=run_queue.key(run_queue.ROUTINE, 9),
+        due=due,
+        lane=Lane.CODE,
+        owner=run_queue.Owner(USER),
+        start=lambda _slot: checks.append(clock_now[0]) is None,
+        skip=lambda when, reason: skipped.append((when, reason)),
+        routine_id=9,
+    )
+
+    for minutes in (0, 4, 8):
+        clock_now[0] = NOW + timedelta(minutes=minutes)
+        run_queue.start_due([work], clock_now[0])
+        run_queue.held_back(work.key, due, Lane.CODE, 9)
+    clock_now[0] = NOW + run_queue.MAX_WAIT
+    run_queue.start_due([work], clock_now[0])
+
+    assert checks == [NOW + timedelta(minutes=minutes) for minutes in (0, 4, 8)]
+    assert skipped == [(due, run_queue.WAITED_TOO_LONG)]
