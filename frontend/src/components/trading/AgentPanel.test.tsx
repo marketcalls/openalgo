@@ -758,16 +758,13 @@ describe('AgentPanel runs the built-in bot', () => {
   })
 
   it("runs on the built-in bot's own API model until another is picked here", async () => {
-    models = [
-      model(1, 'gpt-4.1', { is_default: true }),
-      model(2, 'claude-sonnet-5-5', { provider_kind: 'anthropic' }),
-    ]
+    models = [model(1, 'gpt-4.1', { is_default: true }), model(2, 'gpt-5.1')]
     builtin = builtinBot({ model_id: 2 })
     localStorage.setItem('oa-agent-model', '1')
     const user = userEvent.setup()
     wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
 
-    const picker = await screen.findByRole('button', { name: /claude-sonnet-5-5/ })
+    const picker = await screen.findByRole('button', { name: /gpt-5\.1/ })
     expect(picker).toHaveAttribute('title', "Uses OpenAlgo's model")
     await user.type(box(), 'read this chart{Enter}')
     await waitFor(() => expect(streams).toHaveLength(1))

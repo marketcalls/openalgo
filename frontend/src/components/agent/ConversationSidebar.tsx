@@ -61,6 +61,7 @@ import {
   agentErrorMessage,
   agentQueryKeys,
   type Bot,
+  type BotListing,
   type Conversation,
   deleteConversation,
   getConversation,
@@ -192,7 +193,8 @@ const CHATS_SHOWN = 6
 
 const NO_CHATS: Conversation[] = []
 
-const NO_OWN_BOTS: Bot[] = []
+/** What the list shows when the bots cannot be read: the built-in bot alone. */
+const NO_BOTS: BotListing = { bots: [], builtin: builtinOf(undefined), toolkits: [] }
 
 /** A sidebar section: one bot, the built-in bot first. */
 interface Section {
@@ -276,8 +278,8 @@ export function ConversationSidebar({
     queryFn: listBots,
     staleTime: 30_000,
   })
-  const bots = listing.data?.bots ?? NO_OWN_BOTS
-  const builtin = builtinOf(listing.data)
+  const botListing = listing.data ?? NO_BOTS
+  const { bots, builtin } = botListing
   const sections = useMemo<Section[]>(
     () =>
       [builtin, ...bots.filter((bot) => !bot.archived)].map((bot) => ({
