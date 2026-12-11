@@ -7,6 +7,18 @@ repos:
         args: [--fix, --exit-non-zero-on-fix]
       - id: ruff-format
 
+  # gthread gates: check-then-act and sleeps on the code request threads run,
+  # over the staged Python files, plus a check that the reviewed lists name no
+  # site that is gone. The gthread-gates CI job runs the same gates on the tree.
+  - repo: local
+    hooks:
+      - id: gthread-gates
+        name: gthread gates (check-then-act, sleeps)
+        entry: python scripts/gthread_gates.py
+        language: python
+        files: (\.py|^scripts/gthread_.*_reviewed\.txt)$
+        require_serial: true
+
   # Frontend - Biome
   - repo: local
     hooks:

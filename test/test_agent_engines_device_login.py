@@ -664,6 +664,7 @@ def test_no_env_key_reaches_a_login_logout_or_status_child(monkeypatch, engines)
         device_login.start(kind)
         assert finished(kind).state == "signed_in", device_login.status(kind)
         assert device_login.sign_out(kind).ok
+    settle()
 
     scratch = os.path.normcase(str(engines.scratch.resolve()))
     forbidden_upper = {name.upper() for name in forbidden}
