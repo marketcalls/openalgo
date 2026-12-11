@@ -15,6 +15,7 @@ from decimal import Decimal
 from typing import Any
 
 from services.agent import settings as agent_settings
+from services.agent.transfer.package import masked
 
 #: Settings never exported: a path on the other computer, and the model choices.
 NOT_EXPORTED = frozenset(
@@ -132,7 +133,7 @@ class SettingChoice:
 def exported() -> dict[str, Any]:
     """This OpenAlgo's agent settings as a file holds them: JSON-safe, none of the excluded."""
     return {
-        key: value
+        key: masked(value) if isinstance(value, str) else value
         for key, value in agent_settings.get_all(fresh=True).items()
         if key not in NOT_EXPORTED
     }

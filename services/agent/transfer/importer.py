@@ -65,6 +65,8 @@ class Done:
     packs: list[str]
     connectors: list[str]
     settings: list[str]
+    #: Every ``ag_setting`` key written, the built-in bot's name among them.
+    setting_rows: list[str]
 
 
 def _summary(label: str) -> str:
@@ -412,12 +414,18 @@ def _write(user_id: str, work: plan.Plan) -> Done:
     }
     ledger.counts = {what: sum(entry["counts"][what] for entry in bots) for what in KINDS}
     ledger.imported_at = agent_db.utcnow()
-    return Done(bots, [pack.name for pack in work.packs], connectors, written_settings)
+    return Done(
+        bots,
+        [pack.name for pack in work.packs],
+        connectors,
+        [key for key in written_settings if key != agent_db.SETTING_BUILTIN_BOT_NAME],
+        written_settings,
+    )
 
 
 def _announce(done: Done) -> None:
-    if done.settings:
-        agent_db.forget_cached_settings(done.settings)
+    if done.setting_rows:
+        agent_db.forget_cached_settings(done.setting_rows)
         agent_settings.invalidate_cache()
     if done.connectors:
         registry.invalidate()

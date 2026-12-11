@@ -14,6 +14,7 @@ back.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
@@ -24,6 +25,7 @@ from services.agent import bots, learned_skills, memory
 from services.agent.mcp import registry, store
 from services.agent.skills import registry as skill_registry
 from services.agent.skills import uploads
+from services.agent.skills.loader import SKILL_FILE
 from services.agent.transfer import package, settings_policy, skill_packs
 from services.agent.transfer.package import FileRefused
 
@@ -32,6 +34,8 @@ BUILTIN = "builtin"
 Target = int | str
 FILL_FIELDS = ("description", "instructions")
 _COUNTED = ("facts", "skills", "routines", "watches", "calls", "chats")
+_NAME_LINE = re.compile(r"(?m)^name:[^\n]*$")
+_SHOWN_PROFILE = ("description", "instructions", "color", "face_color", "shape", "toolkits")
 
 
 class ChoiceRefused(ValueError):
@@ -66,6 +70,7 @@ class BotPlan:
     skipped: dict[str, int] = field(default_factory=dict)
     renamed: list[dict[str, str]] = field(default_factory=list)
     said: list[str] = field(default_factory=list)
+    own_instructions: str = ""
 
     @property
     def bot_id(self) -> int | None:
@@ -210,6 +215,8 @@ def _instruction_lines(plan: BotPlan, today: date) -> list[str]:
     """The file's instructions as archive entries, for a bot here that keeps its own."""
     instructions = str(plan.source.profile.get("instructions") or "").strip()
     if not instructions or plan.values is not None or "instructions" in plan.fill:
+        return []
+    if " ".join(instructions.split()) == " ".join(plan.own_instructions.split()):
         return []
     plan.said.append("It keeps its own instructions; the file's are in its memory archive.")
     source = memory.imported_source(f"instructions of {plan.source.name}")
@@ -357,7 +364,13 @@ def bot_plan(
         return plan
     row = None if target == BUILTIN else _bot_named(here, int(target))
     name = bots.builtin_name() if row is None else str(row["name"])
-    plan = BotPlan(bot, BUILTIN if row is None else int(target), name, fill=_fill(bot, row))
+    plan = BotPlan(
+        bot,
+        BUILTIN if row is None else int(target),
+        name,
+        fill=_fill(bot, row),
+        own_instructions=str((row or {}).get("instructions") or ""),
+    )
     state = agent_db.read_memory(here.user_id, plan.bot_key)
     stored_skills = agent_db.list_learned_skills(here.user_id, plan.bot_key)
     stored_routines = agent_db.list_routines(here.user_id, plan.bot_id)
@@ -374,13 +387,19 @@ def bot_plan(
     return plan
 
 
+def _content(files: Mapping[str, str]) -> str:
+    """A pack's digest as if it had no name, which finds one imported before under another."""
+    text = files.get(SKILL_FILE, "")
+    return uploads.digest({**files, SKILL_FILE: _NAME_LINE.sub("name:", text, count=1)})
+
+
 def _packs(plan: Plan, stored: Sequence[Mapping[str, Any]]) -> None:
     names = [str(pack["name"]) for pack in stored]
-    digests = {str(pack["sha256"]) for pack in stored}
+    contents = {_content(pack.get("files") or {}) for pack in stored}
     builtin = set(skill_registry.builtin_names())
     for pack in plan.package.packs:
-        digest = uploads.digest(pack.files)
-        if digest in digests:
+        content = _content(pack.files)
+        if content in contents:
             plan.packs_skipped.append(pack.name)
             continue
         name = free_name(pack.name, [*names, *builtin], fold=False)
@@ -388,7 +407,7 @@ def _packs(plan: Plan, stored: Sequence[Mapping[str, Any]]) -> None:
             plan.packs_renamed.append({"what": "uploaded skill", "from": pack.name, "to": name})
             pack = skill_packs.renamed(pack, name)
         names.append(name)
-        digests.add(digest)
+        contents.add(content)
         plan.packs.append(pack)
 
 
@@ -468,7 +487,7 @@ def planned(pkg: package.Package, choices: Mapping[str, Any], here: Here) -> Pla
     plan = Plan(pkg, [], apply_settings=apply_settings, earlier=here.earlier)
     plan.said += list(pkg.left_out)
     _connectors(plan, store.read_rows())
-    stored_packs = agent_db.list_uploaded_skills()
+    stored_packs = agent_db.list_uploaded_skills(files=True)
     if stored_packs is None:
         raise FileRefused("The agent's store could not be read. Try again.")
     _packs(plan, stored_packs)
@@ -502,6 +521,7 @@ def _bot_view(bot: BotPlan, here: Here) -> dict[str, Any]:
         "key": bot.source.key,
         "name": bot.source.name,
         "builtin": bot.source.builtin,
+        "profile": {name: bot.source.profile.get(name) for name in _SHOWN_PROFILE},
         "target": bot.target,
         "target_name": bot.target_name,
         "targets": options,
