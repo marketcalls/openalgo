@@ -81,7 +81,8 @@ from services.agent.tools.base import (
 from services.agent.tools.near_month import (
     NEAR_MONTH_EXCHANGES,
     NearMonth,
-    near_month_of,
+    Resolution,
+    resolve_unlisted,
     unknown_name,
 )
 from services.agent.tools.trading_sessions import last_sessions, session_count
@@ -790,6 +791,8 @@ class Contract:
         near: The near-month future a bare underlying was read as, if it was.
         unknown: The name is neither listed on a derivatives exchange nor the
             base of a future there, so a failed read offers near matches.
+        unreadable: Why the instrument list could not place the name at all,
+            and how to load it, when it could not.
     """
 
     symbol: str
@@ -797,11 +800,21 @@ class Contract:
     notices: tuple[str, ...] = ()
     near: NearMonth | None = None
     unknown: bool = False
+    unreadable: str = ""
 
     @property
     def resolved(self) -> tuple[NearMonth, ...]:
         """The near-month future read, as the card's ``resolved`` list holds it."""
         return (self.near,) if self.near is not None else ()
+
+    def failure_hint(self, api_key: str) -> str:
+        """What a failed read of this contract adds: why the list could not place it, or
+        the listed symbols near it; empty for a contract that was placed."""
+        if self.unreadable:
+            return self.unreadable
+        if self.unknown:
+            return unknown_name(self.symbol, self.exchange, api_key)
+        return ""
 
 
 def normalise_contract(symbol: Any, exchange: Any) -> Contract:
@@ -824,29 +837,36 @@ def normalise_contract(symbol: Any, exchange: Any) -> Contract:
     """
     cleaned, venue, notices = checked_pair(symbol, exchange)
     listed = is_listed(cleaned, venue)
-    near = None if listed else near_month_of(cleaned, venue)
+    found = Resolution() if listed else resolve_unlisted(cleaned, venue)
+    near = found.near
     if near is not None:
         return Contract(near.symbol, near.exchange, (*notices, near.notice), near)
     resolved, notice = resolve_exchange(cleaned, venue)
     if notice:
         notices.append(notice)
-    unknown = not listed and resolved == venue and venue in NEAR_MONTH_EXCHANGES
-    return Contract(cleaned, resolved, tuple(notices), unknown=unknown)
+    unplaced = not listed and resolved == venue and venue in NEAR_MONTH_EXCHANGES
+    return Contract(
+        cleaned,
+        resolved,
+        tuple(notices),
+        unknown=unplaced and not found.unreadable,
+        unreadable=found.unreadable if unplaced else "",
+    )
 
 
 def read_contract(toolkit: OpenAlgoToolkit, contract: Contract, fn: Any, **kwargs: Any) -> Any:
-    """``toolkit.service_call(fn, **kwargs)``, offering near matches when an unknown name fails.
+    """``toolkit.service_call(fn, **kwargs)``, saying why when a name it could not place fails.
 
     Raises:
-        RetryAgentRun: The read failed; for an unknown name the message also
-            names the listed symbols that start with it.
+        RetryAgentRun: The read failed; for a name the instrument list could
+            not place, the message adds :meth:`Contract.failure_hint`.
     """
     try:
         return toolkit.service_call(fn, **kwargs)
     except RetryAgentRun as refused:
-        if not contract.unknown:
+        hint = contract.failure_hint(toolkit.api_key)
+        if not hint:
             raise
-        hint = unknown_name(contract.symbol, contract.exchange, toolkit.api_key)
         raise RetryAgentRun(f"{refused} {hint}") from refused
 
 
@@ -1508,13 +1528,13 @@ class MarketToolkit(OpenAlgoToolkit):
         Args:
             symbol: OpenAlgo symbol, in capitals, exactly as the instrument is
                 listed. For example ``RELIANCE``, ``BANKNIFTY24APR24FUT`` or
-                ``NIFTY28MAR2420800CE``.
-            exchange: Exchange code the symbol is listed on. One of NSE, BSE
-                (equity), NFO, BFO (futures and options), CDS, BCD (currency),
-                MCX, NCDEX, NCO (commodity), CRYPTO, or the quote-only index
-                codes NSE_INDEX, BSE_INDEX, MCX_INDEX and GLOBAL_INDEX. An index
-                such as NIFTY or SENSEX is quoted on an index code, never on NSE
-                or BSE.
+                ``NIFTY28MAR2420800CE``. A bare MCX, NFO, BFO or CDS underlying
+                reads its near-month future.
+            exchange: Exchange code the symbol is listed on. One of NSE, BSE,
+                NFO, BFO, CDS, BCD, MCX, NCDEX, NCO, CRYPTO, or the quote-only
+                index codes NSE_INDEX, BSE_INDEX, MCX_INDEX and GLOBAL_INDEX. An
+                index such as NIFTY or SENSEX is quoted on an index code, never
+                on NSE or BSE.
             display: False reads only to reason with, no card.
 
         Returns:
@@ -1558,7 +1578,8 @@ class MarketToolkit(OpenAlgoToolkit):
                 At most 50 entries per call, so split a longer watchlist into
                 batches. A plain ``"NSE:INFY"`` string is accepted in place of
                 an object, and so is one comma separated string of them, such
-                as ``"NSE:INFY, NSE_INDEX:NIFTY"``.
+                as ``"NSE:INFY, NSE_INDEX:NIFTY"``. A bare MCX, NFO, BFO or CDS
+                underlying reads its near-month future.
             display: False reads only to reason with, no card.
 
         Returns:
@@ -1576,8 +1597,9 @@ class MarketToolkit(OpenAlgoToolkit):
         pairs, notices = symbol_pairs(
             symbols, limit=MAX_MULTIQUOTE_SYMBOLS, normalise=contract_pair
         )
-        unknown = {(c.symbol, c.exchange) for c in contracts if c.unknown}
-        notices.extend(unknown_name(name, venue, self.api_key) for name, venue in sorted(unknown))
+        unplaced = {(c.symbol, c.exchange): c for c in contracts if c.unknown or c.unreadable}
+        hints = (unplaced[pair].failure_hint(self.api_key) for pair in sorted(unplaced))
+        notices.extend(dict.fromkeys(hints))
         response = self.service_call(quotes_service.get_multiquotes, symbols=pairs)
 
         results = response.get("results") if isinstance(response, Mapping) else None
@@ -1624,7 +1646,8 @@ class MarketToolkit(OpenAlgoToolkit):
 
         Args:
             symbol: OpenAlgo symbol, in capitals, exactly as the instrument is
-                listed. For example ``SBIN`` or ``NIFTY28MAR2420800CE``.
+                listed. For example ``SBIN`` or ``NIFTY28MAR2420800CE``. A bare
+                MCX, NFO, BFO or CDS underlying reads its near-month future.
             exchange: Exchange code the symbol is listed on: NSE, BSE, NFO, BFO,
                 CDS, BCD, MCX, NCDEX, NCO or CRYPTO. Depth on a quote-only index
                 exchange is normally unavailable.
@@ -1669,8 +1692,7 @@ class MarketToolkit(OpenAlgoToolkit):
         """Fetch historical candles for one instrument.
 
         The result is a summary of the whole range plus the most recent candles,
-        not the whole frame: a minute interval over a month is tens of thousands
-        of bars. The summary is computed over every candle in the range, so the
+        not the whole frame. The summary is computed over every candle in the range, so the
         high, the low and the volume are the real ones even when older candles
         were dropped, and the result says how many were dropped.
 
@@ -1680,7 +1702,8 @@ class MarketToolkit(OpenAlgoToolkit):
         Args:
             symbol: OpenAlgo symbol, in capitals, exactly as the instrument is
                 listed. For example ``INFY``, ``NIFTY`` or
-                ``BANKNIFTY24APR24FUT``.
+                ``BANKNIFTY24APR24FUT``. A bare MCX, NFO, BFO or CDS underlying
+                reads its near-month future.
             exchange: Exchange code the symbol is listed on: NSE, BSE, NFO, BFO,
                 CDS, BCD, MCX, NCDEX, NCO, CRYPTO, or an index code such as
                 NSE_INDEX or BSE_INDEX for an index.
@@ -1698,10 +1721,8 @@ class MarketToolkit(OpenAlgoToolkit):
                 interpreted in IST. It must not be before ``start_date``.
                 Defaults to today.
             source: Where the candles come from. ``api`` (the default) asks the
-                broker, which is what you want for anything current. ``db``
-                reads the local Historify store, which only holds what the
-                operator has already downloaded and answers with a download
-                instruction when it holds nothing for the request.
+                broker. ``db`` reads the local Historify store, which only holds
+                what the operator has already downloaded.
             sessions: Keep only the last this many trading sessions of the
                 range, 1 to 60, before the summary is taken. The last week of
                 dates with ``sessions`` 1 is the latest session that traded.

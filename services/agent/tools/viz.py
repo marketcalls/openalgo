@@ -122,7 +122,7 @@ from services.agent.tools.options import (
 )
 from services.agent.tools.price_reference import DailyReader
 from services.agent.tools.trading_sessions import last_sessions, session_count
-from services.agent.viz_sink import emit, no_sink_message, sink_of
+from services.agent.viz_sink import chart_room, emit, left_out_message, not_drawn, sink_of
 from services.gex_service import get_gex_data
 from services.intervals_service import get_intervals
 from services.option_chain_service import get_option_chain
@@ -240,9 +240,6 @@ _NEGATIVE_COLOUR = "#ef4444"
 #: Handed to Plotly as-is. No mode bar, because the chart sits inside a
 #: conversation rather than on an analytics page.
 _PLOTLY_CONFIG: Mapping[str, Any] = {"displayModeBar": False, "responsive": True}
-
-_NO_SINK = no_sink_message("chart")
-
 
 # ---------------------------------------------------------------------------
 # Small pure helpers
@@ -777,7 +774,8 @@ class VizToolkit(OpenAlgoToolkit):
         Args:
             symbol: OpenAlgo symbol, in capitals, exactly as the instrument is
                 listed. For example ``INFY``, ``NIFTY`` or
-                ``BANKNIFTY24APR24FUT``.
+                ``BANKNIFTY24APR24FUT``. A bare MCX, NFO, BFO or CDS underlying
+                reads its near-month future.
             exchange: Exchange code the symbol is listed on: NSE, BSE, NFO, BFO,
                 CDS, BCD, MCX, NCDEX, NCO, CRYPTO, or an index code such as
                 NSE_INDEX or BSE_INDEX for an index.
@@ -823,6 +821,14 @@ class VizToolkit(OpenAlgoToolkit):
         """
         contract = normalise_contract(symbol, exchange)
         symbol, exchange, notices = contract.symbol, contract.exchange, list(contract.notices)
+        if not chart_room(self._sink):
+            return self._answer(
+                "plot_price_chart",
+                left_out_message("chart", symbol),
+                symbol=symbol,
+                exchange=exchange,
+                notices=notices,
+            )
         source = normalise_source(source)
         fetched, interval_notice, rollup = plan_interval(
             interval, source, self._intervals.accepted()
@@ -894,7 +900,12 @@ class VizToolkit(OpenAlgoToolkit):
             source="history_service",
         )
         if not drawn:
-            return self._answer("plot_price_chart", _NO_SINK, symbol=symbol, exchange=exchange)
+            return self._answer(
+                "plot_price_chart",
+                not_drawn(self._sink, "chart", symbol),
+                symbol=symbol,
+                exchange=exchange,
+            )
         snapshot_cards.mark_charted(self, span)
 
         overlay_text = (
@@ -1020,7 +1031,11 @@ class VizToolkit(OpenAlgoToolkit):
             source="option_chain_service",
         )
         if not drawn:
-            return self._answer("plot_open_interest", _NO_SINK, underlying=underlying)
+            return self._answer(
+                "plot_open_interest",
+                not_drawn(self._sink, "chart", underlying),
+                underlying=underlying,
+            )
 
         call_total = sum(value for value in call_oi if value)
         put_total = sum(value for value in put_oi if value)
@@ -1127,7 +1142,11 @@ class VizToolkit(OpenAlgoToolkit):
             source="gex_service",
         )
         if not drawn:
-            return self._answer("plot_gamma_exposure", _NO_SINK, underlying=underlying)
+            return self._answer(
+                "plot_gamma_exposure",
+                not_drawn(self._sink, "chart", underlying),
+                underlying=underlying,
+            )
 
         positive = _peak(strikes, net)
         negative = _peak(strikes, [-value if value is not None else None for value in net])
@@ -1251,7 +1270,11 @@ class VizToolkit(OpenAlgoToolkit):
             source="vol_surface_service",
         )
         if not drawn:
-            return self._answer("plot_volatility_surface", _NO_SINK, underlying=underlying)
+            return self._answer(
+                "plot_volatility_surface",
+                not_drawn(self._sink, "chart", underlying),
+                underlying=underlying,
+            )
 
         message = (
             f"Drew an implied volatility surface for {underlying}: {len(strikes)} strikes "

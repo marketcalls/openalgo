@@ -128,6 +128,23 @@ describe('CandleViz', () => {
     expect(format(84)).toBe('84.0000')
   })
 
+  it('keeps the figures of a price under one on the axis', async () => {
+    const currency = render(
+      <CandleViz spec={{ ...SPEC, exchange: 'CDS', reference_close: 0.1475 }} />
+    )
+    await waitFor(() => expect(harness.charts).toHaveLength(1))
+    const premium = harness.charts[0].options.priceFormatter as (price: number) => string
+    expect(premium(0.1475)).toBe('0.1475')
+    currency.unmount()
+    harness.resetCharts()
+
+    render(<CandleViz spec={{ ...SPEC, exchange: 'CRYPTO', reference_close: 0.00001234 }} />)
+    await waitFor(() => expect(harness.charts).toHaveLength(1))
+    const coin = harness.charts[0].options.priceFormatter as (price: number) => string
+    expect(coin(0.00001234)).toBe('0.00001234')
+    expect(coin(0.0000125)).toBe('0.00001250')
+  })
+
   it('draws a range whose high equals its low', async () => {
     const flat = {
       ...SPEC,

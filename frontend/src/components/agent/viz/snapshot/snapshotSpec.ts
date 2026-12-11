@@ -188,7 +188,7 @@ export interface WatchRow extends Instrument {
   /** Why this instrument has no quote, in the broker's words. */
   error?: string
   /** The bare underlying this row's contract is the near month of, when it was asked that way. */
-  nearMonthOf?: string
+  nearMonth?: NearMonth
 }
 
 export interface WatchlistData {
@@ -213,7 +213,7 @@ export function readWatchlist(snapshot: Snapshot): WatchlistData | null {
       exchange,
       quote: readQuoteValues(item.data),
       error: asText(item.error) ?? undefined,
-      nearMonthOf: nearMonthOf(snapshot.nearMonths, symbol, exchange)?.from,
+      nearMonth: nearMonthOf(snapshot.nearMonths, symbol, exchange),
     })
   }
   return {

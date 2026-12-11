@@ -305,6 +305,18 @@ describe('A bare underlying read as its near month', () => {
     expect(screen.getByText(`NATURALGAS, near month: ${GAS}`)).toBeInTheDocument()
   })
 
+  it('says the contract expires today on the card and on the watchlist row', () => {
+    const expiring = { ...nearCrude, expires_today: true }
+    const quote = renderCard({ ...CRUDE_QUOTE, resolved: [expiring] }, null)
+    expect(screen.getByText(`CRUDEOIL, near month: ${CRUDE} (expires today)`)).toBeInTheDocument()
+    quote.unmount()
+
+    renderCard({ ...MCX_WATCHLIST, resolved: [expiring] }, null)
+    expect(
+      within(row(CRUDE)).getByText('MCX, near month of CRUDEOIL (expires today)')
+    ).toBeInTheDocument()
+  })
+
   it('keeps the contract as the heading when the resolved entry is for another contract', () => {
     renderCard({ ...CRUDE_QUOTE, resolved: [{ ...nearCrude, symbol: GOLD }] }, null)
 

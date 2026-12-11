@@ -21,8 +21,8 @@ import {
   nodeText,
   readTable,
   type TableNode,
-  tableLinks,
   tableCsv,
+  tableLinks,
   tableTsv,
 } from '@/lib/agent/answerTable'
 import { cardFileName, downloadBlob } from '@/lib/agent/cardImage'

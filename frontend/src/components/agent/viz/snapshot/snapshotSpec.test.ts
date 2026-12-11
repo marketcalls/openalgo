@@ -51,7 +51,13 @@ describe('readSnapshot', () => {
       resolved: [{ from: 'CRUDEOIL', symbol: 'CRUDEOIL19DEC26FUT', exchange: 'MCX' }],
     })
     expect(parsed?.nearMonths).toEqual([
-      { from: 'CRUDEOIL', symbol: 'CRUDEOIL19DEC26FUT', exchange: 'MCX', expiry: undefined },
+      {
+        from: 'CRUDEOIL',
+        symbol: 'CRUDEOIL19DEC26FUT',
+        exchange: 'MCX',
+        expiry: undefined,
+        expiresToday: false,
+      },
     ])
   })
 

@@ -854,14 +854,18 @@ class TestAnMcxFutureDrawsItsCard:
         assert said.endswith(snapshot_cards.CHART_SHOWN)
 
     def test_a_bare_commodity_name_is_read_as_its_near_month_future(self, broker, monkeypatch):
-        from services.agent.tools import market, near_month
+        from services import option_symbol_service
+        from services.agent.tools import market
 
+        due = datetime(2026, 12, 19).date()
         monkeypatch.setattr(market, "is_listed", lambda symbol, _exchange: symbol.endswith("FUT"))
         monkeypatch.setattr(
-            near_month,
-            "find_near_month_futures",
-            lambda name, exchange: (
-                {**CRUDEOIL, "expiry": "19-DEC-26"} if name == "CRUDEOIL" else None
+            option_symbol_service,
+            "upcoming_futures",
+            lambda name, _exchange, _today: (
+                [{**CRUDEOIL, "expiry": "19-DEC-26", "expiry_date": due}]
+                if name == "CRUDEOIL"
+                else []
             ),
         )
         context, drawn = _drawing()

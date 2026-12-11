@@ -1,7 +1,7 @@
 import type { ReactNode, RefObject } from 'react'
 import { Button } from '@/components/ui/button'
 import { CAPTURE_IGNORE } from '@/lib/agent/cardImage'
-import { fmtPrice, formatDateTimeIst, money } from '@/lib/trading/format'
+import { fmtShownPrice, formatDateTimeIst, money, quoteTick } from '@/lib/trading/format'
 import { cn } from '@/lib/utils'
 import { Chip, percent, TONE, TONE_FILL, toneOf } from '../cards'
 import type { Snapshot } from './snapshotSpec'
@@ -18,21 +18,17 @@ export interface SnapshotCardBodyProps {
   onGoLive?: () => void
 }
 
-/** NSE and BSE currency derivatives trade in ticks of 0.0025, so their prices carry four decimals. */
-const CURRENCY_TICK = 0.0025
-const CURRENCY_EXCHANGES: ReadonlySet<string> = new Set(['CDS', 'BCD'])
-
 /**
- * How one instrument's prices are written: its tick's decimals, at least two,
- * grouped the Indian way, so 3,071.20 sits beside 2,921.75.
+ * How one instrument's prices are written: its exchange's tick decimals, at
+ * least two, grouped the Indian way, so 3,071.20 sits beside 2,921.75.
  *
  * @param exchange - The instrument's exchange, which decides the tick.
  * @param reference - A price of the instrument, such as its last price, so
  *   every price of it is written with the same decimals.
  */
 export function priceFormat(exchange?: string, reference?: number): (value: number) => string {
-  const tick = exchange && CURRENCY_EXCHANGES.has(exchange) ? CURRENCY_TICK : undefined
-  return (value) => fmtPrice(value, tick, reference || value)
+  const tick = quoteTick(exchange)
+  return (value) => fmtShownPrice(value, tick, reference || value)
 }
 
 function mark(currency: string): string {

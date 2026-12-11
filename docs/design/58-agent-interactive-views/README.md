@@ -196,8 +196,13 @@ chart footer names it ("Coloured against the previous close 24,020.50" or
 
 The price axis, the last-price tag and the footer print prices the same way:
 Indian grouping with the instrument's decimals, at least two (24,191.00), and
-four on the currency segments CDS and BCD (83.2525). `CandleViz` passes the
-formatter to `createChart` as `priceFormatter`. After the fit it widens the
+four on the currency segments CDS and BCD (83.2525, and 0.1475 on an option).
+On an exchange with no fixed tick (CRYPTO) a price under one keeps four
+significant digits of the chart's reference price, at most eight decimals
+(0.00001234). `fmtShownPrice` and `quoteTick` in `lib/trading/format.ts` are
+shared with the cards; the terminal's `fmtPrice`, which also snaps orders to a
+tick, is unchanged. `CandleViz` passes the formatter to `createChart` as
+`priceFormatter`. After the fit it widens the
 visible range by 28 px to the left of the first bar, so the first date label,
 which is centred on that bar, is not cut at the card's edge at 400 px.
 
@@ -489,7 +494,8 @@ footer that says when; only the watchlist's trend lines read more, through
   swaps in the realtime card on the same instrument and exchange (for example
   `MCX:CRUDEOIL19DEC26FUT`), from the browser's market data socket.
 - **Numbers.** Prices use the instrument's tick decimals, at least two (6,123.00
-  on MCX, 83.2525 on CDS and BCD); the change chip signs both the move and the
+  on MCX, 83.2525 and 0.1475 on CDS and BCD, four significant digits for a
+  coin under one); the change chip signs both the move and the
   percent (-188.00 (-0.25%)); quantities are whole. The spread as a percent of
   mid keeps three decimals below 0.1% and the imbalance one.
 - **The watchlist's trend line** reads `history` at 5m with `sessions: 1` over
@@ -498,14 +504,29 @@ footer that says when; only the watchlist's trend lines read more, through
   traded session.
 - **A bare underlying reads its near month.** On MCX, NFO, BFO and CDS a
   name that is not a contract but an underlying (CRUDEOIL, NIFTY) is read as
-  its nearest unexpired future through `find_near_month_futures`, in code
-  and with no extra model step; on its expiry day a contract is still the
-  near month, the day after the next one is. The frame carries `resolved`
-  (`from`, `symbol`, `exchange`, `expiry`), the card's heading reads
-  "CRUDEOIL, near month: CRUDEOIL19DEC26FUT" (a watchlist row "MCX, near
-  month of CRUDEOIL", a chart's header the same as the card), and the tool's
-  answer says in one line that it is a future and not a spot price. A name
-  that is neither stays an unknown symbol, with the nearest matches.
+  its nearest unexpired future (`services/agent/tools/near_month.py`), in
+  code and with no extra model step. `get_quote`, `get_quotes`, `get_depth`,
+  `get_history`, `plot_price_chart`, `show_instrument` and the indicator
+  tools resolve the same way; `watch` does not. The date is India's
+  (`option_symbol_service.ist_now`), whatever the machine's zone. On its
+  expiry day a contract stays the near month until its own session closes by
+  the market timings (`contract_session_window`, so 15:30 for index
+  derivatives), and the next contract is read after that; option chains keep
+  the expiring contract until it is gone. The frame carries `resolved`
+  (`from`, `symbol`, `exchange`, `expiry`, `expires_today`), the card's
+  heading reads "CRUDEOIL, near month: CRUDEOIL19DEC26FUT", with
+  " (expires today)" on its last day before the close (a watchlist row "MCX,
+  near month of CRUDEOIL", a chart's header the same as the card), and the
+  tool's answer says in one line that it is a future and not a spot price. A
+  name that is neither stays an unknown symbol, with the nearest matches.
+  When the exchange holds no instruments yet, or the lookup fails, the answer
+  says "Master contracts not ready" or that the lookup failed, and how to
+  load them, instead of calling the name unknown.
+- **At most four charts a turn.** `viz_sink.MAX_TURN_CHARTS` (4) caps the
+  charts a turn draws live, and the stored turn keeps the same number. A
+  chart past it is not drawn, and its tool answers "The chart for X is left
+  out: an answer shows at most 4 charts." Data tool cards and connector
+  sign-in cards are not counted.
 - **Chat apps** have no viz sink, so no card is drawn and the tool's answer
   carries the figures as before.
 - **Analyzer.** An account card read in Analyzer mode says so in its header.
@@ -525,7 +546,8 @@ reads the table once from the parsed tree:
   percent are the model's.
 - A figure column is a change column when its header names a move (Change,
   Chg, Return, P&L, Gain, Loss, Growth, YoY, CAGR and the like) or a cell is
-  written with a plus. Its cells take the chart theme's green and red by sign
+  written with a plus. A level or an amount set in advance (Stop loss, SL,
+  Max loss, Max profit) stays a plain figure column whatever its header says. Its cells take the chart theme's green and red by sign
   (`TONE` in `viz/cards.tsx`, the `RETURN_COLORS` pair); a zero is muted. A
   minus alone does not colour a column: a negative net debt is not a loss.
 - Headers use the cards' label style: small, upper case, muted.
@@ -539,7 +561,10 @@ reads the table once from the parsed tree:
   and its last row, so two tables from two sites each name their own; when
   none is linked there, every site the answer links to. Then a Copy button (tab-separated, which a spreadsheet
   pastes into columns) and a CSV download (UTF-8 with a byte order mark, so
-  Excel shows the rupee sign).
+  Excel shows the rupee sign). In both, a cell a spreadsheet would run as a
+  formula (starting with `=` or `@`, or with a `+` or `-` that does not start
+  a figure) is led by an apostrophe so it opens as text; -0.40% and +1,240.50
+  are kept as written (`inertCell`).
 
 Links in a cell go through react-markdown's URL filter like any other link,
 so a `javascript:` address never becomes a live link.

@@ -12,6 +12,8 @@ export interface NearMonth {
   symbol: string
   exchange: string
   expiry?: string
+  /** The contract's last trading day is today and that exchange has not closed yet. */
+  expiresToday: boolean
 }
 
 /** The spec's `resolved` list, each entry upper-cased; malformed entries are dropped. */
@@ -24,7 +26,13 @@ export function readNearMonths(value: unknown): NearMonth[] {
     const symbol = asText(item?.symbol)?.toUpperCase()
     const exchange = asText(item?.exchange)?.toUpperCase()
     if (!from || !symbol || !exchange) continue
-    months.push({ from, symbol, exchange, expiry: asText(item?.expiry) ?? undefined })
+    months.push({
+      from,
+      symbol,
+      exchange,
+      expiry: asText(item?.expiry) ?? undefined,
+      expiresToday: item?.expires_today === true,
+    })
   }
   return months
 }
@@ -46,5 +54,14 @@ export function nearMonthHeading(
   exchange: string | null | undefined
 ): string {
   const month = nearMonthOf(months, symbol, exchange)
-  return month ? `${month.from}, near month: ${month.symbol}` : symbol
+  return month ? `${month.from}, near month: ${month.symbol}${expiryNote(month)}` : symbol
+}
+
+/** A watchlist row's exchange line: the exchange, and the underlying its contract is the near month of. */
+export function nearMonthLine(exchange: string, month: NearMonth | undefined): string {
+  return month ? `${exchange}, near month of ${month.from}${expiryNote(month)}` : exchange
+}
+
+function expiryNote(month: NearMonth): string {
+  return month.expiresToday ? ' (expires today)' : ''
 }

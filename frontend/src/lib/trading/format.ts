@@ -20,17 +20,22 @@ export function tickSize(tick: number | undefined, refPrice: number): number {
   return t
 }
 
-/** Decimals implied by the tick (0.05→2, 0.01→2, 0.1→1, 1→0), computed numerically. */
-export function tickDecimals(tick: number | undefined, refPrice: number): number {
-  const t = tickSize(tick, refPrice)
-  if (t >= 1) return 0
+const MAX_DECIMALS = 8
+
+function decimalsOf(step: number): number {
+  if (step >= 1) return 0
   let d = 0
-  let v = t
-  while (d < 8 && Math.abs(v - Math.round(v)) > 1e-9) {
+  let v = step
+  while (d < MAX_DECIMALS && Math.abs(v - Math.round(v)) > 1e-9) {
     v *= 10
     d++
   }
   return d
+}
+
+/** Decimals implied by the tick (0.05→2, 0.01→2, 0.1→1, 1→0), computed numerically. */
+export function tickDecimals(tick: number | undefined, refPrice: number): number {
+  return decimalsOf(tickSize(tick, refPrice))
 }
 
 /** Display decimals: tick-accurate, floored at 2 so every price shows ≥ 2 dp. */
@@ -65,6 +70,55 @@ function groupFixed(n: number, decimals: number): string {
 /** Fixed-decimal price with Indian grouping — byte-identical on every platform. */
 export function fmtPrice(n: number, tick: number | undefined, refPrice: number): string {
   return groupFixed(n, priceDp(tick, refPrice))
+}
+
+const CURRENCY_TICK = 0.0025
+const PAISE = 0.01
+const QUOTE_TICKS: Readonly<Record<string, number>> = {
+  CDS: CURRENCY_TICK,
+  BCD: CURRENCY_TICK,
+  NSE: PAISE,
+  BSE: PAISE,
+  NFO: PAISE,
+  BFO: PAISE,
+  MCX: PAISE,
+  NCDEX: PAISE,
+  NCO: PAISE,
+  NSE_INDEX: PAISE,
+  BSE_INDEX: PAISE,
+  MCX_INDEX: PAISE,
+}
+
+/**
+ * The step a price on `exchange` is quoted to, where the exchange fixes one:
+ * 0.0025 for currency pairs on CDS and BCD, paise on the other Indian
+ * exchanges. CRYPTO and an unknown exchange have none.
+ */
+export function quoteTick(exchange: string | null | undefined): number | undefined {
+  return exchange ? QUOTE_TICKS[exchange] : undefined
+}
+
+const SIGNIFICANT_DIGITS = 4
+
+/**
+ * Decimals to show a price with, never to snap one. A tick gives its own
+ * decimals, at least two, so a 0.0025 tick shows 0.1475 even on a price under
+ * one. With no tick a price of one or more takes two, and a smaller one keeps
+ * four significant digits (at most eight decimals), so 0.00001234 does not read
+ * 0.00.
+ */
+export function shownDecimals(tick: number | undefined, reference: number): number {
+  const step = Number(tick)
+  if (step > 0) return Math.max(2, decimalsOf(step))
+  const size = Math.abs(reference)
+  if (!(size > 0) || size >= 1) return 2
+  const leading = Math.floor(Math.log10(size))
+  return Math.min(MAX_DECIMALS, Math.max(2, SIGNIFICANT_DIGITS - 1 - leading))
+}
+
+/** A price to read, with {@link shownDecimals} and Indian grouping. */
+export function fmtShownPrice(n: number, tick: number | undefined, reference: number): string {
+  return groupFixed(n, shownDecimals(tick, reference))
 }
 
 /**

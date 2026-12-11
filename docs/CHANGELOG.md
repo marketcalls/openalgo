@@ -81,14 +81,24 @@ fix, live in [docs/releases](releases/).
 - **"Quote of CRUDEOIL" reads the near month.** A bare underlying on MCX,
   NFO, BFO or CDS is read as its nearest unexpired future, and the card and
   the answer say so ("CRUDEOIL, near month: CRUDEOIL19DEC26FUT"), so it is
-  never taken for a spot price.
+  never taken for a spot price. The instrument card and the indicator tools
+  read it the same way. On its expiry day the contract says "expires today"
+  until that exchange's close, and the next contract is read after it; the
+  day is India's, whatever the computer's time zone. When the instruments
+  are not downloaded yet, the answer says so and how to load them, instead
+  of calling the name unknown.
+- **At most four charts an answer.** A scan that reads many symbols draws
+  four price charts, live as after a reload, and says the rest are left out.
 - **Tables that read like cards.** A table in an answer right-aligns its
-  figures, colours a change column green and red by sign, lists the pages the
-  answer linked as its sources, and has Copy and CSV buttons. On a phone its
+  figures, colours a change column green and red by sign (a stop loss or a
+  maximum loss is a level, not a move, and stays uncoloured), lists the pages
+  the answer linked as its sources, and has Copy and CSV buttons. A cell that
+  a spreadsheet would run as a formula is exported as text. On a phone its
   rows stack into labelled blocks instead of scrolling sideways.
 - **Chart prices grouped.** A price chart's axis, last-price tag and footer
   read 24,191.00 and 24,020.50, and the first date on the time axis is no
-  longer cut at the edge.
+  longer cut at the edge. A price under one keeps its figures: 0.1475 on a
+  currency option, 0.00001234 on a coin.
 - **Several cards in one answer**, each kept in the order it was drawn.
 - **OpenUI's own design.** Cards are drawn with OpenUI's Intelligent UI
   library: its charts, tables, inputs, drawings and animations as OpenUI ships

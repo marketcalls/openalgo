@@ -27,7 +27,7 @@ from services.agent.tools.near_month import NearMonth
 from services.agent.view_reads import shaped, unwrap
 from services.agent.view_shapes import NoData
 from services.agent.views import VIEWS, ViewRefused, checked_args, subject_of
-from services.agent.viz_sink import emit, sink_of
+from services.agent.viz_sink import SNAPSHOT_KIND, chart_room, emit, left_out_message, sink_of
 from utils import real_threading
 
 if TYPE_CHECKING:
@@ -48,8 +48,6 @@ __all__ = [
 
 #: Where a run keeps its :class:`SnapshotCards` in ``ToolContext.extras``.
 KEY = "snapshot_cards"
-#: The ``Viz.kind`` of a data tool's card.
-SNAPSHOT_KIND = "snapshot"
 #: The line a tool's answer ends with when its card is on the trader's screen.
 CARD_SHOWN = (
     "The trader already sees these figures in a card above your answer. Do not retype them "
@@ -192,7 +190,8 @@ def show_chart(
 
     Wire contract: one ``Viz`` frame of kind ``candles`` with the spec
     ``plot_price_chart`` draws, its source ``history_service``. A range either
-    tool already charted in this answer is not charted again.
+    tool already charted in this answer is not charted again, and a chart past
+    the turn's :data:`~services.agent.viz_sink.MAX_TURN_CHARTS` is left out.
 
     Args:
         toolkit: The toolkit that read the candles.
@@ -204,7 +203,8 @@ def show_chart(
             only when a chart is drawn, since it may read the previous close.
 
     Returns:
-        ``text``, ending with :data:`CHART_SHOWN` when the range is charted on screen.
+        ``text``, ending with :data:`CHART_SHOWN` when the range is charted on
+        screen, or with the left-out line when the turn's charts are used up.
     """
     found = _cards(toolkit, display)
     if found is None:
@@ -213,9 +213,16 @@ def show_chart(
     args = span.args()
     if cards.holds(HISTORY_READ, args):
         return f"{text}\n{CHART_SHOWN}"
+    left_out = f"{text}\n{left_out_message('chart', span.symbol)}"
+    if not chart_room(sink):
+        return left_out
     spec = build()
     if spec is None:
         return text
-    if cards.claim(HISTORY_READ, args):
-        emit(sink, tool=tool, kind="candles", spec=spec, title=span.title, source="history_service")
+    if not cards.claim(HISTORY_READ, args):
+        return f"{text}\n{CHART_SHOWN}"
+    if not emit(
+        sink, tool=tool, kind="candles", spec=spec, title=span.title, source="history_service"
+    ):
+        return left_out
     return f"{text}\n{CHART_SHOWN}"

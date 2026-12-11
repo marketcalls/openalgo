@@ -59,15 +59,23 @@ from utils.logging import get_logger
 logger = get_logger(__name__)
 
 __all__ = [
+    "CONNECTOR_CARD",
     "MAX_SINK_ENTRIES",
+    "MAX_TURN_CHARTS",
     "SINK_KEY",
+    "SNAPSHOT_KIND",
+    "UNCAPPED_KINDS",
     "VizEntry",
+    "VizSink",
+    "chart_room",
     "drain",
     "emit",
     "emit_frame",
     "frame_hook",
+    "left_out_message",
     "new_sink",
     "no_sink_message",
+    "not_drawn",
     "sink_of",
 ]
 
@@ -81,6 +89,19 @@ SINK_KEY = "viz_sink"
 #: kilobytes, so the cap is small on purpose: the oldest is dropped, which loses
 #: a chart rather than growing the worker's memory without limit.
 MAX_SINK_ENTRIES = 8
+
+#: Most charts one turn draws, live and in the stored turn alike. A chart spec
+#: is a series rather than a sentence, so a scan that charted every symbol it
+#: read would put a data dump on screen and in the stored row.
+MAX_TURN_CHARTS = 4
+
+#: The ``Viz`` kind of a data tool's card, which has its own cap.
+SNAPSHOT_KIND = "snapshot"
+#: The ``Viz`` kind of a connector's sign-in card: the trader's way to act on the
+#: turn, shown at most once a turn per connector.
+CONNECTOR_CARD = "connector_sign_in"
+#: The ``Viz`` kinds :data:`MAX_TURN_CHARTS` does not count.
+UNCAPPED_KINDS = frozenset({SNAPSHOT_KIND, CONNECTOR_CARD})
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,14 +146,74 @@ def no_sink_message(what: str) -> str:
     )
 
 
+class VizSink(list[VizEntry]):
+    """One turn's renderings on their way to the client, and how many charts it drew.
+
+    Attributes:
+        charts: The charts queued so far this turn, drained or not.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.charts = 0
+
+
 def new_sink() -> list[VizEntry]:
     """Create an empty sink for one run.
 
     Returns:
-        A fresh list. Put it in ``ToolContext.extras`` under :data:`SINK_KEY`
-        and hand the same object to :func:`frame_hook`.
+        A fresh list that also counts the turn's charts against
+        :data:`MAX_TURN_CHARTS`. Put it in ``ToolContext.extras`` under
+        :data:`SINK_KEY` and hand the same object to :func:`frame_hook`.
     """
-    return []
+    return VizSink()
+
+
+def _is_chart(frame: Frame) -> bool:
+    return isinstance(frame, Viz) and frame.kind not in UNCAPPED_KINDS
+
+
+def chart_room(sink: list[VizEntry] | None) -> bool:
+    """Whether the turn may still draw a chart.
+
+    Args:
+        sink: The run's sink, or None.
+
+    Returns:
+        False once a sink from :func:`new_sink` holds :data:`MAX_TURN_CHARTS`
+        charts; True otherwise.
+    """
+    return not isinstance(sink, VizSink) or sink.charts < MAX_TURN_CHARTS
+
+
+def left_out_message(what: str, subject: str) -> str:
+    """The one line a tool answers with for a rendering the chart cap left out.
+
+    Args:
+        what: What was left out, such as ``chart``.
+        subject: What it would have shown, such as ``INFY``.
+
+    Returns:
+        The line.
+    """
+    return (
+        f"The {what} for {subject} is left out: an answer shows at most {MAX_TURN_CHARTS} charts."
+    )
+
+
+def not_drawn(sink: list[VizEntry] | None, what: str, subject: str) -> str:
+    """Why a rendering :func:`emit` refused was not drawn.
+
+    Args:
+        sink: The run's sink, or None.
+        what: What was not drawn, such as ``chart``.
+        subject: What it would have shown.
+
+    Returns:
+        :func:`left_out_message` once the turn's charts are used up, otherwise
+        :func:`no_sink_message`.
+    """
+    return no_sink_message(what) if chart_room(sink) else left_out_message(what, subject)
 
 
 def sink_of(context: Any) -> list[VizEntry] | None:
@@ -190,13 +271,21 @@ def emit_frame(sink: list[VizEntry] | None, *, tool: str, frame: Frame) -> bool:
         frame: The frame to deliver, already complete.
 
     Returns:
-        True when it was queued, False when there was no sink to queue it on,
-        which the tool reports to the model rather than pretending it drew
-        something.
+        True when it was queued. False when there was no sink to queue it on,
+        or the frame is a chart and the turn's are used up; the tool reports
+        either with :func:`not_drawn` rather than pretending it drew something.
     """
     if sink is None:
         logger.warning("Agent viz tool %s produced a rendering but the run carries no sink", tool)
         return False
+    chart = _is_chart(frame)
+    if chart and not chart_room(sink):
+        logger.info(
+            "Agent turn drew %d charts already; left out one from %s", MAX_TURN_CHARTS, tool
+        )
+        return False
+    if chart and isinstance(sink, VizSink):
+        sink.charts += 1
 
     while len(sink) >= MAX_SINK_ENTRIES:
         dropped = sink.pop(0)

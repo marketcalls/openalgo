@@ -186,6 +186,28 @@ describe('InstrumentCard', () => {
     expect(screen.queryByText('Open interest')).toBeNull()
   })
 
+  it('names a bare underlying read as its near month, and says when it expires today', () => {
+    const near = {
+      ...QUOTE_ONLY,
+      symbol: 'CRUDEOIL19DEC26FUT',
+      exchange: 'MCX',
+      resolved: [
+        {
+          from: 'CRUDEOIL',
+          symbol: 'CRUDEOIL19DEC26FUT',
+          exchange: 'MCX',
+          expiry: '19-DEC-26',
+          expires_today: true,
+        },
+      ],
+    }
+    render(<InstrumentCard spec={near} source="quotes_service" />)
+
+    expect(
+      screen.getByText('CRUDEOIL, near month: CRUDEOIL19DEC26FUT (expires today)')
+    ).toBeInTheDocument()
+  })
+
   it('carries no fundamentals, and no placeholder where one would go', () => {
     render(<InstrumentCard spec={FULL} source="quotes_service" />)
     const card = screen.getByRole('figure')

@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
 import { useViewHost } from '@/lib/agent/viewScope'
 import { TrendLine, Unreadable, useOnScreen } from '../live'
+import { nearMonthLine } from '../nearMonth'
 import { useIntradaySeries } from './intraday'
 import {
   ChangeChip,
@@ -73,7 +74,7 @@ function Row({
           {row.symbol}
         </div>
         <div className="text-[10px] leading-4 tracking-wide text-muted-foreground uppercase">
-          {row.nearMonthOf ? `${row.exchange}, near month of ${row.nearMonthOf}` : row.exchange}
+          {nearMonthLine(row.exchange, row.nearMonth)}
         </div>
       </div>
 

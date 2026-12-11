@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   answerLinks,
+  type ColumnKind,
   cellTone,
   columnKinds,
+  inertCell,
   isBlank,
   parseFigure,
   tableCsv,
@@ -93,6 +95,18 @@ describe('columnKinds', () => {
     ).toEqual(['change', 'text'])
     expect(isBlank('N/A')).toBe(true)
   })
+
+  it('keeps a stop loss or a maximum loss a plain figure, though its header says loss', () => {
+    expect(
+      columnKinds(
+        ['Stop loss', 'SL', 'Max loss', 'Max profit', 'Loss'],
+        [
+          ['2,410.00', '2,410.00', '4,500', '+6,000', '-1,200'],
+          ['3,050.50', '3,050.50', '12,000', '+9,500', '+300'],
+        ]
+      )
+    ).toEqual(['figure', 'figure', 'figure', 'figure', 'change'])
+  })
 })
 
 describe('cellTone', () => {
@@ -126,6 +140,30 @@ describe('exports', () => {
         '"Bharti ""Airtel""","₹ 9,12,000 Cr","line\nbreak"',
       ].join('\r\n')
     )
+  })
+
+  it('opens a cell a spreadsheet would run as a formula as text, and keeps every figure', () => {
+    const formulas = {
+      headers: ['Name', 'Change'],
+      rows: [
+        ['=HYPERLINK("http://x.test","Click")', '-0.40%'],
+        ['@SUM(A1:A2)', '+1,240.50'],
+        ["-2+3+cmd|' /C calc'!A0", '-₹380.00'],
+        ['+A1', '(1,250)'],
+        ['-', '+5'],
+      ],
+      kinds: ['text', 'change'] as ColumnKind[],
+      columnOf: new Map(),
+    }
+    const lines = tableCsv(formulas).split('\r\n')
+    expect(lines[1]).toBe('"\'=HYPERLINK(""http://x.test"",""Click"")",-0.40%')
+    expect(lines[2]).toBe('\'@SUM(A1:A2),"+1,240.50"')
+    expect(lines[3]).toBe("'-2+3+cmd|' /C calc'!A0,-₹380.00")
+    expect(lines[4]).toBe('\'+A1,"(1,250)"')
+    expect(lines[5]).toBe('-,+5')
+    expect(tableTsv(formulas).split('\r\n')[2]).toBe("'@SUM(A1:A2)\t+1,240.50")
+    expect(inertCell('-2.42 pts')).toBe('-2.42 pts')
+    expect(inertCell('Reliance')).toBe('Reliance')
   })
 
   it('writes tab-separated text for pasting into a spreadsheet', () => {

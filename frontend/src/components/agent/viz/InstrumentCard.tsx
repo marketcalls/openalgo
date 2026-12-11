@@ -72,14 +72,15 @@ import {
   type FeedState,
   percent,
   plain,
+  RangeBar,
   Stat,
   signed,
-  RangeBar,
   TONE,
   type Tone,
   toneOf,
   whole,
 } from './cards'
+import { type NearMonth, nearMonthHeading, readNearMonths } from './nearMonth'
 import { asNumber, asRecord, asText, type DepthRow, nonZero, parseBars, parseLevels } from './spec'
 
 /** Most position legs listed before the rest are dropped. */
@@ -200,6 +201,7 @@ interface InstrumentSpec {
   position?: Position
   missing: Missing[]
   notices: string[]
+  nearMonths: NearMonth[]
 }
 
 function parseQuote(value: unknown): Quote | null {
@@ -382,6 +384,7 @@ function parseInstrumentSpec(value: unknown): InstrumentSpec | null {
     position: parsePosition(root.position),
     missing: parseMissing(root.unavailable, isIndex),
     notices: parseNotices(root.notices),
+    nearMonths: readNearMonths(root.resolved),
   }
 }
 
@@ -660,7 +663,7 @@ export function InstrumentCard({ spec, title, source, className }: InstrumentCar
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="font-mono text-[13px] font-semibold text-foreground">
-              {parsed.symbol}
+              {nearMonthHeading(parsed.nearMonths, parsed.symbol, parsed.exchange)}
             </span>
             <Chip>{parsed.exchange}</Chip>
             {details?.instrumentType && <Chip>{details.instrumentType}</Chip>}

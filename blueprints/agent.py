@@ -269,9 +269,8 @@ RUN_OPTIONS_NOTICE = "run_options"
 MAX_OPERATOR_HISTORY_MESSAGES = 8
 MAX_OPERATOR_HISTORY_CHARS = 4000
 
-#: How many ``viz`` charts one stored turn keeps. A chart spec is a series, not
-#: a sentence, so an unbounded count would put a data dump in a text column.
-MAX_STORED_VIZ = 4
+#: How many ``viz`` charts one stored turn keeps: as many as the turn draws live.
+MAX_STORED_VIZ = viz_sink_module.MAX_TURN_CHARTS
 
 #: How many ``render_ui`` views one stored turn keeps, each up to
 #: ``openui.MAX_MARKUP_CHARS``.
@@ -4932,9 +4931,10 @@ def _stored_view(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _stored_kind(entry: dict[str, Any]) -> str:
-    """``snapshot`` for a data tool's card, else the frame's type."""
-    if entry.get("type") == "viz" and entry.get("kind") == snapshot_cards.SNAPSHOT_KIND:
-        return snapshot_cards.SNAPSHOT_KIND
+    """The kind for a ``viz`` frame the chart cap does not count, else the frame's type."""
+    kind = entry.get("kind")
+    if entry.get("type") == "viz" and kind in viz_sink_module.UNCAPPED_KINDS:
+        return str(kind)
     return str(entry.get("type"))
 
 

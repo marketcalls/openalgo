@@ -31,6 +31,10 @@ const BLANK = /^(?:|-|--|n\/?a|nil|null|none|\u2212)$/i
 const CHANGE_HEADER =
   /\b(?:chg|change|changes|return|returns|p\s*&\s*l|p\/l|pnl|gain|gains|loss|losses|diff|difference|move|growth|yoy|qoq|mom|cagr|upside|downside)\b|%\s*chg/i
 
+/** Headers of a level or an amount set in advance, positive by nature, which a change word inside them does not make a move. */
+const LEVEL_HEADER =
+  /\b(?:stop[\s-]*loss(?:es)?|sl|max(?:imum)?\.?\s*(?:loss|losses|gain|gains|profit|drawdown))\b/i
+
 const FIGURE_SHARE = 0.6
 
 /** The number a cell writes, signed, or null when the cell is not a figure. */
@@ -85,6 +89,7 @@ export function columnKinds(headers: readonly string[], rows: readonly string[][
     if (written.length === 0) return 'text'
     const figures = written.filter((cell) => parseFigure(cell) !== null)
     if (figures.length / written.length < FIGURE_SHARE) return 'text'
+    if (LEVEL_HEADER.test(header)) return 'figure'
     if (CHANGE_HEADER.test(header)) return 'change'
     return figures.some(plusSigned) ? 'change' : 'figure'
   })
@@ -114,18 +119,32 @@ export function readTable(table: TableNode): AnswerTableModel {
   return { headers, rows, kinds: columnKinds(headers, rows), columnOf }
 }
 
-function delimited(model: AnswerTableModel, separator: string, quote: (cell: string) => string) {
-  return [model.headers, ...model.rows].map((row) => row.map(quote).join(separator)).join('\r\n')
+/**
+ * A cell a spreadsheet would run as a formula (`=`, `@`, or a `+` or `-` that
+ * does not start a figure), led by an apostrophe so it opens as text. Security:
+ * answers carry text from web pages, so an exported cell must never execute.
+ * A figure such as -0.40% or +1,240.50 is kept as written.
+ */
+export function inertCell(cell: string): string {
+  if (/^[=@]/.test(cell)) return `'${cell}`
+  if (/^[+-]/.test(cell) && parseFigure(cell) === null && !isBlank(cell)) return `'${cell}`
+  return cell
 }
 
-/** The table as CSV, every cell as the answer wrote it. */
+function delimited(model: AnswerTableModel, separator: string, quote: (cell: string) => string) {
+  return [model.headers, ...model.rows]
+    .map((row) => row.map((cell) => quote(inertCell(cell))).join(separator))
+    .join('\r\n')
+}
+
+/** The table as CSV, every cell as the answer wrote it, formulas made inert. */
 export function tableCsv(model: AnswerTableModel): string {
   return delimited(model, ',', (cell) =>
     /[",\r\n]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell
   )
 }
 
-/** The table as tab-separated text, which a spreadsheet pastes into columns. */
+/** The table as tab-separated text, which a spreadsheet pastes into columns, formulas made inert. */
 export function tableTsv(model: AnswerTableModel): string {
   return delimited(model, '\t', (cell) => cell.replace(/[\t\r\n]+/g, ' '))
 }

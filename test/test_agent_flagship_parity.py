@@ -24,7 +24,7 @@ import json
 import os
 import sys
 from collections.abc import Iterator
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, NamedTuple
@@ -342,7 +342,7 @@ class ApiChat:
 
     def __init__(self, chat: int, cards: bool = True) -> None:
         self.chat = chat
-        self.sink: list[Any] = []
+        self.sink: list[Any] = viz_sink.new_sink()
         self.context = _context(chat, self.sink, cards)
         sent = tool_directory.as_sent("chat", builder.run_toolkits(self.context))
         self.functions = {name: f for kit in sent for name, f in kit.functions.items()}
@@ -391,7 +391,7 @@ class EngineChat:
     """An engine's chat turn through the bridge; Claude Code defers by name, Codex does not."""
 
     def __init__(self, chat: int, kind: str, cards: bool = True) -> None:
-        self.context = _context(chat, [], cards)
+        self.context = _context(chat, viz_sink.new_sink(), cards)
         self.session = bridge_host.open_session(
             self.context, ask_trader=True, defer_tools=kind == "claude_code"
         )
@@ -606,7 +606,7 @@ NEAR_MONTHS = {
     ("CRUDEOIL", "MCX"): {"symbol": "CRUDEOIL19DEC26FUT", "exchange": "MCX", "expiry": "19-DEC-26"},
     ("NIFTY", "NFO"): {"symbol": "NIFTY30DEC26FUT", "exchange": "NFO", "expiry": "30-DEC-26"},
 }
-CRUDEOIL_NEAR = {"from": "CRUDEOIL", **NEAR_MONTHS[("CRUDEOIL", "MCX")]}
+CRUDEOIL_NEAR = {"from": "CRUDEOIL", **NEAR_MONTHS[("CRUDEOIL", "MCX")], "expires_today": False}
 CRUDEOIL_LINE = (
     "CRUDEOIL on MCX is an underlying, not a contract: this is its near-month future "
     "CRUDEOIL19DEC26FUT (expiry 19-DEC-26), not a spot price."
@@ -616,15 +616,19 @@ CRUDEOIL_LINE = (
 @pytest.fixture
 def near_months(chat: int, monkeypatch: pytest.MonkeyPatch) -> None:
     """The symbol table holds :data:`LISTED`; a quote of anything else is refused."""
-    from services import quotes_service, search_service
+    from services import option_symbol_service, quotes_service, search_service
     from services.agent.tools import market, near_month
 
+    def upcoming(name: str, exchange: str, _today: date) -> list[dict[str, Any]]:
+        found = NEAR_MONTHS.get((name, exchange))
+        if found is None:
+            return []
+        expiry = datetime.strptime(found["expiry"], "%d-%b-%y").date()
+        return [{**found, "expiry_date": expiry}]
+
     monkeypatch.setattr(market, "is_listed", lambda symbol, exchange: (symbol, exchange) in LISTED)
-    monkeypatch.setattr(
-        near_month,
-        "find_near_month_futures",
-        lambda name, exchange: NEAR_MONTHS.get((name, exchange)),
-    )
+    monkeypatch.setattr(option_symbol_service, "upcoming_futures", upcoming)
+    monkeypatch.setattr(near_month, "instruments_loaded", lambda _exchange: True)
     monkeypatch.setattr(
         search_service,
         "search_symbols",
@@ -656,7 +660,9 @@ NEAR_MONTH_CARDS = {
         "NIFTY, near month: NIFTY30DEC26FUT",
         {
             "args": {"symbol": "NIFTY30DEC26FUT", "exchange": "NFO"},
-            "resolved": [{"from": "NIFTY", **NEAR_MONTHS[("NIFTY", "NFO")]}],
+            "resolved": [
+                {"from": "NIFTY", **NEAR_MONTHS[("NIFTY", "NFO")], "expires_today": False}
+            ],
         },
     ),
     "quotes of CRUDEOIL, GOLDM05JAN27FUT, SBIN": (
@@ -679,6 +685,12 @@ NEAR_MONTH_CARDS = {
         CRUDEOIL,
         "Quote CRUDEOIL19DEC26FUT",
         {"args": CRUDEOIL, "resolved": []},
+    ),
+    "show_instrument of CRUDEOIL": (
+        "show_instrument",
+        {"symbol": "CRUDEOIL", "exchange": "MCX", "interval": "15m"},
+        "CRUDEOIL, near month: CRUDEOIL19DEC26FUT MCX",
+        {"symbol": "CRUDEOIL19DEC26FUT", "resolved": [CRUDEOIL_NEAR]},
     ),
 }
 
@@ -708,3 +720,33 @@ def test_every_model_offers_near_matches_for_an_unknown_name_and_draws_no_card(
     assert not ran
     assert frames == []
     assert "Near matches on MCX: CRUDEOIL19DEC26FUT, CRUDEOIL19JAN27FUT." in said
+
+
+def test_every_model_computes_an_indicator_on_the_near_month(
+    near_months: None, model: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from services.agent.tools import indicators
+
+    read: list[str] = []
+
+    def history(symbol: str, **kwargs: Any) -> tuple[bool, dict[str, Any], int]:
+        read.append(symbol)
+        return _history(symbol, **kwargs)
+
+    monkeypatch.setattr(indicators, "get_history", history)
+
+    ran, said, frames = model.said(
+        "compute_indicator",
+        {
+            "symbol": "CRUDEOIL",
+            "exchange": "MCX",
+            "indicator": "sma",
+            "interval": "15m",
+            "params": {"period": 2},
+        },
+    )
+
+    assert ran, said
+    assert frames == []
+    assert read and set(read) == {"CRUDEOIL19DEC26FUT"}
+    assert CRUDEOIL_LINE in said
