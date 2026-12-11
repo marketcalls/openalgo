@@ -3722,10 +3722,7 @@ chat apps and the phone pings read; nothing keeps a second copy.
 - **What opens an item**: an API run that paused on calls (`approval`, the
   calls as the confirm card showed them); an engine request the bridge parks
   (`approval`, opened in `bridge_host._park` and settled in the worker's
-  `_finish_decided`, however it ended; the request can be answered as soon as
-  it is open, so its decision carries the parked call itself, and a request
-  answered before `_park` queued its frame gets its frame first and no item);
-  an `ask_trader` card (`question`); a
+  `_finish_decided`, however it ended); an `ask_trader` card (`question`); a
   routine report whose last line is `NEEDS INPUT: <question>` (`question`,
   request `run-<id>`); a server-started turn that found a connector waiting for
   a sign-in (`sign_in`); a routine or a check-back that could not run
