@@ -104,9 +104,10 @@ from services.agent.tools.market import (
     daily_interval,
     epoch_seconds,
     history_range,
-    normalise_pair,
+    normalise_contract,
     normalise_source,
     plan_interval,
+    read_contract,
     roll_up_candles,
     summarise_candles,
 )
@@ -820,7 +821,8 @@ class VizToolkit(OpenAlgoToolkit):
             One line confirming what was drawn, with the range summary. The
             candles travel to the operator's screen, not through this answer.
         """
-        symbol, exchange, notices = normalise_pair(symbol, exchange)
+        contract = normalise_contract(symbol, exchange)
+        symbol, exchange, notices = contract.symbol, contract.exchange, list(contract.notices)
         source = normalise_source(source)
         fetched, interval_notice, rollup = plan_interval(
             interval, source, self._intervals.accepted()
@@ -835,7 +837,9 @@ class VizToolkit(OpenAlgoToolkit):
         overlays = normalise_indicators(indicators)
         kept_sessions = session_count(sessions)
 
-        response = self.service_call(
+        response = read_contract(
+            self,
+            contract,
             history_service.get_history,
             symbol=symbol,
             exchange=exchange,
@@ -858,7 +862,9 @@ class VizToolkit(OpenAlgoToolkit):
                 records, kept_sessions, lambda row: epoch_seconds(row.get(time_key))
             )
         summary = summarise_candles(records, columns)
-        span = ChartRange(symbol, exchange, interval, start, end, source, kept_sessions)
+        span = ChartRange(
+            symbol, exchange, interval, start, end, source, kept_sessions, contract.resolved
+        )
         reader = DailyReader(
             self.service_call, symbol, exchange, source, daily_interval(self._intervals.accepted())
         )

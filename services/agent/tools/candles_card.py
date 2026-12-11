@@ -12,6 +12,7 @@ from typing import Any
 
 from services.agent.tools.base import json_safe
 from services.agent.tools.market import chart_bars
+from services.agent.tools.near_month import NearMonth
 from services.agent.tools.price_reference import DailyReader, reference_close
 
 __all__ = [
@@ -42,10 +43,12 @@ class ChartRange:
     end: str
     source: str
     sessions: int | None = None
+    resolved: tuple[NearMonth, ...] = ()
 
     @property
     def title(self) -> str:
-        return f"{self.symbol} {self.exchange} {self.interval}"
+        named = self.resolved[0].title if self.resolved else self.symbol
+        return f"{named} {self.exchange} {self.interval}"
 
     def args(self) -> dict[str, Any]:
         """The arguments the range is known by: a range charted once is not charted again."""
@@ -116,6 +119,7 @@ def candles_spec(
         "summary": candles.summary,
         "reference_close": reference,
         "reference_source": reference_source,
+        "resolved": [near.wire() for near in span.resolved],
     }
     if notices:
         spec["notices"] = list(notices)

@@ -496,6 +496,16 @@ footer that says when; only the watchlist's trend lines read more, through
   the week up to the snapshot's day, so a card opened later draws the session
   it was taken on, and a Monday morning or a day after a holiday still finds a
   traded session.
+- **A bare underlying reads its near month.** On MCX, NFO, BFO and CDS a
+  name that is not a contract but an underlying (CRUDEOIL, NIFTY) is read as
+  its nearest unexpired future through `find_near_month_futures`, in code
+  and with no extra model step; on its expiry day a contract is still the
+  near month, the day after the next one is. The frame carries `resolved`
+  (`from`, `symbol`, `exchange`, `expiry`), the card's heading reads
+  "CRUDEOIL, near month: CRUDEOIL19DEC26FUT" (a watchlist row "MCX, near
+  month of CRUDEOIL", a chart's header the same as the card), and the tool's
+  answer says in one line that it is a future and not a spot price. A name
+  that is neither stays an unknown symbol, with the nearest matches.
 - **Chat apps** have no viz sink, so no card is drawn and the tool's answer
   carries the figures as before.
 - **Analyzer.** An account card read in Analyzer mode says so in its header.

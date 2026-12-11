@@ -19,9 +19,11 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from services.agent.tools import context_value
+from services.agent.tools.near_month import NearMonth
 from services.agent.view_reads import shaped, unwrap
 from services.agent.view_shapes import NoData
 from services.agent.views import VIEWS, ViewRefused, checked_args, subject_of
@@ -33,6 +35,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "CARD_SHOWN",
+    "Asked",
     "CHART_SHOWN",
     "HISTORY_READ",
     "KEY",
@@ -62,6 +65,17 @@ HISTORY_READ = "history"
 #: The field a read's answer must fill for its card to show any figure. A book
 #: is drawn even when empty, because an empty book is an answer.
 _FIGURES = {"quotes": "quote", "multi_quotes": "results", "depth": "depth", "funds": "funds"}
+
+
+@dataclass(frozen=True)
+class Asked:
+    """What a data tool read: the tool, the registry read and its arguments, and
+    each bare underlying it read as its near-month future."""
+
+    tool: str
+    read: str
+    args: Mapping[str, Any]
+    resolved: tuple[NearMonth, ...] = ()
 
 
 class SnapshotCards:
@@ -114,22 +128,21 @@ def _mode(toolkit: Any) -> str:
     return current_mode(bool(getattr(toolkit, "analyzer_mode", False)))
 
 
-def show(
-    toolkit: Any, *, tool: str, read: str, args: Mapping[str, Any], text: str, display: bool
-) -> str:
+def show(toolkit: Any, asked: Asked, *, text: str, display: bool) -> str:
     """A data tool's answer, after drawing its card when this answer shows one.
 
-    Wire contract: one ``Viz`` frame of kind :data:`SNAPSHOT_KIND`, its title
-    and source the registry read's own words (``Quote INFY``), and its spec
-    ``{"read": <registry name>, "args": <its arguments>, "data": <what that
-    read answers>, "as_of": <epoch seconds>, "mode": "live" | "analyze"}``.
-    One card per read and arguments per answer.
+    Wire contract: one ``Viz`` frame of kind :data:`SNAPSHOT_KIND`, its source
+    the registry read's own words (``Quote INFY``) and its title the same, or
+    ``CRUDEOIL, near month: CRUDEOIL19DEC26FUT`` for one bare underlying read as
+    its future. Its spec is ``{"read": <registry name>, "args": <its
+    arguments>, "data": <what that read answers>, "as_of": <epoch seconds>,
+    "mode": "live" | "analyze", "resolved": [{"from", "symbol", "exchange",
+    "expiry"}, ...]}``, ``resolved`` holding one entry per name read as its
+    near-month future. One card per read and arguments per answer.
 
     Args:
         toolkit: The toolkit whose tool read the figures.
-        tool: The tool's name.
-        read: The registry read the card refreshes with.
-        args: Its arguments, as the registry takes them.
+        asked: What it read.
         text: The tool's answer.
         display: False when the model reads the figures only to reason with.
 
@@ -141,25 +154,28 @@ def show(
     if found is None:
         return text
     sink, cards = found
-    view = VIEWS[read]
+    view = VIEWS[asked.read]
     try:
-        checked = checked_args(view, dict(args))
+        checked = checked_args(view, dict(asked.args))
         data = shaped(view, unwrap(text), (), toolkit)
     except (ViewRefused, NoData):
         return text
-    figures = _FIGURES.get(read)
+    figures = _FIGURES.get(asked.read)
     if not isinstance(data, dict) or (figures is not None and not data.get(figures)):
         return text
-    if cards.claim(read, checked):
+    if cards.claim(asked.read, checked):
         label = subject_of(view, checked)
+        one = len(asked.resolved) == 1 and "symbol" in checked
         spec = {
-            "read": read,
+            "read": asked.read,
             "args": checked,
             "data": data,
             "as_of": time.time(),
             "mode": _mode(toolkit),
+            "resolved": [near.wire() for near in asked.resolved],
         }
-        emit(sink, tool=tool, kind=SNAPSHOT_KIND, spec=spec, title=label, source=label)
+        title = asked.resolved[0].title if one else label
+        emit(sink, tool=asked.tool, kind=SNAPSHOT_KIND, spec=spec, title=title, source=label)
     return f"{text}\n{CARD_SHOWN}"
 
 

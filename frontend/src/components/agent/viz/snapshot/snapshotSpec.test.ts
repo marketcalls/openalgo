@@ -40,7 +40,19 @@ describe('readSnapshot', () => {
       data: { symbol: 'SBIN' },
       takenAt: AS_OF * 1000,
       analyze: true,
+      nearMonths: [],
     })
+  })
+
+  it('reads the near months the server resolved bare underlyings to', () => {
+    const parsed = readSnapshot({
+      read: 'quotes',
+      data: { symbol: 'CRUDEOIL19DEC26FUT' },
+      resolved: [{ from: 'CRUDEOIL', symbol: 'CRUDEOIL19DEC26FUT', exchange: 'MCX' }],
+    })
+    expect(parsed?.nearMonths).toEqual([
+      { from: 'CRUDEOIL', symbol: 'CRUDEOIL19DEC26FUT', exchange: 'MCX', expiry: undefined },
+    ])
   })
 
   it('takes an as_of in milliseconds as it is, and calls analyzer the Analyzer too', () => {

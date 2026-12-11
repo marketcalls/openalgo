@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { compact, RangeBar, Stat, TONE } from '../cards'
 import { Unreadable } from '../live'
+import { nearMonthHeading } from '../nearMonth'
 import {
   ChangeChip,
   type GoLive,
@@ -52,7 +53,7 @@ export function QuoteCard({ snapshot, title, source, className, onGoLive }: Snap
   return (
     <SnapshotFrame
       label={label}
-      heading={data.symbol}
+      heading={nearMonthHeading(snapshot.nearMonths, data.symbol, data.exchange)}
       symbol
       chips={[data.exchange]}
       analyze={snapshot.analyze}

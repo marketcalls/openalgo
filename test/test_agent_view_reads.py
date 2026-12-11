@@ -853,16 +853,25 @@ class TestAnMcxFutureDrawsItsCard:
         )
         assert said.endswith(snapshot_cards.CHART_SHOWN)
 
-    def test_a_bare_commodity_name_is_read_as_given_not_as_a_future(self, broker, monkeypatch):
-        from services.agent.tools import market
+    def test_a_bare_commodity_name_is_read_as_its_near_month_future(self, broker, monkeypatch):
+        from services.agent.tools import market, near_month
 
         monkeypatch.setattr(market, "is_listed", lambda symbol, _exchange: symbol.endswith("FUT"))
-        context, _drawn = _drawing()
+        monkeypatch.setattr(
+            near_month,
+            "find_near_month_futures",
+            lambda name, exchange: (
+                {**CRUDEOIL, "expiry": "19-DEC-26"} if name == "CRUDEOIL" else None
+            ),
+        )
+        context, drawn = _drawing()
 
         _said(context, "get_quote", {"symbol": "CRUDEOIL", "exchange": "MCX"})
 
         (asked,) = _called(broker, "get_quotes")
-        assert (asked["symbol"], asked["exchange"]) == ("CRUDEOIL", "MCX")
+        assert (asked["symbol"], asked["exchange"]) == (CRUDEOIL["symbol"], "MCX")
+        (card,) = _cards(drawn)
+        assert card.spec["args"] == CRUDEOIL
 
     def test_a_read_the_service_refuses_draws_no_card(self, broker):
         from agno.exceptions import RetryAgentRun

@@ -1,4 +1,5 @@
 import { readNotices } from '../live'
+import { type NearMonth, nearMonthOf, readNearMonths } from '../nearMonth'
 import { asNumber, asRecord, asText, type DepthRow, nonZero, parseLevels } from '../spec'
 
 /** The `kind` of a viz frame that carries a snapshot. */
@@ -43,6 +44,8 @@ export interface SnapshotSpec {
   as_of: number
   /** The account the read came from: the live broker account or the Analyzer sandbox. */
   mode: 'live' | 'analyze'
+  /** Bare underlyings the server read as their near-month future, one per name resolved. */
+  resolved?: Array<{ from: string; symbol: string; exchange: string; expiry?: string }>
 }
 
 /** A snapshot frame, read. */
@@ -53,6 +56,7 @@ export interface Snapshot {
   /** Epoch milliseconds of the read, when the frame carried one. */
   takenAt?: number
   analyze: boolean
+  nearMonths: NearMonth[]
 }
 
 const READS: ReadonlySet<string> = new Set(SNAPSHOT_READS)
@@ -96,6 +100,7 @@ export function readSnapshot(value: unknown): Snapshot | null {
     takenAt:
       asOf === null || asOf <= 0 ? undefined : asOf >= MILLISECOND_FLOOR ? asOf : asOf * 1000,
     analyze: mode === 'analyze' || mode === 'analyzer',
+    nearMonths: readNearMonths(root.resolved),
   }
 }
 
@@ -182,6 +187,8 @@ export interface WatchRow extends Instrument {
   quote: QuoteValues | null
   /** Why this instrument has no quote, in the broker's words. */
   error?: string
+  /** The bare underlying this row's contract is the near month of, when it was asked that way. */
+  nearMonthOf?: string
 }
 
 export interface WatchlistData {
@@ -206,6 +213,7 @@ export function readWatchlist(snapshot: Snapshot): WatchlistData | null {
       exchange,
       quote: readQuoteValues(item.data),
       error: asText(item.error) ?? undefined,
+      nearMonthOf: nearMonthOf(snapshot.nearMonths, symbol, exchange)?.from,
     })
   }
   return {

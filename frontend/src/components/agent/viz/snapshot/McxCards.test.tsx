@@ -275,3 +275,40 @@ describe('MCX snapshot cards', () => {
     ])
   })
 })
+
+describe('A bare underlying read as its near month', () => {
+  const nearCrude = { from: 'CRUDEOIL', symbol: CRUDE, exchange: 'MCX', expiry: '19-DEC-26' }
+
+  it('names the contract as the near month of what was asked, and goes live on the contract', async () => {
+    const user = userEvent.setup()
+    renderCard({ ...CRUDE_QUOTE, resolved: [nearCrude] }, null)
+
+    expect(screen.getByText(`CRUDEOIL, near month: ${CRUDE}`)).toBeInTheDocument()
+    expect(screen.getByText('6,123.00')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: `Go live with ${CRUDE}` }))
+    expect(feed.live()).toEqual([`MCX:${CRUDE}:Quote`])
+  })
+
+  it('marks only the resolved row of a watchlist', async () => {
+    renderCard({ ...MCX_WATCHLIST, resolved: [nearCrude] }, null)
+
+    expect(within(row(CRUDE)).getByText('MCX, near month of CRUDEOIL')).toBeInTheDocument()
+    expect(within(row(GOLD)).getByText('MCX')).toBeInTheDocument()
+    expect(within(row(GOLD)).queryByText(/near month/)).toBeNull()
+  })
+
+  it('names the depth card the same way', () => {
+    const nearGas = { from: 'NATURALGAS', symbol: GAS, exchange: 'MCX' }
+    renderCard({ ...GAS_DEPTH, resolved: [nearGas] }, null)
+
+    expect(screen.getByText(`NATURALGAS, near month: ${GAS}`)).toBeInTheDocument()
+  })
+
+  it('keeps the contract as the heading when the resolved entry is for another contract', () => {
+    renderCard({ ...CRUDE_QUOTE, resolved: [{ ...nearCrude, symbol: GOLD }] }, null)
+
+    expect(screen.getByText(CRUDE)).toBeInTheDocument()
+    expect(screen.queryByText(/near month/)).toBeNull()
+  })
+})

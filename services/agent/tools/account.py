@@ -438,9 +438,7 @@ class AccountToolkit(OpenAlgoToolkit):
             )
         return snapshot_cards.show(
             self,
-            tool="get_funds",
-            read="funds",
-            args={},
+            snapshot_cards.Asked("get_funds", "funds", {}),
             text=self._result("get_funds", result),
             display=display,
         )
@@ -482,7 +480,7 @@ class AccountToolkit(OpenAlgoToolkit):
             "There are no open positions. The position book is empty, so the operator is flat.",
         )
         return snapshot_cards.show(
-            self, tool="get_positions", read="positions", args={}, text=text, display=display
+            self, snapshot_cards.Asked("get_positions", "positions", {}), text=text, display=display
         )
 
     def get_holdings(self, display: bool = True) -> str:
@@ -524,7 +522,7 @@ class AccountToolkit(OpenAlgoToolkit):
             "There are no holdings. The delivery portfolio is empty.",
         )
         return snapshot_cards.show(
-            self, tool="get_holdings", read="holdings", args={}, text=text, display=display
+            self, snapshot_cards.Asked("get_holdings", "holdings", {}), text=text, display=display
         )
 
     def get_orderbook(self, display: bool = True) -> str:
@@ -568,7 +566,10 @@ class AccountToolkit(OpenAlgoToolkit):
             "No orders were placed today. The order book is empty.",
         )
         return snapshot_cards.show(
-            self, tool="get_orderbook", read="order_book", args={}, text=text, display=display
+            self,
+            snapshot_cards.Asked("get_orderbook", "order_book", {}),
+            text=text,
+            display=display,
         )
 
     def get_tradebook(self) -> str:

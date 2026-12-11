@@ -59,11 +59,13 @@ import json
 import math
 import re
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
 import pandas as pd
+from agno.exceptions import RetryAgentRun
 
 from database.token_db import get_token
 from services import depth_service, history_service, intervals_service, quotes_service
@@ -75,6 +77,12 @@ from services.agent.tools.base import (
     as_number,
     invalid_argument,
     json_safe,
+)
+from services.agent.tools.near_month import (
+    NEAR_MONTH_EXCHANGES,
+    NearMonth,
+    near_month_of,
+    unknown_name,
 )
 from services.agent.tools.trading_sessions import last_sessions, session_count
 from services.indicator_service import MAX_HISTORY_CALENDAR_DAYS, calendar_days_for_bars
@@ -713,6 +721,27 @@ def normalise_pair(symbol: Any, exchange: Any) -> tuple[str, str, list[str]]:
         RetryAgentRun: If either argument is empty or the exchange is not an
             OpenAlgo exchange code.
     """
+    cleaned_symbol, cleaned_exchange, notices = checked_pair(symbol, exchange)
+    resolved, notice = resolve_exchange(cleaned_symbol, cleaned_exchange)
+    if notice:
+        notices.append(notice)
+    return cleaned_symbol, resolved, notices
+
+
+def checked_pair(symbol: Any, exchange: Any) -> tuple[str, str, list[str]]:
+    """Clean and check one symbol and exchange, before any exchange is corrected.
+
+    Args:
+        symbol: The symbol the model supplied, or ``EXCHANGE:SYMBOL``.
+        exchange: The exchange the model supplied.
+
+    Returns:
+        The symbol in capitals, the exchange, and any notices.
+
+    Raises:
+        RetryAgentRun: If either argument is empty or the exchange is not an
+            OpenAlgo exchange code.
+    """
     notices: list[str] = []
     cleaned_symbol = str(symbol or "").strip().upper()
     cleaned_exchange = clean_exchange(exchange)
@@ -747,11 +776,78 @@ def normalise_pair(symbol: Any, exchange: Any) -> tuple[str, str, list[str]]:
             f"{cleaned_exchange!r} is not an OpenAlgo exchange code",
             f"Pass one of: {', '.join(VALID_EXCHANGES)}.",
         )
+    return cleaned_symbol, cleaned_exchange, notices
 
-    resolved, notice = resolve_exchange(cleaned_symbol, cleaned_exchange)
+
+@dataclass(frozen=True)
+class Contract:
+    """The instrument a market data tool reads for the name and exchange it was given.
+
+    Attributes:
+        symbol: The listed symbol to read.
+        exchange: Its exchange.
+        notices: What was corrected, for the answer.
+        near: The near-month future a bare underlying was read as, if it was.
+        unknown: The name is neither listed on a derivatives exchange nor the
+            base of a future there, so a failed read offers near matches.
+    """
+
+    symbol: str
+    exchange: str
+    notices: tuple[str, ...] = ()
+    near: NearMonth | None = None
+    unknown: bool = False
+
+    @property
+    def resolved(self) -> tuple[NearMonth, ...]:
+        """The near-month future read, as the card's ``resolved`` list holds it."""
+        return (self.near,) if self.near is not None else ()
+
+
+def normalise_contract(symbol: Any, exchange: Any) -> Contract:
+    """:func:`normalise_pair` for a market data read: a bare underlying is its near month.
+
+    The future is looked for before the index exchanges, so NIFTY asked on NFO
+    is the NIFTY future while NIFTY on NSE_INDEX stays the index, and a listed
+    symbol is never moved.
+
+    Args:
+        symbol: The symbol the model supplied.
+        exchange: The exchange the model supplied.
+
+    Returns:
+        The contract to read.
+
+    Raises:
+        RetryAgentRun: If either argument is empty or the exchange is not an
+            OpenAlgo exchange code.
+    """
+    cleaned, venue, notices = checked_pair(symbol, exchange)
+    listed = is_listed(cleaned, venue)
+    near = None if listed else near_month_of(cleaned, venue)
+    if near is not None:
+        return Contract(near.symbol, near.exchange, (*notices, near.notice), near)
+    resolved, notice = resolve_exchange(cleaned, venue)
     if notice:
         notices.append(notice)
-    return cleaned_symbol, resolved, notices
+    unknown = not listed and resolved == venue and venue in NEAR_MONTH_EXCHANGES
+    return Contract(cleaned, resolved, tuple(notices), unknown=unknown)
+
+
+def read_contract(toolkit: OpenAlgoToolkit, contract: Contract, fn: Any, **kwargs: Any) -> Any:
+    """``toolkit.service_call(fn, **kwargs)``, offering near matches when an unknown name fails.
+
+    Raises:
+        RetryAgentRun: The read failed; for an unknown name the message also
+            names the listed symbols that start with it.
+    """
+    try:
+        return toolkit.service_call(fn, **kwargs)
+    except RetryAgentRun as refused:
+        if not contract.unknown:
+            raise
+        hint = unknown_name(contract.symbol, contract.exchange, toolkit.api_key)
+        raise RetryAgentRun(f"{refused} {hint}") from refused
 
 
 def normalise_source(source: Any) -> str:
@@ -1183,6 +1279,7 @@ def symbol_pairs(
     field: str = "symbols",
     limit: int = MAX_MULTIQUOTE_SYMBOLS,
     truncate: bool = False,
+    normalise: Callable[[Any, Any], tuple[str, str, list[str]]] | None = None,
 ) -> tuple[list[dict[str, str]], list[str]]:
     """Normalise a list of instruments a model passed as a tool argument.
 
@@ -1258,7 +1355,7 @@ def symbol_pairs(
 
     for index, item in enumerate(raw):
         symbol, exchange = pair_fields(item, index, field)
-        symbol, exchange, item_notices = normalise_pair(symbol, exchange)
+        symbol, exchange, item_notices = (normalise or normalise_pair)(symbol, exchange)
         notices.extend(item_notices)
         key = (symbol, exchange)
         if key in seen:
@@ -1425,20 +1522,23 @@ class MarketToolkit(OpenAlgoToolkit):
             close, bid, ask and volume for the symbol, plus a note when the
             exchange had to be corrected to an index exchange.
         """
-        symbol, exchange, notices = normalise_pair(symbol, exchange)
-        response = self.service_call(quotes_service.get_quotes, symbol=symbol, exchange=exchange)
+        contract = normalise_contract(symbol, exchange)
+        symbol, exchange = contract.symbol, contract.exchange
+        response = read_contract(
+            self, contract, quotes_service.get_quotes, symbol=symbol, exchange=exchange
+        )
 
         payload: dict[str, Any] = {
             "symbol": symbol,
             "exchange": exchange,
             "quote": response.get("data") if isinstance(response, Mapping) else response,
         }
-        self._note(payload, notices)
+        self._note(payload, list(contract.notices))
         return snapshot_cards.show(
             self,
-            tool="get_quote",
-            read="quotes",
-            args={"symbol": symbol, "exchange": exchange},
+            snapshot_cards.Asked(
+                "get_quote", "quotes", {"symbol": symbol, "exchange": exchange}, contract.resolved
+            ),
             text=self._wrapped("get_quote", payload, symbol=symbol, exchange=exchange),
             display=display,
         )
@@ -1466,7 +1566,18 @@ class MarketToolkit(OpenAlgoToolkit):
             its quote or the reason that instrument failed, so a bad symbol
             costs its own row rather than the whole call.
         """
-        pairs, notices = self._pairs(symbols)
+        contracts: list[Contract] = []
+
+        def contract_pair(symbol: Any, exchange: Any) -> tuple[str, str, list[str]]:
+            contract = normalise_contract(symbol, exchange)
+            contracts.append(contract)
+            return contract.symbol, contract.exchange, list(contract.notices)
+
+        pairs, notices = symbol_pairs(
+            symbols, limit=MAX_MULTIQUOTE_SYMBOLS, normalise=contract_pair
+        )
+        unknown = {(c.symbol, c.exchange) for c in contracts if c.unknown}
+        notices.extend(unknown_name(name, venue, self.api_key) for name, venue in sorted(unknown))
         response = self.service_call(quotes_service.get_multiquotes, symbols=pairs)
 
         results = response.get("results") if isinstance(response, Mapping) else None
@@ -1490,11 +1601,15 @@ class MarketToolkit(OpenAlgoToolkit):
             return payload
 
         payload = fit_to_budget(build, total)
+        resolved: dict[str, NearMonth] = {}
+        for contract in contracts:
+            if contract.near is not None:
+                resolved.setdefault(contract.near.symbol, contract.near)
         return snapshot_cards.show(
             self,
-            tool="get_quotes",
-            read="multi_quotes",
-            args={"symbols": pairs},
+            snapshot_cards.Asked(
+                "get_quotes", "multi_quotes", {"symbols": pairs}, tuple(resolved.values())
+            ),
             text=self._wrapped("get_quotes", payload, count=len(pairs)),
             display=display,
         )
@@ -1519,20 +1634,23 @@ class MarketToolkit(OpenAlgoToolkit):
             JSON with the bid and ask ladders, total buy and sell quantity, the
             last traded price and the day's open, high, low and previous close.
         """
-        symbol, exchange, notices = normalise_pair(symbol, exchange)
-        response = self.service_call(depth_service.get_depth, symbol=symbol, exchange=exchange)
+        contract = normalise_contract(symbol, exchange)
+        symbol, exchange = contract.symbol, contract.exchange
+        response = read_contract(
+            self, contract, depth_service.get_depth, symbol=symbol, exchange=exchange
+        )
 
         payload: dict[str, Any] = {
             "symbol": symbol,
             "exchange": exchange,
             "depth": response.get("data") if isinstance(response, Mapping) else response,
         }
-        self._note(payload, notices)
+        self._note(payload, list(contract.notices))
         return snapshot_cards.show(
             self,
-            tool="get_depth",
-            read="depth",
-            args={"symbol": symbol, "exchange": exchange},
+            snapshot_cards.Asked(
+                "get_depth", "depth", {"symbol": symbol, "exchange": exchange}, contract.resolved
+            ),
             text=self._wrapped("get_depth", payload, symbol=symbol, exchange=exchange),
             display=display,
         )
@@ -1595,7 +1713,8 @@ class MarketToolkit(OpenAlgoToolkit):
             recent candles in ``candles`` oldest first with IST timestamps, and
             ``rows_total`` and ``rows_omitted`` so the count is never guessed.
         """
-        symbol, exchange, notices = normalise_pair(symbol, exchange)
+        contract = normalise_contract(symbol, exchange)
+        symbol, exchange, notices = contract.symbol, contract.exchange, list(contract.notices)
         source = normalise_source(source)
         fetched, interval_notice, rollup = plan_interval(
             interval, source, self._intervals.accepted()
@@ -1608,7 +1727,9 @@ class MarketToolkit(OpenAlgoToolkit):
         start, end = history_range(interval, start_date, end_date)
         kept_sessions = session_count(sessions)
 
-        response = self.service_call(
+        response = read_contract(
+            self,
+            contract,
             history_service.get_history,
             symbol=symbol,
             exchange=exchange,
@@ -1670,7 +1791,9 @@ class MarketToolkit(OpenAlgoToolkit):
         from services.agent.tools.candles_card import Candles, ChartRange, candles_spec
         from services.agent.tools.price_reference import DailyReader
 
-        span = ChartRange(symbol, exchange, interval, start, end, source, kept_sessions)
+        span = ChartRange(
+            symbol, exchange, interval, start, end, source, kept_sessions, contract.resolved
+        )
 
         def chart() -> dict[str, Any] | None:
             reader = DailyReader(
@@ -1723,20 +1846,6 @@ class MarketToolkit(OpenAlgoToolkit):
         return daily_interval(self._intervals.accepted())
 
     # -- argument handling ---------------------------------------------------
-
-    def _pairs(self, symbols: Any) -> tuple[list[dict[str, str]], list[str]]:
-        """Normalise the ``symbols`` argument of :meth:`get_quotes`.
-
-        Args:
-            symbols: Whatever the model passed.
-
-        Returns:
-            The de-duplicated pairs to request, and any notices for the result.
-
-        Raises:
-            RetryAgentRun: If the argument is not a usable list of pairs.
-        """
-        return symbol_pairs(symbols, limit=MAX_MULTIQUOTE_SYMBOLS)
 
     # -- result shaping ------------------------------------------------------
 

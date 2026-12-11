@@ -737,7 +737,7 @@ def test_a_tool_that_fails_inside_openalgo_answers_an_error_not_a_traceback(brid
     def broken(symbol, exchange):
         raise KeyError("secret detail")
 
-    monkeypatch.setattr("services.agent.tools.market.normalise_pair", broken)
+    monkeypatch.setattr("services.agent.tools.market.checked_pair", broken)
     with bridge.open_session(_context()) as session:
         client = _client(session)
         try:

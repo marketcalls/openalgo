@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import { cn } from '@/lib/utils'
 import { Stat, TONE, TONE_FILL, TONE_FLASH, whole } from '../cards'
 import { Unreadable } from '../live'
+import { nearMonthHeading } from '../nearMonth'
 import type { DepthRow } from '../spec'
 import {
   ChangeChip,
@@ -158,7 +159,7 @@ export function DepthCard({ snapshot, title, source, className, onGoLive }: Snap
   return (
     <SnapshotFrame
       label={label}
-      heading={data.symbol}
+      heading={nearMonthHeading(snapshot.nearMonths, data.symbol, data.exchange)}
       symbol
       chips={[data.exchange, 'Depth']}
       analyze={snapshot.analyze}

@@ -105,6 +105,21 @@ describe('CandleViz', () => {
     expect(format(1315.05)).toBe('1,315.05')
   })
 
+  it('names a bare underlying read as its near month in the header', async () => {
+    render(
+      <CandleViz
+        spec={{
+          ...SPEC,
+          symbol: 'CRUDEOIL19DEC26FUT',
+          exchange: 'MCX',
+          resolved: [{ from: 'CRUDEOIL', symbol: 'CRUDEOIL19DEC26FUT', exchange: 'MCX' }],
+        }}
+      />
+    )
+    await waitFor(() => expect(harness.charts).toHaveLength(1))
+    expect(screen.getByText('CRUDEOIL, near month: CRUDEOIL19DEC26FUT')).toBeInTheDocument()
+  })
+
   it('keeps four decimals on a currency pair', async () => {
     render(<CandleViz spec={{ ...SPEC, exchange: 'CDS' }} />)
     await waitFor(() => expect(harness.charts).toHaveLength(1))

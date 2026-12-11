@@ -591,3 +591,120 @@ def test_no_model_in_a_chat_app_turn_draws_a_card_or_is_told_of_one(
     assert ran, said
     assert frames == []
     assert card.line not in said
+
+
+#: The contracts the symbol table lists, and the near-month future of each bare
+#: underlying, as the near-month lookup finds it.
+LISTED = {
+    ("CRUDEOIL19DEC26FUT", "MCX"),
+    ("CRUDEOIL19JAN27FUT", "MCX"),
+    ("GOLDM05JAN27FUT", "MCX"),
+    ("NIFTY30DEC26FUT", "NFO"),
+    ("SBIN", "NSE"),
+}
+NEAR_MONTHS = {
+    ("CRUDEOIL", "MCX"): {"symbol": "CRUDEOIL19DEC26FUT", "exchange": "MCX", "expiry": "19-DEC-26"},
+    ("NIFTY", "NFO"): {"symbol": "NIFTY30DEC26FUT", "exchange": "NFO", "expiry": "30-DEC-26"},
+}
+CRUDEOIL_NEAR = {"from": "CRUDEOIL", **NEAR_MONTHS[("CRUDEOIL", "MCX")]}
+CRUDEOIL_LINE = (
+    "CRUDEOIL on MCX is an underlying, not a contract: this is its near-month future "
+    "CRUDEOIL19DEC26FUT (expiry 19-DEC-26), not a spot price."
+)
+
+
+@pytest.fixture
+def near_months(chat: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The symbol table holds :data:`LISTED`; a quote of anything else is refused."""
+    from services import quotes_service, search_service
+    from services.agent.tools import market, near_month
+
+    monkeypatch.setattr(market, "is_listed", lambda symbol, exchange: (symbol, exchange) in LISTED)
+    monkeypatch.setattr(
+        near_month,
+        "find_near_month_futures",
+        lambda name, exchange: NEAR_MONTHS.get((name, exchange)),
+    )
+    monkeypatch.setattr(
+        search_service,
+        "search_symbols",
+        lambda query, exchange=None, api_key=None: (
+            True,
+            {"data": [{"symbol": s} for s, venue in sorted(LISTED) if venue == exchange]},
+            200,
+        ),
+    )
+
+    def quote(symbol: str, exchange: str, api_key: Any = None) -> tuple[bool, dict[str, Any], int]:
+        if (symbol, exchange) not in LISTED:
+            return False, {"status": "error", "message": f"Symbol {symbol} not found"}, 400
+        return True, {"status": "success", "data": {"ltp": 6012.0}}, 200
+
+    monkeypatch.setattr(quotes_service, "get_quotes", quote)
+
+
+NEAR_MONTH_CARDS = {
+    "quote of CRUDEOIL": (
+        "get_quote",
+        {"symbol": "CRUDEOIL", "exchange": "MCX"},
+        "CRUDEOIL, near month: CRUDEOIL19DEC26FUT",
+        {"args": CRUDEOIL, "resolved": [CRUDEOIL_NEAR]},
+    ),
+    "depth of NIFTY": (
+        "get_depth",
+        {"symbol": "NIFTY", "exchange": "NFO"},
+        "NIFTY, near month: NIFTY30DEC26FUT",
+        {
+            "args": {"symbol": "NIFTY30DEC26FUT", "exchange": "NFO"},
+            "resolved": [{"from": "NIFTY", **NEAR_MONTHS[("NIFTY", "NFO")]}],
+        },
+    ),
+    "quotes of CRUDEOIL, GOLDM05JAN27FUT, SBIN": (
+        "get_quotes",
+        {"symbols": "MCX:CRUDEOIL, MCX:GOLDM05JAN27FUT, NSE:SBIN"},
+        "Quotes CRUDEOIL19DEC26FUT, GOLDM05JAN27FUT, SBIN",
+        {
+            "args": {"symbols": [CRUDEOIL, GOLDM, {"symbol": "SBIN", "exchange": "NSE"}]},
+            "resolved": [CRUDEOIL_NEAR],
+        },
+    ),
+    "chart of CRUDEOIL 15m": (
+        "get_history",
+        {"symbol": "CRUDEOIL", "exchange": "MCX", "interval": "15m"},
+        "CRUDEOIL, near month: CRUDEOIL19DEC26FUT MCX 15m",
+        {"symbol": "CRUDEOIL19DEC26FUT", "bar_count": 3, "resolved": [CRUDEOIL_NEAR]},
+    ),
+    "quote of CRUDEOIL19DEC26FUT": (
+        "get_quote",
+        CRUDEOIL,
+        "Quote CRUDEOIL19DEC26FUT",
+        {"args": CRUDEOIL, "resolved": []},
+    ),
+}
+
+
+@pytest.mark.parametrize("asked", list(NEAR_MONTH_CARDS))
+def test_every_model_reads_a_bare_underlying_as_its_near_month_future(
+    near_months: None, model: Any, asked: str
+) -> None:
+    tool, arguments, title, holds = NEAR_MONTH_CARDS[asked]
+
+    ran, said, frames = model.said(tool, arguments)
+
+    assert ran, said
+    (frame,) = frames
+    assert frame.title == title
+    assert {name: frame.spec[name] for name in holds} == holds
+    assert ("near-month future" in said) == bool(holds["resolved"])
+    if holds["resolved"] == [CRUDEOIL_NEAR]:
+        assert CRUDEOIL_LINE in said
+
+
+def test_every_model_offers_near_matches_for_an_unknown_name_and_draws_no_card(
+    near_months: None, model: Any
+) -> None:
+    ran, said, frames = model.said("get_quote", {"symbol": "CRUDE", "exchange": "MCX"})
+
+    assert not ran
+    assert frames == []
+    assert "Near matches on MCX: CRUDEOIL19DEC26FUT, CRUDEOIL19JAN27FUT." in said

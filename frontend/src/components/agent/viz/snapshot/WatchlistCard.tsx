@@ -73,7 +73,7 @@ function Row({
           {row.symbol}
         </div>
         <div className="text-[10px] leading-4 tracking-wide text-muted-foreground uppercase">
-          {row.exchange}
+          {row.nearMonthOf ? `${row.exchange}, near month of ${row.nearMonthOf}` : row.exchange}
         </div>
       </div>
 

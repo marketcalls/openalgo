@@ -78,6 +78,10 @@ fix, live in [docs/releases](releases/).
   shows once per answer, the bot no longer retypes its numbers as a table, and
   the quote, watchlist and depth cards have a Go live button. Works on MCX
   contracts such as CRUDEOIL, GOLDM, SILVERM and NATURALGAS too.
+- **"Quote of CRUDEOIL" reads the near month.** A bare underlying on MCX,
+  NFO, BFO or CDS is read as its nearest unexpired future, and the card and
+  the answer say so ("CRUDEOIL, near month: CRUDEOIL19DEC26FUT"), so it is
+  never taken for a spot price.
 - **Tables that read like cards.** A table in an answer right-aligns its
   figures, colours a change column green and red by sign, lists the pages the
   answer linked as its sources, and has Copy and CSV buttons. On a phone its

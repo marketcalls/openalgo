@@ -53,6 +53,7 @@ import { fmtPrice } from '@/lib/trading/format'
 import { returnColors, returnStyle, returnTag, returnTone } from '@/lib/trading/returnTone'
 import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
+import { type NearMonth, nearMonthHeading, readNearMonths } from './nearMonth'
 import { asNumber, asRecord, asText, parseBars } from './spec'
 
 /** Most overlays one chart draws. The backend caps at six; this is the guard. */
@@ -113,6 +114,7 @@ interface CandleChartSpec {
   /** Where `reference` came from: the spec's `reference_source`, or `first_bar`. */
   referenceSource: string
   notices: string[]
+  nearMonths: NearMonth[]
 }
 
 type CandleParse =
@@ -180,6 +182,7 @@ function parseCandleSpec(value: unknown): CandleParse {
       startDate: asText(root.start_date),
       endDate: asText(root.end_date),
       reference,
+      nearMonths: readNearMonths(root.resolved),
       referenceSource:
         given !== null && given > 0 ? (asText(root.reference_source) ?? '') : 'first_bar',
       notices: parseNotices(root.notices),
@@ -518,7 +521,9 @@ export function CandleViz({
     }
   }, [chartSpec, label, mode, appMode, isDark, inline, snapshots, toneRef, priceRef])
 
-  const heading = chartSpec?.symbol ?? asText(title) ?? 'Price chart'
+  const heading = chartSpec?.symbol
+    ? nearMonthHeading(chartSpec.nearMonths, chartSpec.symbol, chartSpec.exchange)
+    : (asText(title) ?? 'Price chart')
   const overlayText = chartSpec?.overlays.map(overlayLabel).join(', ') ?? ''
 
   let body: ReactNode
@@ -572,7 +577,10 @@ export function CandleViz({
       aria-label={label}
     >
       <figcaption className="flex items-center gap-2 border-b border-border bg-muted/50 px-3 py-1.5">
-        <span className="truncate font-mono text-[11px] font-medium text-foreground">
+        <span
+          className="min-w-0 truncate font-mono text-[11px] font-medium text-foreground"
+          title={heading}
+        >
           {heading}
         </span>
         {chartSpec?.exchange && (
