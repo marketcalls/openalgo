@@ -525,15 +525,14 @@ class TestFirstCall:
         assert turn.steps == [(shade, "plot_payoff")]
         assert turn.cards == []
 
-    def test_a_payoff_of_nothing_named_refuses_instead_of_guessing_the_positions(
-        self, chat: int
-    ) -> None:
+    def test_a_payoff_of_nothing_named_refuses_instead_of_guessing_the_positions(self) -> None:
+        """The real tool, not the stub the ``chat`` fixture puts in its place."""
         from agno.exceptions import RetryAgentRun
 
         from services.agent.tools.option_viz import OptionVizToolkit
 
         sink = viz_sink.new_sink()
-        toolkit = OptionVizToolkit(_context(chat, sink=sink))
+        toolkit = OptionVizToolkit(_context(1, sink=sink))
 
         with pytest.raises(RetryAgentRun, match="include_open_positions"):
             toolkit.plot_payoff(underlying="NIFTY")
