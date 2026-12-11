@@ -8,6 +8,11 @@
   file is compared with its old path.
 - A file in a folder Ruff excludes (``db/``, ``strategies/``) is not checked,
   and is named in the output.
+- Every changed Python file goes through the two gthread gates
+  (``scripts/gthread_gates.py``): check-then-act and sleeps on the code request
+  threads run. They fail on a site nobody has reviewed and on a stale reviewed
+  entry, and print how to fix or review each one. This is the check the
+  ``gthread-gates`` CI job makes on the whole tree.
 
 So a one-line fix in an old file is not turned into a reformat of that file,
 and the tree improves one file at a time.
@@ -32,6 +37,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 STRICT_CONFIG = REPO_ROOT / "ruff-strict.toml"
+GTHREAD_GATES = Path(__file__).resolve().parent / "gthread_gates.py"
 _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -301,6 +307,23 @@ def check_types(added: list[str]) -> bool:
     return result.returncode == 0
 
 
+def check_gthread(paths: list[str]) -> bool:
+    """Run the gthread gates on the changed files and check their reviewed lists.
+
+    Args:
+        paths: The changed Python files, repository-relative.
+
+    Returns:
+        True when neither gate finds an unreviewed site or a stale entry.
+    """
+    result = subprocess.run(
+        [sys.executable, str(GTHREAD_GATES), *(str(REPO_ROOT / path) for path in paths)],
+        cwd=REPO_ROOT,
+        check=False,
+    )
+    return result.returncode == 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Lint the branch.
 
@@ -316,13 +339,13 @@ def main(argv: list[str] | None = None) -> int:
     options = parser.parse_args(argv)
     merge_base = _git_lines("merge-base", "HEAD", options.base)[0]
     targets = find_targets(merge_base)
+    ok = check_gthread([*targets.added, *targets.modified])
     if not targets.added and not targets.modified:
         print("No changed Python files.")
-        return 0
+        return 0 if ok else 1
     included = _ruff_includes([*targets.added, *targets.modified])
     added = _drop_excluded("new", targets.added, included)
     modified = _drop_excluded("modified", targets.modified, included)
-    ok = True
     if added:
         ok = check_added(added, options.fix) and ok
         ok = check_types(added) and ok

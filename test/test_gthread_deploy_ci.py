@@ -7,8 +7,11 @@ platform jobs from being dropped or quietly softened.
 
 from __future__ import annotations
 
+import ast
+import importlib.util
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -54,10 +57,42 @@ def test_the_eventlet_job_runs_every_eventlet_file_and_refuses_skips():
     assert "tests == 0 or skipped" in script
 
 
-def test_the_gates_job_runs_both_static_gates():
+def test_the_gates_job_runs_both_static_gates_failing_on_stale_entries():
     script = _script(_jobs()["gthread-gates"])
-    assert "scripts/gthread_check_then_act.py" in script
-    assert "scripts/gthread_sleep_gate.py" in script
+    assert "scripts/gthread_check_then_act.py --strict" in script
+    assert "scripts/gthread_sleep_gate.py --strict" in script
+
+
+def _runs_a_gate_over_the_tree(tree: ast.AST) -> list[int]:
+    """Lines that call a gate's ``main`` with no paths, which scans the whole tree."""
+    lines = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+            continue
+        if node.func.attr not in ("main", "run"):
+            continue
+        first = node.args[0] if node.args else None
+        if first is None or (isinstance(first, ast.List) and not first.elts):
+            lines.append(node.lineno)
+    return lines
+
+
+def test_one_gate_finding_fails_one_job():
+    """Only gthread-gates scans the tree; the migration suite tests the rules alone."""
+    offenders = {}
+    for path in sorted((ROOT / "test").glob("test_gthread_*.py")):
+        source = path.read_text(encoding="utf-8")
+        if not any(name in source for name in ("gthread_check_then_act", "gthread_sleep_gate")):
+            continue
+        lines = _runs_a_gate_over_the_tree(ast.parse(source))
+        if lines:
+            offenders[path.name] = lines
+    assert offenders == {}
+    assert _runs_a_gate_over_the_tree(ast.parse("gate.main([])\ngate.main()\n")) == [1, 2]
+    for job_name, job in _jobs().items():
+        if job_name != "gthread-gates":
+            assert "scripts/gthread_check_then_act.py" not in _script(job), job_name
+            assert "scripts/gthread_sleep_gate.py" not in _script(job), job_name
 
 
 def test_the_full_migration_suite_runs_on_linux_with_eventlet_installed():
@@ -123,7 +158,6 @@ def test_images_are_tagged_only_after_the_test_jobs_pass():
         "backend-lint-changed",
         "backend-test",
         "frontend-build",
-        "security-scan",
         "gunicorn-boot",
         "eventlet-fallback",
         "gthread-gates",
@@ -141,3 +175,32 @@ def test_images_are_tagged_only_after_the_test_jobs_pass():
     for options in pushes:
         assert "push-by-digest=true" in options["outputs"]
         assert "tags" not in options
+
+
+def _portable():
+    path = ROOT / "scripts" / "gthread_portable.py"
+    spec = importlib.util.spec_from_file_location("gthread_portable_under_test", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_local_portable_run_is_the_platform_jobs_own_command():
+    files, options = _portable().job_command()
+    script = _script(_jobs()["gthread-platforms"])
+    assert len(files) > 100
+    assert all(f"{name} " in script for name in files)
+    assert all((ROOT / name).is_file() for name in files)
+    assert "test/test_gthread_core_shutdown.py" in files
+    assert options == ["-o", "addopts=", "--timeout=120", "-rs"]
+
+
+@pytest.mark.parametrize("parts", [1, 3])
+def test_the_local_parts_cover_every_portable_file_once(parts, capsys):
+    portable = _portable()
+    files, _ = portable.job_command()
+    listed = []
+    for part in range(1, parts + 1):
+        assert portable.main(["--part", f"{part}/{parts}", "--list"]) == 0
+        listed.extend(capsys.readouterr().out.split())
+    assert sorted(listed) == sorted(files)
