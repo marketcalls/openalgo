@@ -14,9 +14,15 @@ real threads read and count, so it is stopped as soon as the two together pass
 :data:`OUTPUT_BYTES`, and no more than that is ever read. It is also stopped
 past its time limit, or past :data:`MEMORY_MB` of memory, which is also set as
 ``RLIMIT_AS`` and ``RLIMIT_DATA`` where the OS has them, hard limit equal to
-soft. Whether it ends by itself or is stopped, everything it started is killed
+soft. The time limit is also its ``RLIMIT_CPU`` soft limit, with the hard limit
+a second later: Linux sends a run at its soft limit ``SIGXCPU``, read as past its
+time limit, where equal limits would send ``SIGKILL``, which says nothing of why.
+Whether it ends by itself or is stopped, everything it started is killed
 with it: on Windows every process it starts is in a Job Object that is ended
-then and lets it run at most :data:`PROCESSES` at once. Its first process
+then, lets it run at most :data:`PROCESSES` at once, and refuses to commit
+more than :data:`MEMORY_MB` of memory to them together, so an allocation past
+it fails (a ``MemoryError`` in Python) before any of it is committed, where the
+memory poll alone would see it only after. Its first process
 starts suspended and runs only once it is in the job, since a venv's
 ``python.exe`` is a launcher that starts the real interpreter at once; a run
 that cannot be put in a job does not run. Elsewhere it leads a session of its
@@ -117,21 +123,21 @@ try:
 except ImportError:
     resource = None
 if resource is not None:
-    for name, value in (
-        ("RLIMIT_AS", megabytes * 1024 * 1024),
-        ("RLIMIT_DATA", megabytes * 1024 * 1024),
-        ("RLIMIT_CPU", seconds),
-        ("RLIMIT_NOFILE", files),
-        ("RLIMIT_NPROC", processes),
+    for name, soft, hard in (
+        ("RLIMIT_AS", megabytes * 1024 * 1024, megabytes * 1024 * 1024),
+        ("RLIMIT_DATA", megabytes * 1024 * 1024, megabytes * 1024 * 1024),
+        ("RLIMIT_CPU", seconds, seconds + 1),
+        ("RLIMIT_NOFILE", files, files),
+        ("RLIMIT_NPROC", processes, processes),
     ):
         limit = getattr(resource, name, None)
         if limit is None:
             continue
         try:
-            hard = resource.getrlimit(limit)[1]
-            if hard != resource.RLIM_INFINITY:
-                value = min(value, hard)
-            resource.setrlimit(limit, (value, value))
+            ceiling = resource.getrlimit(limit)[1]
+            if ceiling != resource.RLIM_INFINITY:
+                soft, hard = min(soft, ceiling), min(hard, ceiling)
+            resource.setrlimit(limit, (soft, hard))
         except (ValueError, OSError):
             pass
 routine = types.ModuleType("openalgo_routine")
@@ -261,19 +267,35 @@ def run(code: str, *, seconds: int, handed: Mapping[str, Any]) -> Outcome:
             JSON values: ``api_key`` and ``host`` for its ``client()`` among them.
     """
     folder = Path(tempfile.mkdtemp(prefix="openalgo-routine-"))
-    started = time.monotonic()
     try:
         (folder / SCRIPT_FILE).write_text(code, encoding="utf-8", newline="")
-        return _run_in(folder, seconds, handed, started)
+        return run_script(folder, folder / SCRIPT_FILE, seconds=seconds, handed=handed)
     finally:
         _remove(folder)
 
 
-def _run_in(folder: Path, seconds: int, handed: Mapping[str, Any], started: float) -> Outcome:
+def run_script(folder: Path, script: Path, *, seconds: int, handed: Mapping[str, Any]) -> Outcome:
+    """Run ``script`` in ``folder``, under the same limits as a routine; blocks the caller until it ends.
+
+    ``folder`` is the run's working directory, home and temp folder, and stays
+    the caller's to read and remove.
+
+    Args:
+        folder: A folder of the caller's own, empty but for what the run reads.
+        script: The Python file to run, in ``folder`` or a module of this server.
+        seconds: Its time limit.
+        handed: What the script finds in the ``openalgo_routine`` module, as JSON values.
+    """
+    return _run_in(folder, script, seconds, handed, time.monotonic())
+
+
+def _run_in(
+    folder: Path, script: Path, seconds: int, handed: Mapping[str, Any], started: float
+) -> Outcome:
     output = _Output()
     marker = secrets.token_hex(16)
     given_read, given_write = os.pipe()
-    process = _spawn(folder, seconds, output, given_read, marker)
+    process = _spawn(folder, script, seconds, output, given_read, marker)
     os.close(given_read)
     if process is None:
         output.discard()
@@ -304,10 +326,16 @@ def _run_in(folder: Path, seconds: int, handed: Mapping[str, Any], started: floa
         output=output.shown(),
         errors=output.errors(),
         seconds=time.monotonic() - started,
-        stopped=stopped,
+        stopped=stopped or _past_cpu_time(process.returncode),
         limit=seconds,
         written=output.total,
     )
+
+
+def _past_cpu_time(exit_code: int | None) -> str:
+    """:data:`STOPPED_FOR_TIME` when the OS ended the run at its ``RLIMIT_CPU`` soft limit."""
+    cpu_signal = getattr(signal, "SIGXCPU", None)
+    return STOPPED_FOR_TIME if cpu_signal is not None and exit_code == -cpu_signal else ""
 
 
 def _user_tasks() -> int:
@@ -334,7 +362,7 @@ def _environment(folder: Path, marker: str) -> dict[str, str]:
 
 
 def _spawn(
-    folder: Path, seconds: int, output: _Output, given: int, marker: str
+    folder: Path, script: Path, seconds: int, output: _Output, given: int, marker: str
 ) -> subprocess.Popen[bytes] | None:
     command = [
         sys.executable,
@@ -344,7 +372,7 @@ def _spawn(
         "utf8",
         "-c",
         CHILD_BOOTSTRAP,
-        str(folder / SCRIPT_FILE),
+        str(script),
         str(seconds),
         str(MEMORY_MB),
         str(FILES_OPEN),
@@ -621,6 +649,7 @@ if sys.platform == "win32":
     _CREATE_SUSPENDED = 0x00000004
     _JOB_KILL_ON_CLOSE = 0x2000
     _JOB_ACTIVE_PROCESSES = 0x0008
+    _JOB_MEMORY = 0x0200
     _JOB_EXTENDED_LIMITS = 9
     _PROCESS_SET_QUOTA = 0x0100
     _PROCESS_TERMINATE = 0x0001
@@ -684,8 +713,11 @@ if sys.platform == "win32":
             logger.warning("Could not make a Job Object for a routine's run")
             return None
         limits = _ExtendedLimits()
-        limits.BasicLimitInformation.LimitFlags = _JOB_KILL_ON_CLOSE | _JOB_ACTIVE_PROCESSES
+        limits.BasicLimitInformation.LimitFlags = (
+            _JOB_KILL_ON_CLOSE | _JOB_ACTIVE_PROCESSES | _JOB_MEMORY
+        )
         limits.BasicLimitInformation.ActiveProcessLimit = PROCESSES
+        limits.JobMemoryLimit = MEMORY_MB * 1024 * 1024
         process = _kernel32.OpenProcess(_PROCESS_SET_QUOTA | _PROCESS_TERMINATE, False, pid)
         try:
             held = bool(

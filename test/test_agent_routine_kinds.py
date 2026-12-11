@@ -25,6 +25,7 @@ from services.agent import (
     bots,
     chat_bridge,
     page_reader,
+    reports,
     routine_calls,
     routine_code,
     routine_jobs,
@@ -127,6 +128,21 @@ def inbox() -> list[dict[str, Any]]:
 
 def chats() -> int:
     return agent_db.db_session.query(agent_db.AgConversation).count()
+
+
+def reported() -> list[str]:
+    """What runs reported into the trader's main chats, oldest first."""
+    mains = (
+        agent_db.db_session.query(agent_db.AgConversation.id)
+        .filter_by(user_id=USER, kind="main")
+        .all()
+    )
+    return [
+        row["content"]
+        for (chat,) in mains
+        for row in agent_db.list_messages(chat)
+        if any(entry.get("type") == reports.NOTICE for entry in row.get("notices") or ())
+    ]
 
 
 def ai_runs(routine_id: int) -> int | None:
@@ -351,14 +367,30 @@ class TestTheRunner:
             """
             import resource
             for name in ("RLIMIT_CPU", "RLIMIT_NOFILE"):
-                soft, hard = resource.getrlimit(getattr(resource, name))
-                print(name, soft == hard)
+                print(name, *resource.getrlimit(getattr(resource, name)))
             """
         )
 
         outcome = routine_code.run(script, seconds=20, handed={})
 
-        assert outcome.output == "RLIMIT_CPU True\nRLIMIT_NOFILE True", outcome
+        cpu, files = outcome.output.splitlines()
+        assert cpu == "RLIMIT_CPU 20 21", outcome
+        name, soft, hard = files.split()
+        assert name == "RLIMIT_NOFILE" and soft == hard, outcome
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="RLIMIT_CPU is POSIX")
+    def test_a_run_busy_past_its_time_is_stopped_for_its_time(self) -> None:
+        script = code(
+            """
+            while True:
+                pass
+            """
+        )
+
+        outcome = routine_code.run(script, seconds=3, handed={})
+
+        assert outcome.stopped == routine_code.STOPPED_FOR_TIME, outcome
+        assert outcome.failure() == "It ran past its time limit of 3 seconds, so it was stopped."
 
     @pytest.mark.skipif(sys.platform != "win32", reason="a Job Object is Windows")
     def test_a_run_starts_at_most_its_share_of_processes(
@@ -393,6 +425,27 @@ class TestTheRunner:
         outcome = routine_code.run(script, seconds=20, handed={})
         assert not outcome.ok
         assert outcome.stopped == routine_code.STOPPED_FOR_MEMORY or "Memory" in outcome.errors
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="a Job Object is Windows")
+    def test_a_run_cannot_commit_past_its_memory_cap_between_two_polls(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(routine_code, "MEMORY_MB", 256)
+        script = code(
+            """
+            import time
+            started = time.monotonic()
+            try:
+                held = "a" * 2_000_000_000
+            except MemoryError:
+                print("refused", round(time.monotonic() - started, 2))
+            """
+        )
+
+        outcome = routine_code.run(script, seconds=20, handed={})
+
+        assert outcome.output.split()[:1] == ["refused"], outcome
+        assert float(outcome.output.split()[1]) < routine_code.MEMORY_EVERY_SECONDS
 
     def test_an_error_is_told_by_its_last_line(self) -> None:
         outcome = routine_code.run("1 / 0\n", seconds=20, handed={})
@@ -473,9 +526,9 @@ class TestCodeRoutines:
             '<outside_event source="code" trust="outside" routine="Desk">\n'
             "NIFTY closed above 24000\n</outside_event>"
         )
-        [line] = inbox()
-        assert line["kind"] == "result"
-        assert "NIFTY closed above 24000" in line["text"]
+        assert inbox() == []
+        [said] = reported()
+        assert "NIFTY closed above 24000" in said
         assert ai_runs(routine_id) == 0
 
     def test_a_code_routine_that_prints_nothing_says_nothing(self) -> None:
@@ -523,7 +576,8 @@ class TestCodeRoutines:
         assert runs(routine_id)[0]["outcome"] == "It ended with exit code 2."
         [told] = inbox()
         assert told["kind"] == "failed"
-        assert told["text"].startswith("It failed 3 times in a row.")
+        assert told["text"] == "It could not run (4 times in a row). It ended with exit code 2."
+        assert reported() == []
 
     def test_a_good_run_starts_the_count_again(self) -> None:
         routine_id = made("code", code="raise SystemExit(2)\n")
@@ -535,7 +589,8 @@ class TestCodeRoutines:
         routines.run_now(routine_id, USER, Starter())
 
         assert stored_routine(routine_id)["failures"] == 0
-        assert [line["kind"] for line in inbox()] == ["result"]
+        assert inbox() == []
+        assert reported() == ["ok"]
 
     def test_the_run_key_works_only_while_its_run_lasts_and_is_in_no_environment(self) -> None:
         script = code(
@@ -571,8 +626,9 @@ class TestCodeRoutines:
         [message] = agent_db.list_messages(run["conversation_id"])
         assert "placeorder BUY 1 SBIN: done" in message["content"]
         assert "It ended with exit code 3." in message["content"]
-        [line] = inbox()
-        assert "placeorder BUY 1 SBIN: done" in line["text"]
+        assert inbox() == []
+        [said] = reported()
+        assert "placeorder BUY 1 SBIN: done" in said
 
     def test_a_webhook_hands_the_script_its_body(self) -> None:
         script = code(
@@ -1509,6 +1565,7 @@ class TestApprovedOnAnApiTurn:
             yield bot_tests.DONE
 
         monkeypatch.setattr(agent_routes.agent_stream, "stream_continue", stream_continue)
+        bot_tests.paused_on(chat)
 
         response = routes.client.post(
             f"{bot_tests.API}/chat/confirm",

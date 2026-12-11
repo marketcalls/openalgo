@@ -69,6 +69,8 @@ ALWAYS_LOADED: frozenset[str] = frozenset(
         "memory_search",
         "skill_manage",
         "profile_update",
+        "run_backtest",
+        "indicator_help",
     }
 )
 TOOL_FAILED = "{name} failed inside OpenAlgo. Answer without it, or try it once more."

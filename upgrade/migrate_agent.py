@@ -11,6 +11,7 @@ Adds the tables backing the LLM agent, all prefixed ``ag_``:
 - ag_conversation     what the chat and chart surfaces list
 - ag_message          what those surfaces render
 - ag_queued_message   a question typed while its chat answered, sent next
+- ag_uploaded_skill   a skill pack the trader uploaded: its SKILL.md and text pages
 - ag_check_back       a time a bot set to come back to a chat, and what to check
 - ag_watch            a price or an order a bot watches in a chat
 - ag_inbox            one line per unattended turn that ended or could not start
@@ -128,6 +129,7 @@ TABLES = (
     "ag_memory_change",
     "ag_skill",
     "ag_skill_change",
+    "ag_uploaded_skill",
     "ag_conversation",
     "ag_message",
     "ag_queued_message",

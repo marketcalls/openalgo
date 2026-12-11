@@ -12,6 +12,7 @@
  * | `instrument` | `openalgo-charts`, through `CandleViz` | as above |
  * | `live_quotes` | the shared market data feed | the trading surfaces |
  * | `live_combo` | the shared market data feed | as above |
+ * | `backtest` | inline SVG, from the run's own result | new here |
  *
  * `instrument` is a composed card rather than a fourth engine: it draws its
  * chart by mounting `CandleViz` in its inline variant, so the number of things
@@ -35,8 +36,10 @@
  */
 
 import { lazy, type ReactNode, Suspense } from 'react'
+import { BACKTEST_VIZ } from '@/lib/agent/backtestCard'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { OPENUI_VIZ, openUiMarkup } from '@/lib/agent/viz'
+import { BacktestCard } from './BacktestCard'
 import { CandleViz } from './CandleViz'
 import { CONNECTOR_SIGN_IN_VIZ, ConnectorSignInCard } from './ConnectorSignInCard'
 import { InstrumentCard } from './InstrumentCard'
@@ -45,6 +48,7 @@ import { LiveQuotesCard } from './LiveQuotesCard'
 import { PayoffCard } from './PayoffCard'
 import { PlotlyViz } from './PlotlyViz'
 import { SavableCard } from './SavableCard'
+import { SETTING_OFF_VIZ, SettingOffCard } from './SettingOffCard'
 
 /**
  * The OpenUI runtime, fetched only once a turn actually composes markup.
@@ -94,6 +98,8 @@ export interface VizBlockProps {
 export function VizBlock({ item, streaming, className }: VizBlockProps) {
   if (item.kind === CONNECTOR_SIGN_IN_VIZ)
     return <ConnectorSignInCard spec={item.spec} title={item.title} className={className} />
+  if (item.kind === SETTING_OFF_VIZ)
+    return <SettingOffCard spec={item.spec} className={className} />
   const card = drawCard(item, streaming, className)
   if (card === null) return null
   return (
@@ -140,6 +146,8 @@ function drawCard(item: AgentVizItem, streaming?: boolean, className?: string): 
           className={className}
         />
       )
+    case BACKTEST_VIZ:
+      return <BacktestCard spec={item.spec} title={item.title} className={className} />
     case 'payoff':
       // The card computes the curve with strategyMath and draws it with the
       // /strategybuilder chart, so nothing about the payoff lives here.

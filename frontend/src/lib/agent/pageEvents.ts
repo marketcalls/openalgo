@@ -17,6 +17,16 @@ export const AGENT_EVENTS = {
   channels: 'agent_channels',
 } as const
 
+/**
+ * What `agent_conversations` carries: the chat, whether a turn runs in it, and
+ * `written: 'report'` once a routine's report was written into it outside a turn.
+ */
+export interface ConversationsEvent {
+  conversation_id?: unknown
+  running?: unknown
+  written?: unknown
+}
+
 function isConversationList(key: readonly unknown[]): boolean {
   return (
     key[0] === agentQueryKeys.all[0] &&
@@ -45,12 +55,14 @@ function listen(client: QueryClient) {
     },
     bots: () => void client.invalidateQueries({ queryKey: agentQueryKeys.bots() }),
     checkBacks: (payload?: { conversation_id?: unknown }) => {
+      void client.invalidateQueries({ queryKey: agentQueryKeys.activeCheckBacks() })
       if (typeof payload?.conversation_id !== 'number') return
       void client.invalidateQueries({
         queryKey: agentQueryKeys.checkBacks(payload.conversation_id),
       })
     },
     watches: (payload?: { conversation_id?: unknown }) => {
+      void client.invalidateQueries({ queryKey: agentQueryKeys.activeWatches() })
       if (typeof payload?.conversation_id !== 'number') return
       void client.invalidateQueries({ queryKey: agentQueryKeys.watches(payload.conversation_id) })
     },

@@ -36,7 +36,9 @@ from services.agent.engines import chat as engine_chat
 from services.agent.engines.chat import TurnTools
 from services.agent.mcp import prompt as mcp_prompt
 from services.agent.mcp import registry
-from services.agent.skills.prompt import skills_section
+from services.agent.skills import catalog
+from services.agent.skills import registry as skill_registry
+from services.agent.skills.prompt import off_section, skills_section
 from services.agent.tools import ToolContext
 from services.agent.tools.memory import MemoryToolkit
 from utils import stream_registry
@@ -83,6 +85,24 @@ def conversation(user: str = USER, bot_id: int | None = None) -> int:
     created, failure = agent_db.create_conversation(user, title="t", bot_id=bot_id)
     assert created is not None, failure
     return int(created["id"])
+
+
+def paused_on(chat_id: int, run_id: str = "paused", user: str = USER) -> None:
+    """The Inbox item of a run paused on a call, as its turn's end opens it."""
+    opened = agent_db.open_inbox_item(
+        user,
+        None,
+        chat_id,
+        agent_db.NewInboxItem(
+            kind="approval",
+            origin="chat",
+            subject="Buy one lot",
+            text="Buy one lot.",
+            card={"source": "api", "requirements": []},
+            run_id=run_id,
+        ),
+    )
+    assert opened is not None
 
 
 def context(**values: Any) -> ToolContext:
@@ -360,19 +380,26 @@ class TestOwnProfile:
 
 
 class TestScope:
-    def test_the_built_in_bot_leaves_the_context_alone(self) -> None:
+    def test_the_built_in_bot_changes_only_the_skills_of_the_context(self) -> None:
         asked = context()
 
         scoped = bots.scoped(asked, bots.BUILTIN)
 
-        assert scoped == asked
+        assert replace(scoped, skill_toolkits=frozenset(), skills_off=()) == asked
+        assert scoped.skills == frozenset()
+        assert [name for name, _title in scoped.skills_off] == [
+            "openscript",
+            "flow-builder",
+            "backtesting",
+        ]
+        assert scoped.skill_toolkits == {bots.SKILL_CARD_TOOLKIT}
 
     def test_a_bot_offers_only_its_toolkits(self) -> None:
         bot = bots.Bot(id=1, name="b", toolkits=frozenset({"market", "symbols"}), may_trade=True)
 
         keys = {spec.key for spec in agent_tools.select_specs(bots.scoped(context(), bot))}
 
-        assert keys == {"market", "symbols", bots.ORDERS_TOOLKIT}
+        assert keys == {"market", "symbols", bots.ORDERS_TOOLKIT, bots.SKILL_CARD_TOOLKIT}
 
     def test_may_trade_alone_decides_the_order_tools(self) -> None:
         with pytest.raises(ValueError, match="does not exist: orders"):
@@ -417,7 +444,13 @@ def tool_owners(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, st
     owners: dict[str, str] = {}
     try:
         for surface in sorted(agent_tools.ALL_SURFACES):
-            asked = context(surface=surface, mcp_enabled=False)
+            asked = context(
+                surface=surface,
+                mcp_enabled=False,
+                skills=frozenset({"openscript"}),
+                skill_toolkits=skill_registry.brought_toolkits(),
+                skills_off=(("flow-builder", "Flow"),),
+            )
             for spec in agent_tools.select_specs(asked):
                 for toolkit in agent_tools.build_toolkits(asked, only={spec.key}):
                     for name in toolkit.functions:
@@ -431,7 +464,9 @@ def every_section_a_bot_is_taught() -> list[prompts.PromptSection]:
     index = learned_skills.index_of(
         [agent_db.LearnedSkill("trade-plan", "Use when planning a trade", "- Size first")]
     )
-    built_in_skills = skills_section(agent_tools.SURFACE_CHAT)
+    built_in_skills = skills_section(
+        catalog.loaded(skill_registry.builtin_names(), agent_tools.SURFACE_CHAT)
+    )
     assert index is not None and built_in_skills is not None
     found: list[prompts.PromptSection] = []
     pending = [
@@ -444,6 +479,8 @@ def every_section_a_bot_is_taught() -> list[prompts.PromptSection]:
         bot_setup.SECTION,
         index,
         built_in_skills,
+        off_section((("openscript", "OpenScript"),), card=True),
+        off_section((("openscript", "OpenScript"),), card=False),
     ]
     while pending:
         section = pending.pop()
@@ -604,7 +641,12 @@ class TestRoutes:
         chat(routes, bot_id=bot["id"], trading_enabled=True)
 
         (asked, kwargs) = routes.built[0]
-        assert asked.toolkits == {"market", "options", bots.ORDERS_TOOLKIT}
+        assert asked.toolkits == {
+            "market",
+            "options",
+            bots.ORDERS_TOOLKIT,
+            bots.SKILL_CARD_TOOLKIT,
+        }
         assert asked.trading_enabled is False
         assert kwargs["model_id"] == model_id
         assert kwargs["reasoning_effort"] == "high"
@@ -787,6 +829,7 @@ class TestRoutes:
             agent_routes.agent_stream, "stream_continue", lambda *_a, **_k: iter([DONE])
         )
 
+        paused_on(chat_id)
         response = routes.client.post(
             f"{API}/chat/confirm",
             json={
@@ -802,7 +845,7 @@ class TestRoutes:
         response.get_data()
         ((asked, kwargs),) = routes.built
         assert kwargs["model_id"] == model_id
-        assert asked.toolkits == {"market", bots.ORDERS_TOOLKIT}
+        assert asked.toolkits == {"market", bots.ORDERS_TOOLKIT, bots.SKILL_CARD_TOOLKIT}
         assert asked.turn_origin is None
 
     def test_an_approval_resumes_a_routine_s_turn_as_the_routine_s(
@@ -823,6 +866,7 @@ class TestRoutes:
             agent_routes.agent_stream, "stream_continue", lambda *_a, **_k: iter([DONE])
         )
 
+        paused_on(chat_id)
         response = routes.client.post(
             f"{API}/chat/confirm",
             json={
@@ -888,6 +932,7 @@ class TestRoutes:
             agent_routes.agent_stream, "stream_continue", lambda *_a, **_k: iter([DONE])
         )
 
+        paused_on(chat_id)
         response = routes.client.post(
             f"{API}/chat/confirm",
             json={
@@ -949,7 +994,12 @@ class TestEngineRoute:
         )
 
         assert response.status_code == 503
-        assert seen["context"].toolkits == {"market", "options", bots.ORDERS_TOOLKIT}
+        assert seen["context"].toolkits == {
+            "market",
+            "options",
+            bots.ORDERS_TOOLKIT,
+            bots.SKILL_CARD_TOOLKIT,
+        }
         assert seen["context"].web_search_enabled is False
         assert [section.key for section in seen["tools"].sections] == [bots.SECTION_KEY]
 

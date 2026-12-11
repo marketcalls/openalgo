@@ -26,7 +26,7 @@ PROMPT_CEILINGS = {"chat": 26_000, "chart": 19_000, "voice": 27_000}
 ENGINE_PROMPT_CEILING = 18_000
 ENGINE_PROMPT_WITHOUT_TOOLS_CEILING = 14_500
 TOOL_CEILINGS = {"chat": 72_500, "chart": 93_000, "voice": 82_500}
-CLAUDE_CODE_TOOLS_CEILING = 23_000
+CLAUDE_CODE_TOOLS_CEILING = 24_000
 CODEX_TOOLS_CEILING = 92_000
 
 
@@ -113,6 +113,7 @@ SPEC_SENTENCES = {
     "strategy_gen": "Never starts it.",
     "openscript_gen": "Never compiles or runs it.",
     "flow_gen": "import a valid one as an inactive workflow.",
+    "backtest": "Never places an order.",
 }
 
 

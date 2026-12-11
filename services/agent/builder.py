@@ -1019,7 +1019,7 @@ def tool_prompt_sections(
         The sections for the toolkits the run is offered, in prompt order.
     """
     return [
-        *skill_prompt_sections(context.surface, saves=context.turn_origin is None),
+        *skill_prompt_sections(context, saves=context.turn_origin is None),
         *_tool_sections(
             context.surface,
             build_session_state(context),
@@ -1029,19 +1029,32 @@ def tool_prompt_sections(
     ]
 
 
-def skill_prompt_sections(surface: str, *, saves: bool = True) -> list[prompts.PromptSection]:
-    """The skills offered on ``surface``, read from disk on every build so an edited
-    SKILL.md applies on the next message. A skill that cannot be read costs its
-    own line, never the run. ``saves`` is False on a turn not offered the saves
-    the skills end in."""
+def skill_prompt_sections(
+    context: ToolContext, *, saves: bool = True
+) -> list[prompts.PromptSection]:
+    """The skills on for the run's bot, read from disk on every build so an edited
+    SKILL.md applies on the next message, and the names of those off. A skill
+    that cannot be read costs its own line, never the run. ``saves`` is False on
+    a turn not offered the saves the skills end in."""
+    sections: list[prompts.PromptSection] = []
     try:
-        from services.agent.skills.prompt import skills_section
+        from services.agent.skills import catalog
+        from services.agent.skills.prompt import off_section, skills_section
 
-        section = skills_section(surface, saves=saves)
+        on = skills_section(catalog.loaded(context.skills, context.surface), saves=saves)
+        off = off_section(
+            context.skills_off,
+            card=bool(context.skills_off) and _offers(context, "skill_card"),
+        )
+        sections.extend(section for section in (on, off) if section is not None)
     except Exception:
         logger.exception("The agent skills section could not be built; continuing without it")
-        return []
-    return [section] if section is not None else []
+    return sections
+
+
+def _offers(context: ToolContext, key: str) -> bool:
+    """Whether a run's bot may be offered toolkit ``key`` on its surface."""
+    return any(spec.key == key for spec in agent_tools.select_specs(context, only=(key,)))
 
 
 def _tool_sections(
@@ -1170,6 +1183,9 @@ def tool_factory(context: ToolContext) -> Callable[..., list[Any]]:
             connectors=context.connectors,
             bot_id=context.bot_id,
             bot_setup=context.bot_setup,
+            skills=context.skills,
+            skill_toolkits=context.skill_toolkits,
+            skills_off=context.skills_off,
         )
         from services.agent import tool_directory
 
@@ -1281,7 +1297,7 @@ def build_agent(
 
     state = build_session_state(context)
 
-    skill_sections = skill_prompt_sections(context.surface)
+    skill_sections = skill_prompt_sections(context)
     tool_sections = _tool_sections(context.surface, state, connectors=context.connectors)
 
     system_prompt = prompts.build_system_prompt(
@@ -1325,7 +1341,7 @@ def build_agent(
         max_tool_calls_from_history=DEFAULT_MAX_TOOL_CALLS_FROM_HISTORY,
         # Outermost on every tool: a call whose arguments pydantic refuses comes
         # back to the model as a named correction rather than pydantic's text.
-        tool_hooks=[tool_guard.argument_guard],
+        tool_hooks=[tool_guard.argument_guard, tool_guard.asking_guard],
         markdown=True,
         # A verbatim system message, so the anti-injection rule is first and
         # stays first. Agno composes its own message from description and

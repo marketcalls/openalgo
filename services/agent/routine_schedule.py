@@ -349,6 +349,18 @@ def busiest_day(schedule: Schedule) -> int:
     return span // schedule.every_minutes + 1
 
 
+def shortest_gap_minutes(schedule: Schedule) -> int | None:
+    """The fewest minutes between two of its times on one IST day; None when it comes due once a day."""
+    rule = _rule(schedule)
+    if rule is not None:
+        minutes = sorted(moment.hour * 60 + moment.minute for moment in rule.times())
+        gaps = [later - earlier for earlier, later in zip(minutes, minutes[1:], strict=False)]
+        return min(gaps) if gaps else None
+    if schedule.kind == "interval" and busiest_day(schedule) > 1:
+        return schedule.every_minutes
+    return None
+
+
 def _day_list(days: str) -> str:
     if days == EVERY_DAY:
         return "every day"

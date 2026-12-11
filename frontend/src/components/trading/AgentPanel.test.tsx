@@ -12,7 +12,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ChatMessage, ConversationDetail, InboxItem, InboxView } from '@/api/agent'
+import { chartMarkersFrom } from '@/lib/trading/backtestMarkers'
 import type { ChartContext } from '@/lib/trading/chartContract'
+import { BACKTEST_SPEC } from '@/test/backtestFixtures'
 import { render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import { AgentPanel } from './AgentPanel'
 
@@ -47,6 +50,10 @@ let defaultIsEngine = false
 /** The operator's trading switch, as the config page stores it. */
 let tradingOn = false
 
+/** The panel conversation the server has stored, and what waits on the trader. */
+let stored: ConversationDetail | null = null
+let inboxView: InboxView = { rows: [], count: 0 }
+
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   getStatus: async () => ({
@@ -64,6 +71,11 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     data: { trading_enabled: tradingOn },
     defaults: { trading_enabled: false },
   }),
+  getConversation: async (id: number) => {
+    if (stored?.conversation.id !== id) throw new Error('Conversation not found')
+    return stored
+  },
+  getInbox: async () => inboxView,
 }))
 
 /** The registered models the picker offers; empty unless a test sets them. */
@@ -126,6 +138,8 @@ beforeEach(() => {
   defaultIsEngine = false
   tradingOn = false
   models = []
+  stored = null
+  inboxView = { rows: [], count: 0 }
   localStorage.clear()
 })
 
@@ -282,6 +296,134 @@ describe('AgentPanel chart context', () => {
 
     await waitFor(() => expect(streams).toHaveLength(1))
     expect(streams[0].body.chart_context).toBeUndefined()
+  })
+})
+
+function row(id: number, role: ChatMessage['role'], content: string, notices: unknown[] = []) {
+  return {
+    id,
+    conversation_id: 41,
+    role,
+    content,
+    tools: [],
+    notices,
+    created_at: '2026-12-11T04:00:00+00:00',
+  } as unknown as ChatMessage
+}
+
+const PAUSED = {
+  type: 'confirm',
+  run_id: 'run-1',
+  session_id: 'session-1',
+  requirements: [
+    {
+      id: 'req-1',
+      tool_call_id: 'call-1',
+      tool_name: 'place_order',
+      args: { symbol: 'SBIN', exchange: 'NSE', action: 'BUY', quantity: 1 },
+      missing: [],
+    },
+  ],
+}
+
+const WAITING = {
+  id: 5,
+  conversation_id: 41,
+  kind: 'approval',
+  run_id: 'run-1',
+  card: { source: 'api' },
+} as unknown as InboxItem
+
+function panelConversation(messages: ChatMessage[], openRequests: InboxItem[]) {
+  return {
+    conversation: { id: 41, surface: 'chart', running: false },
+    messages,
+    openRequests,
+  } as unknown as ConversationDetail
+}
+
+describe("AgentPanel and the Inbox's items", () => {
+  it("opens the conversation the Inbox's link names, its approval still waiting", async () => {
+    tradingOn = true
+    stored = panelConversation(
+      [row(1, 'user', 'Buy one SBIN'), row(2, 'assistant', '', [PAUSED])],
+      [WAITING]
+    )
+    const opened = vi.fn()
+
+    wrap(
+      <AgentPanel
+        getChartContext={() => context()}
+        onChartCommand={vi.fn()}
+        openConversation={41}
+        onOpened={opened}
+      />
+    )
+
+    expect(await screen.findByText('Buy one SBIN')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled()
+    expect(opened).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the answer once the approval is answered in the Inbox', async () => {
+    tradingOn = true
+    stored = panelConversation(
+      [row(1, 'user', 'Buy one SBIN'), row(2, 'assistant', '', [PAUSED])],
+      [WAITING]
+    )
+    inboxView = { rows: [WAITING], count: 1 }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <AgentPanel
+          getChartContext={() => context()}
+          onChartCommand={vi.fn()}
+          openConversation={41}
+        />
+      </QueryClientProvider>
+    )
+    expect(await screen.findByRole('button', { name: 'Approve' })).toBeEnabled()
+    await waitFor(() => expect(client.getQueryData(['agent', 'inbox'])).toEqual(inboxView))
+
+    stored = panelConversation(
+      [
+        row(1, 'user', 'Buy one SBIN'),
+        row(2, 'assistant', '', [PAUSED]),
+        row(3, 'assistant', 'Placed order SB-1.'),
+      ],
+      []
+    )
+    inboxView = { rows: [], count: 0 }
+    await client.invalidateQueries({ queryKey: ['agent', 'inbox'] })
+
+    expect(await screen.findByText('Placed order SB-1.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
+  })
+
+  it('links to the Inbox with how many items wait on the trader', async () => {
+    inboxView = { rows: [WAITING, { ...WAITING, id: 6 }], count: 2 }
+
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+
+    const link = await screen.findByRole('link', { name: 'Inbox, 2 waiting on you' })
+    expect(link).toHaveAttribute('href', '/agent/inbox')
+    expect(link).toHaveTextContent('2')
+  })
+
+  it('says so when the conversation the link names is gone', async () => {
+    const opened = vi.fn()
+
+    wrap(
+      <AgentPanel
+        getChartContext={() => context()}
+        onChartCommand={vi.fn()}
+        openConversation={99}
+        onOpened={opened}
+      />
+    )
+
+    expect(await screen.findByText(/Could not open that conversation/)).toBeInTheDocument()
+    expect(opened).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -560,5 +702,59 @@ describe('AgentPanel model choice', () => {
     await userEvent.type(box(), 'read this chart{Enter}')
     await waitFor(() => expect(streams).toHaveLength(1))
     expect(streams[0].body).not.toHaveProperty('model_id')
+  })
+})
+
+describe('AgentPanel backtest card', () => {
+  const card = { type: 'viz', kind: 'backtest', spec: BACKTEST_SPEC, title: 'Backtest', source: '' }
+
+  it('draws the card and puts its trades on the chart that shows its symbol', async () => {
+    replies = [card]
+    const onMarkBacktest = vi.fn(() => true)
+    wrap(
+      <AgentPanel
+        getChartContext={() => context({ symbol: 'SBIN' })}
+        onChartCommand={vi.fn()}
+        onMarkBacktest={onMarkBacktest}
+      />
+    )
+
+    await userEvent.type(box(), 'backtest a supertrend on SBIN{Enter}')
+    await userEvent.click(await screen.findByRole('button', { name: 'Show trades on chart' }))
+
+    expect(screen.getByText('Backtest: SupertrendLong')).toBeInTheDocument()
+    expect(onMarkBacktest).toHaveBeenCalledWith(chartMarkersFrom(BACKTEST_SPEC.markers))
+  })
+
+  it('offers no chart button when the chart shows another symbol', async () => {
+    replies = [card]
+    wrap(
+      <AgentPanel
+        getChartContext={() => context({ symbol: 'RELIANCE' })}
+        onChartCommand={vi.fn()}
+        onMarkBacktest={vi.fn()}
+      />
+    )
+
+    await userEvent.type(box(), 'backtest a supertrend on SBIN{Enter}')
+
+    expect(await screen.findByText('Backtest: SupertrendLong')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Show trades on chart' })).not.toBeInTheDocument()
+  })
+
+  it('offers no chart button when the chart shows the symbol at another interval', async () => {
+    replies = [card]
+    wrap(
+      <AgentPanel
+        getChartContext={() => context({ symbol: 'SBIN', interval: '5m' })}
+        onChartCommand={vi.fn()}
+        onMarkBacktest={vi.fn()}
+      />
+    )
+
+    await userEvent.type(box(), 'backtest a supertrend on SBIN{Enter}')
+
+    expect(await screen.findByText('Backtest: SupertrendLong')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Show trades on chart' })).not.toBeInTheDocument()
   })
 })

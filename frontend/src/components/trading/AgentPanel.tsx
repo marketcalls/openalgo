@@ -37,16 +37,25 @@
  */
 
 import { useQuery } from '@tanstack/react-query'
-import { AlertCircle, Bot, SquarePen } from 'lucide-react'
-import { useCallback, useRef, useState } from 'react'
-import { agentQueryKeys, getSettings, type ReasoningEffort } from '@/api/agent'
+import { AlertCircle, Bot, Inbox as InboxIcon, SquarePen } from 'lucide-react'
+import { useCallback, useMemo, useRef, useState } from 'react'
+import { Link } from 'react-router'
+import {
+  agentQueryKeys,
+  type ConversationDetail,
+  getSettings,
+  type ReasoningEffort,
+} from '@/api/agent'
 import { AgentSetupGate, useAgentConfigured } from '@/components/agent/AgentSetupGate'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { Message } from '@/components/agent/Message'
 import { ModelPicker } from '@/components/agent/ModelPicker'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { type BacktestOnChart, BacktestOnChartContext } from '@/lib/agent/backtestOnChart'
 import { prefillComposer } from '@/lib/agent/composer'
+import { INBOX_PATH, inboxLabel, useInbox } from '@/lib/agent/inbox'
+import { showStored, useAnsweredElsewhere, useOpenStored } from '@/lib/agent/storedThread'
 import type { AgentChartCommand } from '@/lib/agent/stream'
 import { useAgentStream } from '@/lib/agent/useAgentStream'
 import { useModelChoice } from '@/lib/agent/useModelChoice'
@@ -105,14 +114,45 @@ export interface AgentPanelProps {
    * question is about.
    */
   onCaptureChart?: () => Promise<File | null>
+  /**
+   * Put a backtest card's trades on the chart, as the chart's own backtest
+   * does. Answers false when no chart took them.
+   */
+  onMarkBacktest?: (markers: readonly unknown[]) => boolean
+  /** A stored conversation of this panel to open, as the Inbox's link asks; then `onOpened`. */
+  openConversation?: number | null
+  onOpened?: () => void
 }
 
 const ENGINE_ONLY =
   'Engines answer only in the Agent chat. To ask about charts here, add an API model and make it the default.'
 
-export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: AgentPanelProps) {
+export function AgentPanel({
+  getChartContext,
+  onChartCommand,
+  onCaptureChart,
+  onMarkBacktest,
+  openConversation = null,
+  onOpened,
+}: AgentPanelProps) {
   const { configured, loading, apiDefault } = useAgentConfigured()
+  const onChart = useMemo<BacktestOnChart | null>(
+    () =>
+      onMarkBacktest
+        ? {
+            chart: () => {
+              const context = getChartContext()
+              return context
+                ? { symbol: context.symbol, exchange: context.exchange, interval: context.interval }
+                : null
+            },
+            mark: onMarkBacktest,
+          }
+        : null,
+    [getChartContext, onMarkBacktest]
+  )
   const threadRef = useRef<HTMLDivElement>(null)
+  const waiting = useInbox().view.count
 
   // The same model as /agent, remembered in this browser, except an engine,
   // which answers only there. Effort belongs to the question, so it is per
@@ -131,7 +171,18 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
   const tradingEnabled = settings.data?.data.trading_enabled ?? false
   const showUsage = settings.data?.data.show_usage ?? false
 
-  const { messages, running, error, send, stop, confirm, reset } = useAgentStream({
+  const {
+    messages,
+    running,
+    error,
+    send,
+    stop,
+    confirm,
+    reset,
+    conversationId,
+    setConversation,
+    rejoin,
+  } = useAgentStream({
     surface: 'chart',
     modelId,
     reasoningEffort: effort === 'off' ? null : effort,
@@ -144,6 +195,18 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
   })
 
   usePinNewestQuestion(threadRef, messages)
+
+  const reopen = useCallback(
+    (id: number, detail: ConversationDetail) => showStored({ setConversation, rejoin }, id, detail),
+    [setConversation, rejoin]
+  )
+  useAnsweredElsewhere({ conversationId, messages, running, reopen })
+  const [openError, setOpenError] = useState<string | null>(null)
+  useOpenStored(openConversation, reopen, (failure) => {
+    setOpenError(failure)
+    onOpened?.()
+  })
+  const shownError = error ?? openError
 
   const handleSend = useCallback(
     (text: string, turn: ComposerTurn) => void send(text, turn),
@@ -172,6 +235,21 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
       <div className={PANEL_HEADER}>
         <Bot className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
         <span className="min-w-0 flex-1 truncate text-[13px] font-medium">Assistant</span>
+        <Button
+          asChild
+          variant="ghost"
+          size="sm"
+          className="h-8 shrink-0 gap-1 px-2 text-muted-foreground hover:text-foreground"
+        >
+          <Link to={INBOX_PATH} aria-label={inboxLabel(waiting)} title="Inbox">
+            <InboxIcon className="h-4 w-4" aria-hidden />
+            {waiting > 0 ? (
+              <span className="rounded-full bg-primary px-1.5 text-[11px] font-medium text-primary-foreground">
+                {waiting}
+              </span>
+            ) : null}
+          </Link>
+        </Button>
         <Button
           type="button"
           variant="ghost"
@@ -210,15 +288,17 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
               </div>
             ) : (
               <div className="space-y-5 px-3 py-3">
-                {messages.map((message) => (
-                  <Message
-                    key={message.id}
-                    message={message}
-                    busy={running}
-                    showUsage={showUsage}
-                    onConfirm={handleConfirm}
-                  />
-                ))}
+                <BacktestOnChartContext.Provider value={onChart}>
+                  {messages.map((message) => (
+                    <Message
+                      key={message.id}
+                      message={message}
+                      busy={running}
+                      showUsage={showUsage}
+                      onConfirm={handleConfirm}
+                    />
+                  ))}
+                </BacktestOnChartContext.Provider>
                 {/* Lets the newest question reach the top even when the answer
                     under it is a line long. */}
                 <div className="h-[40vh]" aria-hidden />
@@ -227,10 +307,10 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
           </div>
 
           <div className="shrink-0 space-y-2 border-t border-border px-3 py-2.5">
-            {error && (
+            {shownError && (
               <Alert variant="destructive" className="py-2">
                 <AlertCircle className="h-4 w-4" aria-hidden />
-                <AlertDescription className="text-xs">{error}</AlertDescription>
+                <AlertDescription className="text-xs">{shownError}</AlertDescription>
               </Alert>
             )}
             {engineSetAside && (

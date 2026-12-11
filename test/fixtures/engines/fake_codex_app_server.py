@@ -58,6 +58,7 @@ when none were named, and always on ``thread/resume``, as Codex does).
   only completed, then the answer), ``compacted`` (a ``contextCompaction``
   item, then the answer), ``stream`` (``deltas`` deltas),
   ``bridge-call`` (``tool``, ``args``, ``calls`` as in ``fake_claude.py``),
+  ``bridge-script`` (``script`` and ``report`` as in ``fake_claude.py``),
   ``bridge-pair`` (each ``{"tool", "args"}`` of the ``pair`` knob started and
   run through the bridge, then every one completed, in order),
   ``approvals`` (every request Codex can make, the answers appended to
@@ -495,7 +496,7 @@ class Session:
         turn = {"id": self.turn, "items": [], "status": status, "error": error}
         self.event("turn/completed", threadId=self.thread, turn=turn)
 
-    def call(self, call_id: str, server: str, tool: str, arguments: dict) -> None:
+    def call(self, call_id: str, server: str, tool: str, arguments: dict) -> dict:
         item = {
             "type": "mcpToolCall",
             "id": call_id,
@@ -521,6 +522,7 @@ class Session:
                 "error": {"message": "the tool failed"} if failed else None,
             }
         self.item("item/completed", done)
+        return done.get("result") or {}
 
     def calls_then_results(self, server: str, calls: list[dict]) -> None:
         """Every call runs through the bridge before the first is reported done."""
@@ -579,6 +581,14 @@ class Session:
             for index in range(int(self.settings.get("calls", 1))):
                 self.call(f"call-{index + 1}", self.bridge(), tool, arguments)
             self.answer()
+        elif mode == "bridge-script":
+            result: dict = {}
+            for index, call in enumerate(fake.script_of(self.settings)):
+                result = self.call(
+                    f"call-{index + 1}", self.bridge(), call["tool"], call.get("args") or {}
+                )
+            report = fake.report_of(result.get("content") or [], self.settings.get("report") or [])
+            self.answer((report,))
         elif mode == "bridge-pair":
             self.calls_then_results(self.bridge(), self.settings.get("pair") or [])
             self.answer()

@@ -1,9 +1,18 @@
+import { MoreHorizontal, Pause, Pencil, Play, Trash2 } from 'lucide-react'
+import { useState } from 'react'
 import type { Routine } from '@/api/agent'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Switch } from '@/components/ui/switch'
 import { problemOf, ruleLine, stateOf, statusLine } from '@/lib/agent/automations'
 import { cn } from '@/lib/utils'
-import { StatusMark } from './parts'
+import { DeleteAutomationDialog, StatusMark } from './parts'
 
 const SWITCH_LABEL: Record<Routine['trigger'], string> = {
   schedule: 'on its schedule',
@@ -11,7 +20,13 @@ const SWITCH_LABEL: Record<Routine['trigger'], string> = {
   event: 'when its event happens',
 }
 
-interface AutomationListProps {
+export interface AutomationRowActions {
+  onRun: (routine: Routine) => void
+  onEdit: (routine: Routine) => void
+  onDelete: (routine: Routine) => void
+}
+
+interface AutomationListProps extends AutomationRowActions {
   routines: readonly Routine[]
   openId: number | null
   refusals: Readonly<Record<number, string>>
@@ -19,9 +34,11 @@ interface AutomationListProps {
   switching: (routine: Routine) => boolean
   onOpen: (routine: Routine) => void
   onToggle: (routine: Routine, enabled: boolean) => void
+  /** Names the list for assistive tech; "Automations" unless given. */
+  label?: string
 }
 
-/** Each automation: its state, name, rule in words and status, with its switch and why the server refused it. */
+/** Each automation: its state, name, rule in words and status, with its switch, its menu and why the server refused it. */
 export function AutomationList({
   routines,
   openId,
@@ -30,9 +47,11 @@ export function AutomationList({
   switching,
   onOpen,
   onToggle,
+  label = 'Automations',
+  ...actions
 }: AutomationListProps) {
   return (
-    <ul aria-label="Automations" className="divide-y overflow-hidden rounded-xl border bg-card">
+    <ul aria-label={label} className="divide-y overflow-hidden rounded-xl border bg-card">
       {routines.map((routine) => {
         const state = stateOf(routine)
         const problem = problemOf(routine)
@@ -77,9 +96,69 @@ export function AutomationList({
                 className="relative z-10 mt-0.5"
               />
             )}
+            <RowMenu
+              routine={routine}
+              on={state === 'done' ? null : switchOf(routine)}
+              switching={switching(routine)}
+              onToggle={(enabled) => onToggle(routine, enabled)}
+              {...actions}
+            />
           </li>
         )
       })}
     </ul>
+  )
+}
+
+interface RowMenuProps extends AutomationRowActions {
+  routine: Routine
+  /** Whether it runs now; null when it has nothing left to pause or resume. */
+  on: boolean | null
+  switching: boolean
+  onToggle: (enabled: boolean) => void
+}
+
+function RowMenu({ routine, on, switching, onToggle, onRun, onEdit, onDelete }: RowMenuProps) {
+  const [deleting, setDeleting] = useState(false)
+  const label = `Actions for ${routine.name}`
+  return (
+    <>
+      <DropdownMenu modal={false}>
+        <DropdownMenuTrigger
+          aria-label={label}
+          title={label}
+          className="relative z-10 -my-1 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted data-[state=open]:text-foreground"
+        >
+          <MoreHorizontal className="size-4" aria-hidden />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="min-w-[160px]">
+          <DropdownMenuItem onSelect={() => onRun(routine)}>
+            <Play aria-hidden />
+            {routine.trigger === 'schedule' ? 'Run now' : 'Test run'}
+          </DropdownMenuItem>
+          {on === null ? null : (
+            <DropdownMenuItem disabled={switching} onSelect={() => onToggle(!on)}>
+              {on ? <Pause aria-hidden /> : <Play aria-hidden />}
+              {on ? 'Pause' : 'Resume'}
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem onSelect={() => onEdit(routine)}>
+            <Pencil aria-hidden />
+            Edit
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant="destructive" onSelect={() => setDeleting(true)}>
+            <Trash2 aria-hidden />
+            Delete
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <DeleteAutomationDialog
+        routine={routine}
+        open={deleting}
+        onOpenChange={setDeleting}
+        onDelete={() => onDelete(routine)}
+      />
+    </>
   )
 }
