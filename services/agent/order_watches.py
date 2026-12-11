@@ -4,7 +4,8 @@ The broker's order updates arrive on the event bus. One that ends an order
 (complete, rejected or cancelled) fires every watch on that order, the way a
 price fires a price watch: the watch ends and a check-back due at once brings
 the bot back to its chat. Nothing polls the broker, except once at start for
-an order that ended while OpenAlgo was not running.
+an order that ended while OpenAlgo was not running, and once when a paused
+watch is resumed, for an order that ended while it was paused.
 """
 
 from __future__ import annotations
@@ -219,11 +220,14 @@ def subscribe() -> bool:
     return True
 
 
-def reconcile(read_state: StateReader, now: datetime | None = None) -> int:
-    """Settle the watches on orders that ended while OpenAlgo was not running."""
+def reconcile(
+    read_state: StateReader, now: datetime | None = None, one: tuple[str, str] | None = None
+) -> int:
+    """Settle the watches on orders that ended while OpenAlgo was not running, or while
+    a watch was paused; only the trader's order ``one`` names when given."""
     moment = now or check_backs.utcnow()
     fired = 0
-    for order in agent_db.watched_orders(moment):
+    for order in agent_db.watched_orders(moment, one):
         try:
             state = read_state(order)
         except Exception:

@@ -48,13 +48,17 @@ BOT_ORDERS_LOOKBACK = timedelta(days=30)
 #: Bot orders remembered from their placing, for an update that beats the audit row.
 BOT_ORDERS_REMEMBERED = 2000
 UNKNOWN_ADDRESS = "Unknown or replaced webhook address"
-PAUSED = "This routine is paused."
+PAUSED = routines.PAUSED
 BUSY = routines.BUSY
 LIMITED = f"Skipped: more than {RUNS_PER_HOUR} calls and events in an hour."
 UNCOUNTED = "Skipped: its runs today could not be counted against its daily limit."
 NOT_STARTED = "Not started within 10 minutes: every stream stayed busy."
 TURNED_OFF = "The routine was paused before this run started."
 BOT_ARCHIVED = "Its bot was archived before this run started."
+AUTOMATIONS_PAUSED = (
+    "Not started: its bot's automations, or Pause all, were switched off before it started."
+    " Turn them on in OpenAlgo, Agent, Automations."
+)
 
 _ORDER_ENDINGS = {
     "complete": ("order_filled", "filled"),
@@ -191,8 +195,8 @@ def handle_webhook(
     routine = agent_db.routine_by_webhook(triggers.digest(token))
     if routine is None:
         return {"status": "error", "message": UNKNOWN_ADDRESS}, 404
-    if not routine.enabled:
-        return {"status": "error", "message": PAUSED}, 409
+    if not routine.enabled or not routine.automations_on:
+        return {"status": "paused", "message": PAUSED}, 409
     payload, refusal = triggers.read_payload(raw, content_type)
     if payload is None:
         return {"status": "error", "message": refusal}, 400
@@ -497,6 +501,8 @@ def start_waiting(start_turn: TurnStarter, now_utc: datetime | None = None) -> i
             routines.fail_run(run, TURNED_OFF)
         elif not waiting.bot_live:
             routines.fail_run(run, BOT_ARCHIVED)
+        elif not waiting.automations_on:
+            routines.fail_run(run, AUTOMATIONS_PAUSED)
         elif now - waiting.scheduled_for > WAIT_LIMIT:
             routines.fail_run(run, NOT_STARTED)
         elif routines.last_run_answering(waiting.routine_id, waiting.user_id):

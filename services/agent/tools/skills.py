@@ -1,10 +1,12 @@
 """Read a skill's instructions and reference pages, a page at a time.
 
-The prompt lists each skill offered on the run's surface (see
-``services/agent/skills/prompt.py``); these two tools are how the model reads
-one. Both are read-only, both read the folder live so an edit applies on the
-next call, and neither can name a skill the run's surface is not offered or a
-file outside the skill's reference folders. Nothing here executes anything.
+The prompt lists each skill on for the run's bot and offered on its surface
+(see ``services/agent/skills/prompt.py``); these two tools are how the model
+reads one. Both are read-only, both read the folder live so an edit applies on
+the next call, and neither can name a skill that is off for the bot, one the
+run's surface is not offered, or a file outside the skill's reference folders.
+An uploaded skill is read from the database the same way. Nothing here
+executes anything.
 
 Long text is paged, never truncated
 -----------------------------------
@@ -28,8 +30,8 @@ import sys
 from typing import TYPE_CHECKING, Any
 
 from services.agent.prompts import wrap_tool_result
-from services.agent.skills import registry
-from services.agent.skills.loader import LoadedSkill, SkillError, load_skill, read_reference
+from services.agent.skills import catalog
+from services.agent.skills.loader import LoadedSkill, SkillError, read_reference
 from services.agent.tools.base import OpenAlgoToolkit, dumps_capped
 from utils.logging import get_logger
 
@@ -159,36 +161,30 @@ class SkillsToolkit(OpenAlgoToolkit):
             The loaded skill, or a finished tool result naming the skills that
             are available when the name is unknown or the skill cannot be read.
         """
-        spec = registry.find_skill(skill_name, self.surface)
-        offered = [entry.name for entry in registry.skills_for_surface(self.surface)]
-        if spec is None:
-            return self._result(
-                tool,
-                {
-                    "ok": False,
-                    "error": (
-                        f"There is no skill called {skill_name!r} here. Call again with one of "
-                        "the available_skills names, or write without a skill if none fits."
-                    ),
-                    "available_skills": offered,
-                },
+        on = self.context.skills
+        skill = catalog.find(skill_name, on, self.surface)
+        offered = catalog.offered(on, self.surface)
+        if skill is not None:
+            return skill
+        wanted = (skill_name or "").strip().lower()
+        off = [name for name, _title in self.context.skills_off if name == wanted]
+        if off:
+            error = (
+                f"The {wanted} skill is off for this bot, so it cannot be read. Tell the trader "
+                "which skill is off and that they turn it on in this bot's Skills settings."
             )
-
-        skill = load_skill(spec)
-        if skill is None:
-            return self._result(
-                tool,
-                {
-                    "ok": False,
-                    "error": (
-                        f"The {spec.name} skill could not be read on this server just now. "
-                        "Tell the operator its guidance is unavailable, and carry on carefully "
-                        "without it rather than calling again."
-                    ),
-                    "available_skills": offered,
-                },
+        elif wanted in offered:
+            error = (
+                f"The {wanted} skill could not be read on this server just now. Tell the "
+                "operator its guidance is unavailable, and carry on carefully without it "
+                "rather than calling again."
             )
-        return skill
+        else:
+            error = (
+                f"There is no skill called {skill_name!r} here. Call again with one of the "
+                "available_skills names, or write without a skill if none fits."
+            )
+        return self._result(tool, {"ok": False, "error": error, "available_skills": offered})
 
     def _paged(
         self, tool: str, skill: LoadedSkill, text: str, offset: Any, extra: dict[str, Any]
@@ -251,23 +247,30 @@ class SkillsToolkit(OpenAlgoToolkit):
                 )
             measured = len(dumps_capped(payload, limit=sys.maxsize))
             if measured <= budget or size <= 1:
-                return self._result(tool, payload)
+                return self._result(tool, payload, uploaded=skill.uploaded)
             # Shrink in proportion to the overshoot, and always by at least one
             # character, so the loop ends.
             size = max(1, min(size - 1, int(size * budget / measured * 0.95)))
 
-    def _result(self, tool: str, payload: Any) -> str:
+    def _result(self, tool: str, payload: Any, *, uploaded: bool = False) -> str:
         """Serialise a payload and label it as data for the model.
 
         Skill text is written by the repository's owner, but it is still text
         the model did not write, so it crosses the same boundary as any tool
-        result.
+        result. SECURITY: an uploaded skill's page is labelled operator-supplied,
+        as an attachment is: the trader uploaded it and did not necessarily
+        write it.
 
         Args:
             tool: The tool name, written into the block's opening tag.
             payload: The result to return.
+            uploaded: The page is an uploaded skill's.
 
         Returns:
             A ``<tool_result>`` block wrapping the capped JSON.
         """
-        return wrap_tool_result(tool, dumps_capped(payload, SKILL_RESULT_CHARS))
+        return wrap_tool_result(
+            tool,
+            dumps_capped(payload, SKILL_RESULT_CHARS),
+            trust="operator-supplied" if uploaded else None,
+        )

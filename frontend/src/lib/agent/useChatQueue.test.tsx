@@ -155,6 +155,44 @@ describe('useChatQueue', () => {
     expect(props.reopen).not.toHaveBeenCalled()
   })
 
+  it('reads the chat on screen again when a report is written into it', async () => {
+    api.details = [detail([row(5, 'user'), row(6, 'assistant'), row(9, 'assistant')], false)]
+    const { props } = renderQueue({ running: false })
+
+    socket.push('agent_conversations', { conversation_id: CHAT, running: false, written: 'report' })
+
+    await waitFor(() => expect(props.reopen).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(props.reopen).mock.calls[0][1].messages.at(-1)?.id).toBe(9)
+  })
+
+  it('reads a report written while the page answers once its answer ends', async () => {
+    api.details = [detail([row(5, 'user'), row(6, 'assistant'), row(9, 'assistant')], false)]
+    const { props, rerender } = renderQueue({ running: true })
+
+    socket.push('agent_conversations', { conversation_id: CHAT, running: false, written: 'report' })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(props.reopen).not.toHaveBeenCalled()
+
+    rerender({ ...props, running: false })
+
+    await waitFor(() => expect(props.reopen).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(props.reopen).mock.calls[0][1].messages.at(-1)?.id).toBe(9)
+  })
+
+  it('reads nothing for a report written into another chat', async () => {
+    api.details = [detail([row(5, 'user'), row(6, 'assistant')], false)]
+    const { props } = renderQueue({ running: false })
+
+    socket.push('agent_conversations', {
+      conversation_id: CHAT + 1,
+      running: false,
+      written: 'report',
+    })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+
+    expect(props.reopen).not.toHaveBeenCalled()
+  })
+
   it("follows the queue's next turn once when its started event comes too", async () => {
     api.waiting = [item(1, 'And BANKNIFTY?')]
     const answered = [row(5, 'user'), row(6, 'assistant')]
