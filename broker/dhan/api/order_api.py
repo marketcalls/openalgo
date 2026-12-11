@@ -195,20 +195,56 @@ def get_open_position(tradingsymbol, exchange, product, auth):
     return net_qty
 
 
+_CANCELLABLE_ORDER_STATUSES = frozenset({"PENDING", "TRANSIT", "PART_TRADED", "TRIGGER_PENDING"})
+
+
+def _resolve_dhan_client_id(data):
+    """Extract Dhan client_id and api_key from BROKER_API_KEY or DB fallback."""
+    broker_api_key = os.getenv("BROKER_API_KEY") or ""
+    client_id = None
+    if ":::" in broker_api_key:
+        raw_client_id, raw_api_key = broker_api_key.split(":::", 1)
+        client_id = raw_client_id.strip() or None
+        broker_api_key = raw_api_key.strip()
+    if not client_id:
+        api_key = data.get("apikey") if isinstance(data, dict) else None
+        if api_key:
+            user_id = verify_api_key(api_key)
+            client_id = get_user_id(user_id)
+    return client_id, broker_api_key
+
+
+def _is_dhan_error_payload(payload):
+    """Return True when a parsed Dhan JSON payload signals an API error."""
+    if not isinstance(payload, dict):
+        return False
+    return bool(
+        payload.get("errorType")
+        or payload.get("errorCode")
+        or payload.get("internalErrorCode")
+        or str(payload.get("status", "")).lower() in ("failed", "error")
+    )
+
+
+def _extract_dhan_error_message(payload, default):
+    """Extract a readable error message from Dhan's v2 error payloads."""
+    if not isinstance(payload, dict):
+        return default
+    for key in ("errorMessage", "internalErrorMessage", "message"):
+        value = payload.get(key)
+        if value:
+            return str(value)
+    error_data = payload.get("data")
+    if isinstance(error_data, dict) and error_data:
+        first_value = next(iter(error_data.values()))
+        if first_value:
+            return str(first_value)
+    return default
+
+
 def place_order_api(data, auth):
     AUTH_TOKEN = auth
-    BROKER_API_KEY = os.getenv("BROKER_API_KEY")
-
-    # Extract client_id from BROKER_API_KEY if format is client_id:::api_key
-    client_id = None
-    if ":::" in BROKER_API_KEY:
-        client_id, BROKER_API_KEY = BROKER_API_KEY.split(":::")
-
-    # If client_id not found in API key, try to fetch from database
-    if not client_id:
-        api_key = data.get("apikey")
-        user_id = verify_api_key(api_key)
-        client_id = get_user_id(user_id)
+    client_id, BROKER_API_KEY = _resolve_dhan_client_id(data)
 
     # Add client_id to the data
     if client_id:
@@ -426,30 +462,43 @@ def cancel_order(orderid, auth):
     res.status = res.status_code
 
     # Parse the response
-    data = json.loads(res.text)
+    try:
+        data = json.loads(res.text) if res.text else {}
+    except json.JSONDecodeError as e:
+        logger.error(f"Failed to parse cancel order JSON response: {e}")
+        status = res.status_code if res.status_code >= 400 else 502
+        return {"status": "error", "message": "Invalid JSON response from broker"}, status
 
-    # Check if the request was successful
-    if data:
-        # Return a success response
-        return {"status": "success", "orderid": orderid}, 200
-    else:
-        # Return an error response
-        return {
-            "status": "error",
-            "message": data.get("message", "Failed to cancel order"),
-        }, res.status
+    logger.debug(f"Cancel order response ({res.status_code}): {data}")
+
+    # Check if the request was successful (Dhan returns 200 or 202 on cancel)
+    if (
+        200 <= res.status_code < 300
+        and isinstance(data, dict)
+        and data
+        and not _is_dhan_error_payload(data)
+        and str(data.get("orderStatus", "")).upper() != "REJECTED"
+    ):
+        return {"status": "success", "orderid": data.get("orderId") or orderid}, 200
+
+    error_status = res.status_code if res.status_code >= 400 else 400
+    return {
+        "status": "error",
+        "message": _extract_dhan_error_message(data, "Failed to cancel order"),
+    }, error_status
 
 
 def modify_order(data, auth):
     # Assuming you have a function to get the authentication token
     AUTH_TOKEN = auth
-    BROKER_API_KEY = os.getenv("BROKER_API_KEY")
-    data["apikey"] = BROKER_API_KEY
+    client_id, broker_api_key = _resolve_dhan_client_id(data)
+    modify_data = data.copy()
+    if client_id:
+        modify_data["dhan_client_id"] = client_id
+    modify_data["apikey"] = broker_api_key
 
-    orderid = data["orderid"]
-    transformed_order_data = transform_modify_order_data(
-        data
-    )  # You need to implement this function
+    orderid = modify_data["orderid"]
+    transformed_order_data = transform_modify_order_data(modify_data)
 
     # Set up the request headers
     headers = {
@@ -457,8 +506,14 @@ def modify_order(data, auth):
         "Content-Type": "application/json",
         "Accept": "application/json",
     }
+    if client_id:
+        headers["client-id"] = client_id
     payload = json.dumps(transformed_order_data)
 
+    logger.debug(
+        "Modifying order with headers: "
+        f"{ {k: ('[REDACTED]' if k == 'access-token' else v) for k, v in headers.items()} }"
+    )
     logger.debug(f"Modify order payload: {payload}")
 
     # Get the shared httpx client with connection pooling
@@ -474,17 +529,28 @@ def modify_order(data, auth):
     res.status = res.status_code
 
     # Parse the response
-    data = json.loads(res.text)
-    logger.debug(f"Modify order response: {data}")
-    # return {"status": "error", "message": data.get("message", "Failed to modify order")}, res.status
+    try:
+        response_data = json.loads(res.text) if res.text else {}
+    except json.JSONDecodeError as e:
+        logger.error(f"Failed to parse modify order JSON response: {e}")
+        status = res.status_code if res.status_code >= 400 else 502
+        return {"status": "error", "message": "Invalid JSON response from broker"}, status
 
-    if data["orderId"]:
-        return {"status": "success", "orderid": data["orderId"]}, 200
-    else:
-        return {
-            "status": "error",
-            "message": data.get("message", "Failed to modify order"),
-        }, res.status
+    logger.debug(f"Modify order response ({res.status_code}): {response_data}")
+
+    if (
+        200 <= res.status_code < 300
+        and isinstance(response_data, dict)
+        and not _is_dhan_error_payload(response_data)
+        and response_data.get("orderId")
+    ):
+        return {"status": "success", "orderid": response_data["orderId"]}, 200
+
+    error_status = res.status_code if res.status_code >= 400 else 400
+    return {
+        "status": "error",
+        "message": _extract_dhan_error_message(response_data, "Failed to modify order"),
+    }, error_status
 
 
 def cancel_all_orders_api(data, auth):
@@ -492,12 +558,14 @@ def cancel_all_orders_api(data, auth):
     AUTH_TOKEN = auth
     order_book_response = get_order_book(AUTH_TOKEN)
     logger.debug(f"Order book for cancel all: {order_book_response}")
-    if order_book_response is None:
+    if not isinstance(order_book_response, list):
         return [], []  # Return empty lists indicating failure to retrieve the order book
 
-    # Filter orders that are in 'open' or 'trigger_pending' state
+    # Filter orders that are in open / transit / trigger-pending / part-traded states
     orders_to_cancel = [
-        order for order in order_book_response if order["orderStatus"] in ["PENDING"]
+        order
+        for order in order_book_response
+        if isinstance(order, dict) and order.get("orderStatus") in _CANCELLABLE_ORDER_STATUSES
     ]
     logger.debug(f"Orders to cancel: {orders_to_cancel}")
     canceled_orders = []
@@ -505,7 +573,9 @@ def cancel_all_orders_api(data, auth):
 
     # Cancel the filtered orders
     for order in orders_to_cancel:
-        orderid = order["orderId"]
+        orderid = order.get("orderId")
+        if not orderid:
+            continue
         cancel_response, status_code = cancel_order(orderid, AUTH_TOKEN)
         if status_code == 200:
             canceled_orders.append(orderid)
