@@ -16,8 +16,8 @@ fix, live in [docs/releases](releases/).
   pre-commit hook and `scripts/gthread_gates.py`, and a failure says why, how
   to fix it, and the line to add if the site is safe as written. A reviewed
   entry that no longer matches any code fails too; two such entries are
-  removed. Only the `gthread-gates` job scans the whole tree, so one finding
-  fails one job.
+  removed. In CI a finding fails `gthread-gates` and, in a changed file,
+  `backend-lint-changed`; no test job depends on the reviewed lists any more.
 - **The platform tests can be run locally as CI runs them.**
   `scripts/gthread_portable.py` runs the `gthread-platforms` jobs' own test list
   and options, whole or one part, on Windows, macOS or Linux.

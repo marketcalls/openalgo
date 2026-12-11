@@ -155,9 +155,11 @@ uv run python scripts/gthread_gates.py path/to/changed.py ...
 ```
 
 A failure prints why, the fix, and the reviewed-list line for a site that is
-safe as written. A reviewed entry that no longer matches a site fails too. Only
-the `gthread-gates` CI job scans the whole tree (`--tree`), so one finding fails
-one job.
+safe as written. A reviewed entry that no longer matches a site fails too. In
+CI a finding fails `gthread-gates`, which scans the whole tree (`--tree`), and
+`backend-lint-changed` when it is in a file the branch changes; a stale entry
+fails both. No test reads the real reviewed lists or scans the tree, so neither
+fails a test job.
 
 The `gthread-platforms` jobs run the portable test files on Windows, macOS and
 Linux arm64. `uv run python scripts/gthread_portable.py` runs the same list with

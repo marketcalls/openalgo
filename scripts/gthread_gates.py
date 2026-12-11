@@ -10,14 +10,20 @@ Usage::
     uv run python scripts/gthread_gates.py FILE [FILE ...]   # the files you changed
     uv run python scripts/gthread_gates.py                    # the reviewed lists only
     uv run python scripts/gthread_gates.py --tree             # the whole tree, as CI does
+    uv run python scripts/gthread_gates.py --reviewed DIR ... # the reviewed lists in DIR
 
 With files, each gate scans the ones in its scope (the code request threads
 run; tests, scripts, ``websocket_proxy/`` and broker streaming adapters are
 not) and fails on a site nobody has reviewed, or on a reviewed entry for one
 of those files that no longer matches anything. Every run then checks both
-reviewed lists for entries that match nothing, which parses only the files the
-lists name. A failure prints the gate's advice: the fix for its shape, and the
-exact line to add to the reviewed list when the site is safe as written.
+reviewed lists for entries that match nothing, which parses only the in-scope
+files the lists name. A failure prints the gate's advice: the fix for its shape,
+and the exact line to add to the reviewed list when the site is safe as written.
+
+The reviewed lists are ``scripts/gthread_check_then_act_reviewed.txt`` and
+``scripts/gthread_sleep_reviewed.txt``. ``--reviewed DIR`` reads the lists of
+those names in DIR instead (a missing list is empty), so a repository other
+than this one, or a test, is judged by its own lists.
 
 Exit status 1 when either gate fails, 0 otherwise.
 """
@@ -63,13 +69,20 @@ def gate_arguments(paths: list[str], tree: bool) -> list[list[str]]:
     return runs
 
 
-def run(paths: list[str], tree: bool = False) -> int:
-    """Run both gates; 1 when either fails, 0 otherwise."""
+def run(paths: list[str], tree: bool = False, reviewed: Path | None = None) -> int:
+    """Run both gates; 1 when either fails, 0 otherwise.
+
+    Args:
+        paths: The files a change touches.
+        tree: Scan the whole tree instead.
+        reviewed: The folder holding the reviewed lists; ``scripts/`` when None.
+    """
     failed = False
     for name in GATES:
         gate = _load(name)
+        allowlist = [] if reviewed is None else ["--allowlist", str(reviewed / gate.ALLOWLIST.name)]
         for arguments in gate_arguments(paths, tree):
-            failed = gate.main(arguments) != 0 or failed
+            failed = gate.main([*arguments, *allowlist]) != 0 or failed
     return 1 if failed else 0
 
 
@@ -77,8 +90,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("paths", nargs="*", help="files the change touches")
     parser.add_argument("--tree", action="store_true", help="scan the whole tree, as CI does")
+    parser.add_argument(
+        "--reviewed", type=Path, help="the folder holding the reviewed lists (default: scripts/)"
+    )
     args = parser.parse_args(argv)
-    return run(args.paths, tree=args.tree)
+    return run(args.paths, tree=args.tree, reviewed=args.reviewed)
 
 
 if __name__ == "__main__":

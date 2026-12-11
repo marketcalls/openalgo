@@ -116,13 +116,16 @@ uv run python scripts/gthread_portable.py
 # The gthread-migration job's command, on Linux or WSL (most files skip on
 # Windows, so a Windows run proves nothing about them):
 uv pip install "gunicorn>=25.0,<26" "eventlet==0.41.2"
-.venv/bin/python -m pytest test/test_gthread_*.py -o addopts="" --timeout=120 -rfs
+.venv/bin/python -m pytest test/test_gthread_*.py -o addopts="" --timeout=120 -rs
 ```
 
+`-rs` lists skips only; add `-rf` to list the failing tests by name.
+
 Install the hook once with `pre-commit install`; it runs the gates on staged
-Python files and on edits to the reviewed lists. The whole-tree scan
-(`scripts/gthread_gates.py --tree`) is what the `gthread-gates` CI job runs, and
-only that job: one finding fails one job.
+Python files and on edits to the reviewed lists. In CI a finding fails
+`gthread-gates` (the whole tree, `scripts/gthread_gates.py --tree`) and
+`backend-lint-changed` (the files the branch changes); a stale entry fails both.
+No test reads the real reviewed lists, so no test job fails on either.
 
 When a change touches files, sockets, threads, subprocesses or caches, also run
 the `fd-audit` skill. Before saying a race is fixed, use the `verify` skill:

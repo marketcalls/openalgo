@@ -406,11 +406,8 @@ def _nubra(monkeypatch, socket):
 
 
 class _NubraBookOnReads(_NubraSocket):
-    """Each read of the book answers with the next of ``books``, the last for good.
-
-    The feed arrives between two reads, not on a timer, so a loaded runner can
-    slow the wait down but cannot change how it ends.
-    """
+    """Each read of the book answers with the next of ``books``, the last for good:
+    the book advances with the reads, not on a timer."""
 
     def __init__(self, books):
         super().__init__()
@@ -433,8 +430,12 @@ def _record_waits(monkeypatch):
 
 
 def test_nubra_depth_answers_once_the_book_and_open_interest_are_in(monkeypatch):
+    """The complete book is the third read, two polls into the first step. The
+    step's half second is lifted to five, so only a runner that takes that long
+    for two 50 ms polls could end the wait on its deadline."""
     socket = _NubraBookOnReads([None, _nubra_book(), {**_nubra_book(), "oi": 4500}])
     broker = _nubra(monkeypatch, socket)
+    monkeypatch.setattr(nubra, "_DEPTH_STEP_SECONDS", 5.0)
     ended = _record_waits(monkeypatch)
 
     depth = broker._get_depth_via_websocket("NIFTY26SEP25000CE", "NFO")
