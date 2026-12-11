@@ -757,6 +757,23 @@ def get_all(*, fresh: bool = False) -> dict[str, Any]:
     return payload
 
 
+def checked_value(key: str, raw: Any) -> Any:
+    """``raw`` as setting ``key``'s typed value, checked as a write checks it.
+
+    Raises:
+        ValueError: The key is not a setting, or the value cannot be used.
+    """
+    field = _SPEC.get(key)
+    if field is None:
+        raise ValueError(f"Unknown agent setting: {key}")
+    return _parse(key, field, raw, strict=True)
+
+
+def stored_text(key: str, value: Any) -> str:
+    """A typed value of setting ``key`` as its ``ag_setting`` row holds it."""
+    return _serialise(_SPEC[key], value)
+
+
 def update(values: Mapping[str, Any]) -> dict[str, Any]:
     """Persist a partial settings update.
 

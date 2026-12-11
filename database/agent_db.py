@@ -29,6 +29,8 @@ want.
 - ``ag_engine``          per engine CLI: the program path override and its switches
 - ``ag_engine_session``  the engine a conversation runs on, and the engine's session id
 - ``ag_mcp_server``      per MCP connector: its switch, test state and tool trust
+- ``ag_transfer``        one row per agent file imported, and the bots it went into
+- ``ag_imported_call``   a journal call brought from another OpenAlgo, never an audit row
 
 Three rules this module exists to hold:
 
@@ -1191,6 +1193,55 @@ class AgMcpServer(Base):
         default=lambda: datetime.now(UTC).replace(tzinfo=None),
         onupdate=lambda: datetime.now(UTC).replace(tzinfo=None),
     )
+
+
+class AgTransfer(Base):
+    """One agent file the trader imported: what it was, and the bots it went into.
+
+    ``sha256`` is the digest of the file as uploaded, so importing it again
+    finds this row. ``bots`` maps each bot's key in the file to the bot here
+    it was added as or merged into (0 for the built-in bot), which is where
+    the same bot goes next time. ``counts`` is what the import added.
+    """
+
+    __tablename__ = "ag_transfer"
+    __table_args__ = (UniqueConstraint("user_id", "sha256", name="uq_ag_transfer_file"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(80), nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    #: ``openalgo``, ``bot_file``, ``assistant`` or ``skills``.
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    label: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    bots: Mapped[dict[str, int] | None] = mapped_column(JSON, nullable=True)
+    counts: Mapped[dict[str, int] | None] = mapped_column(JSON, nullable=True)
+    imported_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+    )
+
+
+class AgImportedCall(Base):
+    """A call from a bot's journal on another OpenAlgo, shown in its journal here as imported.
+
+    Kept apart from ``ag_audit`` on purpose: the audit records what ran on
+    this OpenAlgo, and the daily limits and the routine allowances count its
+    rows. ``bot_id`` None is the built-in bot.
+    """
+
+    __tablename__ = "ag_imported_call"
+    __table_args__ = (Index("ix_ag_imported_call_owner_at", "user_id", "bot_id", "at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(80), nullable=False)
+    bot_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    tool: Mapped[str] = mapped_column(String(120), nullable=False)
+    line: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    outcome: Mapped[str] = mapped_column(String(10), nullable=False)
+    paper: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    order_ids: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    chat: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    transfer_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 # ---------------------------------------------------------------------------
@@ -2518,6 +2569,12 @@ def set_setting(key: str, value: str | None) -> bool:
         return False
 
 
+def forget_cached_settings(keys: Iterable[str]) -> None:
+    """Drop ``keys`` from the settings cache after a transaction wrote their rows itself."""
+    for key in keys:
+        _settings_cache.invalidate(key)
+
+
 def get_bool_setting(key: str, default: bool = False) -> bool:
     """One setting read as a boolean.
 
@@ -3357,60 +3414,18 @@ def write_memory(
     if actor not in MEMORY_ACTORS:
         raise ValueError(f"Unknown memory actor {actor!r}")
     try:
-        row = db_session.query(AgMemory).filter_by(user_id=user_id, bot_id=bot_id).first()
-        before = _memory_state(row)
-        if before.revision != expected_revision:
-            return None, MEMORY_CHANGED
-        revision = expected_revision + 1
-        if row is None:
-            db_session.add(
-                AgMemory(
-                    user_id=user_id,
-                    bot_id=bot_id,
-                    notes=written.notes,
-                    archive=written.archive,
-                    forgotten=written.forgotten,
-                    revision=revision,
-                )
-            )
-        else:
-            stored = (
-                db_session.query(AgMemory)
-                .filter_by(id=row.id, revision=expected_revision)
-                .update(
-                    {
-                        AgMemory.notes: written.notes,
-                        AgMemory.archive: written.archive,
-                        AgMemory.forgotten: written.forgotten,
-                        AgMemory.revision: revision,
-                        AgMemory.updated_at: datetime.now(UTC).replace(tzinfo=None),
-                    },
-                    synchronize_session=False,
-                )
-            )
-            if stored != 1:
-                db_session.rollback()
-                return None, MEMORY_CHANGED
-        archive_changed = written.archive != before.archive
-        forgotten_changed = written.forgotten != before.forgotten
-        db_session.add(
-            AgMemoryChange(
-                user_id=user_id,
-                bot_id=bot_id,
-                actor=actor,
-                conversation_id=conversation_id,
-                summary=summary[:300],
-                revision=revision,
-                notes_before=before.notes,
-                notes_after=written.notes,
-                archive_before=before.archive if archive_changed else None,
-                archive_after=written.archive if archive_changed else None,
-                forgotten_before=before.forgotten if forgotten_changed else None,
-                forgotten_after=written.forgotten if forgotten_changed else None,
-            )
+        revision = stage_memory_write(
+            user_id,
+            bot_id,
+            written,
+            expected_revision=expected_revision,
+            actor=actor,
+            summary=summary,
+            conversation_id=conversation_id,
         )
-        db_session.flush()
-        _prune_memory_changes(user_id, bot_id)
+        if revision is None:
+            db_session.rollback()
+            return None, MEMORY_CHANGED
         db_session.commit()
         return replace(written, revision=revision), None
     except IntegrityError:
@@ -3420,6 +3435,80 @@ def write_memory(
         db_session.rollback()
         logger.exception("Could not save the memory of agent bot %s", bot_id)
         return None, "Could not save the memory"
+
+
+def stage_memory_write(
+    user_id: str,
+    bot_id: int,
+    written: MemoryState,
+    *,
+    expected_revision: int,
+    actor: str,
+    summary: str,
+    conversation_id: int | None = None,
+) -> int | None:
+    """:func:`write_memory` in the open transaction, not committed.
+
+    Returns:
+        The memory's new revision, or None when it is no longer at
+        ``expected_revision``; the caller rolls back.
+    """
+    if actor not in MEMORY_ACTORS:
+        raise ValueError(f"Unknown memory actor {actor!r}")
+    row = db_session.query(AgMemory).filter_by(user_id=user_id, bot_id=bot_id).first()
+    before = _memory_state(row)
+    if before.revision != expected_revision:
+        return None
+    revision = expected_revision + 1
+    if row is None:
+        db_session.add(
+            AgMemory(
+                user_id=user_id,
+                bot_id=bot_id,
+                notes=written.notes,
+                archive=written.archive,
+                forgotten=written.forgotten,
+                revision=revision,
+            )
+        )
+    else:
+        stored = (
+            db_session.query(AgMemory)
+            .filter_by(id=row.id, revision=expected_revision)
+            .update(
+                {
+                    AgMemory.notes: written.notes,
+                    AgMemory.archive: written.archive,
+                    AgMemory.forgotten: written.forgotten,
+                    AgMemory.revision: revision,
+                    AgMemory.updated_at: datetime.now(UTC).replace(tzinfo=None),
+                },
+                synchronize_session=False,
+            )
+        )
+        if stored != 1:
+            return None
+    archive_changed = written.archive != before.archive
+    forgotten_changed = written.forgotten != before.forgotten
+    db_session.add(
+        AgMemoryChange(
+            user_id=user_id,
+            bot_id=bot_id,
+            actor=actor,
+            conversation_id=conversation_id,
+            summary=summary[:300],
+            revision=revision,
+            notes_before=before.notes,
+            notes_after=written.notes,
+            archive_before=before.archive if archive_changed else None,
+            archive_after=written.archive if archive_changed else None,
+            forgotten_before=before.forgotten if forgotten_changed else None,
+            forgotten_after=written.forgotten if forgotten_changed else None,
+        )
+    )
+    db_session.flush()
+    _prune_memory_changes(user_id, bot_id)
+    return revision
 
 
 def _prune_memory_changes(user_id: str, bot_id: int) -> None:
@@ -7751,60 +7840,6 @@ def builtin_bot_skills() -> list[str]:
 def set_builtin_bot_skills(names: Sequence[str]) -> bool:
     """Store the skills turned on for the built-in bot."""
     return set_setting(SETTING_BUILTIN_BOT_SKILLS, json.dumps(sorted(set(names))))
-
-
-def import_bot(
-    user_id: str,
-    values: Mapping[str, Any],
-    skills: Sequence[LearnedSkill],
-    notes: str,
-    *,
-    summary: str,
-) -> tuple[dict | None, str | None]:
-    """Add a bot with its skills and notes, all or nothing, each journalled as the trader's.
-
-    Args:
-        values: The bot's fields, already checked by ``services.agent.bots.checked``.
-        skills: Checked skills with distinct names.
-
-    Returns:
-        ``(payload, error)``. Exactly one of the two is not None.
-    """
-    try:
-        row = AgBot(user_id=user_id, **{k: v for k, v in values.items() if k in BOT_FIELDS})
-        db_session.add(row)
-        db_session.flush()
-        for skill in skills:
-            _put_skill(user_id, row.id, skill.name, None, skill)
-            _journal_skill(
-                user_id,
-                row.id,
-                skill.name,
-                actor="person",
-                summary=summary,
-                before=None,
-                after=_skill_json(skill),
-                conversation_id=None,
-            )
-        if notes:
-            db_session.add(AgMemory(user_id=user_id, bot_id=row.id, notes=notes, revision=1))
-            db_session.add(
-                AgMemoryChange(
-                    user_id=user_id,
-                    bot_id=row.id,
-                    actor="person",
-                    summary=summary[:300],
-                    revision=1,
-                    notes_before="",
-                    notes_after=notes,
-                )
-            )
-        db_session.commit()
-        return bot_to_dict(row), None
-    except Exception:
-        db_session.rollback()
-        logger.exception("Could not import an agent bot for %s", user_id)
-        return None, "Could not import the bot"
 
 
 def skill_changes(user_id: str, bot_id: int, limit: int = 50) -> list[dict] | None:

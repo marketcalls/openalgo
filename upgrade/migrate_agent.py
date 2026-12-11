@@ -26,6 +26,8 @@ Adds the tables backing the LLM agent, all prefixed ``ag_``:
 - ag_mcp_server       per MCP connector: its switch, test state and tool trust
                       (also created, and its rows added, by
                       migrate_agent_mcp_connectors.py)
+- ag_transfer         one row per agent file imported, and the bots it went into
+- ag_imported_call    a journal call brought from another OpenAlgo
 
 All of them are new, so there is nothing to backfill and no existing value to
 preserve. This script adds tables and touches nothing else: no other feature's
@@ -144,6 +146,8 @@ TABLES = (
     "ag_engine",
     "ag_engine_session",
     "ag_mcp_server",
+    "ag_transfer",
+    "ag_imported_call",
 )
 
 

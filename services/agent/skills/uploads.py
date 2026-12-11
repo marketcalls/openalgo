@@ -247,6 +247,51 @@ def checked_pack(file_name: str, data: bytes) -> UploadedPack:
     )
 
 
+def decoded(path: str, raw: bytes) -> str:
+    """A pack file's text: UTF-8, without a byte order mark, with ``\\n`` line ends.
+
+    Raises:
+        UploadRefused: It is not UTF-8 text.
+    """
+    return _text_of(path, raw)
+
+
+def checked_files(texts: Mapping[str, str]) -> UploadedPack:
+    """A pack from its texts by path, with ``SKILL.md`` at the top, checked as an upload is.
+
+    Raises:
+        UploadRefused: Any rule broken, in a sentence the trader can act on.
+    """
+    paths = {_checked_path(path): text for path, text in texts.items()}
+    refused = [path for path in paths if not path.lower().endswith(ALLOWED_SUFFIXES)]
+    if refused:
+        raise _refuse_paths(
+            "A skill is text only, and nothing in it ever runs. These files are not allowed",
+            refused,
+            f"Remove them; allowed are {', '.join(ALLOWED_SUFFIXES)}.",
+        )
+    if len(paths) > MAX_FILES:
+        raise UploadRefused(
+            f"The pack holds {len(paths)} files; a skill may hold at most {MAX_FILES}."
+        )
+    sizes = {path: len(text.encode("utf-8")) for path, text in paths.items()}
+    for path, size in sizes.items():
+        if size > MAX_FILE_BYTES:
+            raise UploadRefused(_file_too_large(path))
+    if sum(sizes.values()) > MAX_TOTAL_BYTES:
+        raise UploadRefused(_too_large(sum(sizes.values())))
+    if SKILL_FILE not in paths:
+        raise UploadRefused(f"The pack has no {SKILL_FILE} at its top.")
+    name, description = _checked_frontmatter(paths[SKILL_FILE])
+    return UploadedPack(
+        name=name,
+        description=description,
+        files=paths,
+        sha256=digest(paths),
+        size=sum(sizes.values()),
+    )
+
+
 def zipped(files: Mapping[str, str], name: str) -> bytes:
     """A stored pack as a zip with one folder named after the skill, to download."""
     buffer = io.BytesIO()

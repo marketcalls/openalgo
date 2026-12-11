@@ -78,7 +78,6 @@ from services.agent import attachments as agent_attachments
 from services.agent import (
     automation_switches,
     backup_model,
-    bot_file,
     bot_history,
     bot_setup,
     bots,
@@ -3468,98 +3467,6 @@ def create_bot():
     if created.get("paper"):
         bots.run_the_sandbox()
     agent_events.bots_changed()
-    return _ok({"data": created}, 201)
-
-
-def _bot_file_too_large():
-    return _error(f"A bot file is at most {bot_file.MAX_BYTES // 1_000_000} MB", 413)
-
-
-def _checked_bot_file():
-    """``(imported, error_response)`` for the bot file in the request body."""
-    declared = request.content_length
-    if declared is not None and declared > bot_file.MAX_BYTES:
-        return None, _bot_file_too_large()
-    request.max_content_length = bot_file.MAX_BYTES
-    try:
-        raw = request.get_data(cache=False)
-    except RequestEntityTooLarge:
-        return None, _bot_file_too_large()
-    try:
-        return bot_file.parsed(raw), None
-    except bot_file.FileRefusal as refusal:
-        return None, _error(str(refusal), 400)
-
-
-@agent_bp.route("/api/bots/<bot_ref>/export", methods=["GET"])
-@check_session_validity
-@_api_limit
-def export_bot(bot_ref: str):
-    """A bot's file to download; its notes go in only with ``?memory=1``."""
-    username = _current_user()
-    if not username:
-        return _error("Not authenticated", 401)
-    bot_key, error = _memory_owner(username, bot_ref)
-    if error:
-        return error
-    if bot_key == memory.BUILTIN_BOT:
-        profile: dict[str, Any] = {"name": bots.BUILTIN_NAME}
-    else:
-        row = agent_db.get_bot(bot_key, username)
-        if row is None:
-            return _error(agent_db.BOT_NOT_FOUND, 404)
-        profile = agent_db.bot_to_dict(row)
-    skills = agent_db.list_learned_skills(username, bot_key)
-    if skills is None:
-        return _error("Could not read the bot's skills", 500)
-    notes = None
-    if request.args.get("memory") == "1":
-        state = agent_db.read_memory(username, bot_key)
-        if state is None:
-            return _error("Could not read the memory", 500)
-        notes = state.notes
-    document = bot_file.exported(profile, skills, notes, today=journal.today())
-    response = Response(
-        json.dumps(document, ensure_ascii=False, indent=2), mimetype="application/json"
-    )
-    response.headers["Content-Disposition"] = (
-        f'attachment; filename="{bot_file.file_name(document["bot"]["name"])}"'
-    )
-    response.headers["Cache-Control"] = "no-store"
-    return response
-
-
-@agent_bp.route("/api/bots/import/check", methods=["POST"])
-@check_session_validity
-@_api_limit
-def check_bot_file():
-    """What importing the bot file in the body would store. Nothing is stored."""
-    if not _current_user():
-        return _error("Not authenticated", 401)
-    imported, error = _checked_bot_file()
-    if error:
-        return error
-    return _ok({"data": bot_file.preview(imported)})
-
-
-@agent_bp.route("/api/bots/import", methods=["POST"])
-@check_session_validity
-@_api_limit
-def import_bot():
-    """Add the bot in the file in the body, with its skills and notes. It may not trade."""
-    username = _current_user()
-    if not username:
-        return _error("Not authenticated", 401)
-    if len(agent_db.list_bots(username)) >= bots.MAX_BOTS:
-        return _error(f"A user may have at most {bots.MAX_BOTS} bots", 400)
-    imported, error = _checked_bot_file()
-    if error:
-        return error
-    created, message = agent_db.import_bot(
-        username, imported.values, imported.skills, imported.notes, summary=bot_file.IMPORTED
-    )
-    if created is None:
-        return _error(message or "Could not import the bot", 500)
     return _ok({"data": created}, 201)
 
 
