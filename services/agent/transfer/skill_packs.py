@@ -21,7 +21,9 @@ _FRONTMATTER_END = re.compile(r"\n---\s*(\n|$)")
 
 def _roots(paths: list[str]) -> list[str]:
     """The folders holding a ``SKILL.md``, deepest first; ``""`` is the top."""
-    roots = {str(PurePosixPath(path).parent) for path in paths if PurePosixPath(path).name == SKILL_FILE}
+    roots = {
+        str(PurePosixPath(path).parent) for path in paths if PurePosixPath(path).name == SKILL_FILE
+    }
     return sorted(("" if root == "." else root for root in roots), key=len, reverse=True)
 
 

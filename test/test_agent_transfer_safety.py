@@ -57,13 +57,20 @@ def zipped(files: dict[str, Any], *, links: tuple[str, ...] = ()) -> bytes:
     return buffer.getvalue()
 
 
-def agent_file(bot: dict[str, Any] | None = None, **extra: Any) -> dict[str, Any]:
+def agent_file(
+    bot: dict[str, Any] | None = None, extra: dict[str, Any] | None = None
+) -> dict[str, Any]:
     profile = {"name": "Scout", "instructions": "Be brief."}
     files: dict[str, Any] = {
         "manifest.json": MANIFEST,
-        "bots/bot-1/bot.json": {"key": "bot-1", "builtin": False, "profile": profile, **(bot or {})},
+        "bots/bot-1/bot.json": {
+            "key": "bot-1",
+            "builtin": False,
+            "profile": profile,
+            **(bot or {}),
+        },
     }
-    files.update(extra)
+    files.update(extra or {})
     return files
 
 
@@ -121,9 +128,7 @@ class TestHarmfulFiles:
 
         refused(client, zipped(files), "an import may unpack to at most")
 
-    def test_too_many_parts_are_refused(
-        self, client: Any, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_too_many_parts_are_refused(self, client: Any, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(archive, "MAX_ENTRIES", 3)
         files = {**agent_file(), **{f"extra/{n}.txt": "x" for n in range(3)}}
 
@@ -149,14 +154,14 @@ class TestHarmfulFiles:
         refused(client, zipped(files), "newer OpenAlgo")
 
     def test_a_field_of_the_wrong_type_is_refused_with_where_it_is(self, client: Any) -> None:
-        files = agent_file(**{"bots/bot-1/memory.json": {"notes": "not a list"}})
+        files = agent_file(extra={"bots/bot-1/memory.json": {"notes": "not a list"}})
 
         refused(client, zipped(files), "bot bot-1 memory notes is not a list")
 
     def test_a_key_inside_the_file_is_masked_on_the_way_in(self, client: Any) -> None:
         files = agent_file(
             {"profile": {"name": f"Scout {HEX_KEY}", "instructions": f"Use {SK_KEY}."}},
-            **{
+            extra={
                 "bots/bot-1/memory.json": {"notes": [f"- 2026-12-01 · key {SK_KEY}"]},
                 "bots/bot-1/skills.json": [
                     {"name": "trade-plan", "description": "Use when", "body": f"- {HEX_KEY}"}
@@ -191,7 +196,7 @@ class TestHarmfulFiles:
                 "profile": {"name": "Scout", "may_trade": True, "model_id": 7},
                 "switches": {"may_trade": True, "paper": False, "skills": ["swing-scan"]},
             },
-            **{
+            extra={
                 "bots/bot-1/routines.json": [routine],
                 "settings.json": {
                     "settings": {
@@ -240,7 +245,7 @@ class TestHarmfulFiles:
             "code": "def run(ctx):\n    return 'ok'\n",
             "may_trade": True,
         }
-        files = agent_file(**{"bots/bot-1/routines.json": [routine]})
+        files = agent_file(extra={"bots/bot-1/routines.json": [routine]})
 
         status, body = send(client, "import", zipped(files))
 
@@ -256,7 +261,7 @@ class TestHarmfulFiles:
             "trigger": "schedule",
             "schedule": {"kind": "once", "at": "2020-01-01 09:00"},
         }
-        files = agent_file(**{"bots/bot-1/routines.json": [routine]})
+        files = agent_file(extra={"bots/bot-1/routines.json": [routine]})
 
         status, review = send(client, "check", zipped(files))
 
@@ -423,7 +428,9 @@ class TestAgentSkills:
         status, review = send(client, "check", theirs)
 
         assert status == 200 and review["data"]["nothing_new"] is True
-        (renamed,) = [p for p in agent_db.list_uploaded_skills(files=True) or [] if p["name"] != "scan"]
+        (renamed,) = [
+            p for p in agent_db.list_uploaded_skills(files=True) or [] if p["name"] != "scan"
+        ]
         assert renamed["name"] == "scan-2" and "name: scan-2" in renamed["files"]["SKILL.md"]
 
     def test_a_skill_with_a_file_that_could_run_is_refused(self, client: Any) -> None:
@@ -433,7 +440,7 @@ class TestAgentSkills:
 
 
 def test_memory_entries_from_elsewhere_read_as_facts() -> None:
-    line = f'- 2026-12-11 · {memory.imported_source("Helper")} · Risk 1% a trade'
+    line = f"- 2026-12-11 · {memory.imported_source('Helper')} · Risk 1% a trade"
 
     assert memory.fact_of(line) == "Risk 1% a trade"
     assert memory.same_fact(memory.fact_of(line), "Risk 1% a trade.")

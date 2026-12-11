@@ -32,9 +32,7 @@ def _sha256(files: Sequence[tuple[str, bytes]]) -> str:
 
 def _skills(found: dict[str, bytes], sha256: str) -> package.Package:
     packs = tuple(skill_packs.packs_in(found))
-    return package.Package(
-        kind=package.KIND_SKILLS, label=SKILLS_LABEL, sha256=sha256, packs=packs
-    )
+    return package.Package(kind=package.KIND_SKILLS, label=SKILLS_LABEL, sha256=sha256, packs=packs)
 
 
 def _zip(data: bytes, sha256: str, now: datetime) -> package.Package:

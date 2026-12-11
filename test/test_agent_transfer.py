@@ -296,7 +296,9 @@ class TestExport:
         }
         desk = found["bots/bot-1/bot.json"]
         assert desk["profile"]["name"] == "Options desk"
-        assert desk["switches"]["may_trade"] is True and desk["switches"]["skills"] == ["swing-scan"]
+        assert desk["switches"]["may_trade"] is True and desk["switches"]["skills"] == [
+            "swing-scan"
+        ]
         assert found["bots/bot-1/memory.json"] == {"notes": LIVE_NOTES, "archive": [ARCHIVE]}
         (skill,) = found["bots/bot-1/skills.json"]
         assert skill["body"] == "- Size first\n- Then the stop" and len(skill["history"]) == 2
@@ -453,10 +455,9 @@ class TestRoundTrip:
         (call,) = journal.to_dict(day)["calls"]
         assert call["imported"] is True and call["chat"] == "Morning"
         assert call["conversation_id"] is None and "symbol=NIFTY" in call["line"]
-        (morning,) = [
-            row
-            for row in agent_db.db_session.query(agent_db.AgConversation).filter_by(title="Morning")
-        ]
+        (morning,) = (
+            agent_db.db_session.query(agent_db.AgConversation).filter_by(title="Morning").all()
+        )
         assert morning.noticed_through is not None
 
     def test_importing_the_same_file_twice_adds_nothing_the_second_time(
@@ -542,7 +543,10 @@ class TestMerge:
         assert send(client, "import", data)[0] == 201
 
         names = {s.name: s.body for s in agent_db.list_learned_skills(USER, mine) or []}
-        assert names == {"trade-plan": "- My own plan", "trade-plan-2": "- Size first\n- Then the stop"}
+        assert names == {
+            "trade-plan": "- My own plan",
+            "trade-plan-2": "- Size first\n- Then the stop",
+        }
 
     def test_the_trader_may_add_it_as_a_new_bot_instead(
         self, client: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path

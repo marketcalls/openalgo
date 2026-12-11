@@ -241,6 +241,8 @@ jobs:
             test/test_agent_routines.py \
             test/test_agent_watches.py \
             test/test_agent_bot_file.py \
+            test/test_agent_transfer.py \
+            test/test_agent_transfer_safety.py \
             test/test_agent_order_watches.py \
             test/test_agent_inbox.py \
             test/test_agent_reports.py \
@@ -598,6 +600,8 @@ jobs:
           test/test_agent_routines.py
           test/test_agent_watches.py
           test/test_agent_bot_file.py
+          test/test_agent_transfer.py
+          test/test_agent_transfer_safety.py
           test/test_agent_order_watches.py
           test/test_agent_inbox.py
           test/test_agent_reports.py

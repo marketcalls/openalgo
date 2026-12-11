@@ -442,4 +442,3 @@ def bot_file_v1(data: bytes, sha256: str) -> package.Package:
     return package.Package(
         kind=package.KIND_BOT_FILE, label=bot.name or "a bot", sha256=sha256, bots=(bot,)
     )
-

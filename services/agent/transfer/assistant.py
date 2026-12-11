@@ -282,7 +282,7 @@ def _skills(
 ) -> tuple[list[package.LearnedSkill], list[package.SkillPack]]:
     learned: list[package.LearnedSkill] = []
     packs: list[package.SkillPack] = []
-    listed = raw.get("skills") if isinstance(raw.get("skills"), list) else []
+    listed = _listed(raw, "skills")
     for number, entry in enumerate(listed[:MAX_ITEMS], start=1):
         try:
             found = _skill(entry, reader, learned)
@@ -369,7 +369,7 @@ def _routine(raw: Any, reader: _Reader) -> package.Routine | None:
 
 def _apps(raw: Mapping[str, Any], reader: _Reader) -> list[package.Connector]:
     found = []
-    listed = raw.get("apps") if isinstance(raw.get("apps"), list) else []
+    listed = _listed(raw, "apps")
     for entry in listed[:MAX_ITEMS]:
         fields = entry if isinstance(entry, dict) else {}
         name = reader.text(fields.get("name"), 80)
@@ -396,7 +396,7 @@ def _apps(raw: Mapping[str, Any], reader: _Reader) -> list[package.Connector]:
 
 def _routines(raw: Mapping[str, Any], reader: _Reader) -> tuple[list[package.Routine], list[str]]:
     """The routines that read as OpenAlgo schedules, and archive lines for the rest."""
-    listed = raw.get("routines") if isinstance(raw.get("routines"), list) else []
+    listed = _listed(raw, "routines")
     kept: list[package.Routine] = []
     unread: list[str] = []
     for entry in listed[:MAX_ITEMS]:
@@ -432,8 +432,14 @@ def _bot(
     return bot, packs
 
 
+def _listed(raw: Mapping[str, Any], name: str) -> list[Any]:
+    found = raw.get(name)
+    return found if isinstance(found, list) else []
+
+
 def _bot_entries(top: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     listed = top.get("bots")
+    entries: list[Mapping[str, Any]]
     if isinstance(listed, list):
         entries = [entry for entry in listed if isinstance(entry, dict)]
     else:

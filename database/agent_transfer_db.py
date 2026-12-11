@@ -59,7 +59,7 @@ def skill_history(user_id: str, bot_key: int) -> list[SkillHistoryRow]:
     Raises:
         SQLAlchemyError: The read failed.
     """
-    rows = (
+    rows: list[Any] = (
         agent_db.db_session.query(AgSkillChange)
         .filter(AgSkillChange.user_id == user_id, AgSkillChange.bot_id == bot_key)
         .order_by(AgSkillChange.id)
@@ -77,7 +77,7 @@ def bot_calls(user_id: str, bot_id: int | None, limit: int) -> list[agent_db.Jou
     Raises:
         SQLAlchemyError: The read failed.
     """
-    rows = (
+    rows: list[Any] = (
         agent_db.db_session.query(AgAudit)
         .filter(
             AgAudit.user_id == user_id,
@@ -128,9 +128,7 @@ def imported_calls(
     return query.order_by(AgImportedCall.at, AgImportedCall.id).limit(limit).all()
 
 
-def bot_chats(
-    user_id: str, bot_id: int | None
-) -> Iterator[tuple[AgConversation, list[AgMessage]]]:
+def bot_chats(user_id: str, bot_id: int | None) -> Iterator[tuple[Any, list[Any]]]:
     """A bot's chats an export carries, oldest first, each with its messages oldest first.
 
     Raises:

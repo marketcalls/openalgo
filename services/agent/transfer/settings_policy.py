@@ -26,9 +26,7 @@ NOT_EXPORTED = frozenset(
     }
 )
 
-NEVER = (
-    "It changes what the agent may do, so set it yourself on its settings page if you want it."
-)
+NEVER = "It changes what the agent may do, so set it yourself on its settings page if you want it."
 WIDER = "The file's value is less strict than yours, so yours stays."
 UNREADABLE = "The file's value is not one this setting takes."
 

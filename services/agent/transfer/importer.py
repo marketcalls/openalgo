@@ -74,7 +74,7 @@ def _summary(label: str) -> str:
 
 
 def _put_setting(key: str, text: str) -> None:
-    row = agent_db.db_session.query(AgSetting).filter_by(key=key).first()
+    row: Any = agent_db.db_session.query(AgSetting).filter_by(key=key).first()
     if row is None:
         agent_db.db_session.add(AgSetting(key=key, value=text))
     else:
@@ -147,7 +147,9 @@ def _bot_row(user_id: str, bot: plan.BotPlan, keys: Mapping[str, str]) -> int | 
         allowed = bot.source.profile.get("connectors")
         if allowed is not None:
             values["connectors"] = sorted({keys[key] for key in allowed if key in keys})
-        row = AgBot(user_id=user_id, **{k: v for k, v in values.items() if k in agent_db.BOT_FIELDS})
+        row = AgBot(
+            user_id=user_id, **{k: v for k, v in values.items() if k in agent_db.BOT_FIELDS}
+        )
         agent_db.db_session.add(row)
         agent_db.db_session.flush()
         bot.target = int(row.id)
@@ -340,7 +342,7 @@ def _chats(user_id: str, bot: plan.BotPlan, bot_id: int | None) -> None:
     session = agent_db.db_session
     for chat in bot.chats:
         last = chat.messages[-1].created_at if chat.messages else chat.created_at
-        row = AgConversation(
+        row: Any = AgConversation(
             user_id=user_id,
             title=chat.title,
             surface="chat",
@@ -377,7 +379,15 @@ def _ledger(user_id: str, work: plan.Plan) -> AgTransfer:
 
 
 def _counts(bot: plan.BotPlan) -> dict[str, int]:
-    found = (bot.notes, bot.archive, bot.skills, bot.routines, bot.watches, bot.calls, bot.chats)
+    found: tuple[Sequence[object], ...] = (
+        bot.notes,
+        bot.archive,
+        bot.skills,
+        bot.routines,
+        bot.watches,
+        bot.calls,
+        bot.chats,
+    )
     return {what: len(items) for what, items in zip(KINDS, found, strict=True)}
 
 

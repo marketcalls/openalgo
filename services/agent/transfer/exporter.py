@@ -101,7 +101,10 @@ def _memory(user_id: str, bot_key: int, today: date) -> dict[str, Any]:
         for line in state.notes.splitlines()
         if kept(line) and not memory.is_struck(line) and not memory.is_expired(line, today)
     ]
-    return {"notes": notes, "archive": [masked(line) for line in state.archive.splitlines() if kept(line)]}
+    return {
+        "notes": notes,
+        "archive": [masked(line) for line in state.archive.splitlines() if kept(line)],
+    }
 
 
 def _history(rows: Sequence[agent_transfer_db.SkillHistoryRow]) -> list[dict[str, Any]]:
@@ -150,7 +153,7 @@ def _calls(user_id: str, bot_id: int | None) -> list[dict[str, Any]]:
             "outcome": journal.outcome(call),
             "paper": call.paper,
             "order_ids": [masked(str(order_id)) for order_id in call.order_ids or []],
-            "chat": masked(titles.get(call.conversation_id) or "") or None,
+            "chat": masked(titles.get(call.conversation_id or 0) or "") or None,
         }
         for call in own
     ]
@@ -167,7 +170,7 @@ def _calls(user_id: str, bot_id: int | None) -> list[dict[str, Any]]:
         }
         for call in brought
     ]
-    lines.sort(key=lambda line: line["at"])
+    lines.sort(key=lambda line: str(line["at"]))
     return lines[-package.MAX_CALLS :]
 
 
@@ -354,9 +357,7 @@ def _counts(entries: Mapping[str, Any], packs: int) -> dict[str, int]:
         "watches": total("watches.json"),
         "calls": total("journal.json", lambda value: len(value["calls"])),
         "chats": total("chats.json"),
-        "messages": total(
-            "chats.json", lambda value: sum(len(chat["messages"]) for chat in value)
-        ),
+        "messages": total("chats.json", lambda value: sum(len(chat["messages"]) for chat in value)),
     }
 
 
@@ -372,7 +373,9 @@ def _zipped(entries: Mapping[str, Any]) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         for path, value in entries.items():
-            text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=1)
+            text = (
+                value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=1)
+            )
             archive.writestr(path, text)
     return buffer.getvalue()
 
@@ -387,7 +390,9 @@ def _reach(rows: Sequence[Mapping[str, Any] | None], scope: Scope) -> frozenset[
     return frozenset(row.key for row in store.read_rows() if row.enabled)
 
 
-def _entries(user_id: str, rows: Sequence[Mapping[str, Any] | None], scope: Scope) -> dict[str, Any]:
+def _entries(
+    user_id: str, rows: Sequence[Mapping[str, Any] | None], scope: Scope
+) -> dict[str, Any]:
     budget = [package.MAX_CHATS, package.MAX_MESSAGES]
     entries: dict[str, Any] = {}
     skills_on: set[str] = set()

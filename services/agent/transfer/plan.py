@@ -27,7 +27,7 @@ from services.agent.skills import registry as skill_registry
 from services.agent.skills import uploads
 from services.agent.skills.loader import SKILL_FILE
 from services.agent.transfer import package, settings_policy, skill_packs
-from services.agent.transfer.package import FileRefused
+from services.agent.transfer.package import Connector, FileRefused, SkillPack
 
 NEW = "new"
 BUILTIN = "builtin"
@@ -98,10 +98,10 @@ class Plan:
 
     package: package.Package
     bots: list[BotPlan]
-    packs: list[package.SkillPack] = field(default_factory=list)
+    packs: list[SkillPack] = field(default_factory=list)
     packs_skipped: list[str] = field(default_factory=list)
     packs_renamed: list[dict[str, str]] = field(default_factory=list)
-    connectors: list[package.Connector] = field(default_factory=list)
+    connectors: list[Connector] = field(default_factory=list)
     connectors_skipped: list[str] = field(default_factory=list)
     connector_keys: dict[str, str] = field(default_factory=dict)
     settings: list[settings_policy.SettingChoice] = field(default_factory=list)
@@ -193,7 +193,9 @@ def _new_values(bot: package.Bot, connector_keys: Mapping[str, str]) -> dict[str
     )
     allowed = bot.profile.get("connectors")
     if allowed is not None:
-        values["connectors"] = sorted({connector_keys[key] for key in allowed if key in connector_keys})
+        values["connectors"] = sorted(
+            {connector_keys[key] for key in allowed if key in connector_keys}
+        )
     return values
 
 
