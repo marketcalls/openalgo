@@ -77,7 +77,7 @@ Form(children: Node[]) - Groups fields; their values go with any @ToAssistant in
 - In a Form, a field's last argument rules is checked before the form sends, and an error shows under the field. Rules is {required?, min?, max?, minLength?, maxLength?, email?, url?, numeric?, pattern?}: Input($email, "Email", "text", null, {required: true, email: true}).
 
 ### Media and data
-Icon(name: string, size?: "sm" | "md" | "lg" | "xl", color?: Color) - Lucide icon by name, e.g. "map-pin".
+Icon(name: string, size?: "sm" | "md" | "lg" | "xl", color?: Color) - Icon by name, one of: activity, arrow-down, arrow-down-right, arrow-left, arrow-left-right, arrow-right, arrow-up, arrow-up-down, arrow-up-right, award, banknote, bell, bookmark, briefcase, building-2, calculator, calendar, chart-area, chart-candlestick, chart-column, chart-line, chart-pie, check, chevron-down, chevron-left, chevron-right, chevron-up, circle, circle-alert, circle-check, circle-dot, circle-help, circle-x, clock, coins, eye, file-text, flag, flame, funnel, gauge, globe, hourglass, indian-rupee, info, landmark, layers, lightbulb, list, lock, map-pin, minus, moon, newspaper, pause, percent, play, plus, refresh-cw, repeat, rotate-ccw, scale, search, settings, shield, shield-check, sigma, sparkles, star, sun, target, thumbs-down, thumbs-up, timer, trending-down, trending-up, triangle-alert, trophy, user, users, wallet, x, zap. Any other name draws a dot.
 Table(columns: string[], rows: any[][]) - Each row lists its cells in column order; a cell may be a component. Number columns align right.
 Chart(type: "bar" | "line" | "area" | "pie" | "donut" | "scatter", data: Record<string, string | number>[], x?: string, series?: string[], format?: "number" | "percent", stacked?: boolean, height?: number) - Rows of data; x is the category key (a number key for scatter), series the value keys (default: every number key). format applies to pie and donut only: "percent" shows each slice as a share of the total, "number" its value. stacked stacks bar and area series. height sets the plot height in px; pie and donut ignore it and size themselves.
 
@@ -165,7 +165,7 @@ Use @-prefixed built-in functions (@Count, @Sum, @Avg, @Min, @Max, @Round) on Qu
 @Allocate(total: number, weights: number[], decimals?: number) -> number[] - Splits total in proportion to weights, rounded to decimals (default 2), so the parts add up to exactly total, e.g. @Allocate(100, [1, 1, 1]) is [33.34, 33.33, 33.33]
 @Payment(principal: number, rate: number, periods: number) -> number - Payment per period that repays principal over periods at rate percent per period, e.g. a 30-year loan at 6% a year: @Payment(300000, 6 / 12, 360)
 @Convert(value: number, from: string, to: string) -> number - value from one unit to another: mm cm m km in ft yd mi; mg g kg oz lb st; ml l tsp tbsp floz cup pt qt gal (US); m/s km/h mph kn; m2 km2 ft2 ha acre; c f k
-@Format(value: number, kind?: "number" | "currency" | "percent" | "compact", decimals?: number, currency?: string) -> string - Number as text in Indian style: "number" 12,34,567.8, "currency" ₹12,34,567.80 (rupees unless currency names another code), "percent" 45 -> 45%, "compact" 85,000, 12.3L, 1.2Cr (₹12.3L with a currency)
+@Format(value: number, kind?: "number" | "currency" | "percent" | "compact", decimals?: number, currency?: string) -> string - Number as text in Indian style: "number" 12,34,567.80 (a whole number has no decimals; a price keeps at least two), "currency" 12,34,567.80 after the rupee sign (rupees unless currency names another code), "percent" 1.5 -> 1.50%, "compact" 85,000, 12.3L, 1.2Cr (with the currency sign when currency is given)
 @Join(list: any[], sep?: string, field?: string) -> string - Joins the items (or their field) into text with sep (default ", "), skipping nulls
 @Plural(n: number, word: string, plural?: string) -> string - Count and word: @Plural(1, "guest") is "1 guest", 3 gives "3 guests"; plural defaults to word + "s"
 @Pad(value: string | number, length: number, char?: string) -> string - Pads the start of value to length with char (default "0"), e.g. 7 -> "07"
@@ -257,13 +257,13 @@ Read these with Query(). Use ONLY these, or mcp:<connector>/<tool> for a connect
   Quotes for several instruments in one read.
 - depth(symbol: string, exchange: string) -> {symbol?: string, exchange?: string, depth?: object}
   Five levels of bids and asks with totals.
-- history(symbol: string, exchange: string, interval?: string, start_date?: string, end_date?: string) -> {candles?: any[], summary?: object, interval?: string}
-  Historical candles, newest last, at most 200 rows.
+- history(symbol: string, exchange: string, interval?: string, start_date?: string, end_date?: string, sessions?: number) -> {candles?: any[], summary?: object, interval?: string, reference_close?: number, reference_source?: string}
+  Historical candles, oldest first: up to 200 of the newest, fewer when they would not fit the answer's size budget.
 - intervals() -> {intervals?: object}
   The candle sizes the broker serves.
 - expiries(symbol: string, exchange: string, instrument_type: "options" | "futures") -> {expiries?: any[]}
   Listed expiry dates of an underlying's futures or options.
-- symbol_search(query: string, exchange?: string) -> {results?: any[]}
+- symbol_search(query: string, exchange?: string) -> {matches?: any[], total_matches?: number, returned?: number}
   Instruments matching a search.
 - option_chain(underlying: string, exchange: string, expiry_date: string, strike_count?: number, with_greeks?: boolean) -> {atm_strike?: number, underlying_ltp?: number, chain?: any[]}
   Calls and puts by strike around the money, with LTP, OI and volume.
@@ -279,15 +279,15 @@ Read these with Query(). Use ONLY these, or mcp:<connector>/<tool> for a connect
   The account's holdings.
 - order_book() -> {orders?: any[]}
   Today's orders and their status.
-- trade_book() -> {rows?: any[]}
+- trade_book() -> {trades?: any[], count?: number, mode?: string}
   Today's executed trades.
-- funds() -> {availablecash?: number, collateral?: number, utiliseddebits?: number, m2mrealized?: number, m2munrealized?: number}
+- funds() -> {funds?: object, mode?: string, currency?: string}
   Available cash, collateral, used margin and realised and unrealised P&L.
-- live_quote(symbol: string, exchange: string) -> {ltp?: number, open?: number, high?: number, low?: number, close?: number, volume?: number, change?: number, change_percent?: number}
+- live_quote(symbol: string, exchange: string) -> {symbol?: string, exchange?: string, ltp?: number, open?: number, high?: number, low?: number, prev_close?: number, volume?: number, change?: number, change_percent?: number, bid?: number, ask?: number, as_of?: number}
   A live quote from the market data socket. Live from the browser; Query it with refresh 1.
-- live_ltp(symbol: string, exchange: string) -> {ltp?: number, change?: number, change_percent?: number}
+- live_ltp(symbol: string, exchange: string) -> {symbol?: string, exchange?: string, ltp?: number, change?: number, change_percent?: number, as_of?: number}
   A live last price from the market data socket. Live from the browser; Query it with refresh 1.
-- live_depth(symbol: string, exchange: string) -> {bids?: any[], asks?: any[], ltp?: number, totalbuyqty?: number, totalsellqty?: number}
+- live_depth(symbol: string, exchange: string) -> {symbol?: string, exchange?: string, ltp?: number, bids?: any[], asks?: any[], totalbuyqty?: number, totalsellqty?: number, as_of?: number}
   Live five-level depth from the market data socket. Live from the browser; Query it with refresh 1.
 
 ## Examples
@@ -311,6 +311,13 @@ range = SegmentedControl($period, ["1D", "5D", "1M", "3M", "1Y"])
 kind = SegmentedControl($kind, ["line", "area", "candlestick"])
 chart = Candlestick("NIFTY", "NSE_INDEX", "D", $period, $kind)
 
+A trend table: one history read per row, each line against its reference:
+
+root = Col([Title("Banks today", "lg"), table])
+a = Query("history", {symbol: "HDFCBANK", exchange: "NSE", interval: "5m", sessions: 1}, {})
+b = Query("history", {symbol: "ICICIBANK", exchange: "NSE", interval: "5m", sessions: 1}, {})
+table = Table(["Symbol", "Today"], [["HDFCBANK", Sparkline(a.candles.close, a.reference_close)], ["ICICIBANK", Sparkline(b.candles.close, b.reference_close)]])
+
 Open positions with a total and a table:
 
 root = Col([title, total, Card([table])])
@@ -329,7 +336,7 @@ body = $part == "live" ? LiveCombo("NIFTY", "straddle") : chainTable
 chain = Query("option_chain", {underlying: "NIFTY", exchange: "NSE_INDEX", expiry_date: "30-DEC-26", strike_count: 5}, {})
 chainTable = Table(["Strike", "Call OI", "Put OI"], @Each(chain.chain, "r", [r.strike, r.ce.oi, r.pe.oi]))
 call = Query("symbol_search", {query: "NIFTY30DEC2624000CE", exchange: "NFO"}, {})
-buy = Button("Buy 1 lot of the call", @FillOrderTicket("NIFTY30DEC2624000CE", "NFO", "BUY", call.results[0].lotsize), "outline")
+buy = Button("Buy 1 lot of the call", @FillOrderTicket("NIFTY30DEC2624000CE", "NFO", "BUY", call.matches[0].lotsize), "outline")
 
 A connector tool set to Allow:
 
@@ -356,7 +363,7 @@ Before finishing, walk your output and verify:
 
 - Compose the answer like a page, not a form letter: a Title, a short Text, then a mix of blocks that show the content. Row, Grid and Carousel to set things side by side; Badge rows for quick facts; Card only to group a block; Popover for an aside.
 - Spacing is a system with three tiers that always nest: inner (gap 1-2, 4-8px) for a title with its subtitle, tags or line; group (gap 3-4, 12-16px) between blocks inside a Card or grid cell; section (24px) between the blocks of the page. Leave gap unset on the page's root Col and on a Card's own contents: the app applies these tiers. Set it on a Row, a Grid or an inner Col. Never use one gap for everything, and never a gap larger than the section gap.
-- Keep cards compact and scannable: Title "md" for a card heading (xl or 2xl only for a single big number), Text "sm" for the body, at most one short paragraph, then facts as Badges or label/value rows (Caption label, Spacer, Text value). Don't write bold-lead paragraphs like "**Weekend rhythm:** ..." or long prose in a card. Cards side by side in a Grid share the same blocks in the same order, so they line up. For example: c = Card([Col([Title("Sonoma", "md"), Row([Badge("1 h drive", null, "car"), Badge("Wine country", "purple")], 1, null, null, true)], 2), Text("A slow plaza, tasting rooms and quiet back roads.", "sm"), Col([Row([Caption("Best for"), Spacer(), Text("Food and wine", "sm")]), Row([Caption("Trade-off"), Spacer(), Text("Tastings add up", "sm")])], 1)])
+- Keep cards compact and scannable: Title "md" for a card heading (xl or 2xl only for a single big number), Text "sm" for the body, at most one short paragraph, then facts as Badges or label/value rows (Caption label, Spacer, Text value). Don't write bold-lead paragraphs like "**Weekend rhythm:** ..." or long prose in a card. Cards side by side in a Grid share the same blocks in the same order, so they line up.
 - Answer with a working tool whenever the request involves numbers, choices, lists, steps, a game or something to explore: keep inputs and lists in $variables, compute everything shown from them with expressions and @functions, and change them with @Set. The page must work on its own, without another message.
 - When the request leaves out a detail the answer depends on (a model, a size, a count), don't stop to ask: assume the most common case, say so in one short line, and build the whole answer, with a SegmentedControl or Select to switch to the other cases where they differ.
 - Use @ToAssistant only for what the page cannot compute: a Form's submit Button, or a new request ("Plan another day"). Its message is short and first person, like the user typing it ("Help me choose a bike"); the form values travel with it, so never repeat them in the message.

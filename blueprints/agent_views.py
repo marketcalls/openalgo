@@ -2,7 +2,8 @@
 
 ``POST /agent/api/view-data`` answers one read of a view drawn by
 ``render_ui``: a ``Query`` on a registry name, a market component's card, or a
-connector tool set to Allow (:mod:`services.agent.views`).
+connector tool set to Allow (:mod:`services.agent.views`, read through
+:mod:`services.agent.view_reads`).
 ``PUT /agent/api/views/<conversation id>/<view>/state`` keeps the values the
 trader picked in a view, so a reload shows the same timeframe.
 
@@ -33,7 +34,7 @@ from flask.typing import ResponseReturnValue
 from database import agent_db
 from database.auth_db import get_api_key_for_tradingview
 from limiter import limiter
-from services.agent import bots, views
+from services.agent import bots, view_reads, views
 from services.agent.tools import SURFACE_CHAT, ToolContext
 from utils.logging import get_logger
 from utils.session import check_session_validity
@@ -49,7 +50,7 @@ agent_views_bp = Blueprint("agent_views_bp", __name__, url_prefix="/agent/api")
 VIEW_DATA_RATE_LIMIT = "300 per minute"
 VIEW_STATE_RATE_LIMIT = "60 per minute"
 MAX_BODY_BYTES = 16_384
-MAX_STATE_KEYS = 24
+MAX_STATE_KEYS = 48
 MAX_STATE_VALUE_CHARS = 200
 
 NOT_FOUND = "That chat is not here."
@@ -120,7 +121,7 @@ def view_data() -> ResponseReturnValue:
         web_search_enabled=False,
     )
     try:
-        answer = views.read(context, bot, name, body.get("args"))
+        answer = view_reads.read(context, bot, name, body.get("args"))
     except views.ViewRefused as exc:
         return _error(exc.message, exc.status, exc.state)
     except Exception:
@@ -138,7 +139,7 @@ def view_data() -> ResponseReturnValue:
 
 
 def _checked_state(state: Any) -> dict[str, Any] | None:
-    if not isinstance(state, dict) or len(state) > MAX_STATE_KEYS:
+    if not isinstance(state, dict):
         return None
     kept: dict[str, Any] = {}
     for key, value in state.items():
@@ -163,7 +164,10 @@ def save_view_state(conversation_id: int, view: str) -> ResponseReturnValue:
         return _error("These values are not ones a view keeps.", 400)
     if agent_db.get_conversation(conversation_id, username) is None:
         return _error(NOT_FOUND, 404)
-    state = _checked_state(body.get("state"))
+    picked = body.get("state")
+    if isinstance(picked, dict) and len(picked) > MAX_STATE_KEYS:
+        return _error(f"A view keeps at most {MAX_STATE_KEYS} picked values.", 400)
+    state = _checked_state(picked)
     if state is None:
         return _error("These values are not ones a view keeps.", 400)
     if not agent_db.save_view_state(conversation_id, view, state):

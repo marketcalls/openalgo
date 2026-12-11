@@ -603,6 +603,25 @@ class TestWebPagesAViewMayCite:
             "https://example.org/a",
         ]
 
+    def test_a_search_records_only_its_listed_links_and_no_address_its_summary_names(self):
+        stream, bridge = self.started()
+        found = (
+            'Web search results for query: "NSE circular"\n\nLinks: [{"title":"Circular",'
+            '"url":"https://www.nseindia.com/circulars/1"}]\n\nSee also '
+            "https://summary.example/not-a-result and http://10.0.0.1/admin.\n\n"
+            'Links: [{"title":"More","url":"https://www.bseindia.com/notice/2"},{"title":7}]'
+        )
+        stream.on_line(tool_use("w1", "WebSearch", {"query": "NSE circular"}))
+        stream.on_line(tool_result("w1", [{"type": "text", "text": found}]))
+        stream.on_line(tool_use("w2", "WebFetch", {"url": "https://example.org/a", "prompt": "x"}))
+        stream.on_line(tool_result("w2", 'Links: [{"url": "https://other.example/z"}]'))
+
+        assert bridge.web == [
+            "https://www.nseindia.com/circulars/1",
+            "https://www.bseindia.com/notice/2",
+            "https://example.org/a",
+        ]
+
     def test_a_failed_web_step_records_nothing(self):
         stream, bridge = self.started()
         stream.on_line(tool_use("w1", "WebFetch", {"url": "https://example.org/a"}))

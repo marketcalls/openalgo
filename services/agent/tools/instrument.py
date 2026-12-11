@@ -108,8 +108,9 @@ from services.agent.tools.market import (
     summarise_candles,
 )
 from services.agent.tools.options import normalise_int
-from services.agent.tools.price_reference import DailyReader, last_sessions, reference_close
+from services.agent.tools.price_reference import DailyReader, reference_close
 from services.agent.tools.symbols import DERIVATIVE_EXCHANGES, INDEX_EXCHANGES
+from services.agent.tools.trading_sessions import last_sessions
 from services.agent.viz_sink import emit, no_sink_message, sink_of
 from services.intervals_service import get_intervals
 from services.positionbook_service import get_positionbook

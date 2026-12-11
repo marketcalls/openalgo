@@ -15,6 +15,17 @@ import { formatIndian } from '../trading/format.ts'
 const LAKH = 1e5
 const CRORE = 1e7
 const MAX_DECIMALS = 10
+/** A price keeps its tick's decimals: two for equity and F&O, four for a currency pair's 0.0025. */
+const MIN_PRICE_DECIMALS = 2
+const MAX_PRICE_DECIMALS = 4
+const PERCENT_DECIMALS = 2
+/** A column of counts: shares, lots, contracts, orders. */
+const COUNT_COLUMN =
+  /\b(qty|quantity|lots?|volume|vol|oi|open interest|count|orders?|shares|units|trades)\b/i
+const PERCENT_COLUMN = /%|\bpercent\b|\bpct\b/i
+/** A column of rupee figures that keeps two decimals even when every value is whole. */
+const MONEY_COLUMN =
+  /\b(price|ltp|last|close|open|high|low|avg|average|value|p&l|pnl|premium|bid|ask|cash|margin|amount|invested|current)\b/i
 
 /**
  * A number with Indian grouping and at most `max` decimals, keeping at least
@@ -49,7 +60,7 @@ function withCurrency(value: number, body: (abs: number) => string, currency: st
 export const IndianFormat = defineFunction({
   name: 'Format',
   description:
-    'Number as text in Indian style: "number" 12,34,567.8, "currency" ₹12,34,567.80 (rupees unless currency names another code), "percent" 45 -> 45%, "compact" 85,000, 12.3L, 1.2Cr (₹12.3L with a currency)',
+    'Number as text in Indian style: "number" 12,34,567.80 (a whole number has no decimals; a price keeps at least two), "currency" 12,34,567.80 after the rupee sign (rupees unless currency names another code), "percent" 1.5 -> 1.50%, "compact" 85,000, 12.3L, 1.2Cr (with the currency sign when currency is given)',
   params: z.object({
     value: z.number(),
     kind: z.enum(['number', 'currency', 'percent', 'compact']).optional(),
@@ -66,23 +77,58 @@ export const IndianFormat = defineFunction({
       case 'currency':
         return withCurrency(value, (abs) => indianNumber(abs, d ?? 2, d ?? 2), code)
       case 'percent':
-        return `${indianNumber(value, d ?? 1)}%`
+        return `${indianNumber(value, d ?? PERCENT_DECIMALS, d ?? PERCENT_DECIMALS)}%`
       case 'compact':
         return currency
           ? withCurrency(value, (abs) => indianCompact(abs, d ?? 1), code)
           : indianCompact(value, d ?? 1)
       default:
-        return indianNumber(value, d ?? 2)
+        return Number.isInteger(value) && d === undefined
+          ? indianNumber(value, 0)
+          : indianNumber(value, d ?? MAX_PRICE_DECIMALS, d ?? MIN_PRICE_DECIMALS)
     }
   },
 })
 
-function indianRows(rows: unknown): unknown {
+/** The decimals a figure was given with, ignoring floating-point noise past a tick's four. */
+function decimalsOf(value: number): number {
+  const fraction = value.toFixed(MAX_PRICE_DECIMALS).split('.')[1]?.replace(/0+$/, '') ?? ''
+  return fraction.length
+}
+
+/**
+ * The decimals one Table column is written with, so a column never mixes
+ * 3,071.2 and 2,921.75: counts none, percentages two, and other figures the
+ * most any of them carries, at least two.
+ */
+export function columnDecimals(header: unknown, values: readonly number[]): number {
+  const name = typeof header === 'string' ? header : ''
+  if (PERCENT_COLUMN.test(name)) return PERCENT_DECIMALS
+  if (COUNT_COLUMN.test(name)) return 0
+  const fractional = values.some((value) => !Number.isInteger(value))
+  if (!fractional && !MONEY_COLUMN.test(name)) return 0
+  return Math.max(MIN_PRICE_DECIMALS, ...values.map(decimalsOf))
+}
+
+function indianRows(columns: unknown, rows: unknown): unknown {
   if (!Array.isArray(rows)) return rows
+  const headers = Array.isArray(columns) ? columns : []
+  const width = Math.max(0, ...rows.map((row) => (Array.isArray(row) ? row.length : 0)))
+  const decimals = Array.from({ length: width }, (_, column) =>
+    columnDecimals(
+      headers[column],
+      rows.flatMap((row) => {
+        const cell = Array.isArray(row) ? row[column] : undefined
+        return typeof cell === 'number' && Number.isFinite(cell) ? [cell] : []
+      })
+    )
+  )
   return rows.map((row) =>
     Array.isArray(row)
-      ? row.map((cell) =>
-          typeof cell === 'number' && Number.isFinite(cell) ? indianNumber(cell) : cell
+      ? row.map((cell, column) =>
+          typeof cell === 'number' && Number.isFinite(cell)
+            ? indianNumber(cell, decimals[column], decimals[column])
+            : cell
         )
       : row
   )
@@ -100,7 +146,7 @@ export function indianTable(base: DefinedComponent): DefinedComponent {
     component: (args: { props: Record<string, unknown> }) =>
       createElement(Base as never, {
         ...args,
-        props: { ...args.props, rows: indianRows(args.props.rows) },
+        props: { ...args.props, rows: indianRows(args.props.columns, args.props.rows) },
       }),
   }
 }

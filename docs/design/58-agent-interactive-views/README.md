@@ -87,16 +87,34 @@ The root is `Col`.
 | Layout | Col, Row, Box, Grid, Card, Carousel, Popover, Divider, Spacer | Card has an outline and a soft (filled) variant |
 | Text | Title, Text, Caption, Label, Badge, List and ListItem, Markdown, Quote, Code, Math | Markdown escapes raw HTML; Math is KaTeX with `trust` off |
 | Inputs | Button, IconButton, Pressable, Input, TextArea, Select, SegmentedControl, Slider, Checkbox, RadioGroup, DatePicker, Timer, Form | set `$variables` or run an allowed action (see Actions); a Form never submits anywhere |
-| Data | Icon, Table, Chart (bar, line, area, pie, donut, scatter) | the library's D3 charts: tooltips, legend, animation |
+| Data | Icon, Table, Chart (bar, line, area, pie, donut, scatter) | the library's D3 charts: tooltips, legend, animation; Icon draws from 83 allowed names, Table writes numbers in Indian grouping |
 | Play | Flashcard, Celebration | as in the library |
 | Drawing | Svg, G, Circle, Ellipse, Rect, Line, Path, Polyline, Polygon, SvgText | shapes and text only: no href, foreignObject, script or event attribute |
 | Market (OpenAlgo) | Candlestick(symbol, exchange, interval, period, type), Payoff(legs or "positions", underlying), LiveQuote(symbol, exchange, mode), LiveDepth(symbol, exchange), LiveTable(instruments, mode), LiveCombo(legs or underlying, formula) | fetch or stream their own data; take symbols, never prices |
-| Trend (OpenAlgo) | Sparkline(data, reference, kind) | a small line or area of values a Query read, for a table cell; coloured by return (see below) |
-| Web (OpenAlgo) | WebSources(pages: [{url, title}]) | the pages this turn's web search returned that the view's figures came from; draws nothing in place, the Sources line lists them (see below) |
+| Trend (OpenAlgo) | Sparkline(data, reference, kind) | a compact 100 by 24 line (or area) of every value a Query read, straight segments, for a table cell; coloured by return (see below) |
+| Web (OpenAlgo) | WebSources(pages: [{url, title}]) | the pages opened this turn that the view's figures came from; draws nothing in place, the Sources line lists them (see below) |
 
 The library's 59 functions come with it (`@Format`, `@Sum`, `@Each`,
 `@GroupBy`, `@MovingAvg`, `@Percent` and the rest); `render_ui` reads their
-names from `docs/prompt/openui-components.json`.
+names from `docs/prompt/openui-components.json`. `@Format` is OpenAlgo's
+(`lib/agent/viewFormat.ts`): Indian grouping (12,34,567.80), rupees by default
+(`"currency"` gives ₹12,34,567.80), percentages with two decimals (1.50%), a
+whole number with none, and `"compact"` in lakh and crore (85,000, 12.3L,
+1.2Cr). Table cells that are numbers use the same grouping, one number of
+decimals per column so a column never mixes 3,071.2 and 2,921.75: a column
+of counts (Qty, Lots, Volume, OI, Orders) none, a percentage column two, and
+any other column the most decimals its figures carry, at least two (four for a
+currency pair's 0.0025 tick); a price column (LTP, Close, P&L, Value...) keeps
+two even when every price is whole.
+
+The library's `Icon` loads any lucide icon by name, which the bundler turns
+into a chunk per icon (about 1,900). The build aliases
+`lucide-react/dynamicIconImports.mjs` to `lib/agent/viewIcons.ts`, which holds
+the 83 names in `lib/agent/viewIconNames.ts` in one small chunk; the guide
+lists them, and any other name draws a dot. CI runs
+`frontend/scripts/check-bundle-budget.mjs` after the build: at most 450
+JavaScript chunks (415 measured) and at most 540 KB gzipped for the view
+runtime (498 KB measured), which a page loads only when a chat draws a view.
 
 Removed on purpose: `HtmlView` (it renders HTML the model wrote), `Image` (a
 fetch to a URL the model chose), `YouTube` (a player from another site) and
@@ -104,11 +122,16 @@ fetch to a URL the model chose), `YouTube` (a player from another site) and
 writes), `@OpenUrl` (refused by the tool) and forms that submit (a Form's
 values travel only with a `@ToAssistant`, into the box the trader types in).
 
-A time series is the library's `Chart` over a `history` Query, with a `Select`
-or `SegmentedControl` whose `$variable` is in the Query's arguments, so picking
-a candle size reruns the read with no new answer from the model. A `$kind`
-variable passed as the chart type switches a chart between line and bar with no
-new read. The guide's examples show both, and `OpenUiViz.test.tsx` pins them.
+A price over time is a `Candlestick` with type `line` or `area`, never the
+library's `Chart`, so it is coloured by return and read by OpenAlgo. Pickers
+whose `$variable` is the period or the type redraw it with no new answer from
+the model. `Candlestick` periods `1D` and `5D` keep the last 1 and 5 trading
+sessions (`sessions` on the read), so `1D` on a weekend is Friday; with no
+period the chart reads about the last 100 candles. A trend table puts
+`Sparkline(h.candles.close, h.reference_close)` in a cell, one `history` read
+per row, so the guide keeps it to 10 rows. A Select whose `$variable` is in a
+Query's arguments reruns the read the same way. The guide's examples show
+these, and `OpenUiViz.test.tsx` pins them.
 
 ### Theme
 
@@ -252,9 +275,17 @@ Two ways, both on the one market data socket:
    `live_depth` and `live_ltp` from the browser's socket cache with no network
    call, and a query on them reruns every second, so any chart, table or
    `@Sum` bound to them updates live. A view follows at most 25 instruments
-   live; it lets go of one no Query has read for 30 seconds (a picker moved off
-   it), and of all of them when it unmounts. A field with no tick yet shows no figure, and after ten seconds
+   live, and all the views of one chat at most 50; it lets go of one no Query
+   has read for 30 seconds (a picker moved off it), and of all of them when it
+   unmounts. A field with no tick yet shows no figure, and after ten seconds
    says the feed may be off or the market closed.
+
+A view reads only while it is on screen (an `IntersectionObserver` with a
+300 px margin): a Query waits while the view is scrolled away and runs when it
+returns, and a market card does the same and never refetches on window focus.
+Two Queries asking the same read at once share one request, and the server
+runs one read per cache key at a time. A view with an id arrives whole in one
+`ui` frame, so it reads while the rest of the answer is still streaming.
 
 ## Where every number came from
 
@@ -262,8 +293,13 @@ OpenUI 1.x reports, for every component prop, the queries and `$variables` it
 reads (`dataSources` in lang-core, `useDataSources` in react-lang).
 
 - Each card gets a small **Sources** line: "Data: Quotes NIFTY; Screener
-  (connector) top_gainers". A chart or table with literal numbers says
-  "Numbers typed by the assistant".
+  (connector) top_gainers". It names only the reads some drawn prop shows. A
+  figure written into the markup says "Numbers typed by the assistant": a
+  figure inside any string (three digits or more, a decimal, digits grouped
+  with commas, or a percentage) in any prop, a Table row, a Text or a ListItem
+  title or description, even beside a read; and a bare number in a prop that
+  holds figures and reads nothing. Dates, times and contract symbols such as
+  `NIFTY30DEC2624000CE` are names, not figures.
 - **Query defaults must be empty** (`[]`, `{}`, `null`). OpenUI shows defaults
   until the first result and keeps them when a fetch fails, so a non-empty
   default is a typed number in disguise. `render_ui` refuses it.
@@ -283,24 +319,39 @@ registry, so to refresh, the trader asks again.
   `WebSources([{url: "...", title: "..."}])`, at most 8, each written out in
   the call. `render_ui` refuses a URL anywhere else in the markup, as before.
 - **Provenance.** A cited URL must be one this turn's own web steps returned
-  or opened. Each request gets a page record (`services/agent/web_sources.py`)
+  or opened, and the guide tells the model to open the page, then cite the
+  address it opened. Each request gets a page record (`services/agent/web_sources.py`)
   in `ToolContext.extras`, beside the viz sink, and an engine's bridge session
   shares it:
 
   | Model | Recorded from |
   |---|---|
   | API models | `web_search` results, `web_research` citations, `web_fetch` pages and where they redirected (`tools/websearch.py`) |
-  | Claude Code | `WebSearch` result URLs and `WebFetch` addresses, on a successful result in the stream (`claude_stream.py`, `WEB_CALLS`) |
+  | Claude Code | the result links of a `WebSearch` (its `Links: [...]` lists, nothing else in the text) and `WebFetch` addresses, on a successful result in the stream (`claude_stream.py`, `WEB_CALLS`) |
   | Codex | each finished `webSearch` item's result URLs and an `openPage` address (`codex_stream.py`) |
 
-  Pages match on host without `www.`, path and query, as `web_fetch` already
-  matches them. A citation outside the record is refused with "which no web
-  search or page read of this turn returned", and the model is told to search
-  first or leave the page out.
-- **Only plain web pages.** A cited URL is http or https with a host, no user
-  name or password, no white space, quote, bracket, backslash or control
-  character, and at most 2,048 characters, on the server (`citable`) and again
-  in the browser (`webSources.ts`). `javascript:` and `data:` never pass.
+  Pages match on a strict key (`citation_key`): the scheme, the host in lower
+  case, the port only when it is not the default, and the path and query as
+  written, without the fragment. `web_fetch` keeps its looser `url_key`. A
+  citation outside the record is refused, and the model is told to open the
+  page, then cite the address it opened, or leave the page out.
+- **The browser cites only what the server accepted.** `render_ui` puts the
+  addresses it checked on the `ui` frame (`pages`), the message keeps them, and
+  the view lists and opens only a page at exactly one of those addresses. An
+  object literal shaped like a component (`type: "element"` or a `typeName`
+  key) is refused by the server, and a read never becomes an address: a page
+  built at run time, or one inside a value a Query returned, is neither listed
+  nor opened. Values a read returns are drawn as text, and anything nested
+  deeper than 32 levels as "(nested too deep to show)".
+- **Only plain public web pages.** A cited URL is http or https with a host,
+  no user name or password, no white space, quote, bracket, backslash, control
+  or invisible format character (such as a right-to-left override), and at
+  most 2,048 characters. Its host is not `localhost`, a `.localhost`,
+  `.local`, `.internal` or `home.arpa` name, a private, loopback, link-local
+  or multicast address in any spelling, or OpenAlgo's own host. The server
+  (`citable`) and the browser (`webSources.ts`) both check, and the browser
+  shows and opens the parsed address (`new URL(url).href`). `javascript:` and
+  `data:` never pass.
 - **The Sources line.** Figures typed into a view that cites pages are
   labelled "From the web (rbi.org.in)" instead of "Numbers typed by the
   assistant". Under the line, a "From the web" list in the look of OpenUI's
@@ -316,8 +367,10 @@ registry, so to refresh, the trader asks again.
 tool error it can fix in one retry, not as a blank card. There is no OpenUI
 parser for Python, so a small one in `services/agent/openui_lang.py` covers
 what the checks need (statements, calls, literals, member access), tested for
-parity on OpenUI's own spec fixtures (`spec/fixtures/1.0`). The browser runs
-the same checks through lang-core as a second line.
+parity on OpenUI's own spec fixtures (`spec/fixtures/1.0`, less its editing
+cases: a view is always a whole program). It refuses markup nested past 64
+levels or with more than 10,000 references to follow, rather than running out
+of stack. The browser runs the same checks through lang-core as a second line.
 
 ## Actions
 
@@ -328,9 +381,12 @@ library's functions. The renderer's `onAction` handles:
 - `@ToAssistant("...")`: puts the text in the box the trader types in; the
   trader sends it. A button inside a `Form` adds the Form's values, so
   "Size the trade" arrives as "Size the trade (size: 2 lots)".
-- `FillOrderTicket(symbol, exchange, action, quantity)`: fills the order form
-  the instrument card's Buy and Sell use. It never places an order; orders go
-  through the agent's tools and their approval cards.
+- `FillOrderTicket(symbol, exchange, action, quantity)`: puts an order
+  request in the box the trader types in, as the instrument card's Buy and
+  Sell do ("Buy 65 units of NIFTY30DEC2624000CE on NFO at market."). The
+  quantity is in units; the guide reads a lot size with `symbol_search`
+  rather than assuming one. It never places an order; the trader sends the
+  request, and orders go through the agent's tools and their approval cards.
 - `@Set`, `@Reset`, and `@Run` on a Query (`render_ui` refuses `@Run` on
   anything else): local, no server writes.
 
@@ -353,9 +409,15 @@ PUT /agent/api/views/<conversation id>/<view id>/state
 
 The route is keyed by chat and view id rather than message id because a
 picker can be used while its answer is still streaming, before the message
-row exists; a save that finds no message yet answers 404 and the browser saves
-again on the next change. Only `$name` keys with short scalar values are kept,
-and the values come back as `initialState` after a reload.
+row exists. The browser holds a pick made while the answer is still being
+written and saves it once the answer ends, and saves a pick still waiting when
+the view goes. A save that finds no message yet answers 404 and is tried again;
+the server saves under a lock per chat, because the views of one message share
+one row. Only `$name` keys with short scalar values are kept, at most 48 a
+view; past that the server answers 400 "A view keeps at most 48 picked
+values." and the view says so under itself instead of dropping the picks
+silently. The values come back as `initialState` after a reload. A view that
+fails to draw says "This view could not be drawn. Ask again to redraw it."
 
 ## Prompt
 

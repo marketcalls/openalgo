@@ -74,6 +74,7 @@ import {
   plain,
   Stat,
   signed,
+  RangeBar,
   TONE,
   type Tone,
   toneOf,
@@ -136,6 +137,9 @@ interface Intraday {
   interval: string
   bars: Bar[]
   barsOmitted?: number
+  /** The server's reference for the day's colour, and which rule chose it. */
+  referenceClose?: number
+  referenceSource?: string
 }
 
 interface Week52 {
@@ -240,6 +244,8 @@ function parseIntraday(value: unknown): Intraday | undefined {
     interval: asText(row.interval) ?? '',
     bars,
     barsOmitted: nonZero(row.bars_omitted),
+    referenceClose: nonZero(row.reference_close),
+    referenceSource: asText(row.reference_source) ?? undefined,
   }
 }
 
@@ -413,65 +419,13 @@ function pnlLabel(value: number): string {
  */
 function orderRequest(side: 'Buy' | 'Sell', spec: InstrumentSpec): string {
   const lot = spec.details?.lotSize
-  const size = spec.isDerivative && lot && lot > 1 ? `1 lot (${whole(lot)} quantity)` : '1 share'
+  const size = spec.isDerivative && lot && lot > 1 ? `1 lot (${whole(lot)} units)` : '1 share'
   return `${side} ${size} of ${spec.symbol} on ${spec.exchange} at market.`
 }
 
 // ---------------------------------------------------------------------------
 // Pieces
 // ---------------------------------------------------------------------------
-
-interface RangeBarProps {
-  label: string
-  low: number
-  high: number
-  value: number
-  format: (value: number) => string
-  note?: string
-}
-
-/**
- * Where the last price sits between two extremes.
- *
- * This is the one thing a range tells a trader that its two numbers do not: a
- * stock a rupee off its low and one a rupee off its high read identically as
- * "1,302 to 1,316" and are not the same instrument to hold. The marker is
- * clamped rather than allowed to leave the track, because a live tick can and
- * does breach a served high.
- */
-function RangeBar({ label, low, high, value, format, note }: RangeBarProps) {
-  const span = high - low
-  const raw = span > 0 ? ((value - low) / span) * 100 : 50
-  const at = Math.min(Math.max(raw, 0), 100)
-  return (
-    <div className="min-w-0">
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="text-[10px] leading-4 tracking-wide text-muted-foreground uppercase">
-          {label}
-        </span>
-        {note && <span className="truncate text-[10px] text-muted-foreground">{note}</span>}
-      </div>
-      <div
-        className="relative mt-1.5 h-1.5 rounded-full bg-muted"
-        role="img"
-        aria-label={`${label}: ${format(low)} to ${format(high)}, last ${format(value)}`}
-      >
-        <div
-          className="absolute inset-y-0 left-0 rounded-full bg-foreground/20"
-          style={{ width: `${at}%` }}
-        />
-        <span
-          className="absolute top-1/2 h-3 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground"
-          style={{ left: `${at}%` }}
-        />
-      </div>
-      <div className="mt-1 flex justify-between gap-2 font-mono text-[11px] tabular-nums text-muted-foreground">
-        <span className="truncate">{format(low)}</span>
-        <span className="truncate">{format(high)}</span>
-      </div>
-    </div>
-  )
-}
 
 interface DepthSideProps {
   title: string
@@ -557,10 +511,11 @@ export function InstrumentCard({ spec, title, source, className }: InstrumentCar
 
   // The chart's spec is a `candles` payload built once from the frame, so the
   // engine is not torn down and rebuilt as ticks arrive. Only the live price
-  // reaches it, to colour the day against the previous close in place; the
-  // served session is a finished series.
+  // reaches it, to colour the day against its reference in place; the served
+  // session is a finished series.
   const chartSpec = useMemo(() => {
     if (!parsed?.intraday) return null
+    const { referenceClose, referenceSource } = parsed.intraday
     return {
       symbol: parsed.symbol,
       exchange: parsed.exchange,
@@ -569,9 +524,11 @@ export function InstrumentCard({ spec, title, source, className }: InstrumentCar
       timezone: parsed.timezone,
       bars: parsed.intraday.bars,
       indicators: [],
-      ...(parsed.quote.prevClose
-        ? { reference_close: parsed.quote.prevClose, reference_source: 'previous_close' }
-        : {}),
+      ...(referenceClose !== undefined
+        ? { reference_close: referenceClose, reference_source: referenceSource }
+        : parsed.quote.prevClose
+          ? { reference_close: parsed.quote.prevClose, reference_source: 'previous_close' }
+          : {}),
     }
   }, [parsed])
 
@@ -801,8 +758,8 @@ export function InstrumentCard({ spec, title, source, className }: InstrumentCar
             className={cn(
               'rounded-md border px-2.5 py-2',
               pnlTone === 'down'
-                ? 'border-red-500/40 bg-red-500/5'
-                : 'border-emerald-500/40 bg-emerald-500/5'
+                ? 'border-[#d42f34]/40 bg-[#d42f34]/5 dark:border-[#f0525f]/40 dark:bg-[#f0525f]/5'
+                : 'border-[#00855d]/40 bg-[#00855d]/5 dark:border-[#14b887]/40 dark:bg-[#14b887]/5'
             )}
           >
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">

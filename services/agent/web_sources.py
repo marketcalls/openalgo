@@ -26,7 +26,6 @@ from __future__ import annotations
 import ipaddress
 import os
 import re
-import threading
 import unicodedata
 from collections.abc import Iterable
 from typing import Any
@@ -35,6 +34,7 @@ from urllib.parse import urlsplit
 from flask import has_request_context, request
 
 from services.agent.tools import context_value
+from utils import real_threading
 
 __all__ = [
     "KEY",
@@ -212,15 +212,14 @@ class WebPageLog:
 
     def __init__(self) -> None:
         self._keys: set[str] = set()
-        self._lock = threading.Lock()
+        self._lock = real_threading.Lock()
 
     def note(self, urls: Iterable[object]) -> None:
         """Record each citable URL in ``urls``, minus its fragment."""
         keys = [
             citation_key(exact)
             for url in urls
-            if isinstance(url, str)
-            and citable(exact := url.strip().split("#", 1)[0]) is None
+            if isinstance(url, str) and citable(exact := url.strip().split("#", 1)[0]) is None
         ]
         with self._lock:
             for key in keys:

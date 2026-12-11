@@ -381,9 +381,11 @@ describe('CandleViz colour by return', () => {
     expect(style.bottomColor).toBe(RETURN_COLORS.light.down)
   })
 
-  it('leaves candles coloured bar by bar', async () => {
+  it('leaves candles coloured bar by bar, and says so', async () => {
     const style = await priceStyle({ ...INTRADAY, chart_type: 'candlestick', reference_close: 1 })
     expect(style).toEqual({})
+    expect(screen.getByText('Coloured bar by bar')).toBeInTheDocument()
+    expect(screen.queryByText(/against the/)).toBeNull()
   })
 
   it('flips the colour in place when a live price crosses the reference', async () => {

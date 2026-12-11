@@ -63,10 +63,10 @@ interface BoundaryState {
   seen: string
 }
 
-/** Keep a render failure inside the view that caused it; a longer program retries. */
-export const VIEW_FAILED = 'This view could not be drawn. Ask again to redraw it.'
+const VIEW_FAILED = 'This view could not be drawn. Ask again to redraw it.'
 
-class OpenUiBoundary extends Component<BoundaryProps, BoundaryState> {
+/** Keep a render failure inside the view that caused it; a longer program retries. */
+export class OpenUiBoundary extends Component<BoundaryProps, BoundaryState> {
   state: BoundaryState = { failed: false, seen: '' }
 
   static getDerivedStateFromError(): Partial<BoundaryState> {
@@ -88,9 +88,7 @@ class OpenUiBoundary extends Component<BoundaryProps, BoundaryState> {
   render() {
     if (!this.state.failed) return this.props.children
     return (
-      <p role="status" className="text-xs text-muted-foreground">
-        {VIEW_FAILED}
-      </p>
+      <output className="block text-xs text-muted-foreground">{VIEW_FAILED}</output>
     )
   }
 }
@@ -105,13 +103,11 @@ class OpenUiBoundary extends Component<BoundaryProps, BoundaryState> {
 function useKeptState(conversationId: number | null, view: string, writing: boolean) {
   const pending = useRef<Record<string, unknown> | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const ready = useRef(false)
-  ready.current = conversationId !== null && Boolean(view) && !writing
   const [problem, setProblem] = useState('')
 
   const flush = useCallback(() => {
     const state = pending.current
-    if (!state || !ready.current || conversationId === null) return
+    if (!state || writing || !view || conversationId === null) return
     void saveViewState(conversationId, view, state).then((outcome) => {
       if (pending.current !== state) return
       if (outcome.kept) {
@@ -122,14 +118,13 @@ function useKeptState(conversationId: number | null, view: string, writing: bool
         setProblem(outcome.message ?? 'These picks could not be kept.')
       }
     })
-  }, [conversationId, view])
+  }, [conversationId, view, writing])
 
   const flushRef = useRef(flush)
-  flushRef.current = flush
-
   useEffect(() => {
-    if (!writing) flush()
-  }, [writing, flush])
+    flushRef.current = flush
+    flush()
+  }, [flush])
 
   useEffect(
     () => () => {
@@ -149,9 +144,9 @@ function useKeptState(conversationId: number | null, view: string, writing: bool
       }
       pending.current = kept
       if (timer.current) clearTimeout(timer.current)
-      timer.current = setTimeout(flush, SAVE_DELAY_MS)
+      timer.current = setTimeout(() => flushRef.current(), SAVE_DELAY_MS)
     },
-    [flush]
+    []
   )
   return { keep, problem }
 }
@@ -269,9 +264,7 @@ export const OpenUiViz = memo(function OpenUiViz({
           </ViewScopeContext.Provider>
         </OpenUiBoundary>
         {problem ? (
-          <p role="status" className="mt-1 text-xs text-muted-foreground">
-            {problem}
-          </p>
+          <output className="mt-1 block text-xs text-muted-foreground">{problem}</output>
         ) : null}
       </div>
     </ThemeProvider>

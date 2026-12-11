@@ -48,6 +48,7 @@ from services.agent.tools.options import (  # noqa: E402
     normalise_offset,
     normalise_option_type,
 )
+from services.agent.tools.price_reference import forget_previous_closes  # noqa: E402
 from services.agent.tools.symbols import SymbolsToolkit  # noqa: E402
 
 ACCEPTED = ["1m", "5m", "15m", "1h", "D", "W", "M"]
@@ -654,6 +655,12 @@ class TestAPriceChartCarriesItsReference:
     """A line or area chart is green at or above its reference and red below, so
     the spec says which price that is and where it came from."""
 
+    @pytest.fixture(autouse=True)
+    def _no_kept_closes(self):
+        forget_previous_closes()
+        yield
+        forget_previous_closes()
+
     def _bars(self, day: datetime, closes: list[float], step: timedelta) -> list[dict]:
         return [
             {
@@ -728,3 +735,153 @@ class TestAPriceChartCarriesItsReference:
         spec, _, _ = self._draw(monkeypatch, "5m", today)
 
         assert spec["reference_source"] == "first_bar"
+
+    def test_a_second_chart_of_the_same_session_reads_no_daily_candle(self, listed, monkeypatch):
+        previous = self._bars(
+            datetime(2026, 12, 9, 9, 15, tzinfo=IST), [1296.0, 1300.0], timedelta(1)
+        )
+        self._draw(monkeypatch, "5m", previous)
+        spec, asked, _ = self._draw(monkeypatch, "5m", RetryAgentRun("not read again"))
+
+        assert (spec["reference_close"], spec["reference_source"]) == (1300.0, "previous_close")
+        assert len(asked) == 1
+
+
+def _candles(day: datetime, closes: list[float], step: timedelta) -> list[dict]:
+    return [
+        {
+            "timestamp": (day + step * index).isoformat(),
+            "open": close - 0.5,
+            "high": close + 1,
+            "low": close - 1,
+            "close": close,
+            "volume": 10,
+        }
+        for index, close in enumerate(closes)
+    ]
+
+
+TWO_SESSIONS = _candles(
+    datetime(2026, 12, 10, 9, 15, tzinfo=IST), [1290.0, 1295.0], timedelta(minutes=5)
+) + _candles(datetime(2026, 12, 11, 9, 15, tzinfo=IST), [1305.0, 1312.0], timedelta(minutes=5))
+PREVIOUS = _candles(datetime(2026, 12, 9, 9, 15, tzinfo=IST), [1296.0, 1300.0], timedelta(1))
+
+
+def _broker(asked: list[dict]):
+    def service_call(fn, *_args, **kwargs):
+        if getattr(fn, "__name__", "") == "get_intervals":
+            return {"data": {"minutes": ["5m"], "days": ["D"]}}
+        asked.append(kwargs)
+        return {"data": PREVIOUS if kwargs.get("interval") == "D" else TWO_SESSIONS}
+
+    return service_call
+
+
+class TestTheLastSessions:
+    """``sessions`` keeps the last trading sessions of the range, whatever the calendar."""
+
+    @pytest.fixture(autouse=True)
+    def _no_kept_closes(self):
+        forget_previous_closes()
+        yield
+        forget_previous_closes()
+
+    def _chart(self, monkeypatch, **args) -> dict:
+        sink = viz_sink.new_sink()
+        kit = viz.VizToolkit(ToolContext(api_key="k", extras={viz_sink.SINK_KEY: sink}))
+        monkeypatch.setattr(kit, "service_call", _broker([]))
+        kit.plot_price_chart(
+            "INFY", "NSE", interval="5m", start_date="2026-12-07", end_date="2026-12-11", **args
+        )
+        (frame,) = viz_sink.drain(sink)
+        return frame.spec
+
+    def _history(self, monkeypatch, **args) -> dict:
+        from services.agent.view_reads import unwrap
+
+        kit = market.MarketToolkit(ToolContext(api_key="k"))
+        monkeypatch.setattr(kit, "service_call", _broker([]))
+        return unwrap(
+            kit.get_history(
+                "INFY", "NSE", interval="5m", start_date="2026-12-07", end_date="2026-12-11", **args
+            )
+        )
+
+    def test_a_chart_of_one_session_draws_only_the_last_one(self, listed, monkeypatch):
+        spec = self._chart(monkeypatch, sessions=1)
+
+        assert spec["bar_count"] == 2
+        assert {
+            datetime.fromtimestamp(bar["time"], IST).date().isoformat() for bar in spec["bars"]
+        } == {"2026-12-11"}
+        assert spec["reference_close"] == 1300.0
+
+    def test_a_chart_without_sessions_draws_the_whole_range(self, listed, monkeypatch):
+        assert self._chart(monkeypatch)["bar_count"] == 4
+
+    def test_history_of_one_session_counts_and_summarises_only_that_session(
+        self, listed, monkeypatch
+    ):
+        payload = self._history(monkeypatch, sessions="1")
+
+        assert [candle["timestamp"][:10] for candle in payload["candles"]] == ["2026-12-11"] * 2
+        assert (payload["rows_total"], payload["rows_omitted"]) == (2, 0)
+        assert payload["summary"]["first_open"] == 1304.5
+
+    @pytest.mark.parametrize("sessions", [0, 61, 1.5, "two", True])
+    def test_sessions_outside_one_to_sixty_are_refused_before_the_broker_is_asked(
+        self, listed, monkeypatch, sessions
+    ):
+        asked: list[dict] = []
+        kit = market.MarketToolkit(ToolContext(api_key="k"))
+        monkeypatch.setattr(kit, "service_call", _broker(asked))
+        with pytest.raises(RetryAgentRun, match="'sessions' argument"):
+            kit.get_history("INFY", "NSE", interval="5m", sessions=sessions)
+        assert asked == []
+
+
+class TestTheInstrumentCardsStripCarriesItsReference:
+    @pytest.fixture(autouse=True)
+    def _no_kept_closes(self):
+        forget_previous_closes()
+        yield
+        forget_previous_closes()
+
+    def test_the_strip_is_measured_against_the_previous_session_close(self, monkeypatch):
+        from services.agent.tools.instrument import InstrumentToolkit
+
+        asked: list[dict] = []
+        kit = InstrumentToolkit(ToolContext(api_key="k"))
+        monkeypatch.setattr(kit, "service_call", _broker(asked))
+        notices: list[str] = []
+
+        section, reason = kit._intraday("INFY", "NSE", "5m", 1, notices)
+
+        assert reason is None and section is not None
+        assert (section["reference_close"], section["reference_source"]) == (
+            1300.0,
+            "previous_close",
+        )
+        assert section["bar_count"] == 2
+        assert asked[-1]["end_date"] == "2026-12-10"
+        assert notices == []
+
+    def test_an_unreadable_previous_close_falls_back_and_says_so(self, monkeypatch):
+        from services.agent.tools.instrument import InstrumentToolkit
+
+        def service_call(fn, *_args, **kwargs):
+            if getattr(fn, "__name__", "") == "get_intervals":
+                return {"data": {"minutes": ["5m"], "days": ["D"]}}
+            if kwargs.get("interval") == "D":
+                raise RetryAgentRun("the broker is busy")
+            return {"data": TWO_SESSIONS}
+
+        kit = InstrumentToolkit(ToolContext(api_key="k"))
+        monkeypatch.setattr(kit, "service_call", service_call)
+        notices: list[str] = []
+
+        section, _ = kit._intraday("INFY", "NSE", "5m", 1, notices)
+
+        assert section is not None
+        assert (section["reference_close"], section["reference_source"]) == (1305.0, "first_bar")
+        assert any("previous session's close could not be read" in notice for notice in notices)

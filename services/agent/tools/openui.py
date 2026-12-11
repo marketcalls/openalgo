@@ -229,7 +229,7 @@ def _check_element_literals(program: openui_lang.Program) -> None:
             entries = dict(node.entries)
             if "typeName" in entries or _constant(entries.get("type")) == "element":
                 _refuse(
-                    "it writes a component as an object literal, {type: \"element\", "
+                    'it writes a component as an object literal, {type: "element", '
                     "typeName: ...}, which would draw it past the checks a component gets",
                     'Call the component by its name instead, e.g. WebSources([{url: "...", '
                     'title: "..."}]) or Text("...").',

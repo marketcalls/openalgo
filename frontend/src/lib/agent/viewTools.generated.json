@@ -118,7 +118,7 @@
     {
       "name": "history",
       "label": "Candles",
-      "description": "Historical candles, newest last, at most 200 rows.",
+      "description": "Historical candles, oldest first: up to 200 of the newest, fewer when they would not fit the answer's size budget.",
       "served": "server",
       "subject": [
         "symbol",
@@ -146,6 +146,10 @@
           "end_date": {
             "type": "string",
             "description": "Last day, YYYY-MM-DD"
+          },
+          "sessions": {
+            "type": "integer",
+            "description": "Keep only the last N trading sessions of the range, 1 to 60; with the last week of dates and 1, the latest session that traded"
           }
         },
         "required": [
@@ -166,6 +170,14 @@
           },
           "interval": {
             "type": "string"
+          },
+          "reference_close": {
+            "type": "number",
+            "description": "the price a line of these candles is coloured against; intraday the previous session's close, else the first close"
+          },
+          "reference_source": {
+            "type": "string",
+            "description": "previous_close or first_bar"
           }
         }
       }
@@ -264,9 +276,15 @@
       "outputSchema": {
         "type": "object",
         "properties": {
-          "results": {
+          "matches": {
             "type": "array",
-            "description": "each {symbol, exchange, name, lotsize, expiry, strike}"
+            "description": "each {symbol, exchange, name, instrumenttype, expiry, strike, lotsize, tick_size}"
+          },
+          "total_matches": {
+            "type": "integer"
+          },
+          "returned": {
+            "type": "integer"
           }
         }
       }
@@ -297,7 +315,7 @@
           },
           "strike_count": {
             "type": "integer",
-            "description": "Strikes each side of ATM, default 10"
+            "description": "Strikes each side of ATM, default 5"
           },
           "with_greeks": {
             "type": "boolean",
@@ -392,7 +410,7 @@
           },
           "strike_count": {
             "type": "integer",
-            "description": "Strikes each side of ATM, default 10"
+            "description": "Strikes each side of ATM, default 5"
           }
         },
         "required": [
@@ -557,9 +575,15 @@
       "outputSchema": {
         "type": "object",
         "properties": {
-          "rows": {
+          "trades": {
             "type": "array",
-            "description": "each {orderid, symbol, exchange, action, quantity, average_price, timestamp}"
+            "description": "each {orderid, symbol, exchange, action, product, quantity, average_price, trade_value, timestamp}"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "mode": {
+            "type": "string"
           }
         }
       }
@@ -579,20 +603,15 @@
       "outputSchema": {
         "type": "object",
         "properties": {
-          "availablecash": {
-            "type": "number"
+          "funds": {
+            "type": "object",
+            "description": "availablecash, collateral, utiliseddebits, m2mrealized, m2munrealized, each a number or a numeric string"
           },
-          "collateral": {
-            "type": "number"
+          "mode": {
+            "type": "string"
           },
-          "utiliseddebits": {
-            "type": "number"
-          },
-          "m2mrealized": {
-            "type": "number"
-          },
-          "m2munrealized": {
-            "type": "number"
+          "currency": {
+            "type": "string"
           }
         }
       }
@@ -626,6 +645,12 @@
       "outputSchema": {
         "type": "object",
         "properties": {
+          "symbol": {
+            "type": "string"
+          },
+          "exchange": {
+            "type": "string"
+          },
           "ltp": {
             "type": "number"
           },
@@ -638,7 +663,7 @@
           "low": {
             "type": "number"
           },
-          "close": {
+          "prev_close": {
             "type": "number"
           },
           "volume": {
@@ -649,6 +674,16 @@
           },
           "change_percent": {
             "type": "number"
+          },
+          "bid": {
+            "type": "number"
+          },
+          "ask": {
+            "type": "number"
+          },
+          "as_of": {
+            "type": "number",
+            "description": "epoch milliseconds of the last tick"
           }
         }
       }
@@ -682,6 +717,12 @@
       "outputSchema": {
         "type": "object",
         "properties": {
+          "symbol": {
+            "type": "string"
+          },
+          "exchange": {
+            "type": "string"
+          },
           "ltp": {
             "type": "number"
           },
@@ -690,6 +731,10 @@
           },
           "change_percent": {
             "type": "number"
+          },
+          "as_of": {
+            "type": "number",
+            "description": "epoch milliseconds of the last tick"
           }
         }
       }
@@ -723,6 +768,15 @@
       "outputSchema": {
         "type": "object",
         "properties": {
+          "symbol": {
+            "type": "string"
+          },
+          "exchange": {
+            "type": "string"
+          },
+          "ltp": {
+            "type": "number"
+          },
           "bids": {
             "type": "array",
             "description": "each {price, quantity}"
@@ -731,14 +785,15 @@
             "type": "array",
             "description": "each {price, quantity}"
           },
-          "ltp": {
-            "type": "number"
-          },
           "totalbuyqty": {
             "type": "number"
           },
           "totalsellqty": {
             "type": "number"
+          },
+          "as_of": {
+            "type": "number",
+            "description": "epoch milliseconds of the last tick"
           }
         }
       }
@@ -784,6 +839,10 @@
               "area",
               "baseline"
             ]
+          },
+          "sessions": {
+            "type": "integer",
+            "description": "Keep only the last N trading sessions of the range, 1 to 60; with the last week of dates and 1, the latest session that traded"
           }
         },
         "required": [

@@ -113,7 +113,8 @@ from services.agent.tools.options import (
     normalise_int,
     normalise_symbol,
 )
-from services.agent.tools.price_reference import DailyReader, last_sessions, reference_close
+from services.agent.tools.price_reference import DailyReader, reference_close
+from services.agent.tools.trading_sessions import last_sessions, session_count
 from services.agent.viz_sink import emit, no_sink_message, sink_of
 from services.gex_service import get_gex_data
 from services.intervals_service import get_intervals
@@ -465,10 +466,6 @@ def _overlay_label(indicator: Mapping[str, Any]) -> str:
     """
     length = indicator.get("inputs", {}).get(_LENGTH_KEY)
     return f"{indicator['id']}({length})" if length else str(indicator["id"])
-
-
-#: Most trading sessions ``sessions`` may keep.
-MAX_CHART_SESSIONS = 60
 
 
 def _chart_type(value: Any) -> str:
@@ -838,11 +835,7 @@ class VizToolkit(OpenAlgoToolkit):
         start, end = history_range(interval, start_date, end_date)
         shape = _chart_type(chart_type)
         overlays = normalise_indicators(indicators)
-        kept_sessions = (
-            None
-            if sessions is None
-            else normalise_int(sessions, "sessions", 1, MAX_CHART_SESSIONS, None)
-        )
+        kept_sessions = session_count(sessions)
 
         response = self.service_call(
             history_service.get_history,

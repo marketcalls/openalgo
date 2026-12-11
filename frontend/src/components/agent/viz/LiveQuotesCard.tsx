@@ -44,6 +44,7 @@ import {
   Stat,
   signed,
   TONE,
+  TONE_FILL,
   toneOf,
   whole,
 } from './cards'
@@ -271,10 +272,7 @@ function Ladder({
                 <td className={cn('relative py-px text-left', TONE[tone])}>
                   <span
                     aria-hidden
-                    className={cn(
-                      'absolute inset-y-0 left-0 rounded-sm',
-                      tone === 'up' ? 'bg-emerald-500/10' : 'bg-red-500/10'
-                    )}
+                    className={cn('absolute inset-y-0 left-0 rounded-sm', TONE_FILL[tone])}
                     style={{ width: `${((row.quantity ?? 0) / largest) * 100}%` }}
                   />
                   <span className="relative">

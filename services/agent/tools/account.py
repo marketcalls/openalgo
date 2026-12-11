@@ -163,6 +163,16 @@ def _split_book(
     return [], {"data": data}, False
 
 
+#: The bot switch that governs every read of the account, whichever toolkit makes it.
+ACCOUNT_TOOLKIT = "account"
+
+
+def account_allowed(context: Any) -> bool:
+    """Whether the run's bot has its account tools on."""
+    allowed = getattr(context, "toolkits", None)
+    return allowed is None or ACCOUNT_TOOLKIT in allowed
+
+
 def looks_flat(quantity: Any) -> bool:
     """Report whether a position quantity means "no position".
 

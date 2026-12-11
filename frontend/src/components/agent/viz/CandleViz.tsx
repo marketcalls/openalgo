@@ -193,12 +193,13 @@ function changeLabel(percent: number): string {
   return `${sign}${percent.toFixed(2)}%`
 }
 
-/** What the chart's colour is measured against, in the footer's words. */
-function referenceLabel(spec: CandleChartSpec): string {
+/** How the chart is coloured, in the footer's words: by return for a line, bar by bar otherwise. */
+function colourLabel(spec: CandleChartSpec, series: string): string {
+  if (!returnStyle(series, 'up', spec.reference, false)) return 'Coloured bar by bar'
   const price = spec.reference.toLocaleString('en-IN', { maximumFractionDigits: 2 })
   return spec.referenceSource === 'previous_close'
-    ? `against the previous close ${price}`
-    : `against the first close ${price}`
+    ? `Coloured against the previous close ${price}`
+    : `Coloured against the first close ${price}`
 }
 
 /** The screen-reader description of the whole figure. */
@@ -585,7 +586,7 @@ export function CandleViz({
             </span>
           )}
           {overlayText && <span className="truncate">{overlayText}</span>}
-          <span>Coloured {referenceLabel(chartSpec)}</span>
+          <span>{colourLabel(chartSpec, chartSpec.chartType)}</span>
         </div>
       )}
 

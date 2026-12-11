@@ -5074,7 +5074,6 @@ class _TurnRecorder:
         self.tools = []
         self.notices = []
         self._viz = []
-        self._views = 0
         self._usage = None
         self._open = {}
         self._calls = {}

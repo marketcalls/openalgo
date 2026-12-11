@@ -545,13 +545,14 @@ class _Parser:
 
     def nested(self, parse: Callable[..., Node], *args: Any) -> Node:
         """``parse(*args)`` one level deeper, refusing past :data:`MAX_DEPTH`."""
-        self.level += 1
+        outer = self.level
+        if outer >= MAX_DEPTH:
+            raise _TooDeep
+        self.level = outer + 1
         try:
-            if self.level > MAX_DEPTH:
-                raise _TooDeep
             return parse(*args)
         finally:
-            self.level -= 1
+            self.level = outer
 
     def peek(self, offset: int = 0) -> Token | None:
         index = self.pos + offset
@@ -613,9 +614,7 @@ class _Parser:
         token = self.peek()
         if token is None or token.kind != "op":
             return None
-        return next(
-            (level for level, ops in enumerate(self._LEVELS) if token.value in ops), None
-        )
+        return next((level for level, ops in enumerate(self._LEVELS) if token.value in ops), None)
 
     def binary(self, lowest: int) -> Node:
         """Operators at ``lowest`` precedence or tighter, left to right."""

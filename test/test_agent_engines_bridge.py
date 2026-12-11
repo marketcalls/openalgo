@@ -24,7 +24,7 @@ import pytest
 from agent_connector_fakes import connector
 from agent_engines_harness import PICTURE, drawing_toolkit, wait_until
 
-from services.agent import prompts
+from services.agent import prompts, web_sources
 from services.agent.tools import TOOLKITS, ToolContext, agno_available, engine_keys
 
 requires_agno = pytest.mark.skipif(not agno_available(), reason="the agno package is not installed")
@@ -251,6 +251,13 @@ def test_a_call_after_the_turn_closed_is_refused(bridge, quotes):
         assert _raw_hello(session.port, token) == b""
     finally:
         client.close()
+
+
+def test_the_turns_page_record_is_noted_into_even_while_it_is_empty(bridge):
+    pages = web_sources.WebPageLog()
+    with bridge.open_session(_context(extras={web_sources.KEY: pages})) as session:
+        session.note_web(["https://www.nseindia.com/resources/exchange-communication-circulars"])
+    assert pages.has("https://www.nseindia.com/resources/exchange-communication-circulars")
 
 
 def _agno_functions(context):

@@ -29,6 +29,7 @@ import {
 } from '@openuidev/react-lang'
 import { z } from 'zod/v4'
 import { IndianFormat, indianTable } from './viewFormat.ts'
+import { VIEW_ICON_NAMES } from './viewIconNames.ts'
 
 /** Components of the Intelligent UI library a view never has. */
 export const REMOVED_COMPONENTS: readonly string[] = ['HtmlView', 'Image', 'YouTube', 'Link']
@@ -79,7 +80,7 @@ const leg = z.object({
   quantity: z.number().optional(),
 })
 
-/** Fills the order form the instrument card's Buy and Sell use; never places an order. */
+/** Puts an order request in the composer, as the instrument card's Buy and Sell do; never places an order. */
 export const FillOrderTicket = defineAction({
   name: 'FillOrderTicket',
   description:
@@ -299,6 +300,7 @@ export const AGENT_UI_RULES: readonly string[] = [
 const RULE_REWRITES: ReadonlyArray<[RegExp, string]> = [
   [/^Use Image only\b.*$/s, ''],
   [/^A photo beside text is a media row\b.*$/s, ''],
+  [/ For example: c = Card\(.*$/s, ''],
   [/ and the same Image aspect ratio/g, ''],
   [/; HtmlView only for a game or animation that needs a loop/g, ''],
   [/ A photo shows what a thing looks like;[^.]*\./g, ''],
@@ -334,6 +336,12 @@ title = Title("NIFTY", "lg")
 range = SegmentedControl($period, ["1D", "5D", "1M", "3M", "1Y"])
 kind = SegmentedControl($kind, ["line", "area", "candlestick"])
 chart = Candlestick("NIFTY", "NSE_INDEX", "D", $period, $kind)`,
+  `A trend table: one history read per row, each line against its reference:
+
+root = Col([Title("Banks today", "lg"), table])
+a = Query("history", {symbol: "HDFCBANK", exchange: "NSE", interval: "5m", sessions: 1}, {})
+b = Query("history", {symbol: "ICICIBANK", exchange: "NSE", interval: "5m", sessions: 1}, {})
+table = Table(["Symbol", "Today"], [["HDFCBANK", Sparkline(a.candles.close, a.reference_close)], ["ICICIBANK", Sparkline(b.candles.close, b.reference_close)]])`,
   `Open positions with a total and a table:
 
 root = Col([title, total, Card([table])])
@@ -351,7 +359,7 @@ body = $part == "live" ? LiveCombo("NIFTY", "straddle") : chainTable
 chain = Query("option_chain", {underlying: "NIFTY", exchange: "NSE_INDEX", expiry_date: "30-DEC-26", strike_count: 5}, {})
 chainTable = Table(["Strike", "Call OI", "Put OI"], @Each(chain.chain, "r", [r.strike, r.ce.oi, r.pe.oi]))
 call = Query("symbol_search", {query: "NIFTY30DEC2624000CE", exchange: "NFO"}, {})
-buy = Button("Buy 1 lot of the call", @FillOrderTicket("NIFTY30DEC2624000CE", "NFO", "BUY", call.results[0].lotsize), "outline")`,
+buy = Button("Buy 1 lot of the call", @FillOrderTicket("NIFTY30DEC2624000CE", "NFO", "BUY", call.matches[0].lotsize), "outline")`,
   `A connector tool set to Allow:
 
 root = Col([Title("Top gainers", "lg"), Caption("From the screener connector"), table])
@@ -458,6 +466,10 @@ const REWRITES: ReadonlyArray<[RegExp, string]> = [
   [/, forms for input/g, ''],
   [/\(e\.g\. 30 for auto-refresh every 30s\)/g, ''],
   [/, @OpenUrl/g, ''],
+  [
+    /Lucide icon by name, e\.g\. "map-pin"\./,
+    `Icon by name, one of: ${VIEW_ICON_NAMES.join(', ')}. Any other name draws a dot.`,
+  ],
   [/; prefer references for better streaming/g, ''],
   [/ \(for optimal streaming\)/g, ''],
   [/\]\), "secondary"\)/g, ']), "outline")'],

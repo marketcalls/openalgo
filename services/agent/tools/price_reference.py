@@ -1,4 +1,4 @@
-"""The price a chart of one instrument is coloured against, and its last sessions.
+"""The price a chart of one instrument is coloured against.
 
 A line, area or baseline chart is green at or above its reference and red
 below it. The price chart, the ``history`` read a view draws and the instrument
@@ -20,14 +20,14 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
-from typing import Any, TypeVar
+from datetime import date, timedelta
+from typing import Any
 
 from agno.exceptions import RetryAgentRun
 
 from services import history_service
-from services.agent.tools.base import as_number
-from services.agent.tools.market import IST, candle_columns, chart_bars
+from services.agent.tools.market import candle_columns, chart_bars
+from services.agent.tools.trading_sessions import session_of
 from utils.thread_safe_cache import LockedTTLCache
 
 __all__ = [
@@ -37,9 +37,7 @@ __all__ = [
     "DailyReader",
     "forget_previous_closes",
     "is_intraday",
-    "last_sessions",
     "reference_close",
-    "session_of",
 ]
 
 REFERENCE_PREVIOUS_CLOSE = "previous_close"
@@ -58,8 +56,6 @@ _PREVIOUS_CLOSE_TTL_S = 6 * 3600.0
 
 _previous_closes: LockedTTLCache = LockedTTLCache(maxsize=512, ttl=_PREVIOUS_CLOSE_TTL_S)
 
-Item = TypeVar("Item")
-
 
 def forget_previous_closes() -> None:
     """Drop every kept previous-session close."""
@@ -69,36 +65,6 @@ def forget_previous_closes() -> None:
 def is_intraday(interval: str) -> bool:
     """Whether ``interval`` is seconds, minutes or hours."""
     return bool(_INTRADAY.fullmatch(interval))
-
-
-def session_of(seconds: Any) -> date | None:
-    """The IST trading date of a bar time in UTC epoch seconds, or None when unusable."""
-    number = as_number(seconds)
-    if number is None:
-        return None
-    try:
-        return datetime.fromtimestamp(number, IST).date()
-    except (OSError, OverflowError, ValueError):
-        return None
-
-
-def last_sessions(
-    items: Sequence[Item], count: int, seconds_of: Callable[[Item], Any]
-) -> list[Item]:
-    """The items of the last ``count`` IST sessions among them, in their order.
-
-    Args:
-        items: Bars or candle rows, oldest first.
-        count: How many sessions to keep, at least one.
-        seconds_of: The UTC epoch seconds of one item.
-
-    Returns:
-        The kept items. One whose time is unusable belongs to no session and
-        is dropped.
-    """
-    days = [session_of(seconds_of(item)) for item in items]
-    kept = sorted({day for day in days if day is not None})[-count:]
-    return [item for item, day in zip(items, days, strict=True) if day is not None and day in kept]
 
 
 @dataclass(frozen=True)
