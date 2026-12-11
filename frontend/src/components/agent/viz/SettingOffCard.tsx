@@ -20,9 +20,7 @@ function text(spec: Record<string, unknown>, key: string): string | null {
 
 /** Only a page of the agent's own settings is linked: the card never leaves this app. */
 function isAgentPage(path: string): boolean {
-  return /^\/agent(?:\/config\/[a-z-]+|\?(?:bot=\d+&)?settings=(?:details|tools|connectors))$/.test(
-    path
-  )
+  return /^\/agent(?:\/config\/[a-z-]+|\?(?:bot=\d+&)?settings=(?:details|tools))$/.test(path)
 }
 
 /**

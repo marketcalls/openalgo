@@ -497,6 +497,19 @@ class TestFirstCall:
 
         assert turn.steps == [(GREY, tool), (GREEN, tool), (RED, tool)]
 
+    @pytest.mark.parametrize("kind", ["api", "codex"])
+    def test_an_empty_guess_runs_nothing_even_when_every_argument_is_optional(
+        self, request: pytest.FixtureRequest, chat: int, kind: str
+    ) -> None:
+        made = _model(kind, chat, request)
+        try:
+            turn = made.turn([("plot_payoff", {})])
+        finally:
+            made.close()
+
+        assert turn.steps == [(GREY, "plot_payoff")]
+        assert turn.cards == []
+
     def test_the_schema_answer_teaches_the_call_and_runs_nothing(self, chat: int) -> None:
         engine = ClaudeChat(chat)
         try:
@@ -614,6 +627,22 @@ def asked_engine(context: ToolContext) -> Asked:
 ORDER_TOOLS = {"place_order", "modify_order", "cancel_order", "close_position"}
 
 
+class Silent:
+    """A chat app that is never written to while a turn is read."""
+
+    def say(self, text: str) -> None:
+        raise AssertionError(text)
+
+    def working(self) -> None:
+        pass
+
+    def ask(self, text: str, token: str, can_approve: bool) -> None:
+        raise AssertionError(text)
+
+    def show(self, media: Any) -> bool:
+        raise AssertionError(media)
+
+
 class TestSwitchOff:
     @pytest.mark.parametrize("kind", ["api", "engine", "trading_panel"])
     def test_trading_off_names_the_platform_switch_and_changes_nothing(
@@ -675,7 +704,10 @@ class TestSwitchOff:
     def test_with_trading_on_no_switch_is_named_and_no_card_is_offered(
         self, chat: int, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        from services.agent.mcp import registry
+
         monkeypatch.setattr(builder.settings, "is_trading_enabled", lambda **_k: True)
+        monkeypatch.setattr(registry, "servers_for_surface", lambda _surface: ())
         context = _context(chat, trading_enabled=True)
 
         asked = asked_api(chat, context)
@@ -688,13 +720,13 @@ class TestSwitchOff:
     ) -> None:
         monkeypatch.setenv("HOST_SERVER", "https://algo.example.com")
         spec = switches.card_spec(switches.Switch.TRADING, None)
-        frames = [
+        frames: list[dict[str, Any]] = [
             {"type": "token", "delta": "Orders are off here."},
             {"type": "viz", "kind": switches.SETTING_CARD, "spec": spec, "title": "x"},
             {"type": "done"},
         ]
 
-        said = chat_bridge.read(frames, object(), chat_bridge.Turn("t", 1, False)).answer()
+        said = chat_bridge.read(frames, Silent(), chat_bridge.Turn("t", 1, False)).answer()
 
         assert said == (
             'Orders are off here.\n\nPlacing orders is off. Turn on "Let the agent place '

@@ -19,11 +19,13 @@ from typing import TYPE_CHECKING, Any
 
 from services.agent.engines.bridge_tools import (
     CORE_TOOLS,
+    NO_ARGUMENTS,
     ToolOutcome,
     asks_a_person,
     details_answer,
     prepare,
     run_function,
+    takes_arguments,
 )
 from services.agent.switches import SETTING_TOOL
 from utils import real_threading
@@ -142,11 +144,14 @@ class Directory:
         function = self._functions.get(name)
         if function is None:
             return ToolOutcome(self._unknown(name[:80]), is_error=True)
-        outcome = run_function(function, dict(arguments or {}))
+        again = f"Call call_tool again now, with name {name}"
+        given = dict(arguments or {})
+        if not given and takes_arguments(function) and self._first_sent(name):
+            return ToolOutcome(details_answer(function, NO_ARGUMENTS, again), is_error=True)
+        outcome = run_function(function, given)
         if not outcome.is_error:
             return outcome
         if outcome.names_refused and self._first_sent(name):
-            again = f"Call call_tool again now, with name {name}"
             return ToolOutcome(details_answer(function, outcome.text, again), is_error=True)
         return ToolOutcome(f"{outcome.text} {THROUGH.format(name=name)}", is_error=True)
 

@@ -63,6 +63,7 @@ class Place:
 def place(switch: Switch, bot_id: int | None = None) -> Place:
     """Where ``switch`` is; a bot's switch on the page of bot ``bot_id``."""
     bot_page = f"/agent?bot={bot_id}&settings=" if bot_id is not None else "/agent?settings="
+    bot_tools = "this bot's settings, Tools"
     return {
         Switch.TRADING: Place(
             "Placing orders",
@@ -84,14 +85,14 @@ def place(switch: Switch, bot_id: int | None = None) -> Place:
         ),
         Switch.VOICE_TRADING: Place(
             "Placing orders by voice",
-            "Voice trading",
+            "Let a spoken request reach the order tools",
             "Agent settings, Voice",
             "/agent/config/voice",
         ),
         Switch.BOT_ACCOUNT: Place(
             "Funds, positions, holdings and the order and trade books for this bot",
-            "Account",
-            "this bot's settings, Tools",
+            _toolkit_label("account"),
+            bot_tools,
             bot_page + "tools",
         ),
         Switch.CONNECTORS: Place(
@@ -102,11 +103,18 @@ def place(switch: Switch, bot_id: int | None = None) -> Place:
         ),
         Switch.BOT_CONNECTORS: Place(
             "Connectors for this bot",
-            "Connectors",
-            "this bot's settings, Connectors",
-            bot_page + "connectors",
+            _toolkit_label("mcp"),
+            bot_tools,
+            bot_page + "tools",
         ),
     }[switch]
+
+
+def _toolkit_label(key: str) -> str:
+    """A toolkit as a bot's Tools page lists it."""
+    from services.agent import tools
+
+    return next(spec.description for spec in tools.TOOLKITS if spec.key == key).rstrip(".")
 
 
 def off_for(context: Any) -> tuple[Switch, ...]:

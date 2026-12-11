@@ -41,6 +41,8 @@ arrives (every mode exits on stdin EOF, as the real CLI does):
 - ``bridge-call``: calls the mounted bridge's ``tool`` knob (``get_quote`` by
   default) with the ``args`` knob, ``calls`` times (1 by default), streaming
   each ``tool_use`` block and writing its ``tool_result``, then the happy answer
+  (the ``answer`` knob's text when set); with a ``pair`` knob, each of its
+  ``{"tool", "args"}`` in turn instead
 - ``bridge-down``: ``init`` reports the mounted server ``failed`` with no tools
 - ``bridge-stale``: calls ``mcp__<server>__<tool>`` for the ``tool`` knob
   (``web_search`` by default), a tool the mounted server does not list, as a
@@ -661,9 +663,13 @@ def bridge_calls(session: str, settings: dict, mounts: Mounts) -> None:
     if isinstance(arguments, str):
         arguments = json.loads(arguments)
     server = mounts.first_server()
-    for index in range(int(settings.get("calls", 1))):
-        tool_call(session, mounts, f"toolu_b{index + 1}", f"mcp__{server}__{tool}", arguments)
-    answer(session)
+    calls = settings.get("pair") or [{"tool": tool, "args": arguments}] * int(
+        settings.get("calls", 1)
+    )
+    for index, call in enumerate(calls):
+        qualified = f"mcp__{server}__{call['tool']}"
+        tool_call(session, mounts, f"toolu_b{index + 1}", qualified, call.get("args") or {})
+    answer(session, (str(settings["answer"]),) if settings.get("answer") else ANSWER)
 
 
 def lookup(session: str, settings: dict, mounts: Mounts) -> None:

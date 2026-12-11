@@ -1143,9 +1143,11 @@ tool sent by name without loading it first: in one chat Claude Code called
 another called `get_skill_reference` with `reference` for `reference_path`.
 The argument guard refuses such a call before the tool runs
 (`tool_guard.ArgumentsRefused`, `names_only` when only argument names were
-wrong: required ones missing, or ones the tool does not take). The bridge
-answers the first such refusal of a tool whose schema the engine was not sent
-with that schema instead (`bridge_tools.details_answer`: the refusal, the
+wrong: required ones missing, or ones the tool does not take), and a call with
+no arguments to a tool that takes some is not run at all, even when every
+argument is optional (`BridgeTools.guessed`). The bridge answers the first
+such call of a tool whose schema the engine was not sent with that schema
+instead (`bridge_tools.details_answer`: the refusal, the
 description, the parameters and "Nothing ran. Call it again now"), still as an
 error, so nothing runs and the model calls again at once. The stream reader
 marks that step `loaded` (`ToolEnd.loaded`) when its result is such an answer,

@@ -62,6 +62,7 @@ from services.agent.engines import approvals
 from services.agent.engines.approvals import RequestKind, Source
 from services.agent.engines.bridge_tools import (
     ALWAYS_LOAD_META,
+    NO_ARGUMENTS,
     TOOL_FAILED,
     BridgeTools,
     ExtraTool,
@@ -438,11 +439,15 @@ class BridgeSession:
         if self.closed:
             return ToolOutcome(CLOSED_TEXT.format(name=call.tool), is_error=True)
         _call_hook(self._hooks.on_call_start, call)
-        try:
-            outcome = self._tools.run(call.tool, dict(call.arguments))
-        finally:
-            frames = self._sink.take_own()
-        outcome = self._details_for_a_guess(call.tool, outcome)
+        outcome = self._unrun_guess(call)
+        frames: list[Frame] = []
+        if outcome is None:
+            try:
+                outcome = self._tools.run(call.tool, dict(call.arguments))
+            finally:
+                frames = self._sink.take_own()
+            if outcome.names_refused and self._first_details(call.tool):
+                outcome = self._tools.details(call.tool, outcome.text) or outcome
         if frames and not outcome.is_error:
             finished = _CallFrames(call.tool, _arguments_key(call.arguments), tuple(frames))
             with _lock:
@@ -450,18 +455,24 @@ class BridgeSession:
         _call_hook(self._hooks.on_call_end, call, outcome)
         return outcome
 
-    def _details_for_a_guess(self, tool: str, outcome: ToolOutcome) -> ToolOutcome:
-        """``outcome``, or the tool's schema (``BridgeTools.details``) when the call
-        guessed argument names for a tool whose schema the engine was not sent, the
-        first time this session refuses one."""
-        if not outcome.names_refused or tool not in self._unsent:
-            return outcome
+    def _unrun_guess(self, call: BridgeCall) -> ToolOutcome | None:
+        """The tool's schema, not run, for a call with no arguments to a tool that
+        takes some and whose schema the engine was not sent."""
+        if not self._tools.guessed(call.tool, call.arguments):
+            return None
+        if not self._first_details(call.tool):
+            return None
+        return self._tools.details(call.tool, NO_ARGUMENTS)
+
+    def _first_details(self, tool: str) -> bool:
+        """Whether ``tool``'s schema answers a guess at it: the engine was not sent
+        it, and this session has not answered one yet. Marks it answered."""
+        if tool not in self._unsent:
+            return False
         with _lock:
             first = tool not in self._detailed
             self._detailed.add(tool)
-        if not first:
-            return outcome
-        return self._tools.details(tool, outcome.text) or outcome
+        return first
 
     def _matches(self, token: bytes) -> bool:
         return hmac.compare_digest(self._token, token)

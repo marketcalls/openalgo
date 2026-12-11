@@ -532,6 +532,22 @@ describe('AgentChat with bots', () => {
     expect(screen.queryByRole('region', { name: 'Options desk' })).toBeNull()
   })
 
+  it("opens the bot's panel at the switch a settings card names, then leaves the address", async () => {
+    renderAt('/agent?bot=7&settings=details')
+
+    const panel = await screen.findByRole('complementary', { name: 'Options desk' })
+    expect(within(panel).getByText('May place orders')).toBeInTheDocument()
+    await waitFor(() => expect(address()).toHaveTextContent(/^\/agent\?bot=7$/))
+  })
+
+  it("opens the bot's Tools page for a card about its tools", async () => {
+    renderAt('/agent?bot=7&settings=tools')
+
+    const panel = await screen.findByRole('complementary', { name: 'Options desk' })
+    expect(within(panel).getByRole('heading', { level: 3, name: 'Tools' })).toBeInTheDocument()
+    await waitFor(() => expect(address()).toHaveTextContent(/^\/agent\?bot=7$/))
+  })
+
   it("opens the chat's bot from the header, and closes it from there too", async () => {
     const user = userEvent.setup()
     renderAt('/agent?bot=7')

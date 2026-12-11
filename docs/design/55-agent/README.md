@@ -1211,8 +1211,10 @@ surface the tools outside a core are reached by name
   chat marks the step failed. Their schemas are set whole: agno 3.0.5 derives
   `dict[str, Any]` as an object whose every value must be an empty object.
 - *A guess is not a failure.* A `call_tool` refused for its argument names
-  (`ToolOutcome.names_refused`) to a tool `describe_tools` has not answered
-  this turn answers with that tool's schema (`bridge_tools.details_answer`),
+  (`ToolOutcome.names_refused`), or sent with no arguments to a tool that
+  takes some (not run, even when every argument is optional), to a tool
+  `describe_tools` has not answered this turn answers with that tool's schema
+  (`bridge_tools.details_answer`),
   once a tool a turn, and the step shows grey, "Loaded the tool's details"
   (`ToolEnd.loaded`), not red. Nothing runs. A second wrong call, a wrong
   value, or a wrong call after `describe_tools` stays red. The options tools an
@@ -1596,7 +1598,7 @@ and where it is, and the model can show a card whose button opens that page
 | `voice_trading` | voice may not place orders | `/agent/config/voice` |
 | `bot_account` | the bot's tools leave out the account tools | the bot's settings, Tools |
 | `connectors` | connectors are off and the trader has one set up | `/agent/config/connectors` |
-| `bot_connectors` | the bot's tools leave out connectors | the bot's settings, Connectors |
+| `bot_connectors` | the bot's tools leave out connectors | the bot's settings, Tools |
 
 - *Which are off.* `switches.off_for` reads the platform switches fresh, fail
   closed, and adds the ones the turn was started with
@@ -1615,7 +1617,7 @@ and where it is, and the model can show a card whose button opens that page
   is off) emits a `setting_off` view. It changes nothing. The card in the chat
   says what is off and which switch turns it on, and its button opens the page;
   a bot's switch opens the bot's settings panel over the chat on screen
-  (`?settings=details|tools|connectors`). The page draws nothing for a path
+  (`?settings=details|tools`). The page draws nothing for a path
   outside the agent settings.
 - *Chat apps.* Telegram and WhatsApp get the card as one line with the
   absolute link (`switches.chat_app_line`, rooted at `HOST_SERVER`), after the
