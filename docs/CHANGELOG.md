@@ -6,7 +6,7 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
-## [Unreleased]
+## [2.0.4.3] - not yet released
 
 ### Agent: describe a strategy and the agent backtests it on your data
 
@@ -42,6 +42,8 @@ fix, live in [docs/releases](releases/).
 - **Code routines hold to their memory cap on Windows at once.** A routine's
   Python that asks for more memory than its cap in one go now gets a
   `MemoryError` straight away, instead of using it until the next check.
+
+## [Unreleased]
 
 ### Agent: skills, automations, alerts and chat links switch on and off per bot, and skills start off
 

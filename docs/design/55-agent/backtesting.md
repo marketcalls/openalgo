@@ -7,6 +7,8 @@ sandbox, shows a result card and explains the result in plain language. It
 works the same on every model kind (API models, Claude Code, Codex) and in the
 `/trading` Assistant panel.
 
+It ships in 2.0.4.3.
+
 ## What the trader sees
 
 1. The agent states the settings it chose (symbol, exchange, timeframe,

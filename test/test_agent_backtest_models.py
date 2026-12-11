@@ -31,7 +31,7 @@ from services import history_service
 from services.agent import bots, builder, tool_directory, viz_sink
 from services.agent.backtest import card, store
 from services.agent.frames import Viz
-from services.agent.tools import ToolContext, agno_available
+from services.agent.tools import SURFACE_CHART, ToolContext, agno_available
 
 pytestmark = pytest.mark.skipif(not agno_available(), reason="the agno package is not installed")
 
@@ -280,3 +280,29 @@ def test_every_model_fixes_its_first_error_draws_one_card_and_reports_only_the_r
     )
     kept = store.runs(USER)
     assert len(kept) == 2
+
+
+@pytest.mark.parametrize("kind", ["api", "claude_code", "codex"])
+def test_the_trading_panel_offers_backtesting_only_with_the_built_in_bots_switch(
+    chat: int, kind: str
+) -> None:
+    from services.agent.engines import bridge_tools
+
+    def offered() -> set[str]:
+        asked = ToolContext(
+            api_key="k",
+            conversation_id=chat,
+            user_id=USER,
+            web_search_enabled=False,
+            surface=SURFACE_CHART,
+        )
+        scoped = bots.scoped(asked, bots.builtin())
+        if kind == "api":
+            sent = tool_directory.as_sent(SURFACE_CHART, builder.run_toolkits(scoped))
+            return {name for kit in sent for name in kit.functions}
+        tools = bridge_tools.engine_tools(scoped, (), approvals=True)
+        return {entry["name"] for entry in tools.listing(defer=kind == "claude_code")}
+
+    assert {"run_backtest", "indicator_help"} <= offered()
+    bots.set_skills(None, USER, [])
+    assert not {"run_backtest", "indicator_help"} & offered()

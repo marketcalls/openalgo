@@ -13,6 +13,7 @@ import ast
 import sys
 import warnings
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -422,11 +423,11 @@ def test_the_allowed_node_types_are_the_reviewed_ones() -> None:
 
 def _every_node_type() -> list[type[ast.AST]]:
     found: list[type[ast.AST]] = []
-    waiting: list[type] = [ast.AST]
+    waiting: list[type[ast.AST]] = [ast.AST]
     while waiting:
         kind = waiting.pop()
         waiting.extend(kind.__subclasses__())
-        if kind is not ast.AST and kind.__module__ == "ast" and kind._fields is not None:
+        if kind is not ast.AST and kind.__module__ == "ast":
             found.append(kind)
     return found
 
@@ -444,7 +445,7 @@ def test_every_node_type_off_the_allowlist_is_refused_wherever_it_stands() -> No
                 continue
             if type(node) is not kind:
                 continue
-            tree = ast.Module(body=[ast.Expr(value=node)], type_ignores=[])
+            tree = ast.Module(body=[ast.Expr(value=cast(ast.expr, node))], type_ignores=[])
             if not check.refused_in(tree):
                 let_through.append(kind.__name__)
 
