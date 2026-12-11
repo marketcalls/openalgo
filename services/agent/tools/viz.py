@@ -758,32 +758,24 @@ class VizToolkit(OpenAlgoToolkit):
         indicators: list[str | dict] | str | None = None,
         source: str = "api",
     ) -> str:
-        """Draw a price chart of one instrument whenever the operator asks to see,
-        plot or chart a price, trend, range or pattern. The candles come from the
-        ``get_history`` service and you get a one line summary with the open, close,
-        high, low and change, so do not follow it with ``get_history`` for the same
-        range.
+        """Draw a price chart of one instrument whenever a price, trend or range
+        should be seen, with a one line summary (open, close, high, low, change), so
+        no ``get_history`` call is needed for the same range.
 
         Args:
-            symbol: OpenAlgo symbol in capitals, such as ``INFY``, ``NIFTY`` or
-                ``BANKNIFTY24APR24FUT``.
-            exchange: NSE, BSE, NFO, BFO, CDS, BCD, MCX, NCDEX, NCO, CRYPTO,
-                NSE_INDEX or BSE_INDEX.
-            interval: Candle size, ``D`` by default; ``get_intervals`` lists them.
-                ``1m`` is a minute, ``M`` a month.
-            start_date: First day, ``YYYY-MM-DD`` in IST; empty for about the last
-                100 candles.
-            end_date: Last day, ``YYYY-MM-DD`` in IST; today by default.
-            chart_type: ``candlestick`` (default), ``hollow-candle``, ``bar``,
-                ``high-low``, ``line``, ``step``, ``area``, ``baseline`` or
-                ``heikin-ashi``; ``line`` or ``area`` for a long daily range.
-            indicators: At most six: strings such as ``["ema:20", "rsi:14"]`` or
-                objects such as ``[{"id": "supertrend", "inputs": {"length": 10}}]``,
-                with the chart's ids (``sma``, ``ema``, ``vwap``, ``bollinger``,
-                ``supertrend``, ``rsi``, ``macd``, ``atr`` and the rest). Leave it
-                out for price alone.
-            source: ``api`` (default) asks the broker; ``db`` reads the local
-                Historify store.
+            symbol: Symbol in capitals, such as INFY, NIFTY or BANKNIFTY24APR24FUT.
+            exchange: Its exchange, such as NSE, BSE, NFO, MCX, CDS, CRYPTO or
+                NSE_INDEX.
+            interval: Candle size, D by default; ``get_intervals`` lists them (1m
+                is a minute, M a month).
+            start_date: First day, YYYY-MM-DD in IST; empty for about 100 candles.
+            end_date: Last day, YYYY-MM-DD in IST; today by default.
+            chart_type: candlestick (default), hollow-candle, bar, high-low, line,
+                step, area, baseline or heikin-ashi.
+            indicators: At most six, such as ["ema:20", "rsi:14"] or
+                [{"id": "supertrend", "inputs": {"length": 10}}].
+            source: api (default) asks the broker; db reads the local Historify
+                store.
 
         Returns:
             One line confirming what was drawn, with the range summary. The
@@ -900,10 +892,10 @@ class VizToolkit(OpenAlgoToolkit):
         for any question about OI, max OI strikes, PCR or where an expiry may land.
 
         Args:
-            underlying: Underlying symbol such as ``NIFTY`` or ``RELIANCE``.
-            exchange: The underlying's exchange: ``NSE_INDEX``, ``BSE_INDEX``,
-                ``NSE``, ``BSE`` or ``MCX``; ``NFO`` and ``BFO`` are mapped back.
-            expiry_date: DDMMMYY such as ``28NOV25``; look it up, never guess.
+            underlying: Such as NIFTY or RELIANCE.
+            exchange: The underlying's exchange, such as NSE_INDEX, NSE or MCX; NFO
+                and BFO are mapped back.
+            expiry_date: DDMMMYY such as 28NOV25; look it up, never guess.
             strike_count: Strikes each side of ATM, 15 by default, at most 100.
 
         Returns:

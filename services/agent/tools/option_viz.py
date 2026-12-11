@@ -1146,28 +1146,24 @@ class OptionVizToolkit(OpenAlgoToolkit):
         days: int = DEFAULT_PREMIUM_DAYS,
         indicators: list[str | dict] | dict | str | None = None,
     ) -> str:
-        """Chart the combined premium of option legs over time, as a line: never
-        ask for or describe a combined candle. Without ``legs`` it is the rolling ATM
-        straddle of ``underlying``, its strike following spot: the volatility view,
-        what "the NIFTY straddle today" means. With ``legs`` it is those contracts
-        summed, strikes fixed. Say which one you drew.
+        """Chart the combined premium of option legs over time as a line; never
+        ask for or describe a combined candle. Without ``legs``: the rolling ATM
+        straddle of ``underlying``, its strike following spot. With ``legs``: those
+        contracts summed, strikes fixed. Say which you drew.
 
         Args:
-            underlying: The underlying, such as ``NIFTY``: needed without ``legs``,
-                and expands a shorthand leg such as ``23850CE``.
-            exchange: The underlying's exchange; leave it empty to look it up.
-            expiry_date: DDMMMYY, ``current_week``, ``next_week``,
-                ``current_month`` or ``next_month``; empty for the nearest. Only the
-                rolling series uses it.
-            legs: At most eight contracts: symbols such as
-                ``"NIFTY08SEP2623850CE"``, the shorthand ``"23850CE"`` with
-                ``underlying`` and ``expiry_date``, or objects such as
-                ``{"symbol": "NIFTY08SEP2623850CE", "side": "SELL", "lots": 1}``. A
-                sold leg is subtracted.
-            interval: Candle size, ``5m`` by default; ``get_intervals`` lists them.
-            days: Recent sessions to span, 1 to 5; 1 by default.
-            indicators: At most six studies of the combined line, such as
-                ``["supertrend", "ema:20"]``.
+            underlying: Such as NIFTY: needed without ``legs``, and expands a
+                shorthand leg such as "23850CE".
+            exchange: The underlying's exchange; empty to look it up.
+            expiry_date: DDMMMYY, current_week, next_week, current_month or
+                next_month; empty for the nearest.
+            legs: At most eight: symbols such as "NIFTY08SEP2623850CE", the
+                shorthand "23850CE", or objects such as {"symbol": ..., "side":
+                "SELL", "lots": 1}. A sold leg is subtracted.
+            interval: Candle size, 5m by default.
+            days: Recent sessions to span, 1 to 5.
+            indicators: At most six studies of the line, such as
+                ["supertrend", "ema:20"].
 
         Returns:
             One line naming which series was drawn, the last combined value and
@@ -1476,24 +1472,20 @@ class OptionVizToolkit(OpenAlgoToolkit):
         expiry_date: str = "",
         include_open_positions: bool = False,
     ) -> str:
-        """Draw the payoff diagram of an option structure at expiry: what it makes or
-        loses, its breakevens, its maximum profit and loss. Never describe or draw a
-        payoff in text. Name the contracts in ``legs``, set
-        ``include_open_positions`` for the open positions ("what is my payoff"), or
-        both. Every number on the curve is fetched here; you supply only which
-        contracts, which side and how many.
+        """Draw an option structure's payoff at expiry: profit and loss, breakevens,
+        maximum profit and loss. Never describe or draw a payoff in text. Name contracts
+        in ``legs``, set ``include_open_positions`` for the open positions, or both.
+        Every number on the curve is fetched here; you supply only which contracts,
+        which side and how many.
 
         Args:
-            legs: At most eight contracts: symbols such as ``"NIFTY08SEP2623850CE"``
-                or ``"NFO:NIFTY08SEP2623850CE"``, the shorthand ``"23850CE"`` with
-                ``underlying`` and ``expiry_date``, or objects such as
-                ``{"symbol": "NIFTY08SEP2623850CE", "side": "SELL", "lots": 2}``
-                (BUY and 1 lot by default; a ``quantity`` in units is converted). A
-                contract not in the instrument master is refused.
+            legs: At most eight: symbols such as "NIFTY08SEP2623850CE", the shorthand
+                "23850CE" with ``underlying`` and ``expiry_date``, or objects such as
+                {"symbol": "NIFTY08SEP2623850CE", "side": "SELL", "lots": 2} (BUY and
+                1 lot by default). A contract not in the instrument master is refused.
             underlying: Only to expand a shorthand leg.
             expiry_date: DDMMMYY, only to expand a shorthand leg.
-            include_open_positions: True to chart the open F&O positions, alone or
-                with ``legs``.
+            include_open_positions: True to chart the open F&O positions.
 
         Returns:
             One line naming the structure, the spot it was priced against and

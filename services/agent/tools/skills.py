@@ -75,14 +75,14 @@ class SkillsToolkit(OpenAlgoToolkit):
 
     def get_skill_instructions(self, skill_name: str, offset: int = 0) -> str:
         """Read a skill's instructions before writing anything a skill in the
-        SKILLS section covers. Long ones come in pages: while ``next_offset`` is not
-        null, call again with ``offset`` set to it. ``agent_notes`` says how to do
-        each step with your own tools.
+        SKILLS section covers. Long ones come in pages: while next_offset is not null,
+        call again with offset set to it. agent_notes says how to do each step with
+        your own tools.
 
         Args:
             skill_name: A name exactly as the SKILLS section lists it, such as
-                ``openscript``.
-            offset: 0, then the ``next_offset`` the last page returned.
+                openscript.
+            offset: 0, then the next_offset the last page returned.
 
         Returns:
             JSON with ``skill``, ``content`` (this page of the instructions),
@@ -101,16 +101,15 @@ class SkillsToolkit(OpenAlgoToolkit):
         return self._paged(tool, skill, skill.instructions, offset, extra)
 
     def get_skill_reference(self, skill_name: str, reference_path: str, offset: int = 0) -> str:
-        """Read one reference page of a skill, by a path
-        ``get_skill_instructions`` listed or named. Long pages come in parts: while
-        ``next_offset`` is not null, call again with ``offset`` set to it, and read to
-        the end before relying on a table.
+        """Read one reference page of a skill, by a path get_skill_instructions
+        listed or named. Long pages come in parts: while next_offset is not null, call
+        again with offset set to it, and read to the end before relying on a table.
 
         Args:
             skill_name: A name exactly as the SKILLS section lists it.
-            reference_path: The page's path in the skill, such as
-                ``reference/library.md``; a file name alone works when it is unique.
-            offset: 0, then the ``next_offset`` the last page returned.
+            reference_path: The page's path, such as reference/library.md; a file
+                name alone works when it is unique.
+            offset: 0, then the next_offset the last page returned.
 
         Returns:
             JSON with ``skill``, ``reference``, ``content`` (this page),

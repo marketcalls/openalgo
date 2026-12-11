@@ -67,6 +67,7 @@ class Source(StrEnum):
     TIMEOUT = "timeout"
     DISCONNECT = "disconnect"
     TURN_END = "turn_end"
+    ASKED = "asked"
 
 
 class UnknownRequest(Exception):
@@ -307,7 +308,8 @@ def expire_due(now: float | None = None) -> list[Decision]:
 
 
 def end_session(session_id: str, source: Source) -> list[Decision]:
-    """Deny every request a closing bridge session still has open."""
+    """Deny every request a bridge session still has open: it is closing, or its turn asked
+    the trader, whose answer may change what the requests would do."""
     with _lock:
         ended = [request for request in _pending.values() if request.session_id == session_id]
         for request in ended:
@@ -370,6 +372,12 @@ def denial_text(decision: Decision) -> str:
             f"The trader did not answer within {int(ENGINE_REQUEST_TIMEOUT_S // 60)} minutes, "
             f"so the request expired and {target}. Say that it expired; do not ask again "
             "unless the trader asks you to."
+        )
+    if decision.source is Source.ASKED:
+        return (
+            f"You asked the trader a question while this waited, so {target}: their answer "
+            "may change it. End your turn now; act on their answer when it arrives as their "
+            "next message."
         )
     return f"This reply ended before the trader answered, so {target}."
 
@@ -439,7 +447,7 @@ def connector_summary(server: str, tool: str) -> str:
 def confirmation_summary(tool: str, shown: Mapping[str, Any]) -> str:
     """One sentence saying what approving a confirmation does, from its card."""
     from services.agent.tools import flow_gen, openscript_gen, strategy_gen
-    from services.agent.tools.routines import CODE_TOOL, RESUME_TOOL
+    from services.agent.tools.routines import CODE_TOOL, DELETE_TOOL, RESUME_TOOL
 
     name = str(shown.get("name") or "").strip()
     named = f": {name}" if name else ""
@@ -463,4 +471,6 @@ def confirmation_summary(tool: str, shown: Mapping[str, Any]) -> str:
         return f"Save {made}{named}."
     if tool == RESUME_TOOL:
         return f"Resume routine #{number}{named}."
+    if tool == DELETE_TOOL:
+        return f"Delete routine #{number}{named}."
     return f"Run {tool}."

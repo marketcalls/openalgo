@@ -393,17 +393,20 @@ def _settle(due: _Due, result: confinement.SafetyTestResult) -> Outcome | None:
         _attempted[spec.kind] = tested
     named = f"{spec.title} {result.version}" if result.version else spec.title
     if result.result == confinement.PASS:
+        inbox.engine_passed(spec.kind)
         return Outcome(result.result, passed_sentence(named), time.time(), tested)
     if result.result == confinement.FAIL:
         text = failed_sentence(named, result.reason or result.message)
-        inbox.engine_notice(due.owner, f"{named} is switched off for chats", text, ENGINES_PAGE)
+        inbox.engine_notice(
+            due.owner, spec.kind, f"{named} is switched off for chats", text, ENGINES_PAGE
+        )
         return Outcome(result.result, text, time.time(), tested)
     if confinement.current_fingerprint(spec.kind) != tested:
         return None
     if agent_engines_db.mark_untested(spec.kind):
         engine_chat.record_engine_rows(spec)
     text = unfinished_sentence(spec.title, result.message)
-    inbox.engine_notice(due.owner, f"{named} needs its safety test", text, ENGINES_PAGE)
+    inbox.engine_notice(due.owner, spec.kind, f"{named} needs its safety test", text, ENGINES_PAGE)
     return Outcome(result.result, text, time.time(), tested)
 
 

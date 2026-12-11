@@ -11,7 +11,7 @@ import re
 from datetime import UTC, datetime, timedelta
 
 from database import agent_db
-from services.agent import events, inbox, prompts
+from services.agent import events, inbox, prompts, report_delivery
 from services.agent.journal import DAY_ZONE as IST
 from services.agent.unattended import TurnStart, TurnStarter
 from utils.logging import get_logger
@@ -159,7 +159,7 @@ def stored_time(iso: str) -> datetime:
 
 def _failed(row: agent_db.DueCheckBack, origin: str, reason: str) -> None:
     agent_db.settle_check_back(row.id, "failed", outcome=reason)
-    inbox.start_failed(row.user_id, row.conversation_id, origin, row.note, reason)
+    inbox.check_back_failed(row.user_id, row.conversation_id, row.note, reason)
 
 
 def _start(row: agent_db.DueCheckBack, start_turn: TurnStarter, now: datetime) -> bool:
@@ -170,7 +170,11 @@ def _start(row: agent_db.DueCheckBack, start_turn: TurnStarter, now: datetime) -
         return False
     try:
         outcome = start_turn(
-            row.user_id, row.conversation_id, opening(row, now), row.options, origin
+            row.user_id,
+            row.conversation_id,
+            opening(row, now),
+            {**row.options, report_delivery.CHECK_BACK_OPTION: row.id},
+            origin,
         )
     except Exception:
         logger.exception("Could not start check-back %s", row.id)

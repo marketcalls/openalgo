@@ -16,7 +16,12 @@ from agno.exceptions import RetryAgentRun, StopAgentRun
 from agno.tools.function import Function, FunctionCall
 from pydantic import BaseModel
 
-from services.agent.tool_guard import NEEDS_ARGUMENTS, ArgumentsRefused, argument_guard
+from services.agent.tool_guard import (
+    NEEDS_ARGUMENTS,
+    ArgumentsRefused,
+    argument_guard,
+    asking_guard,
+)
 
 
 class MarketToolkit:
@@ -154,3 +159,57 @@ class TestMissingArgumentsBeforeApproval:
 
         (payload,) = _requirement_payloads(event)
         assert "symbol" in payload["missing"]
+
+
+class Orders:
+    def place_order(self, symbol: str) -> str:
+        return f"Bought {symbol}."
+
+    def get_quote(self, symbol: str) -> str:
+        return f"{symbol} at 812.40"
+
+
+class TestAskedInTheSameMessage:
+    """A call that changes something, sent beside ``ask_trader``, waits for the answer."""
+
+    def run(self, method, sent_with: tuple[str, ...]):
+        from types import SimpleNamespace
+
+        from agno.models.message import Message
+
+        function = Function.from_callable(method)
+        function.tool_hooks = [argument_guard, asking_guard]
+        calls = [
+            {
+                "id": f"call-{index}",
+                "type": "function",
+                "function": {"name": name, "arguments": "{}"},
+            }
+            for index, name in enumerate((method.__name__, *sent_with))
+        ]
+        function._run_context = SimpleNamespace(
+            messages=[
+                Message(role="user", content="Buy SBIN if it gaps up"),
+                Message(role="assistant", content="", tool_calls=calls),
+            ],
+            tools=[SimpleNamespace(requires_confirmation_tools=["place_order"])],
+        )
+        function.process_entrypoint()
+        return FunctionCall(function=function, arguments={"symbol": "SBIN"}).execute()
+
+    def test_an_order_sent_with_a_question_is_refused(self):
+        from services.agent.tool_guard import ASKED_ALONGSIDE
+
+        result = self.run(Orders().place_order, ("ask_trader",))
+
+        assert result.result == ASKED_ALONGSIDE.format(name="place_order")
+
+    def test_a_read_sent_with_a_question_runs(self):
+        result = self.run(Orders().get_quote, ("ask_trader",))
+
+        assert result.result == "SBIN at 812.40"
+
+    def test_an_order_sent_without_a_question_runs(self):
+        result = self.run(Orders().place_order, ("get_quote",))
+
+        assert result.result == "Bought SBIN."

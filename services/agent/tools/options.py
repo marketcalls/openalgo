@@ -605,22 +605,20 @@ class OptionsToolkit(OpenAlgoToolkit):
         with_greeks: bool = False,
     ) -> str:
         """Option chain around ATM for one underlying and expiry: a call and a put per
-        strike with quote, lot size and ATM/ITM/OTM label. ``with_greeks`` adds IV and
-        the Greeks at no extra broker cost; prefer it to ``get_option_greeks`` for more
-        than one or two contracts. About 7 strikes a side fit with Greeks.
+        strike with quote, lot size and ATM/ITM/OTM label. with_greeks adds IV and the
+        Greeks at no extra broker cost; prefer it to get_option_greeks for more than
+        one or two contracts.
 
         Args:
-            underlying: Underlying symbol such as ``NIFTY``, ``BANKNIFTY``,
-                ``RELIANCE`` or ``CRUDEOIL``. A futures symbol with its own expiry
-                (``NIFTY28OCT25FUT``) is accepted and its expiry wins.
-            exchange: The underlying's exchange: ``NSE_INDEX``, ``BSE_INDEX``,
-                ``NSE``, ``BSE``, ``MCX``, ``CDS``, ``BCD`` or ``CRYPTO``. ``NFO`` and
-                ``BFO`` are mapped back.
-            expiry_date: DDMMMYY such as ``28NOV25``; look it up, never guess. Empty
-                only when ``underlying`` carries the expiry.
-            strike_count: Strikes each side of ATM, 5 by default, at most 100; 0 for
-                the whole chain, rarely wanted.
-            with_greeks: True to add IV, delta, gamma, theta and vega to every leg.
+            underlying: Such as NIFTY, RELIANCE or CRUDEOIL. A futures symbol with its
+                own expiry (NIFTY28OCT25FUT) is accepted and its expiry wins.
+            exchange: The underlying's exchange, such as NSE_INDEX, BSE_INDEX, NSE or
+                MCX; NFO and BFO are mapped back.
+            expiry_date: DDMMMYY such as 28NOV25; look it up, never guess. Empty only
+                when underlying carries the expiry.
+            strike_count: Strikes each side of ATM, 5 by default (about 7 fit with
+                Greeks), at most 100; 0 for the whole chain, rarely wanted.
+            with_greeks: True to add IV and the Greeks to every leg.
 
         Returns:
             JSON carrying ``underlying``, ``underlying_ltp``, ``expiry_date``,
@@ -748,12 +746,11 @@ class OptionsToolkit(OpenAlgoToolkit):
     def get_option_greeks(self, symbol: str, exchange: str) -> str:
         """Implied volatility and the Greeks of one option contract (Black-76, off
         the expiry's forward); read them as given. For a ladder or a spread call
-        ``get_option_chain`` with ``with_greeks`` instead: the same numbers in one
-        request.
+        get_option_chain with with_greeks instead: the same numbers in one request.
 
         Args:
-            symbol: The exact option symbol, ``[Base][DDMMMYY][Strike][CE|PE]`` such
-                as ``NIFTY28NOV2524000CE``, from ``get_option_symbol`` or a chain leg.
+            symbol: The exact option symbol, [Base][DDMMMYY][Strike][CE|PE] such as
+                NIFTY28NOV2524000CE, from get_option_symbol or a chain leg.
             exchange: The option's exchange, not the underlying's: NFO, BFO, MCX,
                 CDS, BCD, NCDEX, NCO or CRYPTO.
 
