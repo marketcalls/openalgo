@@ -38,6 +38,10 @@ from services.agent.engines.approvals import RequestKind  # noqa: E402
 from services.agent.engines.bridge_tools import ExtraTool, ToolOutcome  # noqa: E402
 from services.agent.engines.claude import SPEC as CLAUDE_SPEC  # noqa: E402
 from services.agent.frames import Media, ToolEnd, Viz  # noqa: E402
+from services.agent.skills import registry as skill_registry  # noqa: E402
+
+#: Every skill turned on, as a bot the trader turned them on for runs.
+SKILLS_ON = frozenset(skill_registry.builtin_names())
 
 
 def _bridge_threads():
@@ -400,13 +404,13 @@ def test_an_engine_turn_is_taught_the_skills_it_can_read_and_a_bot_without_them_
 ):
     from services.agent.engines import chat as engine_chat
 
-    tools = engine_chat.open_tools(_context(), CLAUDE_SPEC)
+    tools = engine_chat.open_tools(_context(skills=SKILLS_ON), CLAUDE_SPEC)
     try:
         assert "get_skill_instructions" in tools.bridge.tool_names
         assert "skills" in {section.key for section in tools.sections}
     finally:
         tools.bridge.close()
-    without = engine_chat.open_tools(_context(toolkits=frozenset({"market"})), CLAUDE_SPEC)
+    without = engine_chat.open_tools(_context(), CLAUDE_SPEC)
     try:
         assert "get_skill_instructions" not in without.bridge.tool_names
         prompt = engine_chat.system_prompt(tools=without)
@@ -426,14 +430,14 @@ def test_an_engine_turn_the_trader_did_not_start_is_offered_no_save_and_told_so(
     def skills_of(tools):
         return next(section.body for section in tools.sections if section.key == "skills")
 
-    asked = engine_chat.open_tools(_context(), CLAUDE_SPEC)
+    asked = engine_chat.open_tools(_context(skills=SKILLS_ON), CLAUDE_SPEC)
     try:
         assert saves | listings <= set(asked.bridge.tool_names)
         assert nothing_saved not in skills_of(asked)
     finally:
         asked.bridge.close()
     for origin in ("routine", "watch", "check_back"):
-        woken = engine_chat.open_tools(_context(turn_origin=origin), CLAUDE_SPEC)
+        woken = engine_chat.open_tools(_context(turn_origin=origin, skills=SKILLS_ON), CLAUDE_SPEC)
         try:
             assert not saves & set(woken.bridge.tool_names)
             assert listings <= set(woken.bridge.tool_names)
@@ -459,7 +463,7 @@ def test_only_the_engine_toolkits_are_offered(bridge, switches):
     from services.agent import builder
 
     switches["trading"] = True
-    context = _context(trading_enabled=True, web_search_enabled=True)
+    context = _context(trading_enabled=True, web_search_enabled=True, skills=SKILLS_ON)
     key_of = {spec.resolve(): spec.key for spec in TOOLKITS}
     by_key = {key_of[type(kit)]: set(kit.get_functions()) for kit in builder.run_toolkits(context)}
     allowed = set().union(*(names for key, names in by_key.items() if key in engine_keys()))
