@@ -90,14 +90,14 @@ def test_twenty_due_runs_start_no_more_than_the_cap_and_no_thread():
             turns[chat].finish()
 
         while len(started) < 20:
-            run_queue.start_due(
-                [w for n, w in pending.items() if n not in turns], now
-            )
+            for _offer in range(run_queue.MAX_AI_TURNS + 1):
+                run_queue.start_due(
+                    [w for n, w in pending.items() if n not in turns], now
+                )
+                now += run_queue.START_SPACING
             started = list(turns)
             assert most[0] <= run_queue.MAX_AI_TURNS, most[0]
-            if len([t for t in turns.values() if not t.finished]) == run_queue.MAX_AI_TURNS:
-                eventlet.spawn(finish_one).wait()
-            now += run_queue.START_SPACING
+            eventlet.spawn(finish_one).wait()
         for turn in turns.values():
             if not turn.finished:
                 turn.finish()
