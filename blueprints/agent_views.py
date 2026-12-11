@@ -62,10 +62,10 @@ def _user_key() -> str:
 
 
 _data_limit = limiter.shared_limit(
-    VIEW_DATA_RATE_LIMIT, scope="agent_view_data", key_func=_user_key
+    lambda: VIEW_DATA_RATE_LIMIT, scope="agent_view_data", key_func=_user_key
 )
 _state_limit = limiter.shared_limit(
-    VIEW_STATE_RATE_LIMIT, scope="agent_view_state", key_func=_user_key
+    lambda: VIEW_STATE_RATE_LIMIT, scope="agent_view_state", key_func=_user_key
 )
 
 

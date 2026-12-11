@@ -1,62 +1,34 @@
 /**
- * The general-purpose renderer: bar, line, area and pie charts, tables, metric
- * cards, callouts, tags and collapsible sections, drawn from OpenUI Lang.
+ * One view: a program `render_ui` drew, rendered with the view library.
  *
- * This is the one visualization tier whose numbers the **model** typed. A
- * `candles` or `plotly` frame is built by a tool from a `services/` call, so
- * its prices cannot be invented; this markup is prose in a different shape.
- * That is why the provenance rule lives in the generated prompt for this tier
- * (`lib/agent/openuiLibrary.ts`) rather than in the plumbing, and why no price
- * tool routes through here.
- *
- * Three things this component exists to get right:
- *
- * - **The whole accumulated string goes in on every frame, never the delta.**
- *   The parser diffs internally and is O(new characters), so re-feeding the
- *   whole answer is cheap and feeding a delta renders one fragment and loses
- *   the rest. `useAgentStream` accumulates it; this only forwards it.
- * - **Partial markup is the normal case, not the error case.** For most of a
- *   turn the string ends mid-statement. `isStreaming` is what tells the parser
- *   to render what has resolved and hold the rest, so a half-written block
- *   never flashes as broken output. Nothing here waits for the markup to look
- *   complete before drawing.
- * - **`--openui-*` stays inside this block.** `ThemeProvider` writes its custom
- *   properties to `body` unless it is given a selector, which would put a
- *   second design system's variables on every page in OpenAlgo. It is mounted
- *   with an explicit selector and the matching class is on the wrapper, so the
- *   variables reach these components and nothing else. Mounted here rather
- *   than once around the whole panel deliberately: the guarantee is identical,
- *   the cost is one small style element per block, and it keeps the scope in
- *   the file that needs it instead of coupling it to a page component.
- *
- * Nothing is passed for animation or palette. `isAnimationActive` already
- * defaults to false on every subset component but `PieChart`, and
- * `useChartPalette` already assigns colours from the palette's midpoint
- * outwards with wraparound. Re-implementing either would produce charts that do
- * not match OpenUI as shipped, and overriding the one exception would single
- * out a pie for treatment its own library does not give it.
+ * - **Reads go through one provider per view.** `Query` statements call
+ *   `viewToolProvider`, which posts to OpenAlgo's view-data route or reads the
+ *   browser's market data cache; live subscriptions are released on unmount.
+ * - **Actions only fill the composer** (`lib/agent/viewActions.ts`).
+ * - **Picked values are kept** with the message that drew the view, so a
+ *   reload shows the same timeframe, and are handed back as `initialState`.
+ * - **Partial markup is the normal case.** While the turn streams, the program
+ *   is incomplete and `isStreaming` holds the unresolved tail back.
+ * - **`--openui-*` stays inside this block.** `ThemeProvider` writes to `body`
+ *   unless given a selector, so it is given this wrapper's class.
  */
 
-import { Renderer } from '@openuidev/react-lang'
+import { type LibraryActionEvent, Renderer } from '@openuidev/react-lang'
 import { ThemeProvider } from '@openuidev/react-ui'
 import '@openuidev/react-ui/components.css'
-import { Component, memo, type ReactNode } from 'react'
-import { agentUiLibrary } from '@/lib/agent/openuiLibrary'
+import { Component, memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { prefillComposer } from '@/lib/agent/composer'
+import { composerTextFor } from '@/lib/agent/viewActions'
+import { keptState, LiveFields, SourceBook, saveViewState, viewToolProvider } from '@/lib/agent/viewData'
+import { useViewHost, ViewScopeContext } from '@/lib/agent/viewScope'
 import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
+import { agentViewLibrary } from './viewComponents'
 
-/**
- * The selector `--openui-*` is written to, and the class that receives it.
- *
- * They have to agree: with an explicit `cssSelector`, `ThemeProvider` injects
- * the rule but does **not** wrap its children, so the class is this
- * component's job.
- */
 const OPENUI_SCOPE = 'openalgo-openui-scope'
 
-// ---------------------------------------------------------------------------
-// Failure containment
-// ---------------------------------------------------------------------------
+/** How long a picker must rest before its value is kept. */
+const SAVE_DELAY_MS = 800
 
 interface BoundaryProps {
   /** Clearing the caught error whenever this changes is what allows recovery. */
@@ -66,23 +38,10 @@ interface BoundaryProps {
 
 interface BoundaryState {
   failed: boolean
-  /** The `resetKey` the current state belongs to. */
   seen: string
 }
 
-/**
- * Keep a render failure inside the block that caused it.
- *
- * An exception thrown while rendering unmounts everything above it, so without
- * this a single malformed statement takes the whole conversation off the
- * screen mid-answer. The error is **not** shown: a red box in the middle of an
- * answer is worse than a missing figure, and the prose beside it still stands.
- *
- * The reset is the part that matters during a stream. Markup is incomplete for
- * most of a turn, so a failure is very often transient: the boundary clears
- * itself the moment the markup grows, and the block draws as soon as the
- * parser can read it.
- */
+/** Keep a render failure inside the view that caused it; a longer program retries. */
 class OpenUiBoundary extends Component<BoundaryProps, BoundaryState> {
   state: BoundaryState = { failed: false, seen: '' }
 
@@ -107,60 +66,98 @@ class OpenUiBoundary extends Component<BoundaryProps, BoundaryState> {
   }
 }
 
-// ---------------------------------------------------------------------------
-// The component
-// ---------------------------------------------------------------------------
+function useKeptState(conversationId: number | null, view: string) {
+  const pending = useRef<Record<string, unknown> | null>(null)
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const flush = useCallback(() => {
+    const state = pending.current
+    if (!state || conversationId === null || !view) return
+    void saveViewState(conversationId, view, state).then((kept) => {
+      if (kept && pending.current === state) pending.current = null
+    })
+  }, [conversationId, view])
+
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current)
+    },
+    []
+  )
+
+  return useCallback(
+    (state: Record<string, unknown>) => {
+      const kept = keptState(state)
+      if (Object.keys(kept).length === 0) return
+      pending.current = kept
+      if (timer.current) clearTimeout(timer.current)
+      timer.current = setTimeout(flush, SAVE_DELAY_MS)
+    },
+    [flush]
+  )
+}
+
+function onViewAction(event: LibraryActionEvent<typeof agentViewLibrary>) {
+  const text = composerTextFor(event)
+  if (text === null) {
+    console.warn('[agent viz] a view action was refused:', event.type)
+    return
+  }
+  prefillComposer(text)
+}
 
 export interface OpenUiVizProps {
-  /**
-   * The **whole** OpenUI Lang markup accumulated for this block so far, not
-   * the newest delta. Incomplete for most of a streaming turn, which is the
-   * expected input rather than a problem to guard against.
-   */
+  /** The whole program for this view so far. Incomplete while streaming. */
   markup: string
-  /**
-   * True while the turn is still writing into this block. Passed straight to
-   * the renderer, which uses it to hold an unresolved tail back and to keep
-   * interactive controls inert until the markup is finished.
-   */
+  /** True while the turn is still writing. */
   streaming?: boolean
-  /** Extra classes on the wrapper, for a host that needs to adjust margins. */
+  /** The view's id, from its `ui` frame; empty for a view stored before ids. */
+  view?: string
+  /** The values picked in this view, as stored with the message. */
+  state?: Record<string, unknown>
   className?: string
 }
 
-/**
- * Render one OpenUI Lang block.
- *
- * @param markup - The whole accumulated markup.
- * @param streaming - Whether the turn is still writing into it.
- * @param className - Extra classes on the wrapper.
- */
 export const OpenUiViz = memo(function OpenUiViz({
   markup,
   streaming = false,
+  view = '',
+  state,
   className,
 }: OpenUiVizProps) {
-  const mode = useThemeStore((state) => state.mode)
+  const mode = useThemeStore((store) => store.mode)
+  const { conversationId } = useViewHost()
+  const [live] = useState(() => new LiveFields())
+  const [sources] = useState(() => new SourceBook())
+  const provider = useMemo(
+    () => viewToolProvider(conversationId, live, sources),
+    [conversationId, live, sources]
+  )
+  const scope = useMemo(() => ({ conversationId, sources }), [conversationId, sources])
+  const keep = useKeptState(conversationId, view)
 
-  // Nothing at all until there is something to parse. An empty wrapper would
-  // otherwise reserve margins in the thread before the first token lands.
+  useEffect(() => () => live.release(), [live])
+
   if (!markup.trim()) return null
 
   return (
     <ThemeProvider mode={mode} cssSelector={`.${OPENUI_SCOPE}`}>
-      <div className={cn(OPENUI_SCOPE, 'my-3 min-w-0', className)}>
+      <div className={cn(OPENUI_SCOPE, 'my-3 min-w-0', className)} data-view={view || undefined}>
         <OpenUiBoundary resetKey={markup}>
-          <Renderer
-            response={markup}
-            library={agentUiLibrary}
-            isStreaming={streaming}
-            // Parser complaints are for an automated correction loop, not for
-            // the operator: an unknown component or a missing prop is the
-            // model's mistake and it is already visible as a block that did
-            // not draw. Swallowing them here is what stops the default
-            // handling from surfacing them mid-answer.
-            onError={() => undefined}
-          />
+          <ViewScopeContext.Provider value={scope}>
+            <Renderer
+              response={markup}
+              library={agentViewLibrary}
+              isStreaming={streaming}
+              toolProvider={provider}
+              onAction={onViewAction}
+              onStateUpdate={keep}
+              initialState={state}
+              onError={() => undefined}
+            >
+              <Renderer.Content style={{ opacity: 1 }} />
+            </Renderer>
+          </ViewScopeContext.Provider>
         </OpenUiBoundary>
       </div>
     </ThemeProvider>

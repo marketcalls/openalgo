@@ -127,14 +127,16 @@ export interface ReasoningFrame {
 }
 
 /**
- * One chunk of OpenUI Lang markup from the `render_ui` tool.
+ * One view from the `render_ui` tool.
  *
- * Feed the renderer the whole accumulated string on every frame, not this
- * delta; its parser diffs internally and is O(new characters).
+ * `delta` is the view's whole program and `view` its id; each frame with a
+ * `view` is a view of its own. A frame without one is a piece of the single
+ * view an older server streamed, and is appended to it.
  */
 export interface UiFrame {
   type: 'ui'
   delta: string
+  view?: string
 }
 
 /**

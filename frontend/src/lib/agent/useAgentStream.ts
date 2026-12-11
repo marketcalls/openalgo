@@ -68,7 +68,14 @@ import {
 } from './stream'
 import { mergeMedia, readMedia } from './media'
 import { type AgentQuestionSet, readQuestionSet } from './questions'
-import { type AgentVizItem, OPENUI_VIZ, openUiMarkup, openUiSpec, vizItemFromFrame } from './viz'
+import {
+  type AgentVizItem,
+  OPENUI_VIZ,
+  openUiMarkup,
+  openUiSpec,
+  openUiView,
+  vizItemFromFrame,
+} from './viz'
 
 /** Fallback cadence where `requestAnimationFrame` is missing, in ms. */
 const FRAME_MS = 16
@@ -553,11 +560,19 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           scheduleFlush()
           break
         case 'ui': {
-          // Deltas accumulate into the trailing OpenUI block, and anything
-          // else on the list closes it: a chart drawn between two render_ui
-          // calls means two blocks, not one with a chart wedged inside it.
           const open = draft.viz[draft.viz.length - 1]
-          if (open && open.kind === OPENUI_VIZ) {
+          if (frame.view) {
+            draft.viz = [
+              ...draft.viz,
+              {
+                kind: OPENUI_VIZ,
+                spec: openUiSpec(frame.delta, frame.view),
+                title: '',
+                source: '',
+                at: draft.content.length,
+              },
+            ]
+          } else if (open && open.kind === OPENUI_VIZ && !openUiView(open.spec)) {
             open.spec = openUiSpec(openUiMarkup(open.spec) + frame.delta)
           } else {
             draft.viz = [

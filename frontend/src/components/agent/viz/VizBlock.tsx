@@ -36,7 +36,7 @@
 
 import { lazy, type ReactNode, Suspense } from 'react'
 import type { AgentVizItem } from '@/lib/agent/viz'
-import { OPENUI_VIZ, openUiMarkup } from '@/lib/agent/viz'
+import { OPENUI_VIZ, openUiMarkup, openUiState, openUiView } from '@/lib/agent/viz'
 import { CandleViz } from './CandleViz'
 import { CONNECTOR_SIGN_IN_VIZ, ConnectorSignInCard } from './ConnectorSignInCard'
 import { InstrumentCard } from './InstrumentCard'
@@ -147,7 +147,13 @@ function drawCard(item: AgentVizItem, streaming?: boolean, className?: string): 
     case OPENUI_VIZ:
       return (
         <Suspense fallback={null}>
-          <OpenUiViz markup={openUiMarkup(item.spec)} streaming={streaming} className={className} />
+          <OpenUiViz
+            markup={openUiMarkup(item.spec)}
+            view={openUiView(item.spec)}
+            state={openUiState(item.spec)}
+            streaming={streaming}
+            className={className}
+          />
         </Suspense>
       )
     default:

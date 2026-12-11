@@ -84,15 +84,28 @@ export function openUiMarkup(spec: Record<string, unknown>): string {
 /**
  * Build the spec an `openui` item carries.
  *
- * @param markup - The accumulated OpenUI Lang markup.
- * @returns A spec in the same shape every other kind uses, so one list holds
- *   all three renderers. A **new object every time**, because growing markup
- *   is a changed payload and a renderer memoized on spec identity has to see
- *   that; a chart's spec never changes and so keeps its identity for the life
- *   of the turn.
+ * @param markup - The view's whole program.
+ * @param view - The view's id, from its `ui` frame or stored entry.
+ * @param state - The values picked in the view, as stored with the message.
+ * @returns A **new object every time**, so a renderer memoized on spec
+ *   identity sees a changed program.
  */
-export function openUiSpec(markup: string): Record<string, unknown> {
-  return { markup }
+export function openUiSpec(
+  markup: string,
+  view = '',
+  state?: Record<string, unknown>
+): Record<string, unknown> {
+  return state ? { markup, view, state } : { markup, view }
+}
+
+/** The view id an `openui` spec carries, or an empty string. */
+export function openUiView(spec: Record<string, unknown>): string {
+  return text(spec.view)
+}
+
+/** The picked values an `openui` spec carries. */
+export function openUiState(spec: Record<string, unknown>): Record<string, unknown> | undefined {
+  return isRecord(spec.state) ? spec.state : undefined
 }
 
 /**

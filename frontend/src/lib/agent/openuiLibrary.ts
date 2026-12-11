@@ -38,13 +38,13 @@ export function generationLibrary(): Library {
  */
 export function foldToAscii(text: string): string {
   return text
-    .replace(/[‘’]/g, "'")
-    .replace(/[“”]/g, '"')
-    .replace(/\s*—\s*/g, ' - ')
-    .replace(/\s*–\s*/g, '-')
-    .replace(/→/g, '->')
-    .replace(/…/g, '...')
-    .replace(/ /g, ' ')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201c\u201d]/g, '"')
+    .replace(/\s*\u2014\s*/g, ' - ')
+    .replace(/\s*\u2013\s*/g, '-')
+    .replace(/\u2192/g, '->')
+    .replace(/\u2026/g, '...')
+    .replace(/\u00a0/g, ' ')
 }
 
 /**

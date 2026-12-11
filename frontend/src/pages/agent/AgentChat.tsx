@@ -121,6 +121,7 @@ import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
 import { useLastPick } from '@/lib/agent/useModelChoice'
 import { useChatQueue } from '@/lib/agent/useChatQueue'
 import { useThreadEngine } from '@/lib/agent/useThreadEngine'
+import { ViewHostContext } from '@/lib/agent/viewScope'
 import { useFocusMessage, usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
 import type { VoiceController, VoiceTranscriptLine } from '@/lib/agent/voice'
 import { useWatches } from '@/lib/agent/watches'
@@ -392,6 +393,7 @@ export default function AgentChat() {
   const totals = useMemo(() => sumUsage(messages.map((message) => message.usage)), [messages])
 
   const pin = conversationPin(threadEngine, conversationId !== null && messages.length > 0)
+  const viewHost = useMemo(() => ({ conversationId: conversationId ?? null }), [conversationId])
 
   const reading = useMemo(() => contextReading(messages), [messages])
   const [compacting, setCompacting] = useState(false)
@@ -793,352 +795,354 @@ export default function AgentChat() {
   )
 
   return (
-    <div data-agent-ui className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
-      {/* The sidebar owns its own width and its own right border; the column
-          beside it is min-w-0 so a wide tool result shrinks the thread rather
-          than pushing the page sideways. */}
-      <ConversationSidebar
-        activeId={conversationId}
-        activeBotId={botId}
-        surface={AGENT_SURFACES}
-        busy={compacting}
-        answering={running}
-        onNewChat={handleNewChat}
-        onSelect={handleSelectConversation}
-        onFocusMessage={setFoundMessage}
-        onEditBot={(edited) => {
-          if (edited) setPanel({ botId: edited.id, tab: 'details', pages: [] })
-          else setCreatingBot(true)
-        }}
-        onOpenMemory={setMemoryOf}
-        onOpenJournal={(journalBot) =>
-          setPanel({ botId: journalBot.id, tab: 'journal', pages: [] })
-        }
-        onExportBot={setExportOf}
-        onDeleteBot={setDeletingBot}
-        onArchiveBot={setArchivingBot}
-      />
-      <MemoryPanel
-        open={memoryOf !== null}
-        bot={memoryOf}
-        onOpenChange={(open) => {
-          if (!open) setMemoryOf(null)
-        }}
-      />
-      <CreateBotDialog
-        open={creatingBot}
-        onOpenChange={(open) => {
-          setCreatingBot(open)
-          if (!open) newBot.reset()
-        }}
-        suggestedName={freshName(ownBots.map((item) => item.name))}
-        suggestedColor={freeColor(ownBots.map((item) => item.color))}
-        creating={newBot.isPending}
-        error={newBot.error ? agentErrorMessage(newBot.error, 'Could not create a bot') : null}
-        onCreate={(values) => newBot.mutate(values)}
-        onImportFile={(file) => {
-          setCreatingBot(false)
-          newBot.reset()
-          setImporting(file)
-        }}
-      />
-      <ExportBotDialog bot={exportOf} onClose={() => setExportOf(null)} />
-      <ImportBotDialog
-        file={importing}
-        onClose={() => setImporting(null)}
-        onImported={(imported) => {
-          setImporting(null)
-          welcomeBot(imported)
-        }}
-      />
-      <DeleteBotDialog
-        bot={deletingBot}
-        builtinName={botListing.data?.builtin.name ?? 'OpenAlgo'}
-        onClose={() => setDeletingBot(null)}
-        onDeleted={handleBotDeleted}
-      />
-      <ArchiveBotDialog
-        bot={archivingBot}
-        onClose={() => setArchivingBot(null)}
-        onArchived={handleBotArchived}
-      />
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Chrome spans the surface. Only the reading column is capped. */}
-        <header className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-2.5">
-          <h1 className="flex min-w-0 items-center gap-2 text-base font-semibold tracking-tight">
-            <button
-              type="button"
-              onClick={() => togglePanel(botId)}
-              aria-expanded={panelOpenFor(botId)}
-              className="flex min-w-0 items-center gap-2 rounded-lg px-1 py-0.5 hover:bg-muted/60"
-              title={`About ${botName}`}
-            >
-              <BotAvatar
-                color={botColor}
-                faceColor={bot?.face_color}
-                shape={bot?.shape}
-                size={28}
-                state={mascotState}
-                beat={headerBeat}
-              />
-              <span className="truncate">{botName}</span>
-            </button>
-          </h1>
-          <div className="ml-auto flex min-w-0 items-center gap-3">
-            {shownReading && (
-              <ContextReadingPill
-                reading={shownReading}
-                busy={running}
-                pending={compacting}
-                onCompact={handleCompact}
-                className="hidden sm:flex"
-              />
-            )}
-            {/* What the whole conversation has cost, hydrated turns included.
-                New chat lives in the sidebar, which is the one place a thread
-                is started, opened or deleted. */}
-            {showUsage && totals.turns > 0 && (
-              <div className="hidden items-center gap-1.5 sm:flex">
-                <span className="text-[11px] leading-none tracking-wide text-muted-foreground uppercase">
-                  Total
-                </span>
-                <ConversationUsageBadge totals={totals} engineTitle={threadEngineTitle} />
-              </div>
-            )}
-            {/* The only route from the conversation to its own settings. The
-                profile menu carries one too, but an operator who is looking at
-                the chat does not think to open a dropdown three regions away,
-                and the setup screen that used to offer this link is exactly the
-                screen a configured instance never sees again. It sits beside
-                the model picker because adding a model is what the config page
-                is most often opened to do. */}
-            {phone ? null : modelPicker}
-            <Button
-              asChild
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8 shrink-0 text-muted-foreground hover:text-foreground"
-            >
-              <Link to="/agent/config" aria-label="Agent settings">
-                <SlidersHorizontal className="h-4 w-4" aria-hidden />
-              </Link>
-            </Button>
-          </div>
-        </header>
-
-        {/* The one scrolling element on the page. overflow-x-hidden is the
-            backstop: a message that cannot break scrolls inside its own
-            container rather than widening the body. */}
-        <div ref={threadRef} className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
-          {/* Spoken lines count as content. A conversation that is only
-              speech - "hi Ava", an acknowledgement, a question the speech model
-              answered itself - produces no messages at all, and showing the
-              empty state over it loses the whole exchange. */}
-          {messages.length === 0 && spokenLines.length === 0 ? (
-            <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-              <BotAvatar
-                color={botColor}
-                faceColor={bot?.face_color}
-                shape={bot?.shape}
-                size={64}
-              />
-              {setupOffered ? (
-                describing ? (
-                  <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
-                    Describe the job below, and {botName} sets itself up for it.
-                  </p>
-                ) : (
-                  <SetupCard
-                    botName={botName}
-                    disabled={running}
-                    onPick={handleSetupPick}
-                    onOther={handleSetupOther}
-                  />
-                )
-              ) : conversationId === null ? (
-                <>
-                  <p className="text-sm font-medium">Ask {botName}</p>
-                  <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
-                    It reads your platform through the same service layer the rest of OpenAlgo uses,
-                    and it can write an OpenAlgo strategy or a Flow workflow for you to review.
-                  </p>
-                </>
-              ) : (
-                /* A conversation is open and holds nothing. Saying so matters:
-                   the welcome copy above is what an operator sees with nothing
-                   selected at all, so reusing it here reads as a thread that
-                   failed to load rather than one that is genuinely empty. A row
-                   gets into this state when a run was interrupted before its
-                   first message was stored. */
-                <>
-                  <p className="text-sm font-medium">This conversation is empty</p>
-                  <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
-                    Nothing was stored against it, which happens when a run was interrupted before
-                    it answered. Ask something below to carry on in this thread.
-                  </p>
-                </>
-              )}
-            </div>
-          ) : (
-            <div className={cn(COLUMN, 'space-y-6 px-4 py-4')}>
-              {/* A quiet record of what was actually said out loud, placed
-                  after the message that had just been said when it was heard.
-                  Messages themselves render in the order `messages` holds them
-                  and are never reordered. */}
-              {(linesByAnchor.get(0) ?? []).map((line) => (
-                <SpokenLine key={line.id} line={line} agentName={voiceName} />
-              ))}
-              {messages.map((message, index) => (
-                <Fragment key={message.id}>
-                  <Message
-                    message={message}
-                    mascotColor={botColor}
-                    mascotFace={bot?.face_color ?? null}
-                    mascotShape={bot?.shape ?? null}
-                    onConfirm={handleConfirm}
-                    onEdit={message.role === 'user' ? handleEdit : undefined}
-                    onRetry={
-                      message.role === 'assistant' &&
-                      message.id === lastAssistantId &&
-                      !lastUserMessage?.origin
-                        ? handleRetry
-                        : undefined
-                    }
-                    onAnswer={
-                      answerable && message.role === 'assistant' && index === messages.length - 1
-                        ? handleAnswer
-                        : undefined
-                    }
-                    busy={running}
-                    showUsage={showUsage}
-                  />
-                  {(linesByAnchor.get(index + 1) ?? []).map((line) => (
-                    <SpokenLine key={line.id} line={line} agentName={voiceName} />
-                  ))}
-                </Fragment>
-              ))}
-              {/* Lets the newest question reach the top of the viewport even
-                  when the answer under it is only a line long. */}
-              <div className="h-[40vh]" aria-hidden />
-            </div>
-          )}
-        </div>
-
-        <div className="shrink-0 border-t border-border">
-          <div className={cn(COLUMN, 'space-y-2 px-4 py-3')}>
-            {(error || editError || compactError || modelError || routeError) && (
-              <Alert variant="destructive" className="py-2">
-                <AlertCircle className="h-4 w-4" aria-hidden />
-                <AlertDescription className="text-xs">
-                  {error || editError || compactError || modelError || routeError}
-                </AlertDescription>
-              </Alert>
-            )}
-            {shownReading && (
-              <ContextReadingPill
-                reading={shownReading}
-                busy={running}
-                pending={compacting}
-                onCompact={handleCompact}
-                className="w-fit sm:hidden"
-              />
-            )}
-            {showUsage && (
-              <ConversationUsageBadge
-                totals={totals}
-                engineTitle={threadEngineTitle}
-                className="px-1 sm:hidden"
-              />
-            )}
-            <CheckBacks
-              items={checkBacks.items}
-              error={checkBacks.error}
-              botName={botName}
-              onCancel={checkBacks.cancel}
-            />
-            <Watches
-              items={watches.items}
-              error={watches.error}
-              botName={botName}
-              onCancel={watches.cancel}
-            />
-            <QueuedMessages
-              items={waiting.items}
-              running={running}
-              steers={threadEngine !== null}
-              error={waiting.error}
-              onRemove={removeQueued}
-              onEdit={handleEditQueued}
-              onSendNow={waiting.sendNow}
-            />
-            {describing ? (
-              <div className="flex items-center gap-2 self-start rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">
-                <span>Your next message is the job {botName} sets itself up for</span>
-                <button
-                  type="button"
-                  onClick={() => setDescribingFor(null)}
-                  aria-label="Back to the starting points"
-                  className="rounded-full p-0.5 hover:bg-foreground/[0.08] hover:text-foreground"
-                >
-                  <X className="h-3.5 w-3.5" aria-hidden />
-                </button>
-              </div>
-            ) : null}
-            <Composer
-              onSend={handleSend}
-              onStop={handleStop}
-              onQueue={conversationId === null ? undefined : handleQueue}
-              steers={threadEngine !== null}
-              onCommand={commands.handleCommand}
-              running={running}
-              disabled={compacting}
-              // The same row the picker is showing, so the attach control and
-              // the turn agree about which model has to read the file.
-              modelId={modelId}
-              controls={
-                <>
-                  {phone ? modelPicker : null}
-                  {/* Renders nothing unless voice is configured and switched
-                      on. A spoken turn runs on the same model the picker beside
-                      it is showing, so the answer does not change character
-                      when the question is spoken instead of typed. */}
-                  <VoiceButton
-                    modelId={modelId}
-                    tradingEnabled={settings.data?.data.trading_enabled ?? false}
-                    ask={askByVoice}
-                    onSpokenLine={handleSpokenLine}
-                    onTranscript={setSpokenLines}
-                    onController={(controller) => {
-                      voiceController.current = controller
-                    }}
-                    disabled={running}
-                  />
-                </>
-              }
-            />
-          </div>
-        </div>
-      </div>
-      {panel !== null && (panel.botId === null || panelBot !== null) ? (
-        <BotSidePanel
-          key={panel.botId ?? 'builtin'}
-          bot={panelBot}
-          builtinName={botListing.data?.builtin.name ?? 'OpenAlgo'}
-          toolkits={botListing.data?.toolkits ?? []}
-          surface={AGENT_SURFACES}
+    <ViewHostContext.Provider value={viewHost}>
+      <div data-agent-ui className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        {/* The sidebar owns its own width and its own right border; the column
+            beside it is min-w-0 so a wide tool result shrinks the thread rather
+            than pushing the page sideways. */}
+        <ConversationSidebar
           activeId={conversationId}
-          running={running && panel.botId === botId}
-          state={panel.botId === botId ? mascotState : 'idle'}
-          view={panel}
-          onViewChange={(view) => setPanel((current) => current && { ...current, ...view })}
-          onClose={() => setPanel(null)}
-          onOpenMemory={setMemoryOf}
-          onSelectChat={(id) => navigate(`/agent/c/${id}`)}
+          activeBotId={botId}
+          surface={AGENT_SURFACES}
+          busy={compacting}
+          answering={running}
           onNewChat={handleNewChat}
+          onSelect={handleSelectConversation}
+          onFocusMessage={setFoundMessage}
+          onEditBot={(edited) => {
+            if (edited) setPanel({ botId: edited.id, tab: 'details', pages: [] })
+            else setCreatingBot(true)
+          }}
+          onOpenMemory={setMemoryOf}
+          onOpenJournal={(journalBot) =>
+            setPanel({ botId: journalBot.id, tab: 'journal', pages: [] })
+          }
+          onExportBot={setExportOf}
+          onDeleteBot={setDeletingBot}
+          onArchiveBot={setArchivingBot}
+        />
+        <MemoryPanel
+          open={memoryOf !== null}
+          bot={memoryOf}
+          onOpenChange={(open) => {
+            if (!open) setMemoryOf(null)
+          }}
+        />
+        <CreateBotDialog
+          open={creatingBot}
+          onOpenChange={(open) => {
+            setCreatingBot(open)
+            if (!open) newBot.reset()
+          }}
+          suggestedName={freshName(ownBots.map((item) => item.name))}
+          suggestedColor={freeColor(ownBots.map((item) => item.color))}
+          creating={newBot.isPending}
+          error={newBot.error ? agentErrorMessage(newBot.error, 'Could not create a bot') : null}
+          onCreate={(values) => newBot.mutate(values)}
+          onImportFile={(file) => {
+            setCreatingBot(false)
+            newBot.reset()
+            setImporting(file)
+          }}
+        />
+        <ExportBotDialog bot={exportOf} onClose={() => setExportOf(null)} />
+        <ImportBotDialog
+          file={importing}
+          onClose={() => setImporting(null)}
+          onImported={(imported) => {
+            setImporting(null)
+            welcomeBot(imported)
+          }}
+        />
+        <DeleteBotDialog
+          bot={deletingBot}
+          builtinName={botListing.data?.builtin.name ?? 'OpenAlgo'}
+          onClose={() => setDeletingBot(null)}
           onDeleted={handleBotDeleted}
         />
-      ) : null}
-    </div>
+        <ArchiveBotDialog
+          bot={archivingBot}
+          onClose={() => setArchivingBot(null)}
+          onArchived={handleBotArchived}
+        />
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          {/* Chrome spans the surface. Only the reading column is capped. */}
+          <header className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-2.5">
+            <h1 className="flex min-w-0 items-center gap-2 text-base font-semibold tracking-tight">
+              <button
+                type="button"
+                onClick={() => togglePanel(botId)}
+                aria-expanded={panelOpenFor(botId)}
+                className="flex min-w-0 items-center gap-2 rounded-lg px-1 py-0.5 hover:bg-muted/60"
+                title={`About ${botName}`}
+              >
+                <BotAvatar
+                  color={botColor}
+                  faceColor={bot?.face_color}
+                  shape={bot?.shape}
+                  size={28}
+                  state={mascotState}
+                  beat={headerBeat}
+                />
+                <span className="truncate">{botName}</span>
+              </button>
+            </h1>
+            <div className="ml-auto flex min-w-0 items-center gap-3">
+              {shownReading && (
+                <ContextReadingPill
+                  reading={shownReading}
+                  busy={running}
+                  pending={compacting}
+                  onCompact={handleCompact}
+                  className="hidden sm:flex"
+                />
+              )}
+              {/* What the whole conversation has cost, hydrated turns included.
+                  New chat lives in the sidebar, which is the one place a thread
+                  is started, opened or deleted. */}
+              {showUsage && totals.turns > 0 && (
+                <div className="hidden items-center gap-1.5 sm:flex">
+                  <span className="text-[11px] leading-none tracking-wide text-muted-foreground uppercase">
+                    Total
+                  </span>
+                  <ConversationUsageBadge totals={totals} engineTitle={threadEngineTitle} />
+                </div>
+              )}
+              {/* The only route from the conversation to its own settings. The
+                  profile menu carries one too, but an operator who is looking at
+                  the chat does not think to open a dropdown three regions away,
+                  and the setup screen that used to offer this link is exactly the
+                  screen a configured instance never sees again. It sits beside
+                  the model picker because adding a model is what the config page
+                  is most often opened to do. */}
+              {phone ? null : modelPicker}
+              <Button
+                asChild
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8 shrink-0 text-muted-foreground hover:text-foreground"
+              >
+                <Link to="/agent/config" aria-label="Agent settings">
+                  <SlidersHorizontal className="h-4 w-4" aria-hidden />
+                </Link>
+              </Button>
+            </div>
+          </header>
+
+          {/* The one scrolling element on the page. overflow-x-hidden is the
+              backstop: a message that cannot break scrolls inside its own
+              container rather than widening the body. */}
+          <div ref={threadRef} className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
+            {/* Spoken lines count as content. A conversation that is only
+                speech - "hi Ava", an acknowledgement, a question the speech model
+                answered itself - produces no messages at all, and showing the
+                empty state over it loses the whole exchange. */}
+            {messages.length === 0 && spokenLines.length === 0 ? (
+              <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+                <BotAvatar
+                  color={botColor}
+                  faceColor={bot?.face_color}
+                  shape={bot?.shape}
+                  size={64}
+                />
+                {setupOffered ? (
+                  describing ? (
+                    <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
+                      Describe the job below, and {botName} sets itself up for it.
+                    </p>
+                  ) : (
+                    <SetupCard
+                      botName={botName}
+                      disabled={running}
+                      onPick={handleSetupPick}
+                      onOther={handleSetupOther}
+                    />
+                  )
+                ) : conversationId === null ? (
+                  <>
+                    <p className="text-sm font-medium">Ask {botName}</p>
+                    <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
+                      It reads your platform through the same service layer the rest of OpenAlgo uses,
+                      and it can write an OpenAlgo strategy or a Flow workflow for you to review.
+                    </p>
+                  </>
+                ) : (
+                  /* A conversation is open and holds nothing. Saying so matters:
+                     the welcome copy above is what an operator sees with nothing
+                     selected at all, so reusing it here reads as a thread that
+                     failed to load rather than one that is genuinely empty. A row
+                     gets into this state when a run was interrupted before its
+                     first message was stored. */
+                  <>
+                    <p className="text-sm font-medium">This conversation is empty</p>
+                    <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
+                      Nothing was stored against it, which happens when a run was interrupted before
+                      it answered. Ask something below to carry on in this thread.
+                    </p>
+                  </>
+                )}
+              </div>
+            ) : (
+              <div className={cn(COLUMN, 'space-y-6 px-4 py-4')}>
+                {/* A quiet record of what was actually said out loud, placed
+                    after the message that had just been said when it was heard.
+                    Messages themselves render in the order `messages` holds them
+                    and are never reordered. */}
+                {(linesByAnchor.get(0) ?? []).map((line) => (
+                  <SpokenLine key={line.id} line={line} agentName={voiceName} />
+                ))}
+                {messages.map((message, index) => (
+                  <Fragment key={message.id}>
+                    <Message
+                      message={message}
+                      mascotColor={botColor}
+                      mascotFace={bot?.face_color ?? null}
+                      mascotShape={bot?.shape ?? null}
+                      onConfirm={handleConfirm}
+                      onEdit={message.role === 'user' ? handleEdit : undefined}
+                      onRetry={
+                        message.role === 'assistant' &&
+                        message.id === lastAssistantId &&
+                        !lastUserMessage?.origin
+                          ? handleRetry
+                          : undefined
+                      }
+                      onAnswer={
+                        answerable && message.role === 'assistant' && index === messages.length - 1
+                          ? handleAnswer
+                          : undefined
+                      }
+                      busy={running}
+                      showUsage={showUsage}
+                    />
+                    {(linesByAnchor.get(index + 1) ?? []).map((line) => (
+                      <SpokenLine key={line.id} line={line} agentName={voiceName} />
+                    ))}
+                  </Fragment>
+                ))}
+                {/* Lets the newest question reach the top of the viewport even
+                    when the answer under it is only a line long. */}
+                <div className="h-[40vh]" aria-hidden />
+              </div>
+            )}
+          </div>
+
+          <div className="shrink-0 border-t border-border">
+            <div className={cn(COLUMN, 'space-y-2 px-4 py-3')}>
+              {(error || editError || compactError || modelError || routeError) && (
+                <Alert variant="destructive" className="py-2">
+                  <AlertCircle className="h-4 w-4" aria-hidden />
+                  <AlertDescription className="text-xs">
+                    {error || editError || compactError || modelError || routeError}
+                  </AlertDescription>
+                </Alert>
+              )}
+              {shownReading && (
+                <ContextReadingPill
+                  reading={shownReading}
+                  busy={running}
+                  pending={compacting}
+                  onCompact={handleCompact}
+                  className="w-fit sm:hidden"
+                />
+              )}
+              {showUsage && (
+                <ConversationUsageBadge
+                  totals={totals}
+                  engineTitle={threadEngineTitle}
+                  className="px-1 sm:hidden"
+                />
+              )}
+              <CheckBacks
+                items={checkBacks.items}
+                error={checkBacks.error}
+                botName={botName}
+                onCancel={checkBacks.cancel}
+              />
+              <Watches
+                items={watches.items}
+                error={watches.error}
+                botName={botName}
+                onCancel={watches.cancel}
+              />
+              <QueuedMessages
+                items={waiting.items}
+                running={running}
+                steers={threadEngine !== null}
+                error={waiting.error}
+                onRemove={removeQueued}
+                onEdit={handleEditQueued}
+                onSendNow={waiting.sendNow}
+              />
+              {describing ? (
+                <div className="flex items-center gap-2 self-start rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">
+                  <span>Your next message is the job {botName} sets itself up for</span>
+                  <button
+                    type="button"
+                    onClick={() => setDescribingFor(null)}
+                    aria-label="Back to the starting points"
+                    className="rounded-full p-0.5 hover:bg-foreground/[0.08] hover:text-foreground"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden />
+                  </button>
+                </div>
+              ) : null}
+              <Composer
+                onSend={handleSend}
+                onStop={handleStop}
+                onQueue={conversationId === null ? undefined : handleQueue}
+                steers={threadEngine !== null}
+                onCommand={commands.handleCommand}
+                running={running}
+                disabled={compacting}
+                // The same row the picker is showing, so the attach control and
+                // the turn agree about which model has to read the file.
+                modelId={modelId}
+                controls={
+                  <>
+                    {phone ? modelPicker : null}
+                    {/* Renders nothing unless voice is configured and switched
+                        on. A spoken turn runs on the same model the picker beside
+                        it is showing, so the answer does not change character
+                        when the question is spoken instead of typed. */}
+                    <VoiceButton
+                      modelId={modelId}
+                      tradingEnabled={settings.data?.data.trading_enabled ?? false}
+                      ask={askByVoice}
+                      onSpokenLine={handleSpokenLine}
+                      onTranscript={setSpokenLines}
+                      onController={(controller) => {
+                        voiceController.current = controller
+                      }}
+                      disabled={running}
+                    />
+                  </>
+                }
+              />
+            </div>
+          </div>
+        </div>
+        {panel !== null && (panel.botId === null || panelBot !== null) ? (
+          <BotSidePanel
+            key={panel.botId ?? 'builtin'}
+            bot={panelBot}
+            builtinName={botListing.data?.builtin.name ?? 'OpenAlgo'}
+            toolkits={botListing.data?.toolkits ?? []}
+            surface={AGENT_SURFACES}
+            activeId={conversationId}
+            running={running && panel.botId === botId}
+            state={panel.botId === botId ? mascotState : 'idle'}
+            view={panel}
+            onViewChange={(view) => setPanel((current) => current && { ...current, ...view })}
+            onClose={() => setPanel(null)}
+            onOpenMemory={setMemoryOf}
+            onSelectChat={(id) => navigate(`/agent/c/${id}`)}
+            onNewChat={handleNewChat}
+            onDeleted={handleBotDeleted}
+          />
+        ) : null}
+      </div>
+    </ViewHostContext.Provider>
   )
 }
 

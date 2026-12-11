@@ -1033,7 +1033,7 @@ export type MessageNotice =
   | { type: 'attachments'; items: StoredAttachment[] }
   | { type: 'error'; message: string; kind: ErrorKind }
   | { type: 'confirm'; run_id: string; session_id: string; requirements: ConfirmRequirement[] }
-  | { type: 'ui'; content: string }
+  | { type: 'ui'; content: string; view?: string; state?: Record<string, unknown> }
   | { type: 'viz'; kind: string; spec: Record<string, unknown>; title: string; source: string }
   | ({ type: 'usage' } & Usage)
   | ({ type: 'engine_request' } & EngineRequest)

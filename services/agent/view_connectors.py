@@ -85,8 +85,6 @@ def read(context: ToolContext, key: str, tool: str, args: dict[str, Any]) -> tup
     Raises:
         ViewRefused: The tool is not one a view may read, or the call failed.
     """
-    from services.agent.tools.mcp import RESULT_CACHE_CHARS, _result_key, _results
-
     connector = _connector(context, key)
     label = f"{connector.title} (connector) {tool}"
     if not tool_names.is_plain_tool_name(tool) or not connector.spec.offers(tool):
@@ -110,10 +108,6 @@ def read(context: ToolContext, key: str, tool: str, args: dict[str, Any]) -> tup
             403, f"{tool} on {connector.title} is not marked read-only, so a view cannot read it."
         )
 
-    key_of = _result_key(connector.spec, tool, args)
-    kept = _results.get(key_of)
-    if kept is not None:
-        return _parsed(kept), label
     try:
         result = client.call_tool(tool, args)
     except mcp_client.McpSignInNeeded:
@@ -122,14 +116,9 @@ def read(context: ToolContext, key: str, tool: str, args: dict[str, Any]) -> tup
         ) from None
     except mcp_client.McpError as exc:
         raise ViewRefused(502, str(exc), "failed") from None
-    text = result.text
-    if not text and result.structured is not None:
-        text = json.dumps(result.structured, ensure_ascii=False, default=str)
-    if text and len(text) <= RESULT_CACHE_CHARS:
-        _results[key_of] = text
     if result.structured is not None:
         return result.structured, label
-    return _parsed(text), label
+    return _parsed(result.text), label
 
 
 def _parsed(text: str) -> Any:
