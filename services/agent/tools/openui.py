@@ -1,58 +1,56 @@
-"""The rendering tool: cards, tables and general charts the model composes.
+"""The rendering tool: views the model composes, on data OpenAlgo supplies.
 
-This is the third renderer and the only one whose numbers the model types
-itself. The other two are tools that fetch their own data
-(:mod:`services.agent.tools.viz`), which is what makes a price chart
-trustworthy. Here the model writes the markup, so **the provenance rule lives
-in the prompt rather than in the plumbing**, and that is exactly why this tier
-is for general data and never for prices, candles, open interest or Greeks. A
-chart of invented prices is worse than no chart, because it reads as
-authoritative.
+The markup is OpenUI Lang 1.x. The model writes the *view*: cards, tables,
+charts, pickers and ``Query`` statements that name a read in
+:mod:`services.agent.views`. The browser runs each Query against
+``/agent/api/view-data`` and binds the answer, so a view of positions, an
+option chain or a connector's screener carries numbers OpenAlgo read, not
+numbers the model typed. Market components (``Candlestick``, ``Payoff``,
+``LiveQuote``, ``LiveDepth``, ``LiveTable``, ``LiveCombo``) take symbols and
+fetch or stream their own data.
 
-The markup is OpenUI Lang. The component vocabulary and the language reference
-the model is taught both come from one place,
-``frontend/src/lib/agent/openuiLibrary.ts``, which is the same library object
-the browser renders with; ``docs/prompt/openui-lang.md`` is generated from it
-and injected by :data:`services.agent.prompts.OPENUI_LANG_SECTION` on the chat
-surface, or read by an engine through :data:`services.agent.prompts.UI_GUIDE_TOOL`.
-The model therefore cannot be taught a component the renderer lacks.
+The component vocabulary and the guide the model reads both come from
+``frontend/src/lib/agent/openuiLibrary.ts``, the library the browser renders
+with: ``docs/prompt/openui-lang.md`` is generated from it and read through the
+``read_ui_guide`` tool, and ``docs/prompt/openui-components.json`` lists its
+component and action names for the checks below.
 
-What this file enforces, and why each check is here rather than only in the
-prompt
--------------------------------------------------------------------------
+What this file refuses, so the model can fix it in one retry
+-------------------------------------------------------------
 
-The prompt asks; this refuses. Everything below is a check the model can fail
-and be told how to fix, which is the difference between a rule and a control:
-
-* **A ``root`` binding.** ``root = Card(...)`` is the entry point of every
-  OpenUI Lang program. Markup without one parses and renders **nothing at
-  all**, silently, so the operator sees an empty answer and nobody learns why.
-  Refusing it turns a blank card into one retry.
-* **No URL.** ``MarkDownRenderer`` is in the component subset, and markdown in
-  it can carry a link or an image. ``Message.tsx`` blocks markdown images in
-  the prose for a reason: a fetched URL is how data leaves the machine, and
-  this module feeds tool output back into the model's context, so it is exposed
-  to precisely the injection that would aim one. The prompt says never emit a
-  URL; this makes saying it unnecessary.
-* **A length bound.** The markup crosses the wire and is persisted on the
-  message row. A runaway string is cheaper to refuse than to store.
+* **No entry.** A program must begin ``root = Card(...)``; without an entry it
+  renders nothing at all.
+* **A URL.** Markdown in a card can carry a link or an image, and a fetched URL
+  is how data leaves the machine. Tool output reaches the model, so it is
+  exposed to exactly the injection that would aim one.
+* **An unknown component, function or action, a ``Mutation``, or
+  ``@OpenUrl``.** Nothing in a view writes, and nothing in a view opens a page.
+* **A Query on anything but a view read**, or with defaults that hold data.
+  OpenUI shows a Query's defaults until the first answer and keeps them when a
+  read fails, so a non-empty default is a typed number in disguise.
+* **A refresh the read cannot bear.** Live fields rerun every second from the
+  browser's own socket; a server read reruns no faster than
+  :data:`services.agent.views.MIN_REFRESH_SECONDS`.
+* **A reference to a name that is never defined**, which draws as a hole.
 
 Nothing here mutates anything, so the tool needs no confirmation and writes no
-audit row.
-
-The payload does not go back to the model. It goes on the run's sink and
-reaches the browser as a :class:`~services.agent.frames.Ui` frame, exactly as a
-chart does; the model gets one line back. Echoing the markup would double the
-cost of every rendered answer for no reader.
+audit row. The program goes on the run's sink as one
+:class:`~services.agent.frames.Ui` frame with its own view id; the model gets a
+line back.
 """
 
 from __future__ import annotations
 
+import json
 import re
-from typing import TYPE_CHECKING
+import secrets
+from functools import cache
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
+from services.agent import openui_lang, views
 from services.agent.frames import Ui
-from services.agent.prompts import wrap_tool_result
+from services.agent.prompts import UI_GUIDE_TOOL, wrap_tool_result
 from services.agent.tools.base import OpenAlgoToolkit, invalid_argument, strip_code_fence
 from services.agent.viz_sink import emit_frame, sink_of
 from utils.logging import get_logger
@@ -62,7 +60,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 
 logger = get_logger(__name__)
 
-__all__ = ["MAX_MARKUP_CHARS", "OpenUiToolkit"]
+__all__ = ["COMPONENTS_DOC", "MAX_MARKUP_CHARS", "OpenUiToolkit", "check_markup", "library"]
 
 #: Longest markup one call may render. A card, a table and a couple of charts
 #: come to a few thousand characters; well past this is a runaway string rather
@@ -70,46 +68,181 @@ __all__ = ["MAX_MARKUP_CHARS", "OpenUiToolkit"]
 #: down the wire.
 MAX_MARKUP_CHARS = 20_000
 
-#: Matches a fetchable URL anywhere in the markup: an explicit ``http(s)://``,
-#: or a protocol-relative ``//host.tld`` which a browser fetches just as
-#: happily. Deliberately broader than "a link component", because the block is
-#: on the text reaching the browser and ``MarkDownRenderer`` renders markdown,
-#: where ``[x](//host/?q=secret)`` is a link and ``![x](...)`` is a fetch that
-#: needs no click at all.
-#:
-#: The protocol-relative half requires a dot so ordinary prose is not refused.
-#: ``50//50`` and ``a // b`` carry no host and are left alone; the cost of
-#: getting that wrong is a card the operator asked for being refused, and the
-#: cost of the other error is the exfiltration channel this closes.
+#: The library's component and action names, written by
+#: ``frontend/scripts/generate-openui-prompt.mjs``.
+COMPONENTS_DOC = Path(__file__).resolve().parents[3] / "docs" / "prompt" / "openui-components.json"
+
+#: A fetchable URL anywhere in the markup: ``http(s)://``, or a
+#: protocol-relative ``//host.tld``. The host half needs a dot so ``50//50``
+#: and ``a // b`` are left alone.
 _URL = re.compile(r"https?://|//[^\s/]*\.[a-z]", re.IGNORECASE)
+_OPEN_URL = re.compile(r"open_?url", re.IGNORECASE)
 
-#: The entry point every OpenUI Lang program must bind. Markup without it
-#: renders nothing at all rather than failing, which is the worst shape of
-#: failure to leave in front of an operator.
-_ROOT = re.compile(r"^\s*root\s*=", re.MULTILINE)
-
-#: What the sink entry and the log line call this tool.
 _TOOL = "render_ui"
 
-#: Said when the surface created no sink, so there is nowhere for the markup to
-#: go. The model is told plainly rather than being allowed to report a rendering
-#: that never reached anyone.
 _NO_SINK = (
     "This surface cannot render UI, so nothing was drawn. Answer in markdown "
     "instead, and do not tell the operator a card was rendered."
 )
 
+_ALLOWED_ACTIONS = frozenset({"Set", "Reset", "Run", "ToAssistant"})
+
+
+@cache
+def library() -> dict[str, Any]:
+    """The browser library's root, component names and custom action names."""
+    try:
+        data = json.loads(COMPONENTS_DOC.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        logger.warning(
+            "OpenUI component list %s could not be read (%s); render_ui will refuse every "
+            "view until it is regenerated with node frontend/scripts/generate-openui-prompt.mjs",
+            COMPONENTS_DOC,
+            exc,
+        )
+        return {"root": "Card", "components": [], "actions": []}
+    return {
+        "root": str(data.get("root") or "Card"),
+        "components": [str(name) for name in data.get("components") or []],
+        "actions": [str(name) for name in data.get("actions") or []],
+    }
+
+
+def _refuse(reason: str, fix: str) -> None:
+    invalid_argument("markup", reason, fix)
+
+
+def check_markup(text: str) -> openui_lang.Program:
+    """Parse a whole program and refuse what a view may not hold.
+
+    Raises:
+        RetryAgentRun: Through :func:`invalid_argument`, naming what to fix.
+    """
+    if _URL.search(text):
+        _refuse(
+            "it carries a URL, and a rendered card never fetches one",
+            "Remove the link or image and state the fact in text instead.",
+        )
+    if _OPEN_URL.search(text):
+        _refuse("it opens a page, and a view never does", "Remove the OpenUrl action.")
+
+    known = library()
+    program = openui_lang.parse(
+        text,
+        components=known["components"],
+        root_component=known["root"],
+        actions=known["actions"],
+    )
+    codes = {code for code, _ in program.errors}
+    if "parse-failed" in codes or not program.statements:
+        _refuse(
+            "it is not an OpenUI Lang program",
+            f"Call {UI_GUIDE_TOOL} with topic openui and write the program the way it shows.",
+        )
+    if "no-root" in codes:
+        _refuse(
+            "it binds no 'root' to a component, so it would render nothing at all",
+            "Begin with a line binding root, such as root = Card([header, chart]).",
+        )
+    _check_calls(program, known)
+    _check_queries(program)
+    if program.unresolved:
+        names = ", ".join(sorted(set(program.unresolved))[:6])
+        _refuse(
+            f"it uses {names} but never defines it, or defines it in a loop",
+            "Define every name you use, once, outside any cycle.",
+        )
+    return program
+
+
+def _check_calls(program: openui_lang.Program, known: dict[str, Any]) -> None:
+    unknown: set[str] = set()
+    for _statement, call in program.calls():
+        if call.at:
+            if call.name in openui_lang.BUILTIN_FUNCTIONS or call.name == "Action":
+                continue
+            if call.name not in _ALLOWED_ACTIONS and call.name not in known["actions"]:
+                _refuse(
+                    f"@{call.name} is not an action or function a view has",
+                    "Use @ToAssistant, @Set, @Reset, @Run, the built-in functions, or "
+                    + ", ".join(f"@{name}" for name in known["actions"])
+                    + ".",
+                )
+        elif call.name == "Mutation":
+            _refuse("it holds a Mutation, and nothing in a view writes", "Remove the Mutation.")
+        elif call.name not in openui_lang.RESERVED_CALLS and call.name not in known["components"]:
+            unknown.add(call.name)
+    if unknown:
+        _refuse(
+            f"it uses {', '.join(sorted(unknown)[:6])}, which this chat cannot draw",
+            f"Use only the components {UI_GUIDE_TOOL} lists.",
+        )
+    if any(code == "inline-reserved" for code, _ in program.errors):
+        _refuse(
+            "it writes a Query inside another expression",
+            "Give each Query its own line, e.g. q = Query(...), and read q in the component.",
+        )
+
+
+def _constant(node: openui_lang.Node | None, default: Any = None) -> Any:
+    if node is None:
+        return default
+    try:
+        return openui_lang.constant(node)
+    except openui_lang.NotConstant:
+        return openui_lang.NotConstant
+
+
+def _check_queries(program: openui_lang.Program) -> None:
+    readable = views.query_names()
+    live = views.live_names()
+    for statement in program.queries():
+        call = statement.value
+        assert isinstance(call, openui_lang.Call)
+        args = (*call.args, None, None, None, None)
+        tool = _constant(args[0])
+        where = f"Query {statement.name}"
+        if not isinstance(tool, str):
+            _refuse(f"{where} names its read with an expression", "Name it with a plain string.")
+        if tool not in readable and views.connector_tool(tool) is None:
+            component = views.VIEWS.get(tool)
+            hint = (
+                "Draw that with its market component instead."
+                if component is not None
+                else f"Read one of: {', '.join(sorted(readable))}, or mcp:<connector>/<tool> "
+                "for a connector tool set to Allow."
+            )
+            _refuse(f"{where} reads {tool!r}, which a view cannot read", hint)
+        if args[1] is not None and not isinstance(args[1], openui_lang.Obj):
+            _refuse(f"{where} passes its arguments as something other than {{...}}",
+                    "Pass them as an object, e.g. {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}.")
+        defaults = _constant(args[2])
+        if defaults is openui_lang.NotConstant or not openui_lang.empty_shape(defaults):
+            _refuse(
+                f"{where} has defaults that hold data, which the card would show as if read",
+                "Leave the defaults empty: {} or [] or null.",
+            )
+        refresh = _constant(args[3], 0)
+        if refresh is None:
+            refresh = 0
+        if refresh is openui_lang.NotConstant or not isinstance(refresh, (int, float)):
+            _refuse(f"{where} sets its refresh with an expression", "Use a plain number of seconds.")
+        if tool in live and refresh != 1:
+            _refuse(f"{where} reads a live field without refresh 1",
+                    f"Pass 1 as the fourth argument: Query({tool!r}, {{...}}, {{}}, 1).")
+        if tool not in live and refresh and refresh < views.MIN_REFRESH_SECONDS:
+            _refuse(
+                f"{where} reruns every {refresh} seconds, faster than a server read may",
+                f"Use 0, or {views.MIN_REFRESH_SECONDS} or more; for ticking prices read "
+                "live_quote or live_ltp with refresh 1.",
+            )
+
 
 class OpenUiToolkit(OpenAlgoToolkit):
-    """Render a card of general data in the conversation."""
+    """Render a view in the conversation."""
 
     def __init__(self, context: ToolContext) -> None:
         """Register the rendering tool.
-
-        The sink is bound before ``super().__init__`` because agno introspects
-        the bound methods the moment it receives them, and a method reading an
-        attribute the instance does not have yet would fail during registration
-        rather than during a call.
 
         Args:
             context: The run's tool context. Its ``extras`` carry the sink the
@@ -119,53 +252,32 @@ class OpenUiToolkit(OpenAlgoToolkit):
         super().__init__(context, name="openui", tools=[self.render_ui])
 
     def render_ui(self, markup: str) -> str:
-        """Render a card of general data: charts, tables, metric callouts.
+        """Render a view: cards, tables, charts and live market components, on real data.
 
-        Reach for this when the answer is a set of numbers that reads better
-        drawn than written: position sizes, a funds breakdown, a comparison
-        across instruments, a set of counts or shares. The operator sees a
-        rendered card in the conversation rather than a markdown table.
+        Read the guide with read_ui_guide (topic openui) before your first
+        render_ui in a conversation, and write the markup the way it shows.
 
-        This is not the tool for prices. A price, a candle series, an open
-        interest ladder or a Greek gets ``plot_price_chart``,
-        ``plot_open_interest``, ``plot_gamma_exposure`` or
-        ``plot_volatility_surface``, because those fetch their own data and
-        this one draws whatever you type.
+        Data comes from Query statements on OpenAlgo's view reads (quotes,
+        candles, option chain, positions, holdings and the rest the guide
+        lists) or on a connector tool set to Allow, and from the market
+        components, which take symbols and fetch or stream their own prices.
+        Never type a price, a candle, open interest or a Greek into a view.
 
-        **Never draw a number you made up.** A chart of invented figures reads
-        as authoritative and is worse than no chart at all. Every number must
-        come from one of two places, and they are not the same:
+        Literal numbers are fine for figures the operator gave you or a tool
+        result you received; the card's Sources line then says "Numbers typed
+        by the assistant". Title such a card for what it is: "Example
+        allocation", not "Your allocation".
 
-        * A tool result you actually received in this conversation. Draw it and
-          say what it is.
-        * A figure the operator gave you in their own message - "twenty percent
-          gold, thirty percent nifty bees, the rest in silver". That is their
-          number, not yours, and drawing it is the point of asking. Draw it, and
-          title the card so it cannot be mistaken for their account: "Example
-          allocation", not "Your allocation". If it could be read as a holding,
-          a position or a valuation, say in the card that it is illustrative.
-
-        Refusing the second case is a real failure, not caution: the operator
-        asked for a sketch of their own figures and got a paragraph explaining
-        why it could not be drawn, followed by the same figures as plain text.
-
-        Ordinary answers stay markdown. Rendering is a deliberate act, not a
-        wrapper around every reply.
+        Several render_ui calls in one answer draw several views, in order.
+        Ordinary answers stay markdown.
 
         Args:
-            markup: The whole OpenUI Lang program, written the way the OpenUI
-                Lang reference shows: the OPENUI LANG section of your
-                instructions, or the guide that section tells you to read. It
-                must bind ``root``, as in
-                ``root = Card([title, chart])`` on the first line, and every
-                name it defines must be reachable from ``root`` or it is
-                silently dropped. Send the program alone, with no code fence
-                and no commentary around it.
+            markup: The whole OpenUI Lang program, starting with
+                ``root = Card([...])``. Query defaults must be empty. Send the
+                program alone, with no code fence around it.
 
         Returns:
-            One line confirming what was rendered. The markup is not read back
-            to you; the operator can already see it, so describe what it shows
-            rather than repeating it.
+            One line confirming what was rendered.
         """
         if not isinstance(markup, str) or not markup.strip():
             invalid_argument(
@@ -190,29 +302,24 @@ class OpenUiToolkit(OpenAlgoToolkit):
                 "Render fewer rows or fewer series, or answer in markdown instead.",
             )
 
-        if not _ROOT.search(text):
-            invalid_argument(
-                "markup",
-                "it binds no 'root', so it would render nothing at all",
-                "Every program starts with a line binding root, such as "
-                "root = Card([summary, chart]).",
-            )
+        program = check_markup(text)
 
-        if _URL.search(text):
-            invalid_argument(
-                "markup",
-                "it carries a URL, and a rendered card never fetches one",
-                "Remove the link or image and state the fact in text instead.",
-            )
-
-        drawn = emit_frame(self._sink, tool=_TOOL, frame=Ui(delta=text))
+        drawn = emit_frame(
+            self._sink, tool=_TOOL, frame=Ui(delta=text, view=secrets.token_hex(6))
+        )
         if not drawn:
             return wrap_tool_result(_TOOL, _NO_SINK)
 
         logger.debug("Agent rendered %d characters of OpenUI markup", len(text))
+        unused = (
+            f" {', '.join(program.orphans[:6])} were defined but not reachable from root, so "
+            "they are not shown."
+            if program.orphans
+            else ""
+        )
         return wrap_tool_result(
             _TOOL,
-            "Rendered the card in the conversation. The operator can see it, so "
+            "Rendered the view in the conversation. The operator can see it, so "
             "describe what it shows rather than repeating its contents, and do "
-            "not restate the same numbers as a markdown table underneath it.",
+            "not restate its numbers as a markdown table underneath it." + unused,
         )

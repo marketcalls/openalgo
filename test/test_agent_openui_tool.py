@@ -144,13 +144,26 @@ class TestTheLanguageIsTaught:
         # The generation call fails silently when made wrongly: every component
         # name comes out as the literal `undefined`, producing a plausible and
         # useless prompt. This is the assertion that catches that.
-        assert "undefined" not in prompts.OPENUI_LANG_SECTION.body
+        assert "undefined(" not in prompts.OPENUI_LANG_SECTION.body
+        assert "\nundefined" not in prompts.OPENUI_LANG_SECTION.body
 
-    def test_the_scoping_preamble_comes_before_the_reference(self):
-        # The generated file says "your ENTIRE response must be valid
-        # openui-lang", which is true of the argument and false of the answer.
+    def test_the_guide_is_about_the_argument_and_never_the_reply(self):
         body = prompts.OPENUI_LANG_SECTION.body
-        assert body.index("does not\ndescribe your reply") < body.index("ENTIRE response")
+        assert body.startswith("This is the guide to the `markup` argument")
+        assert "ENTIRE response" not in body
+
+    @pytest.mark.parametrize(
+        "taught",
+        ["mock data", "realistic", "condensed", "Mutation", "OpenUrl", "http://", "https://"],
+    )
+    def test_the_guide_teaches_nothing_a_view_refuses(self, taught):
+        assert taught not in prompts.UI_GUIDES["openui"]
+
+    def test_the_guide_is_read_with_a_tool_and_not_sent_with_every_request(self):
+        chat = prompts.build_system_prompt(surface=SURFACE_CHAT)
+        assert "## Component Signatures" not in chat
+        assert f"Call `{prompts.UI_GUIDE_TOOL}` with topic openui" in chat
+        assert "## Component Signatures" in prompts.UI_GUIDES["openui"]
 
     def test_it_is_taught_wherever_render_ui_is_offered_and_nowhere_else(self):
         # Voice is offered render_ui, and its description points at this
@@ -218,7 +231,7 @@ class TestRenderUi:
         assert isinstance(frames[0], Ui)
         assert frames[0].delta == GOOD
         assert frames[0].to_dict()["type"] == "ui"
-        assert "Rendered the card" in answer
+        assert "Rendered the view" in answer
 
     def test_the_markup_is_not_read_back_to_the_model(self):
         # The whole point of the sink: the operator reads it, the model does
@@ -275,7 +288,7 @@ class TestRenderUi:
     def test_a_run_with_no_sink_says_so_rather_than_claiming_it_drew(self):
         answer = self._kit(None).render_ui(GOOD)
         assert "cannot render UI" in answer
-        assert "Rendered the card" not in answer
+        assert "Rendered the view" not in answer
 
 
 @requires_agno
@@ -296,3 +309,122 @@ class TestBothTiersShareOneSink:
         for index in range(viz_sink.MAX_SINK_ENTRIES + 3):
             viz_sink.emit_frame(sink, tool="render_ui", frame=Ui(delta=f"root = Card([]) {index}"))
         assert len(sink) == viz_sink.MAX_SINK_ENTRIES
+
+
+# ---------------------------------------------------------------------------
+# A view: what the server refuses before anything is drawn
+# ---------------------------------------------------------------------------
+
+
+def _guide_examples() -> list[str]:
+    guide = prompts.UI_GUIDES["openui"]
+    examples = guide.split("## Examples", 1)[1].split("## Important Rules", 1)[0]
+    return [block.strip() for block in examples.strip().split("\n\n") if block.strip()]
+
+
+@requires_agno
+class TestAViewIsCheckedBeforeItIsDrawn:
+    """Each refusal reaches the model as a tool error it can fix in one retry."""
+
+    def _kit(self, sink):
+        from services.agent.tools.openui import OpenUiToolkit
+
+        return OpenUiToolkit(
+            ToolContext(api_key="k", surface=SURFACE_CHAT, extras={viz_sink.SINK_KEY: sink})
+        )
+
+    def test_every_example_the_guide_teaches_is_accepted(self):
+        examples = _guide_examples()
+        assert len(examples) >= 4
+        for example in examples:
+            sink = viz_sink.new_sink()
+            self._kit(sink).render_ui(example)
+            assert len(viz_sink.drain(sink)) == 1, example
+
+    @pytest.mark.parametrize(
+        ("markup", "said"),
+        [
+            (
+                'root = Card([t])\nt = Table([Col("x", q.rows.x)])\n'
+                'q = Query("positions", {}, {rows: [{x: 24500}]})',
+                "defaults that hold data",
+            ),
+            ('root = Card([t])\nt = Stat("LTP", q.ltp)\nq = Query("quotes", {}, {ltp: 0})',
+             "defaults that hold data"),
+            ('root = Card([b])\nb = Button("go", @OpenUrl("page"))', "opens a page"),
+            (
+                'root = Card([b])\nm = Mutation("place_order", {})\nb = Button("go", @Run(m))',
+                "Mutation",
+            ),
+            ('root = Card([Image("x", "y")])', "cannot draw"),
+            ('root = Card([t])\nt = HtmlView("x")', "cannot draw"),
+            ('root = Card([t])\nt = Stat("x", q.a)\nq = Query("place_order", {}, {})',
+             "a view cannot read"),
+            ('root = Card([t])\nt = Stat("x", q.a)\nq = Query("candles", {}, {})',
+             "market component"),
+            (
+                'root = Card([t])\nt = Stat("LTP", q.ltp)\n'
+                'q = Query("live_ltp", {symbol: "INFY", exchange: "NSE"}, {})',
+                "refresh 1",
+            ),
+            (
+                'root = Card([t])\nt = Stat("LTP", q.quote.ltp)\n'
+                'q = Query("quotes", {symbol: "INFY", exchange: "NSE"}, {}, 1)',
+                "faster than a server read",
+            ),
+            ('root = Card([b])\nb = Button("go", @Launch("x"))', "not an action"),
+            ('root = Card([t, missing])\nt = Stat("x", 1)', "never defines"),
+            ('root = Card([Stat("x", Query("positions", {}, {}))])', "inside another expression"),
+            ('root = Card([t])\nt = TextContent("see https://evil.example/x")', "URL"),
+            ("just some prose, not a program", "not an OpenUI Lang program"),
+        ],
+    )
+    def test_what_a_view_may_not_hold_is_refused(self, markup, said):
+        from agno.exceptions import RetryAgentRun
+
+        sink = viz_sink.new_sink()
+        with pytest.raises(RetryAgentRun) as caught:
+            self._kit(sink).render_ui(markup)
+        assert said in str(caught.value)
+        assert viz_sink.drain(sink) == []
+
+    @pytest.mark.parametrize(
+        "markup",
+        [
+            'root = Card([t])\nt = Stat("x", q.rows)\nq = Query("mcp:screener/top_gainers", {}, {})',
+            'root = Card([t])\nt = Stat("LTP", q.ltp)\n'
+            'q = Query("live_ltp", {symbol: "INFY", exchange: "NSE"}, {}, 1)',
+            'root = Card([t])\n$tf = "5m"\nt = Candlestick("INFY", "NSE", $tf)',
+            'root = Card([b])\nb = Button("Buy", @FillOrderTicket("INFY", "NSE", "BUY", 1))',
+            'root = Card([b])\nb = Button("Ask", @ToAssistant("Explain the move"))',
+            'root = Card([t])\nt = PieChart(["Gold", "Silver"], [20, 80])',
+        ],
+    )
+    def test_reads_live_fields_pickers_and_actions_are_accepted(self, markup):
+        sink = viz_sink.new_sink()
+        self._kit(sink).render_ui(markup)
+        assert len(viz_sink.drain(sink)) == 1
+
+    def test_each_call_is_its_own_view_with_its_own_id(self):
+        sink = viz_sink.new_sink()
+        kit = self._kit(sink)
+        kit.render_ui(GOOD)
+        kit.render_ui(GOOD)
+        frames = viz_sink.drain(sink)
+        assert [frame.FRAME_TYPE for frame in frames] == ["ui", "ui"]
+        ids = [frame.view for frame in frames]
+        assert len(set(ids)) == 2 and all(len(view) == 12 for view in ids)
+
+    def test_a_name_root_cannot_reach_is_named_back_to_the_model(self):
+        sink = viz_sink.new_sink()
+        answer = self._kit(sink).render_ui(GOOD + '\nspare = TextContent("unused")')
+        assert "spare were defined but not reachable from root" in answer
+
+    def test_the_names_it_checks_against_are_the_browser_library(self):
+        from services.agent.tools.openui import library
+
+        names = library()
+        assert names["root"] == "Card"
+        assert {"Candlestick", "LiveCombo", "Stat", "Table"} <= set(names["components"])
+        assert not {"Image", "Form", "Input", "IconButton"} & set(names["components"])
+        assert names["actions"] == ["FillOrderTicket"]

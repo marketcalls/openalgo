@@ -272,6 +272,10 @@ MAX_OPERATOR_HISTORY_CHARS = 4000
 #: a sentence, so an unbounded count would put a data dump in a text column.
 MAX_STORED_VIZ = 4
 
+#: How many ``render_ui`` views one stored turn keeps, each up to
+#: ``openui.MAX_MARKUP_CHARS``.
+MAX_STORED_VIEWS = 8
+
 #: How many media items one stored turn keeps across its calls. Each is a short
 #: description and a path on this server; the bytes are in the chat's folder.
 MAX_STORED_MEDIA = 24
@@ -4914,8 +4918,8 @@ class _TurnRecorder:
             from the ``media`` frame addressed to it.
         notices: The turn's non-prose frames, each keeping its own ``type``
             discriminator: ``notice``, ``usage``, ``error``, ``confirm``,
-            ``engine_request``, ``engine_request_resolved``, each ``viz`` chart
-            and the accumulated ``ui`` markup. The column is
+            ``engine_request``, ``engine_request_resolved``, and each ``viz``
+            chart and ``ui`` view in the order they were drawn. The column is
             free-form JSON, and one ordered list of what happened beside the
             answer is what the client re-renders from.
         run_id: Agno's run id, learned from the ``start`` frame.
@@ -4931,8 +4935,8 @@ class _TurnRecorder:
     __slots__ = (
         "_calls",
         "_open",
-        "_ui",
         "_usage",
+        "_views",
         "_viz",
         "confirm",
         "notices",
@@ -4955,7 +4959,7 @@ class _TurnRecorder:
         self.confirm: dict[str, Any] | None = None
         self._open: dict[str, dict[str, Any]] = {}
         self._calls: dict[str, dict[str, Any]] = {}
-        self._ui: list[str] = []
+        self._views = 0
         self._usage: dict[str, Any] | None = None
         self.spent: dict[str, Any] | None = None
 
@@ -4969,7 +4973,15 @@ class _TurnRecorder:
         if kind == "token":
             self.text.append(str(payload.get("delta") or ""))
         elif kind == "ui":
-            self._ui.append(str(payload.get("delta") or ""))
+            if self._views < MAX_STORED_VIEWS:
+                self._views += 1
+                self._viz.append(
+                    {
+                        "type": "ui",
+                        "content": str(payload.get("delta") or ""),
+                        "view": str(payload.get("view") or ""),
+                    }
+                )
         elif kind == "start":
             self.run_id = str(payload.get("run_id") or "")
             self.session_id = str(payload.get("session_id") or "")
@@ -4998,7 +5010,7 @@ class _TurnRecorder:
             # because a chart spec is a data series rather than a sentence, and
             # this row is stored JSON: a turn that drew a dozen of them would
             # otherwise put a megabyte in one column.
-            if len(self._viz) < MAX_STORED_VIZ:
+            if len(self._viz) - self._views < MAX_STORED_VIZ:
                 self._viz.append(payload)
         elif kind == "usage":
             # Every usage frame carries the running total for the turn, so the
@@ -5051,7 +5063,7 @@ class _TurnRecorder:
         self.tools = []
         self.notices = []
         self._viz = []
-        self._ui = []
+        self._views = 0
         self._usage = None
         self._open = {}
         self._calls = {}
@@ -5060,8 +5072,6 @@ class _TurnRecorder:
         """Everything that belongs beside the prose, in the order it happened."""
         entries = list(self.notices)
         entries.extend(self._viz)
-        if self._ui:
-            entries.append({"type": "ui", "content": "".join(self._ui)})
         if self._usage is not None:
             entries.append(self._usage)
         if self.run_id:
@@ -5082,7 +5092,7 @@ class _TurnRecorder:
 
     def has_content(self) -> bool:
         """Whether the turn produced anything worth persisting."""
-        return bool(self.text or self.tools or self.notices or self._viz or self._ui or self._usage)
+        return bool(self.text or self.tools or self.notices or self._viz or self._usage)
 
 
 def _record_stream(

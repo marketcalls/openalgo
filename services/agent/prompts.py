@@ -55,11 +55,13 @@ from utils.logging import get_logger
 logger = get_logger(__name__)
 
 __all__ = [
+    "API_GUIDE_TOPICS",
     "ASSISTANT_NAME",
     "BASE_SECTIONS",
     "OPENALGO_SDK_SECTION",
     "OPENUI_LANG_DOC",
     "OPENUI_LANG_SECTION",
+    "OPENUI_POINTER_SECTION",
     "CHART_SURFACE_SECTION",
     "CHAT_SURFACE_SECTION",
     "DATA_NOT_INSTRUCTIONS",
@@ -816,15 +818,17 @@ Four renderers, chosen by what the data is. Pick by domain, not by preference.
 - **An option analytics question gets its own tool.** plot_open_interest,
   plot_gamma_exposure and plot_volatility_surface cover OI walls, gamma and the
   IV surface.
-- **Everything else is render_ui, where it is offered.** Bar, line, area and
-  pie charts, tables, metric cards and callouts, for general data such as
-  position sizes or a funds breakdown. Its markup is OpenUI Lang, described in
-  its own section. The chart panel has no render_ui: answer there in a short
-  table or in prose.
+- **A view the operator will use is render_ui, where it is offered.** Several
+  panels in one card, a picker that switches the timeframe, a table of
+  positions or a connector's screener that sorts, a straddle and its legs
+  live. Its markup is OpenUI Lang, read with the guide tool. Its numbers come
+  from Query reads and market components, which fetch or stream their own
+  data. The chart panel has no render_ui: answer there in a short table or in
+  prose.
 
 Never draw a chart from numbers you remember, were told, or worked out. The
-chart tools fetch their own data, which is why they can be trusted; render_ui
-cannot, so never put a price, a candle, an open interest or a Greek through it.
+chart tools and a view's reads fetch their own data, which is why they can be
+trusted; never type a price, a candle, an open interest or a Greek into a view.
 A chart of invented prices is worse than no chart, because it reads as
 authoritative. The same rule covers company fundamentals: OpenAlgo has no
 source for a price/earnings ratio, a market capitalisation, an earnings per
@@ -848,22 +852,12 @@ table underneath, and do not fetch the same range again to read them.
 #: component the renderer lacks. Regenerate it rather than editing it.
 OPENUI_LANG_DOC = Path(__file__).resolve().parents[2] / "docs" / "prompt" / "openui-lang.md"
 
-#: Scoping put in front of the generated reference.
-#:
-#: The generated file is written as a whole-response system prompt, in OpenUI's
-#: own words: "Your ENTIRE response must be valid openui-lang code". That is
-#: true of the tool argument and false of the answer, and left unqualified it
-#: teaches the model to stop writing markdown entirely. This says which it is,
-#: before the reference gets a chance to say otherwise.
+#: Says what the guide is about before the generated text begins.
 _OPENUI_LANG_PREAMBLE = """
-This describes the `markup` argument of the render_ui tool. It does not
-describe your reply. Your reply is markdown, as always; render_ui is one
-deliberate call inside it, and the reference below says "your entire response"
-because it was written for a different kind of assistant. Read every such line
-as "the entire markup argument".
-
-Call render_ui at most once per answer, and do not repeat the rendered numbers
-as a markdown table underneath it.
+This is the guide to the `markup` argument of the render_ui tool. Your reply
+stays markdown; render_ui is one deliberate call inside it. Each render_ui call
+draws one view, and several calls draw several views, in order. Do not repeat a
+view's numbers as a markdown table underneath it.
 """.strip()
 
 
@@ -931,9 +925,22 @@ not have to ask you again.
 """,
 )
 
-#: The tool an engine turn reads :data:`UI_GUIDES` with; an API turn carries
-#: both in its prompt.
+#: The tool a turn reads :data:`UI_GUIDES` with. An engine turn reads both
+#: topics with it; an API turn reads openui with it and carries live in its prompt.
 UI_GUIDE_TOOL = "read_ui_guide"
+
+#: The topics an API turn reads with :data:`UI_GUIDE_TOOL`.
+API_GUIDE_TOPICS: tuple[str, ...] = ("openui",)
+
+#: Stands in the prompt for the OpenUI guide, which is read with
+#: :data:`UI_GUIDE_TOOL` rather than sent with every request.
+OPENUI_POINTER_SECTION = replace(
+    OPENUI_LANG_SECTION,
+    body=f"""
+Call `{UI_GUIDE_TOOL}` with topic openui before your first render_ui in a
+conversation and write the markup the way it shows, never from memory.
+""",
+)
 
 #: What :data:`UI_GUIDE_TOOL` answers, by topic. A topic is the key of the
 #: toolkit it teaches and is offered only beside that toolkit.
@@ -1145,8 +1152,10 @@ _NO_SDK_SECTION = replace(
 #: It is omitted when the generated document is missing, because a heading over
 #: an empty body teaches the model a language it was not given.
 SURFACE_SECTIONS: Mapping[str, tuple[PromptSection, ...]] = {
-    "chat": tuple(
-        section for section in (CHAT_SURFACE_SECTION, OPENUI_LANG_SECTION) if section.body.strip()
+    "chat": (
+        (CHAT_SURFACE_SECTION, OPENUI_POINTER_SECTION)
+        if OPENUI_LANG_SECTION.body.strip()
+        else (CHAT_SURFACE_SECTION,)
     ),
     "chart": (CHART_SURFACE_SECTION,),
     # Voice shares the chat surface's toolkits but none of its output rules, so
@@ -1155,11 +1164,8 @@ SURFACE_SECTIONS: Mapping[str, tuple[PromptSection, ...]] = {
     # points at that section, and a surface given a tool is taught its language
     # just as one without it is never taught it.
     SURFACE_VOICE: (
-        *(
-            section
-            for section in (VOICE_SURFACE_SECTION, OPENUI_LANG_SECTION)
-            if section.body.strip()
-        ),
+        VOICE_SURFACE_SECTION,
+        *((OPENUI_POINTER_SECTION,) if OPENUI_LANG_SECTION.body.strip() else ()),
         _NO_SDK_SECTION,
     ),
 }
@@ -1546,15 +1552,8 @@ the first one in a conversation.
 """,
 )
 
-#: The OpenUI section of an engine turn with the bridge: the reference is read
-#: with :data:`UI_GUIDE_TOOL`, not sent with every request.
-ENGINE_OPENUI_SECTION = replace(
-    OPENUI_LANG_SECTION,
-    body=f"""
-Call `{UI_GUIDE_TOOL}` with topic openui before your first render_ui in a
-conversation and write the markup the way it shows, never from memory.
-""",
-)
+#: The OpenUI section of an engine turn with the bridge, the same pointer an API turn carries.
+ENGINE_OPENUI_SECTION = OPENUI_POINTER_SECTION
 
 _ENGINE_BRIDGE_REPLACEMENTS: Mapping[str, PromptSection] = {
     section.key: section

@@ -246,18 +246,18 @@ class Reasoning(Frame):
 
 @dataclass(frozen=True, slots=True)
 class Ui(Frame):
-    """One chunk of OpenUI Lang markup emitted by the `render_ui` tool.
-
-    The client feeds the **whole accumulated string** to the renderer on every
-    frame, not just this delta; the renderer diffs internally.
+    """One view `render_ui` drew: a whole OpenUI Lang program.
 
     Attributes:
-        delta: The new characters only.
+        delta: The whole program.
+        view: The view's id, unique within its answer. The client keeps each
+            view as its own block and saves the view's picked values under it.
     """
 
     FRAME_TYPE: ClassVar[str] = "ui"
 
     delta: str
+    view: str = ""
 
 
 @dataclass(frozen=True, slots=True)

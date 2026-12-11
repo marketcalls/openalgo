@@ -26,7 +26,7 @@ from database.agent_db import ChannelAccount
 from services.agent import bots, channel_approvals, live_turns, media_store
 from services.agent.channel_approvals import Waiting
 from services.agent.engines import approvals as engine_approvals
-from services.agent.tools.mcp import MCP_ACTION_TOOL
+from services.agent.tools.mcp import CONNECTOR_CARD, MCP_ACTION_TOOL
 from services.agent.tools.routines import CODE_TOOL, RESUME_TOOL
 from services.agent.unattended import (
     ChannelResume,
@@ -49,6 +49,7 @@ MAX_MEDIA_SENT = 4
 BUSY = "Your bot is still answering. Wait for its answer, or send /stop to stop it."
 NOT_CONNECTED = "OpenAlgo is still starting. Send it again in a moment."
 NO_ANSWER = "The bot ended without an answer."
+DRAWN = "This answer also has a chart or view, which shows in OpenAlgo's chat."
 FAILED = "OpenAlgo could not answer this message. Try again in a moment."
 ASKS = "Your bot asks to:\n{what}\n\nApprove it?"
 LACKS = (
@@ -113,6 +114,7 @@ class Reading:
     media: list[str] = field(default_factory=list)
     error: str | None = None
     told: bool = False
+    drawn: bool = False
 
     def flush(self, messenger: Messenger) -> None:
         """Send the words so far, so what comes next reads after them."""
@@ -125,6 +127,8 @@ class Reading:
     def answer(self) -> str | None:
         """What is left to send at the turn's end: None when it was all sent already."""
         parts = ["".join(self.text).strip(), *self.questions]
+        if self.drawn:
+            parts.append(DRAWN)
         if self.error:
             parts.append(self.error)
         said = "\n\n".join(part for part in parts if part)
@@ -334,6 +338,8 @@ def read(frames: Iterable[dict[str, Any]], messenger: Messenger, turn: Turn) -> 
             offer(frame, turn, messenger)
         elif kind == "media":
             reading.media.extend(ready_media(frame))
+        elif kind == "ui" or (kind == "viz" and frame.get("kind") != CONNECTOR_CARD):
+            reading.drawn = True
         elif kind == "error":
             reading.error = str(frame.get("message") or FAILED)
         elif kind == "done":
