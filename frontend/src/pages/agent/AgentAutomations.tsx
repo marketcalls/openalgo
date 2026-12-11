@@ -1,15 +1,17 @@
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft } from 'lucide-react'
-import { Link, Navigate, useNavigate, useParams } from 'react-router'
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router'
 import { agentQueryKeys, listBots } from '@/api/agent'
 import { AutomationsPage, type BotChoice } from '@/components/agent/automations/AutomationsPage'
 import { Navbar } from '@/components/layout/Navbar'
 import { Button } from '@/components/ui/button'
-import { automationsPath, botOfAddress } from '@/lib/agent/automations'
+import { automationsPath, botOfAddress, routineOfAddress } from '@/lib/agent/automations'
 import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
 
 export default function AgentAutomations() {
   const { bot: raw } = useParams()
+  const [params] = useSearchParams()
+  const routine = routineOfAddress(params)
   const navigate = useNavigate()
   const listing = useQuery({
     queryKey: agentQueryKeys.bots(),
@@ -44,9 +46,10 @@ export default function AgentAutomations() {
           <h1 className="text-base leading-none font-semibold">Automations</h1>
         </header>
         <AutomationsPage
-          key={String(bot)}
+          key={`${bot}:${routine ?? ''}`}
           bot={bot}
           bots={bots}
+          openRoutine={routine}
           onChangeBot={(next) => navigate(automationsPath(next))}
           onOpenChat={(conversationId) => navigate(`/agent/c/${conversationId}`)}
         />

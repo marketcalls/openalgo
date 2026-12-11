@@ -5,6 +5,7 @@ import {
   agentQueryKeys,
   createRoutine,
   deleteRoutine,
+  getConversation,
   listReportChannels,
   listRoutineRuns,
   listRoutines,
@@ -170,13 +171,41 @@ export function useRoutineRuns(id: number) {
 
 const NO_CHANNELS: ReportChannel[] = []
 
+export interface ReportChannelsResult {
+  /** The channels set up now; empty until they are read. */
+  channels: ReportChannel[]
+  loading: boolean
+  /** Why they could not be read; null when they were. */
+  error: string | null
+  retry: () => void
+}
+
 /** The channels set up now, which a routine's "Also send to" may choose. */
-export function useReportChannels(): ReportChannel[] {
+export function useReportChannels(): ReportChannelsResult {
   const channels = useQuery({
     queryKey: agentQueryKeys.reportChannels(),
     queryFn: listReportChannels,
   })
-  return channels.data ?? NO_CHANNELS
+  return {
+    channels: channels.data ?? NO_CHANNELS,
+    loading: channels.isPending,
+    error: channels.isError
+      ? agentErrorMessage(channels.error, 'Could not read which alert channels are set up')
+      : null,
+    retry: () => void channels.refetch(),
+  }
+}
+
+/** The title of chat `id`; null for none, while it is read, or when it cannot be. */
+export function useChatTitle(id: number | null): string | null {
+  const chat = useQuery({
+    queryKey: agentQueryKeys.conversation(id ?? 0),
+    queryFn: () => getConversation(id ?? 0),
+    enabled: id !== null,
+    retry: false,
+    staleTime: 60_000,
+  })
+  return id === null ? null : (chat.data?.conversation.title ?? null)
 }
 
 /** Where a bot's scheduled routines, or every bot's, fall on `days` IST days from `start`. */

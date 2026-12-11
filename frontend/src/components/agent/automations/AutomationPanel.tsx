@@ -27,6 +27,7 @@ import {
   orderLines,
   placesOrders,
   problemOf,
+  reportChatOf,
   reportLines,
   reportWords,
   runFailed,
@@ -38,7 +39,7 @@ import {
   WAITING_LINE,
   waitsFor,
 } from '@/lib/agent/automations'
-import { reachedLimit, useRoutineRuns } from '@/lib/agent/routines'
+import { reachedLimit, useChatTitle, useRoutineRuns } from '@/lib/agent/routines'
 import { cn } from '@/lib/utils'
 import { CopyButton } from '../config/CopyButton'
 import { DeleteAutomationDialog, GroupHeading, StatusMark } from './parts'
@@ -123,7 +124,7 @@ export function AutomationPanel(props: AutomationPanelProps) {
         ) : null}
         <WhatRuns routine={routine} />
         {routine.kind === 'ai' ? null : <LastOutput run={routine.last_run} />}
-        <RecentRuns routineId={routine.id} onOpenChat={props.onOpenChat} />
+        <RecentRuns routine={routine} onOpenChat={props.onOpenChat} />
         {props.refusal ? (
           <p role="alert" className="text-sm text-destructive">
             {props.refusal}
@@ -276,25 +277,25 @@ function NextTimes({ times }: { times: readonly string[] }) {
   )
 }
 
-function settingWords(routine: Routine): string[] {
+function settingWords(routine: Routine, chatTitle: string | null): string[] {
   const { options } = routine
   if (routine.kind === 'code') {
     return [
       ...(placesOrders(routine) ? [] : ['Places no orders']),
       `Stops after ${routine.time_limit ?? DEFAULT_TIME_LIMIT} s`,
-      ...reportWords(routine),
+      ...reportWords(routine, chatTitle),
     ]
   }
   return [
     options.web_search ? 'Searches the web' : 'No web search',
     options.trading_enabled ? 'May offer orders' : 'Offers no orders',
     ...(tradesOnItsOwn(routine) ? ['Trades on its own'] : []),
-    ...reportWords(routine),
+    ...reportWords(routine, chatTitle),
   ]
 }
 
 function Settings({ routine }: { routine: Routine }) {
-  const shown = settingWords(routine)
+  const shown = settingWords(routine, useChatTitle(reportChatOf(routine)))
   return (
     <section aria-label="Settings" className="space-y-2">
       <GroupHeading>Settings</GroupHeading>
@@ -379,13 +380,13 @@ function AddressSection({
 }
 
 function RecentRuns({
-  routineId,
+  routine,
   onOpenChat,
 }: {
-  routineId: number
+  routine: Routine
   onOpenChat: (conversationId: number) => void
 }) {
-  const { runs, loading, error } = useRoutineRuns(routineId)
+  const { runs, loading, error } = useRoutineRuns(routine.id)
   return (
     <section aria-label="Recent runs" className="space-y-2">
       <GroupHeading>Recent runs</GroupHeading>
@@ -425,6 +426,7 @@ function RecentRuns({
                     size="sm"
                     variant="ghost"
                     className="shrink-0"
+                    aria-label={`See run of ${routine.name}, ${istWhen(run.scheduled_for)}`}
                     onClick={() => onOpenChat(chat)}
                   >
                     See run

@@ -70,6 +70,16 @@ uv pip install "gunicorn>=25.0,<26" "eventlet==0.41.2"
 
 Use Linux/WSL with the checkout on its Linux filesystem. Windows skips most Gunicorn/systemd cases; a green portable run does not verify those production paths. Keep code correct under eventlet, gthread and the standard-threaded development server.
 
+Server code is written and reviewed with the `gthread` skill (`.claude/skills/gthread/`). Before pushing, run the two static gthread gates (check-then-act and sleeps) on the changed files, and the portable suite the `gthread-platforms` jobs run:
+
+```bash
+uv run python scripts/gthread_gates.py path/to/changed.py ...   # seconds; also checks the reviewed lists for stale entries
+uv run python scripts/gthread_portable.py                        # the platform jobs' own file list and options, on any OS
+uv run python scripts/gthread_portable.py --part 2/3             # one CI part; --list prints the files
+```
+
+`scripts/lint_changed.py` and the pre-commit hook run the gates on every changed Python file and print the gate's own advice. In CI a finding fails `gthread-gates`, which scans the whole tree (`scripts/gthread_gates.py --tree`), and `backend-lint-changed` when it is in a changed file; a stale reviewed entry fails both. No test reads the real reviewed lists or scans the tree. Every past gthread CI failure, grouped by cause with its fix, is in the skill's `references/ci-failure-patterns.md`.
+
 ## Scheduled Security Workflow
 
 `.github/workflows/security.yml` runs weekly and on demand. It is the only place Bandit, pip-audit and npm audit run: none of them is part of the per-push CI. It uploads Bandit SARIF/JSON, pip-audit JSON and npm audit JSON, and warns when pip-audit or npm audit wrote no report. A fallback creates valid empty SARIF when Bandit's formatter fails, while the JSON artifact retains actual findings.

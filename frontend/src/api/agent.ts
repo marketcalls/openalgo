@@ -957,7 +957,14 @@ export type EngineRequestDecision = 'allow' | 'deny'
  * trader lets trade on its own (`routine`), the server's time limit (`timeout`),
  * the page closing (`disconnect`) or the reply ending first (`turn_end`).
  */
-export type EngineRequestSource = 'user' | 'routine' | 'timeout' | 'disconnect' | 'turn_end'
+export type EngineRequestSource =
+  | 'user'
+  | 'routine'
+  | 'timeout'
+  | 'disconnect'
+  | 'turn_end'
+  /** The turn showed the trader questions while the request waited. */
+  | 'asked'
 
 /**
  * An engine's tool call, parked until the trader answers it, as the
@@ -1804,6 +1811,10 @@ export interface CheckBack {
   /** Why a failed one failed. */
   outcome: string | null
   created_at: string
+  /** The channels its answer also goes to; empty when it stays in this chat. */
+  send_to: ReportChannel[]
+  /** How each channel took its answer: `delivered` or why it failed. */
+  sent: Partial<Record<ReportChannel, string>> | null
 }
 
 export interface Watch {
@@ -1827,6 +1838,8 @@ export interface Watch {
   /** UTC ISO. */
   expires_at: string
   created_at: string
+  /** The channels its answer also goes to; empty when it stays in this chat. */
+  send_to: ReportChannel[]
 }
 
 /**
@@ -1862,9 +1875,13 @@ export interface InboxCard {
   /** An approval's run: an API model's paused run, or an engine's parked call. */
   source?: 'api' | 'engine'
   requirements?: InboxRequirement[]
-  /** Whether the paused turn could place orders, which its resumed run keeps. */
+  /**
+   * Whether the turn that asked could place orders: a paused run's resumed run
+   * keeps it, and a question's answer runs with it.
+   */
   trading?: boolean
-  /** An engine request's call. */
+  /** An engine request's call: what it does, its tool and its connector. */
+  kind?: EngineRequestKind
   tool?: string
   server?: string | null
   args?: Record<string, unknown>
@@ -2024,6 +2041,29 @@ export async function listCheckBacks(conversationId: number): Promise<CheckBack[
     `${AGENT_API_BASE}/conversations/${conversationId}/check-backs`
   )
   return response.data.data ?? []
+}
+
+/** Change where a waiting check-back's answer also goes. */
+export async function changeCheckBackSendTo(
+  conversationId: number,
+  checkBackId: number,
+  sendTo: ReportChannel[]
+): Promise<void> {
+  await webClient.patch(
+    `${AGENT_API_BASE}/conversations/${conversationId}/check-backs/${checkBackId}`,
+    { send_to: sendTo }
+  )
+}
+
+/** Change where a watch's answer also goes. */
+export async function changeWatchSendTo(
+  conversationId: number,
+  watchId: number,
+  sendTo: ReportChannel[]
+): Promise<void> {
+  await webClient.patch(`${AGENT_API_BASE}/conversations/${conversationId}/watches/${watchId}`, {
+    send_to: sendTo,
+  })
 }
 
 /** Cancel a waiting check-back, or clear a failed one. */

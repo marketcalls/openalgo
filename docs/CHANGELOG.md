@@ -84,8 +84,8 @@ fix, live in [docs/releases](releases/).
   Telegram or WhatsApp with your next message there.
 - **Price alerts reach your phone.** A watch also sends its answer to the
   chat apps you talk to its bot from, and a check-back or watch set from
-  Telegram or WhatsApp answers there too. Ask the bot to send one elsewhere,
-  or nowhere else.
+  Telegram or WhatsApp answers there too. Change where one goes from the menu
+  on its line above the chat box, or ask the bot.
 - **A run that asks you waits for you.** A routine run that asks a question
   or waits for an approval reports once, after your answer, and an order the
   bot sends in the same message as a question waits for your answer instead of
@@ -107,11 +107,40 @@ fix, live in [docs/releases](releases/).
   the assistant beside the chart wait in the same Inbox. Open one there to go
   straight to that conversation in the panel; an answer in either place clears
   it in the other, and the reply goes on even with the panel closed. Routine
-  results never go to the panel.
+  results never go to the panel. The panel's Inbox button shows how many items
+  wait on you and opens the Inbox.
+- **An Inbox that is hard to misclick.** A double-click answers once, focus
+  moves to the next item after an answer, and an order, a routine's code or a
+  connector call reads exactly as it does in the chat. A routine that could
+  not run opens its own card. Try again appears only under the bot's reply to
+  your last message, so a retry never removes a report that came after it.
 - **Engines ask too.** Claude Code and Codex can ask you questions with the
   same card as an API model. The engine ends its turn on the question, nothing
   else it tries in that turn runs, and your answer arrives as your next message
   in the same session.
+
+### Development: gthread problems are caught before CI
+
+- **The gthread gates run on what you change.** The check-then-act and sleep
+  gates ran only in CI, and every finding failed two jobs. They now run on the
+  changed Python files in about a second through `scripts/lint_changed.py`, a
+  pre-commit hook and `scripts/gthread_gates.py`, and a failure says why, how
+  to fix it, and the line to add if the site is safe as written. A reviewed
+  entry that no longer matches any code fails too; two such entries are
+  removed. In CI a finding fails `gthread-gates` and, in a changed file,
+  `backend-lint-changed`; no test job depends on the reviewed lists any more.
+- **The platform tests can be run locally as CI runs them.**
+  `scripts/gthread_portable.py` runs the `gthread-platforms` jobs' own test list
+  and options, whole or one part, on Windows, macOS or Linux.
+- **Flaky platform tests wait on conditions.** Tests that failed on slow
+  macOS and Windows runners now assert how a wait ended instead of how long it
+  took, take version answers instead of racing a timeout, wait for their own
+  threads before the next test starts, and keep a sign-in clear of the daily
+  rollover. Agno telemetry is off for the test session.
+- **A `gthread` skill for server code.** `.claude/skills/gthread/` holds the
+  rules, which shared helper fits which shape, each gate shape with real
+  findings, how to write tests that pass on every runner, and every past
+  gthread CI failure grouped by cause.
 
 ### Agent: Claude Code and Codex draw payoffs, stream live quotes, build cards, set up routines and save strategies
 

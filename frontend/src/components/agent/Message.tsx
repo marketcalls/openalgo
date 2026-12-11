@@ -63,38 +63,25 @@ import type { ConfirmRequirement, MessageOrigin } from '@/api/agent'
 import { isMcpActionRequirement } from '@/api/agentMcp'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
-import {
-  isRoutineCodeRequirement,
-  isRoutineDeleteRequirement,
-  isRoutineResumeRequirement,
-} from '@/lib/agent/automations'
 import type { AgentEngineRequest } from '@/lib/agent/engineRequests'
 import { istTime } from '@/lib/agent/istTime'
 import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
 import { turnMedia } from '@/lib/agent/media'
 import { CODE_OUTPUT, openingParts } from '@/lib/agent/openings'
 import type { AgentReport } from '@/lib/agent/reports'
-import { isSaveTool } from '@/lib/agent/saves'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { cn } from '@/lib/utils'
-import { MissingDetails, RequestedCall } from './ApprovalParts'
+import { MissingDetails, ParkedCall } from './ApprovalParts'
 import { AttachmentChip } from './AttachmentChip'
 import { BotAvatar } from './BotAvatar'
 import { CodeArtifact } from './CodeArtifact'
 import { CompactionDivider, EngineCompactionNote } from './CompactionNote'
 import { EngineRequestCard } from './EngineRequestCard'
-import { McpActionRequest } from './McpActionRequest'
 import { MediaItems } from './MediaItems'
 import { MessageActions } from './MessageActions'
 import { MessageEditor } from './MessageEditor'
 import { QuestionCard } from './QuestionCard'
-import {
-  RoutineCodeRequest,
-  RoutineDeleteRequest,
-  RoutineResumeRequest,
-} from './RoutineCodeRequest'
-import { SaveRequest } from './SaveRequest'
 import { ToolTimeline } from './ToolTimeline'
 import { UsageBadge } from './UsageBadge'
 import { VizBlock } from './viz/VizBlock'
@@ -453,45 +440,15 @@ function PendingConfirm({
         This turn is waiting for your approval.
       </p>
       <ul className="space-y-1">
-        {pending.requirements.map((requirement: ConfirmRequirement) =>
-          isMcpActionRequirement(requirement) ? (
-            <McpActionRequest
-              key={requirement.id || requirement.tool_call_id}
-              args={requirement.args ?? {}}
-            />
-          ) : isRoutineCodeRequirement(requirement) ? (
-            <RoutineCodeRequest
-              key={requirement.id || requirement.tool_call_id}
-              args={requirement.args ?? {}}
-              missing={requirement.missing ?? []}
-            />
-          ) : isRoutineResumeRequirement(requirement) ? (
-            <RoutineResumeRequest
-              key={requirement.id || requirement.tool_call_id}
-              args={requirement.args ?? {}}
-              missing={requirement.missing ?? []}
-            />
-          ) : isRoutineDeleteRequirement(requirement) ? (
-            <RoutineDeleteRequest
-              key={requirement.id || requirement.tool_call_id}
-              args={requirement.args ?? {}}
-              missing={requirement.missing ?? []}
-            />
-          ) : isSaveTool(requirement.tool_name) ? (
-            <SaveRequest
-              key={requirement.id || requirement.tool_call_id}
-              tool={requirement.tool_name}
-              args={requirement.args ?? {}}
-              missing={requirement.missing ?? []}
-            />
-          ) : (
-            <RequestedCall
-              key={requirement.id || requirement.tool_call_id}
-              tool={requirement.tool_name}
-              args={requirement.args ?? {}}
-            />
-          )
-        )}
+        {pending.requirements.map((requirement: ConfirmRequirement) => (
+          <ParkedCall
+            key={requirement.id || requirement.tool_call_id}
+            tool={requirement.tool_name}
+            args={requirement.args ?? {}}
+            missing={requirement.missing ?? []}
+            connector={isMcpActionRequirement(requirement)}
+          />
+        ))}
       </ul>
       <MissingDetails missing={missing} />
       <div className="flex gap-2">
@@ -517,7 +474,15 @@ function ReportCaption({ report }: { report: AgentReport | null }) {
       <span className="font-medium text-foreground">{report.routine}</span>
       {report.at ? <span>{istTime(report.at)}</span> : null}
       {report.runChat !== null ? (
-        <Link to={`/agent/c/${report.runChat}`} className="underline underline-offset-4">
+        <Link
+          to={`/agent/c/${report.runChat}`}
+          className="underline underline-offset-4"
+          aria-label={
+            report.at
+              ? `See run of ${report.routine}, ${istTime(report.at)}`
+              : `See run of ${report.routine}`
+          }
+        >
           See run
         </Link>
       ) : null}
