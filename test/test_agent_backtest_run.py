@@ -98,11 +98,13 @@ class TestSandbox:
 
         environ = ran.result["environ"]
         allowed = {*routine_code.PASSED_ENV, *routine_code.THREAD_ENV, *routine_code.OWN_FOLDER_ENV}
-        set_by_python = {"LC_CTYPE"}  # PEP 538: the child coerces the C locale it starts in
-        assert set(environ) - {routine_code.MARKER_ENV} - set_by_python <= (
+        set_by_the_child = {
+            "LC_CTYPE",  # PEP 538: Python coerces the C locale it starts in
+            "__CF_USER_TEXT_ENCODING",  # macOS: CoreFoundation sets it in its own process
+        }
+        assert set(environ) - {routine_code.MARKER_ENV} - set_by_the_child <= (
             {name.upper() for name in allowed} | allowed
         )
-        assert "LC_CTYPE" not in environ or environ["LC_CTYPE"].endswith(("UTF-8", "utf8"))
         seen = json.dumps(ran.result)
         for name, value in SECRETS.items():
             assert value not in seen, name

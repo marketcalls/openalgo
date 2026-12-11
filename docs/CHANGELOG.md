@@ -25,7 +25,8 @@ fix, live in [docs/releases](releases/).
   the chart's own symbol and interval can put its trades on the chart. On
   Telegram and WhatsApp you get the main figures and the tearsheet's link.
 - **Every model.** API models, Claude Code and Codex all backtest the same
-  way, through the new Backtesting skill.
+  way, through the new Backtesting skill. Turn it on in a bot's Skills page;
+  for the /trading panel, turn it on for the built-in bot.
 - **Safe to run without asking.** The strategy is checked against a strict
   allowlist before it runs, then runs in a separate process with no API key
   and no secrets, under a time limit and memory and output caps. It cannot

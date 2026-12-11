@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from services.agent import builder, chat_bridge, tool_directory
+from services.agent import bots, builder, chat_bridge, tool_directory
 from services.agent.backtest import card
 from services.agent.engines import bridge_tools
 from services.agent.skills import loader, registry
@@ -54,6 +54,15 @@ def test_both_tools_are_sent_whole_to_every_model_kind() -> None:
     assert TOOLS <= bridge_tools.ALWAYS_LOADED
 
 
+def listed_for(surface: str, skills: frozenset[str]) -> set[str]:
+    context = bots.scoped(
+        ToolContext(api_key="k", user_id="u", surface=surface, web_search_enabled=False),
+        bots.Bot(id=None, name="OpenAlgo", skills=skills),
+    )
+    sent = tool_directory.as_sent(surface, builder.run_toolkits(context))
+    return {name for kit in sent for name in kit.functions}
+
+
 @requires_agno
 @pytest.mark.parametrize("surface", [SURFACE_CHAT, SURFACE_CHART])
 def test_an_api_model_gets_both_tools_listed_on_the_chat_and_the_chart(
@@ -61,12 +70,9 @@ def test_an_api_model_gets_both_tools_listed_on_the_chat_and_the_chart(
 ) -> None:
     monkeypatch.setattr(builder.settings, "is_trading_enabled", lambda **_k: False)
     monkeypatch.setattr(builder.settings, "is_mcp_enabled", lambda **_k: False)
-    context = ToolContext(api_key="k", user_id="u", surface=surface, web_search_enabled=False)
 
-    sent = tool_directory.as_sent(surface, builder.run_toolkits(context))
-
-    listed = {name for kit in sent for name in kit.functions}
-    assert listed >= TOOLS
+    assert listed_for(surface, frozenset({"backtesting"})) >= TOOLS
+    assert not listed_for(surface, frozenset()) & TOOLS
 
 
 @requires_agno

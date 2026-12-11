@@ -28,7 +28,7 @@ from agent_engines_harness import (
 from backtest_fixtures import example, fake_history
 
 from services import history_service
-from services.agent import builder, tool_directory, viz_sink
+from services.agent import bots, builder, tool_directory, viz_sink
 from services.agent.backtest import card, store
 from services.agent.frames import Viz
 from services.agent.tools import ToolContext, agno_available
@@ -84,6 +84,7 @@ def chat(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[int]:
     monkeypatch.setattr(builder.settings, "is_mcp_enabled", lambda **_k: False)
     monkeypatch.setattr(history_service, "get_history", fake_history())
     monkeypatch.setattr(store, "ROOT", tmp_path / "agent_backtests")
+    bots.set_skills(None, USER, ["backtesting"])
     created, failure = agent_db.create_conversation(USER, title="t")
     assert created is not None, failure
     yield int(created["id"])
@@ -91,13 +92,15 @@ def chat(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[int]:
 
 
 def context(chat: int, sink: list[Any]) -> ToolContext:
-    return ToolContext(
+    """The built-in bot's run, with the backtesting skill the chat fixture turned on."""
+    asked = ToolContext(
         api_key="k",
         conversation_id=chat,
         user_id=USER,
         web_search_enabled=False,
         extras={viz_sink.SINK_KEY: sink},
     )
+    return bots.scoped(asked, bots.builtin())
 
 
 @dataclass

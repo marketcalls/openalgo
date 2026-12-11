@@ -387,7 +387,11 @@ class TestScope:
 
         assert replace(scoped, skill_toolkits=frozenset(), skills_off=()) == asked
         assert scoped.skills == frozenset()
-        assert [name for name, _title in scoped.skills_off] == ["openscript", "flow-builder"]
+        assert [name for name, _title in scoped.skills_off] == [
+            "openscript",
+            "flow-builder",
+            "backtesting",
+        ]
         assert scoped.skill_toolkits == {bots.SKILL_CARD_TOOLKIT}
 
     def test_a_bot_offers_only_its_toolkits(self) -> None:
@@ -444,6 +448,7 @@ def tool_owners(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, st
                 surface=surface,
                 mcp_enabled=False,
                 skills=frozenset({"openscript"}),
+                skill_toolkits=skill_registry.brought_toolkits(),
                 skills_off=(("flow-builder", "Flow"),),
             )
             for spec in agent_tools.select_specs(asked):

@@ -49,6 +49,12 @@ surfaces, and both tools are in `ALWAYS_LOADED`
 (`services/agent/engines/bridge_tools.py`), so every model kind gets their
 whole schema without a lookup.
 
+Like every skill, it starts off. A bot gets the two tools, and its prompt the
+skill's notes, only once the skill is on in the bot's Skills page; for the
+`/trading` panel that is the built-in bot's. A bot without it has neither
+tool; asked for a backtest, it says the skill is off and shows a button to its
+Skills page.
+
 ## A run, step by step
 
 1. **Check.** `check_strategy` parses the code and refuses, before anything
