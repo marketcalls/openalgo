@@ -52,11 +52,14 @@ class RequestKind(StrEnum):
     ``order`` places, changes or cancels an order. ``connector`` sends to a
     connector. ``confirmation`` is a call an API turn pauses on too, a
     routine's code or its resume, shown exactly as that turn's card shows it.
+    ``command`` runs a command on this computer, from any model kind; its
+    answer may save the command for the bot (``remember``).
     """
 
     ORDER = "order"
     CONNECTOR = "connector"
     CONFIRMATION = "confirmation"
+    COMMAND = "command"
 
 
 class Source(StrEnum):
@@ -175,6 +178,8 @@ class Decision:
     source: Source
     actor: str | None = None
     note: str | None = None
+    #: The trader allowed a command with "Always allow this command".
+    remember: bool = False
 
     def frame(self) -> EngineRequestResolved:
         return EngineRequestResolved(
@@ -242,18 +247,33 @@ def open_request(asker: Asker, ask: Ask, on_decided: Callable[[Decision], None])
 
 
 def answer(
-    run_id: str, request_id: str, *, user_id: str, allow: bool, note: str | None = None
+    run_id: str,
+    request_id: str,
+    *,
+    user_id: str,
+    allow: bool,
+    note: str | None = None,
+    remember: bool = False,
 ) -> Decision:
     """The trader's answer. Returns at once; the parked call runs on the bridge.
 
+    Args:
+        remember: Allow a command and save it for the bot; refused for any
+            other kind of request.
+
     Raises:
-        UnknownRequest: No such request on ``run_id`` for ``user_id``.
+        UnknownRequest: No such request on ``run_id`` for ``user_id``, or
+            ``remember`` on a request that is not a command's.
         AlreadyAnswered: It ended already, answered, expired or with its turn.
     """
     note = (note or "").strip()[:MAX_NOTE_CHARS] or None
     with _lock:
         request = _open_locked(run_id, request_id, user_id)
-        decision = Decision(request, allow, Source.USER, actor=user_id, note=note)
+        if remember and request.kind is not RequestKind.COMMAND:
+            raise UnknownRequest(request_id)
+        decision = Decision(
+            request, allow, Source.USER, actor=user_id, note=note, remember=remember and allow
+        )
         _take_locked(request)
     _deliver(decision)
     return decision
@@ -279,6 +299,17 @@ def allow_for_routine(
         _take_locked(request)
     _deliver(decision)
     return decision
+
+
+def peek(run_id: str, request_id: str, user_id: str) -> PendingRequest:
+    """A request still waiting, without answering it.
+
+    Raises:
+        UnknownRequest: No such request on ``run_id`` for ``user_id``.
+        AlreadyAnswered: It ended already.
+    """
+    with _lock:
+        return _open_locked(run_id, request_id, user_id)
 
 
 def _open_locked(run_id: str, request_id: str, user_id: str) -> PendingRequest:
@@ -379,6 +410,8 @@ def _nothing_done(request: PendingRequest) -> str:
         return f"nothing was sent to {request.server}" if request.server else "nothing was sent"
     if request.kind is RequestKind.CONFIRMATION:
         return "nothing was changed"
+    if request.kind is RequestKind.COMMAND:
+        return "the command did not run"
     return "nothing was sent to the broker"
 
 

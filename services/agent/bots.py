@@ -34,6 +34,11 @@ SECTION_KEY = "bot"
 WEB_TOOLKIT = "websearch"
 MCP_TOOLKIT = "mcp"
 ORDERS_TOOLKIT = "orders"
+#: Follows the bot's command switch (``services.agent.commands``), not its
+#: toolkit list.
+COMMANDS_TOOLKIT = "commands"
+#: The toolkits a bot's toolkit list never names, each with its own switch.
+OWN_SWITCH_TOOLKITS = frozenset({ORDERS_TOOLKIT, COMMANDS_TOOLKIT})
 
 
 @dataclass(frozen=True)
@@ -187,7 +192,7 @@ def scoped(context: ToolContext, bot: Bot) -> ToolContext:
         trading_enabled=context.trading_enabled and bot.may_trade,
         web_search_enabled=context.web_search_enabled and may_use(bot, WEB_TOOLKIT),
         mcp_enabled=context.mcp_enabled and may_use(bot, MCP_TOOLKIT),
-        toolkits=bot.toolkits | {ORDERS_TOOLKIT} if bot.toolkits is not None else None,
+        toolkits=bot.toolkits | OWN_SWITCH_TOOLKITS if bot.toolkits is not None else None,
         connectors=bot.connectors,
         bot_id=bot.id,
     )
@@ -234,7 +239,7 @@ def toolkit_choices() -> dict[str, str]:
     return {
         spec.key: spec.description
         for spec in agent_tools.registered_specs()
-        if agent_tools.SURFACE_CHAT in spec.surfaces and spec.key != ORDERS_TOOLKIT
+        if agent_tools.SURFACE_CHAT in spec.surfaces and spec.key not in OWN_SWITCH_TOOLKITS
     }
 
 

@@ -92,6 +92,7 @@ from services.agent import (
     inbox,
     journal,
     learned_skills,
+    live_frames,
     live_turns,
     media_store,
     memory,
@@ -119,6 +120,8 @@ from services.agent import stream as agent_stream
 from services.agent import tools as tools_module
 from services.agent import viz_sink as viz_sink_module
 from services.agent import voice as agent_voice
+from services.agent.commands import asking as command_asking
+from services.agent.commands import settings as command_settings
 from services.agent.engines import approvals as engine_approvals
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import confinement as engine_confinement
@@ -5868,6 +5871,7 @@ def _build_context(
         extras["chart_context"] = chart_context
     if viz_sink is not None:
         extras[viz_sink_module.SINK_KEY] = viz_sink
+    extras[live_frames.LIVE_KEY] = live_frames.LiveFrames()
     return ToolContext(
         api_key=api_key,
         conversation_id=conversation_id,
@@ -6356,6 +6360,7 @@ def _start_chat_turn(
             viz_sink=viz_sink,
             web_search=web_search,
         ),
+        trades_alone=allowance is not None,
     )
     context = replace(context, turn_origin=origin)
     quick = (
@@ -6451,6 +6456,7 @@ def _start_chat_turn(
         model=_model_id_of(agent),
         tool_frames=viz_sink_module.frame_hook(viz_sink),
         user_message_id=user_message_id,
+        live=live_frames.live_of(context),
     )
 
     return _stream_response(
@@ -6589,9 +6595,13 @@ class _TurnBot:
     #: The turn is the bot setting itself up (:mod:`services.agent.bot_setup`).
     setup: bool = False
 
-    def scoped(self, context: ToolContext) -> ToolContext:
-        """``context`` narrowed to the bot, and marked when the bot is setting itself up."""
-        return replace(bots.scoped(context, self.bot), bot_setup=self.setup)
+    def scoped(self, context: ToolContext, *, trades_alone: bool) -> ToolContext:
+        """``context`` narrowed to the bot, with the commands it may run, and marked when the
+        bot is setting itself up. A run that trades alone runs no command."""
+        narrowed = replace(bots.scoped(context, self.bot), bot_setup=self.setup)
+        return command_settings.granted(
+            narrowed, self.bot.id, self.bot.name, trades_alone=trades_alone
+        )
 
     def sections(
         self, conversation_id: int | None, *, trades_alone: bool = False
@@ -6970,6 +6980,7 @@ def _backup_run(
             viz_sink=viz_sink,
             web_search=ask.web_search,
         ),
+        trades_alone=ask.allowance is not None,
     )
     context = replace(context, turn_origin=ask.origin)
     history = backup_model.history_section(conversation_id, before=before)
@@ -7002,6 +7013,7 @@ def _backup_run(
             model=_model_id_of(agent),
             tool_frames=viz_sink_module.frame_hook(viz_sink),
             user_message_id=user_message_id,
+            live=live_frames.live_of(context),
         )
 
     return stream
@@ -7154,6 +7166,7 @@ def _engine_chat_turn(
             _operator_words(ask.message, ask.origin, conversation_id),
             web_search=ask.web_search,
         ),
+        trades_alone=ask.allowance is not None,
     )
     context = replace(context, turn_origin=ask.origin)
     quick = (
@@ -7372,6 +7385,7 @@ def _resume_paused_run(
             viz_sink=viz_sink,
             web_search=web_search,
         ),
+        trades_alone=unattended is not None and unattended.allowance is not None,
     )
     context = replace(
         context, paper=context.paper or stored.paper, turn_origin=last_user.get("origin")
@@ -7430,6 +7444,7 @@ def _resume_paused_run(
                 model=_model_id_of(agent),
                 tool_frames=viz_sink_module.frame_hook(viz_sink),
                 shown_cards=_shown_cards(conversation_id, run_id, decisions),
+                live=live_frames.live_of(context),
             ),
         )
 
@@ -7536,7 +7551,8 @@ def _read_decisions(raw: Any) -> tuple[dict[str, bool], dict[str, str], str | No
 def answer_engine_request(run_id: str, request_id: str):
     """Allow or deny a request an engine turn made of the trader.
 
-    Body: ``{"decision": "allow" | "deny", "note"?: str}``. Returns at once:
+    Body: ``{"decision": "allow" | "deny", "note"?: str, "remember"?: bool}``;
+    ``remember`` allows a command and saves it for the bot. Returns at once:
     the parked call runs on the bridge, and the turn's own stream carries the
     ``engine_request_resolved`` frame and then the tool's result. The audit
     decision row is written before the call runs. 404 for a request that is
@@ -7555,14 +7571,22 @@ def answer_engine_request(run_id: str, request_id: str):
     note = body.get("note")
     if note is not None and not isinstance(note, str):
         return _error("note must be text", 400, {"kind": "input"})
+    remember = body.get("remember", False)
+    if not isinstance(remember, bool) or (remember and decision != "allow"):
+        return _error(
+            "remember must be true or false, and true only to allow", 400, {"kind": "input"}
+        )
     try:
-        engine_approvals.answer(
+        command_asking.answer(
             (run_id or "").strip(),
             (request_id or "").strip(),
             user_id=username,
             allow=decision == "allow",
             note=note,
+            remember_it=remember,
         )
+    except command_asking.SaveRefused as exc:
+        return _error(str(exc), 400, {"kind": "input"})
     except engine_approvals.UnknownRequest:
         return _error(REQUEST_NOT_FOUND, 404)
     except engine_approvals.AlreadyAnswered:

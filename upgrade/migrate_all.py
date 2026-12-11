@@ -93,6 +93,7 @@ MIGRATIONS = [
     ("migrate_agent_voice_phrase_removal.py", "Agent Voice Approval Phrase Removal"),
     ("migrate_agent_engines.py", "Agent Engines (coding-agent CLIs on /agent/config)"),
     ("migrate_agent_mcp_connectors.py", "Agent MCP Connectors (NSE built in, custom connectors)"),
+    ("migrate_agent_commands.py", "Agent Bots Run Commands (off for every bot until turned on)"),
     (
         "migrate_chatgpt_plan_sign_in.py",
         "Sign in with ChatGPT (removes the retired ChatGPT device sign-in)",
@@ -126,6 +127,8 @@ REQUIRED_MIGRATIONS = frozenset(
         "migrate_sandbox_charges.py",
         # Without its tables every device sign-in fails.
         "migrate_device_auth.py",
+        # Without its columns every read of a bot or a chat fails.
+        "migrate_agent_commands.py",
         # Not migrate_chart_sync.py: the app creates its tables at startup, and
         # a feature traders without a device never use must not stop an
         # upgrade or a Docker start when its script fails.

@@ -103,8 +103,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from services.agent import approval_views, chatgpt_oauth, tool_directory
-from services.agent.turn_watch import TurnWatch
 from services.agent.catalog import estimate_cost, input_window
+from services.agent.commands import asking as command_asking
 from services.agent.error_messages import plan_error_sentence, trader_message
 from services.agent.frames import (
     Confirm,
@@ -123,9 +123,11 @@ from services.agent.frames import (
     heartbeat,
     sse,
 )
+from services.agent.live_frames import LiveFrames
 from services.agent.safety.audit import redact
 from services.agent.tools.mcp import MCP_ACTION_TOOL, approval_arguments
 from services.agent.tools.routines import approved_cards
+from services.agent.turn_watch import TurnWatch
 from utils import real_threading, runtime, stream_registry
 from utils.db_sessions import remove_all_scoped_sessions
 from utils.logging import get_logger
@@ -612,6 +614,7 @@ class EventTranslator:
         tool_frames: Callable[[str, Any], Iterable[Frame]] | None = None,
         user_message_id: int | str = "",
         resumed: bool = False,
+        live: LiveFrames | None = None,
     ) -> None:
         """Build a translator for one run.
 
@@ -627,8 +630,11 @@ class EventTranslator:
                 exist. A hook that raises is logged and ignored; a broken
                 visualization must not kill the answer it belongs to.
             resumed: True for a run continued after it paused for approval.
+            live: The turn's channel for frames a tool sends while it runs,
+                told which call is running.
         """
         self.conversation_id = conversation_id
+        self._live = live
         self.user_message_id = user_message_id
         self.run_id: str = ""
         self.session_id: str = ""
@@ -914,6 +920,8 @@ class EventTranslator:
         """Announce a dispatched tool call."""
         call_id, name, execution = self._tool_identity(event)
         self._tool_started_at[call_id] = time.monotonic()
+        if self._live is not None:
+            self._live.started(call_id)
         _name, arguments = tool_directory.shown(
             str(getattr(execution, "tool_name", "") or "tool"),
             getattr(execution, "tool_args", None),
@@ -928,6 +936,8 @@ class EventTranslator:
         that follows can be dropped rather than shown as a second failure.
         """
         call_id, name, execution = self._tool_identity(event)
+        if self._live is not None:
+            self._live.ended()
         failed = bool(getattr(execution, "tool_call_error", False))
         if failed:
             self._errored_tools.add(call_id)
@@ -1371,6 +1381,9 @@ def request_cancel(agent: Any, run_id: str) -> None:
     """
     if not run_id:
         return
+    # Without blocking: a command's own thread kills its tree, and a command
+    # waiting for the trader is denied.
+    command_asking.stop_turn(run_id)
 
     def _cancel() -> None:
         try:
@@ -1406,8 +1419,9 @@ def _offer(queue: Any, item: Any, stop: Any) -> bool:
     `time.sleep` would be wrong here: eventlet has replaced it with a hub
     switch, and calling that from this thread spins up a second hub inside it.
 
-    There is exactly one producer, so `full()` followed by `put_nowait()` cannot
-    race with anybody: nothing else adds to this queue.
+    A tool's live frames (:mod:`services.agent.live_frames`) are a second
+    producer, so a full queue is learned from ``put_nowait`` itself rather than
+    from ``full()`` beforehand.
 
     Args:
         queue: The real queue shared with the green side.
@@ -1418,10 +1432,12 @@ def _offer(queue: Any, item: Any, stop: Any) -> bool:
         True if the item was queued, False if the run was asked to stop first.
     """
     while not stop.is_set():
-        if not queue.full():
+        try:
             queue.put_nowait(item)
-            return True
-        stop.wait(BACKPRESSURE_WAIT_SECONDS)
+        except real_threading.Full:
+            stop.wait(BACKPRESSURE_WAIT_SECONDS)
+            continue
+        return True
     return False
 
 
@@ -1676,6 +1692,7 @@ def _pump_agent(
     translator: EventTranslator,
     *,
     label: str,
+    live: LiveFrames | None = None,
 ) -> Iterator[str]:
     """Run an agno stream through :func:`_pump`.
 
@@ -1685,12 +1702,15 @@ def _pump_agent(
             thread.
         translator: The per-run translator.
         label: Short name for the thread, for a stack dump to be readable.
+        live: The turn's channel for frames a tool sends while it runs.
 
     Yields:
         SSE text, as :func:`_pump` does.
     """
 
     def start(queue: Any, stop: Any, handle: _RunHandle) -> Any:
+        if live is not None:
+            live.attach(queue, stop)
         thread = real_threading.Thread(
             target=_producer,
             args=(agent, make_iterator, translator, queue, stop, handle),
@@ -1723,6 +1743,7 @@ def stream_run(
     model: str | None = None,
     tool_frames: Callable[[str, Any], Iterable[Frame]] | None = None,
     user_message_id: int | str = "",
+    live: LiveFrames | None = None,
     **run_kwargs: Any,
 ) -> Iterator[str]:
     """Stream one turn of a conversation as SSE text.
@@ -1742,6 +1763,7 @@ def stream_run(
             reports its own.
         tool_frames: Optional hook turning a tool's result into extra frames.
             See :class:`EventTranslator`.
+        live: The turn's channel for frames a tool sends while it runs.
         **run_kwargs: Anything else `agent.run` accepts, such as `images`,
             `dependencies` or `session_state`.
 
@@ -1750,7 +1772,11 @@ def stream_run(
         :data:`~services.agent.frames.SSE_HEADERS`.
     """
     translator = EventTranslator(
-        conversation_id, model=model, tool_frames=tool_frames, user_message_id=user_message_id
+        conversation_id,
+        model=model,
+        tool_frames=tool_frames,
+        user_message_id=user_message_id,
+        live=live,
     )
 
     def _start() -> Iterator[Any]:
@@ -1763,7 +1789,7 @@ def stream_run(
             **run_kwargs,
         )
 
-    return _pump_agent(agent, _start, translator, label="run")
+    return _pump_agent(agent, _start, translator, label="run", live=live)
 
 
 def stream_continue(
@@ -1779,6 +1805,7 @@ def stream_continue(
     model: str | None = None,
     tool_frames: Callable[[str, Any], Iterable[Frame]] | None = None,
     shown_cards: Sequence[tuple[str, Mapping[str, Any]]] = (),
+    live: LiveFrames | None = None,
     **continue_kwargs: Any,
 ) -> Iterator[str]:
     """Resume a paused run once the operator has approved or rejected its tools.
@@ -1812,13 +1839,14 @@ def stream_continue(
         shown_cards: The ``(tool, card)`` of each approved call whose tool
             checks its card (``routines.approved_cards``), as the trader was
             shown it; the resumed run runs under them.
+        live: The turn's channel for frames a tool sends while it runs.
         **continue_kwargs: Anything else `agent.continue_run` accepts.
 
     Yields:
         SSE text, exactly as :func:`stream_run` does.
     """
     translator = EventTranslator(
-        conversation_id, model=model, tool_frames=tool_frames, resumed=True
+        conversation_id, model=model, tool_frames=tool_frames, resumed=True, live=live
     )
 
     # The run has been decided, whichever way and by whichever surface, so it
@@ -1855,7 +1883,7 @@ def stream_continue(
             ),
         )
 
-    return _pump_agent(agent, _start, translator, label="continue")
+    return _pump_agent(agent, _start, translator, label="continue", live=live)
 
 
 def _under_cards(
