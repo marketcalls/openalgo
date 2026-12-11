@@ -221,6 +221,35 @@ def _reporting(raw: Any, stored: Mapping[str, Any]) -> dict[str, Any]:
     return {"send_to": send_to, "report_to": report_to}
 
 
+def check_report_chat(
+    options: Mapping[str, Any], user_id: str, bot_id: int | None, stored: Mapping[str, Any]
+) -> None:
+    """Refuse a new ``report_to`` chat that results would never reach.
+
+    Results are written only into the routine's bot's own Agent chats, so a
+    chat of the Trading page, another bot's, a run's or one that is gone is
+    refused when it is chosen. A chat chosen before stays, so another field
+    can still be changed.
+
+    Raises:
+        RoutineRefusal: Says why, and what may be chosen instead.
+    """
+    chosen = options.get("report_to")
+    if type(chosen) is not int or chosen == stored.get("report_to"):
+        return
+    instead = "Choose main, results or one of this bot's chats."
+    row = agent_db.get_conversation(chosen, user_id)
+    if row is None or row.kind == "run":
+        raise RoutineRefusal(f"No chat #{chosen} of yours to report into. {instead}")
+    if row.surface != "chat":
+        raise RoutineRefusal(
+            f"Chat #{chosen} is on the Trading page, where routine results are never "
+            f"written. {instead}"
+        )
+    if row.bot_id != bot_id:
+        raise RoutineRefusal(f"Chat #{chosen} belongs to another bot. {instead}")
+
+
 def places_orders_unasked(routine: Mapping[str, Any]) -> bool:
     """Whether a routine is set to place orders no one approves as it runs.
 

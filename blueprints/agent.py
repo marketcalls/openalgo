@@ -122,7 +122,6 @@ from services.agent import stream as agent_stream
 from services.agent import tools as tools_module
 from services.agent import viz_sink as viz_sink_module
 from services.agent import voice as agent_voice
-from services.agent.engines import approvals as engine_approvals
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import confinement as engine_confinement
 from services.agent.engines import discovery as engine_discovery
@@ -4479,6 +4478,7 @@ def create_bot_routine(bot_ref: str):
         return error
     try:
         values = routines.checked(_routine_body(), creating=True)
+        routines.check_report_chat(values.get("options") or {}, username, bot_id, {})
     except routines.RoutineRefusal as refusal:
         return _error(str(refusal), 400)
     token = routine_triggers.new_token() if values["trigger"] == "webhook" else None
@@ -4510,6 +4510,12 @@ def change_routine(routine_id: int):
         return _error(agent_db.ROUTINE_NOT_FOUND, 404)
     try:
         values = routines.checked(_routine_body(), creating=False, stored=stored)
+        routines.check_report_chat(
+            values.get("options") or {},
+            username,
+            stored.get("bot_id"),
+            stored.get("options") or {},
+        )
     except routines.RoutineRefusal as refusal:
         return _error(str(refusal), 400)
     changed, message = agent_db.update_routine(
@@ -4694,6 +4700,62 @@ def cancel_check_back(conversation_id: int, check_back_id: int):
     return _ok()
 
 
+def _change_send_to(
+    model: type[agent_db.AgCheckBack] | type[agent_db.AgWatch], conversation_id: int, row_id: int
+):
+    """Set where a waiting check-back's or watch's answer is also sent, from the body's
+    ``send_to``."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    body, error = _json_body()
+    if error:
+        return error
+    if "send_to" not in body:
+        return _error(
+            "send_to is required: the channels to also send to, or [] for none.",
+            400,
+            {"kind": "input"},
+        )
+    try:
+        chosen = report_delivery.checked(
+            body.get("send_to"), agent_db.send_to_stored(model, row_id, username)
+        )
+    except report_delivery.SendToRefused as refusal:
+        return _error(str(refusal), 400, {"kind": "input"})
+    done, message = agent_db.change_send_to(model, row_id, conversation_id, username, chosen)
+    if not done:
+        missing = message in (agent_db.CHECK_BACK_NOT_FOUND, agent_db.WATCH_NOT_FOUND)
+        return _error(message or "Could not change it", 404 if missing else 500)
+    if model is agent_db.AgCheckBack:
+        agent_events.check_backs_changed(conversation_id)
+    else:
+        agent_events.watches_changed(conversation_id)
+    return _ok({"data": {"send_to": chosen}})
+
+
+@agent_bp.route(
+    "/api/conversations/<int:conversation_id>/check-backs/<int:check_back_id>",
+    methods=["PATCH"],
+)
+@check_session_validity
+@_api_limit
+def change_check_back(conversation_id: int, check_back_id: int):
+    """Change where a waiting check-back's answer is also sent: ``{send_to: [...]}``."""
+    return _change_send_to(agent_db.AgCheckBack, conversation_id, check_back_id)
+
+
+@agent_bp.route(
+    "/api/conversations/<int:conversation_id>/watches/<int:watch_id>",
+    methods=["PATCH"],
+)
+@check_session_validity
+@_api_limit
+def change_watch(conversation_id: int, watch_id: int):
+    """Change where a watch's answer is also sent: ``{send_to: [...]}``."""
+    return _change_send_to(agent_db.AgWatch, conversation_id, watch_id)
+
+
 @agent_bp.route("/api/conversations/<int:conversation_id>/watches", methods=["GET"])
 @check_session_validity
 @_api_limit
@@ -4765,6 +4827,9 @@ def inbox_answer(item_id: int):
     note = body.get("note")
     if note is not None and not isinstance(note, str):
         return _error("note must be text", 400, {"kind": "input"})
+    trading = body.get("trading_enabled", False)
+    if not isinstance(trading, bool):
+        return _error("trading_enabled must be true or false", 400, {"kind": "input"})
     try:
         item = inbox.check(username, item_id)
         if item["kind"] == "approval":
@@ -4779,7 +4844,7 @@ def inbox_answer(item_id: int):
                 return _error("text is the answer, and it is required", 400, {"kind": "input"})
             if len(text) > MAX_MESSAGE_CHARS:
                 return _error(f"An answer may be at most {MAX_MESSAGE_CHARS} characters", 400)
-            return _answer_question(username, item, text.strip(), body.get("trading_enabled"))
+            return _answer_question(username, item, text.strip(), trading)
         if item["kind"] == skills_offer.KIND:
             return _answer_offer(username, item, body)
     except inbox.Refused as refused:
@@ -4861,14 +4926,14 @@ def _surface_of_chat(conversation_id: Any, username: str) -> str:
     return str(row.surface) if row is not None and row.surface else "chat"
 
 
-def _answer_question(username: str, item: dict, text: str, trading: Any):
+def _answer_question(username: str, item: dict, text: str, trading: bool):
     conversation_id = item.get("conversation_id")
     if conversation_id is None:
         return _error(inbox.NOT_ANSWERED_HERE, 409, {"kind": "input"})
     if not inbox.claim_question(item):
         return _error(inbox.NOT_OPEN, 409, {"kind": "input"})
     queued, queue_error = agent_db.queue_message(
-        conversation_id, username, text, {"trading_enabled": trading is True}
+        conversation_id, username, text, {"trading_enabled": trading}
     )
     if queued is None:
         inbox.release(int(item["id"]))
@@ -5544,6 +5609,13 @@ class _TurnRecorder:
         """The question cards this turn showed."""
         return [entry for entry in self.notices if entry.get("type") == Question.FRAME_TYPE]
 
+    def waits_on_trader(self) -> bool:
+        """Whether the turn ended on a card the trader answers: a confirm or a question.
+
+        A routine run's turn that does reports from the turn their answer starts.
+        """
+        return self.paused or bool(self.questions())
+
     def errors(self) -> tuple[str, ...]:
         """The error messages this turn ended with."""
         return tuple(
@@ -5707,12 +5779,14 @@ class _Unattended:
     """A turn the server started: where it came from and the message it opened with.
 
     ``allowance`` is a scheduled routine's run that trades on its own: the
-    order calls it may still approve itself.
+    order calls it may still approve itself. ``also`` is a check-back's turn
+    whose answer also goes to the channels it chose.
     """
 
     origin: str
     opening: str
     allowance: routine_trading.Allowance | None = None
+    also: report_delivery.AlsoSend | None = None
 
 
 def _stream_response(
@@ -5745,8 +5819,9 @@ def _stream_response(
     ``trading`` is the switch the turn was asked with, which an approval
     answered from the Inbox resumes with.
     """
-    if unattended is not None and unattended.allowance is not None:
-        chunks = _routine_answers(chunks, unattended.allowance, username)
+    allowance = unattended.allowance if unattended is not None else None
+    if allowance is not None:
+        routine_trading.answer_in(conversation_id, username, allowance)
     if unattended is not None:
         chunks = _pinged_requests(chunks, username)
     turn = live_turns.begin(
@@ -5759,7 +5834,7 @@ def _stream_response(
     approved: list[tuple[tuple[str, str], ...]] = []
 
     def leave_items() -> None:
-        confirm = recorder.confirm if recorder.paused else None
+        confirm = recorder.confirm if recorder.paused and not recorder.questions() else None
         inbox.turn_ended(
             username,
             conversation_id,
@@ -5769,6 +5844,7 @@ def _stream_response(
                 confirm=None if confirm is None else {**confirm, "trading": trading},
                 questions=recorder.questions(),
                 link=recorder.connector_page() if unattended is not None else None,
+                trading=trading,
             ),
         )
 
@@ -5783,15 +5859,19 @@ def _stream_response(
             on_recorded()
 
     def then(ended: live_turns.LiveTurn) -> None:
+        if allowance is not None:
+            routine_trading.stop_answering(conversation_id, allowance)
         if approved and (
             unattended is None
             or not _resume_alone(username, conversation_id, recorder, unattended, approved[0])
         ):
             leave_items()
-        if not recorder.paused:
+        if not recorder.waits_on_trader():
             reports.turn_ended(
                 conversation_id, username, recorder.content(), errors=recorder.errors()
             )
+            if unattended is not None and unattended.also is not None:
+                _send_answer(username, unattended, unattended.also, recorder.content())
         reports.flush(conversation_id)
         if not approved:
             _send_next_queued(ended)
@@ -5807,22 +5887,22 @@ def _stream_response(
     return response
 
 
-def _routine_answers(
-    chunks: Iterable[str], allowance: routine_trading.Allowance, username: str
-) -> Iterator[str]:
-    """``chunks``, each engine order request a trading routine may approve allowed first.
-
-    The request is allowed before it is passed on, and passed on marked as
-    answered by the routine, because a turn nobody follows is given up as soon
-    as a request in it waits on the trader.
-    """
+def _send_answer(
+    username: str, unattended: _Unattended, also: report_delivery.AlsoSend, answer: str
+) -> None:
+    """Send a check-back's answer to the channels it chose. Never raises."""
+    if not answer.strip():
+        return
     try:
-        for chunk in chunks:
-            yield _allowed_by_routine(chunk, allowance, username)
-    finally:
-        close = getattr(chunks, "close", None)
-        if close is not None:
-            close()
+        report_delivery.deliver_answer(
+            also.check_back_id,
+            username,
+            also.send_to,
+            inbox.subject_of(unattended.opening),
+            answer,
+        )
+    except Exception:
+        logger.exception("Could not send check-back %s's answer on", also.check_back_id)
 
 
 def _pinged_requests(chunks: Iterable[str], username: str) -> Iterator[str]:
@@ -5855,40 +5935,16 @@ def _ping_request(chunk: str, username: str) -> None:
         inbox.ping_request(username, str(frame.get("request_id") or ""))
 
 
-def _allowed_by_routine(chunk: str, allowance: routine_trading.Allowance, username: str) -> str:
-    """``chunk``, or the engine order request in it allowed by the routine and marked so."""
-    if not chunk.startswith("data: ") or '"engine_request"' not in chunk:
-        return chunk
-    try:
-        frame = json.loads(chunk[6:])
-    except ValueError:
-        return chunk
-    if not (
-        isinstance(frame, dict)
-        and frame.get("type") == "engine_request"
-        and routine_trading.engine_order(frame)
-        and allowance.take(1)
-    ):
-        return chunk
-    try:
-        engine_approvals.allow_for_routine(
-            str(frame["run_id"]),
-            str(frame["request_id"]),
-            user_id=username,
-            actor=allowance.actor,
-            note=routine_trading.NOTE,
-        )
-    except (engine_approvals.UnknownRequest, engine_approvals.AlreadyAnswered):
-        logger.warning("A routine's order request had already ended")
-        return chunk
-    return sse({**frame, "answered_by": str(engine_approvals.Source.ROUTINE)})
-
-
 def _approved_alone(
     recorder: _TurnRecorder, unattended: _Unattended | None
 ) -> tuple[tuple[str, str], ...] | None:
-    """The calls a trading routine's run paused on and approves itself, if it may."""
+    """The calls a trading routine's run paused on and approves itself, if it may.
+
+    Never calls sent beside ``ask_trader``: the trader's answer may change them.
+    """
     if unattended is None or unattended.allowance is None or recorder.confirm is None:
+        return None
+    if recorder.questions():
         return None
     calls = routine_trading.order_calls(recorder.confirm)
     if calls is None or not unattended.allowance.take(len(calls)):
@@ -6026,6 +6082,7 @@ def _start_server_turn(
     """Start a turn no request asked for: the streamed response, or the refusal."""
     search_words = str(options.get("search_words") or "")
     allowance = _allowance_of(options, origin)
+    also = report_delivery.also_send_of(options) if origin is not None else None
     body = {
         "message": message,
         "conversation_id": conversation_id,
@@ -6046,6 +6103,7 @@ def _start_server_turn(
             origin=origin,
             search_words=search_words,
             allowance=allowance,
+            also=also,
         )
 
     return _with_stream_slot(start)
@@ -6831,12 +6889,14 @@ def _start_chat_turn(
     origin: str | None = None,
     search_words: str = "",
     allowance: routine_trading.Allowance | None = None,
+    also: report_delivery.AlsoSend | None = None,
 ):
     """Start one turn from a ``/chat/stream`` body: its SSE response, or an error response.
 
     ``origin`` marks a message the server wrote, such as a check-back's, and
     ``search_words`` are what the trader typed that such a turn searches with.
-    ``allowance`` is a run of a routine that trades on its own.
+    ``allowance`` is a run of a routine that trades on its own; ``also``, a
+    check-back's turn whose answer also goes to other channels.
     """
     message = str(body.get("message") or "").strip()
     if not message:
@@ -6885,6 +6945,7 @@ def _start_chat_turn(
                 turn_bot=turn_bot,
                 origin=origin,
                 allowance=allowance,
+                also=also,
             ),
         )
     gate = _api_model_gate(surface, body.get("model_id"))
@@ -7040,7 +7101,7 @@ def _start_chat_turn(
             _noticed_chat(conversation_id, username, turn_bot, body.get("model_id")),
         ),
         surface=surface,
-        unattended=None if origin is None else _Unattended(origin, message, allowance),
+        unattended=None if origin is None else _Unattended(origin, message, allowance, also),
         trading=context.trading_enabled,
     )
 
@@ -7397,6 +7458,7 @@ class _EngineAsk:
     turn_bot: _TurnBot
     origin: str | None = None
     allowance: routine_trading.Allowance | None = None
+    also: report_delivery.AlsoSend | None = None
 
 
 def _engine_refusal(exc: engine_chat.EngineRefusal):
@@ -7663,7 +7725,9 @@ def _signed_out_backup(
         ticket,
         surface=ask.surface,
         cancel=cancel,
-        unattended=None if ask.origin is None else _Unattended(ask.origin, ask.message),
+        unattended=None
+        if ask.origin is None
+        else _Unattended(ask.origin, ask.message, also=ask.also),
     )
 
 
@@ -7831,7 +7895,9 @@ def _engine_chat_turn(
             surface=ask.surface,
             cancel=cancel,
             unattended=(
-                None if ask.origin is None else _Unattended(ask.origin, ask.message, ask.allowance)
+                None
+                if ask.origin is None
+                else _Unattended(ask.origin, ask.message, ask.allowance, ask.also)
             ),
             trading=context.trading_enabled,
         )

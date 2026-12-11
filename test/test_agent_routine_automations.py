@@ -231,6 +231,43 @@ class TestDone:
 
 
 @pytest.mark.usefixtures("store")
+class TestReportTo:
+    def chat_of(self, *, surface: str = "chat", bot_id: int | None = None) -> int:
+        created, failure = agent_db.create_conversation(
+            USER, title="Somewhere", surface=surface, bot_id=bot_id
+        )
+        assert created is not None, failure
+        return int(created["id"])
+
+    def test_a_chart_chat_is_refused_and_says_why(self, routes: Any) -> None:
+        routine_id = made()
+        chart = self.chat_of(surface="chart")
+
+        status, body = patch(routes, routine_id, {"options": {"report_to": chart}})
+
+        assert status == 400 and "Trading page" in body["message"]
+        assert stored(routine_id)["options"].get("report_to", "main") == "main"
+
+    def test_another_bot_s_chat_is_refused_and_says_why(self, routes: Any) -> None:
+        routine_id = made()
+        bot = bot_tests.new_bot(name="mossbot")
+        theirs = self.chat_of(bot_id=bot["id"])
+
+        status, body = patch(routes, routine_id, {"options": {"report_to": theirs}})
+
+        assert status == 400 and "another bot" in body["message"]
+
+    def test_one_of_the_bot_s_own_chats_is_kept(self, routes: Any) -> None:
+        routine_id = made()
+        own = self.chat_of()
+
+        status, body = patch(routes, routine_id, {"options": {"report_to": own}})
+
+        assert status == 200, body
+        assert stored(routine_id)["options"]["report_to"] == own
+
+
+@pytest.mark.usefixtures("store")
 class TestUndo:
     def test_undo_puts_back_what_the_page_changed_and_only_once(self, routes: Any) -> None:
         routine_id = made(ai_runs_per_day=5)

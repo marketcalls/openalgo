@@ -382,6 +382,19 @@ class TestPausedCheckBacks:
 
         assert section is not None and "(paused by the trader: it does not start" in section.body
 
+    def test_a_paused_one_can_still_change_where_it_also_sends_and_stays_paused(self) -> None:
+        chat = check_back_tests.conversation()
+        check_back = check_back_tests.stored(chat, due=NOW + timedelta(hours=1))
+        watch = watch_tests.stored(chat)
+        agent_db.set_check_back_paused(check_back, USER, True)
+        agent_db.set_watch_paused(watch, USER, True)
+
+        for model, row_id in ((agent_db.AgCheckBack, check_back), (agent_db.AgWatch, watch)):
+            assert agent_db.change_send_to(model, row_id, chat, USER, ["telegram"]) == (True, None)
+            assert agent_db.send_to_stored(model, row_id, USER) == ["telegram"]
+        assert check_back_tests.status_of(check_back)[0] == "paused"
+        assert watch_tests.status_of(watch) == "paused"
+
     def test_a_started_check_back_is_not_paused(self) -> None:
         check_back = check_back_tests.stored(check_back_tests.conversation(), due=NOW)
         assert check_backs.run_due(check_back_tests.Starter(), NOW) == 1
@@ -399,9 +412,7 @@ class TestWatchAndCheckBackRoutes:
         bot = bot_tests.new_bot()
         chat = check_back_tests.conversation(bot_id=bot["id"])
         watch = watch_tests.stored(chat, bot_id=bot["id"])
-        check_back = check_back_tests.stored(
-            chat, due=NOW + timedelta(days=1), bot_id=bot["id"]
-        )
+        check_back = check_back_tests.stored(chat, due=NOW + timedelta(days=1), bot_id=bot["id"])
         builtin_watch = watch_tests.stored(check_back_tests.conversation())
 
         status, listed = call(routes, "get", f"/bots/{bot['id']}/watches")
@@ -469,7 +480,6 @@ class TestChatLinksSwitchedOff:
         assert call(routes, "patch", "/channels/telegram", {"enabled": "off"})[0] == 400
         assert call(routes, "patch", "/channels/telegram", {})[0] == 400
         assert chat_app_tests.link()["enabled"] is True
-
 
 
 def test_a_store_from_before_the_switches_gains_them_on_and_keeps_its_rows(tmp_path: Path) -> None:

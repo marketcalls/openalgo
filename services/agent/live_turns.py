@@ -37,6 +37,7 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Callable, Generator, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -44,6 +45,7 @@ from services.agent import events
 from services.agent.frames import Done, DoneReason, Error, ErrorKind, heartbeat, sse
 from utils import real_threading
 from utils.db_sessions import remove_all_scoped_sessions
+from utils.keyed_locks import KeyedLocks
 from utils.logging import get_logger
 from utils.runtime import spawn_background
 
@@ -381,6 +383,9 @@ class Follower:
 
 _turns: dict[int, LiveTurn] = {}
 _registry_lock = real_threading.Lock()
+#: One per conversation, held while a turn registers there and while what may
+#: only be written between turns is (:func:`while_idle`).
+_claims = KeyedLocks(name="agent-turn-claims")
 
 
 def _purge(now: float) -> None:
@@ -441,6 +446,18 @@ def busy(conversation_id: int, user_id: str) -> bool:
     return turn is not None and not turn.stopping
 
 
+@contextmanager
+def while_idle(conversation_id: int, user_id: str, timeout: float | None = None) -> Iterator[bool]:
+    """Whether no turn runs in a conversation, with no turn registering there until the block ends.
+
+    For a write that belongs between turns, such as a routine's report: the
+    check and the write hold one claim, which :func:`begin` takes too. False
+    also when the claim was not had within ``timeout`` seconds.
+    """
+    with _claims.try_hold(conversation_id, timeout=timeout) as held:
+        yield held and not busy(conversation_id, user_id)
+
+
 def mark_stopping(run_id: str) -> None:
     """Note that the run ``run_id`` was asked to stop, wherever it is."""
     with _registry_lock:
@@ -484,7 +501,7 @@ def begin(
         cancel: Stops the run at once when it is abandoned; see :class:`LiveTurn`.
     """
     turn = LiveTurn(conversation_id, user_id, keep_unwatched, cancel, waits_unwatched)
-    with _registry_lock:
+    with _claims.hold(conversation_id), _registry_lock:
         _purge(time.monotonic())
         _turns[conversation_id] = turn
     events.turn_started(conversation_id)

@@ -8,6 +8,7 @@ import sys
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy import text
@@ -195,3 +196,16 @@ def test_a_database_without_the_new_columns_is_told_to_run_migrate_agent_first(t
         assert "ag_inbox.state" in migration.missing_columns(bare)
     finally:
         bare.dispose()
+
+
+def test_the_migration_runs_once_after_the_agent_and_alert_channel_migrations():
+    # On win32 the runner replaces sys.stdout at import, which breaks pytest's capture.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    with patch.object(sys, "platform", "test"):
+        from upgrade import migrate_all
+
+    names = [script for script, _description in migrate_all.MIGRATIONS]
+
+    assert names.count("migrate_agent_needs_you.py") == 1
+    assert names.index("migrate_agent_needs_you.py") > names.index("migrate_agent.py")
+    assert names.index("migrate_agent_needs_you.py") > names.index("migrate_alert_channels.py")

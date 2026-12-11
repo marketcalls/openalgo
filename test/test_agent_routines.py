@@ -491,6 +491,29 @@ class TestTool:
         assert f"Deleted routine #{routine}." in deleted
         assert agent_db.get_routine(routine, USER) is None
 
+    def test_a_routine_changed_after_its_delete_card_passed_is_kept(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        routine = made()
+        chat = bot_tests.conversation()
+        kit = RoutinesToolkit(
+            ToolContext(api_key="k", conversation_id=chat, user_id=USER, bot_id=None)
+        )
+        card, _missing = routine_tools.delete_arguments({"routine": routine}, chat)
+        checked = routine_tools._check_approved
+
+        def then_renamed(*args: Any) -> None:
+            checked(*args)
+            renamed, error = agent_db.update_routine(routine, USER, {"name": "Renamed"})
+            assert renamed is not None, error
+
+        monkeypatch.setattr(routine_tools, "_check_approved", then_renamed)
+        with routine_tools.approved_cards([(routine_tools.DELETE_TOOL, card)]):
+            said = kit.routine_delete(routine=routine)
+
+        assert "Not deleted" in said
+        assert agent_db.get_routine(routine, USER) is not None
+
     def test_a_delete_card_never_shows_another_trader_s_routine(self) -> None:
         theirs = made(user="someone-else")
 

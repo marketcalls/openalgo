@@ -135,7 +135,7 @@ Existing columns keep their meaning: `user_id`, `bot_id`, `conversation_id`
 | `card` | JSON: what the item shows and what answering it sends (below) |
 | `run_id` | the API run or engine turn a request belongs to |
 | `request_id` | an engine request's id, or a question set's id |
-| `routine_id` | the routine an item came from, for a failure streak and the routine card |
+| `routine_id` | the routine an item came from, for a failure streak and the routine card; every item opened in a run's own chat carries it, so deleting the routine settles them |
 | `expires_at` | an engine request's deadline (UTC) |
 | `settled_at`, `settled_by`, `outcome` | when and how it ended: `trader`, `routine`, `timeout`, `turn_end`, `restart`, `resolved` (fixed elsewhere), `dismissed`; `outcome` is the sentence shown for it |
 
@@ -151,8 +151,10 @@ open items are never pruned.
   `tool_call_id`, `tool_name`, `args`, `missing`, `summary`), or `{"source":
   "engine", "kind", "tool", "server", "args", "summary", "missing", "paper"}`
   for an engine request.
-- `question`: `{"questions": [...]}` in the `ask_trader` card's shape, and
-  for a routine's `NEEDS INPUT` the report it came with (`report`, `run`).
+- `question`: `{"questions": [...], "trading": bool}` in the `ask_trader`
+  card's shape, with the trading switch its turn was asked with, which an
+  answer from the Inbox asks with too; for a routine's `NEEDS INPUT`, the
+  report it came with (`report`, `run`) instead of `trading`.
 - `failed`, `engine`, `sign_in`: `{"fix": "<page>"}` where there is a page to
   open.
 
@@ -162,6 +164,7 @@ open items are never pruned.
 | --- | --- |
 | `report` | `quiet` (NOTHING NEW), `held` (waiting for its chat), `posted`, `asked` (posted with a question), `none` (nothing to post) |
 | `report_text` | what the run found; kept after it is posted, as the chat's prompt reads the newest reports from it |
+| `report_question` | what its `NEEDS INPUT` line asked, which the written report opens as a question item |
 | `report_to` | the chat it reports into |
 | `report_message` | the message it posted |
 | `finished_at` | when its turn ended: held reports are written in this order |
@@ -174,14 +177,37 @@ Index `ix_ag_routine_run_report (report, finished_at)` serves the held queue.
 - `options.send_to`: the channels a routine's results also go to, a list of
   `telegram`, `whatsapp`, `slack`, `discord`; empty for none. Only a channel
   that is set up may be chosen.
-- `options.report_to`: `main` (the default), `results`, or a chat id.
+- `options.report_to`: `main` (the default), `results`, or a chat id. A new
+  chat id is refused when it is saved unless it is one of the routine's bot's
+  own Agent chats: a Trading page chat, another bot's chat, a run's chat or one
+  that is gone each say why and what to choose instead
+  (`routines.check_report_chat`).
+- Deleting a routine is one statement that also checks the routine is still
+  the one its delete card showed (`agent_db.delete_routine(unchanged=...)`);
+  one changed after the card passed is kept. Its open items, approvals of its
+  runs included, are settled.
 - `delivery_error`, `delivery_failed_at`: the newest send failure and when;
   cleared by the next send that goes through.
+
+### `ag_check_back` and `ag_watch`
+
+- `options.send_to`: the channels a check-back's or a watch's answer also goes
+  to, as a routine's. A watch defaults to the chat apps paired to its bot, since
+  a price alert is time-critical; a check-back defaults to none, since it
+  continues its chat. Either one set from a chat a chat app's messages go to
+  also goes back to that app. The bot sets and changes it with the tools'
+  `send_to` and `change`, and the trader with the menu on its row above the
+  composer (`PATCH .../check-backs/<id>` or `.../watches/<id>`); a fired watch
+  hands its options to its check-back. Check-backs and watches are listed
+  there, not on the Automations page.
+- `ag_check_back.sent`: JSON, one entry per channel: `delivered` or the reason
+  it failed.
 
 ### `ag_conversation`
 
 - `kind`: null for a chat a person works in; `main` (one per bot: where its
-  routines report); `results` (one per routine that reports apart); `run` (a
+  routines report; a deleted bot's chats move to the built-in bot with this
+  kind cleared, so its main chat never becomes the built-in bot's); `results` (one per routine that reports apart); `run` (a
   routine run's own chat). Run chats are left out of the sidebar list; See run
   and the routine card open them.
 - `routine_id`: the routine of a `results` or `run` chat.
@@ -194,17 +220,19 @@ Index `ix_ag_routine_run_report (report, finished_at)` serves the held queue.
   `approval` item for the paused run, from the stream's own end and before the
   turn reads as answered, unless a routine that trades on its own approved the
   calls itself.
-- **An engine approval**: the bridge opens one item per request as it parks
-  the call (`bridge_host._park`), without a ping; the turn pings it once its
-  stream shows it still waiting, so a call a trading routine allows itself
-  pings nobody. Every end of the request (answer, routine, timeout, turn end)
+- **An engine approval**: the bridge settles a request a trading routine's
+  allowance covers as it parks the call (`bridge_host._park`,
+  `routine_trading.allowance_for`), and opens an item, without a ping, only for
+  one that still needs the trader; the turn pings it once its stream shows it
+  still waiting. A call a trading routine allows itself never shows in the
+  Inbox. Every end of the request (answer, routine, timeout, turn end)
   settles it in the bridge worker (`_finish_decided`), and an answer from the
   Inbox settles it before it returns. A turn the server started waits for an
   answer from the Inbox until the request expires (`live_turns`
   `waits_unwatched`), where a chat turn nobody follows is given up.
 - **A question**: a turn that showed an `ask_trader` card opens a `question`
-  item for it; a routine run whose last line is `NEEDS INPUT:` opens one for
-  its report.
+  item for it, with the turn's trading switch; a routine run whose last line
+  is `NEEDS INPUT:` opens one for its report.
 - **A sign-in**: a server-started turn that showed a connector's sign-in card
   opens a `sign_in` item linking to the connector's page; the connector's
   sign-in settles it.
@@ -237,8 +265,23 @@ Inbox or a chat app, goes through it:
      gate for the parked call; its end settles the row.
    - Question: the `Q:` and `A:` message is sent into the item's chat as the
      trader's own words, through the chat's own path (a new turn, or the queue
-     when the chat is answering). Any message the trader sends in that chat
-     settles its open questions.
+     when the chat is answering), with the trading switch the client sends,
+     which must be true or false (400 otherwise). Any message the trader sends
+     in that chat settles its open questions.
+
+A chat app shows the gate's own refusal ("This request was already answered",
+"Your answers could not be read") instead of a generic line. A refusal that may
+pass (a store that could not be read, a stream slot still taken, OpenAlgo still
+starting) keeps the buttons, so the trader can press again; any other ends
+them.
+
+A routine report's question sent to Telegram or WhatsApp says that the next
+message there answers it. That message, within 30 minutes and while the item is
+open, goes through the same gate into the chat the report is in (not the chat
+app's own chat), and the reply is followed back to the app as any of its turns
+is; it may trade only when both the pairing and the question allow it. A turn
+that cannot start opens the item again and keeps the question for the next
+message.
 
 A turn the Inbox starts (an approved run resumed, an answer sent as the next
 message) runs on its conversation's own surface, read from the stored row, and
@@ -275,7 +318,11 @@ The panel beside the chart (`components/trading/AgentPanel.tsx`, surface
 1. When a routine run's turn ends without waiting on the trader (the first
    such end; later turns in the run's chat report nothing), the answer is
    read: its last line `NOTHING NEW` makes it quiet; a last line
-   `NEEDS INPUT: <question>` makes it a question. A code run's printed output
+   `NEEDS INPUT: <question>` makes it a question, kept on the run
+   (`report_question`) so the written report opens it as asked, never by
+   reading the text again. A turn that ends on an approval or an `ask_trader`
+   card waits on the trader, so the run reports once, from the turn their
+   answer starts, into the bot's chat and its "Also send to" channels. A code run's printed output
    is read the same way; a code run that printed nothing stays `ran` as
    before.
 2. Quiet: the run records `quiet`. No message, no item, no ping, no send.
@@ -285,8 +332,14 @@ The panel beside the chart (`components/trading/AgentPanel.tsx`, surface
    report (redacted) on a worker.
 4. Held reports are written by `flush(chat)`: right after a turn ends in that
    chat (before its queue is drained), on each clock tick, and at start. A
-   chat with a turn running is skipped. The write is a compare-and-set from
-   `held`, oldest `finished_at` first.
+   chat with a turn running is skipped. Checking that no turn runs and writing
+   take one claim (`live_turns.while_idle`), the same one a turn takes as it
+   starts (`live_turns.begin`), so a turn never starts between the check and
+   the write. The write is a compare-and-set from `held`, oldest
+   `finished_at` first. A held report whose chat was deleted goes to the chat
+   its run reports into now (the bot's main chat, made again when needed), or
+   records `none` when there is none. Each write tells a page showing the chat
+   (`agent_conversations` with `written: "report"`), which reads it again.
 
 The posted message is `role` `assistant` with a `report` notice: routine id
 and name, run id, the run's chat, its time, and the question when it asks.
@@ -305,8 +358,28 @@ never reads a run's words as its own.
 routine. Telegram goes to the linked accounts with alerts on, WhatsApp to the
 paired number, Slack and Discord to their saved webhook, waiting for the
 answer. A channel switched off on the Alerts page, or not set up, is a
-delivery failure with that reason. Text is laid out for a phone
-(`chat_markdown`) and passed through `outbound.redacted` first.
+delivery failure with that reason, and so is a Telegram or WhatsApp bot the
+trader stopped ("Telegram bot is stopped"): stopping the bot stops what it
+sends.
+
+- **One worker per channel.** Each channel sends on its own worker, with at
+  most 20 reports waiting; one more is dropped and the run records why. A
+  stalled channel holds up no other.
+- **Redacted whole, then cut.** The text passes `outbound.redacted` before it
+  is laid out for a phone (`chat_markdown`) and cut, so a key split by the cut
+  is still masked. Telegram's copy has the characters that would start a
+  Markdown entity escaped, and is cut shorter when the escapes need room.
+- **The newest run speaks for the routine.** Each channel's outcome is added
+  to the run's `sent`; the routine's delivery error follows the run's
+  failures unless a newer run has sends of its own, so an older run's late
+  failure never hides a newer success.
+- **A question that missed a channel.** A report that asks pings, as "Needs
+  you", each channel it did not reach; a channel that carried it is not
+  pinged.
+- **Check-backs and watches.** A check-back's turn, or a fired watch's, sends
+  its answer to the item's `send_to` the same way when it ends without waiting
+  on the trader, headed with what it was about; the check-back keeps how each
+  channel took it in `sent`.
 
 ### Engines ask
 
@@ -325,9 +398,24 @@ neither Claude Code nor Codex promises to repair a session with a tool call
 and no result when it is resumed. Refusing every further call keeps the safety
 property (nothing runs on the trader's behalf) without that risk; the cost is
 that an engine that ignores the result may write a few more words, which the
-chat shows as it shows any reply. A call the engine sent in the same message
-as the questions, before their result, is not refused: it is handled as any
-call is, so a read runs and a gated call waits for the trader.
+chat shows as it shows any reply.
+
+**A call that changes something, sent with the questions, waits for the
+answer.** The trader's answer may change an order, a save or a routine change
+the model sent beside `ask_trader`, so such a call is refused; a read runs.
+
+- On an API model `tool_guard.asking_guard` reads the run's own messages
+  (`run_context.messages`): a call that asks for confirmation, in the message
+  that also calls `ask_trader`, returns `ASKED_ALONGSIDE` instead of running,
+  including once approved. The turn's confirmation opens no approval item, and
+  a trading routine's allowance never approves it.
+- On an engine the bridge sees calls one at a time, not messages. A request
+  still waiting when the questions are shown is declined with the source
+  `asked` (`approvals.Source.ASKED`), and every later call is refused as
+  before. An engine that runs its calls one after another, as Claude Code
+  does, handles a call placed before the questions in the same message before
+  it reaches them: that call waits for the trader, or a trading routine's
+  allowance takes it, as any call before a question would.
 
 `ask_trader` stays in `bridge_tools.ALWAYS_LOADED`, so Claude Code is sent it
 whole, as an API chat is: behind a lookup an engine may ask in plain words instead,
@@ -358,9 +446,9 @@ percent as that file's rule sets.
 
 Running it twice changes nothing the second time.
 
-What is not carried over: check-back and watch results no longer reach a phone.
-Their answers are in the chat they were set in, and a question or approval in
-them still pings through Needs you.
+Check-backs and watches set before this change have no `send_to`: their
+answers stay in the chat they were set in, and a question or approval in them
+still pings through Needs you. New ones choose as above.
 
 ## Security
 
@@ -398,7 +486,25 @@ them still pings through Needs you.
   routine's channels, redacted; a failed send is recorded on the run and the
   routine and does not count toward failures.
 - `test/test_migrate_agent_needs_you.py`: the migration's three steps, run
-  twice.
+  twice, and its place after `migrate_agent.py` and `migrate_alert_channels.py`.
+- This round's fixes each have a test that failed before the fix: a routine
+  run that asks with `ask_trader`, on an API model and an engine, reports once
+  after the answer; a turn starting while a report is written registers after
+  it; a stopped Telegram or WhatsApp bot sends nothing and the run says why; a
+  key at the cut is masked whole; Telegram's Markdown is escaped; an older
+  run's failure never hides a newer success; a stalled channel delays no other
+  and a full queue records the report it drops; a held report whose chat was
+  deleted reaches the bot's main chat; a deleted bot's main chat is not the
+  built-in bot's; a question is read from the run, not the text; a written
+  report tells the page; a routine changed after its delete card passed is
+  kept; a deleted routine settles its runs' approvals; a question keeps its
+  turn's trading switch and a switch that is not true or false is refused;
+  `report_to` refuses a Trading page chat and another bot's chat; a chat app
+  shows the refusal and keeps its buttons on a passing one; a report's
+  question is answered from a chat app in the report's chat, and a channel it
+  missed is pinged; a call that changes something beside `ask_trader` is
+  refused on an API model and declined on an engine; a check-back and a watch
+  choose and keep where their answer also goes, with both defaults.
 - `test/test_agent_flagship_parity.py`: an engine is offered `ask_trader`, and
   the same answer path and report rules hold for every model kind.
 - Frontend: the Inbox answers in place and opens the next item; a report shows

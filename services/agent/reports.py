@@ -15,7 +15,8 @@ The report goes to the routine's chat (:func:`target`): its own
 more often than every :data:`RESULTS_EVERY_MINUTES` minutes, else the chat its
 ``report_to`` names, else the bot's main chat. It is held on the run's row
 (``report`` ``held``) and written by :func:`flush` once no turn runs in that
-chat, oldest finish first: right after a turn there ends, on each clock tick,
+chat, holding the chat's claim so no turn starts between that check and the
+write (:func:`live_turns.while_idle`), oldest finish first: right after a turn there ends, on each clock tick,
 and at start. Its "Also send to" channels get it when it is held, on a worker.
 
 SECURITY: a run's answer is outside text to every other chat. It is written as
@@ -50,7 +51,7 @@ SECTION_KEY = "routine_reports"
 SHOWN_IN_SECTION = 3
 SECTION_TEXT_CHARS = 3000
 ENDED_WITH_ERROR = "The run ended with an error: {message}"
-#: Seconds a flush waits for another one writing into the same chat.
+#: Seconds a flush waits for the chat's claim: another flush writing there, or a turn registering.
 WRITE_WAIT_S = 5.0
 
 RULES = (
@@ -68,9 +69,7 @@ _ASKS = re.compile(
     rf"^{_DECORATION}{ASKS_LINE}{_DECORATION}:{_DECORATION}(?P<question>.+?)[\s*_`~]*$",
     re.IGNORECASE,
 )
-_ASKED_IN = re.compile(r"(?:^|\n)Question: (?P<question>[^\n]+)\s*$")
 
-_writing = KeyedLocks(name="agent-reports")
 _making = KeyedLocks(name="agent-report-chats")
 
 
@@ -194,11 +193,21 @@ def report(run: Mapping[str, Any], reading: Reading) -> None:
     finished_at = datetime.now(UTC).replace(tzinfo=None)
     text = reading.text if reading.report == "report" else _shown(reading)
     if not agent_db.record_run_report(
-        run_id, "held", text=text, report_to=chat, finished_at=finished_at
+        run_id,
+        "held",
+        text=text,
+        question=reading.question or None,
+        report_to=chat,
+        finished_at=finished_at,
     ):
         return
     report_delivery.deliver(
-        run_id, run["routine"], str(run["user_id"]), heading(run["routine"], finished_at), text
+        run_id,
+        run["routine"],
+        str(run["user_id"]),
+        heading(run["routine"], finished_at),
+        text,
+        question=reading.question,
     )
     events.routines_changed()
     flush(chat)
@@ -208,27 +217,41 @@ def flush(conversation_id: int | None = None) -> int:
     """Write the held reports of every chat with no turn running, oldest finish first; how many."""
     waiting: dict[int, list[dict[str, Any]]] = {}
     for held in agent_db.held_reports(conversation_id):
-        if held.get("report_to") is None:
+        chat = _still_there(held)
+        if chat is None:
             agent_db.take_held_report(int(held["id"]), "none")
             continue
-        waiting.setdefault(int(held["report_to"]), []).append(held)
+        waiting.setdefault(chat, []).append(held)
     written = 0
     for chat, rows in waiting.items():
         user_id = str(rows[0]["user_id"])
-        with _writing.try_hold(chat, timeout=WRITE_WAIT_S) as mine:
-            if not mine or live_turns.busy(chat, user_id):
+        with live_turns.while_idle(chat, user_id, timeout=WRITE_WAIT_S) as idle:
+            if not idle:
                 continue
             for held in rows:
                 written += 1 if _write(chat, held) else 0
     return written
 
 
+def _still_there(held: Mapping[str, Any]) -> int | None:
+    """The chat a held report goes to: its own, or, once that was deleted, the one it reports
+    into now; None when there is none."""
+    chat = held.get("report_to")
+    user_id = str(held["user_id"])
+    if chat is not None and agent_db.get_conversation(int(chat), user_id) is not None:
+        return int(chat)
+    moved = target(held)
+    if moved is None or moved == chat or not agent_db.retarget_held_report(int(held["id"]), moved):
+        logger.warning("Run %s's report has no chat left to go to", held["id"])
+        return None
+    return moved
+
+
 def _write(chat: int, held: Mapping[str, Any]) -> bool:
     """Write one held report into ``chat``; False when another flush took it or it failed."""
     run_id = int(held["id"])
     text = str(held.get("report_text") or "")
-    asked = _ASKED_IN.search(text)
-    question = asked["question"].strip() if asked else ""
+    question = str(held.get("report_question") or "")
     if not agent_db.take_held_report(run_id, "asked" if question else "posted"):
         return False
     routine = held["routine"]
@@ -251,7 +274,7 @@ def _write(chat: int, held: Mapping[str, Any]) -> bool:
     agent_db.report_written(run_id, int(row["id"]))
     if question:
         inbox.report_question(chat, held, question)
-    events.turn_ended(chat)
+    events.report_written(chat)
     events.routines_changed()
     return True
 

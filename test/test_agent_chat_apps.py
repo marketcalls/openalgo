@@ -28,7 +28,9 @@ from services.agent import (
     chat_bridge,
     chat_markdown,
     events,
+    inbox,
     live_turns,
+    report_delivery,
     telegram_chat,
 )
 from services.agent import stream as agent_stream
@@ -961,6 +963,78 @@ def offered(frame: dict[str, Any]) -> str:
     return token
 
 
+class TestReportQuestions:
+    def asked(self, monkeypatch: pytest.MonkeyPatch, run_id: int = 7) -> tuple[int, int]:
+        """A routine's report that asks, written into the main chat and sent to Telegram."""
+        main = agent_db.special_chat(USER, None, "main", "Main")
+        assert main is not None
+        item_id = inbox.report_question(
+            main,
+            {
+                "id": run_id,
+                "user_id": USER,
+                "routine": {"name": "Gap scan", "options": {"send_to": ["telegram"]}},
+                "report_text": "A gap up.\n\nQuestion: Buy SBIN?",
+            },
+            "Buy SBIN?",
+        )
+        assert item_id is not None
+        monkeypatch.setattr(report_delivery, "send_one", lambda *_args: report_delivery.DELIVERED)
+        report_delivery.send_all(
+            report_delivery.Outgoing(
+                run_id, 1, USER, "Gap scan", "Question: Buy SBIN?", "Buy SBIN?"
+            ),
+            ["telegram"],
+        )
+        return main, item_id
+
+    def test_the_next_message_answers_it_in_the_chat_the_report_is_in(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paired()
+        main, item_id = self.asked(monkeypatch)
+        app = Messages()
+
+        chat_bridge.answer(account(), "Yes, buy 1", app)
+
+        ((user, chat, words, trading),) = bridge.started
+        assert (user, chat, words, trading) == (USER, main, "Yes, buy 1", False)
+        assert app.said == ["NIFTY is up."]
+        settled = agent_db.get_inbox_item(USER, item_id)
+        assert settled is not None and settled["state"] != agent_db.INBOX_OPEN
+        chat_bridge.answer(account(), "And NIFTY?", Messages())
+        assert bridge.started[1][1] != main
+
+    def test_a_question_answered_elsewhere_first_leaves_the_message_in_its_own_chat(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paired()
+        main, item_id = self.asked(monkeypatch)
+        item = inbox.check(USER, item_id)
+        assert inbox.claim_question(item)
+
+        chat_bridge.answer(account(), "Hello", Messages())
+
+        ((_user, chat, _words, _trading),) = bridge.started
+        assert chat != main
+
+    def test_a_busy_chat_keeps_the_question_for_the_next_message(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paired()
+        main, item_id = self.asked(monkeypatch)
+        bridge.refusal = TurnStart(busy=True)
+        app = Messages()
+
+        chat_bridge.answer(account(), "Yes, buy 1", app)
+
+        assert app.said == [chat_bridge.BUSY]
+        assert agent_db.get_inbox_item(USER, item_id)["state"] == agent_db.INBOX_OPEN
+        bridge.refusal = None
+        chat_bridge.answer(account(), "Yes, buy 1", Messages())
+        assert bridge.started[-1][1] == main
+
+
 class TestDeciding:
     def test_approve_on_an_engine_request_answers_it(
         self, bridge: Any, monkeypatch: pytest.MonkeyPatch
@@ -981,6 +1055,31 @@ class TestDeciding:
         assert said == chat_bridge.APPROVED
         assert answered == [("engine-run", "req-1", USER, True)]
         assert chat_bridge.decide(link(), token, True, Messages()) == chat_bridge.ENDED
+
+    @pytest.mark.parametrize(
+        ("refused", "kept"),
+        [
+            (inbox.Refused("Your answers could not be read. Try again in a moment.", 503), True),
+            (inbox.Refused("Only the chat's own page can answer this.", 409), False),
+        ],
+    )
+    def test_a_refusal_says_why_and_a_passing_one_keeps_the_buttons(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch, refused: Any, kept: bool
+    ) -> None:
+        paired()
+
+        def answer_engine(*_args: Any, **_kwargs: Any) -> None:
+            raise refused
+
+        monkeypatch.setattr(chat_bridge.inbox, "answer_engine", answer_engine)
+        token = offered(ENGINE_ORDER)
+
+        said = chat_bridge.decide(link(), token, True, Messages())
+
+        assert said == refused.message
+        monkeypatch.setattr(chat_bridge.inbox, "answer_engine", lambda *_a, **_k: None)
+        again = chat_bridge.decide(link(), token, True, Messages())
+        assert again == (chat_bridge.APPROVED if kept else chat_bridge.ENDED)
 
     def test_an_engines_code_is_never_approved_from_the_app(
         self, bridge: Any, monkeypatch: pytest.MonkeyPatch
@@ -1113,7 +1212,7 @@ class TestDeciding:
         assert text == chat_bridge.TOO_LONG.format(what="Run routine_delete_all.")
         assert not can_approve
 
-    def test_a_request_answered_elsewhere_has_ended(
+    def test_a_request_answered_elsewhere_says_so(
         self, bridge: Any, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         paired()
@@ -1124,7 +1223,7 @@ class TestDeciding:
         monkeypatch.setattr(chat_bridge.engine_approvals, "answer", already)
 
         assert chat_bridge.decide(link(), offered(ENGINE_ORDER), False, Messages()) == (
-            chat_bridge.ENDED
+            chat_bridge.engine_approvals.ALREADY_ANSWERED
         )
 
     def test_another_traders_press_takes_nothing(self, bridge: Any) -> None:

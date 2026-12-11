@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import threading
+from collections.abc import Hashable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import pytest
@@ -12,7 +15,7 @@ import test_agent_routines as routine_tests
 
 from blueprints import agent as agent_routes
 from database import agent_db
-from services.agent import compaction, live_turns, report_delivery, reports, routines
+from services.agent import compaction, events, live_turns, report_delivery, reports, routines
 
 pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
 
@@ -30,7 +33,7 @@ frame = inbox_tests.frame
 def sent(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, ...]]:
     handed: list[tuple[Any, ...]] = []
 
-    def deliver(*args: Any) -> bool:
+    def deliver(*args: Any, **_kwargs: Any) -> bool:
         handed.append(args)
         return True
 
@@ -284,6 +287,65 @@ class TestARun:
 
 
 @pytest.mark.usefixtures("every_day", "sent")
+class TestQuestionsAndChats:
+    def test_a_report_ending_in_a_question_line_of_its_own_opens_no_item(
+        self, store: list[str]
+    ) -> None:
+        chat = main_chat()
+        run = started_run()
+
+        reports.turn_ended(run["conversation_id"], USER, "Scan done.\nQuestion: why so quiet?")
+
+        assert [row["content"] for row in written(chat)] == ["Scan done.\nQuestion: why so quiet?"]
+        assert items() == []
+
+    def test_a_written_report_tells_a_page_showing_its_chat(
+        self, store: list[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        chat = main_chat()
+        run = started_run()
+        told: list[tuple[str, Any]] = []
+        monkeypatch.setattr(
+            events, "publish", lambda kind, payload=None: told.append((kind, payload))
+        )
+
+        reports.turn_ended(run["conversation_id"], USER, "Found it.")
+
+        assert (
+            events.CONVERSATIONS,
+            {"conversation_id": chat, "running": False, "written": "report"},
+        ) in told
+
+    def test_a_held_report_whose_chat_was_deleted_goes_to_the_bot_s_new_main_chat(
+        self, store: list[str]
+    ) -> None:
+        chat = main_chat()
+        run = started_run()
+        live_turns._reset_for_tests()
+        live_turns.begin(chat, USER, keep_unwatched=True)
+        reports.turn_ended(run["conversation_id"], USER, "Orphaned.")
+        live_turns._reset_for_tests()
+        assert agent_db.delete_conversation(chat, USER) == (True, None)
+
+        reports.flush()
+
+        assert agent_db.held_reports() == []
+        moved = main_chat()
+        assert moved != chat
+        assert [row["content"] for row in written(moved)] == ["Orphaned."]
+
+    def test_a_deleted_bot_s_main_chat_never_becomes_the_built_in_bot_s(
+        self, store: list[str]
+    ) -> None:
+        bot = bot_tests.new_bot(name="mossbot")
+        theirs = main_chat(bot["id"])
+
+        assert agent_db.delete_bot(bot["id"], USER) == (True, None)
+
+        assert chat_row(theirs).kind is None
+        assert main_chat() != theirs
+
+
 class TestHolding:
     def test_a_report_waits_for_the_chats_turn_and_follows_it_in_finishing_order(
         self, store: list[str]
@@ -330,6 +392,62 @@ class TestHolding:
         live_turns._reset_for_tests()
 
         assert reports.flush(chat) + reports.flush(chat) == 1
+
+    def test_a_turn_starting_while_a_report_is_written_registers_after_it(
+        self, store: list[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        chat = main_chat()
+        run = started_run()
+        live_turns._reset_for_tests()
+        live_turns.begin(chat, USER, keep_unwatched=True)
+        reports.turn_ended(run["conversation_id"], USER, "Between turns.")
+        live_turns._reset_for_tests()
+        claims = _WatchedClaims(getattr(live_turns, "_claims", None))
+        monkeypatch.setattr(live_turns, "_claims", claims, raising=False)
+        begun = threading.Event()
+
+        def start_a_turn() -> None:
+            live_turns.begin(chat, USER, keep_unwatched=True)
+            begun.set()
+
+        starter = threading.Thread(target=start_a_turn)
+        during: list[bool] = []
+        write = agent_db.add_message
+
+        def add_message(*args: Any, **kwargs: Any) -> Any:
+            starter.start()
+            assert wait_until(lambda: begun.is_set() or claims.waited.is_set())
+            during.append(live_turns.running(chat, USER) is not None)
+            return write(*args, **kwargs)
+
+        monkeypatch.setattr(agent_db, "add_message", add_message)
+
+        assert reports.flush(chat) == 1
+        starter.join(timeout=10)
+
+        assert during == [False]
+        assert begun.is_set() and live_turns.running(chat, USER) is not None
+        assert [row["content"] for row in written(chat)] == ["Between turns."]
+        live_turns._reset_for_tests()
+
+
+class _WatchedClaims:
+    """The turn claims, noting when a thread other than the one that made it waits on one."""
+
+    def __init__(self, real: Any) -> None:
+        self.real = real
+        self.owner = threading.current_thread()
+        self.waited = threading.Event()
+
+    @contextmanager
+    def hold(self, key: Hashable, timeout: float | None = None) -> Iterator[None]:
+        if threading.current_thread() is not self.owner:
+            self.waited.set()
+        with self.real.hold(key, timeout):
+            yield
+
+    def try_hold(self, key: Hashable, timeout: float | None = None) -> Any:
+        return self.real.try_hold(key, timeout)
 
 
 class TestTheBotReadsReportsAsOutsideText:
@@ -426,6 +544,33 @@ class TestEndToEnd:
         said = [row["content"] for row in agent_db.list_messages(chat) if row["role"] == "user"]
         assert said == ["Q: Buy it?\nA: Yes"]
         assert items() == []
+
+    def test_a_run_that_asks_with_ask_trader_reports_once_after_the_answer(
+        self, turns: Any, sent: list[tuple[Any, ...]]
+    ) -> None:
+        turns.frames[0] = frame(inbox_tests.QUESTION)
+        routine_id = routine_tests.made()
+        routines.run_due(agent_routes.start_unattended_turn, routine_tests.NOW)
+        assert wait_until(lambda: bool(items()))
+        (item,) = items()
+        run_chat = item["conversation_id"]
+        assert wait_until(lambda: not live_turns.busy(run_chat, USER))
+        (run,) = agent_db.routine_runs(routine_id, USER, limit=1) or []
+        assert run.get("report") is None
+        assert written(main_chat()) == []
+        turns.frames[0] = frame({"type": "token", "delta": "Weekly it is: bought."})
+
+        status, _body = inbox_tests.call(
+            turns, "post", f"/inbox/{item['id']}/answer", {"text": "Q: Which expiry?\nA: Weekly"}
+        )
+
+        assert status == 200
+        chat = main_chat()
+        assert wait_until(lambda: bool(written(chat)))
+        assert [row["content"] for row in written(chat)] == ["Weekly it is: bought."]
+        assert len(sent) == 1
+        (run,) = agent_db.routine_runs(routine_id, USER, limit=1) or []
+        assert run.get("report") == "posted"
 
 
 def test_a_routine_with_no_run_chat_reports_nothing(store: list[str]) -> None:
