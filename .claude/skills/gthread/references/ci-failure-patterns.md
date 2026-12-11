@@ -81,6 +81,10 @@ as spent (64df9a4a8).
 | `TestCompactRoute.test_it_answers_the_stored_summary` (Windows) | an unread stream closed by garbage collection in the next test's request | 4e69e3cc6: read the stream to the end |
 | lost-reply test (Windows, closed PR #2701) | a process-wide httpx patch saw agno's telemetry thread | this change: `AGNO_TELEMETRY=false` for the session; patch one instance |
 
+Backend-only broker tests outside the gthread jobs still patch the shared
+`time.sleep` through `module.time` (aliceblue, fivepaisaxts, flattrade, fyers,
+groww, hdfcsky, rupeezy, tradejini). Move one to `module_sleep` when you touch it.
+
 ## A fixed deadline races a slow process start (9 jobs)
 
 | Test | OS | Fix |
