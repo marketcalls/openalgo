@@ -2544,60 +2544,6 @@ export async function deleteBot(id: number): Promise<AgentAck> {
 /** A bot's id, or `builtin` for the built-in bot, in a memory route. */
 export type MemoryOwner = number | 'builtin'
 
-/** A bot's file, as the server names it for download. */
-export interface BotFile {
-  fileName: string
-  text: string
-}
-
-/**
- * A bot's definition as a file: its name, look, job, instructions, tools and
- * skills, and its notes only when `withMemory`. Never its model, connectors,
- * trading or chats.
- */
-export async function exportBot(owner: MemoryOwner, withMemory: boolean): Promise<BotFile> {
-  const response = await webClient.get<string>(`${AGENT_API_BASE}/bots/${owner}/export`, {
-    params: withMemory ? { memory: '1' } : {},
-    responseType: 'text',
-  })
-  const named = /filename="([^"]+)"/.exec(String(response.headers['content-disposition'] ?? ''))
-  return { fileName: named?.[1] ?? 'bot.openalgo-bot.json', text: response.data }
-}
-
-/** What importing a bot file would store, checked by the server. */
-export interface BotFilePreview {
-  name: string
-  description: string | null
-  instructions: string | null
-  color: string | null
-  face_color: Bot['face_color']
-  shape: string | null
-  /** Null is every tool; a toolkit this install lacks is already dropped. */
-  toolkits: string[] | null
-  skills: string[]
-  memory_lines: number
-}
-
-const BOT_FILE_HEADERS = { 'Content-Type': 'application/json' }
-
-/** Check a bot file without storing anything. */
-export async function checkBotFile(file: Blob): Promise<BotFilePreview> {
-  const response = await webClient.post<{ data: BotFilePreview }>(
-    `${AGENT_API_BASE}/bots/import/check`,
-    file,
-    { headers: BOT_FILE_HEADERS }
-  )
-  return response.data.data
-}
-
-/** Add the bot in a file, with its skills and notes. It arrives with trading off. */
-export async function importBot(file: Blob): Promise<Bot> {
-  const response = await webClient.post<{ data: Bot }>(`${AGENT_API_BASE}/bots/import`, file, {
-    headers: BOT_FILE_HEADERS,
-  })
-  return response.data.data
-}
-
 /** A bot's memory: the notes every chat turn of that bot reads, as stored. */
 export interface BotMemory {
   notes: string
@@ -2731,6 +2677,8 @@ export interface JournalCall {
   conversation_id: number | null
   chat: string | null
   chat_deleted: boolean
+  /** Brought from another OpenAlgo with an agent file; `chat` is its title there. */
+  imported: boolean
 }
 
 export interface JournalReply {

@@ -6,6 +6,41 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
+## [2.0.4.3] - Not yet released
+
+### Agent: move your agent: export and import everything
+
+- **One file holds your whole agent.** Agent settings has a new section, Move
+  your agent. Export saves every bot, the built-in bot too, with its look,
+  job, instructions and tools, its memory and archive, its learned skills with
+  their history, its journal, routines and price watches, plus your uploaded
+  skills, your custom connectors without their keys, and the agent settings
+  that hold no secret. The section counts what the file will hold first.
+  Chats stay out unless you tick them, and the tick shows how many there are
+  and about how large they are.
+- **Never in the file:** API keys, the vault, broker sessions, chat app
+  pairings, passwords, webhook addresses, or anything that looks like a key.
+  Every text is masked for secrets on the way out and again on the way in.
+- **You read what an import brings before anything is saved.** Choose a file
+  and the review shows, for each bot, whether it becomes a new bot or merges
+  into one here (you choose), how many facts, skills, routines, watches,
+  journal entries and chats it adds and how many are already here, any skill
+  renamed because its name is taken, the connectors to set up again and the
+  settings it could apply. Then Import adds it all at once, or nothing.
+- **Nothing imported acts on its own.** A new bot may not trade, skills arrive
+  off, routines and watches arrive paused, connectors need their keys again,
+  and the file's own switches are shown, never applied. Settings are applied
+  only when you tick them, and only those that keep the agent as safe or
+  safer. Importing the same file twice adds nothing the second time.
+- **Bring your memory from another assistant.** Copy the prompt from the
+  section into the assistant you are moving from, then paste its reply or
+  upload it. The reply is cleaned up if the chat window mangled it, refused if
+  it carries a key or password, and goes through the same review. A folder or
+  zip of Agent Skills (SKILL.md) imports as uploaded skills.
+- **A bot's own Export and Import use the same file.** Export in a bot's panel
+  saves that one bot, with its memory and chats when ticked; bot files from
+  earlier versions still import.
+
 ## [Unreleased]
 
 ### Agent: skills, automations, alerts and chat links switch on and off per bot, and skills start off

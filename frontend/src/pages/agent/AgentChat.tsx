@@ -884,9 +884,15 @@ export default function AgentChat() {
       <ImportBotDialog
         file={importing}
         onClose={() => setImporting(null)}
-        onImported={(imported) => {
+        onImported={(botId) => {
           setImporting(null)
-          welcomeBot(imported)
+          void queryClient
+            .refetchQueries({ queryKey: agentQueryKeys.bots(), exact: true })
+            .then(() => {
+              if (botId === null) return
+              handleNewChat(botId)
+              setPanel({ botId, tab: 'details', pages: [] })
+            })
         }}
       />
       <DeleteBotDialog

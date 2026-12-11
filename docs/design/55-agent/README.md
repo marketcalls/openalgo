@@ -259,6 +259,16 @@ One row a skill the trader uploaded, unique on `name`: `description`, `files`
 (`uploaded`), `revision` (one more on each replace) and `uploaded_at`. Never
 written to a folder. See **Skills**.
 
+### `ag_transfer` and `ag_imported_call`
+
+`ag_transfer`: one row a file imported, unique on `user_id` and the file's
+`sha256`: `kind`, `label`, `bots` (JSON of the file's bot key to the bot it went
+into), `counts` and `imported_at`. It makes a second import of the same file
+merge into the same bots. `ag_imported_call`: one row a journal call brought
+from another OpenAlgo, indexed on `user_id`, `bot_id` and `at`: `tool`, `line`,
+`outcome`, `paper`, `order_ids`, the chat's title and `transfer_id`. Never read
+by a limit or the usage meters. See **Moving the agent**.
+
 ### `ag_conversation` and `ag_message`
 
 `ag_conversation`: `id`, `user_id` (indexed), `title`, `surface`
@@ -3392,52 +3402,106 @@ same id starts with none. A section stops at 300 rows and says so.
 | POST | `/bots/<id or builtin>/skills/changes/<change_id>/undo` | 409 unless it is the latest and the skill is as it left it |
 | GET | `/bots/<id or builtin>/journal?day=` | one IST day (`YYYY-MM-DD`, today by default; 400 after today) |
 
-### A bot as a file
+### Moving the agent
 
-A bot exports to a file and imports from one (`services/agent/bot_file.py`,
-`ExportBotDialog.tsx`, `ImportBotDialog.tsx`), so a trader can keep a bot, move
-it to another install or give it to someone. The file is JSON:
+Agent settings, **Move your agent** (`/agent/config/move`), saves every bot and
+what each learned as one file, brings such a file in after the trader has read
+what it adds, and asks another assistant for its own export
+(`services/agent/transfer/`, `database/agent_transfer_db.py`,
+`blueprints/agent_transfer.py`, `components/agent/transfer/`). The bot panel's
+Export saves the same file for one bot, and Import a file in the New bot dialog
+opens the same review.
 
-```json
-{"format": "openalgo.bot", "version": 1, "exported_on": "2026-12-07",
- "bot": {"name": "...", "description": "...", "instructions": "...",
-         "color": "...", "face_color": null, "shape": "star",
-         "toolkits": ["market", "options"],
-         "skills": [{"name": "trade-plan", "description": "Use when ...", "body": "..."}],
-         "memory": "..."}}
+**The file** is a zip in the `openalgo.agent` format, version 1:
+
+```
+manifest.json            format, version, OpenAlgo version, export time, scope, counts
+settings.json            the agent settings that hold no secret (a full export only)
+connectors.json          custom connectors: title, address without key-like query names,
+                         header names, sign-in method; never a value, token or test state
+skills/<name>/<path>     uploaded skills as Agent Skills folders
+bots/<key>/bot.json      profile, look, instructions, tool list, connector list, and as data
+                         only: may trade, paper, uploaded skills on
+bots/<key>/memory.json   live notes with their until dates, and the archive
+bots/<key>/skills.json   learned skills, on or off, with their history
+bots/<key>/journal.json  the journal's calls: time, tool, line, outcome, paper, order ids
+bots/<key>/routines.json routines without webhook address, approved code or report chat
+bots/<key>/watches.json  price watches still on
+bots/<key>/chats.json    only when Include the chats is ticked
 ```
 
-- **It is the bot's definition, never its state.** Its ids, model and
-  reasoning, connectors, trading and paper switches, position, chats, journal,
-  memory archive, forgotten phrases and histories never go in. Its notes go in
-  only when Include its memory is ticked, which the dialog offers only when it
-  has some. The built-in bot exports its name, skills and notes. Every text,
-  the bot's name and the download's name included, is masked for secrets on the
-  way out and again on the way in; a skill named like a credential is renamed
-  `redacted-skill-N`, since a masked name is not one an import accepts.
-- **An import keeps only the fields it knows**, checked by the rules a bot made
-  here keeps: the bot's field limits, the skill name, description and body
-  rules (at most 30, no two named alike) and the memory caps. A toolkit this
-  install lacks is dropped, so a tool list only narrows; null stays every tool.
-  A file from a newer version, or one over 1 MB, is refused with the reason.
-- **An imported bot never trades.** Whatever the file says, it arrives with
-  trading and paper off, no model of its own and every connector, since its
-  instructions are someone else's words until the trader has read them.
-- **It lands whole or not at all**: the bot, its skills and its notes in one
-  transaction, each skill and the notes journalled as the trader's with
-  "Imported from a file", so the History and Undo see them like any edit.
-- **The page shows the file before adding it.** Import a file in the New bot
-  dialog sends the file to `/bots/import/check`, which stores nothing and
-  answers with what an import would store; the dialog shows the mascot, name,
-  job, tools, skills, how many lines of notes and the instructions in full,
-  with "It arrives with trading off". Import then opens the new bot's chat and
-  panel, as Create does.
+`<key>` is `builtin` or `bot-<n>`, never a database id. Memory and the journal
+go in unless a one-bot export leaves them out. Struck, expired and forgotten
+lines stay here. Never in the file: API keys and every `ag_secret` row, the
+vault, broker sessions, chat app pairings (`ag_channel`), passwords, webhook
+addresses, model choices, usage, the Inbox, check-backs and the trade audit
+itself. Every text is masked on the way out by the memory mask, the vault's
+held values and, for tool steps, the audit redactor, and masked again on the
+way in.
+
+**Reading a file** refuses it whole, with the reason, when it is over 32 MB,
+holds over 2,000 parts or 96 MB unpacked, a part over 48 MB or unpacking to
+more than 100 times its packed size, a link, an absolute path, a drive letter
+or `..`, two parts at one path, a newer version, or a field of the wrong type.
+Only known paths are read. Every field passes the rule the same thing made here
+keeps (`bots.checked`, learned skill rules, `routines.checked`, upload rules,
+`store.check_url`), and each kind has a cap: 50 bots, 20,000 journal calls,
+2,000 chats, 100,000 messages, 100 uploaded skills, 100 connectors.
+
+**An import adds, merges and skips**, and `/check` shows exactly that before
+anything is stored:
+
+- Each bot goes into a new bot or merges into one here, chosen per bot. The
+  built-in bot merges only into the built-in bot. The default is the bot this
+  file made last time (`ag_transfer`), then a bot of the same name, then a new
+  one. A merged bot keeps its name, look, tools, model and every switch; only an
+  empty job or instructions take the file's.
+- Nothing imported can act until the trader turns it on: a new bot may not
+  trade and has no model, learned and uploaded skills arrive off, routines
+  arrive paused with trading off and no approved code, watches arrive paused,
+  and connectors arrive off and untested, to be set up again. The file's
+  switches are shown as data and never applied.
+- A memory fact already there, apart from its date or source, is skipped, and
+  so is one naming a phrase the bot was told to forget. Facts that do not fit
+  the notes go to the archive; the bot's own notes are never pushed out.
+- A learned skill or uploaded skill with the same text is skipped; one whose
+  name is taken gets a suffix (`trade-plan-2`), shown in the review.
+- Settings are applied only when ticked, and only those that keep the agent as
+  safe or safer (lower limits, narrower lists). Trading, analyzer mode, the
+  kill switch, bulk cancel, voice, external data, memory noticing, engine
+  retests and the system prompt are never applied.
+- Journal calls land in `ag_imported_call` and show in the journal marked
+  Imported; no limit or usage meter counts them. Chats land as plain chats with
+  their dates, already read, and past-chat search finds them.
+- Importing the same file twice adds nothing. Everything lands in one
+  transaction; a memory or skill that changed meanwhile fails the import with
+  "Your agent changed while importing. Nothing was imported; try again."
+
+**From another assistant**, `/prompt` gives a prompt that asks any assistant
+to write its memories, instructions, skills, routines and apps as JSON in the
+`openalgo.assistant` format. A pasted or uploaded reply is repaired (code
+fences, text around it, curly quotes, trailing commas) and refused when any
+field is named like a credential. Memories become facts `imported from
+"<assistant>"`, long instructions and the handover go to the archive, skills
+become learned skills (or uploaded skills when longer than one holds), a
+routine with a cron becomes a paused routine in IST, and an https app becomes a
+custom connector to set up again. A folder or zip of Agent Skills, or one
+`SKILL.md`, becomes uploaded skills. An older `openalgo.bot` version 1 file
+still imports through the same review.
+
+All under `/agent/api/transfer`, session authenticated, on the shared agent
+limit and 20 a minute of their own. The upload is the raw body, so a large one
+is refused by its declared size before it is read.
 
 | method | path | purpose |
 | --- | --- | --- |
-| GET | `/bots/<id or builtin>/export?memory=1` | the file, as a download named after the bot; notes only with `memory=1` |
-| POST | `/bots/import/check` | the file as the body; what an import would store, stored nowhere |
-| POST | `/bots/import` | the file as the body; 201 with the new bot, 400 with the reason, 413 over 1 MB |
+| GET | `/summary?bot=` | what an export would hold, and the chats' count and size |
+| GET | `/export?bot=&memory=1&chats=0` | the zip; every bot without `bot` |
+| GET | `/prompt` | the prompt for another assistant |
+| POST | `/check?file=&choices=` | the file as the body (`folder=1`: JSON of paths and texts); the review, stored nowhere |
+| POST | `/import?file=&choices=` | the same; 201 with what came, 400 with the reason, 409 when the agent changed meanwhile |
+
+`choices` is JSON: `{"bots": {"bot-1": "new" | "builtin" | <bot id>}, "settings": true}`.
 
 ## Chat apps
 
