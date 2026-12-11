@@ -1410,7 +1410,8 @@ section is bookkeeping only (`CLAUDE.md:535`).
     - Only a turn the trader started in the chat is offered a confirmation
       tool: a routine run, a check-back or a watch (`turn_origin` set) is not.
       A routine run never allows one on its own either: `allow_for_routine`
-      takes only an order.
+      takes only an order, and only while the routine still exists, is on and
+      still has its switch to trade on its own.
     - A chat app shows a code request or a save with the "approve it on the
       page" wording and never approves it; it can deny it. A resume is shown
       as stored and can be approved there when its whole line fits, as an API

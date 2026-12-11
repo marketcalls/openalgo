@@ -98,6 +98,7 @@ from database.agent_vault import SecretUnreadable, VaultUnavailable
 from database.auth_db import decrypt_token
 from database.engine_factory import create_db_engine
 from utils import real_threading
+from utils.keyed_locks import KeyedLocks
 from utils.logging import get_logger
 from utils.thread_safe_cache import MISSING, LockedTTLCache
 
@@ -3690,7 +3691,13 @@ def latest_compaction(conversation_id: int) -> dict | None:
     return message_to_dict(row) if row is not None else None
 
 
-def truncate_messages_from(conversation_id: int, message_id: int) -> list[dict]:
+class KeptMessage(Exception):
+    """A truncate would remove a message that is never removed; nothing was."""
+
+
+def truncate_messages_from(
+    conversation_id: int, message_id: int, *, kept_notice: str | None = None
+) -> list[dict]:
     """Remove one message and everything after it, returning what was removed.
 
     This is what an edit does to the transcript. The rows come back rather than
@@ -3709,9 +3716,13 @@ def truncate_messages_from(conversation_id: int, message_id: int) -> list[dict]:
     Args:
         conversation_id: The conversation to truncate.
         message_id: The first message to remove, kept in the removal.
+        kept_notice: A notice type whose messages are never removed.
 
     Returns:
         The removed rows, oldest first, as dicts.
+
+    Raises:
+        KeptMessage: A row to remove carries ``kept_notice``.
     """
     try:
         rows = (
@@ -3724,6 +3735,13 @@ def truncate_messages_from(conversation_id: int, message_id: int) -> list[dict]:
             .all()
         )
         removed = [message_to_dict(row) for row in rows]
+        if kept_notice is not None and any(
+            isinstance(entry, dict) and entry.get("type") == kept_notice
+            for row in removed
+            for entry in row.get("notices") or ()
+        ):
+            db_session.rollback()
+            raise KeptMessage(conversation_id)
         for row in rows:
             db_session.delete(row)
         if rows:
@@ -3739,6 +3757,8 @@ def truncate_messages_from(conversation_id: int, message_id: int) -> list[dict]:
             )
         db_session.commit()
         return removed
+    except KeptMessage:
+        raise
     except Exception:
         db_session.rollback()
         logger.exception(
@@ -4512,10 +4532,36 @@ def _prune_settled(user_id: str) -> None:
         ).delete(synchronize_session=False)
 
 
+def run_chat_routine_gone(conversation_id: int | None) -> bool:
+    """Whether this is a routine run's own chat whose routine was deleted."""
+    if conversation_id is None:
+        return False
+    try:
+        chat = db_session.get(AgConversation, conversation_id)
+        gone = (
+            chat is not None
+            and chat.kind == "run"
+            and chat.routine_id is not None
+            and db_session.get(AgRoutine, chat.routine_id) is None
+        )
+        db_session.rollback()
+        return gone
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the routine of chat %s", conversation_id)
+        return False
+
+
 def open_inbox_item(
-    user_id: str, bot_id: int | None, conversation_id: int | None, item: NewInboxItem
+    user_id: str,
+    bot_id: int | None,
+    conversation_id: int | None,
+    item: NewInboxItem,
+    *,
+    settled: str | None = None,
 ) -> int | None:
-    """Store an open item; its id, or None when it could not be stored.
+    """Store an open item, or with ``settled`` one already settled with that outcome; its id,
+    or None when it could not be stored.
 
     An item of a run's own chat carries the run's routine, so deleting the
     routine settles it.
@@ -4537,13 +4583,17 @@ def open_inbox_item(
             subject=item.subject[:200],
             text=item.text,
             link=item.link[:200] if item.link else None,
-            state=INBOX_OPEN,
+            state=INBOX_OPEN if settled is None else INBOX_SETTLED,
             card=dict(item.card) if item.card is not None else None,
             run_id=item.run_id[:64] if item.run_id else None,
             request_id=item.request_id[:64] if item.request_id else None,
             routine_id=routine_id,
             expires_at=item.expires_at,
         )
+        if settled is not None:
+            row.settled_at = utcnow()
+            row.settled_by = "resolved"
+            row.outcome = settled[:300]
         db_session.add(row)
         db_session.flush()
         _prune_settled(user_id)
@@ -5854,12 +5904,25 @@ RUN_REPORTS = ("quiet", "held", "posted", "asked", "none")
 REPORT_CHARS = 8000
 
 
+_special_chats = KeyedLocks(name="agent-special-chats")
+
+
 def special_chat(
     user_id: str, bot_id: int | None, kind: str, title: str, routine_id: int | None = None
 ) -> int | None:
-    """The bot's ``main`` chat, or a routine's ``results`` chat, made when it has none; its id."""
+    """The bot's ``main`` chat, or a routine's ``results`` chat, made when it has none; its id.
+
+    Finding and making it is one step per chat, so two callers never make two.
+    """
     if kind not in ("main", "results"):
         raise ValueError(f"Not a chat a routine reports into: {kind!r}")
+    with _special_chats.hold((user_id, bot_id, kind, routine_id)):
+        return _find_or_make_chat(user_id, bot_id, kind, title, routine_id)
+
+
+def _find_or_make_chat(
+    user_id: str, bot_id: int | None, kind: str, title: str, routine_id: int | None
+) -> int | None:
     try:
         query = db_session.query(AgConversation.id).filter(
             AgConversation.user_id == user_id,
@@ -5956,6 +6019,22 @@ def record_run_report(
         db_session.rollback()
         logger.exception("Could not record the report of run %s", run_id)
         return False
+
+
+def run_report_state(run_id: int, user_id: str) -> str | None:
+    """How a trader's run reported (``held``, ``posted`` ...); None for none or unreadable."""
+    try:
+        found = (
+            db_session.query(AgRoutineRun.report)
+            .filter(AgRoutineRun.id == run_id, AgRoutineRun.user_id == user_id)
+            .first()
+        )
+        db_session.rollback()
+        return None if found is None else found[0]
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read how run %s reported", run_id)
+        return None
 
 
 def held_reports(conversation_id: int | None = None, limit: int = 50) -> list[dict]:

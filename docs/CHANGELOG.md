@@ -45,7 +45,9 @@ fix, live in [docs/releases](releases/).
   card with the reason without counting as a failed run. A stopped Telegram or
   WhatsApp bot sends nothing and the run says so, one slow channel never
   delays another, and a report that asks you something can be answered from
-  Telegram or WhatsApp with your next message there.
+  Telegram or WhatsApp with your next message there, in a chat with that
+  routine's bot. If the app that was to carry the question is stopped, your
+  other apps are pinged instead.
 - **Price alerts reach your phone.** A watch also sends its answer to the
   chat apps you talk to its bot from, and a check-back or watch set from
   Telegram or WhatsApp answers there too. Change where one goes from the menu
@@ -53,7 +55,9 @@ fix, live in [docs/releases](releases/).
 - **A run that asks you waits for you.** A routine run that asks a question
   or waits for an approval reports once, after your answer, and an order the
   bot sends in the same message as a question waits for your answer instead of
-  being placed.
+  being placed. A routine that trades on its own stops approving its orders
+  the moment you delete it, pause it or turn its switch off, even mid-run, and
+  an answer from the Inbox trades only when the turn that asked did.
 - **Run history on the routine card.** Each run shows whether it reported,
   found nothing new or could not be sent, with See run.
 - **Every bot's automations in one place.** Automations in the sidebar opens
@@ -73,11 +77,12 @@ fix, live in [docs/releases](releases/).
   it in the other, and the reply goes on even with the panel closed. Routine
   results never go to the panel. The panel's Inbox button shows how many items
   wait on you and opens the Inbox.
-- **An Inbox that is hard to misclick.** A double-click answers once, focus
-  moves to the next item after an answer, and an order, a routine's code or a
-  connector call reads exactly as it does in the chat. A routine that could
-  not run opens its own card. Try again appears only under the bot's reply to
-  your last message, so a retry never removes a report that came after it.
+- **An Inbox that is hard to misclick.** A double-click answers once, even
+  the one that opens an item from the list, focus moves to the next item after
+  an answer, and an order, a routine's code or a connector call reads exactly
+  as it does in the chat. A routine that could not run opens its own card. Try
+  again appears only under the bot's reply to your last message, and a retry
+  never removes a report, even one that arrived after the page loaded.
 - **Engines ask too.** Claude Code and Codex can ask you questions with the
   same card as an API model. The engine ends its turn on the question, nothing
   else it tries in that turn runs, and your answer arrives as your next message

@@ -229,6 +229,9 @@ def scratch_agent_db(monkeypatch, tmp_path: Path):
     agent_db.clear_agent_cache()
 
     def cleanup() -> None:
+        delivery = sys.modules.get("services.agent.report_delivery")
+        if delivery is not None:
+            delivery.forget_waiting()
         agent_settings.invalidate_cache()
         agent_db.clear_agent_cache()
         session.remove()

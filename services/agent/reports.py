@@ -36,7 +36,6 @@ from typing import Any
 from database import agent_db
 from services.agent import bots, events, inbox, live_turns, prompts, report_delivery
 from services.agent import routine_schedule as schedules
-from utils.keyed_locks import KeyedLocks
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -69,8 +68,6 @@ _ASKS = re.compile(
     rf"^{_DECORATION}{ASKS_LINE}{_DECORATION}:{_DECORATION}(?P<question>.+?)[\s*_`~]*$",
     re.IGNORECASE,
 )
-
-_making = KeyedLocks(name="agent-report-chats")
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,14 +115,6 @@ def _bot_name(bot_id: int | None, user_id: str) -> str:
     return found.name if found is not None else bots.BUILTIN.name
 
 
-def _special_chat(
-    user_id: str, bot_id: int | None, kind: str, title: str, routine_id: int | None = None
-) -> int | None:
-    """Find or make a bot's main chat or a routine's results chat, one at a time per chat."""
-    with _making.hold((user_id, bot_id, kind, routine_id)):
-        return agent_db.special_chat(user_id, bot_id, kind, title, routine_id=routine_id)
-
-
 def target(run: Mapping[str, Any]) -> int | None:
     """The chat a run reports into; None when it could not be read or made.
 
@@ -138,13 +127,13 @@ def target(run: Mapping[str, Any]) -> int | None:
     chosen = (routine.get("options") or {}).get("report_to")
     if reports_apart(routine) or chosen == "results":
         title = RESULTS_TITLE.format(name=routine.get("name") or "Routine")
-        return _special_chat(user_id, bot_id, "results", title, routine_id=routine["id"])
+        return agent_db.special_chat(user_id, bot_id, "results", title, routine_id=routine["id"])
     if isinstance(chosen, int) and not isinstance(chosen, bool):
         row = agent_db.get_conversation(chosen, user_id)
         if row is not None and row.kind != "run" and row.surface == "chat":
             return chosen
     title = MAIN_TITLE.format(name=_bot_name(bot_id, user_id))
-    return _special_chat(user_id, bot_id, "main", title)
+    return agent_db.special_chat(user_id, bot_id, "main", title)
 
 
 def heading(routine: Mapping[str, Any], finished_at: datetime | None) -> str:

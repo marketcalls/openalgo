@@ -3780,7 +3780,12 @@ A bot does a task on a schedule, each run in a new chat of its own
   `actor` `routine <id>`. A call that is
   not an order (a connector action, a saved flow), one that lacks an
   argument, the eleventh, Run now, and a webhook's or an event's run wait for
-  the trader as before, and so does a run whose resume cannot start. The risk
+  the trader as before, and so does a run whose resume cannot start. Each
+  approval reads the routine again first (`routine_trading.still_trades`): a
+  routine deleted, paused or with its switch turned off during the run
+  approves nothing more, and what its run asks for after a delete is stored
+  settled. The allowance answers its chat's engine requests only once the
+  turn has begun, and stops when the turn ends or fails to start. The risk
   guard, the global trading switch and the order alerts apply as to any
   approved order.
 - **What a run searches with**: web search builds every query from words the

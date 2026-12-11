@@ -980,12 +980,13 @@ class TestReportQuestions:
         )
         assert item_id is not None
         monkeypatch.setattr(report_delivery, "send_one", lambda *_args: report_delivery.DELIVERED)
-        report_delivery.send_all(
+        report_delivery._queue(
+            "telegram",
             report_delivery.Outgoing(
                 run_id, 1, USER, "Gap scan", "Question: Buy SBIN?", "Buy SBIN?"
             ),
-            ["telegram"],
         )
+        assert report_delivery.drain(10)
         return main, item_id
 
     def test_the_next_message_answers_it_in_the_chat_the_report_is_in(
@@ -1033,6 +1034,55 @@ class TestReportQuestions:
         bridge.refusal = None
         chat_bridge.answer(account(), "Yes, buy 1", Messages())
         assert bridge.started[-1][1] == main
+
+    def test_a_reply_before_the_report_reaches_its_busy_chat_says_so_and_answers_later(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paired()
+        monkeypatch.setattr(
+            agent_db, "run_report_state", lambda run_id, _user: "held" if run_id == 7 else None
+        )
+        monkeypatch.setattr(report_delivery, "send_one", lambda *_args: report_delivery.DELIVERED)
+        report_delivery._queue(
+            "telegram",
+            report_delivery.Outgoing(7, 1, USER, "Gap scan", "Question: Buy SBIN?", "Buy SBIN?"),
+        )
+        assert report_delivery.drain(10)
+        app = Messages()
+
+        chat_bridge.answer(account(), "Yes, buy 1", app)
+
+        assert bridge.started == []
+        assert app.said == [chat_bridge.QUESTION_NOT_OPEN]
+        main = agent_db.special_chat(USER, None, "main", "Main")
+        item_id = inbox.report_question(
+            main,
+            {
+                "id": 7,
+                "user_id": USER,
+                "routine": {"name": "Gap scan", "options": {"send_to": ["telegram"]}},
+                "report_text": "A gap up.\n\nQuestion: Buy SBIN?",
+            },
+            "Buy SBIN?",
+        )
+        chat_bridge.answer(account(), "Yes, buy 1", Messages())
+        ((_user, chat, words, _trading),) = bridge.started
+        assert (chat, words) == (main, "Yes, buy 1")
+        settled = agent_db.get_inbox_item(USER, item_id)
+        assert settled is not None and settled["state"] != agent_db.INBOX_OPEN
+
+    def test_a_pairing_with_another_bot_never_answers_this_bot_s_question(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        other = bot_tests.new_bot()
+        paired(other["id"])
+        main, item_id = self.asked(monkeypatch)
+
+        chat_bridge.answer(account(), "Yes, buy 1", Messages())
+
+        ((_user, chat, _words, _trading),) = bridge.started
+        assert chat != main
+        assert agent_db.get_inbox_item(USER, item_id)["state"] == agent_db.INBOX_OPEN
 
 
 class TestDeciding:

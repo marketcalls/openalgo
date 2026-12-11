@@ -9,7 +9,8 @@ approves order calls only (:data:`ORDER_TOOLS`), each with all its arguments,
 and at most :data:`CALLS_PER_RUN` in one run; anything else, a connector action
 or a saved flow, still waits for the trader. Each approval goes in the audit
 trail under the routine, and the risk guard and the order alerts are those of
-any approved order.
+any approved order. Each approval reads the routine again first: one deleted,
+paused or with its switch turned off during the run approves nothing more.
 
 An engine's order request in such a run is allowed as the bridge parks it,
 before its frame is sent and before anything asks the trader
@@ -23,6 +24,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import timedelta
 from typing import Any
 
+from database import agent_db
 from services.agent.tools.orders import MUTATING_TOOLS
 from utils import real_threading
 
@@ -42,6 +44,7 @@ class Allowance:
     """The approvals one run of a trading routine may still give."""
 
     routine_id: int
+    user_id: str
     left: int = CALLS_PER_RUN
     _lock: Any = field(default_factory=real_threading.Lock, init=False, repr=False, compare=False)
 
@@ -50,12 +53,24 @@ class Allowance:
         return f"routine {self.routine_id}"
 
     def take(self, count: int) -> bool:
-        """Spend ``count`` approvals; False, spending none, when fewer are left."""
+        """Spend ``count`` approvals; False, spending none, when fewer are left or the
+        routine no longer trades on its own."""
+        if not still_trades(self.routine_id, self.user_id):
+            return False
         with self._lock:
             if count < 1 or count > self.left:
                 return False
             self.left -= count
             return True
+
+
+def still_trades(routine_id: int, user_id: str) -> bool:
+    """Whether the routine still exists, is on, and still has its switch to trade on its own."""
+    routine = agent_db.get_routine(routine_id, user_id)
+    if routine is None or not routine.get("enabled"):
+        return False
+    options = routine.get("options") or {}
+    return options.get("may_trade") is True and options.get("trading_enabled") is True
 
 
 _answering_lock = real_threading.Lock()

@@ -244,7 +244,8 @@ Index `ix_ag_routine_run_report (report, finished_at)` serves the held queue.
 
 Each opening emits `agent_inbox` and publishes a `NeedsYouEvent` for the
 alert channels ticked for **Needs you**; a refreshed failure item does not ping
-again.
+again. An item a deleted routine's run leaves after the delete is stored
+already settled ("The routine was deleted.") and pings nobody.
 
 ### Answering an item
 
@@ -265,9 +266,10 @@ Inbox or a chat app, goes through it:
      gate for the parked call; its end settles the row.
    - Question: the `Q:` and `A:` message is sent into the item's chat as the
      trader's own words, through the chat's own path (a new turn, or the queue
-     when the chat is answering), with the trading switch the client sends,
-     which must be true or false (400 otherwise). Any message the trader sends
-     in that chat settles its open questions.
+     when the chat is answering). It trades only when the turn that asked did,
+     as the item's card says: the switch the client sends, which must be true
+     or false (400 otherwise), may turn trading off, never on. Any message the
+     trader sends in that chat settles its open questions.
 
 A chat app shows the gate's own refusal ("This request was already answered",
 "Your answers could not be read") instead of a generic line. A refusal that may
@@ -279,9 +281,13 @@ A routine report's question sent to Telegram or WhatsApp says that the next
 message there answers it. That message, within 30 minutes and while the item is
 open, goes through the same gate into the chat the report is in (not the chat
 app's own chat), and the reply is followed back to the app as any of its turns
-is; it may trade only when both the pairing and the question allow it. A turn
-that cannot start opens the item again and keeps the question for the next
-message.
+is; it may trade only when both the pairing and the question allow it. Only a
+pairing that talks to the report's bot answers it: another bot's pairing sends
+its message to its own chat and the question waits for the next one. A reply
+that comes before the report reaches its chat (the chat was still answering)
+is told so ("Send your answer again in a minute") and the question stays
+held. A turn that cannot start opens the item again and keeps the question for
+the next message.
 
 A turn the Inbox starts (an approved run resumed, an answer sent as the next
 message) runs on its conversation's own surface, read from the stored row, and
@@ -317,9 +323,9 @@ The panel beside the chart (`components/trading/AgentPanel.tsx`, surface
 ### The Inbox page
 
 - **One answer per click.** An item whose answer or dismissal is on its way
-  has every action off, and the item that opens after an answer keeps its
-  actions off for 500 ms, so the second click of a double-click lands on
-  nothing.
+  has every action off, and every item keeps its actions off for 500 ms after
+  it opens, from the list or after an answer, so the second click of a
+  double-click lands on nothing.
 - **Focus follows the trader.** After an answer, focus moves to the next item
   and a polite line names it; back at the list, focus returns to the row the
   trader came from.
@@ -335,7 +341,8 @@ The panel beside the chart (`components/trading/AgentPanel.tsx`, surface
 - **Try again** shows only under the bot's direct reply to the trader's own
   last message, and only when that reply is the newest message: a retry
   deletes what follows it, so a report or check-back after it hides the
-  button.
+  button. The server refuses (409) a cut that would remove a report, as when
+  one was written after the page loaded, and removes nothing.
 
 ### Reporting a run
 
@@ -400,8 +407,13 @@ sends.
   failures unless a newer run has sends of its own, so an older run's late
   failure never hides a newer success.
 - **A question that missed a channel.** A report that asks pings, as "Needs
-  you", each channel it did not reach; a channel that carried it is not
-  pinged.
+  you", every Needs-you channel except the report's other channels; so a
+  question only a stopped Telegram bot was to carry still reaches the trader's
+  other paired apps.
+- **Workers end with their store.** `report_delivery.forget_waiting` lets the
+  send under way finish and drops the reports that had not started, so no
+  worker writes to a database that is gone; the tests' store calls it as it
+  closes.
 - **Check-backs and watches.** A check-back's turn, or a fired watch's, sends
   its answer to the item's `send_to` the same way when it ends without waiting
   on the trader, headed with what it was about; the check-back keeps how each
@@ -472,7 +484,8 @@ percent as that file's rule sets.
 3. Run chats: each `ag_routine_run.conversation_id` marks its chat `kind`
    `run` with the routine's id.
 
-Running it twice changes nothing the second time.
+Running it twice changes nothing the second time, and says "Up to date.
+Nothing to do." without writing.
 
 Check-backs and watches set before this change have no `send_to`: their
 answers stay in the chat they were set in, and a question or approval in them
@@ -533,6 +546,16 @@ still pings through Needs you. New ones choose as above.
   missed is pinged; a call that changes something beside `ask_trader` is
   refused on an API model and declined on an engine; a check-back and a watch
   choose and keep where their answer also goes, with both defaults.
+- The third review round's fixes each have a test that failed before the fix:
+  a double-click on a list row approves nothing; a chat app's reply before the
+  report's question opens says so and answers it later, and another bot's
+  pairing never answers it; a routine deleted, paused or switched off mid-run
+  approves no more orders, and what its run asks for after the delete is
+  settled; a turn that cannot begin leaves no allowance; Try again never
+  removes a report; an Inbox answer trades only when its question's turn did;
+  two quick "Also send to" ticks both stick; a question only a stopped
+  Telegram bot was to carry pings the other apps; two reports at once find one
+  main chat; a second migration run says nothing to do.
 - `test/test_agent_flagship_parity.py`: an engine is offered `ask_trader`, and
   the same answer path and report rules hold for every model kind.
 - Frontend: the Inbox answers in place and opens the next item; a report shows

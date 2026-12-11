@@ -184,6 +184,19 @@ class TestTool:
         (row,) = agent_db.check_backs_of(chat, USER) or []
         assert row["send_to"] == ["telegram", "slack"]
 
+    def test_a_chat_keeps_a_chosen_channel_that_stopped_being_set_up(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(report_delivery, "set_up", lambda name: name != "slack")
+        chat = conversation()
+        due = stored(chat, due=NOW + timedelta(days=1), options={"send_to": ["slack"]})
+
+        reply = toolkit(chat).check_back(change=due, send_to=["telegram", "slack"])
+
+        assert "also sent to Telegram and Slack" in reply
+        (row,) = agent_db.check_backs_of(chat, USER) or []
+        assert row["send_to"] == ["telegram", "slack"]
+
     def test_an_unknown_channel_is_refused_and_says_which(self) -> None:
         chat = conversation()
 

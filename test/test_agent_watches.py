@@ -376,6 +376,19 @@ class TestRoutes:
         (row,) = bot_tests.call(routes, "get", f"/conversations/{chat}/watches")[1]["data"]
         assert row["send_to"] == ["whatsapp"]
 
+    def test_a_chat_keeps_a_chosen_channel_that_stopped_being_set_up(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(report_delivery, "set_up", lambda name: name != "slack")
+        chat = conversation()
+        watch = stored(chat, options={"trading_enabled": False, "send_to": ["slack"]})
+
+        reply = toolkit(chat).watch_price(change=watch, send_to=["telegram", "slack"])
+
+        assert "Not changed" not in reply, reply
+        (row,) = agent_db.watches_of(chat, USER) or []
+        assert row["send_to"] == ["telegram", "slack"]
+
     def test_another_trader_s_chat_and_watch_are_not_found(self, routes: Any) -> None:
         theirs = conversation(OTHER)
         watch = stored(theirs, user=OTHER)

@@ -698,6 +698,52 @@ class TestRoutes:
 
         assert asked["card"]["trading"] is True
 
+    @pytest.mark.parametrize(
+        ("card", "asked", "runs"),
+        [
+            (None, True, False),
+            ({"trading": False}, True, False),
+            ({"trading": True}, True, True),
+            ({"trading": True}, False, False),
+        ],
+    )
+    def test_an_answer_trades_only_when_its_question_s_turn_did(
+        self,
+        turns: Any,
+        monkeypatch: pytest.MonkeyPatch,
+        card: dict[str, Any] | None,
+        asked: bool,
+        runs: bool,
+    ) -> None:
+        chat = conversation()
+        item_id = agent_db.open_inbox_item(
+            USER,
+            None,
+            chat,
+            agent_db.NewInboxItem(
+                kind="question", origin="chat", subject="S", text="Which?", card=card
+            ),
+        )
+        queued: list[dict[str, Any]] = []
+        queue = agent_db.queue_message
+
+        def queue_message(*args: Any) -> Any:
+            queued.append(dict(args[3]))
+            return queue(*args)
+
+        monkeypatch.setattr(agent_db, "queue_message", queue_message)
+
+        status, body = call(
+            turns,
+            "post",
+            f"/inbox/{item_id}/answer",
+            {"text": "A: Weekly", "trading_enabled": asked},
+        )
+
+        assert status == 200, body
+        assert queued == [{"trading_enabled": runs}]
+        assert wait_until(lambda: not live_turns.busy(chat, USER))
+
     @pytest.mark.parametrize("trading", ["yes", 1])
     def test_an_answer_with_a_trading_switch_that_is_not_true_or_false_is_refused(
         self, turns: Any, trading: Any

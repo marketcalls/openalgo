@@ -30,7 +30,7 @@ before it is laid out and cut, so a secret split by the cut is still masked.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -74,8 +74,10 @@ ANSWER_HERE = (
 #: Characters that open an entity in Telegram's legacy Markdown.
 _TELEGRAM_MARKS = re.compile(r"([_*`\[])")
 
-_queued_lock = real_threading.Lock()
+_queued_lock = real_threading.Condition()
 _queued: dict[str, int] = {}
+#: Bumped when the store the queued work was meant for is gone, so that work is dropped.
+_generation = [0]
 _recording = KeyedLocks(name="agent-report-sent")
 
 
@@ -260,7 +262,8 @@ def apps_paired(
 class Outgoing:
     """A report on its way to the channels: a routine run's, or a check-back's answer.
 
-    ``question`` is what a run's report asks, if anything.
+    ``question`` is what a run's report asks, if anything; ``send_to`` every
+    channel the report goes to.
     """
 
     run_id: int | None
@@ -271,6 +274,7 @@ class Outgoing:
     question: str = ""
     bot_id: int | None = None
     check_back_id: int | None = None
+    send_to: tuple[str, ...] = ()
 
 
 def _send(name: str, report: Outgoing) -> str:
@@ -279,7 +283,12 @@ def _send(name: str, report: Outgoing) -> str:
 
 
 def _after(name: str, outcome: str, report: Outgoing) -> None:
-    """Let a chat app that carried the question answer it, or ping one the report missed."""
+    """Let a chat app that carried the question answer it, or ping the trader when one missed it.
+
+    The ping goes to every "Needs you" channel but the report's other ones, which
+    carry the question themselves, so a stopped Telegram bot still reaches the
+    trader through WhatsApp, Slack or Discord.
+    """
     if not report.question:
         return
     if outcome == DELIVERED:
@@ -287,19 +296,8 @@ def _after(name: str, outcome: str, report: Outgoing) -> None:
             request_id = f"{inbox.REPORT_REQUEST}{report.run_id}"
             channel_approvals.hold_question(name, report.user_id, request_id)
         return
-    others = tuple(channel for channel in CHANNELS if channel != name)
-    inbox.ping_question(report.user_id, report.bot_id, report.heading, report.question, others)
-
-
-def send_all(report: Outgoing, channels: Iterable[str]) -> dict[str, str]:
-    """Send a run's report to each channel in turn, keep how each went, and tell the page;
-    the outcomes."""
-    outcomes = {name: _send(name, report) for name in channels}
-    if outcomes and report.run_id is not None and report.routine_id is not None:
-        _record(report.run_id, report.routine_id, outcomes)
-    for name, outcome in outcomes.items():
-        _after(name, outcome, report)
-    return outcomes
+    carrying = tuple(channel for channel in report.send_to if channel != name)
+    inbox.ping_question(report.user_id, report.bot_id, report.heading, report.question, carrying)
 
 
 def deliver(
@@ -322,6 +320,7 @@ def deliver(
         text,
         question,
         None if bot_id is None else int(bot_id),
+        send_to=tuple(channels),
     )
     for name in channels:
         _queue(name, report)
@@ -342,10 +341,14 @@ def _queue(name: str, report: Outgoing) -> None:
         _ended(name, QUEUE_FULL.format(label=_label(name)), report)
         return
 
+    generation = _generation[0]
+
     def work() -> None:
         from utils.db_sessions import session_cleanup
 
         try:
+            if generation != _generation[0]:
+                return
             with session_cleanup():
                 _ended(name, _send(name, report), report)
         finally:
@@ -403,3 +406,22 @@ def deliver_answer(
 def _done(name: str) -> None:
     with _queued_lock:
         _queued[name] = max(_queued.get(name, 1) - 1, 0)
+        _queued_lock.notify_all()
+
+
+def drain(timeout: float = 10.0) -> bool:
+    """Wait until no channel has a report waiting or sending; False if one still does."""
+    with _queued_lock:
+        return _queued_lock.wait_for(lambda: not any(_queued.values()), timeout)
+
+
+def forget_waiting(timeout: float = 10.0) -> None:
+    """Let the work queued so far finish, then drop whatever is left before it starts.
+
+    For a store that is about to go away: a report queued for it is never sent,
+    and nothing it queued touches the next one.
+    """
+    if not drain(timeout):
+        logger.warning("Reports were still being sent after %s s; the rest are dropped", timeout)
+    with _queued_lock:
+        _generation[0] += 1

@@ -49,6 +49,10 @@ ARGS_CHARS = 1500
 MAX_MEDIA_SENT = 4
 
 BUSY = "Your bot is still answering. Wait for its answer, or send /stop to stop it."
+QUESTION_NOT_OPEN = (
+    "That report is still waiting for its chat in OpenAlgo to finish a reply, so its question "
+    "is not open yet. Send your answer again in a minute."
+)
 NOT_CONNECTED = "OpenAlgo is still starting. Send it again in a moment."
 NO_ANSWER = "The bot ended without an answer."
 FAILED = "OpenAlgo could not answer this message. Try again in a moment."
@@ -516,11 +520,25 @@ class _Answering:
     request_id: str
 
 
+class _NotOpenYet(Exception):
+    """The report that asks is still waiting for its chat, so its question is not open yet."""
+
+
+def _report_waits(request_id: str, user_id: str) -> bool:
+    run_id = request_id.removeprefix(inbox.REPORT_REQUEST)
+    return run_id.isdigit() and agent_db.run_report_state(int(run_id), user_id) == "held"
+
+
 def _answering(account: ChannelAccount) -> _Answering | None:
     """The report's question this message answers, claimed; None when it answers none.
 
-    The answer passes the Inbox's own checks, and may trade only when both the
-    pairing and the question's turn allow it.
+    Only a pairing that talks to the report's bot answers it; for any other the
+    question stays held for the next message. The answer passes the Inbox's own
+    checks, and may trade only when both the pairing and the question's turn
+    allow it.
+
+    Raises:
+        _NotOpenYet: The report has not reached its chat yet; the question stays held.
     """
     link = agent_db.channel_link(account.kind, account.external_id, account.chat_id)
     if link is None:
@@ -531,8 +549,18 @@ def _answering(account: ChannelAccount) -> _Answering | None:
         return None
     try:
         found = agent_db.inbox_item_of(user_id, request_id=request_id)
-        if found is None or found["kind"] != "question" or found.get("conversation_id") is None:
-            return None
+    except agent_db.InboxUnreadable:
+        channel_approvals.hold_question(account.kind, user_id, request_id)
+        return None
+    if found is None and _report_waits(request_id, user_id):
+        channel_approvals.hold_question(account.kind, user_id, request_id)
+        raise _NotOpenYet
+    if found is None or found["kind"] != "question" or found.get("conversation_id") is None:
+        return None
+    if found.get("bot_id") != link.get("bot_id"):
+        channel_approvals.hold_question(account.kind, user_id, request_id)
+        return None
+    try:
         item = inbox.check(user_id, int(found["id"]))
     except (agent_db.InboxUnreadable, inbox.Refused):
         return None
@@ -561,7 +589,11 @@ def answer(account: ChannelAccount, words: str, messenger: Messenger) -> None:
         return
     answering = None
     try:
-        answering = _answering(account)
+        try:
+            answering = _answering(account)
+        except _NotOpenYet:
+            messenger.say(QUESTION_NOT_OPEN)
+            return
         turn = answering.turn if answering is not None else _turn_of(account, words)
         if turn is None:
             return

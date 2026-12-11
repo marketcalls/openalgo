@@ -253,6 +253,10 @@ TEST_TIMEOUT_SECONDS = 30
 MAX_TEST_ERROR_CHARS = 2000
 
 NOT_FOUND = "Conversation not found"
+REPORT_KEPT = (
+    "A routine's report was written into this chat after that message, and reports are "
+    "never removed. Reload the chat, then try again from a message after the report."
+)
 BUILTIN_BOT_PARAM = "builtin"
 REQUEST_NOT_FOUND = "Request not found"
 
@@ -4443,9 +4447,11 @@ def inbox_answer(item_id: int):
 
     Body: ``{"decision": "approve" | "reject", "note"?: str}`` for an approval;
     ``{"text": str, "trading_enabled"?: bool}`` for a question, the trader's
-    answer as the chat's question card writes it. 404 for an item not the
-    trader's, 409 for one already settled or an approval that lacks an
-    argument, 503 when the items could not be read.
+    answer as the chat's question card writes it. The answer trades only when
+    the turn that asked the question did, as its card says: ``trading_enabled``
+    may turn trading off, never on. 404 for an item not the trader's, 409 for
+    one already settled or an approval that lacks an argument, 503 when the
+    items could not be read.
     """
     username = _current_user()
     if not username:
@@ -4473,7 +4479,8 @@ def inbox_answer(item_id: int):
                 return _error("text is the answer, and it is required", 400, {"kind": "input"})
             if len(text) > MAX_MESSAGE_CHARS:
                 return _error(f"An answer may be at most {MAX_MESSAGE_CHARS} characters", 400)
-            return _answer_question(username, item, text.strip(), trading)
+            asked_trading = (item.get("card") or {}).get("trading") is True
+            return _answer_question(username, item, text.strip(), trading and asked_trading)
     except inbox.Refused as refused:
         return _error(refused.message, refused.status, {"kind": "input"})
     return _error(inbox.NOT_ANSWERED_HERE, 409, {"kind": "input"})
@@ -4876,6 +4883,9 @@ def truncate_conversation(conversation_id: int, message_id: int):
     cut, so a conversation that runs on an engine forgets that session instead
     and its next turn starts a new one.
 
+    A routine's report written into the chat is never removed: a truncate that
+    would reach one is refused whole, as when it arrived after the page loaded.
+
     Ownership is checked first. A conversation id is a small integer and the
     route is authenticated but not authorised by anything else, so without this
     an operator could truncate somebody else's thread by guessing.
@@ -4886,7 +4896,11 @@ def truncate_conversation(conversation_id: int, message_id: int):
         return _error(NOT_FOUND, 404)
 
     try:
-        removed = agent_db.truncate_messages_from(conversation_id, message_id)
+        removed = agent_db.truncate_messages_from(
+            conversation_id, message_id, kept_notice=reports.NOTICE
+        )
+    except agent_db.KeptMessage:
+        return _error(REPORT_KEPT, 409)
     except Exception:
         logger.exception("Could not truncate conversation %s", conversation_id)
         return _error("Could not truncate the conversation", 500)
@@ -5412,8 +5426,6 @@ def _stream_response(
     answered from the Inbox resumes with.
     """
     allowance = unattended.allowance if unattended is not None else None
-    if allowance is not None:
-        routine_trading.answer_in(conversation_id, username, allowance)
     if unattended is not None:
         chunks = _pinged_requests(chunks, username)
     turn = live_turns.begin(
@@ -5423,6 +5435,8 @@ def _stream_response(
         waits_unwatched=unattended is not None,
         cancel=cancel,
     )
+    if allowance is not None:
+        routine_trading.answer_in(conversation_id, username, allowance)
     approved: list[tuple[tuple[str, str], ...]] = []
 
     def leave_items() -> None:
@@ -5468,11 +5482,16 @@ def _stream_response(
         if not approved:
             _send_next_queued(ended)
 
-    follower = turn.drive(
-        _record_stream(chunks, recorder, conversation_id, username, ticket, recorded),
-        wrap=_carried,
-        then=then,
-    )
+    try:
+        follower = turn.drive(
+            _record_stream(chunks, recorder, conversation_id, username, ticket, recorded),
+            wrap=_carried,
+            then=then,
+        )
+    except BaseException:
+        if allowance is not None:
+            routine_trading.stop_answering(conversation_id, allowance)
+        raise
     response = Response(follower, mimetype="text/event-stream")
     for header, value in SSE_HEADERS.items():
         response.headers[header] = value
@@ -5656,12 +5675,12 @@ def _refused_turn(answer: Any) -> TurnStart:
 
 
 def _allowance_of(
-    options: Mapping[str, Any], origin: str | None
+    options: Mapping[str, Any], origin: str | None, user_id: str
 ) -> routine_trading.Allowance | None:
     routine_id = options.get(routine_trading.OPTION)
     if origin != routines.ORIGIN or type(routine_id) is not int:
         return None
-    return routine_trading.Allowance(routine_id)
+    return routine_trading.Allowance(routine_id, user_id)
 
 
 def _start_server_turn(
@@ -5673,7 +5692,7 @@ def _start_server_turn(
 ) -> Any:
     """Start a turn no request asked for: the streamed response, or the refusal."""
     search_words = str(options.get("search_words") or "")
-    allowance = _allowance_of(options, origin)
+    allowance = _allowance_of(options, origin, user_id)
     also = report_delivery.also_send_of(options) if origin is not None else None
     body = {
         "message": message,

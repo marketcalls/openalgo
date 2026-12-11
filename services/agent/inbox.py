@@ -125,10 +125,18 @@ def _open(
     skip: Iterable[str] = (),
     ping: bool = True,
 ) -> int | None:
-    """Store an item, tell the page, and ping the phone when nobody is in the turn."""
+    """Store an item, tell the page, and ping the phone when nobody is in the turn.
+
+    An item a deleted routine's run leaves is stored already settled, and pings
+    nobody: nothing that run asks for can be approved.
+    """
     try:
         if conversation_id is not None:
             bot_id = _bot_of(conversation_id, user_id)
+        if agent_db.run_chat_routine_gone(conversation_id):
+            agent_db.open_inbox_item(user_id, bot_id, conversation_id, item, settled=REMOVED)
+            events.inbox_changed()
+            return None
         item_id = agent_db.open_inbox_item(user_id, bot_id, conversation_id, item)
     except Exception:
         logger.exception("Could not open an inbox item")

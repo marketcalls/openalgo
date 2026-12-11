@@ -101,7 +101,13 @@ def engines(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Path]:
 
 @pytest.fixture
 def orders(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    """Trading on, a stand-in order toolkit, and the decision rows; what was placed."""
+    """Trading on, routine ``ROUTINE`` still trading on its own, a stand-in order toolkit, and
+    the decision rows; what was placed."""
+    monkeypatch.setattr(
+        routine_trading,
+        "still_trades",
+        lambda routine_id, user_id: (routine_id, user_id) == (ROUTINE, USER),
+    )
     placed: list[dict[str, Any]] = []
     decisions: list[dict[str, Any]] = []
 
