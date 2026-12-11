@@ -1,10 +1,10 @@
 """Code runs and checks, on a shared runner beside the clock.
 
 The clock records a code routine's or a check's run as it records any run, then
-hands it here. It runs on a shared pool of :data:`RUNNING_AT_ONCE` workers, so
-a script that takes a minute never holds up the clock's other work. A run the
-pool has no room for gives its time back, as a turn with no free stream does,
-and is tried on the next tick.
+hands it here with a code slot of the background run queue (``run_queue``),
+which it holds until its job ends. It runs on a shared pool of
+:data:`RUNNING_AT_ONCE` workers, one per code slot, so a script that takes a
+minute never holds up the clock's other work.
 
 - A code run (``routine_code``) calls OpenAlgo's API with a key of its own
   that ends with it (``routine_keys``). What it prints, with its order calls,
@@ -15,8 +15,9 @@ and is tried on the next tick.
 - A check runs its Python, or reads its page (``routine_pages``). One that
   finds nothing is recorded quietly; one that finds something wakes the bot
   with the task and the findings, as a turn of the routine that the daily
-  limit counts. A page's new text is kept once the woken turn starts or fails,
-  so a turn put off for a busy stream sees the same change on the next tick.
+  limit counts, in an AI slot of its own. A page's new text is kept once the
+  woken turn starts or fails, so a turn put off for want of a slot sees the
+  same change on the next tick.
 
 SECURITY: what a script printed may be text it read from anywhere, so it is
 stored as the routine's outside text (``wrap_outside_event``) on the run's
@@ -54,6 +55,7 @@ from services.agent import (
     routine_kinds,
     routine_pages,
     routines,
+    run_queue,
 )
 from services.agent.prompts import wrap_outside_event
 from services.agent.unattended import TurnStart, TurnStarter
@@ -65,9 +67,8 @@ from utils.shared_executors import get_executor
 logger = get_logger(__name__)
 
 POOL = "agent-routine-code"
-RUNNING_AT_ONCE = 4
+RUNNING_AT_ONCE = run_queue.MAX_CODE_RUNS
 FAILURES_TOLD = routines.FAILURES_BEFORE_SPACING
-FULL = "Every place for a routine's code is taken; it runs on the next tick."
 STOPPING = "OpenAlgo is stopping, so the run did not start."
 BROKE = "The run broke inside OpenAlgo; its log says why."
 PRINTED_NOTHING = "Printed nothing, so nothing was sent."
@@ -75,29 +76,12 @@ CODE_OUTPUT = "code"
 FOUND_NOTHING = "The check found nothing to wake the bot for."
 NOTHING_SAID = "(the check said nothing more)"
 
-_running = 0
-_running_lock = threading.Lock()
 _stop_registered = threading.Event()
 
 
 def submit(work: Callable[..., None], *args: Any) -> None:
     """Hand ``work`` to the shared pool."""
     get_executor(POOL, RUNNING_AT_ONCE).submit(work, *args)
-
-
-def _reserve() -> bool:
-    global _running
-    with _running_lock:
-        if _running >= RUNNING_AT_ONCE:
-            return False
-        _running += 1
-        return True
-
-
-def _release() -> None:
-    global _running
-    with _running_lock:
-        _running = max(_running - 1, 0)
 
 
 def _give_back(run: routines.Run) -> None:
@@ -119,28 +103,34 @@ def _stop_with_openalgo() -> None:
         logger.exception("Could not make the routines' code stop with OpenAlgo")
 
 
-def start(run: routines.Run, start_turn: TurnStarter, now: datetime) -> TurnStart:
-    """Start a code run or a check on the shared pool; busy when the pool is full."""
-    if not _reserve():
-        _give_back(run)
-        return TurnStart(busy=True, reason=FULL)
+def start(
+    run: routines.Run, start_turn: TurnStarter, now: datetime, slot: run_queue.Slot
+) -> TurnStart:
+    """Start a code run or a check on the shared pool, holding ``slot`` until it ends."""
     _stop_with_openalgo()
     app = app_ctx.app if has_app_context() else None
+    slot.keep()
     try:
-        submit(_job, app, run, start_turn, now)
+        submit(_job, app, run, start_turn, now, slot)
     except RuntimeError:
-        _release()
+        slot.release()
         _give_back(run)
         return TurnStart(reason=STOPPING)
     return TurnStart(started=True)
 
 
-def _job(app: Flask | None, run: routines.Run, start_turn: TurnStarter, now: datetime) -> None:
+def _job(
+    app: Flask | None,
+    run: routines.Run,
+    start_turn: TurnStarter,
+    now: datetime,
+    slot: run_queue.Slot,
+) -> None:
     try:
         with app.app_context() if app is not None else nullcontext(), session_cleanup():
             _work(run, start_turn, now)
     finally:
-        _release()
+        slot.release()
 
 
 def _work(run: routines.Run, start_turn: TurnStarter, now: datetime) -> None:
@@ -322,14 +312,33 @@ def _wake(
     found: str,
     report: agent_db.RunReport,
 ) -> TurnStart:
-    """Start the bot's turn with the task and what the check found; its orders wait for the trader."""
+    """Start the bot's turn with the task and what the check found; its orders wait for the trader.
+
+    The turn takes an AI slot of its own. With none free, the run gives its
+    time back as a busy start does, and the queue counts the time it waits.
+    """
     opening = (
         routines.opening(run.name, run.task, run.scheduled_for, now)
         + "\n\n"
         + wrap_outside_event("check", found or NOTHING_SAID, routine=run.name)
     )
     agent_db.wake_routine_run(run.id, report)
-    return routines.start_run(replace(run, opening=opening), start_turn, now)
+    slot = run_queue.claim(run_queue.Lane.AI, run_queue.Owner(run.user_id, run.bot_id))
+    if slot is None:
+        _give_back(run)
+        run_queue.held_back(_key(run), run.scheduled_for, run_queue.Lane.CODE, run.routine_id)
+        return TurnStart(busy=True, reason=run_queue.full_sentence(run_queue.Lane.AI))
+    try:
+        return routines.start_run(replace(run, opening=opening), slot.starter(start_turn), now)
+    finally:
+        slot.done_starting()
+
+
+def _key(run: routines.Run) -> str:
+    """The run's key in the background run queue."""
+    if run.source in agent_db.CALLED_SOURCES:
+        return run_queue.key(run_queue.RUN, run.id)
+    return run_queue.key(run_queue.ROUTINE, run.routine_id)
 
 
 def _quiet(run: routines.Run, outcome: str, report: agent_db.RunReport, now: datetime) -> None:

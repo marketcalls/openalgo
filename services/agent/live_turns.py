@@ -103,12 +103,15 @@ class LiveTurn:
         cancel: Stops the run at once, given its run id once known. Called
             when the turn is abandoned, so a run waiting on the trader does not
             wait for the pump's next heartbeat to find out.
+        background: Whether the server started it on its own, as a routine's
+            run or a check-back, rather than for the trader's words.
     """
 
     conversation_id: int
     user_id: str
     keep_unwatched: bool
     cancel: Callable[[str | None], None] | None = None
+    background: bool = False
     run_id: str | None = field(default=None, init=False)
     _frames: list[str] = field(default_factory=list, init=False)
     _size: int = field(default=0, init=False)
@@ -206,6 +209,7 @@ class LiveTurn:
         with self._lock:
             self._finished_at = time.monotonic()
         self._tell_ended()
+        _tell_finished(self)
 
     def expired(self, now: float) -> bool:
         return self._finished_at is not None and now - self._finished_at > FINISHED_KEPT_SECONDS
@@ -372,6 +376,26 @@ class Follower:
 
 _turns: dict[int, LiveTurn] = {}
 _registry_lock = real_threading.Lock()
+_finish_listeners: list[Callable[[int, str], None]] = []
+
+
+def on_finish(listener: Callable[[int, str], None]) -> None:
+    """Call ``listener(conversation_id, user_id)`` each time a turn finishes, from its drive."""
+    with _registry_lock:
+        if listener not in _finish_listeners:
+            _finish_listeners.append(listener)
+
+
+def _tell_finished(turn: LiveTurn) -> None:
+    with _registry_lock:
+        listeners = list(_finish_listeners)
+    for listener in listeners:
+        try:
+            listener(turn.conversation_id, turn.user_id)
+        except Exception:
+            logger.exception(
+                "A listener failed as the turn in conversation %s finished", turn.conversation_id
+            )
 
 
 def _purge(now: float) -> None:
@@ -420,6 +444,16 @@ def busy(conversation_id: int, user_id: str) -> bool:
     return turn is not None and not turn.stopping
 
 
+def background_running(conversation_id: int, user_id: str) -> bool:
+    """Whether a turn the server started on its own is still running in a conversation.
+
+    A turn that resumes it after approving its own orders begins before it
+    finishes, so the two read as one; a turn the trader asked for does not.
+    """
+    turn = following(conversation_id, user_id)
+    return turn is not None and turn.background and not turn.finished
+
+
 def mark_stopping(run_id: str) -> None:
     """Note that the run ``run_id`` was asked to stop, wherever it is."""
     with _registry_lock:
@@ -450,6 +484,7 @@ def begin(
     *,
     keep_unwatched: bool,
     cancel: Callable[[str | None], None] | None = None,
+    background: bool = False,
 ) -> LiveTurn:
     """Register a turn in a conversation, to be driven with :meth:`LiveTurn.drive`.
 
@@ -458,8 +493,9 @@ def begin(
         user_id: Its owner.
         keep_unwatched: Whether the turn goes on once nobody follows it.
         cancel: Stops the run at once when it is abandoned; see :class:`LiveTurn`.
+        background: The server started it on its own; see :class:`LiveTurn`.
     """
-    turn = LiveTurn(conversation_id, user_id, keep_unwatched, cancel)
+    turn = LiveTurn(conversation_id, user_id, keep_unwatched, cancel, background)
     with _registry_lock:
         _purge(time.monotonic())
         _turns[conversation_id] = turn

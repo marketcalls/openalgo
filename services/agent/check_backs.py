@@ -2,7 +2,9 @@
 
 The bot sets one with ``check_back`` while the trader is in the chat. When it
 comes due, the clock starts a turn in that chat whose message names the time
-and what to check; the trader sees it as a quiet line, not as their own words.
+and what to check, through the background run queue (``run_queue``), which may
+hold it for a free slot; the trader sees it as a quiet line, not as their own
+words.
 """
 
 from __future__ import annotations
@@ -11,7 +13,7 @@ import re
 from datetime import UTC, datetime, timedelta
 
 from database import agent_db
-from services.agent import events, inbox, prompts
+from services.agent import events, inbox, prompts, run_queue
 from services.agent.journal import DAY_ZONE as IST
 from services.agent.unattended import TurnStart, TurnStarter
 from utils.logging import get_logger
@@ -163,7 +165,7 @@ def _failed(row: agent_db.DueCheckBack, origin: str, reason: str) -> None:
 
 
 def _start(row: agent_db.DueCheckBack, start_turn: TurnStarter, now: datetime) -> bool:
-    origin = ORIGIN if row.watch_id is None else WATCH_ORIGIN
+    origin = _origin(row)
     if now - row.due_at > LATE_LIMIT:
         _failed(row, origin, f"Missed: OpenAlgo was not running at {label(row.due_at)}.")
         events.check_backs_changed(row.conversation_id)
@@ -190,16 +192,42 @@ def _start(row: agent_db.DueCheckBack, start_turn: TurnStarter, now: datetime) -
     return outcome.started
 
 
+def _origin(row: agent_db.DueCheckBack) -> str:
+    return ORIGIN if row.watch_id is None else WATCH_ORIGIN
+
+
+def _give_up(row: agent_db.DueCheckBack, reason: str) -> None:
+    """Fail a check-back that waited too long for a free slot, unless it was taken meanwhile."""
+    if agent_db.claim_check_back(row.id):
+        _failed(row, _origin(row), reason)
+        events.check_backs_changed(row.conversation_id)
+
+
+def _work(row: agent_db.DueCheckBack, start_turn: TurnStarter, now: datetime) -> run_queue.Work:
+    return run_queue.Work(
+        key=run_queue.key(run_queue.CHECK_BACK, row.id),
+        due=row.due_at,
+        lane=run_queue.Lane.AI,
+        owner=run_queue.Owner(row.user_id, conversation_id=row.conversation_id),
+        start=lambda slot: (
+            agent_db.claim_check_back(row.id) and _start(row, slot.starter(start_turn), now)
+        ),
+        skip=lambda _when, reason: _give_up(row, reason),
+    )
+
+
+def due_work(start_turn: TurnStarter, now_utc: datetime | None = None) -> list[run_queue.Work]:
+    """Each check-back that has come due, as work for the background run queue."""
+    now = now_utc or utcnow()
+    return [_work(row, start_turn, now) for row in agent_db.due_check_backs(now)]
+
+
 def run_due(start_turn: TurnStarter, now_utc: datetime | None = None) -> int:
-    """Start every check-back that has come due; how many turns started.
+    """Start the check-backs that have come due that the queue has room for; how many started.
 
     A chat that is answering is tried again shortly, until the check-back is
     :data:`LATE_LIMIT` late; a start refused for another reason, every
     :data:`REFUSED_RETRY` for :data:`REFUSED_FOR`.
     """
     now = now_utc or utcnow()
-    return sum(
-        _start(row, start_turn, now)
-        for row in agent_db.due_check_backs(now)
-        if agent_db.claim_check_back(row.id)
-    )
+    return run_queue.start_due(due_work(start_turn, now), now, {run_queue.CHECK_BACK})
