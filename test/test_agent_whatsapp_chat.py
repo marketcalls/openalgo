@@ -303,11 +303,12 @@ class TestApprovingFromWhatsApp:
         monkeypatch.setattr(
             chat_bridge.engine_approvals,
             "answer",
-            lambda run_id, request_id, *, user_id, allow: answered.append(
+            lambda run_id, request_id, *, user_id, allow, note=None: answered.append(
                 (run_id, request_id, user_id, allow)
             ),
         )
         sent: list[str] = []
+        chat_tests.kept(chat_tests.ENGINE_ORDER)
         chat_bridge.offer(chat_tests.ENGINE_ORDER, chat_bridge.Turn(USER, 7, True), messenger(sent))
 
         whatsapp_chat.on_self_chat(USER, "Approve.", messenger(sent))
@@ -325,10 +326,11 @@ class TestApprovingFromWhatsApp:
         monkeypatch.setattr(
             chat_bridge.engine_approvals,
             "answer",
-            lambda *_args, user_id, allow: answered.append(allow),
+            lambda *_args, user_id, allow, note=None: answered.append(allow),
         )
         sent: list[str] = []
         lacking = {**chat_tests.ENGINE_ORDER, "missing": ["the broker login"]}
+        chat_tests.kept(lacking)
         chat_bridge.offer(lacking, chat_bridge.Turn(USER, 7, True), messenger(sent))
 
         whatsapp_chat.on_self_chat(USER, "approve", messenger(sent))
@@ -347,10 +349,11 @@ class TestApprovingFromWhatsApp:
         monkeypatch.setattr(
             chat_bridge.engine_approvals,
             "answer",
-            lambda *_args, user_id, allow: answered.append(allow),
+            lambda *_args, user_id, allow, note=None: answered.append(allow),
         )
         sent: list[str] = []
         long_order = {**chat_tests.ENGINE_ORDER, "summary": "Buy SBIN. " + "z" * 5000}
+        chat_tests.kept(long_order)
         chat_bridge.offer(long_order, chat_bridge.Turn(USER, 7, True), messenger(sent, refused=1))
 
         assert sent[-1] == whatsapp_chat.PART_LOST
@@ -369,9 +372,10 @@ class TestApprovingFromWhatsApp:
         monkeypatch.setattr(
             chat_bridge.engine_approvals,
             "answer",
-            lambda *_args, user_id, allow: answered.append(allow),
+            lambda *_args, user_id, allow, note=None: answered.append(allow),
         )
         sent: list[str] = []
+        chat_tests.kept(chat_tests.ENGINE_ORDER)
         chat_bridge.offer(
             chat_tests.ENGINE_ORDER, chat_bridge.Turn(USER, 7, True), messenger(sent, refused=1)
         )

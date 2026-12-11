@@ -45,12 +45,10 @@ MAX_DESCRIPTION_CHARS = 400
 QUESTION_ID_PREFIX = "q_"
 
 ASK_DESCRIPTION = (
-    "Ask the trader when the decision is theirs and neither their words nor a tool settle it: "
-    "which instrument or expiry, how much, which of several plans. Offer the likely answers as "
-    "options; they can always answer in their own words. Ask everything you need in one call. "
-    "The questions show as a card and your turn ends with this call: their answer is their next "
-    "message, a 'Q:' and 'A:' pair per question. Never ask what a tool can tell you, and never "
-    "ask them to approve an order: placing one already asks."
+    "Ask the trader when the choice is theirs and neither their words nor a tool settle it: "
+    "which instrument or expiry, how much, which plan. Ask everything in one call, with the "
+    "likely answers as options; they may also answer in their own words. Your turn ends with "
+    "this call. Never ask what a tool can tell you, nor to approve an order: placing one asks."
 )
 ASK_SCHEMA: Mapping[str, Any] = {
     "type": "object",
@@ -62,17 +60,11 @@ ASK_SCHEMA: Mapping[str, Any] = {
             "items": {
                 "type": "object",
                 "properties": {
-                    "question": {
-                        "type": "string",
-                        "description": "The question, as the trader reads it.",
-                    },
-                    "header": {
-                        "type": "string",
-                        "description": "A label of a word or two for it, such as Expiry.",
-                    },
+                    "question": {"type": "string"},
+                    "header": {"type": "string", "description": "A word or two, such as Expiry."},
                     "multiSelect": {
                         "type": "boolean",
-                        "description": "True when several options may be picked together.",
+                        "description": "Several options may be picked.",
                     },
                     "options": {
                         "type": "array",
@@ -82,10 +74,7 @@ ASK_SCHEMA: Mapping[str, Any] = {
                             "type": "object",
                             "properties": {
                                 "label": {"type": "string"},
-                                "description": {
-                                    "type": "string",
-                                    "description": "What picking it means, in a line.",
-                                },
+                                "description": {"type": "string"},
                             },
                             "required": ["label"],
                             "additionalProperties": False,
@@ -102,7 +91,8 @@ ASK_SCHEMA: Mapping[str, Any] = {
 }
 ASKED = (
     "The trader sees your questions as a card with the options as buttons. End your turn now, "
-    "without writing anything more: their answer arrives as their next message."
+    "without writing anything more: their answer arrives as their next message, a 'Q:' and "
+    "'A:' pair per question."
 )
 NO_QUESTION = "it holds no question to show"
 NO_QUESTION_FIX = (

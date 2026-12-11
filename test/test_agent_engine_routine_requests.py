@@ -1,7 +1,8 @@
-"""A routine's code and its resume, asked for on an engine: one card, and exactly what it shows runs.
+"""A routine's code, its resume and its delete, asked for on an engine: one card, and exactly
+what it shows runs.
 
 The routines toolkit runs through the real bridge host and its child over
-stdio, over a scratch database. ``routine_code`` and ``routine_resume`` are
+stdio, over a scratch database. ``routine_code``, ``routine_resume`` and ``routine_delete`` are
 parked as ``confirmation`` requests whose card shows what the API-model card
 shows, and run only on the trader's allow, and only while the call and the
 routine still read as the card showed them.
@@ -11,7 +12,7 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +24,7 @@ from agent_engines_harness import scratch_agent_db, wait_until
 from database import agent_db
 from services.agent import routine_code, routines
 from services.agent.engines import approvals
-from services.agent.frames import EngineRequest
+from services.agent.frames import EngineRequest, EngineRequestResolved
 from services.agent.tools import ToolContext, agno_available
 from services.agent.tools import routines as routine_tools
 
@@ -463,6 +464,40 @@ class TestRoutineResume:
         assert kinds_tests.stored_routine(routine_id)["enabled"] is False
 
 
+class TestRoutineDelete:
+    def test_a_delete_shows_the_routine_and_deletes_it_only_on_approval(
+        self, mounted: Any, chat: int
+    ) -> None:
+        session, client = mounted
+        routine_id = kinds_tests.made("code", code="print(1)\n")
+        call = _send(client, "routine_delete", {"routine": routine_id})
+        frame = _opened(session)
+
+        shown, unshown = routine_tools.delete_arguments({"routine": routine_id}, chat)
+        assert unshown == [] and frame.args == shown
+        assert frame.kind == "confirmation" and frame.tool == "routine_delete"
+        assert frame.summary == f"Delete routine #{routine_id}: Desk."
+        assert _still_waiting(client, call)
+        assert agent_db.get_routine(routine_id, USER) is not None
+
+        approvals.answer("run-1", frame.request_id, user_id=USER, allow=True)
+        result = _result(client, call)
+
+        assert result["isError"] is False
+        assert agent_db.get_routine(routine_id, USER) is None
+
+    def test_a_denied_delete_keeps_the_routine(self, mounted: Any) -> None:
+        session, client = mounted
+        routine_id = kinds_tests.made("code", code="print(1)\n")
+        call = _send(client, "routine_delete", {"routine": routine_id})
+        frame = _opened(session)
+
+        approvals.answer("run-1", frame.request_id, user_id=USER, allow=False)
+        _result(client, call)
+
+        assert agent_db.get_routine(routine_id, USER) is not None
+
+
 class TestRoutineManage:
     def test_a_daily_ai_run_limit_raised_on_an_engine_stops_it_trading_alone(
         self, mounted: Any
@@ -489,3 +524,210 @@ class TestRoutineManage:
         assert "schedule" not in manage and "when" in manage
         for event in (manage["event"], code["event"]):
             assert event["additionalProperties"] == {"type": "string"}
+
+
+class TestAnsweredAsItOpens:
+    """The trader answers in the moment between the Inbox item opening and the call being parked."""
+
+    @staticmethod
+    def answer_as_it_opens(monkeypatch: pytest.MonkeyPatch, answer: Callable[[Any], Any]) -> None:
+        from services.agent import inbox
+
+        opened = inbox.engine_request_opened
+        answered: list[str] = []
+
+        def at_once(request: Any) -> int | None:
+            item = opened(request)
+            if not answered:
+                answered.append(request.request_id)
+                answer(request)
+            return item
+
+        monkeypatch.setattr(inbox, "engine_request_opened", at_once)
+
+    @staticmethod
+    def ended_as(session: Any, decision: str, source: str) -> None:
+        asked, ended = session.take_live_frames()
+        assert isinstance(asked, EngineRequest)
+        assert isinstance(ended, EngineRequestResolved)
+        assert (ended.request_id, ended.decision, ended.source) == (
+            asked.request_id,
+            decision,
+            source,
+        )
+        assert session._parked == {}
+        assert session._request is None
+
+    def test_an_approval_runs_the_call_exactly_once(
+        self, mounted: Any, recorded: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        session, client = mounted
+        self.answer_as_it_opens(
+            monkeypatch,
+            lambda request: approvals.answer(
+                request.run_id, request.request_id, user_id=USER, allow=True
+            ),
+        )
+
+        result = _result(client, _send(client, "routine_code", NEW_ROUTINE), timeout=10)
+
+        assert result["isError"] is False
+        assert len(_saved()) == 1
+        assert [row["approved"] for row in recorded] == [True]
+        self.ended_as(session, "allow", "user")
+
+    def test_a_denial_reaches_the_engine(
+        self, mounted: Any, recorded: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        session, client = mounted
+        self.answer_as_it_opens(
+            monkeypatch,
+            lambda request: approvals.answer(
+                request.run_id, request.request_id, user_id=USER, allow=False
+            ),
+        )
+
+        result = _result(client, _send(client, "routine_code", NEW_ROUTINE), timeout=10)
+
+        assert result["isError"] is True
+        assert _saved() == []
+        assert [row["approved"] for row in recorded] == [False]
+        self.ended_as(session, "deny", "user")
+
+    def test_a_stop_reaches_the_engine_and_parks_nothing(
+        self, mounted: Any, recorded: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        session, client = mounted
+        self.answer_as_it_opens(
+            monkeypatch,
+            lambda _request: approvals.end_session(session.id, approvals.Source.TURN_END),
+        )
+
+        result = _result(client, _send(client, "routine_code", NEW_ROUTINE), timeout=10)
+
+        assert result["isError"] is True
+        assert _saved() == []
+        self.ended_as(session, "deny", "turn_end")
+        assert approvals.pending() == []
+
+    def test_a_chat_app_s_denial_reaches_the_engine(
+        self,
+        mounted: Any,
+        chat: int,
+        recorded: list[dict[str, Any]],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from services.agent import channel_approvals, chat_bridge
+
+        session, client = mounted
+        said: list[str] = []
+
+        def pressed(request: Any) -> None:
+            token = channel_approvals.hold(
+                channel_approvals.Waiting(
+                    USER,
+                    chat,
+                    request.run_id,
+                    request.summary,
+                    can_approve=False,
+                    trading=False,
+                    request_id=request.request_id,
+                )
+            )
+            said.append(chat_bridge.decide({"user_id": USER}, token, False, None))
+
+        self.answer_as_it_opens(monkeypatch, pressed)
+
+        result = _result(client, _send(client, "routine_code", NEW_ROUTINE), timeout=10)
+
+        assert said == [chat_bridge.DENIED]
+        assert result["isError"] is True
+        assert [row["approved"] for row in recorded] == [False]
+        self.ended_as(session, "deny", "user")
+
+    def test_the_next_request_right_after_is_asked_and_answered(
+        self, mounted: Any, recorded: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        session, client = mounted
+        self.answer_as_it_opens(
+            monkeypatch,
+            lambda request: approvals.answer(
+                request.run_id, request.request_id, user_id=USER, allow=False
+            ),
+        )
+        _result(client, _send(client, "routine_code", NEW_ROUTINE), timeout=10)
+        self.ended_as(session, "deny", "user")
+
+        call = _send(client, "routine_code", NEW_ROUTINE)
+        frame = _opened(session)
+        approvals.answer("run-1", frame.request_id, user_id=USER, allow=True)
+        result = _result(client, call, timeout=10)
+
+        assert result["isError"] is False
+        assert len(_saved()) == 1
+        assert [row["approved"] for row in recorded] == [False, True]
+
+    @staticmethod
+    def answer_as_registered(monkeypatch: pytest.MonkeyPatch, answer: Callable[[Any], Any]) -> None:
+        register = approvals.open_request
+
+        def at_once(asker: Any, ask: Any, on_decided: Any) -> Any:
+            request = register(asker, ask, on_decided)
+            answer(request)
+            return request
+
+        monkeypatch.setattr(approvals, "open_request", at_once)
+
+    def test_a_denial_before_the_item_opens_reaches_the_engine(
+        self, mounted: Any, recorded: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        session, client = mounted
+        self.answer_as_registered(
+            monkeypatch,
+            lambda request: approvals.answer(
+                request.run_id, request.request_id, user_id=USER, allow=False
+            ),
+        )
+
+        result = _result(client, _send(client, "routine_code", NEW_ROUTINE), timeout=10)
+
+        assert result["isError"] is True
+        assert _saved() == []
+        assert [row["approved"] for row in recorded] == [False]
+        self.ended_as(session, "deny", "user")
+
+    def test_a_stop_before_the_item_opens_reaches_the_engine_and_parks_nothing(
+        self, mounted: Any, recorded: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        session, client = mounted
+        self.answer_as_registered(
+            monkeypatch,
+            lambda _request: approvals.end_session(session.id, approvals.Source.TURN_END),
+        )
+
+        result = _result(client, _send(client, "routine_code", NEW_ROUTINE), timeout=10)
+
+        assert result["isError"] is True
+        assert _saved() == []
+        self.ended_as(session, "deny", "turn_end")
+        assert approvals.pending() == []
+
+    def test_a_decision_held_while_parking_fails_still_writes_its_audit_row(
+        self, mounted: Any, recorded: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from services.agent import inbox
+
+        session, client = mounted
+
+        def denied_then_broken(request: Any) -> None:
+            approvals.answer(request.run_id, request.request_id, user_id=USER, allow=False)
+            raise RuntimeError("the inbox broke")
+
+        monkeypatch.setattr(inbox, "engine_request_opened", denied_then_broken)
+
+        result = _result(client, _send(client, "routine_code", NEW_ROUTINE), timeout=10)
+
+        assert result["isError"] is True
+        assert _saved() == []
+        assert wait_until(lambda: [row["approved"] for row in recorded] == [False], 10)
+        assert session._parked == {} and session._request is None

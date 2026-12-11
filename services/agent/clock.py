@@ -10,9 +10,14 @@ event that records a routine run rings the bell, so that run starts at once
 rather than on the next tick, and so does a background run that ends while
 others wait. The clock also wakes when the spacing between starts lets the next
 one go. What it offers includes the safety Test of an engine whose program
-changed since it passed (``services.agent.engines.retest``). At
-start it also listens for order updates and the events routines wait on, and
-settles the watches on orders that ended while OpenAlgo was not running.
+changed since it passed (``services.agent.engines.retest``). Each tick also
+writes the routine reports held for a chat whose turn has ended
+(``services.agent.reports``). At start it also listens for order updates and
+the events routines wait on, and settles the watches on orders that ended while
+OpenAlgo was not running.
+
+Before the first tick, every approval still open in the Inbox is ended: its
+call ended with the process that was waiting on it.
 """
 
 from __future__ import annotations
@@ -26,7 +31,9 @@ from database import agent_db
 from services.agent import (
     check_backs,
     clock_bell,
+    inbox,
     order_watches,
+    reports,
     routine_calls,
     routines,
     run_queue,
@@ -71,6 +78,10 @@ def tick(
         run_queue.start_due(due, now)
     except Exception:
         logger.exception("The agent clock could not start the runs that came due")
+    try:
+        reports.flush()
+    except Exception:
+        logger.exception("The agent clock could not write the held reports")
 
 
 def start(app: Flask, start_turn: TurnStarter, engine_of: run_queue.EngineOf | None = None) -> bool:
@@ -84,6 +95,11 @@ def start(app: Flask, start_turn: TurnStarter, engine_of: run_queue.EngineOf | N
         _started.set()
     if engine_of is not None:
         run_queue.resolve_engines_with(engine_of)
+
+    with app.app_context(), session_cleanup():
+        ended = inbox.end_at_restart()
+        if ended:
+            logger.info("Ended %s approvals left open when OpenAlgo stopped", ended)
 
     def run() -> None:
         with app.app_context(), session_cleanup():
