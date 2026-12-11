@@ -45,9 +45,7 @@ def set_paused_all(paused: bool) -> str | None:
     return None
 
 
-def switches(
-    user_id: str, bot_id: int | None, *, every_bot: bool = False
-) -> dict[str, Any] | None:
+def switches(user_id: str, bot_id: int | None, *, every_bot: bool = False) -> dict[str, Any] | None:
     """Pause all, and "Automations on" by bot ref (``builtin`` or the id as text) for one bot,
     or for every bot of the trader; None when a bot's switch could not be read."""
     on: dict[str, bool] = {}

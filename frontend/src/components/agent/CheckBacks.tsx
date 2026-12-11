@@ -29,6 +29,7 @@ type RowProps = Pick<CheckBacksProps, 'botName' | 'onCancel' | 'channels' | 'onS
 }
 
 const NO_CHANNELS: readonly ReportChannel[] = []
+const STILL_TO_COME = new Set<CheckBack['status']>(['pending', 'paused'])
 
 function CheckBackRow({ item, botName, onCancel, channels = NO_CHANNELS, onSendTo }: RowProps) {
   const failed = item.status === 'failed'
@@ -59,7 +60,7 @@ function CheckBackRow({ item, botName, onCancel, channels = NO_CHANNELS, onSendT
         ) : null}
         {also ? <span className="block text-muted-foreground">{also}</span> : null}
       </span>
-      {(item.status === 'pending' || item.status === 'paused') && onSendTo ? (
+      {STILL_TO_COME.has(item.status) && onSendTo ? (
         <AlsoSendMenu
           subject={item.note}
           chosen={item.send_to}
