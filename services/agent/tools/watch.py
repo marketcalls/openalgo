@@ -225,8 +225,9 @@ class WatchToolkit(OpenAlgoToolkit):
             return self._reply(
                 "Not changed. Give send_to: the channels to also send its answer to, or [] for none."
             )
+        stored = agent_db.send_to_stored(agent_db.AgWatch, number, self.user_id)
         try:
-            chosen = report_delivery.checked(send_to)
+            chosen = report_delivery.checked(send_to, stored)
         except report_delivery.SendToRefused as refusal:
             return self._reply(f"Not changed. {refusal}")
         done, error = agent_db.change_send_to(agent_db.AgWatch, number, chat, self.user_id, chosen)

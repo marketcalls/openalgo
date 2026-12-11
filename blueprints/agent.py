@@ -4348,7 +4348,9 @@ def _change_send_to(
             {"kind": "input"},
         )
     try:
-        chosen = report_delivery.checked(body.get("send_to"))
+        chosen = report_delivery.checked(
+            body.get("send_to"), agent_db.send_to_stored(model, row_id, username)
+        )
     except report_delivery.SendToRefused as refusal:
         return _error(str(refusal), 400, {"kind": "input"})
     done, message = agent_db.change_send_to(model, row_id, conversation_id, username, chosen)

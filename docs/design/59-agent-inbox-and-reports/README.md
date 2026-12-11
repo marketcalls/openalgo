@@ -196,7 +196,10 @@ Index `ix_ag_routine_run_report (report, finished_at)` serves the held queue.
   a price alert is time-critical; a check-back defaults to none, since it
   continues its chat. Either one set from a chat a chat app's messages go to
   also goes back to that app. The bot sets and changes it with the tools'
-  `send_to` and `change`; a fired watch hands its options to its check-back.
+  `send_to` and `change`, and the trader with the menu on its row above the
+  composer (`PATCH .../check-backs/<id>` or `.../watches/<id>`); a fired watch
+  hands its options to its check-back. Check-backs and watches are listed
+  there, not on the Automations page.
 - `ag_check_back.sent`: JSON, one entry per channel: `delivered` or the reason
   it failed.
 

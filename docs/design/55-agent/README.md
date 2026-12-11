@@ -3485,7 +3485,10 @@ toolkit, chat surface only).
   (Telegram, WhatsApp, Slack, Discord, set up ones only; `[]` for none). Left
   out, it is the chat app whose messages go to this chat, if any, so one set
   from Telegram answers there; otherwise none, since it continues its chat.
-  `change` with `send_to` changes a waiting one's. When its turn ends without
+  `change` with `send_to` changes a waiting one's, and so does the menu on its
+  row above the composer, which lists the channels set up and says where the
+  answer also goes. A channel already chosen may stay after it stops being set
+  up; its sends then fail with the reason. When its turn ends without
   waiting on the trader, the answer goes to each on the report channels'
   workers, redacted, and the row keeps how each took it (`sent`).
 - **The prompt**: `CHECK-BACKS YOU SET IN THIS CHAT` (order 995, at the tail so
@@ -3518,6 +3521,7 @@ toolkit, chat surface only).
 | --- | --- | --- |
 | GET | `/conversations/<id>/check-backs` | the waiting ones and the failed ones, soonest first |
 | DELETE | `/conversations/<id>/check-backs/<check_back_id>` | cancel a waiting one, or clear a failed one; 404 otherwise |
+| PATCH | `/conversations/<id>/check-backs/<check_back_id>` | `{send_to}`: where a waiting one's answer also goes; 400 for a channel not set up, 404 otherwise |
 
 ## Watches
 
@@ -3588,6 +3592,7 @@ bot back (`services/agent/order_watches.py`).
 | --- | --- | --- |
 | GET | `/conversations/<id>/watches` | the watching ones and the ones that ended unmet, oldest first |
 | DELETE | `/conversations/<id>/watches/<watch_id>` | stop one, or clear one that ended; 404 otherwise |
+| PATCH | `/conversations/<id>/watches/<watch_id>` | `{send_to}`: where a watching one's answer also goes; 400 for a channel not set up, 404 otherwise |
 
 ## Inbox
 

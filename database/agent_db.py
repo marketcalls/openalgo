@@ -3943,6 +3943,19 @@ def check_backs_of(conversation_id: int, user_id: str) -> list[dict] | None:
         return None
 
 
+def send_to_stored(
+    model: type[AgCheckBack] | type[AgWatch], row_id: int, user_id: str
+) -> list[str]:
+    """Where a trader's check-back or watch is also sent now; empty when it cannot be read."""
+    try:
+        row = db_session.query(model).filter(model.id == row_id, model.user_id == user_id).first()
+        return send_to_of(row.options) if row is not None else []
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read where %s %s is also sent", model.__tablename__, row_id)
+        return []
+
+
 def change_send_to(
     model: type[AgCheckBack] | type[AgWatch],
     row_id: int,

@@ -404,6 +404,21 @@ class TestRoutes:
         (row,) = bot_tests.call(routes, "get", f"/conversations/{chat}/check-backs")[1]["data"]
         assert row["send_to"] == ["slack"]
 
+    def test_a_chosen_channel_that_stopped_being_set_up_may_stay(
+        self, routes: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(report_delivery, "set_up", lambda _name: True)
+        chat = conversation()
+        due = stored(chat, due=NOW + timedelta(days=1))
+        path = f"/conversations/{chat}/check-backs/{due}"
+        assert bot_tests.call(routes, "patch", path, {"send_to": ["slack"]})[0] == 200
+        monkeypatch.setattr(report_delivery, "set_up", lambda name: name != "slack")
+
+        status, body = bot_tests.call(routes, "patch", path, {"send_to": ["telegram", "slack"]})
+
+        assert status == 200, body
+        assert body["data"]["send_to"] == ["telegram", "slack"]
+
     def test_another_trader_s_chat_is_not_found(self, routes: Any) -> None:
         theirs = conversation(OTHER)
         due = stored(theirs, user=OTHER)
