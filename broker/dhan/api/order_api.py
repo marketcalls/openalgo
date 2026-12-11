@@ -559,7 +559,10 @@ def cancel_all_orders_api(data, auth):
     order_book_response = get_order_book(AUTH_TOKEN)
     logger.debug(f"Order book for cancel all: {order_book_response}")
     if not isinstance(order_book_response, list):
-        return [], []  # Return empty lists indicating failure to retrieve the order book
+        message = _extract_dhan_error_message(
+            order_book_response, "Failed to retrieve Dhan order book"
+        )
+        raise RuntimeError(f"Failed to retrieve Dhan order book: {message}")
 
     # Filter orders that are in open / transit / trigger-pending / part-traded states
     orders_to_cancel = [

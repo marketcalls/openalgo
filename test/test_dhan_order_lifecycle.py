@@ -190,9 +190,7 @@ def test_modify_order_debug_logs_never_leak_access_token(monkeypatch, caplog):
 @pytest.mark.parametrize("http_status", [200, 202])
 def test_cancel_order_succeeds_on_200_or_202_cancelled_payload(monkeypatch, http_status):
     delete_mock = Mock(
-        return_value=_make_response(
-            http_status, {"orderId": "ORD-42", "orderStatus": "CANCELLED"}
-        )
+        return_value=_make_response(http_status, {"orderId": "ORD-42", "orderStatus": "CANCELLED"})
     )
     monkeypatch.setattr(order_api, "get_httpx_client", lambda: Mock(delete=delete_mock))
 
@@ -303,14 +301,34 @@ def test_cancel_all_orders_cancels_pending_and_transit_and_tracks_failures(monke
     assert failed == ["ORD-PART"]
 
 
-@pytest.mark.parametrize(
-    "bad_envelope",
-    [None, {"errorType": "ConnectionError", "errorMessage": "timeout"}, {"status": "failed"}],
-)
-def test_cancel_all_orders_handles_non_list_orderbook_safely(monkeypatch, bad_envelope):
-    monkeypatch.setattr(order_api, "get_order_book", lambda _auth: bad_envelope)
+def test_cancel_all_orders_returns_empty_lists_for_empty_orderbook(monkeypatch):
+    monkeypatch.setattr(order_api, "get_order_book", lambda _auth: [])
+    cancel_mock = Mock()
+    monkeypatch.setattr(order_api, "cancel_order", cancel_mock)
 
     canceled, failed = order_api.cancel_all_orders_api({}, "dhan-access-token")
 
     assert canceled == []
     assert failed == []
+    cancel_mock.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "bad_envelope,expected_fragment",
+    [
+        (None, "Failed to retrieve Dhan order book"),
+        ({"errorType": "ConnectionError", "errorMessage": "timeout"}, "timeout"),
+        ({"status": "failed", "data": {"808": "Token expired"}}, "Token expired"),
+    ],
+)
+def test_cancel_all_orders_raises_when_orderbook_cannot_be_read(
+    monkeypatch, bad_envelope, expected_fragment
+):
+    monkeypatch.setattr(order_api, "get_order_book", lambda _auth: bad_envelope)
+    cancel_mock = Mock()
+    monkeypatch.setattr(order_api, "cancel_order", cancel_mock)
+
+    with pytest.raises(RuntimeError, match=expected_fragment):
+        order_api.cancel_all_orders_api({}, "dhan-access-token")
+
+    cancel_mock.assert_not_called()
