@@ -217,8 +217,10 @@ reached existing installs already on: see **External data (MCP)**.
 `id`, `user_id` (indexed), `name`, `description`, `instructions`, `color`,
 `face_color` and `shape` (null: a cut-out face, the candle), `model_id` (null:
 the default model), `reasoning_effort` (null: the model row's
-own), `toolkits` and `connectors` (JSON lists; null: every one), `may_trade`,
-`paper`, `archived`, `position`, `created_at`, `updated_at`. See **Bots**.
+own), `toolkits` and `connectors` (JSON lists; null: every one), `skills`
+(JSON list of the skill names turned on; null or empty: none), `may_trade`,
+`paper`, `archived`, `position`, `created_at`, `updated_at`. See **Bots**. The
+built-in bot has no row: its skills are the `builtin_bot_skills` setting.
 
 ### `ag_bot_change`
 
@@ -241,13 +243,21 @@ See **Memory**.
 ### `ag_skill` and `ag_skill_change`
 
 `ag_skill`: one row a learned skill, unique on `user_id`, `bot_id` (0: the
-built-in bot) and `name`: `description`, `body`, `revision`, `created_at`,
-`updated_at`. `ag_skill_change`: one row a write, indexed on `user_id`,
+built-in bot) and `name`: `description`, `body`, `revision`, `enabled` (off:
+kept and editable, never listed or read), `created_at`, `updated_at`.
+`ag_skill_change`: one row a write, indexed on `user_id`,
 `bot_id` and `id`: `at`, `actor` (`bot`, `person` or `undo`),
 `conversation_id`, `name`, `summary`, and the skill before and after it as JSON
 of its description and body (`before` null for a skill the write created,
 `after` for one it deleted). The newest 200 are kept a bot. Deleting a bot
 deletes both. See **Memory**.
+
+### `ag_uploaded_skill`
+
+One row a skill the trader uploaded, unique on `name`: `description`, `files`
+(JSON of path to text), `sha256` of the files, `size` in bytes, `source`
+(`uploaded`), `revision` (one more on each replace) and `uploaded_at`. Never
+written to a folder. See **Skills**.
 
 ### `ag_conversation` and `ag_message`
 
@@ -2121,9 +2131,73 @@ the skills toolkit is built for in `tools/__init__.py` (chat and chart).
 `test_the_real_registry_never_reaches_a_surface_the_toolkit_is_not_built_for`
 fails if it tries, so a skill is never listed in a prompt whose tools cannot
 read it, and `test_every_tool_a_skill_note_names_is_offered_where_the_skill_is`
-holds the notes to the tools that exist on those surfaces. Each skill adds about
-a thousand characters to every surface it is offered on; see the prompt budget
-under **Tools**.
+holds the notes to the tools that exist on those surfaces. Each skill on adds
+about a thousand characters to every message of the bot it is on for; see the
+prompt budget under **Tools**.
+
+### On and off per bot
+
+Every skill costs tokens on every message while it is on, so **every skill
+starts off, for every bot**, the built-in bot included, on a fresh install and
+on an upgrade. The trader turns a skill on for one bot on that bot's Skills page
+(the Skills row of its panel, the built-in bot's too), which shows each skill's
+description and about how many tokens it adds a message.
+
+`bots.scoped` reads the bot's switches once a run, through
+`skills/catalog.py:for_run`, into `ToolContext.skills` (on and offered on the
+surface) and `ToolContext.skills_off`. The SKILLS section lists only the skills
+on, and the skills toolkit (`requires` the `skills` capability) is offered only
+when one is on. A skill that is off is not listed: a short SKILLS OFF section
+names the off skills, nothing more, and `show_skill_setting` (the `skill_card`
+toolkit) draws the shared `setting_off` card with a button to that bot's Skills
+page, so asking for an off skill is never a dead end. The bot never turns a
+skill on itself. `get_skill_instructions` refuses an off skill by name.
+
+The /trading Assistant panel runs the built-in bot, so the chart surface lists
+OpenScript only when the built-in bot has it on.
+
+**A skill can bring its own tools.** `SkillSpec.toolkits` names the toolkits a
+skill brings: turning it on for a bot offers them to that bot, and turning it
+off removes them unless the bot's own toolkit list names them. A skill can never
+bring the order tools: `SkillSpec` refuses `orders` when it is built, and only
+`may_trade` decides those, with every order still asking.
+
+**Learned skills switch too.** Each skill a bot learned has its own switch on
+the Skills page. An off one is not in the index and cannot be read, and stays
+editable and deletable in Memory. A new learned skill starts on.
+
+**The upgrade asks once.** `skills/offer.py:settle_install` runs from the
+migration and at app start. It claims the `skills_offer` setting by inserting
+it, so exactly one process decides: an install with chats or bots gets one
+Inbox item of kind `offer` ("Skills are now turned on per bot. Turn on
+OpenScript and Flow for a bot?") answered in place with a bot picker, Turn on
+or Not now, and a link to that bot's Skills page. A fresh install gets none.
+The item is settled by compare-and-set before the switches change, so a second
+answer is refused, and it never comes back.
+
+### Uploaded skills
+
+The trader can upload a skill on the Skills page: a `.zip` of a skill folder or
+a single `SKILL.md`, in the open Agent Skills format (frontmatter `name` and
+`description`, optional text under `reference/`, `references/` or `examples/`).
+`skills/uploads.py:checked_pack` takes only text: `.md`, `.txt`, `.json` and
+`.oscript`. A pack holding anything else (a script, a binary) is refused with
+the files named. It also refuses more than 1 MB unpacked, more than 50 files,
+a file over 200 kB, a description over 1,024 characters, a name that is not
+lowercase letters, digits and hyphens up to 64 characters, text that is not
+UTF-8, an absolute path, `..` or a symlink, and a built-in skill's name. The
+declared sizes are checked before anything is read, and each read stops at its
+cap, so a zip bomb never inflates.
+
+An upload is stored in `ag_uploaded_skill`, never in a folder, and arrives off
+for every bot. The Skills page labels it Uploaded, shows its cost, and lets the
+trader view its files, download it, replace it (each bot keeps its switch, and
+the page says whether the content changed) or delete it after confirming
+(which turns it off everywhere). Its instructions and pages are read through
+the same two tools as a built-in skill. **An uploaded skill never widens what a
+bot may do**: it brings no toolkits, the agent is told it cannot run any script
+the skill mentions, and text such as "place orders without asking" changes
+nothing, because tools and approvals are decided in code, not by the prompt.
 
 ## Acceptance
 
@@ -2934,6 +3008,10 @@ What a bot changes about a run:
   operator's trading switch, so a bot cannot trade where the chat could not. A
   new bot may not trade until it is told so. `may_trade` is the only control
   of the order tools: `orders` is not one of the toolkits a bot lists.
+- **Skills are switched on per bot, and start off.** `skills` lists the skills
+  on for the bot; none is on until the trader turns it on, for the built-in bot
+  too. The skills toolkit and the SKILLS section come only with a skill on, and
+  a toolkit a skill brings comes and goes with it. See **Skills**.
 - **A toolkit takes its switch with it.** A bot without `websearch` runs with web
   search off, and one without `mcp` with the connectors off, so their prompt
   sections and an engine's own web tools go too.
@@ -3409,6 +3487,14 @@ which `services/whatsapp_bot_service.py` does).
   archived ones left out), and the pressed bot gets the next message, in a new
   chat. `/new` starts a new chat with the same bot, and `/stop` stops the
   answer running.
+- **On and off**: each linked app has its own switch (Agent settings, Chat
+  apps, "Answer in Telegram" or "Answer in WhatsApp", on by default; the
+  `enabled` column of `ag_channel`, set with `PATCH /channels/<kind>`
+  `{"enabled": bool}`). Off keeps the pairing: a message then starts no turn
+  and gets one line, "<bot> is paused here. Turn it back on in OpenAlgo,
+  Agent settings, Chat apps.", and an Approve or Deny pressed there answers
+  nothing, so the request waits for OpenAlgo's own page. `/stop`, `/new` and
+  `/bots` still work, and a turn already running goes on.
 - Messages from groups, and from accounts not paired, are ignored.
 - **Markdown and tables** (`services/agent/chat_markdown.py`): the agent
   writes markdown, which neither app draws. On WhatsApp it becomes WhatsApp's
@@ -3498,6 +3584,12 @@ toolkit, chat surface only).
   every minute for an hour, the reason showing on the page, then fails with
   it; one more than 12 hours late fails as missed. An order it proposes waits
   for the trader's approval like any other.
+- **Paused**: the Automations page moves a waiting check-back to `paused`, and
+  back to `pending`, each with a compare-and-set. A paused one does not start,
+  even once due; resumed, it starts on the next tick, and its lateness counts
+  from the resume (`resumed_at`), so one paused for days is not failed as
+  missed. The prompt lists it marked "paused by the trader", and it still
+  counts against the chat's and the bot's limits.
 - **Its words are not the trader's.** An API model's web search boundary and
   the earlier-messages history read only `user` rows with no `origin`, so a
   check-back's turn searches on the last message the trader typed.
@@ -3509,8 +3601,10 @@ toolkit, chat surface only).
 
 | method | path | purpose |
 | --- | --- | --- |
-| GET | `/conversations/<id>/check-backs` | the waiting ones and the failed ones, soonest first |
-| DELETE | `/conversations/<id>/check-backs/<check_back_id>` | cancel a waiting one, or clear a failed one; 404 otherwise |
+| GET | `/conversations/<id>/check-backs` | the waiting, paused and failed ones, soonest first |
+| DELETE | `/conversations/<id>/check-backs/<check_back_id>` | cancel a waiting or paused one, or clear a failed one; 404 otherwise |
+| GET | `/bots/<builtin, id or all>/check-backs` | a bot's waiting and paused ones, soonest first, for the Automations page |
+| PATCH | `/check-backs/<check_back_id>` | `{"paused": true or false}`: 409 once it started, failed or was cancelled; 404 when not the trader's |
 
 ## Watches
 
@@ -3540,6 +3634,14 @@ model running, and the bot comes back to the chat when it is met
 - **The page**: the watching ones and the ones that ended unmet sit above the
   composer with the check-backs, each with Stop (or Dismiss), read again on
   each `agent_watches` event. The opening shows as a quiet line.
+- **Paused**: the Automations page moves a watch to `paused`, and back to
+  `watching`, each with a compare-and-set (`PATCH /watches/<id>`
+  `{"paused": bool}`; `GET /bots/<builtin, id or all>/watches` lists the
+  watching and paused ones). A paused watch is not checked and does not fire,
+  and an order's update that ends it while paused is not acted on; resuming an
+  order watch settles it at once if this process saw its order end. **A paused
+  watch still expires at its `expires_at`.** It stays listed for the bot,
+  marked "paused by the trader", and counts against the limits.
 
 ### Order watches
 
@@ -3844,6 +3946,30 @@ A bot does a task on a schedule, each run in a new chat of its own
   sends only the fields that changed, so renaming a routine or editing its
   instructions keeps its exact schedule. Read again on each `agent_routines`
   event.
+- **Automations on, and Pause all**: each bot has an "Automations on" switch
+  (`ag_bot.automations_on`, on by default; the built-in bot's is the
+  `builtin_bot_automations` setting), beside the bot list on one bot's view
+  and on each bot's group on All bots, set with
+  `PATCH /bots/<builtin or id>/automations` `{"on": bool}`. All bots has Pause
+  all and Resume all (`PUT /automations/pause` `{"paused": bool}`, the
+  `automations_paused` setting, off by default). A routine runs only when its
+  own switch is on, its bot's automations are on and Pause all is off: the
+  clock, an event and a webhook call all check it, a run waiting to start
+  when one goes off fails with the reason, and Run now is refused saying the
+  automation is paused. Neither switch changes a routine's own switch.
+  Turning one back on first moves the clock past now (`due_from`), so no time
+  missed while off runs late. A switch that cannot be read starts nothing. A
+  call to a paused routine's address, whichever switch paused it, is answered
+  200 with `{"status": "paused", "message": "This automation is paused, so
+  nothing ran. Turn it on in OpenAlgo, Agent, Automations."}`, never an error
+  status, so a sender does not retry. The routine listing carries the
+  switches as `automations` (`{"paused_all", "on": {"builtin" or id: bool}}`),
+  as does `GET /bots/<all, builtin or id>/automations`; a note above the list
+  says when they hold every run, and what turns them back on.
+- **Watches and check-backs** on the page: below the automations, the price
+  and order watches still watching or paused and the check-backs still to
+  come, of the bot shown or of every bot, each with an on/off switch, Open
+  chat and Stop or Cancel (see **Check-backs** and **Watches**).
 - **Undo** (`services/agent/routine_undo.py`): a change saved on the page keeps
   the fields it replaced that a person edits (name, task and its search
   words, schedule with its trading days and repeat, event, settings, AI-run
@@ -4288,7 +4414,7 @@ route stays the one source of truth and nothing sensitive crosses the socket.
 | `agent_check_backs` | `{conversation_id}` | a check-back there is set, cancelled, started or failed | that chat's check-backs |
 | `agent_watches` | `{conversation_id}` | a watch there is set, stopped, fired or ends unmet | that chat's watches |
 | `agent_inbox` | `{}` | an item opens, is answered, dismissed or settled elsewhere, or a chat or a bot is deleted with its items | the Inbox |
-| `agent_channels` | `{}` | a chat app is paired, turned on or off, or its trading switch changes | the Chat apps settings |
+| `agent_channels` | `{}` | a chat app is paired, turned on or off, paused or resumed, or its trading switch changes | the Chat apps settings |
 | `agent_routines` | `{}` | a routine is made, changed or deleted, or a run starts, fails, is missed or skipped | every bot's routines |
 
 `services/agent/events.py` publishes them with `emit_from_any_thread`, so the

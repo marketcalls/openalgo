@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import type { BotListing, InboxAnswer, InboxItem } from '@/api/agent'
 import type { UseInboxResult } from '@/lib/agent/inbox'
-import { InboxPanel } from './Inbox'
+import { InboxPanel, skillsSettingsPath } from './Inbox'
 
 const BOTS = {
   bots: [{ id: 3, name: 'Desk' }],
@@ -243,6 +243,46 @@ describe('InboxPanel', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
 
     expect(state.dismiss).toHaveBeenCalledWith(failed)
+  })
+
+  it('offers the skills once, answered in place for the built-in bot or not now', async () => {
+    const offer = item(9, {
+      kind: 'offer',
+      bot_id: null,
+      conversation_id: null,
+      origin: 'setup',
+      subject: 'Skills are now turned on per bot',
+      text: 'Skills are now turned on per bot. Turn on OpenScript and Flow for a bot?',
+      link: '/agent?settings=skills',
+      card: {
+        offer: 'skills',
+        skills: [
+          { name: 'openscript', title: 'OpenScript' },
+          { name: 'flow-builder', title: 'Flow' },
+        ],
+      },
+    })
+    const state = inbox([offer])
+    const { onLeave } = panel(state)
+
+    await open(/Skills are now turned on per bot/)
+    expect(screen.getByRole('combobox', { name: 'Bot' })).toHaveTextContent('OpenAlgo')
+    const link = screen.getByRole('link', { name: "Open OpenAlgo's Skills settings" })
+    expect(link).toHaveAttribute('href', '/agent?settings=skills')
+    expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Turn on' }))
+    expect(state.answer).toHaveBeenCalledWith(offer, { turn_on: true, bot_id: null })
+
+    await userEvent.click(screen.getByRole('button', { name: 'Not now' }))
+    expect(state.answer).toHaveBeenLastCalledWith(offer, { turn_on: false })
+    await userEvent.click(link)
+    expect(onLeave).toHaveBeenCalled()
+  })
+
+  it("links the offer to a created bot's Skills settings", () => {
+    expect(skillsSettingsPath(3)).toBe('/agent?bot=3&settings=skills')
+    expect(skillsSettingsPath(null)).toBe('/agent?settings=skills')
   })
 
   it('says what shows up here when nothing waits', () => {

@@ -2,6 +2,8 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
+  AutomationSwitches,
+  CheckBack,
   Routine,
   RoutineBotRef,
   RoutineCalendarDay,
@@ -10,6 +12,7 @@ import type {
   RoutineScheduleWords,
   RoutineScope,
   RoutineValues,
+  Watch,
 } from '@/api/agent'
 import {
   EVERY_MARKET_MINUTE,
@@ -36,6 +39,14 @@ const server = vi.hoisted(() => ({
   calendars: [] as Array<[RoutineBotRef, string, number]>,
   calendar: [] as RoutineCalendarDay[],
   previewed: [] as Array<Partial<RoutineSchedule> | RoutineScheduleWords>,
+  switches: { paused_all: false, on: {} } as AutomationSwitches,
+  botSwitched: [] as Array<[RoutineBotRef, boolean]>,
+  pausedAll: [] as boolean[],
+  watches: [] as Watch[],
+  checkBacks: [] as CheckBack[],
+  watchPaused: [] as Array<[number, boolean]>,
+  checkBackPaused: [] as Array<[number, boolean]>,
+  watchCancelled: [] as Array<[number, number]>,
 }))
 
 vi.mock('@/api/agent', async (importOriginal) => ({
@@ -75,6 +86,35 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     server.previewed.push(schedule)
     return WEEKDAYS_PREVIEW
   },
+  getAutomationSwitches: async () => server.switches,
+  setBotAutomations: async (bot: RoutineBotRef, on: boolean) => {
+    server.botSwitched.push([bot, on])
+    server.switches = { ...server.switches, on: { ...server.switches.on, [String(bot)]: on } }
+  },
+  setAutomationsPaused: async (paused: boolean) => {
+    server.pausedAll.push(paused)
+    server.switches = { ...server.switches, paused_all: paused }
+  },
+  listBotWatches: async () => server.watches,
+  listBotCheckBacks: async () => server.checkBacks,
+  setWatchPaused: async (id: number, paused: boolean) => {
+    server.watchPaused.push([id, paused])
+    server.watches = server.watches.map((each) =>
+      each.id === id ? { ...each, status: paused ? 'paused' : 'watching' } : each
+    )
+    return server.watches.find((each) => each.id === id)
+  },
+  setCheckBackPaused: async (id: number, paused: boolean) => {
+    server.checkBackPaused.push([id, paused])
+    server.checkBacks = server.checkBacks.map((each) =>
+      each.id === id ? { ...each, status: paused ? 'paused' : 'pending' } : each
+    )
+    return server.checkBacks.find((each) => each.id === id)
+  },
+  cancelWatch: async (conversationId: number, id: number) => {
+    server.watchCancelled.push([conversationId, id])
+    server.watches = server.watches.filter((each) => each.id !== id)
+  },
 }))
 
 const BOTS = [
@@ -104,6 +144,14 @@ beforeEach(() => {
   server.calendars = []
   server.calendar = []
   server.previewed = []
+  server.switches = { paused_all: false, on: {} }
+  server.botSwitched = []
+  server.pausedAll = []
+  server.watches = []
+  server.checkBacks = []
+  server.watchPaused = []
+  server.checkBackPaused = []
+  server.watchCancelled = []
 })
 
 afterEach(() => {
@@ -644,5 +692,137 @@ describe("An automation's row menu", () => {
 
     expect(await screen.findByRole('menuitem', { name: 'Run now' })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: /Pause|Resume/ })).toBeNull()
+  })
+})
+
+function watch(id: number, values: Partial<Watch> = {}): Watch {
+  return {
+    id,
+    conversation_id: 41,
+    bot_id: 7,
+    symbol: 'NIFTY',
+    exchange: 'NSE_INDEX',
+    condition: 'above',
+    level: 24450,
+    orderid: null,
+    note: 'Check the straddle',
+    status: 'watching',
+    set_price: 24380,
+    last_price: null,
+    expires_at: '2026-12-14T04:30:00+00:00',
+    created_at: '2026-12-07T04:30:00+00:00',
+    ...values,
+  }
+}
+
+function checkBack(id: number, values: Partial<CheckBack> = {}): CheckBack {
+  return {
+    id,
+    conversation_id: 42,
+    bot_id: 7,
+    note: 'Has NIFTY held 24000?',
+    due_at: '2026-12-07T05:00:00+00:00',
+    status: 'pending',
+    outcome: null,
+    created_at: '2026-12-07T04:30:00+00:00',
+    ...values,
+  }
+}
+
+describe('Switching automations off', () => {
+  it("turns a bot's automations off, and says none of them runs until it is back on", async () => {
+    server.routines = [routine(1)]
+    const user = userEvent.setup()
+    renderPage()
+
+    const on = await screen.findByRole('switch', { name: 'Options desk: Automations on' })
+    expect(on).toBeChecked()
+    await user.click(on)
+
+    expect(server.botSwitched).toEqual([[7, false]])
+    expect(
+      await screen.findByText(/Options desk's automations are off, so none of them runs/)
+    ).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: 'Options desk: Automations on' })).not.toBeChecked()
+    expect(server.updated).toEqual([])
+  })
+
+  it('pauses every bot from All bots, says so, and resumes them', async () => {
+    server.routines = [routine(1, { bot_id: 9 }), routine(2, { bot_id: null })]
+    const user = userEvent.setup()
+    renderScope('all')
+
+    await user.click(await screen.findByRole('button', { name: 'Pause all' }))
+
+    expect(server.pausedAll).toEqual([true])
+    expect(
+      await screen.findByText(/Pause all is on, so no automation of any bot runs/)
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Resume all' }))
+    expect(server.pausedAll).toEqual([true, false])
+    await waitFor(() => expect(screen.queryByText(/Pause all is on/)).toBeNull())
+  })
+
+  it("gives each bot's group in All bots its own switch", async () => {
+    server.routines = [routine(1, { bot_id: 9 }), routine(2, { bot_id: null })]
+    server.switches = { paused_all: false, on: { builtin: true, '9': false } }
+    const user = userEvent.setup()
+    renderScope('all')
+
+    const moss = await screen.findByRole('switch', { name: 'mossbot: Automations on' })
+    expect(moss).not.toBeChecked()
+    expect(screen.getByRole('switch', { name: 'OpenAlgo: Automations on' })).toBeChecked()
+    await user.click(moss)
+
+    expect(server.botSwitched).toEqual([[9, true]])
+  })
+})
+
+describe('Watches and check-backs on the Automations page', () => {
+  it('pauses a watch and resumes a check-back, each with its own switch', async () => {
+    server.watches = [watch(3)]
+    server.checkBacks = [checkBack(4, { status: 'paused' })]
+    const user = userEvent.setup()
+    renderPage()
+
+    const list = await screen.findByRole('list', { name: 'Watches and check-backs' })
+    const [watchRow, checkBackRow] = within(list).getAllByRole('listitem')
+    expect(watchRow).toHaveTextContent('NIFTY at or above 24,450.00')
+    expect(checkBackRow).toHaveTextContent('Paused: does not start, even once due at')
+    const watching = within(watchRow as HTMLElement).getByRole('switch')
+    expect(watching).toBeChecked()
+    await user.click(watching)
+    await user.click(within(checkBackRow as HTMLElement).getByRole('switch'))
+
+    expect(server.watchPaused).toEqual([[3, true]])
+    expect(server.checkBackPaused).toEqual([[4, false]])
+    await waitFor(() =>
+      expect(within(list).getAllByRole('listitem')[0]).toHaveTextContent(
+        'Paused: not checked. Still ends at'
+      )
+    )
+  })
+
+  it('stops a watch and opens its chat', async () => {
+    server.watches = [watch(3)]
+    const onOpenChat = vi.fn()
+    const user = userEvent.setup()
+    renderPage(onOpenChat)
+
+    await user.click(await screen.findByRole('button', { name: 'Open chat' }))
+    await user.click(screen.getByRole('button', { name: 'Stop watching: Check the straddle' }))
+
+    expect(onOpenChat).toHaveBeenCalledWith(41)
+    expect(server.watchCancelled).toEqual([[41, 3]])
+    await waitFor(() =>
+      expect(screen.queryByRole('list', { name: 'Watches and check-backs' })).toBeNull()
+    )
+  })
+
+  it("names each watch's bot when every bot shows", async () => {
+    server.watches = [watch(3, { bot_id: null })]
+    renderScope('all')
+
+    expect(await screen.findByText('OpenAlgo: NIFTY at or above 24,450.00')).toBeInTheDocument()
   })
 })

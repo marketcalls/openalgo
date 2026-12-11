@@ -24,6 +24,17 @@ cannot read it.
 
 Voice is deliberately absent from both entries. Authoring a script or a workflow
 is a typing job, for the reason ``CHAT_ONLY`` gives in the tool registry.
+
+On and off
+----------
+
+Every skill is off for every bot until the trader turns it on in that bot's
+Skills settings (``services.agent.bots.Bot.skills``). An off skill is not in the
+prompt and cannot be read; a run with none on is not offered the skills
+toolkit. A skill may bring toolkits of its own (:attr:`SkillSpec.toolkits`):
+turning it on offers them to that bot, and turning it off takes them away
+unless the bot's own toolkit list names them. Security invariant: a skill never
+brings the order tools; ``may_trade`` alone decides those.
 """
 
 from __future__ import annotations
@@ -31,6 +42,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from services.agent.tools import SURFACE_CHART, SURFACE_CHAT
+
+#: The toolkit holding the order tools, which no skill may bring.
+ORDERS_TOOLKIT = "orders"
 
 #: Folders, relative to the skill folder, that hold reference pages. Both
 #: spellings exist in this repository: the CI generators write ``reference/``
@@ -57,6 +71,10 @@ class SkillSpec:
         reference_dirs: Folders inside the skill folder whose files the model
             may read with ``get_skill_reference``.
         reference_suffixes: File types those folders may serve.
+        title: How the Skills settings name it.
+        toolkits: The toolkit keys the skill brings: a bot with the skill on
+            is offered them, whatever its own toolkit list says. Never the
+            order toolkit.
     """
 
     name: str
@@ -65,6 +83,17 @@ class SkillSpec:
     agent_notes: str
     reference_dirs: tuple[str, ...] = DEFAULT_REFERENCE_DIRS
     reference_suffixes: tuple[str, ...] = DEFAULT_REFERENCE_SUFFIXES
+    title: str = ""
+    toolkits: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        """Refuse a skill that would bring the order tools.
+
+        Raises:
+            ValueError: :attr:`toolkits` names the order toolkit.
+        """
+        if ORDERS_TOOLKIT in self.toolkits:
+            raise ValueError(f"Skill {self.name!r} may not bring the order tools")
 
     def offered_on(self, surface: str) -> bool:
         """Report whether this skill is offered on a surface.
@@ -82,6 +111,7 @@ class SkillSpec:
 SKILLS: tuple[SkillSpec, ...] = (
     SkillSpec(
         name="openscript",
+        title="OpenScript",
         folder=".claude/skills/openscript",
         # Chat and the chart panel: a study is written beside the chart it
         # plots on as often as on the conversation page.
@@ -101,6 +131,7 @@ SKILLS: tuple[SkillSpec, ...] = (
     ),
     SkillSpec(
         name="flow-builder",
+        title="Flow",
         folder=".claude/skills/flow-builder",
         # Chat only, matching the Flow toolkit it hands off to.
         surfaces=frozenset({SURFACE_CHAT}),
@@ -142,3 +173,20 @@ def find_skill(name: str, surface: str) -> SkillSpec | None:
         if spec.name.lower() == wanted:
             return spec
     return None
+
+
+def builtin_names() -> frozenset[str]:
+    """The names of the skills that ship with OpenAlgo."""
+    return frozenset(spec.name for spec in SKILLS)
+
+
+def brought_toolkits() -> frozenset[str]:
+    """Every toolkit some skill brings: offered only with that skill on, or by name."""
+    return frozenset(key for spec in SKILLS for key in spec.toolkits)
+
+
+def toolkits_of(names: frozenset[str], surface: str) -> frozenset[str]:
+    """The toolkits the skills ``names`` bring on ``surface``."""
+    return frozenset(
+        key for spec in skills_for_surface(surface) if spec.name in names for key in spec.toolkits
+    )

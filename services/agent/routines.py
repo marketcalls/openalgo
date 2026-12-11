@@ -25,6 +25,8 @@ from datetime import UTC, date, datetime, timedelta
 from functools import cache
 from typing import Any
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from database import agent_db
 from services.agent import (
     events,
@@ -57,6 +59,8 @@ INTERRUPTED = "OpenAlgo stopped while starting this run."
 BUSY = "Skipped: the run before it was still answering."
 STILL_GOING = "Skipped: the run before it was still running."
 STILL_RUNNING = "The run before is still answering: wait for it to finish, then run it again."
+PAUSED = "This automation is paused, so nothing ran. Turn it on in OpenAlgo, Agent, Automations."
+SWITCH_UNREAD = "Could not read whether automations are paused, so nothing ran. Try again."
 CHECK_WAITS = (
     "A check never trades on its own: the orders of the turn it wakes wait for your approval."
 )
@@ -611,8 +615,9 @@ def run_now(
 
     A webhook or event routine's run is a test: its opening says nothing
     came, and asks the bot not to touch any order. It is refused while a run
-    of the routine is starting or answering, and the daily limit on AI runs
-    neither holds it back nor counts it.
+    of the routine is starting or answering, or while its bot's automations
+    are off or Pause all is on; the daily limit on AI runs neither holds it
+    back nor counts it.
 
     Returns:
         ``(outcome, error)``: :data:`agent_db.ROUTINE_NOT_FOUND` for no such routine.
@@ -620,6 +625,14 @@ def run_now(
     routine = agent_db.get_routine(routine_id, user_id)
     if routine is None:
         return None, agent_db.ROUTINE_NOT_FOUND
+    try:
+        switched_on = agent_db.automations_on_now(routine["bot_id"])
+    except SQLAlchemyError:
+        agent_db.db_session.rollback()
+        logger.exception("Could not read the automation switches")
+        return None, SWITCH_UNREAD
+    if not switched_on:
+        return None, PAUSED
     if _running(routine_id, user_id):
         return None, STILL_RUNNING
     now = utcnow()

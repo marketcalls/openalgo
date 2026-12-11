@@ -52,6 +52,7 @@ BUSY = "Your bot is still answering. Wait for its answer, or send /stop to stop 
 NOT_CONNECTED = "OpenAlgo is still starting. Send it again in a moment."
 NO_ANSWER = "The bot ended without an answer."
 FAILED = "OpenAlgo could not answer this message. Try again in a moment."
+PAUSED_HERE = "{bot} is paused here. Turn it back on in OpenAlgo, Agent settings, Chat apps."
 ASKS = "Your bot asks to:\n{what}\n\nApprove it?"
 LACKS = (
     "Your bot asks to:\n{what}\n\nIt lacks {missing}, so it cannot be approved. "
@@ -107,6 +108,23 @@ class Turn:
     user_id: str
     conversation_id: int
     trading: bool
+
+
+@dataclass(frozen=True)
+class _Paused:
+    """A pairing switched off: whose, and the bot it points at."""
+
+    user_id: str
+    bot_id: int | None
+
+
+def paused_here(bot_name: str) -> str:
+    """The one line a message to a pairing switched off gets."""
+    return PAUSED_HERE.format(bot=bot_name)
+
+
+def _answers(link: dict[str, Any]) -> bool:
+    return link.get("enabled") is True
 
 
 @dataclass
@@ -470,8 +488,8 @@ def follow(followed: FollowedTurn, messenger: Messenger, turn: Turn) -> None:
 _pointing = threading.Lock()
 
 
-def _turn_of(account: ChannelAccount, words: str) -> Turn | None:
-    """The paired account's turn; None when it is not paired.
+def _turn_of(account: ChannelAccount, words: str) -> Turn | _Paused | None:
+    """The paired account's turn; None when it is not paired, :class:`_Paused` when it is off.
 
     One message at a time reads the pairing and opens its chat, so messages
     sent at once all go to the one chat the first of them opened.
@@ -480,6 +498,8 @@ def _turn_of(account: ChannelAccount, words: str) -> Turn | None:
         link = agent_db.channel_link(account.kind, account.external_id, account.chat_id)
         if link is None:
             return None
+        if not _answers(link):
+            return _Paused(str(link["user_id"]), link.get("bot_id"))
         return Turn(str(link["user_id"]), chat_for(link, words), bool(link.get("trading")))
 
 
@@ -519,6 +539,9 @@ def answer(account: ChannelAccount, words: str, messenger: Messenger) -> None:
     try:
         turn = _turn_of(account, words)
         if turn is None:
+            return
+        if isinstance(turn, _Paused):
+            messenger.say(paused_here(_name_of(turn.bot_id, turn.user_id)))
             return
         with _starting_in(turn.conversation_id) as mine:
             followed = (
@@ -561,8 +584,11 @@ def decide(link: dict[str, Any], token: str, approve: bool, messenger: Messenger
     """Answer the call a pressed button names: what to show in place of its buttons.
 
     An engine request is answered at once, and the turn already followed goes
-    on. A paused API run is resumed, and followed to its answer.
+    on. A paused API run is resumed, and followed to its answer. A pairing
+    switched off answers nothing, so its request waits for OpenAlgo's own page.
     """
+    if not _answers(link):
+        return paused_here(_name_of(link.get("bot_id"), str(link["user_id"])))
     waiting = channel_approvals.take(token, str(link["user_id"]))
     if waiting is None or (approve and not waiting.can_approve):
         return ENDED

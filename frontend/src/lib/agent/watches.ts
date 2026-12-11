@@ -25,6 +25,10 @@ export function watchCondition(watch: Watch): string {
 
 /** The words before a watch's note in the strip, for each kind and whether it ended unmet. */
 export function watchLead(watch: Watch, botName: string): string {
+  if (watch.status === 'paused') {
+    const what = watch.orderid === null ? watchCondition(watch) : `order ${watch.orderid}`
+    return `Paused, not checked until resumed on the Automations page: ${what}: `
+  }
   const ended = watch.status === 'expired'
   if (watch.orderid !== null) {
     return ended

@@ -95,11 +95,21 @@ CHART_ONLY: frozenset[str] = frozenset({SURFACE_CHART})
 CAPABILITY_TRADING = "trading_enabled"
 CAPABILITY_WEB_SEARCH = "web_search_enabled"
 CAPABILITY_MCP = "mcp_enabled"
+#: The run has a skill on that its surface offers: ``ToolContext.skills`` is not empty.
+CAPABILITY_SKILLS = "skills"
+#: Its surface offers a skill that is off for the run's bot: ``ToolContext.skills_off``.
+CAPABILITY_SKILLS_OFF = "skills_off"
 
 #: Every capability a spec may name. Validated on the spec so a typo is a build
 #: error rather than a gate that is silently always open.
 CAPABILITIES: frozenset[str] = frozenset(
-    {CAPABILITY_TRADING, CAPABILITY_WEB_SEARCH, CAPABILITY_MCP}
+    {
+        CAPABILITY_TRADING,
+        CAPABILITY_WEB_SEARCH,
+        CAPABILITY_MCP,
+        CAPABILITY_SKILLS,
+        CAPABILITY_SKILLS_OFF,
+    }
 )
 
 __all__ = [
@@ -195,6 +205,12 @@ class ToolContext:
             it may write its own standing instructions.
         turn_origin: Who started this turn when the trader did not:
             ``check_back`` or ``routine``. None for a turn the trader asked for.
+        skills: The skills on for this run's bot that its surface offers.
+            Empty withholds the skills toolkit and the skills prompt section.
+        skill_toolkits: The toolkits those skills bring, offered whatever
+            :attr:`toolkits` says.
+        skills_off: The skills its surface offers that are off for this
+            run's bot, ``(name, title)`` each, so it can say which to turn on.
     """
 
     api_key: str
@@ -215,6 +231,9 @@ class ToolContext:
     bot_id: int | None = None
     bot_setup: bool = False
     turn_origin: str | None = None
+    skills: frozenset[str] = frozenset()
+    skill_toolkits: frozenset[str] = frozenset()
+    skills_off: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self) -> None:
         """Normalise the surface and reject a context with no API key."""
@@ -636,8 +655,19 @@ TOOLKITS: list[ToolkitSpec] = [
         # loudly instead of being listed in a prompt whose tools cannot read it.
         # Not voice: authoring is a typing job, for the reason CHAT_ONLY gives.
         surfaces=frozenset({SURFACE_CHAT, SURFACE_CHART}),
+        requires=frozenset({CAPABILITY_SKILLS}),
         order=58,
-        description="Read a skill's authoring instructions and reference pages, live from disk.",
+        description="Read the instructions and reference pages of the skills turned on.",
+    ),
+    ToolkitSpec(
+        key="skill_card",
+        engines=True,
+        module="services.agent.tools.skill_card",
+        attr="SkillCardToolkit",
+        surfaces=frozenset({SURFACE_CHAT, SURFACE_CHART}),
+        requires=frozenset({CAPABILITY_SKILLS_OFF}),
+        order=59,
+        description="Show a button to a bot's Skills settings when a skill it needs is off.",
     ),
     ToolkitSpec(
         key="openscript_gen",
@@ -869,15 +899,34 @@ def select_specs(context: Any, *, only: Collection[str] | None = None) -> list[T
         )
         return []
     allowed = getattr(context, "toolkits", None)
+    from services.agent.skills.registry import brought_toolkits
+
+    brought = getattr(context, "skill_toolkits", frozenset())
     selected = [
         spec
         for spec in TOOLKITS
         if spec.matches(context)
         and (only is None or spec.key in only)
-        and (allowed is None or spec.key in allowed)
+        and _allowed(spec.key, allowed, brought, brought_toolkits())
     ]
     selected.sort(key=lambda spec: (spec.order, spec.key))
     return selected
+
+
+def _allowed(
+    key: str,
+    allowed: Collection[str] | None,
+    brought: Collection[str],
+    skill_owned: Collection[str],
+) -> bool:
+    """Whether a run's bot may use toolkit ``key``: a toolkit a skill brings comes
+    with that skill on, or when the bot's own list names it; any other comes
+    with a list that names it, or with no list at all."""
+    if key in brought:
+        return True
+    if key in skill_owned:
+        return allowed is not None and key in allowed
+    return allowed is None or key in allowed
 
 
 def agno_available() -> bool:

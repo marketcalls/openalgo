@@ -114,7 +114,7 @@ import { hydrateCompaction, hydrateMessages } from '@/lib/agent/hydrate'
 import { BUILTIN_COLOR, freeColor } from '@/lib/agent/mascot/palette'
 import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
 import type { MemoryBot } from '@/lib/agent/memory'
-import type { PanelView } from '@/lib/agent/panelPages'
+import { type PanelView, viewForSettings } from '@/lib/agent/panelPages'
 import { offersSetup } from '@/lib/agent/setup'
 import { useAnsweredElsewhere } from '@/lib/agent/storedThread'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
@@ -159,7 +159,9 @@ export default function AgentChat() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const routeId = idFrom(useParams().conversationId)
-  const routeBot = idFrom(useSearchParams()[0].get('bot'))
+  const [searchParams, setSearchParams] = useSearchParams()
+  const routeBot = idFrom(searchParams.get('bot'))
+  const routeSettings = searchParams.get('settings')
   /** The bot of the chat on screen, or of the new chat about to open; null is the built-in bot. */
   const [botId, setBotId] = useState<number | null>(routeBot)
   /** The chat's own model, or the one picked for a new chat; null follows its bot. */
@@ -748,6 +750,24 @@ export default function AgentChat() {
   useEffect(() => {
     followRoute(routeId, routeBot)
   }, [routeId, routeBot])
+
+  /** A settings card's address opens the bot's panel at that switch, then leaves the address. */
+  const openSettings = useEffectEvent((value: string) => {
+    const view = viewForSettings(value)
+    if (view !== null) setPanel({ botId: routeBot ?? botId, ...view })
+    setSearchParams(
+      (current) => {
+        const next = new URLSearchParams(current)
+        next.delete('settings')
+        return next
+      },
+      { replace: true }
+    )
+  })
+
+  useEffect(() => {
+    if (routeSettings !== null) openSettings(routeSettings)
+  }, [routeSettings])
 
   // A new chat's first answer gives it an id; the address takes it without a
   // second history entry.

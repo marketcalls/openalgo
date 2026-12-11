@@ -14,6 +14,14 @@ import { sectionPath } from '@/components/agent/config/sections'
 import { QuestionCard } from '@/components/agent/QuestionCard'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import {
   Sheet,
   SheetContent,
@@ -40,6 +48,7 @@ const KIND_LABELS: Record<InboxItem['kind'], string> = {
   sign_in: 'Sign in',
   failed: 'Could not run',
   engine: 'Engine off',
+  offer: 'Skills',
 }
 
 const ENGINES_PAGE = sectionPath('engines')
@@ -173,6 +182,7 @@ export function InboxPanel({ inbox, bots, busy, onOpenChat, onLeave }: InboxPane
         <InboxReading
           key={opened.id}
           item={opened}
+          bots={bots}
           sender={senderOf(opened, bots)}
           busy={busy}
           sending={inbox.answering === opened.id}
@@ -258,6 +268,7 @@ function InboxRow({
 
 interface InboxReadingProps {
   item: InboxItem
+  bots: BotListing
   sender: string
   busy?: boolean
   sending: boolean
@@ -270,6 +281,7 @@ interface InboxReadingProps {
 
 function InboxReading({
   item,
+  bots,
   sender,
   busy,
   sending,
@@ -302,6 +314,14 @@ function InboxReading({
           <ApprovalAnswer item={item} sending={sending} onAnswer={onAnswer} />
         ) : item.kind === 'question' ? (
           <QuestionAnswer item={item} sending={sending} onAnswer={onAnswer} />
+        ) : item.kind === 'offer' ? (
+          <SkillsOffer
+            item={item}
+            bots={bots}
+            sending={sending}
+            onAnswer={onAnswer}
+            onLeave={onLeave}
+          />
         ) : (
           <>
             <p className="text-sm whitespace-pre-wrap">{item.text}</p>
@@ -403,6 +423,92 @@ function ApprovalAnswer({
         >
           Reject
         </Button>
+      </div>
+    </div>
+  )
+}
+
+/** The address of a bot's Skills settings; null is the built-in bot. */
+export function skillsSettingsPath(botId: number | null): string {
+  return botId === null ? '/agent?settings=skills' : `/agent?bot=${botId}&settings=skills`
+}
+
+const BUILTIN_CHOICE = 'builtin'
+
+function SkillsOffer({
+  item,
+  bots,
+  sending,
+  onAnswer,
+  onLeave,
+}: {
+  item: InboxItem
+  bots: BotListing
+  sending: boolean
+  onAnswer: (answer: InboxAnswer) => Promise<void>
+  onLeave?: () => void
+}) {
+  const [choice, setChoice] = useState(BUILTIN_CHOICE)
+  const choices = [
+    { value: BUILTIN_CHOICE, name: bots.builtin.name },
+    ...bots.bots
+      .filter((bot) => !bot.archived)
+      .map((bot) => ({ value: String(bot.id), name: bot.name })),
+  ]
+  const botId = choice === BUILTIN_CHOICE ? null : Number(choice)
+  const chosen = choices.find((entry) => entry.value === choice)?.name ?? bots.builtin.name
+  const skills = item.card.skills ?? []
+  return (
+    <div className="space-y-3">
+      <p className="text-sm whitespace-pre-wrap">{item.text}</p>
+      {skills.length > 0 ? (
+        <p className="text-xs text-muted-foreground">
+          {skills.map((skill) => skill.title).join(' and ')} stay off for every other bot, and each
+          skill on adds to every message that bot gets.
+        </p>
+      ) : null}
+      <div className="space-y-1">
+        <Label htmlFor={`offer-bot-${item.id}`} className="text-xs">
+          Bot
+        </Label>
+        <Select value={choice} onValueChange={setChoice} disabled={sending}>
+          <SelectTrigger id={`offer-bot-${item.id}`} size="sm" className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {choices.map((entry) => (
+              <SelectItem key={entry.value} value={entry.value}>
+                {entry.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          size="sm"
+          disabled={sending}
+          onClick={() => void onAnswer({ turn_on: true, bot_id: botId })}
+        >
+          Turn on
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={sending}
+          onClick={() => void onAnswer({ turn_on: false })}
+        >
+          Not now
+        </Button>
+        <Link
+          to={skillsSettingsPath(botId)}
+          onClick={onLeave}
+          className="text-xs font-medium underline underline-offset-4"
+        >
+          Open {chosen}'s Skills settings
+        </Link>
       </div>
     </div>
   )

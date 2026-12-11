@@ -6,6 +6,10 @@ the default model with every tool, as a chat did before bots, and its trading
 follows the request and the operator's switch. A bot's own row narrows a run and never widens it: its
 toolkits and connectors are an allow-list over what the run would otherwise
 get, and ``may_trade`` can only take the order tools away.
+
+Skills are the other way round: none is on until the trader turns it on for a
+bot, the built-in bot included (its switches are a setting, as its name is).
+A skill on adds its guidance and the toolkits it brings, never the order tools.
 """
 
 from __future__ import annotations
@@ -34,6 +38,8 @@ SECTION_KEY = "bot"
 WEB_TOOLKIT = "websearch"
 MCP_TOOLKIT = "mcp"
 ORDERS_TOOLKIT = "orders"
+SKILLS_TOOLKIT = "skills"
+SKILL_CARD_TOOLKIT = "skill_card"
 
 
 @dataclass(frozen=True)
@@ -50,6 +56,7 @@ class Bot:
         toolkits: The toolkit keys it may use, None for every one. The order
             toolkit is never listed: ``may_trade`` alone decides it.
         connectors: The connector keys it may reach, None for every enabled one.
+        skills: The skills turned on for it; empty for none.
         may_trade: Whether its runs may be offered the order tools at all.
         paper: Whether its orders and account reads go to the sandbox, whatever
             the platform's mode.
@@ -64,6 +71,7 @@ class Bot:
     reasoning_effort: str | None = None
     toolkits: frozenset[str] | None = None
     connectors: frozenset[str] | None = None
+    skills: frozenset[str] = frozenset()
     may_trade: bool = True
     paper: bool = False
     archived: bool = False
@@ -91,6 +99,7 @@ def from_row(row: Mapping[str, Any]) -> Bot:
         reasoning_effort=row.get("reasoning_effort"),
         toolkits=_keys(row.get("toolkits")),
         connectors=_keys(row.get("connectors")),
+        skills=_keys(row.get("skills")) or frozenset(),
         may_trade=bool(row.get("may_trade")),
         paper=bool(row.get("paper")),
         archived=bool(row.get("archived")),
@@ -103,8 +112,30 @@ def builtin_name() -> str:
 
 
 def builtin() -> Bot:
-    """The built-in bot, under its current name."""
-    return replace(BUILTIN, name=builtin_name())
+    """The built-in bot, under its current name and with its skills."""
+    return replace(BUILTIN, name=builtin_name(), skills=frozenset(agent_db.builtin_bot_skills()))
+
+
+def set_skills(bot_id: int | None, user_id: str, names: Any) -> frozenset[str]:
+    """Turn on exactly the skills ``names`` for a bot, None for the built-in bot.
+
+    Raises:
+        ValueError: ``names`` is not a list of skills that exist, or the
+            switches could not be stored. The message says which.
+    """
+    checked_names = frozenset(_skill_names({"skills": names}))
+    if bot_id is None:
+        if not agent_db.set_builtin_bot_skills(sorted(checked_names)):
+            raise ValueError("Could not save the built-in bot's skills")
+        return checked_names
+    from services.agent import bot_history
+
+    updated, message = agent_db.update_bot(
+        bot_id, user_id, {"skills": sorted(checked_names)}, journal=bot_history.changes
+    )
+    if updated is None:
+        raise ValueError(message or "Could not save the bot's skills")
+    return checked_names
 
 
 def rename_builtin(name: Any) -> str:
@@ -181,15 +212,26 @@ def scoped(context: ToolContext, bot: Bot) -> ToolContext:
     their prompt sections and an engine's own web tools out of the run. A paper
     bot's run is a paper run, and never the other way round.
     """
+    from services.agent.skills import catalog
+
+    skills = catalog.for_run(bot.skills, context.surface)
+    brought = (
+        skills.toolkits
+        | ({SKILLS_TOOLKIT} if skills.on else frozenset())
+        | ({SKILL_CARD_TOOLKIT} if skills.off else frozenset())
+    )
     return replace(
         context,
         paper=context.paper or bot.paper,
         trading_enabled=context.trading_enabled and bot.may_trade,
         web_search_enabled=context.web_search_enabled and may_use(bot, WEB_TOOLKIT),
         mcp_enabled=context.mcp_enabled and may_use(bot, MCP_TOOLKIT),
-        toolkits=bot.toolkits | {ORDERS_TOOLKIT} if bot.toolkits is not None else None,
+        toolkits=bot.toolkits | {ORDERS_TOOLKIT} | brought if bot.toolkits is not None else None,
         connectors=bot.connectors,
         bot_id=bot.id,
+        skills=skills.on,
+        skill_toolkits=brought,
+        skills_off=skills.off,
     )
 
 
@@ -229,13 +271,38 @@ def section(bot: Bot) -> prompts.PromptSection:
     )
 
 
+#: Toolkits a bot's Tools page does not list: the order tools are ``may_trade``'s, and
+#: the skill tools come with a skill turned on.
+NOT_CHOSEN = frozenset({ORDERS_TOOLKIT, SKILLS_TOOLKIT, SKILL_CARD_TOOLKIT})
+
+
 def toolkit_choices() -> dict[str, str]:
     """The toolkits a chat bot can be given, key to description, in registry order."""
     return {
         spec.key: spec.description
         for spec in agent_tools.registered_specs()
-        if agent_tools.SURFACE_CHAT in spec.surfaces and spec.key != ORDERS_TOOLKIT
+        if agent_tools.SURFACE_CHAT in spec.surfaces and spec.key not in NOT_CHOSEN
     }
+
+
+def _toolkit_keys(values: Mapping[str, Any]) -> list[str] | None:
+    known = frozenset(toolkit_choices()) | {SKILLS_TOOLKIT}
+    return _key_list(values, "toolkits", known)
+
+
+def _skill_names(values: Mapping[str, Any]) -> list[str]:
+    """The skills a request turns on: a list of names that exist; null is none."""
+    from services.agent.skills import catalog
+
+    raw = values.get("skills")
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
+        raise ValueError("skills must be a list of skill names")
+    unknown = sorted(set(raw) - catalog.known_names())
+    if unknown:
+        raise ValueError(f"skills names what does not exist: {', '.join(unknown)}")
+    return sorted(set(raw))
 
 
 def _text(values: Mapping[str, Any], field: str, limit: int, *, required: bool) -> str | None:
@@ -336,6 +403,13 @@ def _flag(values: Mapping[str, Any], field: str) -> bool:
     return value
 
 
+def _on_unless_off(values: Mapping[str, Any], field: str) -> bool:
+    value = values.get(field, True)
+    if not isinstance(value, bool):
+        raise ValueError(f"{field} must be true or false")
+    return value
+
+
 def _position(values: Mapping[str, Any]) -> int:
     position = values.get("position", 0)
     if isinstance(position, bool) or not isinstance(position, int):
@@ -354,11 +428,13 @@ _CHECKS: dict[str, Callable[[Mapping[str, Any]], Any]] = {
     "shape": _shape,
     "model_id": lambda values: checked_model(values.get("model_id")),
     "reasoning_effort": _effort,
-    "toolkits": lambda values: _key_list(values, "toolkits", frozenset(toolkit_choices())),
+    "toolkits": _toolkit_keys,
     "connectors": _connectors,
+    "skills": _skill_names,
     "may_trade": lambda values: _flag(values, "may_trade"),
     "paper": lambda values: _flag(values, "paper"),
     "archived": lambda values: _flag(values, "archived"),
+    "automations_on": lambda values: _on_unless_off(values, "automations_on"),
     "position": _position,
 }
 
