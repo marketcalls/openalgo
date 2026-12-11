@@ -80,10 +80,7 @@ import difflib
 import json
 import re
 from collections.abc import Mapping, Sequence
-from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
-
-from agno.exceptions import RetryAgentRun
 
 from services import history_service
 from services.agent.prompts import wrap_tool_result
@@ -95,11 +92,11 @@ from services.agent.tools.base import (
     json_safe,
 )
 from services.agent.tools.market import (
-    IST,
     BrokerIntervals,
     candle_columns,
     chart_bars,
     daily_interval,
+    epoch_seconds,
     history_range,
     normalise_pair,
     normalise_source,
@@ -116,6 +113,7 @@ from services.agent.tools.options import (
     normalise_int,
     normalise_symbol,
 )
+from services.agent.tools.price_reference import DailyReader, last_sessions, reference_close
 from services.agent.viz_sink import emit, no_sink_message, sink_of
 from services.gex_service import get_gex_data
 from services.intervals_service import get_intervals
@@ -469,18 +467,8 @@ def _overlay_label(indicator: Mapping[str, Any]) -> str:
     return f"{indicator['id']}({length})" if length else str(indicator["id"])
 
 
-#: An intraday interval: seconds, minutes or hours, such as ``5m`` or ``1h``.
-_INTRADAY = re.compile(r"\d+[smh]")
-
-#: Calendar days searched back for the session before a chart's last one.
-_PREVIOUS_SESSION_DAYS = 10
-
-REFERENCE_PREVIOUS_CLOSE = "previous_close"
-REFERENCE_FIRST_BAR = "first_bar"
-
-
-def _bar_date(bar: Mapping[str, Any]) -> date:
-    return datetime.fromtimestamp(float(bar["time"]), IST).date()
+#: Most trading sessions ``sessions`` may keep.
+MAX_CHART_SESSIONS = 60
 
 
 def _chart_type(value: Any) -> str:
@@ -776,6 +764,7 @@ class VizToolkit(OpenAlgoToolkit):
         chart_type: str = DEFAULT_CHART_TYPE,
         indicators: list[str | dict] | str | None = None,
         source: str = "api",
+        sessions: int | None = None,
     ) -> str:
         """Draw a price chart of one instrument in the conversation.
 
@@ -825,6 +814,12 @@ class VizToolkit(OpenAlgoToolkit):
             source: Where the candles come from. ``api`` (the default) asks the
                 broker. ``db`` reads the local Historify store, which only holds
                 what the operator has already downloaded.
+            sessions: Keep only the last this many trading sessions of what
+                the range returned, 1 to 60. For the latest day whatever the
+                calendar, ask for the last week of dates with ``sessions`` 1:
+                a Monday before the open or the day after a holiday still
+                shows the last session that traded. Leave it out to draw the
+                whole range.
 
         Returns:
             One line confirming what was drawn, with the range summary. The
@@ -843,6 +838,11 @@ class VizToolkit(OpenAlgoToolkit):
         start, end = history_range(interval, start_date, end_date)
         shape = _chart_type(chart_type)
         overlays = normalise_indicators(indicators)
+        kept_sessions = (
+            None
+            if sessions is None
+            else normalise_int(sessions, "sessions", 1, MAX_CHART_SESSIONS, None)
+        )
 
         response = self.service_call(
             history_service.get_history,
@@ -861,6 +861,11 @@ class VizToolkit(OpenAlgoToolkit):
         columns = candle_columns(records[0]) if records else {}
         if rollup:
             records = roll_up_candles(records, columns, rollup)
+        if kept_sessions is not None:
+            time_key = columns.get("timestamp", "")
+            records = last_sessions(
+                records, kept_sessions, lambda row: epoch_seconds(row.get(time_key))
+            )
         summary = summarise_candles(records, columns)
         bars = chart_bars(records, columns)
 
@@ -884,9 +889,10 @@ class VizToolkit(OpenAlgoToolkit):
                 exchange=exchange,
             )
 
-        reference, reference_source = self._reference_close(
-            symbol, exchange, interval, bars, source, notices
+        reader = DailyReader(
+            self.service_call, symbol, exchange, source, daily_interval(self._intervals.accepted())
         )
+        reference, reference_source = reference_close(reader, interval, bars, notices)
         spec: dict[str, Any] = {
             "symbol": symbol,
             "exchange": exchange,
@@ -933,55 +939,6 @@ class VizToolkit(OpenAlgoToolkit):
         return self._answer(
             "plot_price_chart", message, symbol=symbol, exchange=exchange, notices=notices
         )
-
-    def _reference_close(
-        self,
-        symbol: str,
-        exchange: str,
-        interval: str,
-        bars: Sequence[Mapping[str, Any]],
-        source: str,
-        notices: list[str],
-    ) -> tuple[float, str]:
-        """The price a chart's line, area or baseline is coloured against.
-
-        Intraday, the close of the session before the chart's last one, read as
-        one daily candle, so the colour is the day's return. Daily and longer,
-        the first bar's close. When the previous close cannot be read, the
-        first bar's close, with a notice saying so.
-
-        Returns:
-            The reference price and ``previous_close`` or ``first_bar``.
-        """
-        first = float(bars[0]["close"])
-        if not _INTRADAY.fullmatch(interval):
-            return first, REFERENCE_FIRST_BAR
-        last_day = _bar_date(bars[-1])
-        try:
-            response = self.service_call(
-                history_service.get_history,
-                symbol=symbol,
-                exchange=exchange,
-                interval=daily_interval(self._intervals.accepted()),
-                start_date=(last_day - timedelta(days=_PREVIOUS_SESSION_DAYS)).isoformat(),
-                end_date=(last_day - timedelta(days=1)).isoformat(),
-                source=source,
-            )
-        except RetryAgentRun:
-            response = None
-        rows = response.get("data") if isinstance(response, Mapping) else response
-        records = (
-            [row for row in rows if isinstance(row, Mapping)] if isinstance(rows, list) else []
-        )
-        daily = chart_bars(records, candle_columns(records[0]) if records else {})
-        earlier = [bar for bar in daily if _bar_date(bar) < last_day]
-        if earlier:
-            return float(earlier[-1]["close"]), REFERENCE_PREVIOUS_CLOSE
-        notices.append(
-            "The previous session's close could not be read, so the line is coloured against "
-            "the first bar's close instead of the day's return."
-        )
-        return first, REFERENCE_FIRST_BAR
 
     def plot_open_interest(
         self,

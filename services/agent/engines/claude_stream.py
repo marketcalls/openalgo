@@ -43,7 +43,6 @@ from pathlib import Path
 from typing import Any
 
 from services.agent import stream as agent_stream
-from services.agent import web_sources
 from services.agent.catalog import input_window
 from services.agent.engines import bridge_calls, egress, limits, procs
 from services.agent.engines.lines import decode_object
@@ -159,6 +158,9 @@ WEB_CALLS: Mapping[str, tuple[str, str]] = {
     "WebSearch": (bridge_calls.WEB_SEARCH, "query"),
     "WebFetch": (bridge_calls.WEB_FETCH, "url"),
 }
+#: Claude Code 2.x writes a WebSearch result as text holding one or more
+#: ``Links: [{"title": ..., "url": ...}]`` JSON arrays beside its summary.
+_SEARCH_LINKS = "Links: "
 
 
 def tools_missing(title: str) -> str:
@@ -468,6 +470,27 @@ def _text_of(blocks: Iterable[Mapping[str, Any]]) -> str:
         for block in blocks
         if block.get("type") == "text" and isinstance(block.get("text"), str)
     )
+
+
+def search_links(text: str) -> list[str]:
+    """The result links a Claude Code WebSearch listed, and no address its summary mentions."""
+    links: list[str] = []
+    decoder = json.JSONDecoder()
+    start = text.find(_SEARCH_LINKS)
+    while start >= 0:
+        at = start + len(_SEARCH_LINKS)
+        try:
+            listed, end = decoder.raw_decode(text, at)
+        except ValueError:
+            listed, end = None, at
+        if isinstance(listed, list):
+            links.extend(
+                item["url"]
+                for item in listed
+                if isinstance(item, dict) and isinstance(item.get("url"), str)
+            )
+        start = text.find(_SEARCH_LINKS, end)
+    return links
 
 
 def _result_text(content: object) -> str:
@@ -1012,7 +1035,7 @@ class ClaudeStream:
         if not ok or self._bridge is None:
             return
         self._bridge.note_web(
-            [opened] if opened is not None else web_sources.urls_in(_result_text(content))
+            [opened] if opened is not None else search_links(_result_text(content))
         )
 
     def _result(self, message: dict[str, Any]) -> Step:

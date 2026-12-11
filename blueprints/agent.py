@@ -4909,6 +4909,21 @@ def delete_conversation(conversation_id: int):
 # ---------------------------------------------------------------------------
 
 
+def _stored_view(payload: dict[str, Any]) -> dict[str, Any]:
+    """A ``ui`` frame as the turn's row keeps it: the program, its id, and the
+    pages ``render_ui`` accepted as its citations when it cites any."""
+    entry: dict[str, Any] = {
+        "type": "ui",
+        "content": str(payload.get("delta") or ""),
+        "view": str(payload.get("view") or ""),
+    }
+    cited = payload.get("pages")
+    pages = [page for page in cited if isinstance(page, str)] if isinstance(cited, list) else []
+    if pages:
+        entry["pages"] = pages
+    return entry
+
+
 class _TurnRecorder:
     """Accumulates one turn's frames so it can be written to ``ag_message``.
 
@@ -4937,7 +4952,6 @@ class _TurnRecorder:
         "_calls",
         "_open",
         "_usage",
-        "_views",
         "_viz",
         "confirm",
         "notices",
@@ -4960,7 +4974,6 @@ class _TurnRecorder:
         self.confirm: dict[str, Any] | None = None
         self._open: dict[str, dict[str, Any]] = {}
         self._calls: dict[str, dict[str, Any]] = {}
-        self._views = 0
         self._usage: dict[str, Any] | None = None
         self.spent: dict[str, Any] | None = None
 
@@ -4974,15 +4987,8 @@ class _TurnRecorder:
         if kind == "token":
             self.text.append(str(payload.get("delta") or ""))
         elif kind == "ui":
-            if self._views < MAX_STORED_VIEWS:
-                self._views += 1
-                self._viz.append(
-                    {
-                        "type": "ui",
-                        "content": str(payload.get("delta") or ""),
-                        "view": str(payload.get("view") or ""),
-                    }
-                )
+            if self._drawn("ui") < MAX_STORED_VIEWS:
+                self._viz.append(_stored_view(payload))
         elif kind == "start":
             self.run_id = str(payload.get("run_id") or "")
             self.session_id = str(payload.get("session_id") or "")
@@ -5011,7 +5017,7 @@ class _TurnRecorder:
             # because a chart spec is a data series rather than a sentence, and
             # this row is stored JSON: a turn that drew a dozen of them would
             # otherwise put a megabyte in one column.
-            if len(self._viz) - self._views < MAX_STORED_VIZ:
+            if self._drawn("viz") < MAX_STORED_VIZ:
                 self._viz.append(payload)
         elif kind == "usage":
             # Every usage frame carries the running total for the turn, so the
@@ -5030,6 +5036,10 @@ class _TurnRecorder:
             self.notices.append(payload)
         elif kind in (QuickModel.FRAME_TYPE, BackupModel.FRAME_TYPE):
             self.notices.append(payload)
+
+    def _drawn(self, kind: str) -> int:
+        """How many ``ui`` views or ``viz`` charts the turn keeps so far."""
+        return sum(1 for entry in self._viz if entry.get("type") == kind)
 
     def _keep_media(self, payload: dict[str, Any]) -> None:
         """Put a ``media`` frame's items on the call it names, up to the turn's cap."""

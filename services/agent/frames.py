@@ -252,12 +252,19 @@ class Ui(Frame):
         delta: The whole program.
         view: The view's id, unique within its answer. The client keeps each
             view as its own block and saves the view's picked values under it.
+        pages: The web pages the view's ``WebSources`` cite, each address
+            exactly as the markup writes it, in order and without repeats,
+            after ``render_ui`` checked every one against this turn's web
+            steps. Empty when the view cites none. Security invariant: the
+            browser lists and opens only these addresses, whatever else the
+            markup builds at runtime.
     """
 
     FRAME_TYPE: ClassVar[str] = "ui"
 
     delta: str
     view: str = ""
+    pages: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

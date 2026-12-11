@@ -642,7 +642,9 @@ def open_session(
     if key is None:
         raise ValueError("a bridge session needs a conversation id or a name key")
     sink = _SharedSink()
-    pages = web_sources.log_of(context) or web_sources.WebPageLog()
+    pages = web_sources.log_of(context)
+    if pages is None:
+        pages = web_sources.WebPageLog()
     tool_context = replace(
         context, extras={**context.extras, viz_sink.SINK_KEY: sink, web_sources.KEY: pages}
     )

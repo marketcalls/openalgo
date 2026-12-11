@@ -8,8 +8,9 @@
  *   one: a click on a page the view cites opens it (`lib/agent/webSources.ts`).
  * - **Picked values are kept** with the message that drew the view, so a
  *   reload shows the same timeframe, and are handed back as `initialState`.
- * - **Partial markup is the normal case.** While the turn streams, the program
- *   is incomplete and `isStreaming` holds the unresolved tail back.
+ * - **A view with an id arrives whole**, so it reads while the rest of the
+ *   answer streams. Only the single view an older server streamed in pieces
+ *   is drawn with `isStreaming`, which holds the unresolved tail back.
  * - **Drawn by the Intelligent UI library, unchanged.** Its `ThemeProvider`
  *   scopes its variables to the view and follows OpenAlgo's light or dark
  *   mode; the analyzer's theme is a dark one.
@@ -22,6 +23,7 @@ import {
   Component,
   memo,
   type ReactNode,
+  type RefObject,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -35,8 +37,10 @@ import { composerTextFor, type ViewActionEvent } from '@/lib/agent/viewActions'
 import {
   keptState,
   LiveFields,
+  MAX_KEPT_PICKS,
   SourceBook,
   saveViewState,
+  ViewVisibility,
   viewToolProvider,
 } from '@/lib/agent/viewData'
 import { guardView } from '@/lib/agent/viewGuard'
@@ -60,6 +64,8 @@ interface BoundaryState {
 }
 
 /** Keep a render failure inside the view that caused it; a longer program retries. */
+export const VIEW_FAILED = 'This view could not be drawn. Ask again to redraw it.'
+
 class OpenUiBoundary extends Component<BoundaryProps, BoundaryState> {
   state: BoundaryState = { failed: false, seen: '' }
 
@@ -80,39 +86,91 @@ class OpenUiBoundary extends Component<BoundaryProps, BoundaryState> {
   }
 
   render() {
-    return this.state.failed ? null : this.props.children
+    if (!this.state.failed) return this.props.children
+    return (
+      <p role="status" className="text-xs text-muted-foreground">
+        {VIEW_FAILED}
+      </p>
+    )
   }
 }
 
-function useKeptState(conversationId: number | null, view: string) {
+/**
+ * Keep the values the trader picks, with the message that drew the view.
+ *
+ * A pick made while the answer is still being written, or before the chat is
+ * saved, waits and is kept once it is; one still waiting when the view goes is
+ * sent then. A refusal is said under the view rather than dropped.
+ */
+function useKeptState(conversationId: number | null, view: string, writing: boolean) {
   const pending = useRef<Record<string, unknown> | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const ready = useRef(false)
+  ready.current = conversationId !== null && Boolean(view) && !writing
+  const [problem, setProblem] = useState('')
 
   const flush = useCallback(() => {
     const state = pending.current
-    if (!state || conversationId === null || !view) return
-    void saveViewState(conversationId, view, state).then((kept) => {
-      if (kept && pending.current === state) pending.current = null
+    if (!state || !ready.current || conversationId === null) return
+    void saveViewState(conversationId, view, state).then((outcome) => {
+      if (pending.current !== state) return
+      if (outcome.kept) {
+        pending.current = null
+        setProblem('')
+      } else if (!outcome.retry) {
+        pending.current = null
+        setProblem(outcome.message ?? 'These picks could not be kept.')
+      }
     })
   }, [conversationId, view])
+
+  const flushRef = useRef(flush)
+  flushRef.current = flush
+
+  useEffect(() => {
+    if (!writing) flush()
+  }, [writing, flush])
 
   useEffect(
     () => () => {
       if (timer.current) clearTimeout(timer.current)
+      flushRef.current()
     },
     []
   )
 
-  return useCallback(
+  const keep = useCallback(
     (state: Record<string, unknown>) => {
       const kept = keptState(state)
       if (Object.keys(kept).length === 0) return
+      if (Object.keys(kept).length > MAX_KEPT_PICKS) {
+        setProblem(`A view keeps at most ${MAX_KEPT_PICKS} picked values; these were not kept.`)
+        return
+      }
       pending.current = kept
       if (timer.current) clearTimeout(timer.current)
       timer.current = setTimeout(flush, SAVE_DELAY_MS)
     },
     [flush]
   )
+  return { keep, problem }
+}
+
+function useOnScreen(frame: RefObject<HTMLDivElement | null>, visibility: ViewVisibility) {
+  useEffect(() => {
+    const node = frame.current
+    if (!node || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const last = entries[entries.length - 1]
+        if (last) visibility.set(last.isIntersecting)
+      },
+      { rootMargin: '300px 0px' }
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [frame, visibility])
+  useEffect(() => () => visibility.close(), [visibility])
 }
 
 function onViewAction(event: ViewActionEvent, sources: SourceBook) {
@@ -133,40 +191,53 @@ function onViewAction(event: ViewActionEvent, sources: SourceBook) {
 export interface OpenUiVizProps {
   /** The whole program for this view so far. Incomplete while streaming. */
   markup: string
-  /** True while the turn is still writing. */
+  /** True while the program itself is still arriving in pieces. */
   streaming?: boolean
+  /** True while the answer holding the view is still being written, so not yet saved. */
+  writing?: boolean
   /** The view's id, from its `ui` frame; empty for a view stored before ids. */
   view?: string
   /** The values picked in this view, as stored with the message. */
   state?: Record<string, unknown>
+  /** The cited page addresses the server accepted for this view's `WebSources`. */
+  pages?: readonly string[]
   className?: string
 }
 
 export const OpenUiViz = memo(function OpenUiViz({
   markup,
   streaming = false,
+  writing = false,
   view = '',
   state,
+  pages,
   className,
 }: OpenUiVizProps) {
   const mode = useIsDarkTheme() ? 'dark' : 'light'
   const { conversationId } = useViewHost()
-  const [live] = useState(() => new LiveFields())
+  const [live] = useState(() => new LiveFields(conversationId))
   const [sources] = useState(() => new SourceBook())
+  const [visibility] = useState(() => new ViewVisibility())
   const provider = useMemo(
-    () => viewToolProvider(conversationId, live, sources),
-    [conversationId, live, sources]
+    () => viewToolProvider(conversationId, live, sources, visibility),
+    [conversationId, live, sources, visibility]
   )
-  const scope = useMemo(() => ({ conversationId, sources }), [conversationId, sources])
-  const keep = useKeptState(conversationId, view)
+  const scope = useMemo(
+    () => ({ conversationId, sources, visibility }),
+    [conversationId, sources, visibility]
+  )
+  const { keep, problem } = useKeptState(conversationId, view, writing)
   const onAction = useCallback(
     (event: LibraryActionEvent<typeof agentViewLibrary>) => onViewAction(event, sources),
     [sources]
   )
 
   const frame = useRef<HTMLDivElement>(null)
+  useOnScreen(frame, visibility)
 
   useEffect(() => () => live.release(), [live])
+  const cited = (pages ?? []).join('\n')
+  useLayoutEffect(() => sources.allow(cited ? cited.split('\n') : []), [cited, sources])
   const drawn = markup.trim().length > 0
   useLayoutEffect(() => (drawn && frame.current ? guardView(frame.current) : undefined), [drawn])
 
@@ -197,6 +268,11 @@ export const OpenUiViz = memo(function OpenUiViz({
             </Renderer>
           </ViewScopeContext.Provider>
         </OpenUiBoundary>
+        {problem ? (
+          <p role="status" className="mt-1 text-xs text-muted-foreground">
+            {problem}
+          </p>
+        ) : null}
       </div>
     </ThemeProvider>
   )

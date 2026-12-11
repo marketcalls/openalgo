@@ -9,19 +9,24 @@ that spec's own conformance fixtures (``test/fixtures/openui_spec``).
 
 It does not evaluate a program against data or validate props against a
 library schema; the browser runs lang-core for both.
+
+A program nested or chained deeper than :data:`MAX_DEPTH` is not read: its
+``errors`` carry ``too-deep``, so a crafted program costs a refusal and never
+a ``RecursionError`` or a walk that grows with every shared reference.
 """
 
 from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 __all__ = [
     "ACTIONS",
     "BUILTIN_FUNCTIONS",
+    "MAX_DEPTH",
     "RESERVED_CALLS",
     "Arr",
     "Binary",
@@ -64,6 +69,13 @@ BUILTIN_FUNCTIONS = frozenset(
     }
 )
 ACTIONS = frozenset({"Set", "Reset", "Run", "ToAssistant", "OpenUrl"})
+
+#: How deep one expression may nest, and how long a chain of statements each
+#: reading the next may be. A view several cards deep uses a few dozen at most.
+MAX_DEPTH = 64
+#: Statements the reference walk may visit in one program. Each name is visited
+#: once per path that reaches it, so shared references multiply the count.
+MAX_FOLLOWS = 10_000
 
 _MARKER = "]]>openui:"
 _FENCE = "```"
@@ -187,6 +199,17 @@ def walk(node: Node) -> Iterator[Node]:
         current = stack.pop()
         yield current
         stack.extend(reversed(list(children(current))))
+
+
+def depth(node: Node) -> int:
+    """How many levels ``node`` spans, itself included."""
+    deepest = 0
+    stack = [(node, 1)]
+    while stack:
+        current, level = stack.pop()
+        deepest = max(deepest, level)
+        stack.extend((child, level + 1) for child in children(current))
+    return deepest
 
 
 def is_component(node: Node) -> bool:
@@ -510,10 +533,25 @@ class _ParseError(Exception):
     pass
 
 
+class _TooDeep(Exception):
+    """An expression nests deeper than :data:`MAX_DEPTH`."""
+
+
 class _Parser:
     def __init__(self, toks: list[Token]) -> None:
         self.toks = toks
         self.pos = 0
+        self.level = 0
+
+    def nested(self, parse: Callable[..., Node], *args: Any) -> Node:
+        """``parse(*args)`` one level deeper, refusing past :data:`MAX_DEPTH`."""
+        self.level += 1
+        try:
+            if self.level > MAX_DEPTH:
+                raise _TooDeep
+            return parse(*args)
+        finally:
+            self.level -= 1
 
     def peek(self, offset: int = 0) -> Token | None:
         index = self.pos + offset
@@ -537,6 +575,9 @@ class _Parser:
             raise _ParseError(f"expected {value}")
 
     def expression(self) -> Node:
+        return self.nested(self._expression)
+
+    def _expression(self) -> Node:
         token, after = self.peek(), self.peek(1)
         if (
             token is not None
@@ -553,9 +594,9 @@ class _Parser:
         condition = self.binary(0)
         if self.at_op("?"):
             self.pos += 1
-            then = self.ternary()
+            then = self.nested(self.ternary)
             self.close(":")
-            otherwise = self.ternary() if self.peek() is not None else Lit(None)
+            otherwise = self.nested(self.ternary) if self.peek() is not None else Lit(None)
             return Ternary(condition, then, otherwise)
         return condition
 
@@ -568,19 +609,27 @@ class _Parser:
         ("*", "/", "%"),
     )
 
-    def binary(self, level: int) -> Node:
-        if level == len(self._LEVELS):
-            return self.unary()
-        left = self.binary(level + 1)
-        while self.at_op(*self._LEVELS[level]):
+    def _binary_level(self) -> int | None:
+        token = self.peek()
+        if token is None or token.kind != "op":
+            return None
+        return next(
+            (level for level, ops in enumerate(self._LEVELS) if token.value in ops), None
+        )
+
+    def binary(self, lowest: int) -> Node:
+        """Operators at ``lowest`` precedence or tighter, left to right."""
+        left = self.unary()
+        while (level := self._binary_level()) is not None and level >= lowest:
             op = self.take().value
-            left = Binary(op, left, self.binary(level + 1))
+            right = self.nested(self.binary, level + 1)
+            left = Binary(op, left, right)
         return left
 
     def unary(self) -> Node:
         if self.at_op("!", "-"):
             op = self.take().value
-            return Unary(op, self.unary())
+            return Unary(op, self.nested(self.unary))
         return self.postfix()
 
     def postfix(self) -> Node:
@@ -698,7 +747,8 @@ class Program:
         orphans: Value statements the entry cannot reach.
         errors: ``(code, statement)`` pairs for the checks this module makes:
             ``no-root``, ``parse-failed``, ``unknown-component``,
-            ``inline-reserved`` and ``unknown-function``.
+            ``inline-reserved``, ``unknown-function`` and ``too-deep``. A
+            program that is ``too-deep`` is read no further.
     """
 
     statements: dict[str, Statement] = field(default_factory=dict)
@@ -765,6 +815,11 @@ def _kind(name: str, value: Node) -> str:
 
 
 def _parse_statement(group: list[Token]) -> Statement | None:
+    """One statement, or None when the group is not one.
+
+    Raises:
+        _TooDeep: Its expression nests deeper than :data:`MAX_DEPTH`.
+    """
     if len(group) < 3:
         return None
     head, equals = group[0], group[1]
@@ -775,6 +830,8 @@ def _parse_statement(group: list[Token]) -> Statement | None:
         value = _Parser(group[2:]).expression()
     except _ParseError:
         return None
+    if depth(value) > MAX_DEPTH:
+        raise _TooDeep
     return Statement(name, value, _kind(name, value))
 
 
@@ -793,14 +850,20 @@ def _pick_entry(program: Program, root_component: str | None) -> None:
                 return
 
 
-def _resolves_to_component(program: Program, node: Node, seen: set[str]) -> bool:
-    for inner in walk(node):
-        if is_component(inner):
-            return True
-        if isinstance(inner, Ref) and inner.name in program.statements and inner.name not in seen:
-            seen.add(inner.name)
-            if _resolves_to_component(program, program.statements[inner.name].value, seen):
+def _resolves_to_component(program: Program, node: Node) -> bool:
+    seen: set[str] = set()
+    pending = [node]
+    while pending:
+        for inner in walk(pending.pop()):
+            if is_component(inner):
                 return True
+            if (
+                isinstance(inner, Ref)
+                and inner.name in program.statements
+                and inner.name not in seen
+            ):
+                seen.add(inner.name)
+                pending.append(program.statements[inner.name].value)
     return False
 
 
@@ -826,16 +889,34 @@ def free_names(node: Node, bound: frozenset[str] = frozenset()) -> Iterator[str]
         yield from free_names(child, bound)
 
 
-def _follow(
-    program: Program, start: Node, path: tuple[str, ...], unresolved: list[str], reached: set[str]
-) -> None:
-    for name in free_names(start):
+@dataclass
+class _Walk:
+    """What following references from the entry and the reserved statements found."""
+
+    unresolved: list[str] = field(default_factory=list)
+    reached: set[str] = field(default_factory=set)
+    follows: int = 0
+
+
+def _follow(program: Program, start: Node, path: tuple[str, ...], found: _Walk) -> None:
+    """Follow every name ``start`` reads, through the statements it names.
+
+    Raises:
+        _TooDeep: A chain is longer than :data:`MAX_DEPTH`, or the walk passed
+            :data:`MAX_FOLLOWS`.
+    """
+    if len(path) > MAX_DEPTH:
+        raise _TooDeep
+    for name in list(free_names(start)):
         if name not in program.statements or name in path:
-            if name not in unresolved:
-                unresolved.append(name)
+            if name not in found.unresolved:
+                found.unresolved.append(name)
             continue
-        reached.add(name)
-        _follow(program, program.statements[name].value, (*path, name), unresolved, reached)
+        found.follows += 1
+        if found.follows > MAX_FOLLOWS:
+            raise _TooDeep
+        found.reached.add(name)
+        _follow(program, program.statements[name].value, (*path, name), found)
 
 
 def _inline_reserved(program: Program) -> Iterator[str]:
@@ -875,7 +956,11 @@ def parse(
     program = Program()
     source = prepare(text)
     for group in _split_statements(tokens(source)):
-        statement = _parse_statement(group)
+        try:
+            statement = _parse_statement(group)
+        except _TooDeep:
+            program.errors.append(("too-deep", None))
+            return program
         if statement is None:
             continue
         program.statements.pop(statement.name, None)
@@ -886,31 +971,38 @@ def parse(
         return program
 
     _pick_entry(program, root_component)
-    _model(program)
+    try:
+        _model(program)
+    except _TooDeep:
+        program.errors.append(("too-deep", program.entry))
+        return program
     _check_calls(program, components, set(functions) | set(actions))
     return program
 
 
 def _model(program: Program) -> None:
-    """Fill in the entry's errors, the unresolved references and the orphans."""
-    reached: set[str] = set()
-    unresolved: list[str] = []
+    """Fill in the entry's errors, the unresolved references and the orphans.
+
+    Raises:
+        _TooDeep: The references chain or branch past the walk's limits.
+    """
+    found = _Walk()
     if program.entry is not None:
         entry = program.statements[program.entry]
-        _follow(program, entry.value, (program.entry,), unresolved, reached)
-        if not _resolves_to_component(program, entry.value, set()) or program.fallback_entry:
+        _follow(program, entry.value, (program.entry,), found)
+        if not _resolves_to_component(program, entry.value) or program.fallback_entry:
             program.errors.append(("no-root", program.entry))
     else:
         program.errors.append(("no-root", None))
     for name, statement in program.statements.items():
         if statement.kind != "value":
-            _follow(program, statement.value, (name,), unresolved, reached)
-    program.unresolved = unresolved
+            _follow(program, statement.value, (name,), found)
+    program.unresolved = found.unresolved
     if program.entry is not None:
         program.orphans = [
             name
             for name, statement in program.statements.items()
-            if statement.kind == "value" and name != program.entry and name not in reached
+            if statement.kind == "value" and name != program.entry and name not in found.reached
         ]
 
 

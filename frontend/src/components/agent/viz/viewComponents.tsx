@@ -23,7 +23,7 @@ import { type ReactNode, useEffect, useId, useMemo, useSyncExternalStore } from 
 import { useIsDarkTheme } from '@/hooks/useIsDarkTheme'
 import { buildAgentLibrary, type ViewRenderers } from '@/lib/agent/openuiViews'
 import { readView, SourceBook, type SourceEntry, type ViewReadError } from '@/lib/agent/viewData'
-import { useViewScope } from '@/lib/agent/viewScope'
+import { useViewScope, useViewShown } from '@/lib/agent/viewScope'
 import { MARKET_SCOPE_STYLE, viewTokens } from '@/lib/agent/viewTokens'
 import { OPEN_WEB_PAGE, type WebPage, webPage } from '@/lib/agent/webSources'
 import { returnColors, returnTone } from '@/lib/trading/returnTone'
@@ -52,19 +52,29 @@ function nodes(value: unknown): NodeLike[] {
 // ---------------------------------------------------------------------------
 
 /** Props that hold figures: a Chart's or a Sparkline's data, a Table's rows, a Sparkline's reference. */
-const ROW_PROPS = new Set(['data', 'rows', 'reference'])
-/** A figure in text: a decimal, or digits grouped with commas. */
-const FIGURE = /\d\.\d|\d,\d{2}/
+const ROW_PROPS = new Set(['data', 'rows', 'reference', 'value', 'values'])
+/** A figure in text: three digits or more, a decimal, digits grouped with commas, or a percentage. */
+const FIGURE = /\d{3,}|\d\.\d|\d,\d|\d\s*%/
 const STRINGS = /"(?:[^"\\]|\\.)*"/g
+/** Dates and times, which are not figures: 2026-12-11, 11 Dec 2026, Dec 11, 2026, Dec 2026, 09:15. */
+const DATES =
+  /\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}\s+[A-Z][a-z]{2,8}\s+\d{4}\b|\b[A-Z][a-z]{2,8}\s+\d{1,2},?\s+\d{4}\b|\b[A-Z][a-z]{2,8}\s+\d{4}\b|\b\d{1,2}:\d{2}\b/g
 
-function writtenFigure(name: string, text: string): boolean {
-  if (ROW_PROPS.has(name)) return /\d/.test(text.replace(STRINGS, ''))
-  if (name !== 'text') return false
-  return (text.match(STRINGS) ?? []).some((literal) => FIGURE.test(literal))
+function figureIn(literal: string): boolean {
+  return FIGURE.test(literal.replace(DATES, ''))
+}
+
+function writtenFigure(name: string, text: string, read: boolean): boolean {
+  if ((text.match(STRINGS) ?? []).some(figureIn)) return true
+  return !read && ROW_PROPS.has(name) && /\d/.test(text.replace(STRINGS, ''))
 }
 
 /**
  * Whether a figure in the view was written into the markup rather than read.
+ *
+ * A figure written as text counts wherever it is, beside a read or not: in a
+ * Table's rows, a Text, a ListItem's title or description, a Badge. A bare
+ * number counts in a prop that holds figures and reads nothing.
  *
  * @param sources - What `useDataSources` reports.
  */
@@ -72,12 +82,24 @@ export function hasTypedNumbers(sources: DataSources | null): boolean {
   if (!sources) return false
   for (const component of Object.values(sources.components)) {
     for (const [name, prop] of Object.entries(component.props)) {
-      if (prop.queries.length > 0 || prop.state.length > 0) continue
+      const read = prop.queries.length > 0 || prop.state.length > 0
       const written = [prop.expr, ...prop.via.map((step) => sources.formulas[step] ?? '')]
-      if (written.some((text) => writtenFigure(name, text))) return true
+      if (written.some((text) => writtenFigure(name, text, read))) return true
     }
   }
   return false
+}
+
+/** The Queries whose answers some drawn prop shows. */
+export function drawnQueries(sources: DataSources | null): string[] {
+  if (!sources) return []
+  const used = new Set<string>()
+  for (const component of Object.values(sources.components)) {
+    for (const prop of Object.values(component.props)) {
+      for (const query of prop.queries) used.add(query)
+    }
+  }
+  return Object.keys(sources.queries).filter((id) => used.has(id))
 }
 
 export const TYPED_BY_ASSISTANT = 'Numbers typed by the assistant'
@@ -119,8 +141,11 @@ const PAGE_LOGO = {
   fontWeight: 600,
 } as const
 
-/** The pages a view cites, in the look of OpenUI's Sources list, each opened by a click. */
-function WebPageList({ pages }: { pages: readonly WebPage[] }) {
+/**
+ * The pages a view cites, in the look of OpenUI's Sources list, each opened by a click.
+ * It names itself only when the line above does not already say "From the web".
+ */
+function WebPageList({ pages, named }: { pages: readonly WebPage[]; named: boolean }) {
   const trigger = useTriggerAction()
   return (
     <section
@@ -128,7 +153,11 @@ function WebPageList({ pages }: { pages: readonly WebPage[] }) {
       data-view-web-pages=""
       style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}
     >
-      <span style={{ color: viewTokens.muted, fontSize: 13, fontWeight: 560 }}>{FROM_THE_WEB}</span>
+      {named ? null : (
+        <span style={{ color: viewTokens.muted, fontSize: 13, fontWeight: 560 }}>
+          {FROM_THE_WEB}
+        </span>
+      )}
       <ul style={{ display: 'flex', flexWrap: 'wrap', gap: 8, margin: 0, padding: 0 }}>
         {pages.map((page) => (
           <li key={page.url} style={{ listStyle: 'none' }}>
@@ -174,8 +203,9 @@ export function ViewSources() {
     )
     if (!twin) entries.push(entry)
   }
-  for (const query of Object.values(sources?.queries ?? {})) {
-    if (query.toolName) add(scope.sources.get(SourceBook.key(query.toolName, query.args)))
+  for (const id of drawnQueries(sources)) {
+    const query = sources?.queries[id]
+    if (query?.toolName) add(scope.sources.get(SourceBook.key(query.toolName, query.args)))
   }
   for (const entry of scope.sources.cards()) add(entry)
   const labels = [...new Set(entries.map((entry) => entry.label))]
@@ -209,7 +239,9 @@ export function ViewSources() {
         {labels.length > 0 && typed ? '. ' : null}
         {typed}
       </p>
-      {pages.length > 0 ? <WebPageList pages={pages} /> : null}
+      {pages.length > 0 ? (
+        <WebPageList pages={pages} named={typed.startsWith(FROM_THE_WEB)} />
+      ) : null}
     </div>
   )
 }
@@ -248,12 +280,14 @@ const CARD_STALE_MS: Record<string, number> = {
 
 function useViewCard(view: string, args: Record<string, unknown> | null) {
   const scope = useViewScope()
+  const shown = useViewShown()
   const id = useId()
   const query = useQuery({
     queryKey: ['agent-view-card', scope.conversationId, view, args],
     queryFn: () => readView(scope.conversationId, view, args ?? {}),
-    enabled: args !== null,
+    enabled: args !== null && shown,
     staleTime: CARD_STALE_MS[view] ?? 30_000,
+    refetchOnWindowFocus: false,
     retry: false,
   })
   const label = query.data?.source

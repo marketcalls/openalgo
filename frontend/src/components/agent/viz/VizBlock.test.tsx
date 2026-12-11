@@ -18,6 +18,7 @@ import { render, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { MemoryRouter } from 'react-router'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { ViewHostContext } from '@/lib/agent/viewScope'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { OPENUI_VIZ, openUiSpec } from '@/lib/agent/viz'
 import { VizBlock } from './VizBlock'
@@ -26,6 +27,9 @@ import { VizBlock } from './VizBlock'
 // opens a WebSocket and fetches a CSRF token. Neither exists in jsdom, and
 // neither is what this file is about.
 vi.mock('@/lib/MarketDataManager', () => import('@/test/marketDataHarness'))
+
+const client = vi.hoisted(() => ({ post: vi.fn(), put: vi.fn() }))
+vi.mock('@/api/client', () => ({ webClient: client }))
 
 // The instrument card mounts the live-quote layer, which reaches the shared
 // WebSocket manager and the market calendar. Neither exists in jsdom, and
@@ -153,6 +157,39 @@ describe('VizBlock', () => {
     // and is fetched only once a turn actually composes markup, so the block
     // arrives on the chunk rather than with the page.
     expect(await screen.findByText('Funds available')).toBeInTheDocument()
+  })
+
+  it('lets a whole view read while the rest of its answer streams', async () => {
+    client.post.mockResolvedValue({
+      data: {
+        status: 'success',
+        data: { positions: [{ symbol: 'SBIN', pnl: 120.5 }] },
+        source: 'Positions (broker)',
+        as_of: 1,
+        cached: false,
+      },
+    })
+    const markup = [
+      'root = Col([t])',
+      'pos = Query("positions", {}, {})',
+      't = Table(["Symbol", "P&L"], @Each(pos.positions, "p", [p.symbol, p.pnl]))',
+    ].join('\n')
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ViewHostContext.Provider value={{ conversationId: 7 }}>
+          <VizBlock
+            item={{ ...item(OPENUI_VIZ), spec: openUiSpec(markup, '0123456789ab') }}
+            streaming
+          />
+        </ViewHostContext.Provider>
+      </QueryClientProvider>
+    )
+
+    expect(await screen.findByText('SBIN')).toBeInTheDocument()
+    expect(client.post).toHaveBeenCalledWith(
+      expect.stringContaining('/view-data'),
+      expect.objectContaining({ tool: 'positions' })
+    )
   })
 
   it('hands a candles frame to the candle renderer', () => {

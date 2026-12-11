@@ -263,7 +263,8 @@ function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
               toText(entry.view),
               entry.state && typeof entry.state === 'object' && !Array.isArray(entry.state)
                 ? entry.state
-                : undefined
+                : undefined,
+              entry.pages
             ),
             title: '',
             source: '',

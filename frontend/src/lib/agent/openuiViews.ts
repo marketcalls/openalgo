@@ -10,12 +10,12 @@
  * The base is OpenUI's Intelligent UI library, drawn with its own components,
  * styles and animations. The components that load outside content, render raw
  * HTML or open a URL are removed; OpenAlgo's market components and the
- * `FillOrderTicket` action are added.
+ * `FillOrderTicket` action are added, and `@Format` and Table write numbers in
+ * Indian grouping.
  */
 
 import {
   additionalRules as intelligentRules,
-  examples as intelligentExamples,
   library as intelligentLibrary,
 } from '@openuidev/intelligent-ui-library'
 import {
@@ -28,6 +28,7 @@ import {
   type ToolSpec,
 } from '@openuidev/react-lang'
 import { z } from 'zod/v4'
+import { IndianFormat, indianTable } from './viewFormat.ts'
 
 /** Components of the Intelligent UI library a view never has. */
 export const REMOVED_COMPONENTS: readonly string[] = ['HtmlView', 'Image', 'YouTube', 'Link']
@@ -82,7 +83,7 @@ const leg = z.object({
 export const FillOrderTicket = defineAction({
   name: 'FillOrderTicket',
   description:
-    'Puts an order request in the box the trader types in, for them to read and send. Never places an order.',
+    'Puts an order request in the box the trader types in, for them to read and send. Never places an order. quantity is in units.',
   params: z.object({
     symbol: z.string(),
     exchange: z.string(),
@@ -101,7 +102,8 @@ export const MARKET_GROUP: ComponentGroup = {
   notes: [
     '- They take symbols, never prices. Live ones tick off the market data feed while the view is on screen.',
     '- Each draws its own card; place it in a Col, a Grid cell or a Card like any other block.',
-    '- A Candlestick of type line or area is green when the last price is at or above its reference, red below.',
+    '- A Candlestick of type line or area is green when the last price is at or above its reference, red below; candles are coloured bar by bar.',
+    '- Draw a price over time with Candlestick, type "line" or "area" for a line; never with Chart.',
   ],
 }
 
@@ -123,7 +125,7 @@ function sparkline(render: ViewRenderers) {
       kind: z.enum(['line', 'area']).optional(),
     }),
     description:
-      'A small trend line of values a Query read, e.g. h.candles.close, for a Table cell; against reference, or its first value.',
+      'A small trend line for a Table cell: Sparkline(h.candles.close, h.reference_close) for a history read h; without reference, against its first value. Each row needs its own history Query, so keep a trend table to 10 rows.',
     component: render.Sparkline,
   })
 }
@@ -133,7 +135,7 @@ export const WEB_GROUP: ComponentGroup = {
   name: "Web pages (figures from this answer's web search)",
   components: [WEB_SOURCES],
   notes: [
-    '- A view never fetches a page. Cite only pages your web search, research or page reads returned this turn, each URL exactly as returned; any other URL is refused.',
+    '- A view never fetches a page. Open the page this turn, then cite the address you opened, exactly as it was; any other URL is refused.',
     '- Figures you write from those pages are labelled with the page\'s site instead of "typed by the assistant".',
   ],
 }
@@ -162,7 +164,7 @@ function marketComponents(render: ViewRenderers) {
         type: z.enum(['candlestick', 'line', 'area', 'baseline']).optional(),
       }),
       description:
-        'Price chart of an instrument, fetched by OpenAlgo. interval e.g. "5m", "15m", "1h", "D" (default D); period default 3M for D, 5D intraday; type default candlestick. A line or area is measured against the previous close intraday, the first close otherwise.',
+        'Price chart of an instrument, fetched by OpenAlgo. interval e.g. "5m", "15m", "1h", "D" (default D); period: 1D and 5D are the last 1 and 5 trading sessions, the default about the last 100 candles; type default candlestick. A line or area is measured against the previous close intraday, the first close otherwise.',
       component: render.Candlestick,
     }),
     defineComponent({
@@ -226,13 +228,17 @@ export function buildAgentLibrary(render: ViewRenderers): Library {
   const trimmed = intelligentLibrary.extend({ components: { remove: [...REMOVED_COMPONENTS] } })
   return createLibrary({
     components: [
-      ...Object.values(trimmed.components),
+      ...Object.values(trimmed.components).map((component) =>
+        component.name === 'Table' ? indianTable(component) : component
+      ),
       ...marketComponents(render),
       sparkline(render),
       webSources(render),
     ],
     componentGroups: [...(trimmed.componentGroups ?? []), MARKET_GROUP, TREND_GROUP, WEB_GROUP],
-    functions: Object.values(trimmed.functions ?? {}),
+    functions: Object.values(trimmed.functions ?? {}).map((fn) =>
+      fn.name === IndianFormat.name ? IndianFormat : fn
+    ),
     root: trimmed.root,
     actions: [FillOrderTicket],
   })
@@ -319,16 +325,15 @@ title = Title("RELIANCE", "lg")
 tfs = SegmentedControl($tf, [{value: "5m", label: "5 min"}, {value: "15m", label: "15 min"}, {value: "D", label: "Daily"}])
 candles = Candlestick("RELIANCE", "NSE", $tf)
 quote = LiveQuote("RELIANCE", "NSE")`,
-  `A time series: a Select reruns the history Query, a SegmentedControl switches the chart type:
+  `A price over time, with pickers for the period and the chart type:
 
 root = Col([title, Row([range, kind], 3, "end"), chart])
-$interval = "D"
+$period = "3M"
 $kind = "line"
-title = Title("NIFTY closes", "lg")
-range = Select($interval, [{value: "15m", label: "15 min"}, {value: "1h", label: "1 hour"}, {value: "D", label: "Daily"}], "Candle size")
-kind = SegmentedControl($kind, ["line", "area", "bar"])
-h = Query("history", {symbol: "NIFTY", exchange: "NSE_INDEX", interval: $interval}, {})
-chart = Chart($kind, h.candles, "timestamp", ["close"])`,
+title = Title("NIFTY", "lg")
+range = SegmentedControl($period, ["1D", "5D", "1M", "3M", "1Y"])
+kind = SegmentedControl($kind, ["line", "area", "candlestick"])
+chart = Candlestick("NIFTY", "NSE_INDEX", "D", $period, $kind)`,
   `Open positions with a total and a table:
 
 root = Col([title, total, Card([table])])
@@ -345,13 +350,14 @@ pick = SegmentedControl($part, [{value: "live", label: "Live"}, {value: "chain",
 body = $part == "live" ? LiveCombo("NIFTY", "straddle") : chainTable
 chain = Query("option_chain", {underlying: "NIFTY", exchange: "NSE_INDEX", expiry_date: "30-DEC-26", strike_count: 5}, {})
 chainTable = Table(["Strike", "Call OI", "Put OI"], @Each(chain.chain, "r", [r.strike, r.ce.oi, r.pe.oi]))
-buy = Button("Buy 1 lot of the call", @FillOrderTicket("NIFTY30DEC2624000CE", "NFO", "BUY", 75), "outline")`,
+call = Query("symbol_search", {query: "NIFTY30DEC2624000CE", exchange: "NFO"}, {})
+buy = Button("Buy 1 lot of the call", @FillOrderTicket("NIFTY30DEC2624000CE", "NFO", "BUY", call.results[0].lotsize), "outline")`,
   `A connector tool set to Allow:
 
 root = Col([Title("Top gainers", "lg"), Caption("From the screener connector"), table])
 g = Query("mcp:screener/top_gainers", {}, {})
 table = Table(["Symbol", "Change %"], @Each(g.rows, "r", [r.symbol, r.change]))`,
-  `Figures from a page your web search returned this turn, citing it:
+  `Figures from a page you opened this turn, cited at the address you opened:
 
 root = Col([Title("RBI policy decision", "lg"), table, src])
 table = Table(["Rate", "Now", "Before"], [["Repo", "5.25%", "5.50%"], ["CRR", "3.0%", "3.0%"]])
@@ -364,11 +370,9 @@ const ACTION_SECTION = `## Action - Button Behavior
 Button, IconButton and Pressable run one @step, or Action([@steps...]) for several, in order. Nothing in a view places an order, opens a page or writes anything.
 
 - @ToAssistant(message) - Puts the message in the operator's box, with any Form values, for them to send.
-- @FillOrderTicket(symbol, exchange, action, quantity) - Puts an order request in the operator's box, for them to read and send. It never places an order.
+- @FillOrderTicket(symbol, exchange, action, quantity) - Puts an order request in the operator's box, for them to read and send. It never places an order. quantity is in units: for a lot, read the instrument's lotsize with symbol_search; never assume one.
 - @Set($variable, value), @Reset($variable) - Change or restore a $variable.
-- @Run(query) - Read a Query again.
-
-Example: buy = Button("Buy 1 lot", @FillOrderTicket("NIFTY30DEC2624000CE", "NFO", "BUY", 75))`
+- @Run(query) - Read a Query again.`
 
 /** What the guide says about pickers, in place of OpenUI's form-based section. */
 const PICKER_SECTION = `## Pickers
@@ -384,12 +388,12 @@ const DATA_SECTION = `## Data in a view
 
 1. Read with Query on the tools below, or draw with a market component. Never type their numbers into the view.
 2. Query defaults are always empty ({} or [] or null), and the fourth argument is the refresh in seconds: 0 or 5 and more for a server read, 1 for live_quote, live_ltp and live_depth.
-3. Derive figures with the @functions (@Sum, @Format, @Each, @Filter, @Top, @Change) on Query results, and chart rows with Chart(type, q.rows, "x", ["y"]).
+3. Derive figures with the @functions (@Sum, @Format, @Each, @Filter, @Top, @Change) on Query results, and chart rows with Chart(type, q.rows, "x", ["y"]). A price over time is a Candlestick, never a Chart.
 4. A connector tool the operator set to Allow is read with Query("mcp:<connector>/<tool>", {args}, {}). Its fields are the ones it returned to you.
-5. Literal numbers are only for figures the operator gave you, a tool result you received, or a page your web search returned this turn; cite such pages in WebSources and the card names them, else it says "Numbers typed by the assistant".`
+5. Literal numbers are only for figures the operator gave you, a tool result you received, or a page you opened this turn; cite that page in WebSources at the address you opened and the card names it, else it says "Numbers typed by the assistant".`
 
 /** Sections of OpenUI's generated guide a view does not use, by heading. */
-const DROPPED_SECTIONS = /^## (Mutation|Forms|Data Workflow|Interactive Filters|Action)\b/
+const DROPPED_SECTIONS = /^## (Mutation|Forms|Data Workflow|Interactive Filters|Action|Hoisting)\b/
 
 /** Text that must not survive into the guide. */
 export const FORBIDDEN_GUIDE_TEXT =
@@ -453,7 +457,9 @@ const REWRITES: ReadonlyArray<[RegExp, string]> = [
   [/ \| Mutation/g, ''],
   [/, forms for input/g, ''],
   [/\(e\.g\. 30 for auto-refresh every 30s\)/g, ''],
-  [/, @OpenUrl/g, ', @FillOrderTicket'],
+  [/, @OpenUrl/g, ''],
+  [/; prefer references for better streaming/g, ''],
+  [/ \(for optimal streaming\)/g, ''],
   [/\]\), "secondary"\)/g, ']), "outline")'],
   [/ \u2014 defaults resolve immediately so components render with data/g, ''],
   [/, `code` and \[links\]\([^)]*\)/g, ' and `code`'],
@@ -470,8 +476,8 @@ const REWRITES: ReadonlyArray<[RegExp, string]> = [
  * @param library - The library, as `buildAgentLibrary` builds it.
  * @param registry - The view reads, as `services/agent/views.py` exports them.
  * @returns OpenUI's generated guide for the library and the reads, with the
- *   Intelligent UI library's own examples and rules, what a view never has
- *   taken out, and OpenAlgo's own sections in its place.
+ *   Intelligent UI library's own rules, what a view never has taken out, and
+ *   OpenAlgo's own sections and examples in its place.
  */
 export function buildAgentUiGuide(library: Library, registry: ViewRegistry): string {
   const generated = library.prompt({
@@ -479,7 +485,6 @@ export function buildAgentUiGuide(library: Library, registry: ViewRegistry): str
     bindings: true,
     tools: viewToolSpecs(registry),
     toolExamples: [...VIEW_EXAMPLES],
-    examples: [...intelligentExamples],
     additionalRules: [...libraryRules(), ...AGENT_UI_RULES],
   })
   const kept: string[] = []

@@ -108,6 +108,7 @@ from services.agent.tools.market import (
     summarise_candles,
 )
 from services.agent.tools.options import normalise_int
+from services.agent.tools.price_reference import DailyReader, last_sessions, reference_close
 from services.agent.tools.symbols import DERIVATIVE_EXCHANGES, INDEX_EXCHANGES
 from services.agent.viz_sink import emit, no_sink_message, sink_of
 from services.intervals_service import get_intervals
@@ -514,7 +515,7 @@ class InstrumentToolkit(OpenAlgoToolkit):
                 spec,
                 unavailable,
                 "intraday",
-                lambda: self._intraday(symbol, exchange, interval, sessions),
+                lambda: self._intraday(symbol, exchange, interval, sessions, notices),
             ),
             "week_52": self._section(
                 spec, unavailable, "week_52", lambda: self._week_52(symbol, exchange, ltp)
@@ -638,20 +639,24 @@ class InstrumentToolkit(OpenAlgoToolkit):
         return (section or None), "the instrument master row carried no usable detail"
 
     def _intraday(
-        self, symbol: str, exchange: str, interval: str, sessions: int
+        self, symbol: str, exchange: str, interval: str, sessions: int, notices: list[str]
     ) -> tuple[dict[str, Any] | None, str | None]:
         """Fetch the intraday price and volume series for the card's chart.
 
         A fixed window of calendar days is asked for and the most recent trading
         sessions are taken out of what came back, rather than asking for today
         and getting nothing on a weekend, a holiday, or before the first bar of
-        the session has printed.
+        the session has printed. The strip carries the price it is coloured
+        against, by the rule every chart shares
+        (:func:`services.agent.tools.price_reference.reference_close`).
 
         Args:
             symbol: The OpenAlgo symbol.
             exchange: The exchange it is listed on.
             interval: The candle size, already checked against the broker.
             sessions: How many recent trading sessions to keep.
+            notices: The card's notices, appended to when the previous
+                session's close cannot be read.
 
         Returns:
             The series and the sessions it spans, or None and a reason.
@@ -679,9 +684,7 @@ class InstrumentToolkit(OpenAlgoToolkit):
                 f"{today.isoformat()}"
             )
 
-        ordered = _sessions_of(bars)
-        kept = set(ordered[-sessions:])
-        selected = [bar for bar in bars if _session_date(bar["time"]) in kept] if kept else bars
+        selected = last_sessions(bars, sessions, lambda bar: bar.get("time")) or bars
 
         omitted = max(0, len(selected) - MAX_INSTRUMENT_BARS)
         if omitted:
@@ -706,6 +709,12 @@ class InstrumentToolkit(OpenAlgoToolkit):
         }
         if omitted:
             section["bars_omitted"] = omitted
+        reader = DailyReader(
+            self.service_call, symbol, exchange, "api", daily_interval(self._intervals.accepted())
+        )
+        section["reference_close"], section["reference_source"] = reference_close(
+            reader, interval, selected, notices
+        )
         return section, None
 
     def _week_52(

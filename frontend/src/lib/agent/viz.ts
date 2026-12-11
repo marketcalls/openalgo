@@ -93,12 +93,31 @@ export function openUiMarkup(spec: Record<string, unknown>): string {
 export function openUiSpec(
   markup: string,
   view = '',
-  state?: Record<string, unknown>
+  state?: Record<string, unknown>,
+  pages?: unknown
 ): Record<string, unknown> {
   const spec: Record<string, unknown> = { markup }
   if (view) spec.view = view
   if (state) spec.state = state
+  const cited = citedAddresses(pages)
+  if (cited.length > 0) spec.pages = cited
   return spec
+}
+
+function citedAddresses(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string' && item.length > 0)
+    : []
+}
+
+const NO_PAGES: readonly string[] = []
+
+/**
+ * The page addresses the server accepted for an `openui` spec's `WebSources`:
+ * the spec's own array, so a memoized renderer sees the same one each render.
+ */
+export function openUiPages(spec: Record<string, unknown>): readonly string[] {
+  return Array.isArray(spec.pages) ? (spec.pages as string[]) : NO_PAGES
 }
 
 /** The view id an `openui` spec carries, or an empty string. */

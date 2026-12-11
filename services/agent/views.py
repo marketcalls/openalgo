@@ -20,6 +20,13 @@ Security invariants
 * **Arguments are checked twice.** Here against the entry's own parameters
   (names, types, sizes), then by the agent tool's own argument guard, exactly
   as a model's call is.
+* **A kept answer is never served across a mode.** The cache key carries the
+  platform's mode, so a Live answer is never shown in Analyzer mode or the
+  reverse, and a read whose mode cannot be read is neither served from the
+  cache nor kept.
+* **A read that reaches the account needs the account switch.** The payoff
+  card on the position book is refused when the bot's account tools are off,
+  whatever its own toolkit allows.
 * **A connector tool runs only when the trader set it to Allow and it reads.**
   ``mcp:<connector>/<tool>`` passes the same name rules and permission the
   agent's own ``call_mcp_tool`` uses, and needs a reviewed ``read`` access, or
@@ -35,6 +42,9 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
+from sqlalchemy.exc import SQLAlchemyError
+
+from utils.keyed_locks import KeyedLocks
 from utils.logging import get_logger
 from utils.thread_safe_cache import LockedTTLCache
 
@@ -68,6 +78,10 @@ MIN_REFRESH_SECONDS = 5
 MAX_STRING_CHARS = 120
 MAX_LIST_ITEMS = 40
 MAX_CACHE_ENTRIES = 512
+#: How long a read waits for the same read already running before it runs on
+#: its own.
+FLIGHT_WAIT_S = 30.0
+ACCOUNT_TOOLKIT = "account"
 
 SERVED_SERVER = "server"
 SERVED_BROWSER = "browser"
@@ -123,6 +137,10 @@ class View:
             card a market component draws.
         ttl_s: How long the route reuses an answer for the same arguments.
         shape: Turns the tool's answer into the view's JSON.
+        finish: Adds what the view needs beside the tool's answer, given the
+            toolkit that answered, for a read the tool itself does not make.
+        needs: The toolkits a read with these arguments reaches beyond its
+            own, each of which the bot must be allowed.
     """
 
     name: str
@@ -136,6 +154,8 @@ class View:
     served: str = SERVED_SERVER
     ttl_s: float = 5.0
     shape: Callable[[Any, Sequence[Any]], Any] | None = None
+    finish: Callable[[Any, Any], Any] | None = None
+    needs: Callable[[Mapping[str, Any]], frozenset[str]] | None = None
 
     def input_schema(self) -> dict[str, Any]:
         return {
@@ -256,6 +276,48 @@ def _frame_spec(frames: Sequence[Any], kind: str) -> Mapping[str, Any]:
     raise ViewRefused(422, "No data came back for this view.", "no_data")
 
 
+def _history_reference(toolkit: Any, payload: Any) -> Any:
+    """The ``history`` answer with the price its line is coloured against.
+
+    The same rule and the same kept previous close as ``plot_price_chart``, so
+    a view's own chart and the candlestick card agree on the day's return.
+    """
+    from services.agent.tools.market import epoch_seconds
+    from services.agent.tools.price_reference import DailyReader, reference_close
+
+    if not isinstance(payload, dict):
+        return payload
+    bars = [
+        {"time": moment, "close": candle["close"]}
+        for candle in _plain_rows(payload.get("candles"))
+        if (moment := epoch_seconds(candle.get("timestamp"))) is not None
+        and isinstance(candle.get("close"), (int, float))
+        and not isinstance(candle.get("close"), bool)
+    ]
+    if not bars:
+        return {**payload, "reference_close": None, "reference_source": None}
+    reader = DailyReader(
+        toolkit.service_call,
+        str(payload.get("symbol") or ""),
+        str(payload.get("exchange") or ""),
+        str(payload.get("source") or "api"),
+        toolkit.daily_spelling(),
+    )
+    notices = list(payload.get("notices") or [])
+    reference, source = reference_close(reader, str(payload.get("interval") or ""), bars, notices)
+    out = {**payload, "reference_close": reference, "reference_source": source}
+    if notices:
+        out["notices"] = notices
+    return out
+
+
+def _positions_read(args: Mapping[str, Any]) -> frozenset[str]:
+    """The payoff card reads the position book with no legs, or when asked to add it."""
+    if not args.get("legs") or args.get("include_open_positions") is True:
+        return frozenset({ACCOUNT_TOOLKIT})
+    return frozenset()
+
+
 _QUOTE_FIELDS = _object(
     ltp="number", open="number", high="number", low="number", prev_close="number",
     volume="number", bid="number", ask="number", oi="number",
@@ -323,9 +385,13 @@ VIEWS: dict[str, View] = {
                 candles="array:each {timestamp, open, high, low, close, volume}",
                 summary="object",
                 interval="string",
+                reference_close="number:the price a line of these candles is coloured "
+                "against; intraday the previous session's close, else the first close",
+                reference_source="string:previous_close or first_bar",
             ),
             ("symbol", "interval"),
             ttl_s=30.0,
+            finish=_history_reference,
         ),
         View(
             "intervals",
@@ -368,7 +434,12 @@ VIEWS: dict[str, View] = {
                 Param("query", "string", "Search text, e.g. RELIANCE", required=True),
                 Param("exchange", "string", "Exchange to search, empty for all"),
             ),
-            _object(results="array:each {symbol, exchange, name, lotsize, expiry, strike}"),
+            _object(
+                matches="array:each {symbol, exchange, name, instrumenttype, expiry, strike, "
+                "lotsize, tick_size}",
+                total_matches="integer",
+                returned="integer",
+            ),
             ("query",),
             ttl_s=300.0,
         ),
@@ -490,8 +561,10 @@ VIEWS: dict[str, View] = {
             "get_tradebook",
             (),
             _object(
-                rows="array:each {orderid, symbol, exchange, action, quantity, "
-                "average_price, timestamp}"
+                trades="array:each {orderid, symbol, exchange, action, product, quantity, "
+                "average_price, trade_value, timestamp}",
+                count="integer",
+                mode="string",
             ),
         ),
         View(
@@ -502,11 +575,10 @@ VIEWS: dict[str, View] = {
             "get_funds",
             (),
             _object(
-                availablecash="number",
-                collateral="number",
-                utiliseddebits="number",
-                m2mrealized="number",
-                m2munrealized="number",
+                funds="object:availablecash, collateral, utiliseddebits, m2mrealized, "
+                "m2munrealized, each a number or a numeric string",
+                mode="string",
+                currency="string",
             ),
             ttl_s=10.0,
         ),
@@ -518,14 +590,19 @@ VIEWS: dict[str, View] = {
             None,
             (_SYMBOL, _EXCHANGE),
             _object(
+                symbol="string",
+                exchange="string",
                 ltp="number",
                 open="number",
                 high="number",
                 low="number",
-                close="number",
+                prev_close="number",
                 volume="number",
                 change="number",
                 change_percent="number",
+                bid="number",
+                ask="number",
+                as_of="number:epoch milliseconds of the last tick",
             ),
             ("symbol",),
             served=SERVED_BROWSER,
@@ -537,7 +614,14 @@ VIEWS: dict[str, View] = {
             None,
             None,
             (_SYMBOL, _EXCHANGE),
-            _object(ltp="number", change="number", change_percent="number"),
+            _object(
+                symbol="string",
+                exchange="string",
+                ltp="number",
+                change="number",
+                change_percent="number",
+                as_of="number:epoch milliseconds of the last tick",
+            ),
             ("symbol",),
             served=SERVED_BROWSER,
         ),
@@ -549,11 +633,14 @@ VIEWS: dict[str, View] = {
             None,
             (_SYMBOL, _EXCHANGE),
             _object(
+                symbol="string",
+                exchange="string",
+                ltp="number",
                 bids="array:each {price, quantity}",
                 asks="array:each {price, quantity}",
-                ltp="number",
                 totalbuyqty="number",
                 totalsellqty="number",
+                as_of="number:epoch milliseconds of the last tick",
             ),
             ("symbol",),
             served=SERVED_BROWSER,
@@ -576,6 +663,7 @@ VIEWS: dict[str, View] = {
                     "The shape to draw",
                     enum=("candlestick", "line", "area", "baseline"),
                 ),
+                Param("sessions", "integer", "Keep only the last N trading sessions, 1 to 60"),
             ),
             subject=("symbol", "interval"),
             served=SERVED_COMPONENT,
@@ -598,6 +686,7 @@ VIEWS: dict[str, View] = {
             served=SERVED_COMPONENT,
             ttl_s=10.0,
             shape=_card("payoff"),
+            needs=_positions_read,
         ),
         View(
             "live_quotes",
@@ -759,6 +848,7 @@ def subject_of(view: View, args: Mapping[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 _cache: LockedTTLCache = LockedTTLCache(maxsize=MAX_CACHE_ENTRIES, ttl=600.0)
+_flights = KeyedLocks(name="agent view reads")
 
 
 def clear_cache() -> None:
@@ -766,9 +856,27 @@ def clear_cache() -> None:
     _cache.clear()
 
 
-def _cache_key(user: str, bot: Bot, name: str, args: Mapping[str, Any]) -> str:
+def _mode(context: ToolContext) -> str | None:
+    """``analyzer`` or ``live``, as this read's account calls will be routed; None
+    when the platform's mode cannot be read."""
+    from database.settings_db import get_analyze_mode
+
+    if context.paper:
+        return "analyzer"
+    try:
+        return "analyzer" if get_analyze_mode() else "live"
+    except SQLAlchemyError:
+        logger.exception("A view read could not read the platform's mode; it is not cached")
+        return None
+
+
+def _cache_key(
+    user: str, bot: Bot, name: str, args: Mapping[str, Any], mode: str | None
+) -> str | None:
+    if mode is None:
+        return None
     canonical = json.dumps(args, sort_keys=True, separators=(",", ":"), default=str)
-    return f"{user}\x1f{bot.id}\x1f{name}\x1f{canonical}"
+    return f"{user}\x1f{bot.id}\x1f{mode}\x1f{name}\x1f{canonical}"
 
 
 def _kept(key: str, ttl_s: float) -> ViewAnswer | None:
@@ -776,6 +884,23 @@ def _kept(key: str, ttl_s: float) -> ViewAnswer | None:
     if kept is None or time.time() - kept.as_of > ttl_s:
         return None
     return replace(kept, cached=True)
+
+
+def _read_once(key: str | None, ttl_s: float, load: Callable[[], ViewAnswer]) -> ViewAnswer:
+    """A kept answer, else one read per key at a time whose answer the reads
+    waiting on it share. A read that waited :data:`FLIGHT_WAIT_S` runs on its own."""
+    if key is None:
+        return load()
+    kept = _kept(key, ttl_s)
+    if kept is not None:
+        return kept
+    with _flights.try_hold(key, timeout=FLIGHT_WAIT_S) as first:
+        kept = _kept(key, ttl_s) if first else None
+        if kept is not None:
+            return kept
+        answer = load()
+        _cache[key] = answer
+        return answer
 
 
 def read(context: ToolContext, bot: Bot, name: str, args: Any) -> ViewAnswer:
@@ -803,14 +928,11 @@ def read(context: ToolContext, bot: Bot, name: str, args: Any) -> ViewAnswer:
 
         view_connectors.permitted(scoped, *connector)
         arguments = view_connectors.checked_arguments(args)
-        key = _cache_key(user, bot, name, arguments)
-        kept = _kept(key, view_connectors.CACHE_TTL_S)
-        if kept is not None:
-            return kept
-        data, label = view_connectors.read(scoped, *connector, arguments)
-        answer = _answer(data, label)
-        _cache[key] = answer
-        return answer
+        return _read_once(
+            _cache_key(user, bot, name, arguments, _mode(scoped)),
+            view_connectors.CACHE_TTL_S,
+            lambda: _answer(*view_connectors.read(scoped, *connector, arguments)),
+        )
 
     view = VIEWS.get(name)
     if view is None:
@@ -825,14 +947,19 @@ def read(context: ToolContext, bot: Bot, name: str, args: Any) -> ViewAnswer:
             "off",
         )
     checked = checked_args(view, args)
-    key = _cache_key(user, bot, name, checked)
-    kept = _kept(key, view.ttl_s)
-    if kept is not None:
-        return kept
-    data = _run(scoped, view, checked)
-    answer = _answer(data, subject_of(view, checked))
-    _cache[key] = answer
-    return answer
+    for reached in sorted(view.needs(checked) if view.needs is not None else ()):
+        if not bots.may_use(bot, reached):
+            raise ViewRefused(
+                403,
+                f"{bot.name} has its {reached} tools off, so this view cannot read "
+                f"{view.label.lower()} from the account.",
+                "off",
+            )
+    return _read_once(
+        _cache_key(user, bot, name, checked, _mode(scoped)),
+        view.ttl_s,
+        lambda: _answer(_run(scoped, view, checked), subject_of(view, checked)),
+    )
 
 
 def _answer(data: Any, source: str) -> ViewAnswer:
@@ -867,6 +994,8 @@ def _run(context: ToolContext, view: View, args: dict[str, Any]) -> Any:
         return view.shape(payload, frames)
     if not isinstance(payload, (dict, list)):
         raise ViewRefused(422, plain_message(outcome.text), "no_data")
+    if view.finish is not None:
+        return view.finish(toolkits[0], payload)
     return payload
 
 

@@ -137,6 +137,12 @@ export interface UiFrame {
   type: 'ui'
   delta: string
   view?: string
+  /**
+   * The page addresses the view's `WebSources` cites, exactly as written,
+   * after the server checked each against the turn's web steps. The browser
+   * lists and opens no other page.
+   */
+  pages?: string[]
 }
 
 /**

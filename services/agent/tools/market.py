@@ -1662,6 +1662,10 @@ class MarketToolkit(OpenAlgoToolkit):
                 payload["error"] = self._intervals.error
         return self._wrapped("get_intervals", payload)
 
+    def daily_spelling(self) -> str:
+        """The connected broker's spelling of the daily interval."""
+        return daily_interval(self._intervals.accepted())
+
     # -- argument handling ---------------------------------------------------
 
     def _pairs(self, symbols: Any) -> tuple[list[dict[str, str]], list[str]]:
