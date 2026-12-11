@@ -29,7 +29,8 @@ def update(
 
     Args:
         bot_id: The bot's row, None for the built-in bot.
-        instructions: Its standing instructions, accepted only with ``setup``.
+        instructions: Its standing instructions, accepted only with ``setup``,
+            which the built-in bot never has.
         setup: The run is the bot setting itself up.
 
     Returns:
@@ -42,7 +43,7 @@ def update(
     name = name.strip()
     description = description.strip()
     instructions = instructions.strip()
-    if instructions and not setup:
+    if instructions and not (setup and bot_id is not None):
         raise ProfileRefusal(bot_setup.OUTSIDE_SETUP)
     if not name and not description and not instructions:
         raise ProfileRefusal("Give a new name, a new description, or both.")
