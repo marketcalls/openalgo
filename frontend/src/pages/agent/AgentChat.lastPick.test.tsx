@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentModel, listBots } from '@/api/agent'
 import type { AgentFrame, AgentStreamRequest } from '@/lib/agent/stream'
 import { MODEL_CHOICE_KEY } from '@/lib/agent/useModelChoice'
+import { builtinBot } from '@/test/botFixtures'
 import { claudeSnapshot, engineModelRow, listing, modelRow } from '@/test/engineFixtures'
 import { act, render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import AgentChat from './AgentChat'
@@ -30,7 +31,7 @@ let models: AgentModel[] = []
 type BotListing = Awaited<ReturnType<typeof listBots>>
 const builtinOnly: BotListing = {
   bots: [],
-  builtin: { id: null, name: 'OpenAlgo' },
+  builtin: builtinBot(),
   toolkits: [],
 }
 let botListing: () => Promise<BotListing> = async () => builtinOnly

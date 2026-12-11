@@ -2,12 +2,19 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChannelListing } from '@/api/agent'
 import { render, screen, userEvent, waitFor } from '@/test/test-utils'
-import { ChatAppsGroup, TELEGRAM_TRADING_LABEL, WHATSAPP_TRADING_LABEL } from './ChatAppsGroup'
+import {
+  ChatAppsGroup,
+  TELEGRAM_ANSWER_LABEL,
+  TELEGRAM_TRADING_LABEL,
+  WHATSAPP_ANSWER_LABEL,
+  WHATSAPP_TRADING_LABEL,
+} from './ChatAppsGroup'
 import { telegramStatus, whatsappStatus } from './settingsStatus'
 
 const api = vi.hoisted(() => ({
   listChannels: vi.fn(),
   makePairingCode: vi.fn(),
+  setChannelEnabled: vi.fn(),
   setChannelTrading: vi.fn(),
   turnOnChannel: vi.fn(),
   unpairChannel: vi.fn(),
@@ -33,6 +40,7 @@ const PAIRED = {
   bot_id: null,
   conversation_id: null,
   trading: false,
+  enabled: true,
   created_at: '2026-12-07T10:00:00+00:00',
 }
 
@@ -53,6 +61,7 @@ describe('the chat apps settings', () => {
   beforeEach(() => {
     api.listChannels.mockReset()
     api.makePairingCode.mockReset()
+    api.setChannelEnabled.mockReset()
     api.setChannelTrading.mockReset()
     api.turnOnChannel.mockReset()
     api.unpairChannel.mockReset()
@@ -141,6 +150,27 @@ describe('the chat apps settings', () => {
       expect(screen.getByRole('switch', { name: TELEGRAM_TRADING_LABEL })).toBeChecked()
     )
   })
+
+  it('pauses the paired account without unpairing it, and says what the sender gets', async () => {
+    api.listChannels.mockResolvedValueOnce(listing({ channels: [PAIRED] }))
+    api.listChannels.mockResolvedValue(listing({ channels: [{ ...PAIRED, enabled: false }] }))
+    api.setChannelEnabled.mockResolvedValue(undefined)
+    const user = userEvent.setup()
+    renderGroup()
+
+    await user.click(await screen.findByRole('button', { name: 'Manage' }))
+    const answering = screen.getByRole('switch', { name: TELEGRAM_ANSWER_LABEL })
+    expect(answering).toBeChecked()
+    await user.click(answering)
+
+    expect(api.setChannelEnabled).toHaveBeenCalledWith('telegram', false)
+    await waitFor(() =>
+      expect(screen.getByRole('switch', { name: TELEGRAM_ANSWER_LABEL })).not.toBeChecked()
+    )
+    expect(screen.getByText(/each gets one reply saying so/)).toBeInTheDocument()
+    expect(screen.getByText('Paused · @trader')).toBeInTheDocument()
+    expect(api.unpairChannel).not.toHaveBeenCalled()
+  })
 })
 
 describe('WhatsApp in the chat apps settings', () => {
@@ -209,6 +239,7 @@ describe('WhatsApp in the chat apps settings', () => {
     await user.click(screen.getByRole('button', { name: 'Turn off' }))
 
     expect(api.setChannelTrading).toHaveBeenCalledWith('whatsapp', true)
+    expect(screen.getByRole('switch', { name: WHATSAPP_ANSWER_LABEL })).toBeChecked()
     expect(api.unpairChannel).toHaveBeenCalledWith('whatsapp')
     expect(screen.getByText(/reply approve, in WhatsApp or here/)).toBeInTheDocument()
   })
@@ -242,6 +273,10 @@ describe('telegramStatus', () => {
       telegramStatus(listing({ telegram: { running: false, bot_username: null } }), false)
     ).toEqual({ tone: 'attention', text: "Not paired · Start OpenAlgo's Telegram bot first" })
     expect(telegramStatus(listing(), false)).toEqual({ tone: null, text: 'Not paired' })
+    expect(telegramStatus(listing({ channels: [{ ...PAIRED, enabled: false }] }), false)).toEqual({
+      tone: 'attention',
+      text: 'Paused · @trader',
+    })
   })
 })
 
@@ -257,5 +292,11 @@ describe('whatsappStatus', () => {
       tone: 'ready',
       text: 'On · +919876543210',
     })
+    expect(
+      whatsappStatus(
+        listing({ channels: [{ ...WHATSAPP_ON, enabled: false }], whatsapp: MINE }),
+        false
+      )
+    ).toEqual({ tone: 'attention', text: 'Paused · +919876543210' })
   })
 })

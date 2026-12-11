@@ -11,7 +11,7 @@ import re
 from datetime import UTC, datetime, timedelta
 
 from database import agent_db
-from services.agent import events, inbox, prompts
+from services.agent import events, inbox, prompts, report_delivery
 from services.agent.journal import DAY_ZONE as IST
 from services.agent.unattended import TurnStart, TurnStarter
 from utils.logging import get_logger
@@ -33,6 +33,7 @@ RETRY = timedelta(seconds=15)
 REFUSED_RETRY = timedelta(minutes=1)
 REFUSED_FOR = timedelta(hours=1)
 SECTION_KEY = "check_backs"
+PAUSED_MARK = " (paused by the trader: it does not start until they resume it)"
 ORIGIN = "check_back"
 WATCH_ORIGIN = "watch"
 INTERRUPTED = "OpenAlgo stopped while starting this check-back."
@@ -127,15 +128,17 @@ def opening(row: agent_db.DueCheckBack, now_utc: datetime) -> str:
 
 
 def section(conversation_id: int | None, user_id: str | None) -> prompts.PromptSection | None:
-    """The chat's waiting check-backs, so the bot knows what it already set."""
+    """The chat's check-backs still to come, a paused one marked, so the bot knows what it set."""
     if conversation_id is None or not user_id:
         return None
     rows = agent_db.check_backs_of(conversation_id, user_id) or []
-    waiting = [row for row in rows if row["status"] == "pending"]
+    waiting = [row for row in rows if row["status"] in agent_db.CHECK_BACK_ACTIVE]
     if not waiting:
         return None
     lines = [
-        f"- #{row['id']} at {label(stored_time(row['due_at']))}: {row['note']}" for row in waiting
+        f"- #{row['id']} at {label(stored_time(row['due_at']))}"
+        f"{PAUSED_MARK if row['status'] == 'paused' else ''}: {row['note']}"
+        for row in waiting
     ]
     return prompts.PromptSection(
         key=SECTION_KEY,
@@ -159,18 +162,22 @@ def stored_time(iso: str) -> datetime:
 
 def _failed(row: agent_db.DueCheckBack, origin: str, reason: str) -> None:
     agent_db.settle_check_back(row.id, "failed", outcome=reason)
-    inbox.start_failed(row.user_id, row.conversation_id, origin, row.note, reason)
+    inbox.check_back_failed(row.user_id, row.conversation_id, row.note, reason)
 
 
 def _start(row: agent_db.DueCheckBack, start_turn: TurnStarter, now: datetime) -> bool:
     origin = ORIGIN if row.watch_id is None else WATCH_ORIGIN
-    if now - row.due_at > LATE_LIMIT:
+    if now - row.late_from > LATE_LIMIT:
         _failed(row, origin, f"Missed: OpenAlgo was not running at {label(row.due_at)}.")
         events.check_backs_changed(row.conversation_id)
         return False
     try:
         outcome = start_turn(
-            row.user_id, row.conversation_id, opening(row, now), row.options, origin
+            row.user_id,
+            row.conversation_id,
+            opening(row, now),
+            {**row.options, report_delivery.CHECK_BACK_OPTION: row.id},
+            origin,
         )
     except Exception:
         logger.exception("Could not start check-back %s", row.id)
@@ -180,7 +187,7 @@ def _start(row: agent_db.DueCheckBack, start_turn: TurnStarter, now: datetime) -
         return False
     if outcome.started:
         agent_db.settle_check_back(row.id, "started")
-    elif now - row.due_at < REFUSED_FOR:
+    elif now - row.late_from < REFUSED_FOR:
         agent_db.settle_check_back(
             row.id, "pending", outcome=outcome.reason, retry_at=now + REFUSED_RETRY
         )

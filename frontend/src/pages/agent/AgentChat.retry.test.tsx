@@ -16,6 +16,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { type AgentMessage, createAgentMessage } from '@/lib/agent/useAgentStream'
+import { builtinBot } from '@/test/botFixtures'
 import { render, screen, userEvent } from '@/test/test-utils'
 import AgentChat from './AgentChat'
 
@@ -27,10 +28,26 @@ function row(id: string, role: 'user' | 'assistant', content: string): AgentMess
   return createAgentMessage(role, content, { id })
 }
 
-const messages: AgentMessage[] = [
+const ASKED: AgentMessage[] = [
   row('stored-182', 'user', 'write a python script to fetch TCS history'),
   row('stored-183', 'assistant', 'here you go'),
 ]
+
+let messages: AgentMessage[] = ASKED
+
+function report(id: string, content: string): AgentMessage {
+  return createAgentMessage('assistant', content, {
+    id,
+    report: {
+      routineId: 4,
+      routine: 'Gap scan',
+      runId: 9,
+      runChat: 31,
+      at: '2026-12-07T03:51:10+00:00',
+      question: null,
+    },
+  })
+}
 
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
@@ -38,7 +55,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   getSettings: async () => ({ data: { trading_enabled: false } }),
   listModels: async () => [],
   listConversations: async () => [],
-  listBots: async () => ({ bots: [], builtin: { id: null, name: 'OpenAlgo' }, toolkits: [] }),
+  listBots: async () => ({ bots: [], builtin: builtinBot(), toolkits: [] }),
 }))
 
 vi.mock('@/lib/agent/useAgentStream', async (importOriginal) => ({
@@ -69,6 +86,7 @@ function wrap(node: ReactElement) {
 beforeEach(() => {
   truncate.mockClear()
   send.mockClear()
+  messages = ASKED
 })
 
 describe('AgentChat retry', () => {
@@ -94,5 +112,31 @@ describe('AgentChat retry', () => {
       'write a python script to fetch TCS history',
       expect.anything()
     )
+  })
+
+  it('offers Try again under no routine report, which a retry would delete', async () => {
+    messages = [...ASKED, report('stored-190', 'Nothing gapped more than 2% today.')]
+    wrap(<AgentChat />)
+
+    expect(await screen.findByText('Nothing gapped more than 2% today.')).toBeInTheDocument()
+
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+  })
+
+  it('offers Try again under no answer the trader did not ask for', async () => {
+    messages = [...ASKED, row('stored-191', 'assistant', 'Checked back: NIFTY is up 1%.')]
+    wrap(<AgentChat />)
+
+    expect(await screen.findByText('Checked back: NIFTY is up 1%.')).toBeInTheDocument()
+
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+  })
+
+  it('offers Try again under the reply to the question the trader asked last', async () => {
+    wrap(<AgentChat />)
+
+    await screen.findByText('here you go')
+
+    expect(screen.getAllByRole('button', { name: 'Try again' })).toHaveLength(1)
   })
 })

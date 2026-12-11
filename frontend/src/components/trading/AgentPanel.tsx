@@ -30,6 +30,12 @@
  *   request pauses the run and the same approval card the chat page renders
  *   appears in this thread; nothing reaches a broker until it is approved.
  *
+ * The panel always runs the built-in bot. Its header draws that bot's look and
+ * name and opens the same bot panel `/agent` does, over this column, so its
+ * look, tools, connectors, skills, journal and memory are changed here too.
+ * The bot's own model, when it has an API one, is the panel's until the
+ * trader picks another here.
+ *
  * A narrow column is the constraint the layout answers to. The header carries
  * no instrument, because the pane toolbar beside it already does; the chips
  * wrap and step aside while a turn runs; and the tool timeline each turn
@@ -37,16 +43,35 @@
  */
 
 import { useQuery } from '@tanstack/react-query'
-import { AlertCircle, Bot, SquarePen } from 'lucide-react'
+import { AlertCircle, Inbox as InboxIcon, SquarePen } from 'lucide-react'
 import { useCallback, useRef, useState } from 'react'
-import { agentQueryKeys, getSettings, type ReasoningEffort } from '@/api/agent'
+import { Link } from 'react-router'
+import {
+  type AgentModel,
+  agentQueryKeys,
+  type BuiltinBot,
+  type ConversationDetail,
+  getSettings,
+  listBots,
+  listModels,
+  type ReasoningEffort,
+} from '@/api/agent'
 import { AgentSetupGate, useAgentConfigured } from '@/components/agent/AgentSetupGate'
+import { BotAvatar } from '@/components/agent/BotAvatar'
+import { BotSidePanel } from '@/components/agent/bot-panel/BotSidePanel'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
+import { MemoryPanel } from '@/components/agent/MemoryPanel'
 import { Message } from '@/components/agent/Message'
 import { ModelPicker } from '@/components/agent/ModelPicker'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { builtinOf } from '@/lib/agent/builtinBot'
 import { prefillComposer } from '@/lib/agent/composer'
+import { isEngineModel } from '@/lib/agent/engines'
+import { INBOX_PATH, inboxLabel, useInbox } from '@/lib/agent/inbox'
+import type { MemoryBot } from '@/lib/agent/memory'
+import type { PanelView } from '@/lib/agent/panelPages'
+import { showStored, useAnsweredElsewhere, useOpenStored } from '@/lib/agent/storedThread'
 import type { AgentChartCommand } from '@/lib/agent/stream'
 import { useAgentStream } from '@/lib/agent/useAgentStream'
 import { useModelChoice } from '@/lib/agent/useModelChoice'
@@ -105,19 +130,60 @@ export interface AgentPanelProps {
    * question is about.
    */
   onCaptureChart?: () => Promise<File | null>
+  /** A stored conversation of this panel to open, as the Inbox's link asks; then `onOpened`. */
+  openConversation?: number | null
+  onOpened?: () => void
 }
 
 const ENGINE_ONLY =
   'Engines answer only in the Agent chat. To ask about charts here, add an API model and make it the default.'
 
-export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: AgentPanelProps) {
+const CHART_SURFACE = ['chart'] as const
+
+/** The built-in bot's own model when the panel can run on it: an enabled API model. */
+function panelModelOf(bot: BuiltinBot, models: AgentModel[] | undefined): number | null {
+  const row = models?.find((model) => model.id === bot.model_id)
+  return row?.enabled && !isEngineModel(row) ? row.id : null
+}
+
+export function AgentPanel({
+  getChartContext,
+  onChartCommand,
+  onCaptureChart,
+  openConversation = null,
+  onOpened,
+}: AgentPanelProps) {
   const { configured, loading, apiDefault } = useAgentConfigured()
   const threadRef = useRef<HTMLDivElement>(null)
+  const waiting = useInbox().view.count
+
+  const bots = useQuery({ queryKey: agentQueryKeys.bots(), queryFn: listBots, staleTime: 30_000 })
+  const models = useQuery({
+    queryKey: agentQueryKeys.models(),
+    queryFn: listModels,
+    staleTime: 60_000,
+  })
+  const builtin = builtinOf(bots.data)
+  const [panelView, setPanelView] = useState<PanelView | null>(null)
+  const [memoryOf, setMemoryOf] = useState<MemoryBot | null>(null)
+  const [chosenChat, setChosenChat] = useState<number | null>(null)
 
   // The same model as /agent, remembered in this browser, except an engine,
-  // which answers only there. Effort belongs to the question, so it is per
-  // turn and not remembered.
-  const [modelId, setModelId, engineSetAside] = useModelChoice({ engines: false })
+  // which answers only there; the built-in bot's own API model comes first
+  // until the trader picks one here. Effort belongs to the question, so it is
+  // per turn and not remembered.
+  const [remembered, remember, engineSetAside] = useModelChoice({ engines: false })
+  const [pickedHere, setPickedHere] = useState(false)
+  const botModel = panelModelOf(builtin, models.data)
+  const followsBot = botModel !== null && !pickedHere
+  const modelId = followsBot ? botModel : remembered
+  const chooseModel = useCallback(
+    (next: number | null) => {
+      setPickedHere(next !== null)
+      if (next !== null) remember(next)
+    },
+    [remember]
+  )
   const [effort, setEffort] = useState<ReasoningEffort>('off')
   const engineOnly = configured && !apiDefault && modelId === null
 
@@ -131,7 +197,18 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
   const tradingEnabled = settings.data?.data.trading_enabled ?? false
   const showUsage = settings.data?.data.show_usage ?? false
 
-  const { messages, running, error, send, stop, confirm, reset } = useAgentStream({
+  const {
+    messages,
+    running,
+    error,
+    send,
+    stop,
+    confirm,
+    reset,
+    conversationId,
+    setConversation,
+    rejoin,
+  } = useAgentStream({
     surface: 'chart',
     modelId,
     reasoningEffort: effort === 'off' ? null : effort,
@@ -144,6 +221,22 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
   })
 
   usePinNewestQuestion(threadRef, messages)
+
+  const reopen = useCallback(
+    (id: number, detail: ConversationDetail) => showStored({ setConversation, rejoin }, id, detail),
+    [setConversation, rejoin]
+  )
+  useAnsweredElsewhere({ conversationId, messages, running, reopen })
+  const [openError, setOpenError] = useState<string | null>(null)
+  useOpenStored(openConversation, reopen, (failure) => {
+    setOpenError(failure)
+    onOpened?.()
+  })
+  useOpenStored(chosenChat, reopen, (failure) => {
+    setOpenError(failure)
+    setChosenChat(null)
+  })
+  const shownError = error ?? openError
 
   const handleSend = useCallback(
     (text: string, turn: ComposerTurn) => void send(text, turn),
@@ -170,8 +263,37 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
           thing to keep in step with a symbol the operator can change at any
           moment without saying anything to the agent. */}
       <div className={PANEL_HEADER}>
-        <Bot className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
-        <span className="min-w-0 flex-1 truncate text-[13px] font-medium">Assistant</span>
+        <button
+          type="button"
+          onClick={() => setPanelView((open) => (open ? null : { tab: 'details', pages: [] }))}
+          aria-expanded={panelView !== null}
+          title={`About ${builtin.name}`}
+          className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-0.5 text-left hover:bg-muted/60"
+        >
+          <BotAvatar
+            color={builtin.color}
+            faceColor={builtin.face_color}
+            shape={builtin.shape}
+            size={20}
+            state={running ? 'working' : 'idle'}
+          />
+          <span className="min-w-0 truncate text-[13px] font-medium">{builtin.name}</span>
+        </button>
+        <Button
+          asChild
+          variant="ghost"
+          size="sm"
+          className="h-8 shrink-0 gap-1 px-2 text-muted-foreground hover:text-foreground"
+        >
+          <Link to={INBOX_PATH} aria-label={inboxLabel(waiting)} title="Inbox">
+            <InboxIcon className="h-4 w-4" aria-hidden />
+            {waiting > 0 ? (
+              <span className="rounded-full bg-primary px-1.5 text-[11px] font-medium text-primary-foreground">
+                {waiting}
+              </span>
+            ) : null}
+          </Link>
+        </Button>
         <Button
           type="button"
           variant="ghost"
@@ -198,8 +320,13 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
           >
             {messages.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center gap-2 px-5 text-center">
-                <Bot className="h-8 w-8 text-muted-foreground/50" aria-hidden />
-                <p className="text-sm font-medium">Ask about this chart</p>
+                <BotAvatar
+                  color={builtin.color}
+                  faceColor={builtin.face_color}
+                  shape={builtin.shape}
+                  size={36}
+                />
+                <p className="text-sm font-medium">Ask {builtin.name} about this chart</p>
                 <p className="text-xs leading-relaxed text-muted-foreground">
                   It reads the symbol, interval and bars you are looking at, and it can mark up the
                   chart.{' '}
@@ -217,6 +344,9 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
                     busy={running}
                     showUsage={showUsage}
                     onConfirm={handleConfirm}
+                    mascotColor={builtin.color}
+                    mascotFace={builtin.face_color}
+                    mascotShape={builtin.shape}
                   />
                 ))}
                 {/* Lets the newest question reach the top even when the answer
@@ -227,10 +357,10 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
           </div>
 
           <div className="shrink-0 space-y-2 border-t border-border px-3 py-2.5">
-            {error && (
+            {shownError && (
               <Alert variant="destructive" className="py-2">
                 <AlertCircle className="h-4 w-4" aria-hidden />
-                <AlertDescription className="text-xs">{error}</AlertDescription>
+                <AlertDescription className="text-xs">{shownError}</AlertDescription>
               </Alert>
             )}
             {engineSetAside && (
@@ -270,12 +400,15 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
               modelId={modelId}
               controls={
                 <ModelPicker
-                  value={modelId}
-                  onChange={setModelId}
+                  value={followsBot ? null : remembered}
+                  onChange={chooseModel}
                   effort={effort}
                   onEffortChange={setEffort}
                   disabled={running}
                   hideEngines
+                  follow={
+                    botModel === null ? undefined : { botName: builtin.name, modelId: botModel }
+                  }
                 />
               }
               onCaptureChart={onCaptureChart}
@@ -287,6 +420,32 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
           </div>
         </>
       )}
+      {panelView !== null ? (
+        <BotSidePanel
+          bot={builtin}
+          builtinName={builtin.name}
+          toolkits={bots.data?.toolkits ?? []}
+          surface={CHART_SURFACE}
+          activeId={conversationId}
+          running={running}
+          state={running ? 'working' : 'idle'}
+          view={panelView}
+          onViewChange={setPanelView}
+          onClose={() => setPanelView(null)}
+          onOpenMemory={setMemoryOf}
+          onSelectChat={setChosenChat}
+          onNewChat={reset}
+          onDeleted={() => setPanelView(null)}
+          covers
+        />
+      ) : null}
+      <MemoryPanel
+        open={memoryOf !== null}
+        bot={memoryOf}
+        onOpenChange={(open) => {
+          if (!open) setMemoryOf(null)
+        }}
+      />
     </PanelShell>
   )
 }

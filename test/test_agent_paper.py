@@ -195,7 +195,8 @@ class TestTheBot:
 
         assert bots.scoped(live, bots.Bot(id=3, name="Desk", paper=True)).paper is True
         assert bots.scoped(live, bots.Bot(id=4, name="Live desk")).paper is False
-        assert bots.scoped(live, bots.BUILTIN).paper is False
+        assert bots.scoped(live, bots.Bot(id=None, name="OpenAlgo")).paper is False
+        assert bots.scoped(live, bots.Bot(id=None, name="OpenAlgo", paper=True)).paper is True
 
     def test_a_resumed_run_reads_paper_back_from_its_session(self) -> None:
         state = builder.build_session_state(ToolContext(api_key="k", paper=True))

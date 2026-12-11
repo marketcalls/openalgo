@@ -36,7 +36,9 @@ from services.agent.engines import chat as engine_chat
 from services.agent.engines.chat import TurnTools
 from services.agent.mcp import prompt as mcp_prompt
 from services.agent.mcp import registry
-from services.agent.skills.prompt import skills_section
+from services.agent.skills import catalog
+from services.agent.skills import registry as skill_registry
+from services.agent.skills.prompt import off_section, skills_section
 from services.agent.tools import ToolContext
 from services.agent.tools.memory import MemoryToolkit
 from utils import stream_registry
@@ -83,6 +85,24 @@ def conversation(user: str = USER, bot_id: int | None = None) -> int:
     created, failure = agent_db.create_conversation(user, title="t", bot_id=bot_id)
     assert created is not None, failure
     return int(created["id"])
+
+
+def paused_on(chat_id: int, run_id: str = "paused", user: str = USER) -> None:
+    """The Inbox item of a run paused on a call, as its turn's end opens it."""
+    opened = agent_db.open_inbox_item(
+        user,
+        None,
+        chat_id,
+        agent_db.NewInboxItem(
+            kind="approval",
+            origin="chat",
+            subject="Buy one lot",
+            text="Buy one lot.",
+            card={"source": "api", "requirements": []},
+            run_id=run_id,
+        ),
+    )
+    assert opened is not None
 
 
 def context(**values: Any) -> ToolContext:
@@ -339,8 +359,20 @@ class TestOwnProfile:
         assert "Your name is now bossbot." in tools.profile_update(name="bossbot")
 
         assert bots.builtin_name() == "bossbot"
-        assert bots.by_id(None, USER) == replace(bots.BUILTIN, name="bossbot")
+        assert bots.by_id(None, USER) == replace(bots.builtin(), name="bossbot")
         assert bots.section(bots.builtin()).body == "Your name is bossbot."
+        history = agent_db.bot_changes(USER, agent_db.BUILTIN_BOT_KEY)
+        assert history is not None
+        assert [(row["field"], row["actor"]) for row in history] == [("name", "bot")]
+        assert told == [events.BOTS]
+
+    def test_the_built_in_bot_describes_itself_as_another_bot_does(self, told: list[str]) -> None:
+        tools = MemoryToolkit(context(user_id=USER, bot_id=None))
+
+        reply = tools.profile_update(description="Watches NIFTY options")
+
+        assert "Your description is now: Watches NIFTY options" in reply
+        assert bots.builtin().description == "Watches NIFTY options"
         assert told == [events.BOTS]
 
     def test_a_change_that_cannot_be_made_is_refused_in_words_the_bot_can_use(
@@ -351,7 +383,8 @@ class TestOwnProfile:
         bot_tools = MemoryToolkit(context(user_id=USER, bot_id=bot_id))
 
         assert "Give a new name, a new description, or both." in bot_tools.profile_update()
-        assert "only its name can change" in builtin_tools.profile_update(description="Desk")
+        assert "Give a new name" in builtin_tools.profile_update()
+        assert bot_setup.OUTSIDE_SETUP in builtin_tools.profile_update(instructions="Be brief")
         assert f"longer than {bots.NAME_CHARS}" in bot_tools.profile_update(name="x" * 81)
         with pytest.raises(bot_profile.ProfileRefusal, match=re.escape(agent_db.BOT_NOT_FOUND)):
             bot_profile.update(OTHER, bot_id, name="Mine now")
@@ -360,19 +393,23 @@ class TestOwnProfile:
 
 
 class TestScope:
-    def test_the_built_in_bot_leaves_the_context_alone(self) -> None:
+    @pytest.mark.usefixtures("store")
+    def test_the_built_in_bot_changes_only_the_skills_of_the_context(self) -> None:
         asked = context()
 
-        scoped = bots.scoped(asked, bots.BUILTIN)
+        scoped = bots.scoped(asked, bots.builtin())
 
-        assert scoped == asked
+        assert replace(scoped, skill_toolkits=frozenset(), skills_off=()) == asked
+        assert scoped.skills == frozenset()
+        assert [name for name, _title in scoped.skills_off] == ["openscript", "flow-builder"]
+        assert scoped.skill_toolkits == {bots.SKILL_CARD_TOOLKIT}
 
     def test_a_bot_offers_only_its_toolkits(self) -> None:
         bot = bots.Bot(id=1, name="b", toolkits=frozenset({"market", "symbols"}), may_trade=True)
 
         keys = {spec.key for spec in agent_tools.select_specs(bots.scoped(context(), bot))}
 
-        assert keys == {"market", "symbols", bots.ORDERS_TOOLKIT}
+        assert keys == {"market", "symbols", bots.ORDERS_TOOLKIT, bots.SKILL_CARD_TOOLKIT}
 
     def test_may_trade_alone_decides_the_order_tools(self) -> None:
         with pytest.raises(ValueError, match="does not exist: orders"):
@@ -417,7 +454,12 @@ def tool_owners(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, st
     owners: dict[str, str] = {}
     try:
         for surface in sorted(agent_tools.ALL_SURFACES):
-            asked = context(surface=surface, mcp_enabled=False)
+            asked = context(
+                surface=surface,
+                mcp_enabled=False,
+                skills=frozenset({"openscript"}),
+                skills_off=(("flow-builder", "Flow"),),
+            )
             for spec in agent_tools.select_specs(asked):
                 for toolkit in agent_tools.build_toolkits(asked, only={spec.key}):
                     for name in toolkit.functions:
@@ -431,7 +473,9 @@ def every_section_a_bot_is_taught() -> list[prompts.PromptSection]:
     index = learned_skills.index_of(
         [agent_db.LearnedSkill("trade-plan", "Use when planning a trade", "- Size first")]
     )
-    built_in_skills = skills_section(agent_tools.SURFACE_CHAT)
+    built_in_skills = skills_section(
+        catalog.loaded(skill_registry.builtin_names(), agent_tools.SURFACE_CHAT)
+    )
     assert index is not None and built_in_skills is not None
     found: list[prompts.PromptSection] = []
     pending = [
@@ -444,6 +488,8 @@ def every_section_a_bot_is_taught() -> list[prompts.PromptSection]:
         bot_setup.SECTION,
         index,
         built_in_skills,
+        off_section((("openscript", "OpenScript"),), card=True),
+        off_section((("openscript", "OpenScript"),), card=False),
     ]
     while pending:
         section = pending.pop()
@@ -500,7 +546,7 @@ class TestPromptTies:
         assert section.body == (
             "Your name is Options desk.\nYour job: Options only\n\nOnly talk about options."
         )
-        assert bots.section(bots.BUILTIN).body == "Your name is OpenAlgo."
+        assert bots.section(bots.Bot(id=None, name="OpenAlgo")).body == "Your name is OpenAlgo."
         assert bots.section(bots.Bot(id=3, name="x", instructions=" ")).body == "Your name is x."
 
 
@@ -558,14 +604,15 @@ class TestRoutes:
     ) -> None:
         told: list[str] = []
         monkeypatch.setattr(events, "publish", lambda event, data=None: told.append(event))
-        bots.rename_builtin("bossbot")
+        assert call(routes, "patch", "/bots/builtin", {"name": "bossbot"})[0] == 200
 
-        assert call(routes, "get", "/bots")[1]["builtin"] == {"id": None, "name": "bossbot"}
+        builtin = call(routes, "get", "/bots")[1]["builtin"]
+        assert (builtin["id"], builtin["name"]) == (None, "bossbot")
         bot_id = call(routes, "post", "/bots", {"name": "Scalper"})[1]["data"]["id"]
         assert call(routes, "patch", f"/bots/{bot_id}", {"name": "Scalper two"})[0] == 200
         assert call(routes, "delete", f"/bots/{bot_id}")[0] == 200
 
-        assert told == [events.BOTS, events.BOTS, events.BOTS, events.INBOX]
+        assert told == [events.BOTS, events.BOTS, events.BOTS, events.BOTS, events.INBOX]
 
     def test_bots_are_created_listed_changed_and_deleted(self, routes: Any) -> None:
         status, created = call(routes, "post", "/bots", {"name": "Scalper", "may_trade": True})
@@ -575,7 +622,7 @@ class TestRoutes:
         status, listed = call(routes, "get", "/bots")
         assert status == 200
         assert [row["name"] for row in listed["data"]] == ["Scalper"]
-        assert listed["builtin"] == {"id": None, "name": bots.BUILTIN_NAME}
+        assert (listed["builtin"]["id"], listed["builtin"]["name"]) == (None, bots.BUILTIN_NAME)
         (market,) = [item for item in listed["toolkits"] if item["key"] == "market"]
         assert market["description"]
         assert bots.ORDERS_TOOLKIT not in {item["key"] for item in listed["toolkits"]}
@@ -604,7 +651,12 @@ class TestRoutes:
         chat(routes, bot_id=bot["id"], trading_enabled=True)
 
         (asked, kwargs) = routes.built[0]
-        assert asked.toolkits == {"market", "options", bots.ORDERS_TOOLKIT}
+        assert asked.toolkits == {
+            "market",
+            "options",
+            bots.ORDERS_TOOLKIT,
+            bots.SKILL_CARD_TOOLKIT,
+        }
         assert asked.trading_enabled is False
         assert kwargs["model_id"] == model_id
         assert kwargs["reasoning_effort"] == "high"
@@ -787,6 +839,7 @@ class TestRoutes:
             agent_routes.agent_stream, "stream_continue", lambda *_a, **_k: iter([DONE])
         )
 
+        paused_on(chat_id)
         response = routes.client.post(
             f"{API}/chat/confirm",
             json={
@@ -802,7 +855,7 @@ class TestRoutes:
         response.get_data()
         ((asked, kwargs),) = routes.built
         assert kwargs["model_id"] == model_id
-        assert asked.toolkits == {"market", bots.ORDERS_TOOLKIT}
+        assert asked.toolkits == {"market", bots.ORDERS_TOOLKIT, bots.SKILL_CARD_TOOLKIT}
         assert asked.turn_origin is None
 
     def test_an_approval_resumes_a_routine_s_turn_as_the_routine_s(
@@ -823,6 +876,7 @@ class TestRoutes:
             agent_routes.agent_stream, "stream_continue", lambda *_a, **_k: iter([DONE])
         )
 
+        paused_on(chat_id)
         response = routes.client.post(
             f"{API}/chat/confirm",
             json={
@@ -888,6 +942,7 @@ class TestRoutes:
             agent_routes.agent_stream, "stream_continue", lambda *_a, **_k: iter([DONE])
         )
 
+        paused_on(chat_id)
         response = routes.client.post(
             f"{API}/chat/confirm",
             json={
@@ -949,7 +1004,12 @@ class TestEngineRoute:
         )
 
         assert response.status_code == 503
-        assert seen["context"].toolkits == {"market", "options", bots.ORDERS_TOOLKIT}
+        assert seen["context"].toolkits == {
+            "market",
+            "options",
+            bots.ORDERS_TOOLKIT,
+            bots.SKILL_CARD_TOOLKIT,
+        }
         assert seen["context"].web_search_enabled is False
         assert [section.key for section in seen["tools"].sections] == [bots.SECTION_KEY]
 

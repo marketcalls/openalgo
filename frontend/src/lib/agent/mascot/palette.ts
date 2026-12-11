@@ -23,8 +23,8 @@ export const COLOR_NAMES = Object.keys(MASCOT_COLORS) as MascotColorName[]
 
 export const FALLBACK_COLOR: MascotColorName = 'silver'
 
-/** The built-in bot's colour; no bot of the trader's starts on it. */
-export const BUILTIN_COLOR: MascotColorName = 'steel'
+/** The quiet grey a new bot is never given first; the trader can still pick it. */
+export const UNOFFERED_COLOR: MascotColorName = 'steel'
 
 const RENAMED: Readonly<Record<string, MascotColorName>> = {
   slate: 'silver',
@@ -89,7 +89,7 @@ function channels(hex: string): [number, number, number] {
 
 /** The first colour none of `taken` wears, in palette order; the least worn when all are. */
 export function freeColor(taken: Iterable<string | null | undefined>): MascotColorName {
-  const choices = COLOR_NAMES.filter((name) => name !== BUILTIN_COLOR)
+  const choices = COLOR_NAMES.filter((name) => name !== UNOFFERED_COLOR)
   const worn = new Map<MascotColorName, number>(choices.map((name) => [name, 0]))
   for (const value of taken) {
     const name = colorName(value)

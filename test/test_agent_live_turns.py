@@ -152,6 +152,22 @@ def test_another_surfaces_turn_stops_once_its_page_leaves():
     assert wait_for(script.closed.is_set)
 
 
+def test_another_surfaces_turn_started_for_an_answer_elsewhere_goes_on_unfollowed():
+    script = Script(START, TOKEN, DONE)
+    cancels: list = []
+    page = start(script, keep_unwatched=False, cancels=cancels)
+    turn = followed()
+
+    live_turns.go_on_unfollowed(7, USER)
+    page.close()
+    script.say(3)
+
+    assert wait_for(script.ended.is_set)
+    assert not script.closed.is_set()
+    assert cancels == []
+    assert turn.abandoned is False
+
+
 def test_the_asking_page_counts_before_the_first_frame():
     script = Script(START, DONE)
     cancels: list = []

@@ -6,9 +6,14 @@ at the next start, never started twice. Each tick checks the price watches
 first, so a watch met now starts its turn in the same tick. A webhook call or
 an event that records a routine run rings the bell, so that run starts at once
 rather than on the next tick. Each tick also starts the safety Test of an engine
-whose program changed since it passed (``services.agent.engines.retest``). At
-start it also listens for order updates and the events routines wait on, and
-settles the watches on orders that ended while OpenAlgo was not running.
+whose program changed since it passed (``services.agent.engines.retest``), and
+writes the routine reports held for a chat whose turn has ended
+(``services.agent.reports``). At start it also listens for order updates and
+the events routines wait on, and settles the watches on orders that ended while
+OpenAlgo was not running.
+
+Before the first tick, every approval still open in the Inbox is ended: its
+call ended with the process that was waiting on it.
 """
 
 from __future__ import annotations
@@ -22,7 +27,9 @@ from database import agent_db
 from services.agent import (
     check_backs,
     clock_bell,
+    inbox,
     order_watches,
+    reports,
     routine_calls,
     routines,
     watches,
@@ -60,6 +67,10 @@ def tick(
         engine_retest.check()
     except Exception:
         logger.exception("The agent clock's engine check failed")
+    try:
+        reports.flush()
+    except Exception:
+        logger.exception("The agent clock could not write the held reports")
 
 
 def start(app: Flask, start_turn: TurnStarter) -> bool:
@@ -68,6 +79,11 @@ def start(app: Flask, start_turn: TurnStarter) -> bool:
         if _started.is_set():
             return False
         _started.set()
+
+    with app.app_context(), session_cleanup():
+        ended = inbox.end_at_restart()
+        if ended:
+            logger.info("Ended %s approvals left open when OpenAlgo stopped", ended)
 
     def run() -> None:
         with app.app_context(), session_cleanup():

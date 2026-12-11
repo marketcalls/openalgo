@@ -1,11 +1,19 @@
 """Bots: a name, instructions of their own, a model and the tools they may use.
 
-Every chat conversation belongs to a bot. One with no ``bot_id`` belongs to
-:func:`builtin`, which has no row and a name the trader can change: it runs on
-the default model with every tool, as a chat did before bots, and its trading
-follows the request and the operator's switch. A bot's own row narrows a run and never widens it: its
-toolkits and connectors are an allow-list over what the run would otherwise
-get, and ``may_trade`` can only take the order tools away.
+Every chat conversation belongs to a bot. One with no ``bot_id`` belongs to the
+built-in bot, :func:`builtin`: a bot like any other, kept in a row of its own
+(``ag_builtin_bot``) that can be neither archived nor deleted. Every feature
+reads it through :func:`by_id` with None and changes it through
+``agent_db.update_bot`` with None, as it does another bot by its id.
+
+A bot's row narrows a run and never widens it: its toolkits and connectors are
+an allow-list over what the run would otherwise get, and ``may_trade`` can only
+take the order tools away. The built-in bot starts with every toolkit and
+connector and ``may_trade`` on, as it ran before it had a row, so until the
+trader narrows it its trading follows the request and the operator's switch.
+
+Skills are the other way round: none is on until the trader turns it on for a
+bot. A skill on adds its guidance and the toolkits it brings, never the order tools.
 """
 
 from __future__ import annotations
@@ -29,11 +37,15 @@ DESCRIPTION_CHARS = 300
 INSTRUCTIONS_CHARS = 6000
 COLOR_CHARS = 20
 MAX_BOTS = 50
-BUILTIN_NAME = "OpenAlgo"
+BUILTIN_NAME = agent_db.BUILTIN_BOT_NAME
+#: How a route or a page names the built-in bot where another bot is named by its id.
+BUILTIN_REF = "builtin"
 SECTION_KEY = "bot"
 WEB_TOOLKIT = "websearch"
 MCP_TOOLKIT = "mcp"
 ORDERS_TOOLKIT = "orders"
+SKILLS_TOOLKIT = "skills"
+SKILL_CARD_TOOLKIT = "skill_card"
 
 
 @dataclass(frozen=True)
@@ -41,7 +53,7 @@ class Bot:
     """One bot, as a run reads it.
 
     Attributes:
-        id: The ``ag_bot`` row, None for the built-in bot.
+        id: The ``ag_bot`` row, None for the built-in bot (``ag_builtin_bot``).
         name: What the chat calls it.
         description: Its one-line job, empty for none.
         instructions: Its own instructions, added to the system prompt.
@@ -50,6 +62,7 @@ class Bot:
         toolkits: The toolkit keys it may use, None for every one. The order
             toolkit is never listed: ``may_trade`` alone decides it.
         connectors: The connector keys it may reach, None for every enabled one.
+        skills: The skills turned on for it; empty for none.
         may_trade: Whether its runs may be offered the order tools at all.
         paper: Whether its orders and account reads go to the sandbox, whatever
             the platform's mode.
@@ -64,12 +77,10 @@ class Bot:
     reasoning_effort: str | None = None
     toolkits: frozenset[str] | None = None
     connectors: frozenset[str] | None = None
+    skills: frozenset[str] = frozenset()
     may_trade: bool = True
     paper: bool = False
     archived: bool = False
-
-
-BUILTIN = Bot(id=None, name=BUILTIN_NAME)
 
 
 class BotUnreadable(RuntimeError):
@@ -83,7 +94,7 @@ def _keys(value: Any) -> frozenset[str] | None:
 def from_row(row: Mapping[str, Any]) -> Bot:
     """A bot from its :func:`agent_db.bot_to_dict` payload."""
     return Bot(
-        id=int(row["id"]),
+        id=None if row["id"] is None else int(row["id"]),
         name=str(row["name"]),
         description=str(row.get("description") or ""),
         instructions=str(row.get("instructions") or ""),
@@ -91,49 +102,98 @@ def from_row(row: Mapping[str, Any]) -> Bot:
         reasoning_effort=row.get("reasoning_effort"),
         toolkits=_keys(row.get("toolkits")),
         connectors=_keys(row.get("connectors")),
+        skills=_keys(row.get("skills")) or frozenset(),
         may_trade=bool(row.get("may_trade")),
         paper=bool(row.get("paper")),
         archived=bool(row.get("archived")),
     )
 
 
-def builtin_name() -> str:
-    """The built-in bot's name: the trader's, else :data:`BUILTIN_NAME`."""
-    return agent_db.get_setting(agent_db.SETTING_BUILTIN_BOT_NAME) or BUILTIN_NAME
+def ref(bot_id: int | None) -> str:
+    """How a route or a page names bot ``bot_id``: its id as text, or :data:`BUILTIN_REF`."""
+    return BUILTIN_REF if bot_id is None else str(bot_id)
+
+
+def of_ref(raw: str) -> int | None:
+    """The bot a route names: None for :data:`BUILTIN_REF`, else its id.
+
+    Raises:
+        ValueError: ``raw`` names neither.
+    """
+    if raw == BUILTIN_REF:
+        return None
+    if not raw.isdigit():
+        raise ValueError(f"{raw} is not a bot")
+    return int(raw)
 
 
 def builtin() -> Bot:
-    """The built-in bot, under its current name."""
-    return replace(BUILTIN, name=builtin_name())
-
-
-def rename_builtin(name: Any) -> str:
-    """Store a new name for the built-in bot.
+    """The built-in bot, as its row says.
 
     Raises:
-        ValueError: The name is empty, too long or could not be stored.
+        BotUnreadable: The row could not be read or made.
     """
-    checked_name = _text({"name": name}, "name", NAME_CHARS, required=True)
-    assert checked_name is not None
-    if not agent_db.set_setting(agent_db.SETTING_BUILTIN_BOT_NAME, checked_name):
-        raise ValueError("Could not rename the built-in bot")
-    return checked_name
+    found = by_id(None, "")
+    if found is None:
+        raise BotUnreadable("The built-in bot has no row")
+    return found
 
 
 def by_id(bot_id: int | None, user_id: str) -> Bot | None:
-    """The bot ``bot_id`` of ``user_id``; :data:`BUILTIN` for None, None for a missing row.
+    """The bot ``bot_id`` of ``user_id``, the built-in bot for None; None for a missing row.
 
     Raises:
         BotUnreadable: The read failed.
     """
-    if bot_id is None:
-        return builtin()
+    row = payload(bot_id, user_id)
+    return from_row(row) if row is not None else None
+
+
+def payload(bot_id: int | None, user_id: str) -> dict[str, Any] | None:
+    """Bot ``bot_id`` as a page reads it, look included; the built-in bot's for None.
+
+    Raises:
+        BotUnreadable: The read failed.
+    """
     try:
-        row = agent_db.get_bot(bot_id, user_id)
+        row = agent_db.bot_row(bot_id, user_id)
     except SQLAlchemyError as exc:
         logger.exception("Could not read agent bot %s", bot_id)
         raise BotUnreadable(f"Could not read bot {bot_id}") from exc
-    return from_row(agent_db.bot_to_dict(row)) if row is not None else None
+    return agent_db.bot_to_dict(row) if row is not None else None
+
+
+def name_of(bot_id: int | None, user_id: str) -> str:
+    """What a page or a message calls bot ``bot_id``: its name, or the built-in bot's
+    first name when it is gone or cannot be read."""
+    try:
+        found = by_id(bot_id, user_id)
+    except BotUnreadable:
+        found = None
+    return found.name if found is not None else BUILTIN_NAME
+
+
+def builtin_name() -> str:
+    """The built-in bot's name, or :data:`BUILTIN_NAME` when its row cannot be read."""
+    return name_of(None, "")
+
+
+def set_skills(bot_id: int | None, user_id: str, names: Any) -> frozenset[str]:
+    """Turn on exactly the skills ``names`` for a bot, None for the built-in bot.
+
+    Raises:
+        ValueError: ``names`` is not a list of skills that exist, or the
+            switches could not be stored. The message says which.
+    """
+    from services.agent import bot_history
+
+    checked_names = frozenset(_skill_names({"skills": names}))
+    updated, message = agent_db.update_bot(
+        bot_id, user_id, {"skills": sorted(checked_names)}, journal=bot_history.changes
+    )
+    if updated is None:
+        raise ValueError(message or "Could not save the bot's skills")
+    return checked_names
 
 
 def of_conversation(conversation: Mapping[str, Any] | None, user_id: str) -> Bot:
@@ -181,15 +241,26 @@ def scoped(context: ToolContext, bot: Bot) -> ToolContext:
     their prompt sections and an engine's own web tools out of the run. A paper
     bot's run is a paper run, and never the other way round.
     """
+    from services.agent.skills import catalog
+
+    skills = catalog.for_run(bot.skills, context.surface)
+    brought = (
+        skills.toolkits
+        | ({SKILLS_TOOLKIT} if skills.on else frozenset())
+        | ({SKILL_CARD_TOOLKIT} if skills.off else frozenset())
+    )
     return replace(
         context,
         paper=context.paper or bot.paper,
         trading_enabled=context.trading_enabled and bot.may_trade,
         web_search_enabled=context.web_search_enabled and may_use(bot, WEB_TOOLKIT),
         mcp_enabled=context.mcp_enabled and may_use(bot, MCP_TOOLKIT),
-        toolkits=bot.toolkits | {ORDERS_TOOLKIT} if bot.toolkits is not None else None,
+        toolkits=bot.toolkits | {ORDERS_TOOLKIT} | brought if bot.toolkits is not None else None,
         connectors=bot.connectors,
         bot_id=bot.id,
+        skills=skills.on,
+        skill_toolkits=brought,
+        skills_off=skills.off,
     )
 
 
@@ -229,13 +300,38 @@ def section(bot: Bot) -> prompts.PromptSection:
     )
 
 
+#: Toolkits a bot's Tools page does not list: the order tools are ``may_trade``'s, and
+#: the skill tools come with a skill turned on.
+NOT_CHOSEN = frozenset({ORDERS_TOOLKIT, SKILLS_TOOLKIT, SKILL_CARD_TOOLKIT})
+
+
 def toolkit_choices() -> dict[str, str]:
     """The toolkits a chat bot can be given, key to description, in registry order."""
     return {
         spec.key: spec.description
         for spec in agent_tools.registered_specs()
-        if agent_tools.SURFACE_CHAT in spec.surfaces and spec.key != ORDERS_TOOLKIT
+        if agent_tools.SURFACE_CHAT in spec.surfaces and spec.key not in NOT_CHOSEN
     }
+
+
+def _toolkit_keys(values: Mapping[str, Any]) -> list[str] | None:
+    known = frozenset(toolkit_choices()) | {SKILLS_TOOLKIT}
+    return _key_list(values, "toolkits", known)
+
+
+def _skill_names(values: Mapping[str, Any]) -> list[str]:
+    """The skills a request turns on: a list of names that exist; null is none."""
+    from services.agent.skills import catalog
+
+    raw = values.get("skills")
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
+        raise ValueError("skills must be a list of skill names")
+    unknown = sorted(set(raw) - catalog.known_names())
+    if unknown:
+        raise ValueError(f"skills names what does not exist: {', '.join(unknown)}")
+    return sorted(set(raw))
 
 
 def _text(values: Mapping[str, Any], field: str, limit: int, *, required: bool) -> str | None:
@@ -336,6 +432,13 @@ def _flag(values: Mapping[str, Any], field: str) -> bool:
     return value
 
 
+def _on_unless_off(values: Mapping[str, Any], field: str) -> bool:
+    value = values.get(field, True)
+    if not isinstance(value, bool):
+        raise ValueError(f"{field} must be true or false")
+    return value
+
+
 def _position(values: Mapping[str, Any]) -> int:
     position = values.get("position", 0)
     if isinstance(position, bool) or not isinstance(position, int):
@@ -354,11 +457,13 @@ _CHECKS: dict[str, Callable[[Mapping[str, Any]], Any]] = {
     "shape": _shape,
     "model_id": lambda values: checked_model(values.get("model_id")),
     "reasoning_effort": _effort,
-    "toolkits": lambda values: _key_list(values, "toolkits", frozenset(toolkit_choices())),
+    "toolkits": _toolkit_keys,
     "connectors": _connectors,
+    "skills": _skill_names,
     "may_trade": lambda values: _flag(values, "may_trade"),
     "paper": lambda values: _flag(values, "paper"),
     "archived": lambda values: _flag(values, "archived"),
+    "automations_on": lambda values: _on_unless_off(values, "automations_on"),
     "position": _position,
 }
 

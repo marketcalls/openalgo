@@ -13,11 +13,6 @@ NOT_FOR_ENGINES = {
         "Engine turns run only in the chat (engines/chat.py refuses another surface), "
         "and these tools read and draw on the chart panel's own chart."
     ),
-    "ask": (
-        "ask_trader ends the turn with the call (agno's stop_after_tool_call). An engine's "
-        "CLI goes on after a tool result and the bridge has no step that ends the "
-        "engine's turn there, so it would answer before the trader picks."
-    ),
 }
 
 

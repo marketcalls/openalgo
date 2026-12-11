@@ -6,13 +6,19 @@
 
 import { useQuery } from '@tanstack/react-query'
 import { useId, useState } from 'react'
-import { agentErrorMessage, agentQueryKeys, type BotChange, getBotChanges } from '@/api/agent'
+import {
+  agentErrorMessage,
+  agentQueryKeys,
+  type BotChange,
+  type BotRef,
+  getBotChanges,
+} from '@/api/agent'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { formatRelative } from '@/lib/agent/relativeTime'
 
 export interface BotHistoryProps {
-  botId: number
+  botId: BotRef
   /** The instructions in the editor now. */
   instructions: string
   onUse: (instructions: string) => void

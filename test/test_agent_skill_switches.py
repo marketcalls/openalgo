@@ -1,0 +1,486 @@
+"""Skills turn on per bot, and start off.
+
+Every skill costs tokens on every message while it is on, so none is on until
+the trader turns it on for a bot, the built-in bot included. These tests pin
+what a run of each model kind is offered with none, one and two skills on, that
+an off skill is named and pointed at rather than a dead end, that a skill can
+bring its own toolkits but never the order tools, and that the /trading chart
+panel follows the built-in bot's switches.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from collections.abc import Iterable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from agent_engines_harness import scratch_agent_db
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "upgrade"))
+
+pytest.importorskip("agno.tools", reason="the agent module needs agno")
+
+
+from database import agent_db  # noqa: E402
+from services.agent import bots, builder, prompts, tool_directory  # noqa: E402
+from services.agent import tools as agent_tools  # noqa: E402
+from services.agent import viz_sink as viz_sink_module  # noqa: E402
+from services.agent.engines import bridge_tools  # noqa: E402
+from services.agent.frames import Viz  # noqa: E402
+from services.agent.skills import registry  # noqa: E402
+from services.agent.skills.prompt import OFF_KEY  # noqa: E402
+from services.agent.skills.registry import SkillSpec  # noqa: E402
+from services.agent.tools import SURFACE_CHART, SURFACE_CHAT, ToolContext  # noqa: E402
+from services.agent.tools.skill_card import SETTING_CARD, SkillCardToolkit  # noqa: E402
+from services.agent.tools.skills import SkillsToolkit  # noqa: E402
+
+USER = "skills-tests"
+SKILL_TOOLS = {"get_skill_instructions", "get_skill_reference"}
+CARD_TOOL = "show_skill_setting"
+
+
+@pytest.fixture
+def store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
+    _session, cleanup = scratch_agent_db(monkeypatch, tmp_path)
+    yield
+    cleanup()
+
+
+def asked(surface: str = SURFACE_CHAT, **values: Any) -> ToolContext:
+    sink = viz_sink_module.new_sink()
+    return ToolContext(
+        api_key="k",
+        conversation_id=7,
+        user_id=USER,
+        surface=surface,
+        trading_enabled=True,
+        web_search_enabled=True,
+        mcp_enabled=False,
+        extras={viz_sink_module.SINK_KEY: sink},
+        **values,
+    )
+
+
+def skills_kit(context: ToolContext) -> SkillsToolkit:
+    (kit,) = agent_tools.build_toolkits(context, only={"skills"})
+    assert isinstance(kit, SkillsToolkit)
+    return kit
+
+
+def card_kit(toolkits: Iterable[object]) -> SkillCardToolkit:
+    (kit,) = [kit for kit in toolkits if isinstance(kit, SkillCardToolkit)]
+    return kit
+
+
+def shown(context: ToolContext) -> Viz:
+    sink = viz_sink_module.sink_of(context)
+    assert sink is not None
+    (entry,) = sink
+    assert isinstance(entry.frame, Viz)
+    return entry.frame
+
+
+def new_bot(name: str = "Desk") -> int:
+    created, failure = agent_db.create_bot(USER, bots.checked({"name": name}, creating=True))
+    assert created is not None, failure
+    return int(created["id"])
+
+
+def skills_of(bot_id: int | None) -> frozenset[str]:
+    found = bots.builtin() if bot_id is None else bots.by_id(bot_id, USER)
+    assert found is not None
+    return found.skills
+
+
+def learned() -> list[agent_db.LearnedSkill]:
+    from services.agent import memory
+
+    found = agent_db.list_learned_skills(USER, memory.BUILTIN_BOT)
+    assert found is not None
+    return found
+
+
+def bot(*skills: str, **values: Any) -> bots.Bot:
+    return bots.Bot(id=None, name="OpenAlgo", skills=frozenset(skills), **values)
+
+
+def sections(context: ToolContext) -> dict[str, prompts.PromptSection]:
+    return {section.key: section for section in builder.skill_prompt_sections(context)}
+
+
+def api_tools(context: ToolContext) -> dict[str, Any]:
+    sent = tool_directory.as_sent(context.surface, builder.run_toolkits(context))
+    functions, _gated = bridge_tools.prepared_functions(sent, approvals=True)
+    return functions
+
+
+def engine_tools(context: ToolContext) -> set[str]:
+    """What Claude Code and Codex are offered: both take the bridge's tools."""
+    tools = bridge_tools.engine_tools(context, (), approvals=True)
+    return {entry["name"] for entry in tools.listing(defer=False)}
+
+
+def chars(value: Any) -> int:
+    return len(json.dumps(value, separators=(",", ":"), sort_keys=True, ensure_ascii=False))
+
+
+def cost(context: ToolContext) -> tuple[int, int]:
+    """The characters a run's skill sections and its whole tool list cost every message."""
+    prompt = sum(len(section.body) + len(section.title) for section in sections(context).values())
+    tools = chars([function.to_dict() for function in api_tools(context).values()])
+    return prompt, tools
+
+
+@pytest.mark.usefixtures("store")
+class TestPromptPerBot:
+    def test_with_no_skill_on_there_is_no_skills_section_and_no_skills_tool(self) -> None:
+        context = bots.scoped(asked(), bot())
+
+        found = sections(context)
+
+        assert "skills" not in found
+        assert set(found) == {OFF_KEY}
+        assert "openscript, flow-builder" in found[OFF_KEY].body
+        assert not SKILL_TOOLS & set(api_tools(context))
+        assert not SKILL_TOOLS & engine_tools(context)
+        assert CARD_TOOL in api_tools(context)
+        assert CARD_TOOL in engine_tools(context)
+
+    def test_with_one_on_only_that_one_is_listed(self) -> None:
+        context = bots.scoped(asked(), bot("openscript"))
+
+        found = sections(context)
+
+        assert "- openscript:" in found["skills"].body
+        assert "flow-builder:" not in found["skills"].body
+        assert "flow-builder" in found[OFF_KEY].body
+        assert "openscript" not in found[OFF_KEY].body
+        assert SKILL_TOOLS <= set(api_tools(context))
+        assert SKILL_TOOLS <= engine_tools(context)
+
+    def test_with_two_on_both_are_listed_and_none_is_off(self) -> None:
+        context = bots.scoped(asked(), bot("openscript", "flow-builder"))
+
+        found = sections(context)
+
+        assert "- openscript:" in found["skills"].body
+        assert "- flow-builder:" in found["skills"].body
+        assert OFF_KEY not in found
+        assert CARD_TOOL not in api_tools(context)
+
+    def test_turning_the_skills_off_saves_their_listing_and_tools_on_every_message(
+        self,
+    ) -> None:
+        both = cost(bots.scoped(asked(), bot("openscript", "flow-builder")))
+        one = cost(bots.scoped(asked(), bot("openscript")))
+        none = cost(bots.scoped(asked(), bot()))
+
+        assert both[0] - none[0] >= 1500
+        assert both[1] - none[1] >= 1000
+        assert none[0] < one[0] < both[0]
+        assert none[1] < one[1]
+
+    def test_a_skill_that_is_off_cannot_be_read_even_by_name(self) -> None:
+        context = bots.scoped(asked(), bot("flow-builder"))
+
+        answer = skills_kit(context).get_skill_instructions("openscript")
+
+        assert "is off for this bot" in answer
+        assert '"available_skills":["flow-builder"]' in answer
+
+
+@pytest.mark.usefixtures("store")
+class TestOffSkillCard:
+    @pytest.mark.parametrize("engine", [False, True], ids=["api_model", "engine"])
+    def test_asking_an_off_skill_shows_the_card_to_the_bots_skills_page(self, engine: bool) -> None:
+        desk_id = new_bot()
+        desk = bots.by_id(desk_id, USER)
+        assert desk is not None
+        context = bots.scoped(asked(), desk)
+        card = card_kit(builder.run_toolkits(context, engine=engine))
+
+        answer = card.show_skill_setting("openscript")
+
+        frame = shown(context)
+        assert frame.kind == SETTING_CARD
+        assert frame.spec == {
+            "switch": "skill",
+            "skill": "openscript",
+            "bot": "Desk",
+            "ability": "The OpenScript skill",
+            "name": "OpenScript",
+            "where": "Desk's Skills settings",
+            "path": f"/agent?bot={desk_id}&settings=skills",
+        }
+        assert "Nothing was changed" in answer
+        assert skills_of(desk_id) == frozenset()
+
+    def test_the_card_names_only_skills_that_are_off(self) -> None:
+        context = bots.scoped(asked(), bot("openscript"))
+        card = card_kit(agent_tools.build_toolkits(context, only={"skill_card"}))
+
+        answer = card.show_skill_setting("openscript")
+
+        assert "No card shown. The skills off here are: flow-builder." in answer
+        assert viz_sink_module.sink_of(context) == []
+
+    def test_with_the_skill_on_the_bot_reads_it(self) -> None:
+        context = bots.scoped(asked(), bot("openscript"))
+
+        answer = skills_kit(context).get_skill_instructions("openscript")
+
+        assert '"ok":true' in answer
+        assert '"skill":"openscript"' in answer
+
+
+@pytest.mark.usefixtures("store")
+class TestBuiltInBotAndChart:
+    def test_the_built_in_bot_starts_with_every_skill_off(self) -> None:
+        assert bots.builtin().skills == frozenset()
+
+    def test_the_chart_panel_offers_openscript_only_when_the_built_in_bot_has_it_on(
+        self,
+    ) -> None:
+        off = bots.scoped(asked(SURFACE_CHART), bots.builtin())
+        assert "skills" not in sections(off)
+        assert not SKILL_TOOLS & set(api_tools(off))
+        assert sections(off)[OFF_KEY].body.startswith("These skills are off for you: openscript.")
+
+        bots.set_skills(None, USER, ["openscript", "flow-builder"])
+        on = bots.scoped(asked(SURFACE_CHART), bots.builtin())
+
+        listed = sections(on)["skills"].body
+        assert "- openscript:" in listed
+        assert "flow-builder" not in listed
+        assert OFF_KEY not in sections(on)
+        assert SKILL_TOOLS <= set(api_tools(on))
+
+    def test_a_bot_s_switches_are_its_own(self) -> None:
+        desk_id = new_bot()
+        bots.set_skills(desk_id, USER, ["flow-builder"])
+
+        assert skills_of(desk_id) == {"flow-builder"}
+        assert bots.builtin().skills == frozenset()
+
+    def test_an_unknown_skill_is_refused_by_name(self) -> None:
+        with pytest.raises(ValueError, match="does not exist: pine"):
+            bots.set_skills(None, USER, ["openscript", "pine"])
+        with pytest.raises(ValueError, match="list of skill names"):
+            bots.set_skills(None, USER, "openscript")
+
+
+class TestSkillToolkits:
+    def test_a_skill_can_never_bring_the_order_tools(self) -> None:
+        with pytest.raises(ValueError, match="may not bring the order tools"):
+            SkillSpec(
+                name="trader",
+                folder=".claude/skills/x",
+                surfaces=frozenset({SURFACE_CHAT}),
+                agent_notes="n",
+                toolkits=("orders",),
+            )
+
+    def test_every_toolkit_a_skill_brings_is_registered_and_never_trades(self) -> None:
+        specs = {spec.key: spec for spec in agent_tools.TOOLKITS}
+        for skill in registry.SKILLS:
+            for key in skill.toolkits:
+                assert key in specs, f"{skill.name} brings {key}, which is not registered"
+                assert agent_tools.CAPABILITY_TRADING not in specs[key].requires
+                assert key != bots.ORDERS_TOOLKIT
+
+    @pytest.mark.usefixtures("store")
+    def test_a_skills_toolkit_comes_with_it_and_goes_with_it_unless_the_bot_names_it(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        brings = SkillSpec(
+            name="openscript",
+            title="OpenScript",
+            folder=".claude/skills/openscript",
+            surfaces=frozenset({SURFACE_CHAT, SURFACE_CHART}),
+            agent_notes="n",
+            toolkits=("strategy_gen",),
+        )
+        monkeypatch.setattr(registry, "SKILLS", (brings, *registry.SKILLS[1:]))
+
+        def offered(skills: tuple[str, ...], toolkits: frozenset[str] | None) -> set[str]:
+            scoped = bots.scoped(asked(), bot(*skills, toolkits=toolkits, may_trade=True))
+            return {spec.key for spec in agent_tools.select_specs(scoped)}
+
+        assert "strategy_gen" in offered(("openscript",), None)
+        assert "strategy_gen" in offered(("openscript",), frozenset({"market"}))
+        assert "strategy_gen" not in offered((), None)
+        assert "strategy_gen" not in offered((), frozenset({"market"}))
+        assert "strategy_gen" in offered((), frozenset({"market", "strategy_gen"}))
+
+
+@pytest.mark.usefixtures("store")
+class TestLearnedSkillSwitch:
+    def kit(self) -> Any:
+        from services.agent.tools.memory import MemoryToolkit
+
+        return MemoryToolkit(ToolContext(api_key="k", user_id=USER, conversation_id=None))
+
+    def test_an_off_learned_skill_is_kept_but_never_listed_or_read(self) -> None:
+        from services.agent import learned_skills, memory
+
+        kit = self.kit()
+        kit.skill_manage(
+            "create",
+            name="trade-plan",
+            description="Use when planning a trade",
+            body="- Size first",
+        )
+        assert learned()[0].enabled is True
+
+        assert agent_db.set_learned_skill_enabled(USER, memory.BUILTIN_BOT, "trade-plan", False)
+
+        (stored,) = learned()
+        assert stored.enabled is False
+        assert learned_skills.index_section(USER, None) is None
+        assert "switched your skill trade-plan off" in kit.skill_manage("read", name="trade-plan")
+        patched = kit.skill_manage(
+            "patch", name="trade-plan", old_text="Size first", new_text="Size last"
+        )
+        assert "Changed the skill trade-plan." in patched
+        (stored,) = learned()
+        assert stored.body == "- Size last"
+        assert stored.enabled is False
+
+    def test_turning_it_back_on_lists_it_again(self) -> None:
+        from services.agent import learned_skills, memory
+
+        self.kit().skill_manage(
+            "create", name="trade-plan", description="Use when planning a trade", body="- x"
+        )
+        agent_db.set_learned_skill_enabled(USER, memory.BUILTIN_BOT, "trade-plan", False)
+        agent_db.set_learned_skill_enabled(USER, memory.BUILTIN_BOT, "trade-plan", True)
+
+        section = learned_skills.index_section(USER, None)
+
+        assert section is not None and "trade-plan" in section.body
+
+    def test_an_unknown_name_is_not_switched(self) -> None:
+        from services.agent import memory
+
+        assert agent_db.set_learned_skill_enabled(USER, memory.BUILTIN_BOT, "nope", True) is False
+
+
+def item_rows() -> list[dict[str, Any]]:
+    """The open offer items."""
+    listing = agent_db.inbox_of(USER)
+    assert listing is not None
+    return [row for row in listing.rows if row["kind"] == "offer"]
+
+
+@pytest.mark.usefixtures("store")
+class TestTheUpgradeAsksOnce:
+    def used_before(self) -> None:
+        conversation, failure = agent_db.create_conversation(USER, "Hi", surface=SURFACE_CHAT)
+        assert conversation is not None, failure
+
+    def test_an_install_in_use_gets_one_item_and_every_skill_stays_off(self) -> None:
+        from services.agent.skills import offer
+
+        self.used_before()
+
+        first = offer.settle_install()
+        second = offer.settle_install()
+
+        assert first is not None
+        assert second is None
+        (row,) = item_rows()
+        assert row["text"] == (
+            "Skills are now turned on per bot. Turn on OpenScript and Flow for a bot?"
+        )
+        assert row["bot_id"] is None
+        assert [skill["name"] for skill in row["card"]["skills"]] == ["openscript", "flow-builder"]
+        assert bots.builtin().skills == frozenset()
+        assert agent_db.get_setting(agent_db.SETTING_SKILLS_OFFER) == offer.OFFERED
+
+    def test_a_fresh_install_gets_no_item(self) -> None:
+        from services.agent.skills import offer
+
+        assert offer.settle_install() is None
+        self.used_before()
+        assert offer.settle_install() is None
+
+        assert item_rows() == []
+        assert agent_db.get_setting(agent_db.SETTING_SKILLS_OFFER) == offer.FRESH
+
+    def test_the_migration_finds_its_columns_and_reads_the_decision(self) -> None:
+        from services.agent.skills import offer
+        from upgrade import migrate_agent_skills_per_bot as migration
+
+        self.used_before()
+
+        assert migration.missing_columns(agent_db.engine) == []
+        assert migration.decided(agent_db.engine) is None
+        offer.settle_install()
+        assert migration.decided(agent_db.engine) == offer.OFFERED
+        assert len(item_rows()) == 1
+
+
+@pytest.fixture
+def client(monkeypatch: pytest.MonkeyPatch, store: None, rollover_half_a_day_away: None) -> Any:
+    from agent_engines_harness import agent_app, signed_in
+
+    from limiter import limiter
+
+    monkeypatch.setattr(limiter, "enabled", False)
+    return signed_in(agent_app(), USER)
+
+
+class TestAnsweringTheOffer:
+    def offered(self) -> int:
+        from services.agent.skills import offer
+
+        agent_db.create_conversation(USER, "Hi", surface=SURFACE_CHAT)
+        item_id = offer.settle_install()
+        assert item_id is not None
+        return item_id
+
+    def test_turn_on_turns_both_on_for_the_chosen_bot_and_it_never_comes_back(
+        self, client: Any
+    ) -> None:
+        item_id = self.offered()
+        desk = new_bot()
+
+        answered = client.post(
+            f"/agent/api/inbox/{item_id}/answer", json={"turn_on": True, "bot_id": desk}
+        )
+        again = client.post(
+            f"/agent/api/inbox/{item_id}/answer", json={"turn_on": True, "bot_id": None}
+        )
+
+        assert answered.status_code == 200, answered.get_json()
+        assert answered.get_json()["data"]["outcome"] == "Turned on OpenScript and Flow for Desk."
+        assert skills_of(desk) == {"openscript", "flow-builder"}
+        assert bots.builtin().skills == frozenset()
+        assert again.status_code == 409
+        assert item_rows() == []
+        from services.agent.skills import offer
+
+        assert offer.settle_install() is None
+        assert item_rows() == []
+
+    def test_not_now_settles_it_and_turns_nothing_on(self, client: Any) -> None:
+        item_id = self.offered()
+
+        answered = client.post(f"/agent/api/inbox/{item_id}/answer", json={"turn_on": False})
+
+        assert answered.status_code == 200
+        assert bots.builtin().skills == frozenset()
+        assert item_rows() == []
+
+    def test_a_bot_that_is_not_the_traders_is_refused_and_the_item_stays(self, client: Any) -> None:
+        item_id = self.offered()
+
+        answered = client.post(
+            f"/agent/api/inbox/{item_id}/answer", json={"turn_on": True, "bot_id": 999}
+        )
+
+        assert answered.status_code == 400
+        assert len(item_rows()) == 1

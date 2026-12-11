@@ -1,5 +1,17 @@
 import { AlertTriangle, Check, Hourglass } from 'lucide-react'
 import { type ReactNode, useId } from 'react'
+import type { Routine } from '@/api/agent'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import { buttonVariants } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { type AutomationState, STATE_WORD } from '@/lib/agent/automations'
 import { cn } from '@/lib/utils'
@@ -51,6 +63,41 @@ export function Field({
       {children(id)}
       {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
     </div>
+  )
+}
+
+/** Asks before an automation is deleted, from its card or its row's menu. */
+export function DeleteAutomationDialog({
+  routine,
+  open,
+  onOpenChange,
+  onDelete,
+}: {
+  routine: Routine
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  onDelete: () => void
+}) {
+  return (
+    <AlertDialog open={open} onOpenChange={onOpenChange}>
+      <AlertDialogContent role="alertdialog">
+        <AlertDialogHeader>
+          <AlertDialogTitle>{`Delete ${routine.name}?`}</AlertDialogTitle>
+          <AlertDialogDescription>
+            It stops running, and its run history goes with it. The chats its runs opened stay.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Keep it</AlertDialogCancel>
+          <AlertDialogAction
+            className={buttonVariants({ variant: 'destructive' })}
+            onClick={onDelete}
+          >
+            Delete
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   )
 }
 

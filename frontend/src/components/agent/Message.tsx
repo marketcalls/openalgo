@@ -57,33 +57,31 @@
 import { ChevronRight, Clock, Eye, type LucideIcon, Repeat2 } from 'lucide-react'
 import { type ComponentProps, Fragment, memo, useCallback, useMemo, useState } from 'react'
 import Markdown, { type Components, type ExtraProps } from 'react-markdown'
+import { Link } from 'react-router'
 import remarkGfm from 'remark-gfm'
 import type { ConfirmRequirement, MessageOrigin } from '@/api/agent'
 import { isMcpActionRequirement } from '@/api/agentMcp'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
-import { isRoutineCodeRequirement, isRoutineResumeRequirement } from '@/lib/agent/automations'
-import { isSaveTool } from '@/lib/agent/saves'
 import type { AgentEngineRequest } from '@/lib/agent/engineRequests'
-import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
+import { istTime } from '@/lib/agent/istTime'
+import { BUILTIN_LOOK } from '@/lib/agent/mascot/look'
 import { turnMedia } from '@/lib/agent/media'
 import { CODE_OUTPUT, openingParts } from '@/lib/agent/openings'
+import type { AgentReport } from '@/lib/agent/reports'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { cn } from '@/lib/utils'
-import { MissingDetails, RequestedCall } from './ApprovalParts'
+import { MissingDetails, ParkedCall } from './ApprovalParts'
 import { AttachmentChip } from './AttachmentChip'
 import { BotAvatar } from './BotAvatar'
 import { CodeArtifact } from './CodeArtifact'
 import { CompactionDivider, EngineCompactionNote } from './CompactionNote'
 import { EngineRequestCard } from './EngineRequestCard'
-import { McpActionRequest } from './McpActionRequest'
 import { MediaItems } from './MediaItems'
 import { MessageActions } from './MessageActions'
 import { MessageEditor } from './MessageEditor'
 import { QuestionCard } from './QuestionCard'
-import { RoutineCodeRequest, RoutineResumeRequest } from './RoutineCodeRequest'
-import { SaveRequest } from './SaveRequest'
 import { ToolTimeline } from './ToolTimeline'
 import { UsageBadge } from './UsageBadge'
 import { VizBlock } from './viz/VizBlock'
@@ -442,39 +440,15 @@ function PendingConfirm({
         This turn is waiting for your approval.
       </p>
       <ul className="space-y-1">
-        {pending.requirements.map((requirement: ConfirmRequirement) =>
-          isMcpActionRequirement(requirement) ? (
-            <McpActionRequest
-              key={requirement.id || requirement.tool_call_id}
-              args={requirement.args ?? {}}
-            />
-          ) : isRoutineCodeRequirement(requirement) ? (
-            <RoutineCodeRequest
-              key={requirement.id || requirement.tool_call_id}
-              args={requirement.args ?? {}}
-              missing={requirement.missing ?? []}
-            />
-          ) : isRoutineResumeRequirement(requirement) ? (
-            <RoutineResumeRequest
-              key={requirement.id || requirement.tool_call_id}
-              args={requirement.args ?? {}}
-              missing={requirement.missing ?? []}
-            />
-          ) : isSaveTool(requirement.tool_name) ? (
-            <SaveRequest
-              key={requirement.id || requirement.tool_call_id}
-              tool={requirement.tool_name}
-              args={requirement.args ?? {}}
-              missing={requirement.missing ?? []}
-            />
-          ) : (
-            <RequestedCall
-              key={requirement.id || requirement.tool_call_id}
-              tool={requirement.tool_name}
-              args={requirement.args ?? {}}
-            />
-          )
-        )}
+        {pending.requirements.map((requirement: ConfirmRequirement) => (
+          <ParkedCall
+            key={requirement.id || requirement.tool_call_id}
+            tool={requirement.tool_name}
+            args={requirement.args ?? {}}
+            missing={requirement.missing ?? []}
+            connector={isMcpActionRequirement(requirement)}
+          />
+        ))}
       </ul>
       <MissingDetails missing={missing} />
       <div className="flex gap-2">
@@ -486,6 +460,33 @@ function PendingConfirm({
         </Button>
       </div>
     </div>
+  )
+}
+
+/** Which routine a report came from and when its run finished, with a link to the run. */
+function ReportCaption({ report }: { report: AgentReport | null }) {
+  if (!report) return null
+  return (
+    <p
+      className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground"
+      data-testid="report-caption"
+    >
+      <span className="font-medium text-foreground">{report.routine}</span>
+      {report.at ? <span>{istTime(report.at)}</span> : null}
+      {report.runChat !== null ? (
+        <Link
+          to={`/agent/c/${report.runChat}`}
+          className="underline underline-offset-4"
+          aria-label={
+            report.at
+              ? `See run of ${report.routine}, ${istTime(report.at)}`
+              : `See run of ${report.routine}`
+          }
+        >
+          See run
+        </Link>
+      ) : null}
+    </p>
   )
 }
 
@@ -513,7 +514,7 @@ export interface MessageProps {
   busy?: boolean
   /** Whether the turn's tokens and cost show under it: the `show_usage` agent setting. */
   showUsage?: boolean
-  /** The colour of the bot answering, for its mascot while the turn runs. */
+  /** The colour of the bot answering, for its mascot while the turn runs; the built-in bot's look by default. */
   mascotColor?: string | null
   /** The face ink and body of the bot answering, for the same mascot. */
   mascotFace?: 'white' | 'black' | null
@@ -534,9 +535,9 @@ export const Message = memo(function Message({
   onAnswer,
   busy = false,
   showUsage = false,
-  mascotColor = BUILTIN_COLOR,
-  mascotFace = null,
-  mascotShape = null,
+  mascotColor = BUILTIN_LOOK.color,
+  mascotFace = BUILTIN_LOOK.face_color,
+  mascotShape = BUILTIN_LOOK.shape,
   className,
 }: MessageProps) {
   const [editing, setEditing] = useState(false)
@@ -651,6 +652,7 @@ export const Message = memo(function Message({
 
   return (
     <div className={cn('group space-y-3', className)} data-message-id={message.id}>
+      <ReportCaption report={message.report} />
       {message.compaction?.by === 'engine' && <EngineCompactionNote />}
       {message.reasoning && <Reasoning text={message.reasoning} />}
       {message.tools.length > 0 && <ToolTimeline tools={message.tools} live={message.streaming} />}

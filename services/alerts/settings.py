@@ -19,7 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from database import alert_channels_db
-from services.alerts.categories import CATEGORY_IDS
+from services.alerts.categories import CATEGORY_IDS, LEGACY_BOT_REPORTS, NEEDS_YOU
 from services.alerts.channels.base import AlertChannel
 from utils.keyed_locks import KeyedLocks
 from utils.logging import get_logger
@@ -94,10 +94,11 @@ def _from_stored(channel: AlertChannel, stored) -> ChannelSettings:
     """Settings from a stored row, or the defaults when there is none."""
     if stored is None:
         return defaults(channel)
+    stored_ids = {NEEDS_YOU if name == LEGACY_BOT_REPORTS else name for name in stored.categories}
     return ChannelSettings(
         enabled=stored.enabled,
         # A group that no longer exists is ignored rather than an error.
-        categories=frozenset(stored.categories) & frozenset(CATEGORY_IDS),
+        categories=frozenset(stored_ids) & frozenset(CATEGORY_IDS),
     )
 
 

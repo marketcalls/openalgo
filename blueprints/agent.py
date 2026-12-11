@@ -76,6 +76,7 @@ from database.settings_db import get_analyze_mode
 from limiter import limiter
 from services.agent import attachments as agent_attachments
 from services.agent import (
+    automation_switches,
     backup_model,
     bot_file,
     bot_history,
@@ -99,6 +100,8 @@ from services.agent import (
     prompts,
     providers,
     quick_model,
+    report_delivery,
+    reports,
     routine_calendar,
     routine_calls,
     routine_limits,
@@ -119,7 +122,6 @@ from services.agent import stream as agent_stream
 from services.agent import tools as tools_module
 from services.agent import viz_sink as viz_sink_module
 from services.agent import voice as agent_voice
-from services.agent.engines import approvals as engine_approvals
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import confinement as engine_confinement
 from services.agent.engines import discovery as engine_discovery
@@ -142,6 +144,9 @@ from services.agent.frames import (
 )
 from services.agent.providers import litellm_model_id, pdf_capable, reasoning_capable
 from services.agent.safety import audit
+from services.agent.skills import offer as skills_offer
+from services.agent.skills import switches as skill_switches
+from services.agent.skills import uploads as skill_uploads
 from services.agent.tools import ToolContext
 from services.agent.unattended import ChannelResume, FollowedTurn, TurnStart
 from utils import stream_registry
@@ -252,7 +257,7 @@ TEST_TIMEOUT_SECONDS = 30
 MAX_TEST_ERROR_CHARS = 2000
 
 NOT_FOUND = "Conversation not found"
-BUILTIN_BOT_PARAM = "builtin"
+BUILTIN_BOT_PARAM = bots.BUILTIN_REF
 REQUEST_NOT_FOUND = "Request not found"
 
 #: Sidecar entry the stream route writes on the user's own message so the resume
@@ -3431,7 +3436,7 @@ def list_bots():
     return _ok(
         {
             "data": agent_db.list_bots(username),
-            "builtin": {"id": None, "name": bots.builtin_name()},
+            "builtin": bots.payload(None, username),
             "toolkits": [
                 {"key": key, "description": description}
                 for key, description in bots.toolkit_choices().items()
@@ -3494,16 +3499,13 @@ def export_bot(bot_ref: str):
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
-    bot_key, error = _memory_owner(username, bot_ref)
+    bot_id, error = _bot_of_ref(username, bot_ref)
     if error:
         return error
-    if bot_key == memory.BUILTIN_BOT:
-        profile: dict[str, Any] = {"name": bots.BUILTIN_NAME}
-    else:
-        row = agent_db.get_bot(bot_key, username)
-        if row is None:
-            return _error(agent_db.BOT_NOT_FOUND, 404)
-        profile = agent_db.bot_to_dict(row)
+    profile = bots.payload(bot_id, username)
+    if profile is None:
+        return _error(agent_db.BOT_NOT_FOUND, 404)
+    bot_key = memory.owner_bot(bot_id)
     skills = agent_db.list_learned_skills(username, bot_key)
     if skills is None:
         return _error("Could not read the bot's skills", 500)
@@ -3558,14 +3560,21 @@ def import_bot():
     return _ok({"data": created}, 201)
 
 
-@agent_bp.route("/api/bots/<int:bot_id>", methods=["PATCH"])
+#: The status of each refusal a bot's write can give.
+_BOT_WRITE_STATUS = {agent_db.BOT_NOT_FOUND: 404, agent_db.BUILTIN_BOT_STAYS: 409}
+
+
+@agent_bp.route("/api/bots/<bot_ref>", methods=["PATCH"])
 @check_session_validity
 @_api_limit
-def update_bot(bot_id: int):
-    """Change the fields of a bot the body names."""
+def update_bot(bot_ref: str):
+    """Change the fields of a bot the body names: an id, or ``builtin``."""
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
+    bot_id, error = _bot_of_ref(username, bot_ref)
+    if error:
+        return error
     body, error = _json_body()
     if error:
         return error
@@ -3576,7 +3585,7 @@ def update_bot(bot_id: int):
     updated, message = agent_db.update_bot(bot_id, username, values, journal=bot_history.changes)
     if updated is None:
         return _error(
-            message or "Could not update the bot", 404 if message == agent_db.BOT_NOT_FOUND else 500
+            message or "Could not update the bot", _BOT_WRITE_STATUS.get(message or "", 500)
         )
     if updated.get("paper"):
         bots.run_the_sandbox()
@@ -3585,47 +3594,65 @@ def update_bot(bot_id: int):
     return _ok({"data": updated})
 
 
-@agent_bp.route("/api/bots/<int:bot_id>/changes", methods=["GET"])
+@agent_bp.route("/api/bots/<bot_ref>/changes", methods=["GET"])
 @check_session_validity
 @_api_limit
-def bot_changes(bot_id: int):
+def bot_changes(bot_ref: str):
     """The bot's latest changes, newest first, with earlier instructions to put back."""
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
-    if bots.by_id(bot_id, username) is None:
-        return _error(agent_db.BOT_NOT_FOUND, 404)
-    changes = agent_db.bot_changes(username, bot_id)
+    bot_id, error = _bot_of_ref(username, bot_ref)
+    if error:
+        return error
+    changes = agent_db.bot_changes(username, memory.owner_bot(bot_id))
     if changes is None:
         return _error("Could not read the bot's history", 500)
     return _ok({"data": changes})
 
 
-@agent_bp.route("/api/bots/<int:bot_id>", methods=["DELETE"])
+@agent_bp.route("/api/bots/<bot_ref>", methods=["DELETE"])
 @check_session_validity
 @_api_limit
-def delete_bot(bot_id: int):
-    """Delete a bot. Its conversations stay, under the built-in bot."""
+def delete_bot(bot_ref: str):
+    """Delete a bot. Its conversations stay, under the built-in bot, which stays."""
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
+    bot_id, error = _bot_of_ref(username, bot_ref)
+    if error:
+        return error
+    if bot_id is None:
+        return _error(agent_db.BUILTIN_BOT_STAYS, 409)
     removed, message = agent_db.delete_bot(bot_id, username)
     if not removed:
         return _error(
-            message or "Could not delete the bot", 404 if message == agent_db.BOT_NOT_FOUND else 500
+            message or "Could not delete the bot", _BOT_WRITE_STATUS.get(message or "", 500)
         )
     agent_events.bots_changed()
     agent_events.inbox_changed()
     return _ok({"message": "Bot deleted"})
 
 
+def _bot_of_ref(username: str, bot_ref: str):
+    """``(bot_id, error_response)`` for the bot a route names: an id, or ``builtin`` (None).
+
+    Raises:
+        bots.BotUnreadable: The bot could not be read; the blueprint answers 503.
+    """
+    try:
+        bot_id = bots.of_ref(bot_ref)
+    except ValueError:
+        return None, _error(agent_db.BOT_NOT_FOUND, 404)
+    if bots.by_id(bot_id, username) is None:
+        return None, _error(agent_db.BOT_NOT_FOUND, 404)
+    return bot_id, None
+
+
 def _memory_owner(username: str, bot_ref: str):
     """``(bot_key, error_response)`` for a bot named in a memory route: an id, or ``builtin``."""
-    if bot_ref == "builtin":
-        return memory.BUILTIN_BOT, None
-    if not bot_ref.isdigit() or bots.by_id(int(bot_ref), username) is None:
-        return None, _error(agent_db.BOT_NOT_FOUND, 404)
-    return int(bot_ref), None
+    bot_id, error = _bot_of_ref(username, bot_ref)
+    return (None, error) if error else (memory.owner_bot(bot_id), None)
 
 
 def _memory_payload(state: agent_db.MemoryState) -> dict:
@@ -3664,13 +3691,13 @@ def get_bot_journal(bot_ref: str):
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
-    bot_key, error = _memory_owner(username, bot_ref)
+    bot_id, error = _bot_of_ref(username, bot_ref)
     if error:
         return error
     day = journal.parse_day(request.args.get("day"))
     if day is None:
         return _error("day must be a date no later than today, as YYYY-MM-DD", 400)
-    found = journal.read(username, None if bot_key == memory.BUILTIN_BOT else bot_key, day)
+    found = journal.read(username, bot_id, day)
     if found is None:
         return _error("Could not read the journal", 500)
     return _ok({"data": journal.to_dict(found)})
@@ -3803,6 +3830,7 @@ def _skills_payload(username: str, bot_key: int):
                     "description": skill.description,
                     "body": skill.body,
                     "revision": skill.revision,
+                    "enabled": skill.enabled,
                 }
                 for skill in skills
             ]
@@ -3899,6 +3927,206 @@ def undo_bot_skill_change(bot_ref: str, change_id: int):
     return _skills_payload(username, bot_key)
 
 
+@agent_bp.route("/api/bots/<bot_ref>/skills/<name>", methods=["PATCH"])
+@check_session_validity
+@_api_limit
+def switch_bot_skill(bot_ref: str, name: str):
+    """Turn one of a bot's learned skills on or off: ``{"enabled": bool}``."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot_key, error = _memory_owner(username, bot_ref)
+    if error:
+        return error
+    body, error = _json_body()
+    if error:
+        return error
+    enabled = body.get("enabled")
+    if not isinstance(enabled, bool):
+        return _error("enabled must be true or false", 400)
+    switched = agent_db.set_learned_skill_enabled(username, bot_key, name, enabled)
+    if switched is None:
+        return _error("Could not switch the skill", 500)
+    if not switched:
+        return _error("This bot has no skill with that name", 404)
+    turn_context.release(username, bot_key)
+    return _skills_payload(username, bot_key)
+
+
+def _skills_bot(username: str, bot_ref: str):
+    """``(bot, error_response)`` for a bot named in a skills route: an id, or ``builtin``."""
+    try:
+        found = bots.by_id(bots.of_ref(bot_ref), username)
+    except ValueError:
+        found = None
+    except bots.BotUnreadable:
+        return None, _error("Could not read the bot", 500)
+    if found is None:
+        return None, _error(agent_db.BOT_NOT_FOUND, 404)
+    return found, None
+
+
+def _skill_listing(bot: bots.Bot):
+    try:
+        return _ok({"data": skill_switches.listing(bot)})
+    except RuntimeError:
+        logger.exception("Could not list the skills of bot %s", bot.id)
+        return _error("Could not read the skills", 500)
+
+
+@agent_bp.route("/api/bots/<bot_ref>/skills-on", methods=["GET"])
+@check_session_validity
+@_api_limit
+def bot_skill_switches(bot_ref: str):
+    """Every skill, whether it is on for the bot, and what each costs a message."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot, error = _skills_bot(username, bot_ref)
+    if error:
+        return error
+    return _skill_listing(bot)
+
+
+@agent_bp.route("/api/bots/<bot_ref>/skills-on", methods=["PUT"])
+@check_session_validity
+@_api_limit
+def set_bot_skill_switches(bot_ref: str):
+    """Turn on exactly the skills ``{"skills": [names]}`` names for the bot."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot, error = _skills_bot(username, bot_ref)
+    if error:
+        return error
+    body, error = _json_body()
+    if error:
+        return error
+    if "skills" not in body:
+        return _error("skills is required: the names to turn on", 400)
+    try:
+        bots.set_skills(bot.id, username, body["skills"])
+    except ValueError as exc:
+        return _error(str(exc), 400)
+    turn_context.release(username, memory.owner_bot(bot.id))
+    agent_events.bots_changed()
+    refreshed, error = _skills_bot(username, bot_ref)
+    if error:
+        return error
+    return _skill_listing(refreshed)
+
+
+#: Largest upload body: a pack unpacks to at most 1 MB, so its zip is smaller.
+MAX_SKILL_UPLOAD_BYTES = 2_000_000
+
+
+def _uploaded_pack():
+    """``(file_name, data, error_response)`` for the pack in the request body."""
+    file_name = request.args.get("file", "")
+    declared = request.content_length
+    too_large = _error(f"A skill file is at most {MAX_SKILL_UPLOAD_BYTES // 1_000_000} MB", 413)
+    if declared is not None and declared > MAX_SKILL_UPLOAD_BYTES:
+        return "", b"", too_large
+    request.max_content_length = MAX_SKILL_UPLOAD_BYTES
+    try:
+        data = request.get_data(cache=False)
+    except RequestEntityTooLarge:
+        return "", b"", too_large
+    if not data:
+        return "", b"", _error("Choose a .zip of the skill folder, or its SKILL.md.", 400)
+    return file_name, data, None
+
+
+def _stored_upload(replacing: str | None):
+    file_name, data, error = _uploaded_pack()
+    if error:
+        return error
+    try:
+        stored = skill_switches.upload(file_name, data, replacing=replacing)
+    except skill_uploads.UploadRefused as refusal:
+        return _error(str(refusal), 400, {"kind": "input"})
+    except RuntimeError:
+        logger.exception("Could not store an uploaded skill")
+        return _error("Could not save the skill. Try again.", 500)
+    agent_events.bots_changed()
+    return _ok({"data": stored}, 200 if replacing else 201)
+
+
+@agent_bp.route("/api/skills/uploaded", methods=["POST"])
+@check_session_validity
+@_api_limit
+def upload_skill():
+    """Add a skill pack: the body is a .zip or a SKILL.md, ``?file=`` its name. Off for every bot."""
+    if not _current_user():
+        return _error("Not authenticated", 401)
+    return _stored_upload(None)
+
+
+@agent_bp.route("/api/skills/uploaded/<name>", methods=["PUT"])
+@check_session_validity
+@_api_limit
+def replace_skill(name: str):
+    """Replace an uploaded skill with the pack in the body; every bot's switch stays."""
+    if not _current_user():
+        return _error("Not authenticated", 401)
+    return _stored_upload(name)
+
+
+@agent_bp.route("/api/skills/uploaded/<name>", methods=["GET"])
+@check_session_validity
+@_api_limit
+def uploaded_skill_files(name: str):
+    """An uploaded skill with the text of each of its files."""
+    if not _current_user():
+        return _error("Not authenticated", 401)
+    try:
+        stored = agent_db.get_uploaded_skill(name)
+    except Exception:
+        logger.exception("Could not read the uploaded skill %s", name)
+        return _error("Could not read the skill", 500)
+    if stored is None:
+        return _error(agent_db.UPLOADED_SKILL_NOT_FOUND, 404)
+    return _ok({"data": stored})
+
+
+@agent_bp.route("/api/skills/uploaded/<name>/download", methods=["GET"])
+@check_session_validity
+@_api_limit
+def download_skill(name: str):
+    """An uploaded skill as a zip, one folder named after it."""
+    if not _current_user():
+        return _error("Not authenticated", 401)
+    try:
+        stored = agent_db.get_uploaded_skill(name)
+    except Exception:
+        logger.exception("Could not read the uploaded skill %s", name)
+        return _error("Could not read the skill", 500)
+    if stored is None:
+        return _error(agent_db.UPLOADED_SKILL_NOT_FOUND, 404)
+    response = Response(
+        skill_uploads.zipped(stored["files"], stored["name"]), mimetype="application/zip"
+    )
+    response.headers["Content-Disposition"] = f'attachment; filename="{stored["name"]}.zip"'
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@agent_bp.route("/api/skills/uploaded/<name>", methods=["DELETE"])
+@check_session_validity
+@_api_limit
+def delete_skill(name: str):
+    """Delete an uploaded skill; it goes off for every bot in the same write."""
+    if not _current_user():
+        return _error("Not authenticated", 401)
+    deleted = agent_db.delete_uploaded_skill(name)
+    if deleted is None:
+        return _error("Could not delete the skill", 500)
+    if not deleted:
+        return _error(agent_db.UPLOADED_SKILL_NOT_FOUND, 404)
+    agent_events.bots_changed()
+    return _ok()
+
+
 @agent_bp.route("/api/conversations", methods=["POST"])
 @check_session_validity
 @_api_limit
@@ -3961,17 +4189,26 @@ def get_conversation(conversation_id: int):
         {
             "data": {**agent_db.conversation_to_dict(row, engine_kind), "running": running},
             "messages": messages,
+            "open_requests": agent_db.open_items_in(conversation_id, username),
         }
     )
 
 
-def _routine_bot(username: str, bot_ref: str):
-    """``(bot_id, error_response)`` for a bot named in a routine route: an id, or ``builtin``."""
-    if bot_ref == "builtin":
-        return None, None
-    if not bot_ref.isdigit() or bots.by_id(int(bot_ref), username) is None:
-        return None, _error(agent_db.BOT_NOT_FOUND, 404)
-    return int(bot_ref), None
+ALL_BOTS = "all"
+
+
+def _listed_routines(username: str, bot_ref: str):
+    """``(routines, error_response)`` for a listing route: one bot's, or every bot's for ``all``."""
+    if bot_ref == ALL_BOTS:
+        found = agent_db.list_user_routines(username)
+    else:
+        bot_id, error = _bot_of_ref(username, bot_ref)
+        if error:
+            return None, error
+        found = agent_db.list_routines(username, bot_id)
+    if found is None:
+        return None, _error("Could not read the routines. Reload the page to try again.", 500)
+    return found, None
 
 
 def _utc_iso(moment: datetime) -> str:
@@ -3986,6 +4223,9 @@ def _routine_view(routine: dict, username: str) -> dict:
     while it is on. ``done`` marks a one-time routine that is off after its
     time, ``waiting`` one still on after its time whose run has yet to start,
     and ``runs_per_day`` is how often a scheduled one comes due on a day it runs.
+    ``reports_apart`` marks one whose results go to its own results chat
+    whatever it chose: a webhook or event routine, or one that runs more often
+    than every 15 minutes.
     """
     now = routines.utcnow()
     used = routine_limits.runs_today(routine["id"], now)
@@ -4001,6 +4241,7 @@ def _routine_view(routine: dict, username: str) -> dict:
         "done": routines.done(routine, now),
         "waiting": routines.waiting(routine, now),
         "runs_per_day": routines.runs_per_day(routine),
+        "reports_apart": reports.reports_apart(routine),
         "ai_runs_today": used,
         "last_run": newest[0] if newest else None,
     }
@@ -4046,17 +4287,187 @@ def preview_routine_schedule():
 @check_session_validity
 @_api_limit
 def list_bot_routines(bot_ref: str):
-    """A bot's routines, ``builtin`` for the built-in bot's."""
+    """A bot's routines, ``builtin`` for the built-in bot's and ``all`` for every bot's."""
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
-    bot_id, error = _routine_bot(username, bot_ref)
+    found, error = _listed_routines(username, bot_ref)
     if error:
         return error
-    found = agent_db.list_routines(username, bot_id)
+    every_bot = bot_ref == ALL_BOTS
+    bot_id = None if every_bot else bots.of_ref(bot_ref)
+    return _ok(
+        {
+            "data": [_routine_view(routine, username) for routine in found or []],
+            "automations": automation_switches.switches(username, bot_id, every_bot=every_bot),
+        }
+    )
+
+
+SWITCH_MUST_BE_BOOL = "{field} must be true or false"
+
+
+def _switch_body(field: str):
+    """``(value, error_response)`` for a body that sets one switch, true or false only."""
+    body, error = _json_body()
+    if error:
+        return None, error
+    value = body.get(field)
+    if not isinstance(value, bool):
+        return None, _error(SWITCH_MUST_BE_BOOL.format(field=field), 400)
+    return value, None
+
+
+def _bot_scope(username: str, bot_ref: str):
+    """``(bot_id, every_bot, error_response)`` for a bot named in a route, or ``all``."""
+    if bot_ref == ALL_BOTS:
+        return None, True, None
+    bot_id, error = _bot_of_ref(username, bot_ref)
+    return bot_id, False, error
+
+
+@agent_bp.route("/api/bots/<bot_ref>/automations", methods=["GET"])
+@check_session_validity
+@_api_limit
+def bot_automations(bot_ref: str):
+    """Pause all, and "Automations on" for a bot, or for every bot with ``all``."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot_id, every_bot, error = _bot_scope(username, bot_ref)
+    if error:
+        return error
+    found = automation_switches.switches(username, bot_id, every_bot=every_bot)
     if found is None:
-        return _error("Could not read the routines", 500)
-    return _ok({"data": [_routine_view(routine, username) for routine in found]})
+        return _error("Could not read the automation switches. Reload the page to try again.", 500)
+    return _ok({"data": found})
+
+
+@agent_bp.route("/api/bots/<bot_ref>/automations", methods=["PATCH"])
+@check_session_validity
+@_api_limit
+def switch_bot_automations(bot_ref: str):
+    """Turn a bot's automations on or off: ``{"on": bool}``; each routine keeps its own switch."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    on, error = _switch_body("on")
+    if error:
+        return error
+    bot_id, error = _bot_of_ref(username, bot_ref)
+    if error:
+        return error
+    refusal = automation_switches.set_bot(username, bot_id, on)
+    if refusal:
+        return _error(refusal, 404 if refusal == agent_db.BOT_NOT_FOUND else 500)
+    return _ok({"data": {"on": on}})
+
+
+@agent_bp.route("/api/automations/pause", methods=["GET"])
+@check_session_validity
+@_api_limit
+def automations_pause():
+    """Whether Pause all holds every bot's automations."""
+    if not _current_user():
+        return _error("Not authenticated", 401)
+    return _ok({"data": {"paused": agent_db.automations_paused()}})
+
+
+@agent_bp.route("/api/automations/pause", methods=["PUT"])
+@check_session_validity
+@_api_limit
+def set_automations_pause():
+    """Pause every bot's automations, or resume them: ``{"paused": bool}``."""
+    if not _current_user():
+        return _error("Not authenticated", 401)
+    paused, error = _switch_body("paused")
+    if error:
+        return error
+    refusal = automation_switches.set_paused_all(paused)
+    if refusal:
+        return _error(refusal, 500)
+    return _ok({"data": {"paused": paused}})
+
+
+@agent_bp.route("/api/bots/<bot_ref>/watches", methods=["GET"])
+@check_session_validity
+@_api_limit
+def list_bot_watches(bot_ref: str):
+    """A bot's watches still on, watching or paused; every bot's with ``all``."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot_id, every_bot, error = _bot_scope(username, bot_ref)
+    if error:
+        return error
+    found = agent_db.active_watches_of(username, bot_id, every_bot=every_bot)
+    if found is None:
+        return _error("Could not read the watches. Reload the page to try again.", 500)
+    return _ok({"data": found})
+
+
+@agent_bp.route("/api/bots/<bot_ref>/check-backs", methods=["GET"])
+@check_session_validity
+@_api_limit
+def list_bot_check_backs(bot_ref: str):
+    """A bot's check-backs still to come, waiting or paused; every bot's with ``all``."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot_id, every_bot, error = _bot_scope(username, bot_ref)
+    if error:
+        return error
+    found = agent_db.active_check_backs(username, bot_id, every_bot=every_bot)
+    if found is None:
+        return _error("Could not read the check-backs. Reload the page to try again.", 500)
+    return _ok({"data": found})
+
+
+def _pause_answer(row: dict | None, refusal: str | None, not_found: str, ended: str):
+    if row is not None:
+        return _ok({"data": row})
+    status = 404 if refusal == not_found else 409 if refusal == ended else 500
+    return _error(refusal or "Could not change it. Try again.", status)
+
+
+@agent_bp.route("/api/watches/<int:watch_id>", methods=["PATCH"])
+@check_session_validity
+@_api_limit
+def pause_watch(watch_id: int):
+    """Pause a watch, which is then not checked, or resume it: ``{"paused": bool}``."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    paused, error = _switch_body("paused")
+    if error:
+        return error
+    row, refusal = automation_switches.set_watch_paused(watch_id, username, paused)
+    return _pause_answer(row, refusal, agent_db.WATCH_NOT_FOUND, agent_db.WATCH_ENDED)
+
+
+@agent_bp.route("/api/check-backs/<int:check_back_id>", methods=["PATCH"])
+@check_session_validity
+@_api_limit
+def pause_check_back(check_back_id: int):
+    """Pause a check-back, which then does not start, or resume it: ``{"paused": bool}``."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    paused, error = _switch_body("paused")
+    if error:
+        return error
+    row, refusal = automation_switches.set_check_back_paused(check_back_id, username, paused)
+    return _pause_answer(row, refusal, agent_db.CHECK_BACK_NOT_FOUND, agent_db.CHECK_BACK_ENDED)
+
+
+@agent_bp.route("/api/routines/send-to", methods=["GET"])
+@check_session_validity
+@_api_limit
+def routine_channels():
+    """The channels set up now, which a routine's "Also send to" may choose."""
+    if not _current_user():
+        return _error("Not authenticated", 401)
+    return _ok({"data": report_delivery.channels_set_up()})
 
 
 @agent_bp.route("/api/bots/<bot_ref>/routines", methods=["POST"])
@@ -4073,11 +4484,12 @@ def create_bot_routine(bot_ref: str):
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
-    bot_id, error = _routine_bot(username, bot_ref)
+    bot_id, error = _bot_of_ref(username, bot_ref)
     if error:
         return error
     try:
         values = routines.checked(_routine_body(), creating=True)
+        routines.check_report_chat(values.get("options") or {}, username, bot_id, {})
     except routines.RoutineRefusal as refusal:
         return _error(str(refusal), 400)
     token = routine_triggers.new_token() if values["trigger"] == "webhook" else None
@@ -4109,6 +4521,12 @@ def change_routine(routine_id: int):
         return _error(agent_db.ROUTINE_NOT_FOUND, 404)
     try:
         values = routines.checked(_routine_body(), creating=False, stored=stored)
+        routines.check_report_chat(
+            values.get("options") or {},
+            username,
+            stored.get("bot_id"),
+            stored.get("options") or {},
+        )
     except routines.RoutineRefusal as refusal:
         return _error(str(refusal), 400)
     changed, message = agent_db.update_routine(
@@ -4141,11 +4559,12 @@ def undo_routine_change(routine_id: int):
 @check_session_validity
 @_api_limit
 def bot_routines_calendar(bot_ref: str):
-    """Where a bot's scheduled routines fall on up to seven IST days: ``?start=YYYY-MM-DD&days=7``."""
+    """Where a bot's scheduled routines, or every bot's for ``all``, fall on up to seven IST
+    days: ``?start=YYYY-MM-DD&days=7``."""
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
-    bot_id, error = _routine_bot(username, bot_ref)
+    found, error = _listed_routines(username, bot_ref)
     if error:
         return error
     now = routines.utcnow()
@@ -4155,10 +4574,7 @@ def bot_routines_calendar(bot_ref: str):
         )
     except routine_calendar.CalendarRefusal as refusal:
         return _error(str(refusal), 400)
-    found = agent_db.list_routines(username, bot_id)
-    if found is None:
-        return _error("Could not read the routines", 500)
-    days_found = routine_calendar.days_ahead(found, start, days, now)
+    days_found = routine_calendar.days_ahead(found or [], start, days, now)
     return _ok({"data": [day.to_dict() for day in days_found]})
 
 
@@ -4173,6 +4589,7 @@ def remove_routine(routine_id: int):
     if not done:
         missing = message == agent_db.ROUTINE_NOT_FOUND
         return _error(message or "Could not delete the routine", 404 if missing else 500)
+    inbox.routine_removed(routine_id)
     agent_events.routines_changed()
     return _ok()
 
@@ -4294,6 +4711,62 @@ def cancel_check_back(conversation_id: int, check_back_id: int):
     return _ok()
 
 
+def _change_send_to(
+    model: type[agent_db.AgCheckBack] | type[agent_db.AgWatch], conversation_id: int, row_id: int
+):
+    """Set where a waiting check-back's or watch's answer is also sent, from the body's
+    ``send_to``."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    body, error = _json_body()
+    if error:
+        return error
+    if "send_to" not in body:
+        return _error(
+            "send_to is required: the channels to also send to, or [] for none.",
+            400,
+            {"kind": "input"},
+        )
+    try:
+        chosen = report_delivery.checked(
+            body.get("send_to"), agent_db.send_to_stored(model, row_id, username)
+        )
+    except report_delivery.SendToRefused as refusal:
+        return _error(str(refusal), 400, {"kind": "input"})
+    done, message = agent_db.change_send_to(model, row_id, conversation_id, username, chosen)
+    if not done:
+        missing = message in (agent_db.CHECK_BACK_NOT_FOUND, agent_db.WATCH_NOT_FOUND)
+        return _error(message or "Could not change it", 404 if missing else 500)
+    if model is agent_db.AgCheckBack:
+        agent_events.check_backs_changed(conversation_id)
+    else:
+        agent_events.watches_changed(conversation_id)
+    return _ok({"data": {"send_to": chosen}})
+
+
+@agent_bp.route(
+    "/api/conversations/<int:conversation_id>/check-backs/<int:check_back_id>",
+    methods=["PATCH"],
+)
+@check_session_validity
+@_api_limit
+def change_check_back(conversation_id: int, check_back_id: int):
+    """Change where a waiting check-back's answer is also sent: ``{send_to: [...]}``."""
+    return _change_send_to(agent_db.AgCheckBack, conversation_id, check_back_id)
+
+
+@agent_bp.route(
+    "/api/conversations/<int:conversation_id>/watches/<int:watch_id>",
+    methods=["PATCH"],
+)
+@check_session_validity
+@_api_limit
+def change_watch(conversation_id: int, watch_id: int):
+    """Change where a watch's answer is also sent: ``{send_to: [...]}``."""
+    return _change_send_to(agent_db.AgWatch, conversation_id, watch_id)
+
+
 @agent_bp.route("/api/conversations/<int:conversation_id>/watches", methods=["GET"])
 @check_session_validity
 @_api_limit
@@ -4333,70 +4806,170 @@ def cancel_watch(conversation_id: int, watch_id: int):
 @check_session_validity
 @_api_limit
 def inbox_list():
-    """The trader's newest inbox lines, how many of all are unread, and the chats they are in."""
+    """What waits on the trader now, newest first, and how many items are open."""
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
     listed = agent_db.inbox_of(username)
     if listed is None:
         return _error("Could not read the inbox", 500)
-    return _ok(
-        {
-            "data": {
-                "rows": listed.rows,
-                "unread": listed.unread,
-                "unread_chats": listed.unread_chats,
-            }
-        }
-    )
+    return _ok({"data": {"rows": listed.rows, "count": listed.count}})
 
 
-def _line_ref(body: dict, key: str) -> tuple[int | None, bool]:
-    """``body[key]`` as an id; ``ok`` False when it is there and not one."""
-    value = body.get(key)
-    if value is None:
-        return None, True
-    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        return None, False
-    return value, True
-
-
-@agent_bp.route("/api/inbox/read", methods=["POST"])
+@agent_bp.route("/api/inbox/<int:item_id>/answer", methods=["POST"])
 @check_session_validity
 @_api_limit
-def inbox_read():
-    """Mark read one line (``id``), a chat's lines (``conversation_id``), or with neither, all."""
+def inbox_answer(item_id: int):
+    """Answer an item in place, through the same gate and path as the chat.
+
+    Body: ``{"decision": "approve" | "reject", "note"?: str}`` for an approval;
+    ``{"text": str, "trading_enabled"?: bool}`` for a question, the trader's
+    answer as the chat's question card writes it; ``{"turn_on": bool,
+    "bot_id"?: int | None}`` for the skills offer. 404 for an item not the
+    trader's, 409 for one already settled or an approval that lacks an
+    argument, 503 when the items could not be read.
+    """
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
     body, error = _json_body()
     if error:
         return error
-    line_id, line_ok = _line_ref(body, "id")
-    conversation_id, chat_ok = _line_ref(body, "conversation_id")
-    if not (line_ok and chat_ok):
-        return _error("'id' and 'conversation_id' are ids when given", 400)
-    changed = agent_db.read_inbox(username, line_id=line_id, conversation_id=conversation_id)
-    if changed is None:
-        return _error("Could not mark the inbox read", 500)
-    if changed:
-        agent_events.inbox_changed()
-    return _ok({"data": {"read": changed}})
+    note = body.get("note")
+    if note is not None and not isinstance(note, str):
+        return _error("note must be text", 400, {"kind": "input"})
+    trading = body.get("trading_enabled", False)
+    if not isinstance(trading, bool):
+        return _error("trading_enabled must be true or false", 400, {"kind": "input"})
+    try:
+        item = inbox.check(username, item_id)
+        if item["kind"] == "approval":
+            decision = body.get("decision")
+            if decision not in ("approve", "reject"):
+                return _error('decision must be "approve" or "reject"', 400, {"kind": "input"})
+            inbox.check(username, item_id, approve=decision == "approve")
+            return _answer_approval(username, item, decision == "approve", note)
+        if item["kind"] == "question":
+            text = body.get("text")
+            if not isinstance(text, str) or not text.strip():
+                return _error("text is the answer, and it is required", 400, {"kind": "input"})
+            if len(text) > MAX_MESSAGE_CHARS:
+                return _error(f"An answer may be at most {MAX_MESSAGE_CHARS} characters", 400)
+            return _answer_question(username, item, text.strip(), trading)
+        if item["kind"] == skills_offer.KIND:
+            return _answer_offer(username, item, body)
+    except inbox.Refused as refused:
+        return _error(refused.message, refused.status, {"kind": "input"})
+    return _error(inbox.NOT_ANSWERED_HERE, 409, {"kind": "input"})
 
 
-@agent_bp.route("/api/inbox/<int:line_id>", methods=["DELETE"])
+def _answer_offer(username: str, item: dict, body: dict):
+    """Turn the offered skills on for the bot the trader chose, or not now; settled either way."""
+    turn_on = body.get("turn_on")
+    if not isinstance(turn_on, bool):
+        return _error("turn_on must be true or false", 400, {"kind": "input"})
+    try:
+        answer = skills_offer.planned(username, item, turn_on, body.get("bot_id"))
+    except ValueError as exc:
+        return _error(str(exc), 400, {"kind": "input"})
+    except bots.BotUnreadable:
+        return _error("Could not read the bot", 500)
+    by = "trader" if turn_on else "dismissed"
+    if not agent_db.settle_inbox_item(int(item["id"]), by, answer.outcome):
+        return _error(inbox.NOT_OPEN, 409, {"kind": "input"})
+    try:
+        skills_offer.carry_out(username, answer)
+    except ValueError as exc:
+        inbox.release(int(item["id"]))
+        return _error(str(exc), 500)
+    agent_events.inbox_changed()
+    if answer.skills:
+        turn_context.release(username, memory.owner_bot(answer.bot_id))
+        agent_events.bots_changed()
+    return _ok({"data": {"settled": True, "outcome": answer.outcome}})
+
+
+def _answer_approval(username: str, item: dict, approve: bool, note: str | None):
+    card = item.get("card") or {}
+    if card.get("source") == "engine":
+        inbox.answer_engine(
+            username, str(item["run_id"]), str(item["request_id"]), allow=approve, note=note
+        )
+        return _ok({"data": {"settled": True}})
+    body = {
+        "run_id": item["run_id"],
+        "session_id": card.get("session_id"),
+        "conversation_id": item["conversation_id"],
+        "surface": _surface_of_chat(item["conversation_id"], username),
+        "decisions": [
+            {
+                "id": requirement.get("tool_call_id") or requirement.get("id"),
+                "approved": approve,
+                "tool": requirement.get("tool_name"),
+            }
+            for requirement in card.get("requirements") or ()
+        ],
+        "note": note,
+        "web_search": True,
+        "trading_enabled": bool(card.get("trading")),
+    }
+
+    def start(ticket: stream_registry.StreamTicket):
+        api_key, error = _preconditions_for(username, api_model=False)
+        if error:
+            return error
+        return _resume_paused_run(ticket, username, api_key, body)
+
+    answer = _with_stream_slot(start)
+    if isinstance(answer, Response) and answer.is_streamed:
+        live_turns.go_on_unfollowed(item["conversation_id"], username)
+        answer.close()
+        return _ok({"data": {"settled": True, "conversation_id": item["conversation_id"]}})
+    return answer
+
+
+def _surface_of_chat(conversation_id: Any, username: str) -> str:
+    """The surface a stored conversation was asked on, which its next turn runs on too."""
+    try:
+        row = agent_db.get_conversation(int(conversation_id), username)
+    except (TypeError, ValueError):
+        return "chat"
+    return str(row.surface) if row is not None and row.surface else "chat"
+
+
+def _answer_question(username: str, item: dict, text: str, trading: bool):
+    conversation_id = item.get("conversation_id")
+    if conversation_id is None:
+        return _error(inbox.NOT_ANSWERED_HERE, 409, {"kind": "input"})
+    if not inbox.claim_question(item):
+        return _error(inbox.NOT_OPEN, 409, {"kind": "input"})
+    queued, queue_error = agent_db.queue_message(
+        conversation_id, username, text, {"trading_enabled": trading}
+    )
+    if queued is None:
+        inbox.release(int(item["id"]))
+        return _error(
+            queue_error or "Could not send the answer",
+            409 if queue_error == agent_db.QUEUE_FULL else 500,
+        )
+    started = not live_turns.busy(conversation_id, username) and _drain_queue(
+        conversation_id, username
+    )
+    return _ok({"data": {"settled": True, "conversation_id": conversation_id, "started": started}})
+
+
+@agent_bp.route("/api/inbox/<int:item_id>", methods=["DELETE"])
 @check_session_validity
 @_api_limit
-def inbox_clear(line_id: int):
-    """Remove one line of the trader's inbox."""
+def inbox_dismiss(item_id: int):
+    """Dismiss an item that asks no decision on a call: a question, a failure, an engine, a sign-in."""
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
-    done, message = agent_db.clear_inbox_line(username, line_id)
-    if not done:
-        missing = message == agent_db.INBOX_NOT_FOUND
-        return _error(message or "Could not clear the line", 404 if missing else 500)
-    agent_events.inbox_changed()
+    try:
+        inbox.dismiss(username, item_id)
+    except inbox.Refused as refused:
+        return _error(refused.message, refused.status, {"kind": "input"})
     return _ok()
 
 
@@ -4511,11 +5084,15 @@ def channel_code(kind: str):
     )
 
 
+CHANNEL_SWITCHES = ("trading", "enabled")
+
+
 @agent_bp.route("/api/channels/<kind>", methods=["PATCH"])
 @check_session_validity
 @_api_limit
 def channel_update(kind: str):
-    """Change the trader's pairing in ``kind``. Body: ``{"trading": bool}``."""
+    """Change the trader's pairing in ``kind``. Body: ``{"trading": bool}``, ``{"enabled": bool}``
+    or both; ``enabled`` false pauses the pairing without unpairing it."""
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
@@ -4524,15 +5101,20 @@ def channel_update(kind: str):
     body, error = _json_body()
     if error:
         return error
-    trading = body.get("trading")
-    if not isinstance(trading, bool):
-        return _error("trading must be true or false", 400, {"kind": "input"})
-    changed = agent_channels.set_trading(username, kind, trading)
-    if changed is None:
-        return _error("Could not change the chat app", 500)
-    if not changed:
-        return _error("That chat app is not paired", 404)
-    return _ok({"trading": trading})
+    asked = {field: body[field] for field in CHANNEL_SWITCHES if field in body}
+    if not asked:
+        return _error("Send trading or enabled, true or false", 400, {"kind": "input"})
+    for field, value in asked.items():
+        if not isinstance(value, bool):
+            return _error(f"{field} must be true or false", 400, {"kind": "input"})
+    for field, value in asked.items():
+        switch = agent_channels.set_trading if field == "trading" else agent_channels.set_enabled
+        changed = switch(username, kind, value)
+        if changed is None:
+            return _error("Could not change the chat app", 500)
+        if not changed:
+            return _error("That chat app is not paired", 404)
+    return _ok(asked)
 
 
 @agent_bp.route("/api/channels/<kind>", methods=["DELETE"])
@@ -5034,6 +5616,25 @@ class _TurnRecorder:
         """The assistant's prose for this turn."""
         return "".join(self.text)
 
+    def questions(self) -> list[dict[str, Any]]:
+        """The question cards this turn showed."""
+        return [entry for entry in self.notices if entry.get("type") == Question.FRAME_TYPE]
+
+    def waits_on_trader(self) -> bool:
+        """Whether the turn ended on a card the trader answers: a confirm or a question.
+
+        A routine run's turn that does reports from the turn their answer starts.
+        """
+        return self.paused or bool(self.questions())
+
+    def errors(self) -> tuple[str, ...]:
+        """The error messages this turn ended with."""
+        return tuple(
+            str(entry.get("message") or "")
+            for entry in self.notices
+            if entry.get("type") == "error"
+        )
+
     def connector_page(self) -> str | None:
         """The page of the first connector this turn asked the trader to sign in to, if any."""
         from services.agent.tools.mcp import CONNECTOR_CARD
@@ -5189,12 +5790,14 @@ class _Unattended:
     """A turn the server started: where it came from and the message it opened with.
 
     ``allowance`` is a scheduled routine's run that trades on its own: the
-    order calls it may still approve itself.
+    order calls it may still approve itself. ``also`` is a check-back's turn
+    whose answer also goes to the channels it chose.
     """
 
     origin: str
     opening: str
     allowance: routine_trading.Allowance | None = None
+    also: report_delivery.AlsoSend | None = None
 
 
 def _stream_response(
@@ -5208,51 +5811,81 @@ def _stream_response(
     surface: str,
     cancel: Callable[[str | None], None] = _cancel_api_run,
     unattended: _Unattended | None = None,
+    trading: bool = False,
 ) -> Response:
     """The SSE response for one turn, which the server drives to its end.
 
     The turn holds ``ticket`` until its answer is stored, and the response only
     follows it. A chat turn goes on when the page leaves, unless it is waiting
-    on the trader to approve a call; any other surface's turn is stopped once
-    nobody follows it. When it ends, the oldest question waiting in the
-    conversation is sent, and an ``unattended`` turn leaves its inbox line.
+    on the trader to approve a call and was asked from a page or a chat app;
+    one the server started waits for an answer from the Inbox until the
+    request expires. Any other surface's turn is stopped once nobody follows
+    it, unless it was started for an answer given in the Inbox
+    (:func:`live_turns.go_on_unfollowed`).
+
+    Once its answer is stored, and before the turn reads as answered, what it
+    leaves waiting on the trader opens in the Inbox (:func:`inbox.turn_ended`). When it ends, a routine run's turn
+    reports (:func:`reports.turn_ended`), the reports held for this chat are
+    written, and then the oldest question waiting in the conversation is sent.
+    ``trading`` is the switch the turn was asked with, which an approval
+    answered from the Inbox resumes with.
     """
-    if unattended is not None and unattended.allowance is not None:
-        chunks = _routine_answers(chunks, unattended.allowance, username)
+    allowance = unattended.allowance if unattended is not None else None
+    if allowance is not None:
+        routine_trading.answer_in(conversation_id, username, allowance)
+    if unattended is not None:
+        chunks = _pinged_requests(chunks, username)
     turn = live_turns.begin(
-        conversation_id, username, keep_unwatched=surface == "chat", cancel=cancel
+        conversation_id,
+        username,
+        keep_unwatched=surface == "chat",
+        waits_unwatched=unattended is not None,
+        cancel=cancel,
     )
     approved: list[tuple[tuple[str, str], ...]] = []
 
-    def leave_inbox_line() -> None:
-        if unattended is not None:
-            inbox.turn_ended(
-                username,
-                conversation_id,
-                unattended.origin,
-                unattended.opening,
-                paused=recorder.paused,
-                answer="".join(recorder.text),
-                link=recorder.connector_page(),
-            )
+    def leave_items() -> None:
+        confirm = recorder.confirm if recorder.paused and not recorder.questions() else None
+        inbox.turn_ended(
+            username,
+            conversation_id,
+            unattended.origin if unattended is not None else None,
+            inbox.subject_of(unattended.opening) if unattended is not None else "",
+            inbox.TurnLeft(
+                confirm=None if confirm is None else {**confirm, "trading": trading},
+                questions=recorder.questions(),
+                link=recorder.connector_page() if unattended is not None else None,
+                trading=trading,
+            ),
+        )
 
     def recorded() -> None:
+        calls = _approved_alone(recorder, unattended)
+        if calls is None:
+            leave_items()
+        else:
+            approved.append(calls)
         turn.mark_answered()
         if on_recorded is not None:
             on_recorded()
-        calls = _approved_alone(recorder, unattended)
-        if calls is None:
-            leave_inbox_line()
-        else:
-            approved.append(calls)
 
     def then(ended: live_turns.LiveTurn) -> None:
+        if allowance is not None:
+            routine_trading.stop_answering(conversation_id, allowance)
+        if approved and (
+            unattended is None
+            or not _resume_alone(username, conversation_id, recorder, unattended, approved[0])
+        ):
+            leave_items()
+        if not recorder.waits_on_trader():
+            reports.turn_ended(
+                conversation_id, username, recorder.content(), errors=recorder.errors()
+            )
+            if unattended is not None and unattended.also is not None:
+                _send_answer(username, unattended, unattended.also, recorder.content())
+        reports.flush(conversation_id)
         if not approved:
             _send_next_queued(ended)
-        elif unattended is None or not _resume_alone(
-            username, conversation_id, recorder, unattended, approved[0]
-        ):
-            leave_inbox_line()
 
     follower = turn.drive(
         _record_stream(chunks, recorder, conversation_id, username, ticket, recorded),
@@ -5265,58 +5898,64 @@ def _stream_response(
     return response
 
 
-def _routine_answers(
-    chunks: Iterable[str], allowance: routine_trading.Allowance, username: str
-) -> Iterator[str]:
-    """``chunks``, each engine order request a trading routine may approve allowed first.
+def _send_answer(
+    username: str, unattended: _Unattended, also: report_delivery.AlsoSend, answer: str
+) -> None:
+    """Send a check-back's answer to the channels it chose. Never raises."""
+    if not answer.strip():
+        return
+    try:
+        report_delivery.deliver_answer(
+            also.check_back_id,
+            username,
+            also.send_to,
+            inbox.subject_of(unattended.opening),
+            answer,
+        )
+    except Exception:
+        logger.exception("Could not send check-back %s's answer on", also.check_back_id)
 
-    The request is allowed before it is passed on, and passed on marked as
-    answered by the routine, because a turn nobody follows is given up as soon
-    as a request in it waits on the trader.
+
+def _pinged_requests(chunks: Iterable[str], username: str) -> Iterator[str]:
+    """``chunks``, each engine request still waiting on the trader pinged to their phone.
+
+    A request a trading routine allowed is passed on marked as answered, and
+    pings nobody.
     """
     try:
         for chunk in chunks:
-            yield _allowed_by_routine(chunk, allowance, username)
+            if chunk.startswith("data: ") and '"engine_request"' in chunk:
+                _ping_request(chunk, username)
+            yield chunk
     finally:
         close = getattr(chunks, "close", None)
         if close is not None:
             close()
 
 
-def _allowed_by_routine(chunk: str, allowance: routine_trading.Allowance, username: str) -> str:
-    """``chunk``, or the engine order request in it allowed by the routine and marked so."""
-    if not chunk.startswith("data: ") or '"engine_request"' not in chunk:
-        return chunk
+def _ping_request(chunk: str, username: str) -> None:
     try:
         frame = json.loads(chunk[6:])
     except ValueError:
-        return chunk
-    if not (
+        return
+    if (
         isinstance(frame, dict)
         and frame.get("type") == "engine_request"
-        and routine_trading.engine_order(frame)
-        and allowance.take(1)
+        and frame.get("answered_by") is None
     ):
-        return chunk
-    try:
-        engine_approvals.allow_for_routine(
-            str(frame["run_id"]),
-            str(frame["request_id"]),
-            user_id=username,
-            actor=allowance.actor,
-            note=routine_trading.NOTE,
-        )
-    except (engine_approvals.UnknownRequest, engine_approvals.AlreadyAnswered):
-        logger.warning("A routine's order request had already ended")
-        return chunk
-    return sse({**frame, "answered_by": str(engine_approvals.Source.ROUTINE)})
+        inbox.ping_request(username, str(frame.get("request_id") or ""))
 
 
 def _approved_alone(
     recorder: _TurnRecorder, unattended: _Unattended | None
 ) -> tuple[tuple[str, str], ...] | None:
-    """The calls a trading routine's run paused on and approves itself, if it may."""
+    """The calls a trading routine's run paused on and approves itself, if it may.
+
+    Never calls sent beside ``ask_trader``: the trader's answer may change them.
+    """
     if unattended is None or unattended.allowance is None or recorder.confirm is None:
+        return None
+    if recorder.questions():
         return None
     calls = routine_trading.order_calls(recorder.confirm)
     if calls is None or not unattended.allowance.take(len(calls)):
@@ -5403,7 +6042,7 @@ def _drain_queue(conversation_id: int, username: str) -> bool:
         **item["options"],
         "message": item["content"],
         "conversation_id": conversation_id,
-        "surface": "chat",
+        "surface": _surface_of_chat(conversation_id, username),
     }
 
     def start(ticket: stream_registry.StreamTicket):
@@ -5418,6 +6057,7 @@ def _drain_queue(conversation_id: int, username: str) -> bool:
         logger.exception("Could not send a waiting question in conversation %s", conversation_id)
         response = None
     if isinstance(response, Response) and response.is_streamed:
+        live_turns.go_on_unfollowed(conversation_id, username)
         response.close()
         return True
     agent_db.restore_queued(item)
@@ -5453,6 +6093,7 @@ def _start_server_turn(
     """Start a turn no request asked for: the streamed response, or the refusal."""
     search_words = str(options.get("search_words") or "")
     allowance = _allowance_of(options, origin)
+    also = report_delivery.also_send_of(options) if origin is not None else None
     body = {
         "message": message,
         "conversation_id": conversation_id,
@@ -5473,6 +6114,7 @@ def _start_server_turn(
             origin=origin,
             search_words=search_words,
             allowance=allowance,
+            also=also,
         )
 
     return _with_stream_slot(start)
@@ -6258,12 +6900,14 @@ def _start_chat_turn(
     origin: str | None = None,
     search_words: str = "",
     allowance: routine_trading.Allowance | None = None,
+    also: report_delivery.AlsoSend | None = None,
 ):
     """Start one turn from a ``/chat/stream`` body: its SSE response, or an error response.
 
     ``origin`` marks a message the server wrote, such as a check-back's, and
     ``search_words`` are what the trader typed that such a turn searches with.
-    ``allowance`` is a run of a routine that trades on its own.
+    ``allowance`` is a run of a routine that trades on its own; ``also``, a
+    check-back's turn whose answer also goes to other channels.
     """
     message = str(body.get("message") or "").strip()
     if not message:
@@ -6312,6 +6956,7 @@ def _start_chat_turn(
                 turn_bot=turn_bot,
                 origin=origin,
                 allowance=allowance,
+                also=also,
             ),
         )
     gate = _api_model_gate(surface, body.get("model_id"))
@@ -6429,6 +7074,8 @@ def _start_chat_turn(
     # are local counters, so the row it just created has to travel back in the
     # start frame. Without it an edit has nothing to name and fails silently.
     user_message_id = (stored_user or {}).get("id") or ""
+    if stored_user is not None and origin is None:
+        inbox.trader_wrote(username, conversation_id)
 
     # A text attachment is prompt text and travels inside the message; an image
     # is a media part and travels beside it. Both are what the model sees this
@@ -6465,7 +7112,8 @@ def _start_chat_turn(
             _noticed_chat(conversation_id, username, turn_bot, body.get("model_id")),
         ),
         surface=surface,
-        unattended=None if origin is None else _Unattended(origin, message, allowance),
+        unattended=None if origin is None else _Unattended(origin, message, allowance, also),
+        trading=context.trading_enabled,
     )
 
 
@@ -6604,7 +7252,7 @@ class _TurnBot:
         """
         username = self.username
         if username is None:
-            return () if self.bot.id is None else (bots.section(self.bot),)
+            return (bots.section(self.bot),)
         context = (
             self._context(username)
             if conversation_id is None
@@ -6624,6 +7272,7 @@ class _TurnBot:
             found.append(check_backs.section(conversation_id, username))
         if bots.may_use(self.bot, watches.TOOLKIT):
             found.append(watches.section(conversation_id, username))
+        found.append(reports.section(conversation_id, username))
         return tuple(section for section in found if section is not None)
 
     def _context(self, username: str) -> turn_context.BotContext:
@@ -6639,12 +7288,12 @@ class _TurnBot:
 def _named_bot(username: str, raw: Any):
     """``(bot, error_response)`` for the ``bot_id`` a request names; null is the built-in bot."""
     if raw is not None and (isinstance(raw, bool) or not isinstance(raw, int)):
-        return bots.BUILTIN, _error("bot_id must be a bot's id, or null for the built-in bot", 400)
+        return None, _error("bot_id must be a bot's id, or null for the built-in bot", 400)
     found = bots.by_id(raw, username)
     if found is None:
-        return bots.BUILTIN, _error(agent_db.BOT_NOT_FOUND, 404)
+        return None, _error(agent_db.BOT_NOT_FOUND, 404)
     if found.archived:
-        return bots.BUILTIN, _archived(found)
+        return None, _archived(found)
     return found, None
 
 
@@ -6704,7 +7353,9 @@ def _turn_bot(username: str, body: dict, surface: str):
     A ``model_id`` in the request wins, then the conversation's own model, then
     its bot's, then :func:`_last_pick`. A new conversation names its bot with ``bot_id``; only the chat
     surface opens one under a bot. A turn on another surface in a bot's chat,
-    such as a spoken question, still runs as that bot and within its limits.
+    such as a spoken question, still runs as that bot and within its limits, and
+    a turn on the /trading panel as the built-in bot, each on
+    :func:`_off_chat_model`.
     """
     conversation = None
     raw_id = body.get("conversation_id")
@@ -6729,7 +7380,7 @@ def _turn_bot(username: str, body: dict, surface: str):
     if bot.archived:
         return None, _archived(bot)
     if surface != "chat":
-        return _TurnBot(bot, body.get("model_id")), None
+        return _TurnBot(bot, _off_chat_model(bot, body.get("model_id"))), None
     setup, error = _setup_of(bot, conversation, asked_setup)
     if error:
         return None, error
@@ -6746,6 +7397,14 @@ def _turn_bot(username: str, body: dict, surface: str):
         _remember_pick(own)
     own_model = own if own != bot.model_id else None
     return _TurnBot(bot, asked, own_model, username=username, setup=setup), None
+
+
+def _off_chat_model(bot: bots.Bot, asked: Any) -> Any:
+    """The model a turn off the Agent chat runs on: the one it names, else its bot's
+    unless that is an engine, which answers only in the Agent chat; None is the default."""
+    if asked not in (None, "") or bot.model_id is None:
+        return asked
+    return None if engine_chat.engine_row(bot.model_id) is not None else bot.model_id
 
 
 def _setup_of(bot: bots.Bot, conversation: dict | None, asked: bool):
@@ -6820,6 +7479,7 @@ class _EngineAsk:
     turn_bot: _TurnBot
     origin: str | None = None
     allowance: routine_trading.Allowance | None = None
+    also: report_delivery.AlsoSend | None = None
 
 
 def _engine_refusal(exc: engine_chat.EngineRefusal):
@@ -7064,6 +7724,8 @@ def _signed_out_backup(
     if stored_user is None:
         _discard_empty_conversation(opened_here, conversation_id, username)
         return _error("OpenAlgo could not save your message. Try again.", 500)
+    if ask.origin is None:
+        inbox.trader_wrote(username, conversation_id)
     if not conversation.title:
         agent_db.update_conversation(conversation_id, username, title=ask.message[:80])
     chunks = stream(stored_user.get("id") or "")
@@ -7084,6 +7746,9 @@ def _signed_out_backup(
         ticket,
         surface=ask.surface,
         cancel=cancel,
+        unattended=None
+        if ask.origin is None
+        else _Unattended(ask.origin, ask.message, also=ask.also),
     )
 
 
@@ -7213,6 +7878,8 @@ def _engine_chat_turn(
             run.abandon()
             _discard_empty_conversation(opened_here, conversation_id, username)
             return _error("OpenAlgo could not save your message. Try again.", 500)
+        if ask.origin is None:
+            inbox.trader_wrote(username, conversation_id)
         user_message_id = stored_user.get("id") or ""
         run.set_question(user_message_id)
         cancel = _TurnCancel(run)
@@ -7249,8 +7916,11 @@ def _engine_chat_turn(
             surface=ask.surface,
             cancel=cancel,
             unattended=(
-                None if ask.origin is None else _Unattended(ask.origin, ask.message, ask.allowance)
+                None
+                if ask.origin is None
+                else _Unattended(ask.origin, ask.message, ask.allowance, ask.also)
             ),
+            trading=context.trading_enabled,
         )
     except BaseException:
         run.abandon()
@@ -7400,6 +8070,13 @@ def _resume_paused_run(
 
     if not agent_stream.claim_resume(run_id):
         return _error(RUN_BEING_RESUMED, 409, {"kind": "input"})
+    item_id = None
+    if unattended is None or unattended.allowance is None:
+        try:
+            item_id = inbox.claim_api(username, run_id, conversation_id, decisions)
+        except inbox.Refused as refused:
+            agent_stream.release_resume(run_id)
+            return _error(refused.message, refused.status, {"kind": "input"})
     try:
         # The human decision is recorded before the run is resumed, so an
         # approval is in the trail even if the resumed run then fails. The audit
@@ -7446,9 +8123,11 @@ def _resume_paused_run(
             ),
             surface=surface,
             unattended=unattended,
+            trading=context.trading_enabled,
         )
     except BaseException:
         agent_stream.release_resume(run_id)
+        inbox.release(item_id)
         raise
 
 
@@ -7556,17 +8235,16 @@ def answer_engine_request(run_id: str, request_id: str):
     if note is not None and not isinstance(note, str):
         return _error("note must be text", 400, {"kind": "input"})
     try:
-        engine_approvals.answer(
+        inbox.answer_engine(
+            username,
             (run_id or "").strip(),
             (request_id or "").strip(),
-            user_id=username,
             allow=decision == "allow",
             note=note,
         )
-    except engine_approvals.UnknownRequest:
-        return _error(REQUEST_NOT_FOUND, 404)
-    except engine_approvals.AlreadyAnswered:
-        return _error(engine_approvals.ALREADY_ANSWERED, 409)
+    except inbox.Refused as refused:
+        message = REQUEST_NOT_FOUND if refused.status == 404 else refused.message
+        return _error(message, refused.status)
     logger.info(f"Engine request {request_id} on reply {run_id}: {decision} by {username}")
     return _ok({"decision": decision, "run_id": run_id, "request_id": request_id})
 

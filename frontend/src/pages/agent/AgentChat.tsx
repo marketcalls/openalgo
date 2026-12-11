@@ -68,6 +68,7 @@ import {
   agentQueryKeys,
   type Bot,
   type BotListing,
+  BUILTIN_REF,
   type Conversation,
   type ConversationDetail,
   compactConversation,
@@ -105,21 +106,23 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { freshName } from '@/lib/agent/botNames'
+import { botOf, builtinOf } from '@/lib/agent/builtinBot'
 import { useCheckBacks } from '@/lib/agent/checkBacks'
 import { prefillComposer } from '@/lib/agent/composer'
 import { useComposerCommands } from '@/lib/agent/composerCommands'
 import { contextReading, showsContext } from '@/lib/agent/context'
 import { conversationPin } from '@/lib/agent/engines'
 import { hydrateCompaction, hydrateMessages } from '@/lib/agent/hydrate'
-import { useReadOpenChat } from '@/lib/agent/inbox'
-import { BUILTIN_COLOR, freeColor } from '@/lib/agent/mascot/palette'
+import { freeColor } from '@/lib/agent/mascot/palette'
 import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
 import type { MemoryBot } from '@/lib/agent/memory'
-import type { PanelView } from '@/lib/agent/panelPages'
+import { type PanelView, viewForSettings } from '@/lib/agent/panelPages'
+import { useReportChannels } from '@/lib/agent/routines'
 import { offersSetup } from '@/lib/agent/setup'
+import { useAnsweredElsewhere } from '@/lib/agent/storedThread'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
-import { useLastPick } from '@/lib/agent/useModelChoice'
 import { useChatQueue } from '@/lib/agent/useChatQueue'
+import { useLastPick } from '@/lib/agent/useModelChoice'
 import { useThreadEngine } from '@/lib/agent/useThreadEngine'
 import { useFocusMessage, usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
 import type { VoiceController, VoiceTranscriptLine } from '@/lib/agent/voice'
@@ -151,6 +154,20 @@ function idFrom(value: string | null | undefined): number | null {
   return value != null && /^\d+$/.test(value) ? Number(value) : null
 }
 
+/**
+ * The bot's direct reply to the question the trader typed last, the only answer
+ * a retry may replace. A retry deletes everything after that question, so it is
+ * offered only while that reply is the newest message: never under a routine's
+ * report, nor under an answer nobody asked for, as a check-back's.
+ */
+function retryableReply(messages: readonly AgentMessage[]): string | null {
+  const reply = messages.at(-1)
+  const asked = messages.at(-2)
+  if (reply?.role !== 'assistant' || reply.report) return null
+  if (asked?.role !== 'user' || asked.origin) return null
+  return reply.id
+}
+
 function chatPath(botId: number | null): string {
   return botId === null ? '/agent' : `/agent?bot=${botId}`
 }
@@ -159,7 +176,9 @@ export default function AgentChat() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const routeId = idFrom(useParams().conversationId)
-  const routeBot = idFrom(useSearchParams()[0].get('bot'))
+  const [searchParams, setSearchParams] = useSearchParams()
+  const routeBot = idFrom(searchParams.get('bot'))
+  const routeSettings = searchParams.get('settings')
   /** The bot of the chat on screen, or of the new chat about to open; null is the built-in bot. */
   const [botId, setBotId] = useState<number | null>(routeBot)
   /** The chat's own model, or the one picked for a new chat; null follows its bot. */
@@ -185,9 +204,11 @@ export default function AgentChat() {
     queryFn: listBots,
     staleTime: 30_000,
   })
-  const bot = botListing.data?.bots.find((item) => item.id === botId) ?? null
-  const botName = bot?.name ?? botListing.data?.builtin.name ?? 'OpenAlgo'
-  const botColor = bot ? bot.color : BUILTIN_COLOR
+  const builtin = builtinOf(botListing.data)
+  const bot = botOf(botListing.data, botId)
+  /** The bot drawn for the chat: the built-in bot while a deleted bot's chat is on screen. */
+  const drawn = bot ?? builtin
+  const botName = drawn.name
   const [lastPick, rememberPick] = useLastPick(
     botListing.data === undefined ? undefined : (bot?.model_id ?? null)
   )
@@ -481,13 +502,7 @@ export default function AgentChat() {
   // The sidebar has already fetched the conversation and hydrated it, so the
   // thread is switched in one commit: the id the next message continues, and
   // the stored turns with their tools, notices and usage on them.
-  /** The newest answer, the only one worth offering a retry on. */
-  const lastAssistantId = useMemo(() => {
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
-      if (messages[index].role === 'assistant') return messages[index].id
-    }
-    return null
-  }, [messages])
+  const retryableId = useMemo(() => retryableReply(messages), [messages])
 
   /** The most recent question, which is what a retry replaces. */
   const lastUserMessage = useMemo(() => {
@@ -566,7 +581,7 @@ export default function AgentChat() {
       if (await rejoin()) return
       const detail = await getConversation(id).catch(() => null)
       if (detail && conversationIdRef.current === id) {
-        setConversation(id, hydrateMessages(detail.messages))
+        setConversation(id, hydrateMessages(detail.messages, detail.openRequests))
       }
     },
     [rejoin, setConversation]
@@ -592,9 +607,14 @@ export default function AgentChat() {
 
   const reopenChat = useCallback(
     (id: number, detail: ConversationDetail) =>
-      showConversation(id, hydrateMessages(detail.messages), detail.conversation),
+      showConversation(
+        id,
+        hydrateMessages(detail.messages, detail.openRequests),
+        detail.conversation
+      ),
     [showConversation]
   )
+  useAnsweredElsewhere({ conversationId, messages, running, reopen: reopenChat })
   const waiting = useChatQueue({
     conversationId,
     running,
@@ -607,7 +627,7 @@ export default function AgentChat() {
   const { queue: queueNext, remove: removeQueued } = waiting
   const checkBacks = useCheckBacks(conversationId)
   const watches = useWatches(conversationId)
-  useReadOpenChat(conversationId)
+  const reportChannels = useReportChannels()
   const tradingEnabled = settings.data?.data.trading_enabled ?? false
   const showUsage = settings.data?.data.show_usage ?? false
 
@@ -726,7 +746,11 @@ export default function AgentChat() {
     void getConversation(id)
       .then((detail) => {
         if (routeToken.current !== token) return
-        showConversation(id, hydrateMessages(detail.messages), detail.conversation)
+        showConversation(
+          id,
+          hydrateMessages(detail.messages, detail.openRequests),
+          detail.conversation
+        )
       })
       .catch((cause) => {
         if (routeToken.current !== token) return
@@ -740,6 +764,24 @@ export default function AgentChat() {
   useEffect(() => {
     followRoute(routeId, routeBot)
   }, [routeId, routeBot])
+
+  /** A settings card's address opens the bot's panel at that switch, then leaves the address. */
+  const openSettings = useEffectEvent((value: string) => {
+    const view = viewForSettings(value)
+    if (view !== null) setPanel({ botId: routeBot ?? botId, ...view })
+    setSearchParams(
+      (current) => {
+        const next = new URLSearchParams(current)
+        next.delete('settings')
+        return next
+      },
+      { replace: true }
+    )
+  })
+
+  useEffect(() => {
+    if (routeSettings !== null) openSettings(routeSettings)
+  }, [routeSettings])
 
   // A new chat's first answer gives it an id; the address takes it without a
   // second history entry.
@@ -773,10 +815,7 @@ export default function AgentChat() {
     [conversationId, moveModel, rememberPick]
   )
 
-  const panelBot =
-    panel?.botId == null
-      ? null
-      : (botListing.data?.bots.find((item) => item.id === panel.botId) ?? null)
+  const panelBot = panel === null ? null : botOf(botListing.data, panel.botId)
 
   const phone = useIsMobile()
   const modelPicker = (
@@ -806,10 +845,8 @@ export default function AgentChat() {
         onNewChat={handleNewChat}
         onSelect={handleSelectConversation}
         onFocusMessage={setFoundMessage}
-        onEditBot={(edited) => {
-          if (edited) setPanel({ botId: edited.id, tab: 'details', pages: [] })
-          else setCreatingBot(true)
-        }}
+        onEditBot={(edited) => setPanel({ botId: edited.id, tab: 'details', pages: [] })}
+        onCreateBot={() => setCreatingBot(true)}
         onOpenMemory={setMemoryOf}
         onOpenJournal={(journalBot) =>
           setPanel({ botId: journalBot.id, tab: 'journal', pages: [] })
@@ -853,7 +890,7 @@ export default function AgentChat() {
       />
       <DeleteBotDialog
         bot={deletingBot}
-        builtinName={botListing.data?.builtin.name ?? 'OpenAlgo'}
+        builtinName={builtin.name}
         onClose={() => setDeletingBot(null)}
         onDeleted={handleBotDeleted}
       />
@@ -874,9 +911,9 @@ export default function AgentChat() {
               title={`About ${botName}`}
             >
               <BotAvatar
-                color={botColor}
-                faceColor={bot?.face_color}
-                shape={bot?.shape}
+                color={drawn.color}
+                faceColor={drawn.face_color}
+                shape={drawn.shape}
                 size={28}
                 state={mascotState}
                 beat={headerBeat}
@@ -937,9 +974,9 @@ export default function AgentChat() {
           {messages.length === 0 && spokenLines.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
               <BotAvatar
-                color={botColor}
-                faceColor={bot?.face_color}
-                shape={bot?.shape}
+                color={drawn.color}
+                faceColor={drawn.face_color}
+                shape={drawn.shape}
                 size={64}
               />
               {setupOffered ? (
@@ -992,18 +1029,12 @@ export default function AgentChat() {
                 <Fragment key={message.id}>
                   <Message
                     message={message}
-                    mascotColor={botColor}
-                    mascotFace={bot?.face_color ?? null}
-                    mascotShape={bot?.shape ?? null}
+                    mascotColor={drawn.color}
+                    mascotFace={drawn.face_color}
+                    mascotShape={drawn.shape}
                     onConfirm={handleConfirm}
                     onEdit={message.role === 'user' ? handleEdit : undefined}
-                    onRetry={
-                      message.role === 'assistant' &&
-                      message.id === lastAssistantId &&
-                      !lastUserMessage?.origin
-                        ? handleRetry
-                        : undefined
-                    }
+                    onRetry={message.id === retryableId ? handleRetry : undefined}
                     onAnswer={
                       answerable && message.role === 'assistant' && index === messages.length - 1
                         ? handleAnswer
@@ -1055,12 +1086,16 @@ export default function AgentChat() {
               error={checkBacks.error}
               botName={botName}
               onCancel={checkBacks.cancel}
+              channels={reportChannels.channels}
+              onSendTo={checkBacks.sendTo}
             />
             <Watches
               items={watches.items}
               error={watches.error}
               botName={botName}
               onCancel={watches.cancel}
+              channels={reportChannels.channels}
+              onSendTo={watches.sendTo}
             />
             <QueuedMessages
               items={waiting.items}
@@ -1119,11 +1154,11 @@ export default function AgentChat() {
           </div>
         </div>
       </div>
-      {panel !== null && (panel.botId === null || panelBot !== null) ? (
+      {panel !== null && panelBot !== null ? (
         <BotSidePanel
-          key={panel.botId ?? 'builtin'}
+          key={panel.botId ?? BUILTIN_REF}
           bot={panelBot}
-          builtinName={botListing.data?.builtin.name ?? 'OpenAlgo'}
+          builtinName={builtin.name}
           toolkits={botListing.data?.toolkits ?? []}
           surface={AGENT_SURFACES}
           activeId={conversationId}
