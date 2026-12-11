@@ -42,7 +42,9 @@ export function parseColour(text: string): Colour {
   if (hex) {
     return { rgb: [1, 2, 3].map((i) => Number.parseInt(hex[i], 16) / 255) as Rgb, alpha: 1 }
   }
-  const rgb = value.match(/^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)\s*(?:[,/]\s*([\d.]+))?\s*\)$/)
+  const rgb = value.match(
+    /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)\s*(?:[,/]\s*([\d.]+))?\s*\)$/
+  )
   if (rgb) {
     return {
       rgb: [1, 2, 3].map((i) => Number(rgb[i]) / 255) as Rgb,

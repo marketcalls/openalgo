@@ -2769,8 +2769,9 @@ backend cannot break an older client mid-turn.
   against the library's dark theme, and body text at WCAG AA (4.5:1) on the
   light, dark and analyzer pages.
 - **A view's links go nowhere.** `lib/agent/viewGuard.ts` strips URL
-  attributes from whatever the library draws and cancels a click on a link;
-  OpenAlgo's own market cards inside a view are left alone. A read's answer
+  attributes from whatever the library draws, the panels it portals into
+  `document.body` included, and cancels a click on a link; OpenAlgo's own
+  market cards inside a view are left alone. A read's answer
   shaped like a library element is drawn as text.
 
 The agent emits UI through a tool rather than in its prose, so ordinary answers

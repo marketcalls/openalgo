@@ -298,8 +298,9 @@ OpenAlgo's chat. (OpenUI's channels package is Node only.)
   browser a guard (`frontend/src/lib/agent/viewGuard.ts`) strips `href`, `src`,
   `srcset`, `action`, `formaction`, `poster`, `background`, `ping` and `data`
   from whatever the library draws, watches for new ones, and cancels a click on
-  a link, so a link Markdown builds from a read's text goes nowhere. Market
-  cards are OpenAlgo's own code and are left as they are.
+  a link, so a link Markdown builds from a read's text goes nowhere. It covers
+  the panels the library portals outside the view (a Popover's content) as
+  well. Market cards are OpenAlgo's own code and are left as they are.
 - Everything the model or a read writes is drawn as text: the library renders
   strings as React text, Markdown escapes raw HTML, Math runs KaTeX with
   `trust` off, colours pass the library's CSS guard (no `url(`), Svg shapes

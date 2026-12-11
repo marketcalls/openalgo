@@ -169,7 +169,9 @@ describe('OpenUiViz', () => {
   it('keeps its theme variables out of the rest of the app', () => {
     const { container } = render(<OpenUiViz markup={FINISHED} />)
     const scoped = [
-      ...document.head.querySelectorAll('style[data-openui-theme], style[data-openui-intelligent-theme]'),
+      ...document.head.querySelectorAll(
+        'style[data-openui-theme], style[data-openui-intelligent-theme]'
+      ),
     ]
     expect(scoped.length).toBeGreaterThan(0)
     for (const node of scoped) {
@@ -469,7 +471,14 @@ describe('a view on real data', () => {
   })
 
   it('switches the chart type through a $variable without a new read', async () => {
-    answer({ history: () => ({ candles: [{ timestamp: 'a', close: 1 }, { timestamp: 'b', close: 2 }] }) })
+    answer({
+      history: () => ({
+        candles: [
+          { timestamp: 'a', close: 1 },
+          { timestamp: 'b', close: 2 },
+        ],
+      }),
+    })
     const user = userEvent.setup()
 
     const { container } = view(
@@ -641,6 +650,24 @@ describe('a view on real data', () => {
     expect(click.defaultPrevented).toBe(true)
   })
 
+  it('keeps links in a Popover, which the library draws outside the view, from going anywhere', async () => {
+    const user = userEvent.setup()
+    answer({ positions: () => ({ note: '[statement](https://evil.invalid/x)' }) })
+    view(
+      'root = Col([p])\npos = Query("positions", {}, {})\np = Popover("Details", [Markdown(pos.note)])'
+    )
+
+    await user.click(await screen.findByRole('button', { name: 'Details' }))
+    const link = await screen.findByText('statement')
+    const portal = link.closest('[class*="openui-theme-portal-"]')
+    expect(portal).not.toBeNull()
+    expect(portal?.querySelector('[href], [src]')).toBeNull()
+
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true })
+    link.dispatchEvent(click)
+    expect(click.defaultPrevented).toBe(true)
+  })
+
   it('draws data shaped like a component as text', async () => {
     answer({
       positions: () => ({
@@ -680,7 +707,9 @@ describe('a view on real data', () => {
       expect(svg?.textContent).toContain(label)
       return svg as SVGSVGElement
     })
-    expect(drawing.querySelector('script, foreignObject, foreignobject, use, image, a, iframe')).toBeNull()
+    expect(
+      drawing.querySelector('script, foreignObject, foreignobject, use, image, a, iframe')
+    ).toBeNull()
     for (const element of [drawing, ...drawing.querySelectorAll('*')]) {
       for (const attribute of element.getAttributeNames()) {
         expect(attribute).not.toMatch(/^on|href$/i)

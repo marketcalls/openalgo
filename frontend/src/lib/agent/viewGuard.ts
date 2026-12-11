@@ -6,7 +6,9 @@
  * markdownBlocks), and a link can be built from Query data or an @function the
  * server's URL check never sees. So no element a view draws keeps an
  * attribute that names a URL, and a click on a link inside it goes nowhere.
- * OpenAlgo's own market cards, marked `data-view-market`, are left alone.
+ * That covers the panels the library portals into `document.body` (Popover,
+ * Celebration), which carry react-components' `openui-theme-portal-<id>`
+ * class. OpenAlgo's own market cards, marked `data-view-market`, are left alone.
  */
 
 const URL_ATTRIBUTES = new Set([
@@ -22,6 +24,7 @@ const URL_ATTRIBUTES = new Set([
 ])
 
 const TRUSTED = '[data-view-market]'
+const PORTAL_CLASS = 'openui-theme-portal-'
 
 function disarmElement(element: Element): void {
   if (element.closest(TRUSTED)) return
@@ -42,12 +45,7 @@ function refuseLink(root: Element, event: Event): void {
   if (link && root.contains(link) && !link.closest(TRUSTED)) event.preventDefault()
 }
 
-/**
- * Strip URL attributes from everything in `root`, now and as it changes.
- *
- * @returns A function that stops guarding.
- */
-export function guardView(root: HTMLElement): () => void {
+function guardTree(root: Element): () => void {
   disarmTree(root)
   const observer = new MutationObserver((records) => {
     for (const record of records) {
@@ -70,5 +68,57 @@ export function guardView(root: HTMLElement): () => void {
     observer.disconnect()
     root.removeEventListener('click', refuse, true)
     root.removeEventListener('auxclick', refuse, true)
+  }
+}
+
+function isPortal(node: Node): node is Element {
+  return (
+    node instanceof Element && [...node.classList].some((name) => name.startsWith(PORTAL_CLASS))
+  )
+}
+
+function guardPortals(): () => void {
+  const guarded = new Map<Node, () => void>()
+  const add = (node: Node) => {
+    if (isPortal(node) && !guarded.has(node)) guarded.set(node, guardTree(node))
+  }
+  const remove = (node: Node) => {
+    guarded.get(node)?.()
+    guarded.delete(node)
+  }
+  for (const child of document.body.children) add(child)
+  const observer = new MutationObserver((records) => {
+    for (const record of records) {
+      for (const node of record.removedNodes) remove(node)
+      for (const node of record.addedNodes) add(node)
+    }
+  })
+  observer.observe(document.body, { childList: true })
+  return () => {
+    observer.disconnect()
+    for (const node of [...guarded.keys()]) remove(node)
+  }
+}
+
+let viewsGuarded = 0
+let stopPortals: (() => void) | undefined
+
+/**
+ * Strip URL attributes from everything in `root` and in the library's
+ * portalled panels, now and as they change.
+ *
+ * @returns A function that stops guarding.
+ */
+export function guardView(root: HTMLElement): () => void {
+  const stopView = guardTree(root)
+  viewsGuarded += 1
+  if (viewsGuarded === 1) stopPortals = guardPortals()
+  return () => {
+    stopView()
+    viewsGuarded -= 1
+    if (viewsGuarded === 0) {
+      stopPortals?.()
+      stopPortals = undefined
+    }
   }
 }
