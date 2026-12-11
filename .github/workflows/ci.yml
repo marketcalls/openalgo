@@ -93,6 +93,7 @@ jobs:
             test/test_lint_changed.py \
             test/test_ci_part.py \
             test/test_ci_runner_retry.py \
+            test/test_ci_security_scan.py \
             test/test_history_service_source_validation.py \
             test/test_historify_custom_timeframes.py \
             test/test_gthread_historify_writes.py \
@@ -782,23 +783,6 @@ jobs:
           path: frontend/playwright-report/
           retention-days: 7
 
-  # Security scanning
-  security-scan:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: astral-sh/setup-uv@v7
-        with:
-          enable-cache: true
-          python-version: "3.12"
-      - run: uv sync --dev
-      - name: Bandit security scan
-        run: uv run bandit -r . -x .venv,test,frontend,node_modules -ll -f txt
-        continue-on-error: true
-      - name: pip-audit vulnerability scan
-        run: uv run pip-audit
-        continue-on-error: true
-
   # Auto-commit built frontend dist (main branch only)
   commit-dist:
     runs-on: ubuntu-latest
@@ -971,7 +955,7 @@ jobs:
     # still run; only this job tags them, and it needs the test jobs. With no
     # always() or failure() in `if:`, a need that failed, was cancelled or was
     # skipped skips this job, so no tag names an image those tests did not pass.
-    needs: [docker-build, backend-lint, backend-lint-changed, backend-test, frontend-build, security-scan, gunicorn-boot, eventlet-fallback, gthread-gates, gthread-migration, gthread-platforms]
+    needs: [docker-build, backend-lint, backend-lint-changed, backend-test, frontend-build, gunicorn-boot, eventlet-fallback, gthread-gates, gthread-migration, gthread-platforms]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     steps:
       - name: Download digests
