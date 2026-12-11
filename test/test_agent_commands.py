@@ -6,7 +6,9 @@ harmless (``echo``, a marker file in a temporary folder).
 
 from __future__ import annotations
 
+import json
 import sys
+import types
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -18,7 +20,7 @@ import blueprints.agent_commands as command_routes
 from database import agent_commands_db, agent_db
 from database.agent_commands_db import CommandRun
 from limiter import limiter
-from services.agent import bots
+from services.agent import bots, inbox, live_turns
 from services.agent import tools as agent_tools
 from services.agent.commands import levels, rules, sandbox, settings
 from services.agent.tools import ToolContext
@@ -97,9 +99,8 @@ class TestTheSetting:
     def test_the_built_in_bot_keeps_its_setting_in_the_settings_table(self) -> None:
         settings.update(None, USER, {"on": True, "level": "ask"})
 
-        assert agent_db.get_setting(agent_db.SETTING_BUILTIN_COMMANDS_ON) == "1"
-        assert agent_db.get_setting(agent_db.SETTING_BUILTIN_COMMAND_LEVEL) == "ask"
         stored = agent_commands_db.stored_commands(None, USER)
+        assert stored == agent_commands_db.builtin_commands()
         assert (stored.on, stored.level) == (True, "ask")
 
     def test_a_stored_level_outside_the_list_reads_as_ask(self) -> None:
@@ -133,8 +134,13 @@ class TestTheSetting:
 
         assert agent_commands_db.stored_commands(bot_id, USER).on is False
 
-    def test_a_folder_inside_openalgo_or_holding_it_is_refused(self) -> None:
+    def test_a_folder_inside_openalgo_or_holding_it_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         root = str(settings.PROJECT_ROOT)
+        monkeypatch.setattr(
+            settings, "WORKSPACES", settings.PROJECT_ROOT / "db" / "agent_workspaces"
+        )
 
         assert settings.folder_refusal(root) is not None
         assert settings.folder_refusal(str(settings.PROJECT_ROOT / "db")) is not None
@@ -165,6 +171,71 @@ class TestTheSetting:
         self,
     ) -> None:
         assert settings.NOT_HIDDEN in settings.view(None, USER)["notes"]
+
+
+BOX_STATES = [
+    sandbox.Status(sandbox.OFF, sandbox.NOT_LINUX),
+    sandbox.Status(sandbox.OFF, sandbox.NO_BWRAP),
+    sandbox.Status(sandbox.REFUSING, sandbox.SELF_CHECK_FAILED, "/usr/bin/bwrap"),
+    sandbox.Status(sandbox.REFUSING, sandbox.USERNS_REFUSED, "/usr/bin/bwrap"),
+    sandbox.Status(sandbox.CHECKING),
+    sandbox.Status(sandbox.ON, None, "/usr/bin/bwrap"),
+]
+
+
+@pytest.mark.usefixtures("store")
+class TestTheWarning:
+    @pytest.fixture(params=BOX_STATES, ids=lambda status: f"{status.state}-{status.reason}")
+    def box(self, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Any:
+        monkeypatch.setattr(sandbox, "status", lambda: request.param)
+        return request.param
+
+    @pytest.mark.parametrize("docker", [False, True])
+    def test_the_switch_and_full_access_name_the_risk_and_the_box_states_only_what_is_true(
+        self, box: sandbox.Status, docker: bool, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from services.agent.engines import discovery
+
+        monkeypatch.setattr(discovery, "in_docker", lambda: docker)
+
+        shown = settings.view(None, USER)
+
+        assert "127.0.0.1" in shown["warning"]
+        assert "without the order approval card" in shown["warning"]
+        (full,) = [level for level in shown["levels"] if level["level"] == "full"]
+        assert settings.UNBOXED_RISK in full["hint"]
+        notes = shown["notes"]
+        assert settings.ENGINES_NOT_BOXED in notes
+        assert (settings.IN_DOCKER in notes) is docker
+        assert (settings.HIDDEN in notes) is (box.state == sandbox.ON)
+        unboxed = box.state == sandbox.OFF
+        assert (settings.NOT_HIDDEN in notes) is unboxed
+        assert (settings.INSTALL_BWRAP in notes) is (box.reason == sandbox.NO_BWRAP)
+        if box.state == sandbox.REFUSING:
+            assert settings.REFUSING[box.reason or ""] in notes
+
+    def test_a_box_that_cannot_start_refuses_and_never_runs_unboxed(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(sandbox.sys, "platform", "linux")
+        monkeypatch.setattr(sandbox.shutil, "which", lambda _name: "/usr/bin/bwrap")
+        monkeypatch.setattr(
+            sandbox._subprocess,
+            "run",
+            lambda *_a, **_k: types.SimpleNamespace(returncode=1),
+        )
+
+        found = sandbox._detect()
+
+        assert (found.state, found.reason) == (sandbox.REFUSING, sandbox.USERNS_REFUSED)
+
+    def test_no_bubblewrap_runs_commands_unboxed_with_the_warning(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(sandbox.sys, "platform", "linux")
+        monkeypatch.setattr(sandbox.shutil, "which", lambda _name: None)
+
+        assert sandbox._detect() == sandbox.Status(sandbox.OFF, sandbox.NO_BWRAP)
 
 
 @pytest.mark.usefixtures("store")
@@ -379,7 +450,25 @@ class TestTheRoutes:
         cleared = client.put(f"{API}/conversations/{conversation}/level", json={"level": None})
 
         assert (set_level.status_code, bad.status_code, cleared.status_code) == (200, 400, 200)
-        assert agent_commands_db.conversation_level(conversation, USER) == (True, None)
+        assert agent_commands_db.chat_level(conversation, USER) == agent_commands_db.ChatLevel(
+            None, None
+        )
+
+    def test_a_chat_s_level_is_read_with_its_bot_s(self, client: Any) -> None:
+        conversation = chat()
+        client.put(f"{API}/bots/builtin", json={"on": True, "level": "full"})
+        client.put(f"{API}/conversations/{conversation}/level", json={"level": "ask"})
+
+        mine = client.get(f"{API}/conversations/{conversation}/level")
+        theirs = client.get(f"{API}/conversations/{chat(OTHER)}/level")
+
+        assert mine.get_json()["data"] == {
+            "conversation_id": conversation,
+            "command_level": "ask",
+            "bot_on": True,
+            "bot_level": "full",
+        }
+        assert theirs.status_code == 404
 
     def test_the_runs_route_lists_the_record(self, client: Any) -> None:
         agent_commands_db.record_run(_run(None))
@@ -401,3 +490,42 @@ def test_the_sandbox_is_off_where_it_cannot_hide_openalgo() -> None:
         assert sandbox.status() == sandbox.Status(sandbox.OFF, sandbox.NOT_LINUX)
     finally:
         sandbox.reset_for_tests()
+
+
+def _chunk(frame: dict[str, Any]) -> str:
+    return f"data: {json.dumps(frame)}\n\n"
+
+
+@pytest.mark.usefixtures("store")
+class TestAnUnattendedTurn:
+    def test_a_command_card_keeps_the_turn_waiting_and_an_order_card_still_ends_it(self) -> None:
+        told: list[dict[str, Any]] = []
+        turn = live_turns.LiveTurn(5, USER, True, lambda _run: None, told.append)
+        turn.append(_chunk({"type": "start", "run_id": "r1"}))
+
+        turn.append(_chunk({"type": "engine_request", "request_id": "q1", "kind": "command"}))
+        kept = turn.abandoned
+        turn.append(_chunk({"type": "engine_request", "request_id": "q2", "kind": "order"}))
+
+        assert kept is False and turn.abandoned is True
+        assert [frame["request_id"] for frame in told] == ["q1"]
+
+    def test_a_followed_turn_s_command_card_is_any_other_card(self) -> None:
+        turn = live_turns.LiveTurn(5, USER, True, lambda _run: None)
+
+        turn.append(_chunk({"type": "engine_request", "request_id": "q1", "kind": "command"}))
+
+        assert turn.abandoned is True
+
+    def test_the_inbox_line_names_the_command_and_its_chat(self) -> None:
+        conversation = chat()
+
+        inbox.command_waits(
+            USER, conversation, "routine", "[Routine] Pull", {"args": {"command": "git pull"}}
+        )
+
+        listing = agent_db.inbox_of(USER)
+        assert listing is not None
+        (line,) = listing.rows
+        assert (line["kind"], line["conversation_id"]) == ("approval", conversation)
+        assert "git pull" in line["text"] and line["subject"] == "Pull"

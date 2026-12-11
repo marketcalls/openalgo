@@ -91,7 +91,7 @@ class Result:
 class _Output:
     """A command's output, read by a real thread that counts every byte."""
 
-    def __init__(self, on_output: Callable[[str], None] | None) -> None:
+    def __init__(self, on_output: Callable[[str], object] | None) -> None:
         self._lock = real_threading.Lock()
         self.over = real_threading.Event()
         self.total = 0
@@ -127,7 +127,8 @@ class _Output:
                         self.over.set()
                         return
                     self._keep(chunk)
-                self._stream(chunk)
+                    piece = self._streamable(chunk)
+                self._stream(piece)
         except OSError:
             return
         finally:
@@ -144,11 +145,17 @@ class _Output:
             self._dropped += over
             del self._tail[:over]
 
-    def _stream(self, chunk: bytes) -> None:
-        if self._on_output is None or self._streamed >= STREAMED_BYTES:
-            return
-        piece = chunk[: STREAMED_BYTES - self._streamed]
+    def _streamable(self, chunk: bytes) -> bytes:
+        """The part of ``chunk`` still to stream; called holding the lock."""
+        if self._on_output is None:
+            return b""
+        piece = chunk[: max(0, STREAMED_BYTES - self._streamed)]
         self._streamed += len(piece)
+        return piece
+
+    def _stream(self, piece: bytes) -> None:
+        if self._on_output is None or not piece:
+            return
         text = self._decoder.decode(piece)
         if not text:
             return
@@ -231,7 +238,7 @@ def _spawn(
     else:
         extra["start_new_session"] = True
     try:
-        return subprocess.Popen(  # type: ignore[call-overload,no-any-return]
+        return subprocess.Popen(  # type: ignore[call-overload]
             argv,
             cwd=folder,
             env=env,
@@ -275,10 +282,15 @@ def _launch(command: str, folder: str, own: str) -> _Launch | str:
     argv = shell.line(shell.find(), command)
     if status.state == sandbox.REFUSING:
         return SANDBOX_REFUSED
+    home = Path(folder) / shell.HOME_FOLDER
+    try:
+        home.mkdir(exist_ok=True)
+    except OSError:
+        return f"OpenAlgo could not make the bot's home folder {home}."
     if status.state == sandbox.ON and status.bwrap is not None:
         boxed = sandbox.wrap(status.bwrap, folder, argv, sandbox.hidden_paths())
-        return _Launch(boxed, folder, shell.environment(SANDBOX_TEMP, marker))
-    return _Launch(argv, folder, shell.environment(own, marker))
+        return _Launch(boxed, folder, shell.environment(str(home), SANDBOX_TEMP, marker))
+    return _Launch(argv, folder, shell.environment(str(home), own, marker))
 
 
 def run(
@@ -287,7 +299,7 @@ def run(
     *,
     seconds: int,
     run_id: str,
-    on_output: Callable[[str], None] | None = None,
+    on_output: Callable[[str], object] | None = None,
 ) -> Result:
     """Run ``command`` in ``folder`` to its end, its limit or Stop; blocks the caller until then.
 

@@ -449,7 +449,7 @@ class Messages:
     def working(self) -> None:
         self.typing += 1
 
-    def ask(self, text: str, token: str, can_approve: bool) -> None:
+    def ask(self, text: str, token: str, can_approve: bool, can_save: bool = False) -> None:
         self.asked.append((text, token, can_approve))
         self.log.append("ask")
 

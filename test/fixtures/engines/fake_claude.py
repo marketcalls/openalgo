@@ -436,6 +436,100 @@ def tool_call(
     return result
 
 
+def ran_command(settings: dict, command: str) -> None:
+    """Note a command the fake ran, one per line, in the ``ran_file`` knob's file."""
+    ran_file = settings.get("ran_file")
+    if ran_file:
+        with open(ran_file, "a", encoding="utf-8") as noted:
+            noted.write(command + "\n")
+
+
+def permission_answer(request_id: str) -> dict:
+    """Read stdin until the ``control_response`` to ``request_id``; other lines are skipped."""
+    while True:
+        line = sys.stdin.readline()
+        if not line:
+            return {"behavior": "deny", "message": "stdin closed"}
+        try:
+            message = json.loads(line)
+        except ValueError:
+            continue
+        response = message.get("response") if isinstance(message, dict) else None
+        if (
+            isinstance(message, dict)
+            and message.get("type") == "control_response"
+            and isinstance(response, dict)
+            and response.get("request_id") == request_id
+        ):
+            return response.get("response") or {}
+
+
+def run_command(session: str, settings: dict, argv: list[str]) -> None:
+    """A Bash call as Claude Code 2.1.345 makes one: asked on stdout under
+    ``--permission-prompt-tool stdio``, run at once under ``bypassPermissions``."""
+    command = settings.get("command", "echo fake")
+    arguments: dict = {"command": command}
+    if settings.get("background"):
+        arguments["run_in_background"] = True
+    call_id = "toolu_cmd1"
+    send(
+        {
+            "type": "assistant",
+            "session_id": session,
+            "message": {
+                "content": [{"type": "tool_use", "id": call_id, "name": "Bash", "input": arguments}]
+            },
+        }
+    )
+    allowed = arguments
+    if arg_after(argv, "--permission-prompt-tool") == "stdio":
+        send(
+            {
+                "type": "control_request",
+                "request_id": "req_cmd1",
+                "request": {
+                    "subtype": "can_use_tool",
+                    "tool_name": "Bash",
+                    "input": arguments,
+                    "tool_use_id": call_id,
+                },
+            }
+        )
+        decided = permission_answer("req_cmd1")
+        allowed = decided.get("updatedInput") if decided.get("behavior") == "allow" else None
+        if allowed is None:
+            send(
+                {
+                    "type": "system",
+                    "subtype": "permission_denied",
+                    "session_id": session,
+                    "tool_name": "Bash",
+                    "tool_use_id": call_id,
+                }
+            )
+    if allowed is not None:
+        ran_command(settings, str(allowed.get("command")))
+    said = f"ran: {command}" if allowed is not None else str(decided.get("message"))
+    send(
+        {
+            "type": "user",
+            "session_id": session,
+            "message": {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": call_id,
+                        "content": [{"type": "text", "text": said}],
+                        "is_error": allowed is None,
+                    }
+                ],
+            },
+        }
+    )
+    answer(session)
+
+
 def fetch_through_proxy(url: str) -> dict:
     """WebFetch as Claude Code 2.1.337 runs it: a ``CONNECT`` to the URL's host
     through ``HTTPS_PROXY``, or straight to it when none is set, then TLS for an
@@ -694,6 +788,8 @@ def play(
     """Play ``mode`` after ``init``. Returns an exit code to exit with at once."""
     if mode == "bridge-call":
         bridge_calls(session, settings, mounts)
+    elif mode == "run-command":
+        run_command(session, settings, argv)
     elif mode == "lookup":
         lookup(session, settings, mounts)
     elif mode == "web-search":

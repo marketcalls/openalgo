@@ -21,7 +21,8 @@ class Waiting:
 
     ``request_id`` names an engine turn's request. Without one the call is an
     API run paused on approval, resumed from ``session_id`` with ``calls``,
-    its ``(tool call id, tool name)`` pairs.
+    its ``(tool call id, tool name)`` pairs. ``can_save`` offers Always allow,
+    for a command shown whole that holds no key.
     """
 
     user_id: str
@@ -33,6 +34,7 @@ class Waiting:
     request_id: str | None = None
     session_id: str = ""
     calls: tuple[tuple[str, str], ...] = ()
+    can_save: bool = False
 
 
 _held: dict[str, tuple[Waiting, float]] = {}

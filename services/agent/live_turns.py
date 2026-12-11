@@ -78,6 +78,7 @@ TAPE_FULL_MESSAGE = (
 _START = "start"
 _REQUEST = "engine_request"
 _REQUEST_RESOLVED = "engine_request_resolved"
+_COMMAND = "command"
 _CONFIRM = "confirm"
 
 
@@ -103,12 +104,16 @@ class LiveTurn:
         cancel: Stops the run at once, given its run id once known. Called
             when the turn is abandoned, so a run waiting on the trader does not
             wait for the pump's next heartbeat to find out.
+        command_waits: Told each command card of a turn nobody follows, which
+            then waits for the trader until the card expires rather than being
+            given up; None gives it up as any other card.
     """
 
     conversation_id: int
     user_id: str
     keep_unwatched: bool
     cancel: Callable[[str | None], None] | None = None
+    command_waits: Callable[[dict[str, Any]], None] | None = None
     run_id: str | None = field(default=None, init=False)
     _frames: list[str] = field(default_factory=list, init=False)
     _size: int = field(default=0, init=False)
@@ -164,7 +169,7 @@ class LiveTurn:
         """Keep one ``data:`` chunk, unless the tape is full."""
         frame = _frame_of(chunk, (_START, _REQUEST, _REQUEST_RESOLVED, _CONFIRM))
         with self._lock:
-            self._note(frame)
+            waits = self._note(frame)
             if not self._overflowed:
                 if self._size + len(chunk) > MAX_TAPE_BYTES:
                     self._overflowed = True
@@ -173,21 +178,30 @@ class LiveTurn:
                     self._frames.append(chunk)
                     self._size += len(chunk)
             abandon = self._needs_follower_now()
+        if waits is not None and self.command_waits is not None:
+            try:
+                self.command_waits(waits)
+            except Exception:
+                logger.exception("Could not tell the trader a command waits")
         if abandon:
             self.abandon()
 
-    def _note(self, frame: dict[str, Any] | None) -> None:
+    def _note(self, frame: dict[str, Any] | None) -> dict[str, Any] | None:
+        """Note a frame; a command card the turn waits on without a follower, to tell of."""
         if frame is None:
-            return
+            return None
         kind = frame.get("type")
         if kind == _START and self.run_id is None:
             self.run_id = str(frame.get("run_id") or "") or None
         elif kind == _REQUEST and frame.get("answered_by") is None:
+            if frame.get("kind") == _COMMAND and self.command_waits is not None:
+                return frame
             self._waiting.add(str(frame.get("request_id")))
         elif kind == _REQUEST_RESOLVED:
             self._waiting.discard(str(frame.get("request_id")))
         elif kind == _CONFIRM:
             self._paused = True
+        return None
 
     def _needs_follower_now(self) -> bool:
         """Whether nobody follows a turn that cannot go on without someone."""
@@ -450,6 +464,7 @@ def begin(
     *,
     keep_unwatched: bool,
     cancel: Callable[[str | None], None] | None = None,
+    command_waits: Callable[[dict[str, Any]], None] | None = None,
 ) -> LiveTurn:
     """Register a turn in a conversation, to be driven with :meth:`LiveTurn.drive`.
 
@@ -458,8 +473,9 @@ def begin(
         user_id: Its owner.
         keep_unwatched: Whether the turn goes on once nobody follows it.
         cancel: Stops the run at once when it is abandoned; see :class:`LiveTurn`.
+        command_waits: See :class:`LiveTurn`.
     """
-    turn = LiveTurn(conversation_id, user_id, keep_unwatched, cancel)
+    turn = LiveTurn(conversation_id, user_id, keep_unwatched, cancel, command_waits)
     with _registry_lock:
         _purge(time.monotonic())
         _turns[conversation_id] = turn

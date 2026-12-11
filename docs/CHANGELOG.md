@@ -8,6 +8,46 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: bots run commands, when you turn it on
+
+- **Off for every bot until you turn it on.** A bot's Commands page has the
+  switch, with a warning of what a command can reach on this computer. The
+  built-in bot, which also answers the /trading Assistant panel, is off too.
+- **Four levels.** Ask for approval; Always allow this command (saved exact
+  commands, per bot, model kind and folder, with no prefixes or wildcards);
+  Approve for me (the engine's own reviewer on Claude Code and Codex, which
+  asks you when it cannot decide; an API model asks you); Full access, which
+  is where the switch starts. A chat can use another level than its bot.
+- **Every model kind.** Claude Code gets its Bash tool, with the level as its
+  permission mode and its questions sent to you as cards. Codex gets its shell
+  with a matching sandbox and approval policy, and starts in the bot's work
+  folder. An API model gets a `run_command` tool that runs in PowerShell on
+  Windows and bash or sh elsewhere, streams its output into the step, stops
+  after a time limit, caps its output, and kills the whole process tree on
+  Stop. Grok and other ACP engines do not run commands.
+- **A work folder per bot**, under the data folder and changeable. Its `.home`
+  keeps the bot's home between commands; temporary files last one run. A
+  command's environment carries none of OpenAlgo's own settings (API keys,
+  the pepper, broker keys, database URLs).
+- **Linux with bubblewrap hides OpenAlgo** from an API model's commands, after
+  a self-check at start. A broken box refuses commands and says how to fix it.
+  `install.sh` offers to install bubblewrap on Ubuntu and Debian. Windows,
+  macOS, Docker and Linux without bubblewrap say plainly that a command can
+  read OpenAlgo's keys and call its API on 127.0.0.1, so it could place an
+  order without the order card (see SECURITY.md).
+- **Orders still ask.** OpenAlgo's order tools raise the order card at every
+  level, and a routine that may trade alone never runs commands.
+- **Approvals everywhere.** A command card shows the command, its folder and
+  the bot, with Approve once, Always allow this command and Deny, in the chat,
+  the /trading panel, the Inbox (a routine waits on it), Telegram (three
+  buttons) and WhatsApp (reply approve, always or deny). Each card is answered
+  once.
+- **A record of every command**: the bot, chat, command, folder, level, who
+  approved it, the exit code and how long it took, in the bot's details.
+- **Migration.** `upgrade/migrate_agent_commands.py` adds the bot and chat
+  columns and the saved-command and record tables; it runs from
+  `migrate_all.py` and is safe to run twice.
+
 ### Development: gthread problems are caught before CI
 
 - **The gthread gates run on what you change.** The check-then-act and sleep

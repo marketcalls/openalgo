@@ -95,6 +95,31 @@ def level_of(value: object) -> str:
     return value if isinstance(value, str) and value in COMMAND_LEVELS else UNKNOWN_LEVEL
 
 
+_BUILTIN_ON = "builtin_commands_on"
+_BUILTIN_LEVEL = "builtin_command_level"
+_BUILTIN_FOLDER = "builtin_command_folder"
+
+
+def builtin_commands() -> StoredCommands:
+    """The built-in bot's command settings: the one read of where they are kept."""
+    on = agent_db.get_setting(_BUILTIN_ON) == "1"
+    level = agent_db.get_setting(_BUILTIN_LEVEL)
+    folder = agent_db.get_setting(_BUILTIN_FOLDER)
+    return StoredCommands(
+        on=on, level=START_LEVEL if level is None else level_of(level), folder=folder or None
+    )
+
+
+def save_builtin_commands(stored: StoredCommands) -> bool:
+    """Store the built-in bot's command settings: the one write of where they are kept."""
+    pairs = (
+        (_BUILTIN_ON, "1" if stored.on else "0"),
+        (_BUILTIN_LEVEL, stored.level),
+        (_BUILTIN_FOLDER, stored.folder or ""),
+    )
+    return all(agent_db.set_setting(key, value) for key, value in pairs)
+
+
 def stored_commands(bot_id: int | None, user_id: str) -> StoredCommands:
     """A bot's command settings; :data:`OFF` when they cannot be read.
 
@@ -102,12 +127,7 @@ def stored_commands(bot_id: int | None, user_id: str) -> StoredCommands:
         BotNotFound: ``bot_id`` names no bot of ``user_id``.
     """
     if bot_id is None:
-        on = agent_db.get_setting(agent_db.SETTING_BUILTIN_COMMANDS_ON) == "1"
-        level = agent_db.get_setting(agent_db.SETTING_BUILTIN_COMMAND_LEVEL)
-        folder = agent_db.get_setting(agent_db.SETTING_BUILTIN_COMMAND_FOLDER)
-        return StoredCommands(
-            on=on, level=START_LEVEL if level is None else level_of(level), folder=folder or None
-        )
+        return builtin_commands()
     try:
         row = (
             agent_db.db_session.query(AgBot.commands_on, AgBot.command_level, AgBot.command_folder)
@@ -123,15 +143,6 @@ def stored_commands(bot_id: int | None, user_id: str) -> StoredCommands:
     return StoredCommands(on=row[0] is True, level=level_of(row[1]), folder=row[2] or None)
 
 
-def _builtin_writes(stored: StoredCommands) -> bool:
-    pairs = (
-        (agent_db.SETTING_BUILTIN_COMMANDS_ON, "1" if stored.on else "0"),
-        (agent_db.SETTING_BUILTIN_COMMAND_LEVEL, stored.level),
-        (agent_db.SETTING_BUILTIN_COMMAND_FOLDER, stored.folder or ""),
-    )
-    return all(agent_db.set_setting(key, value) for key, value in pairs)
-
-
 def save_commands(
     bot_id: int | None, user_id: str, stored: StoredCommands, changes: list[agent_db.BotChange]
 ) -> bool:
@@ -144,21 +155,31 @@ def save_commands(
         BotNotFound: ``bot_id`` names no bot of ``user_id``.
     """
     if bot_id is None:
-        return _builtin_writes(stored)
+        return save_builtin_commands(stored)
     try:
-        row = agent_db.db_session.query(AgBot).filter_by(id=bot_id, user_id=user_id).first()
-        if row is None:
+        now = agent_db.utcnow()
+        updated = (
+            agent_db.db_session.query(AgBot)
+            .filter_by(id=bot_id, user_id=user_id)
+            .update(
+                {
+                    AgBot.commands_on: stored.on,
+                    AgBot.command_level: stored.level,
+                    AgBot.command_folder: stored.folder,
+                    AgBot.updated_at: now,
+                },
+                synchronize_session=False,
+            )
+        )
+        if not updated:
+            agent_db.db_session.rollback()
             raise BotNotFound(bot_id)
-        row.commands_on = stored.on
-        row.command_level = stored.level
-        row.command_folder = stored.folder
-        row.updated_at = agent_db.utcnow()
         for change in changes:
             agent_db.db_session.add(
                 AgBotChange(
                     user_id=user_id,
                     bot_id=bot_id,
-                    at=row.updated_at,
+                    at=now,
                     actor=CHANGE_ACTOR,
                     field=change.field,
                     summary=change.summary[:300],
@@ -175,15 +196,23 @@ def save_commands(
         return False
 
 
-def conversation_level(conversation_id: int, user_id: str) -> tuple[bool, str | None]:
-    """``(found, level)``: a chat's own level, None when it follows its bot.
+@dataclass(frozen=True)
+class ChatLevel:
+    """A chat's own level (None follows its bot) and the bot it belongs to."""
+
+    level: str | None
+    bot_id: int | None
+
+
+def chat_level(conversation_id: int, user_id: str) -> ChatLevel | None:
+    """A chat's own level and its bot; None when there is no such chat.
 
     Raises:
         SQLAlchemyError: The read failed.
     """
     try:
         row = (
-            agent_db.db_session.query(AgConversation.command_level)
+            agent_db.db_session.query(AgConversation.command_level, AgConversation.bot_id)
             .filter_by(id=conversation_id, user_id=user_id)
             .first()
         )
@@ -191,8 +220,11 @@ def conversation_level(conversation_id: int, user_id: str) -> tuple[bool, str | 
         agent_db.db_session.rollback()
         raise
     if row is None:
-        return False, None
-    return True, None if row[0] is None else level_of(row[0])
+        return None
+    return ChatLevel(
+        level=None if row.command_level is None else level_of(row.command_level),
+        bot_id=None if row.bot_id is None else int(row.bot_id),
+    )
 
 
 def set_conversation_level(conversation_id: int, user_id: str, level: str | None) -> bool:

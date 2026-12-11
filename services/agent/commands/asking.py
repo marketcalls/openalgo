@@ -24,7 +24,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from services.agent.commands import rules, runner
 from services.agent.commands.levels import BUILTIN_REF, CommandGrant
-from services.agent.engines import approvals
+from services.agent.engines import approvals, bridge_calls
 from services.agent.engines.approvals import Decision, RequestKind, Source
 from services.agent.live_frames import LiveFrames
 from utils import real_threading
@@ -32,7 +32,7 @@ from utils.logging import get_logger
 
 logger = get_logger(__name__)
 
-TOOL = "run_command"
+TOOL = bridge_calls.RUN_COMMAND
 SESSION_PREFIX = "command:"
 WAIT_SECONDS = 0.1
 SUMMARY = "Run this command on this computer, in {folder}."

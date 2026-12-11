@@ -603,6 +603,8 @@ class EngineRun:
         self._steers: Any = real_threading.Queue()
         if request.bridge is not None:
             request.bridge.attach(self.run_id, spec.kind)
+        if request.commands is not None:
+            request.commands.attach(self.run_id)
 
     @property
     def out_thread(self) -> Any:
@@ -705,13 +707,19 @@ class EngineRun:
         bridge = self.request.bridge
         if bridge is not None:
             bridge.close(self._end_source)
+        commands = self.request.commands
+        if commands is not None:
+            commands.close(self._end_source)
         guard = self._guard
         if guard is not None:
             guard.close()
 
     def _live_frames(self) -> list[Frame]:
-        bridge = self.request.bridge
-        return bridge.take_live_frames() if bridge is not None else []
+        bridge, commands = self.request.bridge, self.request.commands
+        frames = bridge.take_live_frames() if bridge is not None else []
+        if commands is not None:
+            frames += commands.take_frames()
+        return frames
 
     def _start_frame(self) -> Start:
         return Start(

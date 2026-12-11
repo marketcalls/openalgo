@@ -181,10 +181,6 @@ SETTING_TRADING_ENABLED = "trading_enabled"
 # every mutating tool refused without disabling the agent itself.
 SETTING_KILL_SWITCH = "kill_switch"
 SETTING_BUILTIN_BOT_NAME = "builtin_bot_name"
-#: The built-in bot has no row, so its command settings are settings.
-SETTING_BUILTIN_COMMANDS_ON = "builtin_commands_on"
-SETTING_BUILTIN_COMMAND_LEVEL = "builtin_command_level"
-SETTING_BUILTIN_COMMAND_FOLDER = "builtin_command_folder"
 SETTING_LAST_PICKED_MODEL = "last_picked_model"
 
 SECRET_PROVIDER_PREFIX = "provider:"

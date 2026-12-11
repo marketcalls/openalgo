@@ -57,6 +57,8 @@ from database.agent_vault import SecretUnreadable, unreadable_sentence
 from database.engine_factory import create_db_engine
 from services.agent import chatgpt_oauth, chatgpt_plan, litellm_model, prompts, settings
 from services.agent import tools as agent_tools
+from services.agent.commands import levels as command_levels
+from services.agent.commands import prompt as command_prompt
 from services.agent.frames import ErrorKind
 from services.agent.providers import (
     litellm_kwargs,
@@ -1284,6 +1286,9 @@ def build_agent(
 
     skill_sections = skill_prompt_sections(context.surface)
     tool_sections = _tool_sections(context.surface, state, connectors=context.connectors)
+    taught = command_prompt.section(context.commands, command_levels.API)
+    if taught is not None:
+        tool_sections.append(taught)
 
     system_prompt = prompts.build_system_prompt(
         surface=context.surface,

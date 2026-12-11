@@ -18,6 +18,7 @@ import {
   type PanelView,
 } from '@/lib/agent/panelPages'
 import { useBotPatch } from '@/lib/agent/useBotPatch'
+import { CommandsPage } from './CommandsPage'
 import { DetailsTab } from './DetailsTab'
 import { JournalTab } from './JournalTab'
 import { type PanelBot, PanelHero } from './PanelHero'
@@ -272,9 +273,9 @@ function SaveError({ error, className }: { error: Error | null; className: strin
   )
 }
 
-/** A page is open, and it is one this bot has: the built-in bot has none. */
+/** A page is open, and it is one this bot has: the built-in bot has only Commands. */
 function opensPage(page: PanelPage | null, bot: Bot | null): page is PanelPage {
-  return page !== null && bot !== null
+  return page !== null && (bot !== null || page === 'commands')
 }
 
 interface PageBodyProps {
@@ -300,6 +301,9 @@ function PageBody({
   onRestore,
   onDeleted,
 }: PageBodyProps) {
+  if (page === 'commands') {
+    return <CommandsPage bot={bot?.id ?? 'builtin'} color={bot?.color ?? null} />
+  }
   if (bot === null) return null
   switch (page) {
     case 'settings':

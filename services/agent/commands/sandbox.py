@@ -125,9 +125,9 @@ def _detect() -> Status:
             check=False,
         )
     except (OSError, _subprocess.TimeoutExpired):
-        return Status(OFF, USERNS_REFUSED)
+        return Status(REFUSING, USERNS_REFUSED, bwrap)
     if probe.returncode != 0:
-        return Status(OFF, USERNS_REFUSED)
+        return Status(REFUSING, USERNS_REFUSED, bwrap)
     return _self_check(bwrap)
 
 

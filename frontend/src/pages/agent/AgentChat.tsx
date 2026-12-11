@@ -86,6 +86,7 @@ import { ArchiveBotDialog } from '@/components/agent/ArchiveBotDialog'
 import { BotAvatar } from '@/components/agent/BotAvatar'
 import { BotSidePanel } from '@/components/agent/bot-panel/BotSidePanel'
 import { CreateBotDialog } from '@/components/agent/bot-panel/CreateBotDialog'
+import { ChatCommandLevel } from '@/components/agent/ChatCommandLevel'
 import { CheckBacks } from '@/components/agent/CheckBacks'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { ContextReadingPill } from '@/components/agent/ContextReading'
@@ -118,8 +119,8 @@ import type { MemoryBot } from '@/lib/agent/memory'
 import type { PanelView } from '@/lib/agent/panelPages'
 import { offersSetup } from '@/lib/agent/setup'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
-import { useLastPick } from '@/lib/agent/useModelChoice'
 import { useChatQueue } from '@/lib/agent/useChatQueue'
+import { useLastPick } from '@/lib/agent/useModelChoice'
 import { useThreadEngine } from '@/lib/agent/useThreadEngine'
 import { useFocusMessage, usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
 import type { VoiceController, VoiceTranscriptLine } from '@/lib/agent/voice'
@@ -1098,6 +1099,7 @@ export default function AgentChat() {
               controls={
                 <>
                   {phone ? modelPicker : null}
+                  <ChatCommandLevel conversationId={conversationId} disabled={running} />
                   {/* Renders nothing unless voice is configured and switched
                       on. A spoken turn runs on the same model the picker beside
                       it is showing, so the answer does not change character

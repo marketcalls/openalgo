@@ -5223,7 +5223,15 @@ def _stream_response(
     if unattended is not None and unattended.allowance is not None:
         chunks = _routine_answers(chunks, unattended.allowance, username)
     turn = live_turns.begin(
-        conversation_id, username, keep_unwatched=surface == "chat", cancel=cancel
+        conversation_id,
+        username,
+        keep_unwatched=surface == "chat",
+        cancel=cancel,
+        command_waits=None
+        if unattended is None
+        else lambda frame: inbox.command_waits(
+            username, conversation_id, unattended.origin, unattended.opening, frame
+        ),
     )
     approved: list[tuple[tuple[str, str], ...]] = []
 

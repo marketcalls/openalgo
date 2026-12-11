@@ -10,9 +10,10 @@ Level                     API model                   Claude Code               
 ========================  ==========================  ===========================  ==========================
 Ask for approval          a card for each command;    permission mode ``default``;  ``untrusted``,
                           a saved one runs            each Bash request is a card;  ``workspace-write``; each
-                                                      a saved one is allowed        request is a card
-Approve for me            as Ask: no reviewer         permission mode ``auto``      ``on-request`` with the
-                                                                                    ``auto_review`` reviewer
+                                                      a saved one is allowed        request is a card; a saved
+                                                                                    one is allowed
+Approve for me            as Ask: no reviewer         permission mode ``auto``;     ``on-request`` with the
+                                                      what it would ask is a card   ``auto_review`` reviewer
 Full access               runs every command          ``bypassPermissions``         ``never``,
                                                                                     ``danger-full-access``
 ========================  ==========================  ===========================  ==========================
@@ -64,3 +65,26 @@ def api_asks(level: str) -> bool:
     approval does; any level that is not Full access asks.
     """
     return level != FULL
+
+
+@dataclass(frozen=True)
+class CodexPolicy:
+    """A level as Codex's ``thread/start`` and ``turn/start`` take it (codex-cli 0.174.0)."""
+
+    approval_policy: str
+    reviewer: str
+    sandbox: str
+    sandbox_policy: str
+
+    def turn_sandbox(self, folder: str) -> dict[str, object]:
+        """``sandboxPolicy`` for ``turn/start``: writes only in ``folder`` below Full access."""
+        if self.sandbox_policy == "workspaceWrite":
+            return {"type": "workspaceWrite", "writableRoots": [folder], "networkAccess": True}
+        return {"type": self.sandbox_policy}
+
+
+CODEX_POLICIES: dict[str, CodexPolicy] = {
+    ASK: CodexPolicy("untrusted", "user", "workspace-write", "workspaceWrite"),
+    AUTO: CodexPolicy("on-request", "auto_review", "workspace-write", "workspaceWrite"),
+    FULL: CodexPolicy("never", "user", "danger-full-access", "dangerFullAccess"),
+}

@@ -30,6 +30,7 @@ ENGINE_ORIGIN = "engine"
 ENGINE_SENDER = "Engine safety test"
 NO_ANSWER = "The turn ended without an answer."
 WAITS = "It waits on your approval of a call in the chat."
+COMMAND_WAITS = "A command waits on your approval in the chat: {command}"
 REPORT_CUT = "The rest of the answer is in the chat in OpenAlgo."
 
 _MARKER = re.compile(r"^\[[^\]\n]{1,20}\]\s*")
@@ -125,6 +126,29 @@ def turn_ended(
         )
     except Exception:
         logger.exception("Could not leave the inbox line of an unattended turn")
+
+
+def command_waits(
+    user_id: str, conversation_id: int, origin: str, opening: str, frame: dict
+) -> None:
+    """Leave the line of a command card an unattended turn waits on. Never raises."""
+    try:
+        args = frame.get("args") if isinstance(frame.get("args"), dict) else {}
+        said = COMMAND_WAITS.format(command=str(args.get("command") or ""))
+        _add(
+            user_id,
+            _bot_of(conversation_id, user_id),
+            conversation_id,
+            agent_db.NewInboxLine(
+                kind="approval",
+                origin=origin,
+                subject=subject_of(opening),
+                text=_one_line(said, PREVIEW_CHARS),
+            ),
+            said,
+        )
+    except Exception:
+        logger.exception("Could not leave the inbox line of a waiting command")
 
 
 def engine_notice(user_id: str, subject: str, text: str, link: str) -> None:

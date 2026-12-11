@@ -7,8 +7,8 @@
 - ``GET|POST /bots/<bot>/rules``, ``DELETE /bots/<bot>/rules/<id>``: saved
   commands.
 - ``GET /bots/<bot>/runs``: the record of every command the bot ran.
-- ``PUT /conversations/<id>/level``: a chat's own level, ``null`` to follow
-  its bot.
+- ``GET|PUT /conversations/<id>/level``: a chat's own level, ``null`` to
+  follow its bot.
 
 Security invariants
 -------------------
@@ -63,15 +63,16 @@ def _error(message: str, code: int) -> tuple[Response, int]:
     return jsonify({"status": "error", "message": message}), code
 
 
-def _body() -> tuple[dict[str, Any] | None, tuple[Response, int] | None]:
+def _body() -> dict[str, Any] | tuple[Response, int]:
+    """The request's JSON object, or the error response to send instead."""
     declared = request.content_length
     if declared is not None and declared > MAX_BODY_BYTES:
-        return None, _error("The request body is too large", 413)
+        return _error("The request body is too large", 413)
     request.max_content_length = MAX_BODY_BYTES
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
-        return None, _error("The request body must be a JSON object", 400)
-    return payload, None
+        return _error("The request body must be a JSON object", 400)
+    return payload
 
 
 @dataclass(frozen=True)
@@ -122,9 +123,9 @@ def put_settings(bot_ref: str) -> ResponseReturnValue:
     if not isinstance(owner, _Owner):
         return owner
     username, bot_id = owner.username, owner.bot_id
-    body, error = _body()
-    if error is not None or body is None:
-        return error
+    body = _body()
+    if not isinstance(body, dict):
+        return body
     try:
         shown = settings.update(bot_id, username, body)
     except ValueError as exc:
@@ -163,9 +164,9 @@ def post_rule(bot_ref: str) -> ResponseReturnValue:
     if not isinstance(owner, _Owner):
         return owner
     username, bot_id = owner.username, owner.bot_id
-    body, error = _body()
-    if error is not None or body is None:
-        return error
+    body = _body()
+    if not isinstance(body, dict):
+        return body
     try:
         engine, folder, command = rules.checked(body)
         saved = rules.save(username, bot_id, engine, folder, command)
@@ -213,6 +214,32 @@ def get_runs(bot_ref: str) -> ResponseReturnValue:
     return _ok(found)
 
 
+@agent_commands_bp.route("/conversations/<int:conversation_id>/level", methods=["GET"])
+@check_session_validity
+@_limit
+def get_conversation_level(conversation_id: int) -> ResponseReturnValue:
+    """A chat's own level, and its bot's switch and level that it follows when it has none."""
+    username = session.get("user")
+    if not username:
+        return _error("Not authenticated", 401)
+    try:
+        found = agent_commands_db.chat_level(conversation_id, username)
+        if found is None:
+            return _error(CHAT_NOT_FOUND, 404)
+        bot = agent_commands_db.stored_commands(found.bot_id, username)
+    except (SQLAlchemyError, agent_commands_db.BotNotFound):
+        logger.exception("Could not read the command level of chat %s", conversation_id)
+        return _error("Could not read the chat's command level", 500)
+    return _ok(
+        {
+            "conversation_id": conversation_id,
+            "command_level": found.level,
+            "bot_on": bot.on,
+            "bot_level": bot.level,
+        }
+    )
+
+
 @agent_commands_bp.route("/conversations/<int:conversation_id>/level", methods=["PUT"])
 @check_session_validity
 @_limit
@@ -221,11 +248,11 @@ def put_conversation_level(conversation_id: int) -> ResponseReturnValue:
     username = session.get("user")
     if not username:
         return _error("Not authenticated", 401)
-    body, error = _body()
-    if error is not None or body is None:
-        return error
+    body = _body()
+    if not isinstance(body, dict):
+        return body
     if set(body) != {"level"}:
-        return _error("The body must be {\"level\": ...} and nothing else", 400)
+        return _error('The body must be {"level": ...} and nothing else', 400)
     level = body["level"]
     if level is not None and level not in COMMAND_LEVELS:
         return _error(f"level must be null or one of {', '.join(COMMAND_LEVELS)}", 400)

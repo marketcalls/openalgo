@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy import inspect
@@ -187,8 +188,10 @@ def test_no_database_yet_creates_no_file(tmp_path: Path) -> None:
 
 
 def test_migrate_all_runs_it_and_requires_it() -> None:
-    sys.path.insert(0, str(ROOT / "upgrade"))
-    import migrate_all
+    # On win32 the runner replaces sys.stdout at import, which breaks pytest's capture.
+    sys.path.insert(0, str(ROOT))
+    with patch.object(sys, "platform", "test"):
+        from upgrade import migrate_all
 
     scripts = [script for script, _label in migrate_all.MIGRATIONS]
     assert scripts.count("migrate_agent_commands.py") == 1

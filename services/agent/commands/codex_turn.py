@@ -1,0 +1,156 @@
+"""A Codex turn's commands: its approval requests, their answers, and its command items.
+
+codex-cli 0.174.0 asks ``item/commandExecution/requestApproval`` (``itemId``,
+``command``, ``cwd``) before a command its policy does not run by itself,
+takes ``{"decision": "accept" | "decline"}``, and reports each command as a
+``commandExecution`` item (``command``, ``status``, ``exitCode``,
+``aggregatedOutput``) with ``item/commandExecution/outputDelta`` while it
+runs. An ``apply_patch`` a command runs is a ``fileChange`` item inside the
+sandbox; its own approval request stays declined.
+"""
+
+from __future__ import annotations
+
+import os
+import time
+from collections.abc import Mapping
+from typing import Any
+
+from services.agent.commands.engine import EngineCommands
+from services.agent.commands.levels import CodexPolicy
+from services.agent.engines import bridge_calls
+from services.agent.frames import Frame, ToolEnd, ToolOutput, ToolStart
+from services.agent.safety.audit import redact
+
+COMMAND_ITEM = "commandExecution"
+FILE_ITEM = "fileChange"
+COMMAND_ITEMS = frozenset({COMMAND_ITEM, FILE_ITEM})
+COMMAND_APPROVAL = "item/commandExecution/requestApproval"
+COMMAND_OUTPUT = "item/commandExecution/outputDelta"
+FILE_OUTPUT = "item/fileChange/outputDelta"
+#: The shell feature a turn whose bot runs commands keeps on; the others stay off.
+SHELL_FEATURE = "shell_tool"
+#: SECURITY: Codex 0.174.0 leaves a variable named like *KEY*, *SECRET* or *TOKEN*
+#: (the bridge's ``OA_BRIDGE_TOKEN``) out of a command's environment only while
+#: its default excludes are on; a ``-c ...exclude`` list would replace them.
+SHELL_ENV_EXCLUDES = "shell_environment_policy.ignore_default_excludes=false"
+#: Launch overrides of a turn with commands: no project instructions read from
+#: the folders it runs in, and the default environment excludes kept.
+SHELL_ARGS = ("-c", "project_doc_max_bytes=0", "-c", SHELL_ENV_EXCLUDES)
+SHOWN_FILES = "apply_patch"
+MAX_SHOWN_OUTPUT = 4000
+OUTSIDE_FOLDER = "Commands run only in the bot's work folder."
+
+
+def turn_settings(policy: CodexPolicy, folder: str) -> dict[str, Any]:
+    """The ``turn/start`` fields of a turn with commands: the level's policy, in the work folder."""
+    return {
+        "approvalPolicy": policy.approval_policy,
+        "approvalsReviewer": policy.reviewer,
+        "sandboxPolicy": policy.turn_sandbox(folder),
+        "cwd": folder,
+    }
+
+
+def thread_as_asked(policy: CodexPolicy, result: Mapping[str, Any]) -> bool:
+    """Whether ``thread/start`` or ``thread/resume`` resolved to the level's policy."""
+    sandbox = result.get("sandbox")
+    return (
+        isinstance(sandbox, dict)
+        and sandbox.get("type") == policy.sandbox_policy
+        and result.get("approvalPolicy") == policy.approval_policy
+        and result.get("approvalsReviewer", "user") == policy.reviewer
+    )
+
+
+def _inside(folder: str, cwd: object) -> bool:
+    if cwd is None:
+        return True
+    if not isinstance(cwd, str) or not cwd:
+        return False
+    try:
+        root, path = os.path.realpath(folder), os.path.realpath(cwd)
+        return os.path.commonpath([root, path]) == root
+    except ValueError:
+        return False
+
+
+class CodexCommands:
+    """The commands of one Codex turn. Used on the turn's ``-out`` thread."""
+
+    def __init__(self, commands: EngineCommands) -> None:
+        self.commands = commands
+        self._asks: dict[str, object] = {}
+        self._started: dict[str, tuple[str, float]] = {}
+
+    def asked(self, request_id: object, params: Mapping[str, Any]) -> str | None:
+        """The decision to send now, or None while the trader's card waits."""
+        item_id, command = params.get("itemId"), params.get("command")
+        if not isinstance(item_id, str) or not isinstance(command, str) or not command.strip():
+            return "decline"
+        if not _inside(self.commands.grant.folder, params.get("cwd")):
+            self.commands.refused(command)
+            return "decline"
+        if self.commands.ask(item_id, command):
+            return "accept"
+        self._asks[item_id] = request_id
+        return None
+
+    def answers(self) -> list[tuple[object, str]]:
+        """``(request id, decision)`` for each card the trader answered since the last call."""
+        answered: list[tuple[object, str]] = []
+        for item_id, decision in self.commands.take_decided():
+            request_id = self._asks.pop(item_id, None)
+            if request_id is not None:
+                answered.append((request_id, "accept" if decision.allow else "decline"))
+        return answered
+
+    def output(self, params: Mapping[str, Any]) -> list[Frame]:
+        item_id, delta = params.get("itemId"), params.get("delta")
+        if not isinstance(item_id, str) or item_id not in self._started:
+            return []
+        if not isinstance(delta, str) or not delta:
+            return []
+        return [ToolOutput(id=item_id, text=redact(delta))]
+
+    def started(self, item: Mapping[str, Any]) -> list[Frame] | None:
+        """The step a command or patch item opens, or None for an item that breaks confinement."""
+        item_id = item.get("id")
+        if not isinstance(item_id, str) or not item_id:
+            return None
+        if item_id in self._started:
+            return []
+        if item.get("type") == FILE_ITEM:
+            self._started[item_id] = (SHOWN_FILES, time.monotonic())
+            return []
+        command = item.get("command")
+        shown = command if isinstance(command, str) else ""
+        self._started[item_id] = (shown, time.monotonic())
+        self.commands.started(item_id, shown)
+        return [ToolStart(id=item_id, name=bridge_calls.RUN_COMMAND, args={"command": shown})]
+
+    def completed(self, item: Mapping[str, Any]) -> list[Frame] | None:
+        frames = self.started(item)
+        if frames is None:
+            return None
+        item_id = str(item.get("id"))
+        _shown, began = self._started.pop(item_id)
+        if item.get("type") == FILE_ITEM:
+            return frames
+        exit_code = item.get("exitCode")
+        code = exit_code if isinstance(exit_code, int) and not isinstance(exit_code, bool) else None
+        ok = item.get("status") == "completed" and code in (0, None)
+        self.commands.finished(item_id, ok=ok, exit_code=code)
+        output = item.get("aggregatedOutput")
+        text = output[-MAX_SHOWN_OUTPUT:] if isinstance(output, str) else ""
+        said = f"Exit code {code}.\n{text}" if code is not None else text
+        frames.append(
+            ToolEnd(
+                id=item_id,
+                name=bridge_calls.RUN_COMMAND,
+                ok=ok,
+                result=redact(said),
+                duration=round(time.monotonic() - began, 3),
+            )
+        )
+        return frames

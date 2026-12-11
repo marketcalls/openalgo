@@ -72,12 +72,28 @@ class TestTheShell:
     def test_the_environment_keeps_only_the_passed_names(self) -> None:
         given = {**SECRETS, "PATH": "/bin", "HOME": "/home/me"}
 
-        env = shell.environment("/own", "marker", given)
+        env = shell.environment("/work/.home", "/run-temp", "marker", given)
 
         assert set(env) <= set(shell.PASSED_ENV) | set(shell.OWN_FOLDER_ENV) | {shell.MARKER_ENV}
-        assert env["HOME"] == "/own"
+        assert env["HOME"] == "/work/.home" and env["TMP"] == "/run-temp"
         for value in SECRETS.values():
             assert value not in env.values()
+
+    def test_home_lasts_between_commands_and_temp_does_not(self, folder: Path) -> None:
+        keep = (
+            "Set-Content -Path (Join-Path $HOME 'kept.txt') -Value 'kept'; "
+            "Set-Content -Path (Join-Path $env:TEMP 'gone.txt') -Value 'gone'; "
+            "Write-Output $env:TEMP"
+            if WINDOWS
+            else 'echo kept > "$HOME/kept.txt"; echo gone > "$TMPDIR/gone.txt"; echo "$TMPDIR"'
+        )
+
+        first = runner.run(keep, str(folder), seconds=60, run_id="h")
+        temp = first.output.strip().splitlines()[-1]
+
+        assert first.exit_code == 0, first
+        assert (folder / shell.HOME_FOLDER / "kept.txt").is_file()
+        assert not Path(temp, "gone.txt").exists()
 
 
 class TestTheRunner:

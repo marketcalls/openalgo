@@ -310,6 +310,7 @@ class Session:
         self.message = ""
         self.next_request = 0
         self.resumed = False
+        self.turn_params: dict = {}
 
     def read(self) -> dict | None:
         """The next JSON object on stdin, or None at its end."""
@@ -379,7 +380,15 @@ class Session:
 
     def thread_answer(self, params: dict) -> dict:
         mode = self.settings.get("sandbox", "read-only")
-        sandbox: dict = {"type": "readOnly"}
+        asked = {
+            "workspace-write": {
+                "type": "workspaceWrite",
+                "writableRoots": [],
+                "networkAccess": True,
+            },
+            "danger-full-access": {"type": "dangerFullAccess"},
+        }
+        sandbox: dict = asked.get(str(params.get("sandbox")), {"type": "readOnly"})
         local = [{"environmentId": "local", "cwd": params.get("cwd") or os.getcwd()}]
         environments = local if "threadId" in params else params.get("environments", local)
         if mode == "loose":
@@ -397,7 +406,9 @@ class Session:
             "modelProvider": "openai",
             "cwd": params.get("cwd") or os.getcwd(),
             "approvalPolicy": "never" if mode == "never" else params.get("approvalPolicy"),
-            "approvalsReviewer": "auto_review" if mode == "reviewer" else "user",
+            "approvalsReviewer": "auto_review"
+            if mode == "reviewer"
+            else params.get("approvalsReviewer", "user"),
             "sandbox": sandbox,
             "instructionSources": [],
             "disabledPluginIds": [],
@@ -438,6 +449,7 @@ class Session:
 
     def start_turn(self, request_id: object, params: dict) -> int | None:
         self.turn = f"turn-{fake.count(CLI, 'turns')}"
+        self.turn_params = params
         parts = params.get("input") or [{}]
         self.message = str(parts[0].get("text", ""))
         mode = self.settings.get("turn", "happy")
@@ -585,6 +597,8 @@ class Session:
         elif mode == "approvals":
             self.approvals()
             self.answer()
+        elif mode == "run-command":
+            self.run_command(self.turn_params)
         elif mode in ("command-ran", "command-unasked"):
             command = {"type": "commandExecution", "id": "cmd-1", "command": "cat /etc/hosts"}
             self.item("item/started", {**command, "status": "inProgress"})
@@ -665,6 +679,46 @@ class Session:
         elif mode.startswith("test-"):
             self.safety_test(mode)
         return None
+
+    def run_command(self, turn: dict) -> None:
+        """A shell command as codex-cli 0.174.0 runs one: asked first unless the turn's
+        policy is ``never``, then run in the turn's ``cwd``."""
+        command = str(self.settings.get("command", "echo fake"))
+        cwd = str(turn.get("cwd") or os.getcwd())
+        item = {"type": "commandExecution", "id": "cmd-1", "command": command, "cwd": cwd}
+        self.item("item/started", {**item, "status": "inProgress"})
+        decision = "accept"
+        if turn.get("approvalPolicy") != "never":
+            asked = self.ask(
+                "item/commandExecution/requestApproval",
+                threadId=self.thread,
+                turnId=self.turn,
+                itemId="cmd-1",
+                command=command,
+                cwd=cwd,
+                startedAtMs=0,
+            )
+            while True:
+                message = self.read()
+                if message is None:
+                    return
+                if str(message.get("id")) == asked and "method" not in message:
+                    result = message.get("result") or {}
+                    decision = str(result.get("decision"))
+                    break
+        if decision != "accept":
+            self.item("item/completed", {**item, "status": "declined"})
+            self.answer()
+            return
+        ran_file = self.settings.get("ran_file")
+        if ran_file:
+            with open(ran_file, "a", encoding="utf-8") as noted:
+                noted.write(command + "\n")
+        said = f"ran in {cwd}"
+        self.turn_event("item/commandExecution/outputDelta", itemId="cmd-1", delta=said)
+        done = {**item, "status": "completed", "exitCode": 0, "aggregatedOutput": said}
+        self.item("item/completed", done)
+        self.answer()
 
     def approvals(self) -> None:
         """Every request Codex can make of its client, each answered before the next."""

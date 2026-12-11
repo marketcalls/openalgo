@@ -28,7 +28,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from database import agent_commands_db, agent_db
 from database.agent_commands_db import StoredCommands
 from services.agent.commands import sandbox
-from services.agent.commands.levels import BUILTIN_REF, LEVELS, CommandGrant
+from services.agent.commands.levels import BUILTIN_REF, FULL, LEVELS, CommandGrant
 from utils.logging import get_logger
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -53,26 +53,55 @@ LEVEL_HINTS: Mapping[str, str] = {
     "about the rest. An API model has no reviewer, so it asks you as with Ask for approval.",
     "full": "Runs every command without asking.",
 }
+#: SECURITY: the known open risk, shown on the switch and on Full access
+#: wherever a command is not boxed, which is always for Claude Code and Codex.
+UNBOXED_RISK = (
+    "A command that is not boxed, at any level, can read OpenAlgo's keys and call OpenAlgo's "
+    "own API on 127.0.0.1. That means it could place an order without the order approval card."
+)
 WARNING = (
-    "A command runs on this computer as OpenAlgo's own user. At Full access it can read and "
-    "change anything that user can: the broker session, the API keys in .env and OpenAlgo's "
-    "database. Turn this on only for a bot you trust with this computer."
+    "A command runs on this computer as OpenAlgo's own user, and can read and change what that "
+    "user can: the broker session, the keys in .env and OpenAlgo's database. "
+    + UNBOXED_RISK
+    + " Turn this on only for a bot you trust with this computer."
 )
+FULL_RISK = "Full access runs every command without asking you. " + UNBOXED_RISK
 NOT_HIDDEN = (
-    "OpenAlgo cannot hide its own folder from a command on this computer: a command can read "
-    "OpenAlgo's files, the .env keys and the database."
+    "Commands are not boxed on this computer: OpenAlgo cannot hide its own folder from them, so "
+    "a command can read OpenAlgo's files, the .env keys and the database."
 )
-INSTALL_BWRAP = "Install bubblewrap (bwrap) and restart OpenAlgo to hide it from commands."
+ENGINES_NOT_BOXED = (
+    "Claude Code and Codex run commands with their own shell, which OpenAlgo does not box on any "
+    "computer."
+)
+INSTALL_BWRAP = (
+    "Install bubblewrap and restart OpenAlgo to box an API model's commands (Ubuntu and Debian: "
+    "sudo apt install bubblewrap)."
+)
 HIDDEN = (
-    "An API model's commands run in a sandbox that hides OpenAlgo's folder and shows only this "
-    "working folder. Claude Code and Codex run their commands outside it."
+    "An API model's commands are boxed: OpenAlgo's folder, its .env keys and its database are "
+    "hidden from them, which OpenAlgo checked on this computer when it started. They can still "
+    "reach the network, including OpenAlgo's own port on 127.0.0.1, but without OpenAlgo's keys."
 )
-REFUSING = (
-    "The sandbox that hides OpenAlgo's folder failed its self-check, so commands are refused on "
-    "this computer. Restart OpenAlgo; if it fails again, uninstall bubblewrap to run commands "
-    "without it."
+REFUSING: Mapping[str, str] = {
+    sandbox.SELF_CHECK_FAILED: (
+        "Commands are refused on this computer: bubblewrap is installed, but its self-check "
+        "could still see OpenAlgo's folder from inside the box. Update bubblewrap, then restart "
+        "OpenAlgo. To run commands without the box instead, uninstall bubblewrap."
+    ),
+    sandbox.USERNS_REFUSED: (
+        "Commands are refused on this computer: bubblewrap is installed, but this system does "
+        "not let it start a box (unprivileged user namespaces are off). On Ubuntu 24.04 and "
+        "later, allow them for bubblewrap with an AppArmor profile, or run "
+        "sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0, then restart OpenAlgo. To "
+        "run commands without the box instead, uninstall bubblewrap."
+    ),
+}
+CHECKING = "OpenAlgo is checking whether it can box commands on this computer."
+IN_DOCKER = (
+    "Commands run inside the OpenAlgo container, which holds .env and the database. The "
+    "container does not keep a command away from them."
 )
-IN_DOCKER = "Commands run inside the OpenAlgo container."
 CHANGE_FIELDS: Mapping[str, str] = {
     "commands_on": "Commands",
     "command_level": "Command approval",
@@ -146,11 +175,14 @@ def platform_notes() -> list[str]:
     if status.state == sandbox.ON:
         notes.append(HIDDEN)
     elif status.state == sandbox.REFUSING:
-        notes.append(REFUSING)
+        notes.append(REFUSING.get(status.reason or "", REFUSING[sandbox.SELF_CHECK_FAILED]))
+    elif status.state == sandbox.CHECKING:
+        notes.append(CHECKING)
     else:
         notes.append(NOT_HIDDEN)
         if status.reason == sandbox.NO_BWRAP:
             notes.append(INSTALL_BWRAP)
+    notes.append(ENGINES_NOT_BOXED)
     return notes
 
 
@@ -168,7 +200,11 @@ def view(bot_id: int | None, user_id: str) -> dict[str, Any]:
         "own_folder": stored.folder is None,
         "default_folder": default_folder(bot_id),
         "levels": [
-            {"level": level, "label": LEVEL_LABELS[level], "hint": LEVEL_HINTS[level]}
+            {
+                "level": level,
+                "label": LEVEL_LABELS[level],
+                "hint": FULL_RISK if level == FULL else LEVEL_HINTS[level],
+            }
             for level in LEVELS
         ],
         "warning": WARNING,
@@ -274,13 +310,12 @@ def granted(
     level: str | None = None
     if context.conversation_id is not None and str(context.conversation_id).isdigit():
         try:
-            found, level = agent_commands_db.conversation_level(
-                int(context.conversation_id), context.user_id
-            )
+            found = agent_commands_db.chat_level(int(context.conversation_id), context.user_id)
         except SQLAlchemyError:
             logger.exception("Could not read the command level of chat %s", context.conversation_id)
             return replace(context, commands=None)
-        if not found:
+        if found is None:
             return replace(context, commands=None)
+        level = found.level
     grant = grant_for(bot_id, bot_name, {"command_level": level}, context.user_id)
     return replace(context, commands=grant)

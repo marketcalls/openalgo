@@ -757,7 +757,7 @@ class _Messenger:
     def working(self) -> None:
         return None
 
-    def ask(self, text: str, token: str, can_approve: bool) -> None:
+    def ask(self, text: str, token: str, can_approve: bool, can_save: bool = False) -> None:
         self.log.append("ask")
 
     def show(self, media: media_store.Stored) -> bool:

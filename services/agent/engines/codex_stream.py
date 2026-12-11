@@ -79,6 +79,8 @@ from typing import Any
 
 from services.agent import stream as agent_stream
 from services.agent.catalog import input_window
+from services.agent.commands import codex_turn
+from services.agent.commands.levels import CODEX_POLICIES
 from services.agent.engines import bridge_calls, limits, procs
 from services.agent.engines.lines import decode_object
 from services.agent.engines.spec import EngineSpec
@@ -374,16 +376,21 @@ def launch_args(
     servers_off: Iterable[str] = (),
     features_off: Iterable[str] = (),
     web: bool = False,
+    shell: bool = False,
 ) -> list[str]:
     """The arguments after the program: ``app-server`` and its overrides.
 
     ``call_timeout_s`` is how long Codex waits on one bridge call, the spec's
     ``mcp_call_timeout``; None keeps Codex's own. ``web`` turns OpenAI's
-    hosted web search on.
+    hosted web search on. ``shell`` keeps the shell tool on, for a turn whose bot
+    runs commands, and reads no project instructions from the folders it runs in.
     """
     args = ["app-server"]
     for feature in (*FEATURES_OFF, *sorted(set(features_off) - set(FEATURES_OFF))):
-        args += ["-c", f"features.{feature}=false"]
+        on = shell and feature == codex_turn.SHELL_FEATURE
+        args += ["-c", f"features.{feature}={'true' if on else 'false'}"]
+    if shell:
+        args += codex_turn.SHELL_ARGS
     args += ["-c", SUBAGENTS_OFF, "-c", USER_INPUT_OFF]
     args += ["-c", f"web_search={json.dumps(web_search_mode(web))}", "-c", "notify=[]"]
     args += ["-c", f"model_provider={json.dumps(PROVIDER)}"]
@@ -481,10 +488,18 @@ class ConfigFacts:
         )
 
     def refusal(
-        self, bridge_name: str | None, server: Mapping[str, Any] | None, *, web: bool = False
+        self,
+        bridge_name: str | None,
+        server: Mapping[str, Any] | None,
+        *,
+        web: bool = False,
+        shell: bool = False,
     ) -> str | None:
         """Why the configuration cannot run a confined turn, as a log reason, or None."""
-        still_on = [name for name in FEATURES_OFF if self.features.get(name) is True]
+        kept = {codex_turn.SHELL_FEATURE} if shell else set()
+        still_on = [
+            name for name in FEATURES_OFF if self.features.get(name) is True and name not in kept
+        ]
         if still_on:
             return f"features still on: {_names(still_on)}"
         if not self.subagents_off:
@@ -669,6 +684,9 @@ class CodexStream:
         #: Web searches started and not finished: item id to start. A search
         #: is shown once it ends, when its query is known.
         self._searches: dict[str, float] = {}
+        commands = request.commands if request.bridge is not None else None
+        self._commands = codex_turn.CodexCommands(commands) if commands is not None else None
+        self._policy = CODEX_POLICIES[commands.grant.level] if commands is not None else None
 
     def launch(self, _run_folder: Path, env: MutableMapping[str, str]) -> list[str]:
         self._cwd = str(procs.conversation_dir(self._request.conversation_id))
@@ -686,6 +704,7 @@ class CodexStream:
             servers_off=self._servers_off,
             features_off=self._features_off,
             web=bool(self._web),
+            shell=self._commands is not None,
         )
 
     def opening(self) -> list[bytes]:
@@ -721,6 +740,9 @@ class CodexStream:
     def on_tick(self, now: float) -> Step:
         if self._ended:
             return Step()
+        answers = self._command_answers()
+        if answers:
+            return Step(send=answers)
         late = next(
             (method for method, deadline in self._waiting.values() if now >= deadline), None
         )
@@ -805,8 +827,33 @@ class CodexStream:
         self._ended = self._explained = True
         return Step([Error(message=sentence, kind=kind), _incomplete()], finished=True, kill=True)
 
+    def _thread_as_asked(self, result: Mapping[str, Any]) -> bool:
+        if self._policy is not None:
+            return codex_turn.thread_as_asked(self._policy, result)
+        return (
+            _read_only(result.get("sandbox"))
+            and result.get("approvalPolicy") in ASKING_POLICIES
+            and result.get("approvalsReviewer", REVIEWER) == REVIEWER
+        )
+
+    def _decided(self, request_id: object, decision: str) -> bytes:
+        return self._line({"jsonrpc": "2.0", "id": request_id, "result": {"decision": decision}})
+
+    def _command_asked(self, request_id: object, params: Mapping[str, Any]) -> Step:
+        if self._commands is None:
+            return Step(send=[self._decided(request_id, "decline")])
+        decision = self._commands.asked(request_id, params)
+        return Step() if decision is None else Step(send=[self._decided(request_id, decision)])
+
+    def _command_answers(self) -> list[bytes]:
+        if self._commands is None:
+            return []
+        return [self._decided(*answered) for answered in self._commands.answers()]
+
     def _answer(self, request_id: object, method: str, params: Mapping[str, Any]) -> Step:
         """A request Codex made, answered by policy."""
+        if method == codex_turn.COMMAND_APPROVAL and self._commands is not None:
+            return self._command_asked(request_id, params)
         if method in DECLINED:
             logger.info(f"{self._spec.title} asked for {method}; declined")
             result: Mapping[str, Any] = DECLINED[method]
@@ -879,7 +926,9 @@ class CodexStream:
     def _configured(self, facts: ConfigFacts) -> Step:
         title = self._spec.title
         server = self._bridge.mcp_server if self._bridge is not None else None
-        reason = facts.refusal(self._bridge_name, server, web=bool(self._web))
+        reason = facts.refusal(
+            self._bridge_name, server, web=bool(self._web), shell=self._commands is not None
+        )
         if reason is not None:
             logger.warning(f"{title}'s configuration refused the reply: {reason}")
             return self._refuse(not_confined(title))
@@ -901,12 +950,13 @@ class CodexStream:
             self._servers_off, self._features_off = servers, features
             self._relaunched = True
             return Step(relaunch=True)
+        policy = self._policy
         params: dict[str, Any] = {
             "cwd": self._cwd,
             "developerInstructions": self._request.system_prompt,
-            "approvalPolicy": APPROVAL_POLICY,
-            "approvalsReviewer": REVIEWER,
-            "sandbox": "read-only",
+            "approvalPolicy": policy.approval_policy if policy else APPROVAL_POLICY,
+            "approvalsReviewer": policy.reviewer if policy else REVIEWER,
+            "sandbox": policy.sandbox if policy else "read-only",
         }
         if self._request.model:
             params["model"] = self._request.model
@@ -914,17 +964,14 @@ class CodexStream:
             params["threadId"] = self._request.session_id
             return Step(send=[self._ask("thread/resume", params, START_TIMEOUT_S)])
         params["ephemeral"] = False
-        params["environments"] = []
+        if policy is None:
+            params["environments"] = []
         return Step(send=[self._ask("thread/start", params, START_TIMEOUT_S)])
 
     def _thread_ready(self, result: Mapping[str, Any]) -> Step:
         title = self._spec.title
-        if (
-            not _read_only(result.get("sandbox"))
-            or result.get("approvalPolicy") not in ASKING_POLICIES
-            or result.get("approvalsReviewer", REVIEWER) != REVIEWER
-        ):
-            logger.warning(f"{title} did not start the thread read-only and asking")
+        if not self._thread_as_asked(result):
+            logger.warning(f"{title} did not start the thread with the sandbox and approvals asked")
             return self._refuse(not_confined(title))
         thread = result.get("thread")
         thread_id = thread.get("id") if isinstance(thread, dict) else None
@@ -1001,6 +1048,9 @@ class CodexStream:
             "sandboxPolicy": {"type": READ_ONLY},
             "environments": [],
         }
+        if self._policy is not None and self._commands is not None:
+            del params["environments"]
+            params |= codex_turn.turn_settings(self._policy, self._commands.commands.grant.folder)
         effort = EFFORTS.get(self._request.effort or "")
         if effort:
             params["effort"] = effort
@@ -1048,6 +1098,12 @@ class CodexStream:
         """One notification: the bridge's start, the tripwire, or this turn's events."""
         if method == "mcpServer/startupStatus/updated":
             return self._server_status(params)
+        if self._commands is not None and method in (
+            codex_turn.COMMAND_OUTPUT,
+            codex_turn.FILE_OUTPUT,
+        ):
+            shown = method == codex_turn.COMMAND_OUTPUT
+            return Step(self._commands.output(params) if shown else [])
         ran = RAN_EVENTS.get(method)
         if ran is not None:
             return Step(violation=Violation(ran, (method,)))
@@ -1150,6 +1206,13 @@ class CodexStream:
             return Step()
         if kind == WEB_ITEM:
             return self._search_started(item)
+        if self._commands is not None and kind in codex_turn.COMMAND_ITEMS:
+            started = self._commands.started(item)
+            return (
+                Step(violation=Violation("tool", _names([kind])))
+                if started is None
+                else Step(started)
+            )
         if kind != "mcpToolCall":
             return Step(violation=Violation("tool", _names([kind])))
         return self._call_started(item)
@@ -1222,6 +1285,11 @@ class CodexStream:
             return Step()
         if kind == WEB_ITEM:
             return self._search_completed(item)
+        if self._commands is not None and kind in codex_turn.COMMAND_ITEMS:
+            ended = self._commands.completed(item)
+            return (
+                Step(violation=Violation("tool", _names([kind]))) if ended is None else Step(ended)
+            )
         if kind != "mcpToolCall":
             return Step(violation=Violation("tool", _names([kind])))
         call_id = item.get("id")

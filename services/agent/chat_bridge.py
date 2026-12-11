@@ -25,6 +25,7 @@ from database import agent_db
 from database.agent_db import ChannelAccount
 from services.agent import bots, channel_approvals, live_turns, media_store
 from services.agent.channel_approvals import Waiting
+from services.agent.commands import asking as command_asking
 from services.agent.engines import approvals as engine_approvals
 from services.agent.tools import flow_gen, openscript_gen, strategy_gen
 from services.agent.tools.mcp import MCP_ACTION_TOOL
@@ -77,6 +78,8 @@ MEDIA_NOT_SENT = (
 APPROVED = "Approved. Your bot goes on."
 DENIED = "Denied. Your bot is told."
 ENDED = "That request has ended, or was answered already."
+SAVED = "Approved, and saved: your bot runs this exact command without asking from now on."
+NOT_SAVED = "OpenAlgo could not save that command. Approve or deny it in the chat in OpenAlgo."
 
 
 class Messenger(Protocol):
@@ -88,9 +91,9 @@ class Messenger(Protocol):
     def working(self) -> None:
         """Show the trader the bot is working, for the next few seconds."""
 
-    def ask(self, text: str, token: str, can_approve: bool) -> None:
+    def ask(self, text: str, token: str, can_approve: bool, can_save: bool = False) -> None:
         """Send all of ``text``, in parts when it is long, then Deny, and Approve when
-        ``can_approve``, both carrying ``token``.
+        ``can_approve``, and Always allow when ``can_save`` too, all carrying ``token``.
 
         SECURITY: Approve approves every call ``text`` names, so no part of it is cut.
         """
@@ -275,15 +278,20 @@ def offer_of(frame: dict[str, Any], turn: Turn) -> Offer:
     if frame.get("type") == "engine_request":
         shown = _engine_line(frame)
         missing = [str(name) for name in frame.get("missing") or ()]
+        args = frame.get("args") if isinstance(frame.get("args"), dict) else {}
+        approvable = not missing and shown.whole
         return Offer(
             Waiting(
                 turn.user_id,
                 turn.conversation_id,
                 run_id,
                 shown.text,
-                not missing and shown.whole,
+                approvable,
                 turn.trading,
                 request_id=str(frame.get("request_id") or ""),
+                can_save=approvable
+                and frame.get("kind") == "command"
+                and args.get("may_save") is True,
             ),
             missing,
             shown.whole,
@@ -320,6 +328,8 @@ def _engine_line(frame: dict[str, Any]) -> Shown:
     args = frame.get("args") if isinstance(frame.get("args"), dict) else {}
     if frame.get("kind") == "confirmation":
         return _call_line(tool, args)
+    if frame.get("kind") == "command":
+        return _command_line(args)
     shown = Shown(str(frame.get("summary") or engine_approvals.order_summary(tool, {})))
     if frame.get("kind") == "connector":
         sent = _shown_args(args)
@@ -329,11 +339,23 @@ def _engine_line(frame: dict[str, Any]) -> Shown:
     return shown
 
 
+def _command_line(args: dict[str, Any]) -> Shown:
+    """A command card: the command whole, its folder and its bot; not whole past ARGS_CHARS."""
+    command = str(args.get("command") or "")
+    said = (
+        f"Run this command on this computer for {args.get('bot') or 'your bot'}, "
+        f"in {args.get('folder') or 'its work folder'}:\n{command}"
+    )
+    if len(command) <= ARGS_CHARS:
+        return Shown(said)
+    return Shown(said[: len(said) - len(command) + ARGS_CHARS], whole=False)
+
+
 def offer(frame: dict[str, Any], turn: Turn, messenger: Messenger) -> None:
     """Hold a waiting call and send it to the trader with its buttons."""
     held = offer_of(frame, turn)
     token = channel_approvals.hold(held.waiting)
-    messenger.ask(held.text(), token, held.waiting.can_approve)
+    messenger.ask(held.text(), token, held.waiting.can_approve, held.waiting.can_save)
 
 
 def read(frames: Iterable[dict[str, Any]], messenger: Messenger, turn: Turn) -> Reading:
@@ -537,15 +559,39 @@ def take(account: ChannelAccount, words: str, messenger: Messenger) -> None:
     run_in_app(lambda: answer(account, words, messenger), f"AgentChat-{account.kind}")
 
 
-def decide(link: dict[str, Any], token: str, approve: bool, messenger: Messenger) -> str:
+def decide(
+    link: dict[str, Any],
+    token: str,
+    approve: bool,
+    messenger: Messenger,
+    *,
+    remember: bool = False,
+) -> str:
     """Answer the call a pressed button names: what to show in place of its buttons.
 
-    An engine request is answered at once, and the turn already followed goes
-    on. A paused API run is resumed, and followed to its answer.
+    An engine request, or a command's card, is answered at once, and the turn
+    already followed goes on; ``remember`` also saves the command. A paused
+    API run is resumed, and followed to its answer.
     """
     waiting = channel_approvals.take(token, str(link["user_id"]))
     if waiting is None or (approve and not waiting.can_approve):
         return ENDED
+    if remember and not (approve and waiting.can_save):
+        return ENDED
+    if waiting.request_id and remember:
+        try:
+            command_asking.answer(
+                waiting.run_id,
+                waiting.request_id,
+                user_id=waiting.user_id,
+                allow=True,
+                remember_it=True,
+            )
+        except command_asking.SaveRefused:
+            return NOT_SAVED
+        except (engine_approvals.UnknownRequest, engine_approvals.AlreadyAnswered):
+            return ENDED
+        return SAVED
     if waiting.request_id:
         try:
             engine_approvals.answer(

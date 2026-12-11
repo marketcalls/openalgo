@@ -41,9 +41,12 @@ PASSED_ENV: tuple[str, ...] = (
     else ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ")
 )
 #: The variables pointed at the command's own temporary folder.
-OWN_FOLDER_ENV: tuple[str, ...] = (
-    ("HOME", "USERPROFILE", "TEMP", "TMP") if IS_WINDOWS else ("HOME", "TMPDIR", "TEMP", "TMP")
-)
+HOME_ENV: tuple[str, ...] = ("HOME", "USERPROFILE") if IS_WINDOWS else ("HOME",)
+TEMP_ENV: tuple[str, ...] = ("TEMP", "TMP") if IS_WINDOWS else ("TMPDIR", "TEMP", "TMP")
+OWN_FOLDER_ENV: tuple[str, ...] = (*HOME_ENV, *TEMP_ENV)
+#: The bot's own home inside its work folder, kept between commands, so git's
+#: settings, ``pip install --user`` and a tool's sign-in last.
+HOME_FOLDER = ".home"
 MARKER_ENV = "OPENALGO_COMMAND_RUN"
 
 #: Run before the command in PowerShell: UTF-8 output for the pipe OpenAlgo
@@ -103,12 +106,14 @@ def line(shell: Shell, command: str) -> list[str]:
 
 
 def environment(
-    own_folder: str, marker: str, source: Mapping[str, str] | None = None
+    home: str, temp: str, marker: str, source: Mapping[str, str] | None = None
 ) -> dict[str, str]:
-    """A command's whole environment: :data:`PASSED_ENV` from ``source``, its own folders and marker."""
+    """A command's whole environment: :data:`PASSED_ENV` from ``source``, the bot's home,
+    the run's own temporary folder, and its marker."""
     given = os.environ if source is None else source
     upper = {name.upper(): value for name, value in given.items()} if IS_WINDOWS else dict(given)
     env = {name: upper[name] for name in PASSED_ENV if name in upper}
-    env.update(dict.fromkeys(OWN_FOLDER_ENV, own_folder))
+    env.update(dict.fromkeys(HOME_ENV, home))
+    env.update(dict.fromkeys(TEMP_ENV, temp))
     env[MARKER_ENV] = marker
     return env
