@@ -130,7 +130,7 @@ const AGENT_UI_RULES: readonly string[] = [
  * headroom is what moves, so the test asserts against this constant and this
  * constant is what a future measurement updates.
  */
-export const AGENT_UI_PROMPT_MAX_CHARS = 8800
+export const AGENT_UI_PROMPT_MAX_CHARS = 10500
 
 /** Every component name the shipped chat library defines, subset or not. */
 const ALL_CHAT_COMPONENTS: readonly string[] = Object.keys(openuiChatLibrary.components)
