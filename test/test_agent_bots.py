@@ -85,6 +85,24 @@ def conversation(user: str = USER, bot_id: int | None = None) -> int:
     return int(created["id"])
 
 
+def paused_on(chat_id: int, run_id: str = "paused", user: str = USER) -> None:
+    """The Inbox item of a run paused on a call, as its turn's end opens it."""
+    opened = agent_db.open_inbox_item(
+        user,
+        None,
+        chat_id,
+        agent_db.NewInboxItem(
+            kind="approval",
+            origin="chat",
+            subject="Buy one lot",
+            text="Buy one lot.",
+            card={"source": "api", "requirements": []},
+            run_id=run_id,
+        ),
+    )
+    assert opened is not None
+
+
 def context(**values: Any) -> ToolContext:
     asked: dict[str, Any] = {
         "conversation_id": 7,
@@ -787,6 +805,7 @@ class TestRoutes:
             agent_routes.agent_stream, "stream_continue", lambda *_a, **_k: iter([DONE])
         )
 
+        paused_on(chat_id)
         response = routes.client.post(
             f"{API}/chat/confirm",
             json={
@@ -823,6 +842,7 @@ class TestRoutes:
             agent_routes.agent_stream, "stream_continue", lambda *_a, **_k: iter([DONE])
         )
 
+        paused_on(chat_id)
         response = routes.client.post(
             f"{API}/chat/confirm",
             json={
@@ -888,6 +908,7 @@ class TestRoutes:
             agent_routes.agent_stream, "stream_continue", lambda *_a, **_k: iter([DONE])
         )
 
+        paused_on(chat_id)
         response = routes.client.post(
             f"{API}/chat/confirm",
             json={

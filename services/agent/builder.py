@@ -1332,7 +1332,7 @@ def build_agent(
         max_tool_calls_from_history=DEFAULT_MAX_TOOL_CALLS_FROM_HISTORY,
         # Outermost on every tool: a call whose arguments pydantic refuses comes
         # back to the model as a named correction rather than pydantic's text.
-        tool_hooks=[tool_guard.argument_guard],
+        tool_hooks=[tool_guard.argument_guard, tool_guard.asking_guard],
         markdown=True,
         # A verbatim system message, so the anti-injection rule is first and
         # stays first. Agno composes its own message from description and

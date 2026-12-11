@@ -25,6 +25,7 @@ from services.agent import (
     bots,
     chat_bridge,
     page_reader,
+    reports,
     routine_calls,
     routine_code,
     routine_jobs,
@@ -127,6 +128,21 @@ def inbox() -> list[dict[str, Any]]:
 
 def chats() -> int:
     return agent_db.db_session.query(agent_db.AgConversation).count()
+
+
+def reported() -> list[str]:
+    """What runs reported into the trader's main chats, oldest first."""
+    mains = (
+        agent_db.db_session.query(agent_db.AgConversation.id)
+        .filter_by(user_id=USER, kind="main")
+        .all()
+    )
+    return [
+        row["content"]
+        for (chat,) in mains
+        for row in agent_db.list_messages(chat)
+        if any(entry.get("type") == reports.NOTICE for entry in row.get("notices") or ())
+    ]
 
 
 def ai_runs(routine_id: int) -> int | None:
@@ -473,9 +489,9 @@ class TestCodeRoutines:
             '<outside_event source="code" trust="outside" routine="Desk">\n'
             "NIFTY closed above 24000\n</outside_event>"
         )
-        [line] = inbox()
-        assert line["kind"] == "result"
-        assert "NIFTY closed above 24000" in line["text"]
+        assert inbox() == []
+        [said] = reported()
+        assert "NIFTY closed above 24000" in said
         assert ai_runs(routine_id) == 0
 
     def test_a_code_routine_that_prints_nothing_says_nothing(self) -> None:
@@ -523,7 +539,8 @@ class TestCodeRoutines:
         assert runs(routine_id)[0]["outcome"] == "It ended with exit code 2."
         [told] = inbox()
         assert told["kind"] == "failed"
-        assert told["text"].startswith("It failed 3 times in a row.")
+        assert told["text"] == "It could not run (4 times in a row). It ended with exit code 2."
+        assert reported() == []
 
     def test_a_good_run_starts_the_count_again(self) -> None:
         routine_id = made("code", code="raise SystemExit(2)\n")
@@ -535,7 +552,8 @@ class TestCodeRoutines:
         routines.run_now(routine_id, USER, Starter())
 
         assert stored_routine(routine_id)["failures"] == 0
-        assert [line["kind"] for line in inbox()] == ["result"]
+        assert inbox() == []
+        assert reported() == ["ok"]
 
     def test_the_run_key_works_only_while_its_run_lasts_and_is_in_no_environment(self) -> None:
         script = code(
@@ -571,8 +589,9 @@ class TestCodeRoutines:
         [message] = agent_db.list_messages(run["conversation_id"])
         assert "placeorder BUY 1 SBIN: done" in message["content"]
         assert "It ended with exit code 3." in message["content"]
-        [line] = inbox()
-        assert "placeorder BUY 1 SBIN: done" in line["text"]
+        assert inbox() == []
+        [said] = reported()
+        assert "placeorder BUY 1 SBIN: done" in said
 
     def test_a_webhook_hands_the_script_its_body(self) -> None:
         script = code(
@@ -1509,6 +1528,7 @@ class TestApprovedOnAnApiTurn:
             yield bot_tests.DONE
 
         monkeypatch.setattr(agent_routes.agent_stream, "stream_continue", stream_continue)
+        bot_tests.paused_on(chat)
 
         response = routes.client.post(
             f"{bot_tests.API}/chat/confirm",

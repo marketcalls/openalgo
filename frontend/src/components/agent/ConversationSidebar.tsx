@@ -301,7 +301,12 @@ export function ConversationSidebar({
       try {
         const detail = await getConversation(id, focus)
         if (openToken.current !== token) return
-        onSelect(id, hydrateMessages(detail.messages), detail.conversation, focus)
+        onSelect(
+          id,
+          hydrateMessages(detail.messages, detail.openRequests),
+          detail.conversation,
+          focus
+        )
       } catch (cause) {
         if (openToken.current !== token) return
         setOpenError(agentErrorMessage(cause, 'Could not open that conversation'))
@@ -430,7 +435,7 @@ export function ConversationSidebar({
           size="sm"
           className="w-full justify-start text-muted-foreground"
         >
-          <Link to={automationsPath(activeBotId ?? 'builtin')}>
+          <Link to={automationsPath('all')}>
             <CalendarClock className="h-4 w-4" aria-hidden />
             Automations
           </Link>

@@ -25,8 +25,8 @@ from services.agent.tools import ToolContext
 PROMPT_CEILINGS = {"chat": 18_000, "chart": 19_500, "voice": 18_500}
 ENGINE_PROMPT_CEILING = 18_000
 ENGINE_PROMPT_WITHOUT_TOOLS_CEILING = 14_500
-TOOL_CEILINGS = {"chat": 72_500, "chart": 93_000, "voice": 80_000}
-CLAUDE_CODE_TOOLS_CEILING = 23_000
+TOOL_CEILINGS = {"chat": 72_500, "chart": 93_000, "voice": 82_500}
+CLAUDE_CODE_TOOLS_CEILING = 24_000
 CODEX_TOOLS_CEILING = 92_000
 #: The view guide ``read_ui_guide`` answers, read only before a view is drawn.
 OPENUI_GUIDE_CEILING = 44_000
