@@ -49,8 +49,8 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import { formatRelative } from '@/lib/agent/relativeTime'
 import { cn } from '@/lib/utils'
-import { SkillFilesDialog } from './SkillFilesDialog'
 import { BotSwitch, Card, ROW } from './rows'
+import { SkillFilesDialog } from './SkillFilesDialog'
 
 const PACK_TYPES = '.zip,.md'
 
