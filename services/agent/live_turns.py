@@ -78,6 +78,7 @@ TAPE_FULL_MESSAGE = (
 _START = "start"
 _REQUEST = "engine_request"
 _REQUEST_RESOLVED = "engine_request_resolved"
+_QUESTION = "question"
 _CONFIRM = "confirm"
 
 
@@ -118,6 +119,7 @@ class LiveTurn:
     _waiting: set[str] = field(default_factory=set, init=False)
     _answered: bool = field(default=False, init=False)
     _paused: bool = field(default=False, init=False)
+    _asked: bool = field(default=False, init=False)
     _stopping: bool = field(default=False, init=False)
     _abandoned: bool = field(default=False, init=False)
     _ended_told: bool = field(default=False, init=False)
@@ -151,6 +153,17 @@ class LiveTurn:
         return self._paused
 
     @property
+    def asked(self) -> bool:
+        """Whether the turn put questions to the trader, which their next message answers."""
+        return self._asked
+
+    @property
+    def waits_on_person(self) -> bool:
+        """Whether the turn waits on the trader's choice: an approval or a request to answer."""
+        with self._lock:
+            return self._paused or bool(self._waiting)
+
+    @property
     def stopping(self) -> bool:
         """Whether the turn was asked to stop and is winding down."""
         return self._stopping or self._abandoned
@@ -162,7 +175,7 @@ class LiveTurn:
 
     def append(self, chunk: str) -> None:
         """Keep one ``data:`` chunk, unless the tape is full."""
-        frame = _frame_of(chunk, (_START, _REQUEST, _REQUEST_RESOLVED, _CONFIRM))
+        frame = _frame_of(chunk, (_START, _REQUEST, _REQUEST_RESOLVED, _CONFIRM, _QUESTION))
         with self._lock:
             self._note(frame)
             if not self._overflowed:
@@ -188,6 +201,8 @@ class LiveTurn:
             self._waiting.discard(str(frame.get("request_id")))
         elif kind == _CONFIRM:
             self._paused = True
+        elif kind == _QUESTION:
+            self._asked = True
 
     def _needs_follower_now(self) -> bool:
         """Whether nobody follows a turn that cannot go on without someone."""

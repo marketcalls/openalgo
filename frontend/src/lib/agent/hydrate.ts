@@ -341,6 +341,7 @@ function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
     backup,
     questions,
     origin: isMessageOrigin(row.origin) ? row.origin : null,
+    sentMidTurn: row.sent_mid_turn === true,
     streaming: false,
     runId: pending?.runId ?? null,
     sessionId: pending?.sessionId ?? null,

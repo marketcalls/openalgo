@@ -2,7 +2,9 @@
 
 A message from a paired account goes to the chat its pairing points at, or to
 a new chat under the pairing's bot, titled from the words. The words are the
-trader's own, stored as if typed on the page. The bridge follows the turn to
+trader's own, stored as if typed on the page. One sent while that chat's turn
+runs waits in the chat's queue, where the page can steer it in, and runs as
+the next turn, answered here. The bridge follows the turn to
 its end, says it is working meanwhile, and hands the app what the trader
 should read: the answer, any questions the bot asked, each call that waits
 on their approval, offered with Approve and Deny buttons, and the images and
@@ -14,7 +16,7 @@ from __future__ import annotations
 
 import json
 import threading
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -49,6 +51,7 @@ ARGS_CHARS = 1500
 MAX_MEDIA_SENT = 4
 
 BUSY = "Your bot is still answering. Wait for its answer, or send /stop to stop it."
+QUEUED = "Your bot is still answering. It reads this next. Send /stop to stop it and read this now."
 NOT_CONNECTED = "OpenAlgo is still starting. Send it again in a moment."
 NO_ANSWER = "The bot ended without an answer."
 FAILED = "OpenAlgo could not answer this message. Try again in a moment."
@@ -140,16 +143,28 @@ class _Connection:
     app: Flask | None = None
     start: ChannelTurnStarter | None = None
     resume: ChannelResumeStarter | None = None
+    queue: ChannelQueue | None = None
 
+
+#: Keeps a chat app's words for the chat's next turn: ``(user_id,
+#: conversation_id, words, channel)``, where ``channel`` names the app, the
+#: account and the chat to answer in, and whether it trades. Whether they wait.
+ChannelQueue = Callable[[str, int, str, Mapping[str, Any]], bool]
 
 _connection = _Connection()
 
 
-def connect(app: Flask, start_turn: ChannelTurnStarter, resume: ChannelResumeStarter) -> None:
-    """Let chat apps start and resume turns. Called once, when the app starts."""
+def connect(
+    app: Flask,
+    start_turn: ChannelTurnStarter,
+    resume: ChannelResumeStarter,
+    queue: ChannelQueue | None = None,
+) -> None:
+    """Let chat apps start, resume and queue turns. Called once, when the app starts."""
     _connection.app = app
     _connection.start = start_turn
     _connection.resume = resume
+    _connection.queue = queue
 
 
 def frames_of(chunks: Iterable[str]) -> Iterator[dict[str, Any]]:
@@ -507,13 +522,59 @@ def answer(account: ChannelAccount, words: str, messenger: Messenger) -> None:
                 else None
             )
         if followed is None:
-            messenger.say(BUSY)
+            messenger.say(QUEUED if _queued(account, turn, words) else BUSY)
             return
     except Exception:
         logger.exception("Could not start a turn from %s", account.kind)
         messenger.say(FAILED)
         return
     follow(followed, messenger, turn)
+
+
+def channel_of(account: ChannelAccount, trading: bool) -> dict[str, Any]:
+    """Where a queued message came from, kept with it so its answer goes back there."""
+    return {
+        "kind": account.kind,
+        "external_id": account.external_id,
+        "chat_id": account.chat_id,
+        "trading": trading,
+    }
+
+
+def _queued(account: ChannelAccount, turn: Turn, words: str) -> bool:
+    queue = _connection.queue
+    if queue is None:
+        return False
+    return queue(turn.user_id, turn.conversation_id, words, channel_of(account, turn.trading))
+
+
+def messenger_for(channel: Mapping[str, Any]) -> Messenger | None:
+    """The messenger that answers in the chat ``channel`` names, or None for an unknown app."""
+    kind = channel.get("kind")
+    if kind == "telegram":
+        from services.agent.telegram_chat import TelegramMessenger
+
+        return TelegramMessenger(str(channel.get("chat_id") or ""))
+    if kind == "whatsapp":
+        from services.agent.whatsapp_chat import WhatsAppMessenger
+
+        return WhatsAppMessenger(str(channel.get("external_id") or ""))
+    return None
+
+
+def deliver(
+    channel: Mapping[str, Any], user_id: str, conversation_id: int, followed: FollowedTurn
+) -> bool:
+    """Follow a turn the chat's queue started from a chat app's words, and answer there.
+
+    False when there is no app to answer in, and nothing follows the turn.
+    """
+    messenger = messenger_for(channel)
+    if messenger is None or _connection.app is None:
+        return False
+    turn = Turn(user_id, conversation_id, bool(channel.get("trading")))
+    run_in_app(lambda: follow(followed, messenger, turn), f"AgentChat-{channel.get('kind')}")
+    return True
 
 
 def run_in_app(work: Any, name: str) -> None:

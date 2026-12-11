@@ -79,6 +79,31 @@ export function mix(hex: string, other: string, amount: number): string {
     .join('')}`
 }
 
+/** Dark ink for marks drawn on a light bot colour. */
+export const INK_ON_LIGHT = '#111827'
+
+/** White or dark ink, whichever reads better on the bot colour `value`. */
+export function readableOn(value: string | null | undefined): string {
+  const fill = mascotFill(value)
+  return contrastRatio(fill, '#ffffff') >= contrastRatio(fill, INK_ON_LIGHT)
+    ? '#ffffff'
+    : INK_ON_LIGHT
+}
+
+/** The WCAG 2 contrast ratio between two `#rrggbb` colours, from 1 to 21. */
+export function contrastRatio(a: string, b: string): number {
+  const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x)
+  return (light + 0.05) / (dark + 0.05)
+}
+
+function luminance(hex: string): number {
+  const [r, g, b] = channels(hex).map((value) => {
+    const share = value / 255
+    return share <= 0.04045 ? share / 12.92 : ((share + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
 function channels(hex: string): [number, number, number] {
   return [1, 3, 5].map((start) => Number.parseInt(hex.slice(start, start + 2), 16)) as [
     number,

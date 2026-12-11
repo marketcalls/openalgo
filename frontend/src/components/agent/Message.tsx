@@ -629,6 +629,9 @@ export const Message = memo(function Message({
         )}
         <div className="max-w-[85%] rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap break-words text-primary-foreground">
           {message.content}
+          {message.sentMidTurn && (
+            <div className="mt-1 text-xs leading-4 text-primary-foreground/75">sent mid-turn</div>
+          )}
         </div>
         <MessageActions
           text={message.content}

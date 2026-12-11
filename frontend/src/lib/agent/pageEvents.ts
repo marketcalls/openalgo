@@ -15,6 +15,7 @@ export const AGENT_EVENTS = {
   watches: 'agent_watches',
   inbox: 'agent_inbox',
   channels: 'agent_channels',
+  queue: 'agent_queue',
 } as const
 
 function isConversationList(key: readonly unknown[]): boolean {
@@ -57,6 +58,11 @@ function listen(client: QueryClient) {
     routines: () => void client.invalidateQueries({ queryKey: agentQueryKeys.routines() }),
     inbox: () => void client.invalidateQueries({ queryKey: agentQueryKeys.inbox() }),
     channels: () => void client.invalidateQueries({ queryKey: agentQueryKeys.channels() }),
+    queue: (payload?: { conversation_id?: unknown }) => {
+      if (typeof payload?.conversation_id !== 'number') return
+      void client.invalidateQueries({ queryKey: agentQueryKeys.queue(payload.conversation_id) })
+      void client.invalidateQueries({ predicate: (query) => isConversationList(query.queryKey) })
+    },
     caughtUp: () => void client.invalidateQueries({ queryKey: agentQueryKeys.all }),
   }
 }
@@ -82,6 +88,7 @@ export function useAgentEvents(): void {
     socket.on(AGENT_EVENTS.watches, on.watches)
     socket.on(AGENT_EVENTS.inbox, on.inbox)
     socket.on(AGENT_EVENTS.channels, on.channels)
+    socket.on(AGENT_EVENTS.queue, on.queue)
     socket.on('connect', on.caughtUp)
     return () => {
       socket.off(AGENT_EVENTS.engines, on.engines)
@@ -93,6 +100,7 @@ export function useAgentEvents(): void {
       socket.off(AGENT_EVENTS.watches, on.watches)
       socket.off(AGENT_EVENTS.inbox, on.inbox)
       socket.off(AGENT_EVENTS.channels, on.channels)
+      socket.off(AGENT_EVENTS.queue, on.queue)
       socket.off('connect', on.caughtUp)
     }
   }, [socket, client])

@@ -935,11 +935,13 @@ function ChatRow({ conversation, active, opening, busy, onOpen, onDelete }: Chat
         {conversation.running ? (
           <span className="flex items-center gap-1.5 text-[11px] leading-none text-primary">
             <span className="size-1.5 animate-pulse rounded-full bg-primary" aria-hidden />
-            Answering
+            {conversation.queued ? `Answering · ${conversation.queued} queued` : 'Answering'}
           </span>
         ) : (
           <span className="text-[11px] leading-none text-muted-foreground">
-            {formatRelative(conversation.updated_at)}
+            {conversation.queued
+              ? `${conversation.queued} queued`
+              : formatRelative(conversation.updated_at)}
           </span>
         )}
       </button>

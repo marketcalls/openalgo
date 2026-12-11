@@ -35,6 +35,7 @@ import { ChatGptSubscriptionPanel } from '@/components/agent/config/ChatGptSubsc
 import { chatGptPanelState } from '@/components/agent/config/chatGptSignIn'
 import { EngineRetestRow } from '@/components/agent/config/EngineRetestRow'
 import { EngineRows } from '@/components/agent/config/EnginesPanel'
+import { FollowUpDefaultRow } from '@/components/agent/config/FollowUpDefaultRow'
 import { McpConnectorPage } from '@/components/agent/config/McpConnectorPage'
 import { McpPanel } from '@/components/agent/config/McpPanel'
 import { MemoryNoticeRow } from '@/components/agent/config/MemoryNoticeRow'
@@ -199,6 +200,7 @@ function SectionBody({
           <QuickModelRow />
           <MemoryNoticeRow />
           <ShowUsageRow />
+          <FollowUpDefaultRow />
           <SpendLimitRow />
         </SettingsGroup>
       )

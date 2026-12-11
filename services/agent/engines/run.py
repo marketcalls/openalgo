@@ -52,6 +52,7 @@ from services.agent.engines.spec import EngineSpec, get_spec
 from services.agent.engines.turn import (
     PumpHandle,
     Step,
+    TurnImage,
     TurnProtocol,
     TurnRequest,
     Violation,
@@ -429,11 +430,18 @@ def cancel_run(run_id: str) -> bool:
     return True
 
 
-def steer_run(run_id: str, text: str) -> bool:
+def steer_run(run_id: str, text: str, images: Sequence[TurnImage] = ()) -> bool:
     """Give a running engine turn a message to take in. False when it cannot take it now."""
     with _lock:
         run = _runs.get(run_id)
-    return run is not None and run.steer(text)
+    return run is not None and run.steer(text, images)
+
+
+def steers_images(run_id: str) -> bool:
+    """Whether the engine turn ``run_id`` can take pictures in a message sent mid-answer."""
+    with _lock:
+        run = _runs.get(run_id)
+    return run is not None and run.steers_images
 
 
 def is_engine_run(run_id: str) -> bool:
@@ -518,8 +526,9 @@ class _StderrLog:
 class _SteerAsk:
     """A page's message waiting for the turn's reader, and what became of it."""
 
-    def __init__(self, text: str) -> None:
+    def __init__(self, text: str, images: Sequence[TurnImage] = ()) -> None:
         self.text = text
+        self.images = tuple(images)
         self.answered = real_threading.Event()
         self.sent = False
         self._lock = real_threading.Lock()
@@ -986,14 +995,19 @@ class EngineRun:
                 logger.warning(f"The {self.spec.title} stdin thread did not stop")
         self._feeder = None
 
-    def steer(self, text: str) -> bool:
+    @property
+    def steers_images(self) -> bool:
+        """Whether a message steered into this turn may carry pictures."""
+        return bool(getattr(self._protocol, "steers_images", False))
+
+    def steer(self, text: str, images: Sequence[TurnImage] = ()) -> bool:
         """Give the running turn ``text`` to take in; False when it cannot take it now.
 
         Waits up to :data:`STEER_WAIT_S` for the turn's reader, the only thread
         that speaks to the CLI. A message it has not reached by then is
         withdrawn, so it is never both refused and sent.
         """
-        ask = _SteerAsk(text)
+        ask = _SteerAsk(text, images)
         self._steers.put(ask)
         if real_threading.wait_for(ask.answered, STEER_WAIT_S):
             return ask.sent
@@ -1009,7 +1023,7 @@ class EngineRun:
                 continue
             lines = None
             if not self._ended and not self._cancel.is_set():
-                lines = self._protocol.steer(ask.text, now)
+                lines = self._protocol.steer(ask.text, now, ask.images)
             for line in lines or ():
                 self._outbox.put(line)
             ask.answer(bool(lines))

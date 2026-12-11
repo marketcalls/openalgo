@@ -343,6 +343,12 @@ describe('useAgentStream steer', () => {
       [expect.stringMatching(/^assistant-/), 'assistant', 'BANKNIFTY is up.'],
     ])
     expect(result.current.messages[1].streaming).toBe(false)
+    expect(result.current.messages.map((item) => item.sentMidTurn)).toEqual([
+      false,
+      false,
+      true,
+      false,
+    ])
   })
 
   it('shows only the message when the answer had nothing yet', async () => {

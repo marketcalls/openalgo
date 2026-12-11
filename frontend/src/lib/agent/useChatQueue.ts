@@ -1,19 +1,20 @@
 /**
- * The questions a trader leaves while a chat answers, and the turns the server
+ * The messages a trader sends while a chat answers, and the turns the server
  * starts in the chat on screen.
  *
- * They wait on the server, which sends the oldest as the chat's next turn when
- * the answer ends, whether or not this page is still open. What this hook adds
- * is the page's side: the list, adding and removing, and moving the thread on
- * to the turn the server sent, by reopening the chat once
- * {@link showsNextTurn} says that turn is there. A turn the server starts on
- * its own, as a check-back does, is followed the same way when the
- * `agent_conversations` event says it started.
+ * Each one goes to the server with what the trader chose (steer it into the
+ * running turn, queue it, or stop and send), and the server decides from what
+ * the turn can take: a message it cannot steer waits, and says why. They are
+ * sent one at a time in the order typed, so several in a row are all taken in
+ * and in that order.
  *
- * A chat on an engine can also take a question into the answer running now,
- * as the engine's own terminal does: Enter sends it in when nothing else is
- * waiting, and Send now does for the first. One the engine cannot take stays
- * waiting.
+ * Waiting messages stay on the server, which sends the oldest as the chat's
+ * next turn when the answer ends, whether or not this page is still open. What
+ * this hook adds is the page's side: the list, and moving the thread on to the
+ * turn the server sent, by reopening the chat once {@link showsNextTurn} says
+ * that turn is there. A turn the server starts on its own, as a check-back
+ * does, is followed the same way when the `agent_conversations` event says it
+ * started.
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -27,13 +28,22 @@ import {
   listQueued,
   type QueuedMessage,
   type QueueMessagePayload,
-  queueMessage,
-  steerQueued,
 } from '@/api/agent'
+import {
+  type FollowUpPayload,
+  type FollowUpResult,
+  restartWithWaiting,
+  sendFollowUp,
+  steerWaiting,
+  type WaitingResult,
+} from '@/api/agentFollowUps'
 import { useSocketContext } from '@/components/socket/SocketProvider'
+import { type AgentAttachment, attachmentPayload } from './attachments'
+import { prefillComposer } from './composer'
+import type { FollowUp } from './followUp'
 import { newestShownQuestion, showsNextTurn } from './nextTurn'
 import { AGENT_EVENTS } from './pageEvents'
-import type { AgentMessage, AgentTurnOptions } from './useAgentStream'
+import type { AgentMessage } from './useAgentStream'
 
 /** How many times, and how often in ms, the chat is read for the turn the server sent. */
 const NEXT_TURN_READS = 40
@@ -54,23 +64,24 @@ export interface UseChatQueueOptions {
   messages: readonly AgentMessage[]
   /** Put the stored chat on screen, following its answer if one runs. */
   reopen: (id: number, detail: ConversationDetail) => void
-  send: (text: string, turn?: AgentTurnOptions) => Promise<void>
-  stop: () => Promise<void>
-  /** The chat runs on an engine, which can take a question mid-answer. */
-  steers: boolean
 }
 
 export interface UseChatQueueResult {
   items: QueuedMessage[]
   error: string | null
-  /** Leave a question for when the answer ends, with the switches it runs with. */
-  queue: (text: string, options: Omit<QueueMessagePayload, 'message'>) => void
-  remove: (item: QueuedMessage) => void
-  /**
-   * Send the first question now: into the answer on an engine, else by
-   * stopping the answer, or as the next turn when nothing runs.
-   */
-  sendNow: (item: QueuedMessage) => void
+  /** Send a message while the chat answers, as the trader chose, with the switches it runs with. */
+  followUp: (
+    text: string,
+    options: Omit<QueueMessagePayload, 'message'>,
+    followUp: FollowUp,
+    attachments?: readonly AgentAttachment[]
+  ) => void
+  /** Delete a waiting message; `then` runs once the server has, as Edit does to take it back. */
+  remove: (item: QueuedMessage, then?: () => void) => void
+  /** Steer the first waiting message, or all of them as one, into the running turn. */
+  steer: (all: boolean) => void
+  /** Stop the running turn and the work it started, then send the first waiting message or all of them. */
+  restart: (all: boolean) => void
 }
 
 export function useChatQueue({
@@ -78,9 +89,6 @@ export function useChatQueue({
   running,
   messages,
   reopen,
-  send,
-  stop,
-  steers,
 }: UseChatQueueOptions): UseChatQueueResult {
   const queryClient = useQueryClient()
   const [error, setError] = useState<string | null>(null)
@@ -92,11 +100,11 @@ export function useChatQueue({
   })
   const items = conversationId === null ? NOTHING_WAITING : (listing.data ?? NOTHING_WAITING)
 
-  // Read when a turn ends rather than captured when it started, so a question
+  // Read when a turn ends rather than captured when it started, so a message
   // left mid-answer counts.
-  const latest = useRef({ conversationId, items, messages, reopen, running, steers })
+  const latest = useRef({ conversationId, items, messages, reopen, running })
   useEffect(() => {
-    latest.current = { conversationId, items, messages, reopen, running, steers }
+    latest.current = { conversationId, items, messages, reopen, running }
   })
 
   const refresh = useCallback(
@@ -147,7 +155,7 @@ export function useChatQueue({
     }
   }, [socket, followNext])
 
-  // A turn ending with questions waiting is when the server sends the next.
+  // A turn ending with messages waiting is when the server sends the next.
   // Switching chats also ends the turn on screen; that one is not followed.
   const answeringIn = useRef<number | null>(null)
   useEffect(() => {
@@ -162,13 +170,54 @@ export function useChatQueue({
     void followNext(id, newestShownQuestion(latest.current.messages))
   }, [running, conversationId, followNext])
 
-  const { mutate: steerItem } = useMutation({
-    mutationFn: ({ id, item }: { id: number; item: QueuedMessage; asked: boolean }) =>
-      steerQueued(id, item.id),
-    onSuccess: (result, { id, asked }) => {
-      queryClient.setQueryData(agentQueryKeys.queue(id), result.data)
-      if (result.started) void followNext(id, newestShownQuestion(latest.current.messages))
-      setError(result.steered || result.started || !asked ? null : NOT_TAKEN_NOW)
+  // In the order typed: the second of two quick messages must not reach the
+  // running turn before the first.
+  const sending = useRef<Promise<unknown>>(Promise.resolve())
+  const inOrder = useCallback(function inOrder<T>(call: () => Promise<T>): Promise<T> {
+    const next = sending.current.then(call, call)
+    sending.current = next.catch(() => undefined)
+    return next
+  }, [])
+
+  const settled = useCallback(
+    (id: number, queue: QueuedMessage[], started: boolean) => {
+      queryClient.setQueryData(agentQueryKeys.queue(id), queue)
+      if (started) void followNext(id, newestShownQuestion(latest.current.messages))
+    },
+    [followNext, queryClient]
+  )
+
+  const { mutate: send } = useMutation({
+    mutationFn: ({ id, payload }: { id: number; payload: FollowUpPayload }) =>
+      inOrder(() => sendFollowUp(id, payload)),
+    onSuccess: (result: FollowUpResult, { id }) => {
+      setError(null)
+      settled(id, result.queue, result.started)
+    },
+    onError: (cause, { id, payload }) => {
+      setError(agentErrorMessage(cause, 'Could not send that message'))
+      prefillComposer(payload.message)
+      void refresh(id)
+    },
+  })
+
+  const { mutate: sendWaiting } = useMutation({
+    mutationFn: ({
+      id,
+      item,
+      all,
+      restart,
+    }: {
+      id: number
+      item: number
+      all: boolean
+      restart: boolean
+    }) =>
+      inOrder(() => (restart ? restartWithWaiting(id, item, all) : steerWaiting(id, item, all))),
+    onSuccess: (result: WaitingResult, { id, restart }) => {
+      settled(id, result.data, result.started)
+      const refused = !restart && !result.steered && !result.started && result.held === null
+      setError(refused ? NOT_TAKEN_NOW : null)
     },
     onError: (cause, { id }) => {
       setError(agentErrorMessage(cause, 'Could not send that message'))
@@ -176,60 +225,49 @@ export function useChatQueue({
     },
   })
 
-  const { mutate: addQueued } = useMutation({
-    mutationFn: ({ id, payload }: { id: number; payload: QueueMessagePayload; steer: boolean }) =>
-      queueMessage(id, payload),
-    onSuccess: (result, { id, steer }) => {
-      setError(null)
-      queryClient.setQueryData<QueuedMessage[]>(agentQueryKeys.queue(id), (prev) => [
-        ...(prev ?? []),
-        result.data,
-      ])
-      // The answer had ended as it arrived, so the server sent it at once.
-      if (result.started) void followNext(id, newestShownQuestion(latest.current.messages))
-      else if (steer && latest.current.running) steerItem({ id, item: result.data, asked: false })
-    },
-    onError: (cause) => setError(agentErrorMessage(cause, 'Could not keep that message')),
-  })
-
   const { mutate: dropQueued } = useMutation({
-    mutationFn: ({ id, item }: { id: number; item: QueuedMessage }) => deleteQueued(id, item.id),
-    onSuccess: (left, { id }) => {
+    mutationFn: ({ id, item }: { id: number; item: QueuedMessage; then?: () => void }) =>
+      deleteQueued(id, item.id),
+    onSuccess: (left, { id, then }) => {
       setError(null)
       queryClient.setQueryData(agentQueryKeys.queue(id), left)
+      then?.()
     },
     onError: (_cause, { id }) => void refresh(id),
   })
 
-  const queue = useCallback(
-    (text: string, options: Omit<QueueMessagePayload, 'message'>) => {
+  const followUp = useCallback(
+    (
+      text: string,
+      options: Omit<QueueMessagePayload, 'message'>,
+      choice: FollowUp,
+      attachments: readonly AgentAttachment[] = []
+    ) => {
       if (conversationId === null) return
-      const { steers: canSteer, items: waiting } = latest.current
-      addQueued({
-        id: conversationId,
-        payload: { ...options, message: text },
-        steer: canSteer && waiting.length === 0,
-      })
+      const payload: FollowUpPayload = { ...options, message: text, follow_up: choice }
+      if (attachments.length > 0) payload.attachments = attachments.map(attachmentPayload)
+      send({ id: conversationId, payload })
     },
-    [addQueued, conversationId]
+    [conversationId, send]
   )
 
   const remove = useCallback(
-    (item: QueuedMessage) => {
-      if (conversationId !== null) dropQueued({ id: conversationId, item })
+    (item: QueuedMessage, then?: () => void) => {
+      if (conversationId !== null) dropQueued({ id: conversationId, item, then })
     },
     [conversationId, dropQueued]
   )
 
-  const sendNow = useCallback(
-    (item: QueuedMessage) => {
-      if (conversationId === null) return
-      if (running && steers) steerItem({ id: conversationId, item, asked: true })
-      else if (running) void stop()
-      else dropQueued({ id: conversationId, item }, { onSuccess: () => void send(item.content) })
+  const waiting = useCallback(
+    (all: boolean, restart: boolean) => {
+      const first = latest.current.items.find((entry) => !entry.steering)
+      if (conversationId === null || !first) return
+      sendWaiting({ id: conversationId, item: first.id, all, restart })
     },
-    [conversationId, dropQueued, running, send, steerItem, steers, stop]
+    [conversationId, sendWaiting]
   )
+  const steer = useCallback((all: boolean) => waiting(all, false), [waiting])
+  const restart = useCallback((all: boolean) => waiting(all, true), [waiting])
 
-  return { items, error, queue, remove, sendNow }
+  return { items, error, followUp, remove, steer, restart }
 }

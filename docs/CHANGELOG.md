@@ -6,6 +6,37 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
+## [2.0.4.3] - Unreleased
+
+### Agent: send messages while the bot works, on every model
+
+- **Steer the running turn.** A message sent while the bot answers now goes
+  into that answer by default and changes what it does next, on API models
+  as well as Claude Code and Codex, in the Agent chat and the /trading
+  Assistant panel. Several messages in a row are all taken in, in order. An
+  API model takes a message in between steps, never in the middle of a batch
+  of tool calls. A message the answer took in reads "sent mid-turn" under
+  its text, then and after a reload, and Stop wears the working bot's colour.
+- **Enter or Ctrl+Enter.** Enter steers and Ctrl or Cmd with Enter queues the
+  message for after the answer. Agent settings, Behaviour, "Sending while a
+  bot works" swaps them. The menu beside Send offers Steer now, Queue and
+  Stop and send, which stops the answer and the work it started and sends
+  the message instead.
+- **The queue above the box.** Waiting messages can be steered in one at a
+  time or all together, sent with Stop and send, edited or deleted. A message
+  on its way in shows as Steering until the answer takes it in. The sidebar
+  shows how many wait in each chat.
+- **Nothing answers a card for you.** A message sent while the bot waits on
+  your approval or on a question card waits until you have answered it.
+- **Files wait for the next turn** unless the answer can take them: Claude
+  Code takes pictures mid-answer, other models get them with the next turn.
+- **Nothing is lost.** Waiting messages live on the server: they survive a
+  page reload and an app restart, a message the answer never took in waits
+  again in its place, and a second tab sending into a running chat steers or
+  queues instead of starting a second answer.
+- **Telegram and WhatsApp.** A message sent while that chat's turn runs waits
+  and is answered in the app once the turn ends, instead of being refused.
+
 ## [Unreleased]
 
 ### Development: gthread problems are caught before CI

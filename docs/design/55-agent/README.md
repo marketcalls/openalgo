@@ -263,7 +263,10 @@ row.
 `ag_message`: `id`, `conversation_id` (indexed), `role`, `content` (Text),
 `tools` (JSON), `notices` (JSON), `origin` (null for the trader's words;
 `check_back`, `routine` or `watch` on a `user` row the server wrote),
-`created_at`.
+`sent_mid_turn` (a `user` row the running answer took in), `created_at`.
+`upgrade/migrate_agent.py` adds a column a model gained to an existing
+install, such as `sent_mid_turn` here and `steer_group` and `held` on
+`ag_queued_message`.
 
 ### `ag_check_back`
 
@@ -1084,59 +1087,109 @@ it replays the frames after a position, then follows the live ones.
   two minutes, for a page that asked again just as the turn ended. A
   follower's position is a count of `data:` frames, not an SSE event id.
 
-### Messages that wait for the answer
+### Messages sent while the bot works
 
-A question typed while a chat answers waits on the server
-(`ag_queued_message`) and is sent as the chat's next turn when the answer
-ends, whether or not a page is open.
+A message sent while a chat answers either goes into the running turn (it is
+**steered**), or waits on the server (`ag_queued_message`) and is sent as the
+chat's next turn when the answer ends, whether or not a page is open. It is the
+same on every model (API models, Claude Code, Codex) and every surface (the
+chat page, the /trading Assistant panel, Telegram and WhatsApp).
 
-- **Sent one at a time, oldest first.** When a turn's drive has stored its
-  answer, and before its tape ends, it takes the oldest waiting question
-  and starts it in the same request context, with a stream slot of its own. A
-  page following the old answer therefore finds the new one already running.
-  However the answer ended counts: done, error, Stop. A spoken turn on the
-  chat page is a turn of the same chat, so it sends them too.
-- **A run paused for approval keeps its questions waiting.** It has not ended
-  for the trader; the run it resumes into sends them when it ends.
-- **Sent as typed, on the chat's model then.** A waiting question keeps its
-  text and its switches (web search, trading, reasoning effort), not files;
+The trader picks one of three, and the server decides from what the running
+turn can take (`services/agent/follow_ups.py`, one decision for every route):
+
+| Choice | What happens |
+|---|---|
+| `steer` (the default) | the running turn takes it in at its next step and changes what it does |
+| `queue` | it waits for a turn of its own |
+| `restart` | the turn and the work it started are stopped, and it is sent next |
+
+- **Enter does the trader's default, Ctrl or Cmd with Enter the other.** The
+  default is `follow_up_default` in the agent settings (Behaviour, "Sending
+  while a bot works"), steer unless set to queue. The menu beside Send offers
+  Steer now, Queue and Stop and send.
+- **Several in a row are all taken in, in order.** The page sends them one at
+  a time in the order typed; each is steered on its own, so a message typed
+  while the one before is still going in steers too.
+- **A steered message waits until the turn takes it in.** It stays in the
+  queue marked steering (`steer_group`) and goes when the turn's `steered`
+  frame says it was taken in. A turn that ends first, or refuses it, puts it
+  back to wait in its place; so does an app restart (`init_db`). A steering
+  message cannot be deleted.
+- **A message taken in is stored where it was taken in,** between the answer
+  so far and the rest of the answer, with `sent_mid_turn` set on its row. The
+  chat shows "sent mid-turn" under it, live and after a reload. While the bot
+  works, Stop wears that bot's colour, with a mark dark or white by contrast.
+- **What a turn cannot take waits, and says why** (`held`). A message with
+  files waits for the next turn unless the turn is Claude Code's and every file
+  is a picture (`files`); while the turn waits on the trader (an approval, or a
+  call the engine parked) it waits for their answer (`person`).
+- **A message never answers a card.** After a turn that asked the trader
+  questions (`ask_trader`) or paused for approval, waiting messages stay
+  waiting until the trader has answered the card; the turn that answer starts
+  sends them when it ends.
+- **A second tab or an old page goes through the same decision.** `/chat/stream`
+  for a chat whose turn runs answers 202 with `follow_up`
+  (`{conversation_id, action, held, started}`) and the queue, never a second
+  turn beside the first; it uses `follow_up` from the body, else the default.
+  `POST /conversations/<id>/queue` without `follow_up` queues, as before.
+- **Sent together when they are close.** When an answer ends, the oldest
+  waiting message and the ones after it with the same switches, each within
+  120 seconds of the one before, are one message to the bot, their texts
+  joined by a blank line. A message with files runs on its own. Messages a
+  Stop and send left go first, together.
+- **Sent as typed, on the chat's model then.** A waiting message keeps its
+  text, its switches (web search, trading, reasoning effort) and its files;
   the model is the chat's when it is sent.
-- **Queued while nothing runs, sent at once.** A question that arrives just as
-  the answer ended would otherwise wait for a turn that will not come;
-  `started` in the reply says it was sent.
+- **Queued while nothing runs, sent at once**, unless the turn that just ended
+  waits on the trader's answer; `started` in the reply says it was sent.
 - **One that cannot start goes back in its place**, for the trader to send or
   remove, and the reason is logged.
 - **At most ten per chat.** The eleventh is refused with 409.
-- **Deleting a chat deletes its waiting questions.**
+- **Deleting a chat deletes its waiting messages.**
 
-The page shows them above the composer, where each can be edited (taken back
-into the box) or removed. The first can be sent now: while an API model answers
-that means stopping it, and the server then sends it. When an answer ends with
-questions waiting, the page reads the chat until the next turn is there and
-follows it.
+The page shows them above the composer. Steer (Steer all when several wait)
+sends them into the answer now as one message, and its menu offers Steer next,
+Stop and send next and Stop and send all. Edit takes a message back into the
+box once the server has deleted it. While an answer waits on a card, only
+Stop and send is offered. The sidebar shows "Answering · 2 queued" for a chat
+with messages waiting. The `agent_queue` event tells every open page that a
+chat's queue changed.
 
-#### Into the answer running now, on an engine
+#### How each model takes a message in
 
-Claude Code and Codex can take a message while they answer, as their own
-terminals do, so on an engine chat Enter sends a question into the answer
-when nothing else is waiting, and Send now does for the first waiting one.
-`POST /conversations/<id>/queue/<queued_id>/steer` takes it out of the queue
-and hands it to the run; `steered` false puts it back (no answer runs, the run
-is stopping, it is an API model's, or the engine cannot take one yet).
+- **API models** take it between rounds, never inside a tool batch. Agno
+  3.0.5 calls the compression manager's `should_compress` and `compress` at the
+  top of every round of `Model.response_stream`, after the previous round's
+  tool results and before the next request. `services/agent/steering_rounds.py`
+  is a compression manager that compresses nothing: when a message waits in the
+  turn's inbox (`services/agent/steering.py`) it appends it to the run's
+  messages as a user message, which agno then stores in the session like any
+  other. A message that arrives while the answer is being written is taken in
+  by a follow-on run in the same turn, with no `done` between them, so the
+  reply reflects it; usage adds every run. A turn that asked the trader a
+  question or paused takes nothing more in.
+- **Claude Code and Codex** take it as their own terminals do.
+  `POST /conversations/<id>/queue/<queued_id>/steer` (`{"all": true}` for
+  every waiting message) hands it to the run; `steered` false leaves it
+  waiting (no answer runs, the run is stopping, or the engine cannot take one
+  yet).
 
 - **One thread speaks to the CLI.** The route leaves the message for the run's
   reader and waits up to two seconds for it; one the reader has not reached by
   then is withdrawn, so it is never both refused and sent.
-- **Claude Code** gets it on stdin as a user message with a `uuid`, and runs
-  with `--replay-user-messages`. 2.1.337 ends the first answer with a `result`
-  whose `queued_turn_count` is 0, starts a turn with a new `init` about 20 ms
-  later, and replays the message with that `uuid`. The run holds the first
-  `result`, and the replay is where the answer splits. With a message still
-  unread, a `result` waits two seconds for that `init`; none, and the reply
-  ends with a notice to send it again. A turn that starts and then writes
-  nothing for 30 seconds is closed. Usage adds both answers.
+- **Claude Code** gets it on stdin as a user message with a `uuid`, pictures
+  included, and runs with `--replay-user-messages`. 2.1.337 ends the first
+  answer with a `result` whose `queued_turn_count` is 0, starts a turn with a
+  new `init` about 20 ms later, and replays the message with that `uuid`. The
+  run holds the first `result`, and the replay is where the answer splits.
+  With a message still unread, a `result` waits two seconds for that `init`;
+  none, and the reply ends with a notice that it is sent next. A turn that
+  starts and then writes nothing for 30 seconds is closed. Usage adds both
+  answers.
 - **Codex** gets `turn/steer` with the running turn's id as `expectedTurnId`;
-  its success reply is where the answer splits, and a refusal is a notice.
+  its success reply is where the answer splits, and a refusal is a notice. It
+  takes no pictures mid-turn.
 - **The split is stored as it happens.** On the `steered` frame the route
   stores the answer so far and the message as rows, then records the rest as
   a new answer. The frame carries both row ids, so a page following live and
@@ -1542,9 +1595,10 @@ a second worker would not see the first's orders.
 questions as a card, each with its likely answers as buttons and room for their
 own words, and the turn ends with the call: agno stops the run after it
 (`stop_after_tool_call`), and an engine is told to end its turn. The answer is
-the trader's next message, a `Q:` and `A:` pair per question, so it is stored,
-queued and steered like any other message, and a reply typed in the composer
-answers the card as well.
+the trader's next message, a `Q:` and `A:` pair per question, so it is stored
+like any other message, and a reply typed in the composer once the turn has
+ended answers the card as well. A message sent while the turn still runs never
+answers it (see **Messages sent while the bot works**).
 
 - **The call does not wait for the answer**, as Claude Code's `AskUserQuestion`
   and Codex's `request_user_input` do. A turn that waited would hold its stream
@@ -1561,7 +1615,7 @@ answers the card as well.
   is, kept in the answer's notices, so a reloaded chat shows it. Only the
   newest message's card takes an answer: one question with one pick sends on
   the tap, several are tabs that Send sends together, and while a turn still
-  runs the answer waits in the queue.
+  runs the page sends the answer once it has ended.
 - **It is in `bridge_tools.ALWAYS_LOADED`**, so an engine is sent it whole and
   an API chat lists it whole rather than behind `call_tool`, which would run
   it without ending the turn.
@@ -3091,9 +3145,11 @@ counted as a 404 toward an IP ban.
 
 An answer does not hold the page: another chat can be opened or started while
 one answers, and leaving does not stop it (see **Turns outlive the page**). A
-chat still answering says "Answering" in the sidebar, whose lists are read
-again when a turn starts or ends (the `agent_conversations` event), and opening
-it follows the answer from its first frame. Stop still cancels the run.
+chat still answering says "Answering" in the sidebar, with how many messages
+wait there ("Answering · 2 queued"), and its lists are read again when a turn
+starts or ends (the `agent_conversations` event) or a queue changes
+(`agent_queue`); opening it follows the answer from its first frame. Stop still
+cancels the run.
 
 #### The mascot
 
@@ -3364,8 +3420,9 @@ which `services/whatsapp_bot_service.py` does).
   shows the bot typing. At its end the answer is sent as plain text laid out
   for a phone (see **Markdown and tables**), cut into messages of 4,000
   characters between lines, with any questions the bot asked and their
-  options numbered. A chat still answering gets "still answering" instead of
-  a second turn.
+  options numbered. Words sent while the chat's turn runs wait in its queue
+  (the reply says the bot reads them next), and the turn they start is
+  answered in the app they came from, as the queue sends any other message.
 - **Trading**: a turn from the app trades only when the pairing's switch
   (Agent settings, Chat apps, "Trade from Telegram", off by default) and the
   agent's own trading setting are both on. Each order still waits on the
@@ -4119,9 +4176,10 @@ limit, CSRF on by default.
 | GET | `/conversations/search` | questions and answers containing `q`, newest first |
 | GET/DELETE | `/conversations/<id>` | fetch (`through` reaches back to an older message), delete |
 | POST | `/conversations/<id>/live` | follow the answer running there, from frame `after`; 204 when none |
-| GET/POST | `/conversations/<id>/queue` | the questions waiting there, add one; `started` when it was sent at once |
-| DELETE | `/conversations/<id>/queue/<queued_id>` | remove a waiting question; 404 once it was sent |
-| POST | `/conversations/<id>/queue/<queued_id>/steer` | send a waiting question into the engine answer running now; `steered` false leaves it waiting |
+| GET/POST | `/conversations/<id>/queue` | the messages waiting there; send one while the bot works with `follow_up` (`steer`, `queue`, `restart`; `queue` when absent), answered with `action`, `held`, `started` and the queue |
+| DELETE | `/conversations/<id>/queue/<queued_id>` | remove a waiting message; 404 once it was sent or while it is steering |
+| POST | `/conversations/<id>/queue/<queued_id>/steer` | steer a waiting message, or every one with `{"all": true}`, into the answer running now; sent at once when none runs; `steered` false leaves it waiting |
+| POST | `/conversations/<id>/queue/<queued_id>/restart` | stop the answer and the work it started, then send a waiting message, or every one with `{"all": true}` |
 | DELETE | `/conversations/<id>/messages/<message_id>` | drop one message |
 | POST | `/chat/stream` | SSE |
 | POST | `/chat/confirm` | SSE, resume a paused run |
@@ -4178,6 +4236,7 @@ route stays the one source of truth and nothing sensitive crosses the socket.
 | `agent_inbox` | `{}` | a line reaches the inbox, lines are read or cleared, or a chat or a bot is deleted with its lines | the inbox |
 | `agent_channels` | `{}` | a chat app is paired, turned on or off, or its trading switch changes | the Chat apps settings |
 | `agent_routines` | `{}` | a routine is made, changed or deleted, or a run starts, fails, is missed or skipped | every bot's routines |
+| `agent_queue` | `{conversation_id}` | a message there waits, is steered, taken in, held, deleted or sent | that chat's queue and every chat list |
 
 `services/agent/events.py` publishes them with `emit_from_any_thread`, so the
 real threads that run turns, checks and sign-ins can send them, and a failed

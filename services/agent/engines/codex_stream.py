@@ -72,7 +72,7 @@ import json
 import re
 import time
 from collections import OrderedDict
-from collections.abc import Iterable, Mapping, MutableMapping
+from collections.abc import Iterable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -82,7 +82,7 @@ from services.agent.catalog import input_window
 from services.agent.engines import bridge_calls, limits, procs
 from services.agent.engines.lines import decode_object
 from services.agent.engines.spec import EngineSpec
-from services.agent.engines.turn import Step, TurnRequest, Violation
+from services.agent.engines.turn import Step, TurnImage, TurnRequest, Violation
 from services.agent.error_messages import trader_message
 from services.agent.frames import (
     BILLING_ENGINE,
@@ -336,7 +336,9 @@ def tools_missing(title: str) -> str:
 
 
 def steer_refused(title: str) -> str:
-    return f"{title} did not take the message you sent mid-answer. Send it again once it is done."
+    return (
+        f"{title} did not take the message you sent mid-answer. It is sent once this answer ends."
+    )
 
 
 def not_confined(title: str) -> str:
@@ -753,8 +755,16 @@ class CodexStream:
             )
         ]
 
-    def steer(self, text: str, now: float) -> list[bytes] | None:
-        if self._ended or self._stopping or self._thread_id is None or self._turn_id is None:
+    steers_images = False
+
+    def steer(self, text: str, now: float, images: Sequence[TurnImage] = ()) -> list[bytes] | None:
+        if (
+            images
+            or self._ended
+            or self._stopping
+            or self._thread_id is None
+            or self._turn_id is None
+        ):
             return None
         request_id = self._take_id()
         self._steers[request_id] = text

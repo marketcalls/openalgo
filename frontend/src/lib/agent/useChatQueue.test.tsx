@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatMessage, ConversationDetail, QueuedMessage } from '@/api/agent'
 import { testSocket as socket } from '@/test/fakeSocket'
 import { act, renderHook, waitFor } from '@/test/test-utils'
+import { subscribeComposerPrefill } from './composer'
 import type { AgentMessage } from './useAgentStream'
 import { NOT_TAKEN_NOW, type UseChatQueueOptions, useChatQueue } from './useChatQueue'
 
@@ -14,33 +15,72 @@ vi.mock('@/components/socket/SocketProvider', async () => {
 
 const CHAT = 7
 
+interface Sent {
+  message: string
+  follow_up: string
+  [key: string]: unknown
+}
+
+/** A server that steers what it is asked to while a turn runs and it `takes` messages. */
 const api = vi.hoisted(() => ({
   waiting: [] as QueuedMessage[],
   details: [] as ConversationDetail[],
   started: false,
-  queued: [] as unknown[],
+  sent: [] as Sent[],
+  steered: [] as string[],
   deleted: [] as number[],
-  steered: [] as number[],
+  steeredWaiting: [] as [number, boolean][],
+  restarted: [] as [number, boolean][],
   takes: true,
+  fails: false,
+  nextId: 10,
+  gate: null as Promise<void> | null,
 }))
 
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   listQueued: async () => api.waiting,
-  queueMessage: async (_id: number, payload: { message: string }) => {
-    api.queued.push(payload)
-    return { data: item(10, payload.message), started: api.started }
-  },
   deleteQueued: async (_id: number, queuedId: number) => {
     api.deleted.push(queuedId)
     api.waiting = api.waiting.filter((entry) => entry.id !== queuedId)
     return api.waiting
   },
   getConversation: async () => api.details.shift() ?? api.details[0],
-  steerQueued: async (_id: number, queuedId: number) => {
-    api.steered.push(queuedId)
-    if (api.takes) api.waiting = api.waiting.filter((entry) => entry.id !== queuedId)
-    return { steered: api.takes, started: false, data: api.waiting }
+}))
+
+vi.mock('@/api/agentFollowUps', () => ({
+  sendFollowUp: async (_id: number, payload: Sent) => {
+    if (api.fails) throw new Error('offline')
+    if (api.gate && api.sent.length === 0) {
+      api.sent.push(payload)
+      await api.gate
+    } else {
+      api.sent.push(payload)
+    }
+    const added = item(api.nextId++, payload.message)
+    const steer = payload.follow_up === 'steer' && api.takes
+    if (steer) api.steered.push(payload.message)
+    api.waiting = [...api.waiting, { ...added, steering: steer }]
+    return {
+      data: added,
+      queue: api.waiting,
+      action: steer ? 'steer' : 'queue',
+      held: null,
+      started: api.started,
+    }
+  },
+  steerWaiting: async (_id: number, queuedId: number, all: boolean) => {
+    api.steeredWaiting.push([queuedId, all])
+    if (api.takes) {
+      api.waiting = api.waiting.map((entry) =>
+        all || entry.id === queuedId ? { ...entry, steering: true } : entry
+      )
+    }
+    return { steered: api.takes, held: null, started: false, data: api.waiting }
+  },
+  restartWithWaiting: async (_id: number, queuedId: number, all: boolean) => {
+    api.restarted.push([queuedId, all])
+    return { steered: false, held: null, started: false, data: api.waiting }
   },
 }))
 
@@ -79,9 +119,6 @@ function renderQueue(overrides: Partial<UseChatQueueOptions> = {}) {
     running: true,
     messages: ON_SCREEN,
     reopen: vi.fn(),
-    send: vi.fn(async () => undefined),
-    stop: vi.fn(async () => undefined),
-    steers: false,
     ...overrides,
   }
   const view = renderHook((current: UseChatQueueOptions) => useChatQueue(current), {
@@ -96,23 +133,34 @@ beforeEach(() => {
   api.waiting = []
   api.details = []
   api.started = false
-  api.queued = []
-  api.deleted = []
+  api.sent = []
   api.steered = []
+  api.deleted = []
+  api.steeredWaiting = []
+  api.restarted = []
   api.takes = true
+  api.fails = false
+  api.nextId = 10
+  api.gate = null
 })
 
 describe('useChatQueue', () => {
-  it('keeps a message with its switches and lists it', async () => {
+  it('keeps a message queued with its switches and lists it', async () => {
     const { result } = renderQueue()
 
-    act(() => result.current.queue('And BANKNIFTY?', { trading_enabled: false, web_search: false }))
+    act(() =>
+      result.current.followUp(
+        'And BANKNIFTY?',
+        { trading_enabled: false, web_search: false },
+        'queue'
+      )
+    )
 
     await waitFor(() =>
       expect(result.current.items.map((entry) => entry.content)).toEqual(['And BANKNIFTY?'])
     )
-    expect(api.queued).toEqual([
-      { trading_enabled: false, web_search: false, message: 'And BANKNIFTY?' },
+    expect(api.sent).toEqual([
+      { trading_enabled: false, web_search: false, message: 'And BANKNIFTY?', follow_up: 'queue' },
     ])
   })
 
@@ -185,70 +233,141 @@ describe('useChatQueue', () => {
     api.details = [detail([row(5, 'user'), row(6, 'assistant'), row(7, 'user')], true)]
     const { result, props } = renderQueue({ running: false })
 
-    act(() => result.current.queue('And BANKNIFTY?', { trading_enabled: false }))
+    act(() => result.current.followUp('And BANKNIFTY?', { trading_enabled: false }, 'steer'))
 
     await waitFor(() => expect(props.reopen).toHaveBeenCalledTimes(1))
   })
 
-  it('stops the answer to send the first message now, and sends it itself when none runs', async () => {
-    api.waiting = [item(1, 'And BANKNIFTY?')]
-    const running = renderQueue()
-    await waitFor(() => expect(running.result.current.items).toHaveLength(1))
+  it('sends every waiting message now when no answer runs, through the server', async () => {
+    api.waiting = [item(1, 'And BANKNIFTY?'), item(2, 'And the VIX?')]
+    const { result } = renderQueue({ running: false })
+    await waitFor(() => expect(result.current.items).toHaveLength(2))
 
-    act(() => running.result.current.sendNow(running.result.current.items[0]))
-    expect(running.props.stop).toHaveBeenCalledTimes(1)
-    expect(api.deleted).toEqual([])
-    running.unmount()
+    act(() => result.current.steer(true))
 
-    const idle = renderQueue({ running: false })
-    await waitFor(() => expect(idle.result.current.items).toHaveLength(1))
-    act(() => idle.result.current.sendNow(idle.result.current.items[0]))
-
-    await waitFor(() => expect(idle.props.send).toHaveBeenCalledWith('And BANKNIFTY?'))
-    expect(api.deleted).toEqual([1])
+    await waitFor(() => expect(api.steeredWaiting).toEqual([[1, true]]))
   })
 
-  describe('on an engine', () => {
-    it('sends a message typed mid-answer into the answer', async () => {
-      const { result } = renderQueue({ steers: true })
+  it('stops the answer to send the first waiting message, or all of them', async () => {
+    api.waiting = [item(1, 'And BANKNIFTY?'), item(2, 'And the VIX?')]
+    const { result } = renderQueue()
+    await waitFor(() => expect(result.current.items).toHaveLength(2))
+
+    act(() => result.current.restart(false))
+    await waitFor(() => expect(api.restarted).toEqual([[1, false]]))
+    act(() => result.current.restart(true))
+
+    await waitFor(() =>
+      expect(api.restarted).toEqual([
+        [1, false],
+        [1, true],
+      ])
+    )
+  })
+
+  it('takes a message back for editing only once the server has deleted it', async () => {
+    api.waiting = [item(1, 'And BANKNIFTY?')]
+    const { result } = renderQueue()
+    await waitFor(() => expect(result.current.items).toHaveLength(1))
+    const edited = vi.fn()
+
+    act(() => result.current.remove(result.current.items[0], edited))
+
+    await waitFor(() => expect(edited).toHaveBeenCalledTimes(1))
+    expect(api.deleted).toEqual([1])
+    expect(result.current.items).toEqual([])
+  })
+
+  describe('while the answer runs', () => {
+    it('steers a message typed mid-answer into the answer', async () => {
+      const { result } = renderQueue()
       await waitFor(() => expect(result.current.items).toEqual([]))
 
-      act(() => result.current.queue('And BANKNIFTY?', { trading_enabled: false }))
+      act(() => result.current.followUp('And BANKNIFTY?', { trading_enabled: false }, 'steer'))
 
-      await waitFor(() => expect(api.steered).toEqual([10]))
+      await waitFor(() => expect(api.steered).toEqual(['And BANKNIFTY?']))
+      expect(result.current.items.map((entry) => entry.steering)).toEqual([true])
       expect(result.current.error).toBeNull()
     })
 
-    it('leaves a message typed behind others waiting, in its turn', async () => {
-      api.waiting = [item(1, 'First')]
-      const { result } = renderQueue({ steers: true })
-      await waitFor(() => expect(result.current.items).toHaveLength(1))
+    it('steers a second message typed while the first is still going in', async () => {
+      let open = () => {}
+      api.gate = new Promise((resolve) => {
+        open = resolve
+      })
+      const { result } = renderQueue()
+      await waitFor(() => expect(result.current.items).toEqual([]))
 
-      act(() => result.current.queue('Second', { trading_enabled: false }))
+      act(() =>
+        result.current.followUp('Also show my positions', { trading_enabled: false }, 'steer')
+      )
+      await waitFor(() => expect(api.sent).toHaveLength(1))
+      act(() => result.current.followUp('And the holdings', { trading_enabled: false }, 'steer'))
+      open()
 
-      await waitFor(() => expect(result.current.items).toHaveLength(2))
-      expect(api.steered).toEqual([])
+      await waitFor(() =>
+        expect(api.steered).toEqual(['Also show my positions', 'And the holdings'])
+      )
+      expect(api.sent.map((sent) => sent.follow_up)).toEqual(['steer', 'steer'])
     })
 
-    it('sends the first message now without stopping the answer', async () => {
-      api.waiting = [item(1, 'And BANKNIFTY?')]
-      const { result, props } = renderQueue({ steers: true })
+    it('steers a message typed while others wait, which keep waiting', async () => {
+      api.waiting = [item(1, 'First')]
+      const { result } = renderQueue()
       await waitFor(() => expect(result.current.items).toHaveLength(1))
 
-      act(() => result.current.sendNow(result.current.items[0]))
+      act(() => result.current.followUp('Second', { trading_enabled: false }, 'steer'))
 
+      await waitFor(() => expect(result.current.items).toHaveLength(2))
+      expect(api.steered).toEqual(['Second'])
+      expect(result.current.items.map((entry) => entry.steering ?? false)).toEqual([false, true])
+    })
+
+    it('steers all waiting messages as one without stopping the answer', async () => {
+      api.waiting = [item(1, 'And BANKNIFTY?'), item(2, 'And the VIX?')]
+      const { result } = renderQueue()
+      await waitFor(() => expect(result.current.items).toHaveLength(2))
+
+      act(() => result.current.steer(true))
+
+      await waitFor(() =>
+        expect(result.current.items.map((entry) => entry.steering)).toEqual([true, true])
+      )
+      expect(api.steeredWaiting).toEqual([[1, true]])
+      expect(api.restarted).toEqual([])
+    })
+
+    it('steers the next waiting message, past one already steering', async () => {
+      api.waiting = [{ ...item(1, 'Going in'), steering: true }, item(2, 'Next')]
+      const { result } = renderQueue()
+      await waitFor(() => expect(result.current.items).toHaveLength(2))
+
+      act(() => result.current.steer(false))
+
+      await waitFor(() => expect(api.steeredWaiting).toEqual([[2, false]]))
+    })
+
+    it('puts a message the server could not take back into the box, with the reason', async () => {
+      api.fails = true
+      const prefilled: string[] = []
+      const unsubscribe = subscribeComposerPrefill((text) => prefilled.push(text), true)
+      const { result } = renderQueue()
       await waitFor(() => expect(result.current.items).toEqual([]))
-      expect(api.steered).toEqual([1])
-      expect(props.stop).not.toHaveBeenCalled()
+
+      act(() => result.current.followUp('And BANKNIFTY?', { trading_enabled: false }, 'steer'))
+
+      await waitFor(() => expect(result.current.error).toBe('offline'))
+      expect(prefilled).toEqual(['And BANKNIFTY?'])
+      unsubscribe()
     })
 
     it('says so when the answer cannot take the message, which keeps waiting', async () => {
       api.waiting = [item(1, 'And BANKNIFTY?')]
       api.takes = false
-      const { result } = renderQueue({ steers: true })
+      const { result } = renderQueue()
       await waitFor(() => expect(result.current.items).toHaveLength(1))
 
-      act(() => result.current.sendNow(result.current.items[0]))
+      act(() => result.current.steer(false))
 
       await waitFor(() => expect(result.current.error).toBe(NOT_TAKEN_NOW))
       expect(result.current.items).toHaveLength(1)
