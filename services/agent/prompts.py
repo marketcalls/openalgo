@@ -1226,8 +1226,8 @@ def runtime_section(
         )
     else:
         lines.append(
-            "- You have no order tools in this session, so never answer as though "
-            "you had placed, modified or cancelled an order."
+            "- Trading is disabled for this session: you have no order tools, so never "
+            "answer as though you had placed, modified or cancelled an order."
         )
         if not orders_named:
             lines.append(ORDERS_OFF_FALLBACK)

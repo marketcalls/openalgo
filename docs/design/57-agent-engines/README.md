@@ -1149,9 +1149,13 @@ tool sent by name without loading it first: in one chat Claude Code called
 another called `get_skill_reference` with `reference` for `reference_path`.
 The argument guard refuses such a call before the tool runs
 (`tool_guard.ArgumentsRefused`, `names_only` when only argument names were
-wrong: required ones missing, or ones the tool does not take), and a call with
-no arguments to a tool that takes some is not run at all, even when every
-argument is optional (`BridgeTools.guessed`). The bridge answers the first
+wrong: required ones missing, or ones the tool does not take). On Codex a call
+with no arguments to a tool that takes some is not run at all, even when every
+argument is optional (`BridgeTools.guessed`): Codex never says which schemas
+its model read, so that call is a guess. On Claude Code it runs, because a
+ToolSearch result reaches the stream reader on another thread than the next
+call reaches the bridge, so the bridge cannot know in time that the model just
+loaded that schema. The bridge answers the first
 such call of a tool whose schema the engine was not sent with that schema
 instead (`bridge_tools.details_answer`: the refusal, the
 description, the parameters and "Nothing ran. Call it again now"), still as an
@@ -1165,8 +1169,8 @@ and the chat shows it grey, "Loaded the tool's details", not red.
   tool's first refused guess in a session.
 - *A real bad call stays red.* A tool sent whole, a tool whose schema the
   bridge already answered this session, a tool Claude Code loaded with
-  ToolSearch (its `tool_reference` blocks), and a call with a wrong value
-  rather than a wrong name are all ordinary failures.
+  ToolSearch (the stream reads its `tool_reference` blocks), and a call with a
+  wrong value rather than a wrong name are all ordinary failures.
 - *The same on an API chat.* A `call_tool` to a tool `describe_tools` has not
   answered this turn is answered the same way, and the chat shows the same
   grey step (55-agent, **The tool directory**). A tool listed whole has its

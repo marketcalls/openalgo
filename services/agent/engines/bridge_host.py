@@ -287,6 +287,7 @@ class BridgeSession:
         self.call_limit = call_limit
         self.tool_names = tools.names
         self.listing = tools.listing(defer=defer_tools)
+        self._engine_defers = engine_defers
         self._unsent = _unsent(self.listing, engine_defers=engine_defers)
         self._detailed: set[str] = set()
         self.user_id = str(context.user_id or "")
@@ -457,8 +458,12 @@ class BridgeSession:
 
     def _unrun_guess(self, call: BridgeCall) -> ToolOutcome | None:
         """The tool's schema, not run, for a call with no arguments to a tool that
-        takes some and whose schema the engine was not sent."""
-        if not self._tools.guessed(call.tool, call.arguments):
+        takes some, on an engine that keeps every schema from its model.
+
+        Claude Code loads a schema with ToolSearch, whose result the stream reads
+        on another thread than this call arrives on, so there an empty call runs.
+        """
+        if not self._engine_defers or not self._tools.guessed(call.tool, call.arguments):
             return None
         if not self._first_details(call.tool):
             return None

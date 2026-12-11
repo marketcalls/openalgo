@@ -533,6 +533,18 @@ class TestFirstCall:
 
         assert turn.steps == [(RED, "get_option_greeks")]
 
+    def test_a_tool_claude_looked_up_runs_on_no_arguments_when_none_are_needed(
+        self, chat: int
+    ) -> None:
+        engine = ClaudeChat(chat)
+        try:
+            engine.look_up("list_indicators")
+            turn = engine.turn([("list_indicators", {})])
+        finally:
+            engine.close()
+
+        assert turn.steps == [(GREEN, "list_indicators")]
+
     def test_a_tool_sent_whole_is_red_when_called_wrong(self, model: Any) -> None:
         if not model.held("get_quote"):
             pytest.skip("this kind is sent no schema up front")
