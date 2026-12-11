@@ -5,11 +5,18 @@ import { routine, routineRun } from '@/test/automationFixtures'
 import { renderWithQuery } from '@/test/queryRender'
 import { AutomationPanel } from './AutomationPanel'
 
-const server = vi.hoisted(() => ({ runs: [] as RoutineRun[] }))
+const server = vi.hoisted(() => ({
+  runs: [] as RoutineRun[],
+  titles: {} as Record<number, string | null>,
+}))
 
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   listRoutineRuns: async () => server.runs,
+  getConversation: async (id: number) => {
+    if (!(id in server.titles)) throw new Error('Conversation not found')
+    return { conversation: { id, title: server.titles[id] }, messages: [], openRequests: [] }
+  },
 }))
 
 const CODE = 'print("positions")\n'
@@ -66,6 +73,7 @@ function renderPanel(shown: Routine) {
 
 beforeEach(() => {
   server.runs = []
+  server.titles = {}
 })
 
 describe('AutomationPanel', () => {
@@ -141,5 +149,37 @@ describe('AutomationPanel', () => {
     expect(screen.getByRole('region', { name: 'AI runs' })).toBeInTheDocument()
     expect(screen.getByText('Each run is asked')).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Last output' })).toBeNull()
+  })
+
+  it('names each run its See run button opens', async () => {
+    server.runs = [
+      routineRun({ id: 1, conversation_id: 40 }),
+      routineRun({ id: 2, conversation_id: 41, scheduled_for: '2026-12-08T03:50:00+00:00' }),
+    ]
+    renderPanel(routine(1))
+
+    expect(
+      await screen.findByRole('button', { name: 'See run of Open check, Mon 07 Dec 2026, 09:20' })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'See run of Open check, Tue 08 Dec 2026, 09:20' })
+    ).toBeInTheDocument()
+  })
+
+  it('names the chat a routine reports into by its title', async () => {
+    server.titles = { 12: 'Morning plan' }
+    renderPanel(
+      routine(1, { options: { web_search: true, trading_enabled: false, report_to: 12 } })
+    )
+
+    expect(await screen.findByText('Reports to the chat "Morning plan"')).toBeInTheDocument()
+  })
+
+  it('names a chat it cannot read by its number', async () => {
+    renderPanel(
+      routine(1, { options: { web_search: true, trading_enabled: false, report_to: 13 } })
+    )
+
+    expect(await screen.findByText('Reports to Chat #13')).toBeInTheDocument()
   })
 })

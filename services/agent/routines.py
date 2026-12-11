@@ -25,11 +25,15 @@ from datetime import UTC, date, datetime, timedelta
 from functools import cache
 from typing import Any
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from database import agent_db
 from services.agent import (
     events,
     inbox,
     live_turns,
+    report_delivery,
+    reports,
     routine_kinds,
     routine_limits,
     routine_trading,
@@ -55,6 +59,8 @@ INTERRUPTED = "OpenAlgo stopped while starting this run."
 BUSY = "Skipped: the run before it was still answering."
 STILL_GOING = "Skipped: the run before it was still running."
 STILL_RUNNING = "The run before is still answering: wait for it to finish, then run it again."
+PAUSED = "This automation is paused, so nothing ran. Turn it on in OpenAlgo, Agent, Automations."
+SWITCH_UNREAD = "Could not read whether automations are paused, so nothing ran. Try again."
 CHECK_WAITS = (
     "A check never trades on its own: the orders of the turn it wakes wait for your approval."
 )
@@ -190,6 +196,60 @@ def _options(raw: Any, trigger: str, kind: str) -> dict[str, Any]:
     return found
 
 
+REPORT_TO = ("main", "results")
+#: The options that say where results go, which the run's turn is not given.
+DELIVERY_OPTIONS = ("send_to", "report_to")
+
+
+def _reporting(raw: Any, stored: Mapping[str, Any]) -> dict[str, Any]:
+    """Where a routine's results go: ``send_to`` channels and the chat it ``report_to``.
+
+    A field left out keeps its stored value. ``report_to`` is ``main``,
+    ``results`` or a chat's id; a chat that is not the trader's, or is gone,
+    reports into the bot's main chat instead (``reports.target``).
+    """
+    options = raw if isinstance(raw, Mapping) else {}
+    kept = [str(name) for name in stored.get("send_to") or ()]
+    try:
+        send_to = report_delivery.checked(options.get("send_to", kept), kept)
+    except report_delivery.SendToRefused as refusal:
+        raise RoutineRefusal(str(refusal)) from None
+    report_to = options.get("report_to", stored.get("report_to", "main"))
+    chat = type(report_to) is int and report_to > 0
+    if report_to not in REPORT_TO and not chat:
+        raise RoutineRefusal("report_to is main, results or a chat's id.")
+    return {"send_to": send_to, "report_to": report_to}
+
+
+def check_report_chat(
+    options: Mapping[str, Any], user_id: str, bot_id: int | None, stored: Mapping[str, Any]
+) -> None:
+    """Refuse a new ``report_to`` chat that results would never reach.
+
+    Results are written only into the routine's bot's own Agent chats, so a
+    chat of the Trading page, another bot's, a run's or one that is gone is
+    refused when it is chosen. A chat chosen before stays, so another field
+    can still be changed.
+
+    Raises:
+        RoutineRefusal: Says why, and what may be chosen instead.
+    """
+    chosen = options.get("report_to")
+    if type(chosen) is not int or chosen == stored.get("report_to"):
+        return
+    instead = "Choose main, results or one of this bot's chats."
+    row = agent_db.get_conversation(chosen, user_id)
+    if row is None or row.kind == "run":
+        raise RoutineRefusal(f"No chat #{chosen} of yours to report into. {instead}")
+    if row.surface != "chat":
+        raise RoutineRefusal(
+            f"Chat #{chosen} is on the Trading page, where routine results are never "
+            f"written. {instead}"
+        )
+    if row.bot_id != bot_id:
+        raise RoutineRefusal(f"Chat #{chosen} belongs to another bot. {instead}")
+
+
 def places_orders_unasked(routine: Mapping[str, Any]) -> bool:
     """Whether a routine is set to place orders no one approves as it runs.
 
@@ -294,7 +354,10 @@ def checked(
             found["enabled"] = _switch(values, None if creating else stored, now)
         if creating or "options" in values:
             asked = routine_kinds.options_asked(kind, values.get("options"))
-            found["options"] = _options(asked, trigger, kind)
+            found["options"] = {
+                **_options(asked, trigger, kind),
+                **_reporting(values.get("options"), (stored or {}).get("options") or {}),
+            }
         found.update(routine_kinds.approval(values, found, None if creating else stored))
     except routine_kinds.KindRefusal as refusal:
         raise RoutineRefusal(str(refusal)) from None
@@ -410,16 +473,9 @@ def settled(run: Run) -> None:
 
 
 def fail_run(run: Run, reason: str) -> None:
-    """Record that a run could not start, and tell the trader."""
-    agent_db.settle_routine_run(run.id, run.routine_id, "failed", outcome=reason)
-    inbox.start_failed(
-        run.user_id,
-        None,
-        ORIGIN,
-        chat_title(run.name, run.scheduled_for),
-        reason,
-        bot_id=run.bot_id,
-    )
+    """Record that a run could not start, and keep the routine's one failure item up to date."""
+    failures = agent_db.settle_routine_run(run.id, run.routine_id, "failed", outcome=reason)
+    inbox.routine_failed(run.user_id, run.bot_id, run.routine_id, run.name, reason, failures)
     settled(run)
 
 
@@ -441,10 +497,13 @@ def start_run(run: Run, start_turn: TurnStarter, now: datetime) -> TurnStart:
         held_back = not alone and routine_trading.trades_alone(
             run.options, run.source, kind=run.kind
         )
-        message = run.opening or opening(
-            run.name, run.task, run.scheduled_for, now, alone=alone, held_back=held_back
-        )
-        options = {**run.options, "search_words": run.search_words}
+        message = (
+            run.opening
+            or opening(run.name, run.task, run.scheduled_for, now, alone=alone, held_back=held_back)
+        ) + f"\n\n{reports.RULES}"
+        agent_db.mark_run_chat(chat["id"], run.routine_id)
+        options = {key: value for key, value in run.options.items() if key not in DELIVERY_OPTIONS}
+        options["search_words"] = run.search_words
         if alone:
             options[routine_trading.OPTION] = run.routine_id
         try:
@@ -464,6 +523,7 @@ def start_run(run: Run, start_turn: TurnStarter, now: datetime) -> TurnStart:
         agent_db.settle_routine_run(
             run.id, run.routine_id, "started", conversation_id=chat["id"], started_at=now
         )
+        inbox.routine_recovered(run.routine_id)
         if run.source == "schedule":
             agent_db.spend_routine_run(run.routine_id)
         settled(run)
@@ -542,7 +602,7 @@ def _run_one(routine: agent_db.ScheduledRoutine, start_turn: TurnStarter, now: d
     if spaced is not None and now < spaced:
         return False
     once = schedule.kind == "once"
-    if _held(routine, due, now, once):
+    if _held(routine, due, now, once) or not agent_db.bot_automations_on(routine.bot_id):
         return False
     run_id = agent_db.claim_routine_run(
         routine.id, routine.user_id, due, "starting", ai=routine.kind == "ai"
@@ -584,8 +644,9 @@ def run_now(
 
     A webhook or event routine's run is a test: its opening says nothing
     came, and asks the bot not to touch any order. It is refused while a run
-    of the routine is starting or answering, and the daily limit on AI runs
-    neither holds it back nor counts it.
+    of the routine is starting or answering, or while its bot's automations
+    are off or Pause all is on; the daily limit on AI runs neither holds it
+    back nor counts it.
 
     Returns:
         ``(outcome, error)``: :data:`agent_db.ROUTINE_NOT_FOUND` for no such routine.
@@ -593,6 +654,14 @@ def run_now(
     routine = agent_db.get_routine(routine_id, user_id)
     if routine is None:
         return None, agent_db.ROUTINE_NOT_FOUND
+    try:
+        switched_on = agent_db.automations_on_now(routine["bot_id"])
+    except SQLAlchemyError:
+        agent_db.db_session.rollback()
+        logger.exception("Could not read the automation switches")
+        return None, SWITCH_UNREAD
+    if not switched_on:
+        return None, PAUSED
     if _running(routine_id, user_id):
         return None, STILL_RUNNING
     now = utcnow()

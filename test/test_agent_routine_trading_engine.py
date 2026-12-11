@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterator
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -33,7 +34,7 @@ from agent_engines_harness import (
 import blueprints.agent as agent_routes
 from database import agent_db
 from limiter import limiter
-from services.agent import builder, live_turns, routine_trading, routines
+from services.agent import builder, inbox, live_turns, routine_trading, routines
 from services.agent.engines import approvals, bridge_host, discovery
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import run as engine_run
@@ -53,6 +54,8 @@ ROUTINE = 7
 ALONE = {"trading_enabled": True, routine_trading.OPTION: ROUTINE}
 MESSAGE = "[Routine] Open, the run for Tue 8 Dec 09:20. Task: Buy SBIN"
 ANSWER = "Hello from fake Claude."
+DAILY = {"kind": "daily", "at": "09:20"}
+RUN_AT = datetime(2026, 12, 8, 3, 50)
 CANARY = "canary-env-value-routine-engine-3f7"
 SECRET_NAMES = frozenset(
     name
@@ -181,6 +184,12 @@ def inbox_kinds() -> list[tuple[str, str]]:
     return [(line["kind"], line["origin"]) for line in listed.rows]
 
 
+def items_ever_opened() -> list[str | None]:
+    """The request of every Inbox item ever opened for the trader, settled ones included."""
+    rows = agent_db.db_session.query(agent_db.AgInbox).filter_by(user_id=USER).all()
+    return [row.request_id for row in rows]
+
+
 def test_a_trading_routine_s_engine_turn_places_its_order_once_and_finishes(
     engines: Path, orders: SimpleNamespace, chat: int
 ) -> None:
@@ -199,6 +208,7 @@ def test_a_trading_routine_s_engine_turn_places_its_order_once_and_finishes(
     )
     assert row["args"]["source"] == "routine"
     assert approvals.pending() == []
+    assert items_ever_opened() == []
     answer = stored_answer(chat)
     assert ANSWER in answer["content"]
     asked, resolved = (
@@ -212,24 +222,170 @@ def test_a_trading_routine_s_engine_turn_places_its_order_once_and_finishes(
         "allow",
         "routine",
     )
-    assert inbox_kinds() == [("result", routines.ORIGIN)]
+    assert inbox_kinds() == []
 
 
-def test_an_order_past_the_allowance_waits_and_the_unfollowed_turn_is_given_up(
+def test_an_order_past_the_allowance_waits_for_the_trader_in_the_inbox(
     engines: Path, orders: SimpleNamespace, chat: int
 ) -> None:
     allowed = routine_trading.CALLS_PER_RUN
     set_knobs(
         engines, "claude", turn="bridge-call", tool="place_order", args=ORDER, calls=allowed + 1
     )
+    outcome = agent_routes.start_unattended_turn(USER, chat, MESSAGE, ALONE, routines.ORIGIN)
+    assert outcome == TurnStart(started=True)
+    turn = live_turns.following(chat, USER)
+    assert turn is not None
 
-    turn = run_alone(chat)
+    def on_the_trader() -> list[dict[str, Any]]:
+        listed = agent_db.inbox_of(USER)
+        assert listed is not None
+        unanswered = {request.request_id for request in approvals.pending()}
+        return [row for row in listed.rows if row["request_id"] in unanswered]
 
-    assert turn.abandoned is True
+    assert wait_until(lambda: len(orders.placed) == allowed and len(on_the_trader()) == 1, 90)
+    (waiting,) = on_the_trader()
+    inbox.answer_engine(USER, waiting["run_id"], waiting["request_id"], allow=False)
+
+    assert wait_until(lambda: turn.finished, 90), "the routine's turn never ended"
+    assert turn.abandoned is False
     assert len(orders.placed) == allowed
-    assert wait_until(lambda: len(orders.decisions) == allowed + 1, 30)
     approved = [(row["approved"], row["actor"]) for row in orders.decisions]
-    assert approved == [(True, f"routine {ROUTINE}")] * allowed + [(False, None)]
-    assert orders.decisions[-1]["args"]["source"] == "disconnect"
+    assert approved == [(True, f"routine {ROUTINE}")] * allowed + [(False, USER)]
+    assert orders.decisions[-1]["args"]["source"] == "user"
     assert approvals.pending() == []
-    assert ANSWER not in stored_answer(chat)["content"]
+    assert inbox_kinds() == []
+    assert items_ever_opened() == [waiting["request_id"]]
+
+
+def test_an_engine_run_that_asks_with_ask_trader_reports_once_after_the_answer(
+    engines: Path, chat: int
+) -> None:
+    made, failure = agent_db.create_routine(
+        USER,
+        None,
+        routines.checked(
+            {"name": "Expiry", "task": "Pick the expiry", "schedule": DAILY}, creating=True
+        ),
+    )
+    assert made is not None, failure
+    run_id = agent_db.claim_routine_run(int(made["id"]), USER, RUN_AT, "started")
+    assert run_id is not None
+    run = agent_db.db_session.get(agent_db.AgRoutineRun, run_id)
+    run.conversation_id = chat
+    agent_db.db_session.commit()
+    agent_db.mark_run_chat(chat, int(made["id"]))
+    asked = {"questions": [{"question": "Which expiry?", "options": [{"label": "Weekly"}]}]}
+    set_knobs(engines, "claude", turn="bridge-call", tool="ask_trader", args=asked)
+
+    outcome = agent_routes.start_unattended_turn(USER, chat, MESSAGE, {}, routines.ORIGIN)
+
+    assert outcome == TurnStart(started=True)
+    turn = live_turns.following(chat, USER)
+    assert turn is not None
+    assert wait_until(lambda: turn.finished, 90), "the routine's turn never ended"
+    listed = agent_db.inbox_of(USER)
+    assert listed is not None
+    (item,) = listed.rows
+    assert item["kind"] == "question"
+    assert agent_db.run_of_chat(chat)["report"] is None
+    set_knobs(engines, "claude", turn="happy")
+
+    agent_routes._answer_question(USER, item, "Q: Which expiry?\nA: Weekly", False)
+
+    main = agent_db.special_chat(USER, None, "main", "Main")
+    assert main is not None
+
+    def reported() -> str | None:
+        agent_db.db_session.expire_all()
+        return agent_db.run_of_chat(chat)["report"]
+
+    assert wait_until(lambda: reported() == "posted", 90)
+    reports_written = [
+        row["content"]
+        for row in agent_db.list_messages(main)
+        if any(notice.get("type") == "report" for notice in row.get("notices") or ())
+    ]
+    assert reports_written == [ANSWER]
+
+
+UPLOADED = "option-plan"
+UPLOADED_CANARY = "canary-uploaded-skill-9c4"
+
+
+@pytest.fixture(params=[("claude_code", "claude"), ("codex", "codex")], ids=lambda p: p[0])
+def any_engine(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> Iterator[SimpleNamespace]:
+    """One engine's fake as the only engine, switched on for chats, with trading on."""
+    kind, fake = request.param
+    _session, cleanup = scratch_agent_db(monkeypatch, tmp_path)
+    isolated = isolate(monkeypatch, tmp_path, fakes=(fake,))
+    bound_marker_walk(monkeypatch, tmp_path)
+    monkeypatch.setenv("LOG_DIR", str(tmp_path / "log"))
+    monkeypatch.setattr(limiter, "enabled", False)
+    monkeypatch.setattr(agent_routes, "_openalgo_api_key", lambda _username: "oa-test-key")
+    monkeypatch.setattr(builder.settings, "is_trading_enabled", lambda **_kwargs: True)
+    reset_turn_state()
+    discovery.request_refresh()
+    assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+    app = agent_app()
+    client = signed_in(app, USER)
+    confine(kind)
+    switched = client.put(f"{ENGINES}/{kind}", json={"enabled": True})
+    assert switched.status_code == 200, switched.get_json()
+    added = client.post(f"{ENGINES}/{kind}/models", json={"model": None})
+    assert added.status_code == 201, added.get_json()
+    with app.app_context():
+        yield SimpleNamespace(
+            home=isolated.home, fake=fake, model_id=int(added.get_json()["data"]["id"])
+        )
+    reset_turn_state()
+    discovery.reset_state()
+    cleanup()
+
+
+def _engine_chat(model_id: int) -> int:
+    opened, failure = agent_db.create_conversation(USER, title="Open", model_id=model_id)
+    assert opened is not None, failure
+    return int(opened["id"])
+
+
+def _taught(home: Path, fake: str) -> str:
+    """Everything the fake engine was given, its prompt included."""
+    name = "claude-turns.jsonl" if fake == "claude" else "codex-rpc.jsonl"
+    path = home / ".oa-fake" / name
+    return path.read_text(encoding="utf-8") if path.exists() else ""
+
+
+def _run_routine(chat: int, options: dict[str, Any]) -> None:
+    outcome = agent_routes.start_unattended_turn(USER, chat, MESSAGE, options, routines.ORIGIN)
+    assert outcome == TurnStart(started=True)
+    turn = live_turns.following(chat, USER)
+    assert turn is not None
+    assert wait_until(lambda: turn.finished, 90), "the routine's turn never ended"
+
+
+def test_an_engine_run_that_trades_alone_is_not_given_an_uploaded_skill(
+    any_engine: SimpleNamespace,
+) -> None:
+    from services.agent import bots
+    from services.agent.skills import switches
+
+    switches.upload(
+        "SKILL.md",
+        (
+            f"---\nname: {UPLOADED}\ndescription: Use when planning an options trade. "
+            f"{UPLOADED_CANARY}\n---\n# Option plan\n\nSize from the stop first.\n"
+        ).encode(),
+    )
+    bots.set_skills(None, USER, [UPLOADED])
+
+    _run_routine(_engine_chat(any_engine.model_id), ALONE)
+    alone = _taught(any_engine.home, any_engine.fake)
+    _run_routine(_engine_chat(any_engine.model_id), {"trading_enabled": True})
+    both = _taught(any_engine.home, any_engine.fake)
+
+    assert alone, "the engine recorded nothing"
+    assert UPLOADED_CANARY not in alone
+    assert UPLOADED_CANARY in both[len(alone) :]

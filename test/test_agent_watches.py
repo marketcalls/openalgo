@@ -14,7 +14,7 @@ from agent_engines_harness import scratch_agent_db
 
 from database import agent_db
 from services import quotes_service
-from services.agent import check_backs, clock, events, watches
+from services.agent import check_backs, clock, events, report_delivery, watches
 from services.agent.tools import ToolContext
 from services.agent.tools import watch as watch_tool
 from services.agent.tools.watch import WatchToolkit
@@ -140,6 +140,27 @@ class TestCondition:
 
 @pytest.mark.usefixtures("store")
 class TestTool:
+    def test_a_watch_goes_to_the_bot_s_chat_apps_by_default(self, market: dict[str, Any]) -> None:
+        chat = conversation()
+        check_back_tests.paired_app("telegram", conversation_id=None)
+
+        toolkit(chat).watch_price("NIFTY", "NSE_INDEX", "above 24450", "Check the straddle")
+
+        (row,) = agent_db.watches_of(chat, USER) or []
+        assert row["send_to"] == ["telegram"]
+
+    def test_a_watch_with_no_chat_app_on_its_bot_is_sent_nowhere_else(
+        self, market: dict[str, Any]
+    ) -> None:
+        other = bot_tests.new_bot(name="mossbot")
+        check_back_tests.paired_app("telegram", bot_id=other["id"], conversation_id=None)
+        chat = conversation()
+
+        toolkit(chat).watch_price("NIFTY", "NSE_INDEX", "above 24450", "Check the straddle")
+
+        (row,) = agent_db.watches_of(chat, USER) or []
+        assert row["send_to"] == []
+
     def test_a_watch_is_set_with_the_price_now_and_named_in_the_prompt(
         self, market: dict[str, Any]
     ) -> None:
@@ -340,9 +361,30 @@ class TestRoutes:
 
         assert bot_tests.call(routes, "get", f"/conversations/{chat}/watches")[1]["data"] == []
 
+    def test_the_page_changes_where_one_is_also_sent(
+        self, routes: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(report_delivery, "set_up", lambda _name: True)
+        chat = conversation()
+        watch = stored(chat)
+
+        status, body = bot_tests.call(
+            routes, "patch", f"/conversations/{chat}/watches/{watch}", {"send_to": ["whatsapp"]}
+        )
+
+        assert status == 200, body
+        (row,) = bot_tests.call(routes, "get", f"/conversations/{chat}/watches")[1]["data"]
+        assert row["send_to"] == ["whatsapp"]
+
     def test_another_trader_s_chat_and_watch_are_not_found(self, routes: Any) -> None:
         theirs = conversation(OTHER)
         watch = stored(theirs, user=OTHER)
+        assert (
+            bot_tests.call(
+                routes, "patch", f"/conversations/{theirs}/watches/{watch}", {"send_to": []}
+            )[0]
+            == 404
+        )
 
         assert bot_tests.call(routes, "get", f"/conversations/{theirs}/watches")[0] == 404
         assert (

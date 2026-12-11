@@ -6,7 +6,161 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
+## [2.0.4.3] - not yet released
+
+### Agent: move your agent: export and import everything
+
+- **One file holds your whole agent.** Agent settings has a new section, Move
+  your agent. Export saves every bot, the built-in bot too, with its look,
+  job, instructions and tools, its memory and archive, its learned skills with
+  their history, its journal, routines and price watches, plus your uploaded
+  skills, your custom connectors without their keys, and the agent settings
+  that hold no secret. The section counts what the file will hold first.
+  Chats stay out unless you tick them, and the tick shows how many there are
+  and about how large they are.
+- **Never in the file:** API keys, the vault, broker sessions, chat app
+  pairings, passwords, webhook addresses, or anything that looks like a key.
+  Every text is masked for secrets on the way out and again on the way in.
+- **You read what an import brings before anything is saved.** Choose a file
+  and the review shows, for each bot, whether it becomes a new bot or merges
+  into one here (you choose), how many facts, skills, routines, watches,
+  journal entries and chats it adds and how many are already here, any skill
+  renamed because its name is taken, the connectors to set up again and the
+  settings it could apply. Then Import adds it all at once, or nothing.
+- **Nothing imported acts on its own.** A new bot may not trade, skills arrive
+  off, routines and watches arrive paused, connectors need their keys again,
+  and the file's own switches are shown, never applied. Settings are applied
+  only when you tick them, and only those that keep the agent as safe or
+  safer. Importing the same file twice adds nothing the second time.
+- **Bring your memory from another assistant.** Copy the prompt from the
+  section into the assistant you are moving from, then paste its reply or
+  upload it. The reply is cleaned up if the chat window mangled it, refused if
+  it carries a key or password, and goes through the same review. A folder or
+  zip of Agent Skills (SKILL.md) imports as uploaded skills.
+- **A bot's own Export and Import use the same file.** Export in a bot's panel
+  saves that one bot, with its memory and chats when ticked; bot files from
+  earlier versions still import.
+
+### Agent: skills, automations, alerts and chat links switch on and off per bot, and skills start off
+
+- **Every skill starts off, for every bot.** A skill on adds its guidance to
+  every message a bot gets, so none is on until you turn it on. Each bot, the
+  built-in bot too, has a Skills page in its panel with one switch per skill,
+  what the skill is for, and about how many tokens it adds a message. A bot
+  with no skill on carries no skills guidance and no skill tools at all.
+- **Asking for a skill that is off is not a dead end.** The bot says which
+  skill is off for it and shows a card with a button to its Skills page. It
+  never turns a skill on itself.
+- **Upgrading asks once.** An install that was in use gets one Inbox item:
+  "Skills are now turned on per bot. Turn on OpenScript and Flow for a bot?",
+  answered right there with a bot picker, Turn on or Not now. It never comes
+  back. A new install is asked nothing.
+- **Upload your own skills.** Upload a .zip of a skill folder or a single
+  SKILL.md on the Skills page. A skill is text only (.md, .txt, .json,
+  .oscript); a pack with a script or any other file is refused with the files
+  named, and so is one over 1 MB, over 50 files, or with a file over 200 kB.
+  An uploaded skill arrives off for every bot, and you can view its files,
+  download, replace (each bot keeps its switch) or delete it. Nothing a skill
+  says can widen what a bot may do, and a routine that trades without asking
+  never reads an uploaded skill.
+- **Skills a bot learned have switches too.** An off one is kept, and can be
+  changed or deleted, but the bot does not read it.
+- **The Trading page's assistant follows the built-in bot.** It offers the
+  OpenScript skill only when the built-in bot has it on.
+- **Automations on, per bot, and Pause all.** A bot's Automations page has an
+  Automations on switch, and All bots has Pause all. Either holds the bot's
+  routines, check-backs and price watches, and keeps each one's own switch. A
+  check-back that came due meanwhile starts once the switch is back on, and an
+  order that ended meanwhile still brings the bot back then. A webhook to a
+  paused routine gets a 409 with status "paused", so the sender can tell
+  nothing ran.
+- **Price watches and check-backs pause too.** They show on the Automations
+  page with a switch each. A paused watch is not checked, and a check-back that
+  falls due while paused waits until you resume it. Resuming an order watch
+  looks the order up at once, so a fill while it was paused still brings the
+  bot back.
+- **Chat-app links switch off.** Each Telegram or WhatsApp link has an Answer
+  switch. While it is off, a message there gets one short reply saying the bot
+  is paused here, and nothing else runs. An Approve or Deny pressed there gets
+  one line saying the app is off for that bot and the request waits in
+  OpenAlgo, with a link to it.
+
 ## [Unreleased]
+
+### Agent: the Inbox shows only what needs you, and routine results report into the bot's chat
+
+- **The Inbox is what waits on you.** An order or a call to approve, a save or
+  a routine's code to confirm, a connector action, a bot's question, a sign-in
+  a run waits on, a routine that could not run, and an engine its safety test
+  switched off. Nothing else lands there: what a routine, a watch or a
+  check-back found goes to the bot's chat.
+- **Answer it right there.** Approve or Reject with an optional note, pick an
+  answer to a question or write your own, or dismiss a failure once fixed. The
+  next item opens after each answer. The Inbox goes through the same checks as
+  the chat, so it refuses exactly what the chat would refuse, and an item
+  answered in the chat, on Telegram or WhatsApp, or settled by a routine
+  disappears from the Inbox by itself.
+- **One count that means "needs you now".** The Inbox count is what waits on
+  you, browser notifications fire only for those items, and the phone alerts
+  group "Bot reports" is now "Needs you". A routine that keeps failing tells
+  you once per streak, saying what to fix.
+- **After a restart.** An approval that was waiting when OpenAlgo stopped is
+  closed with "It expired when OpenAlgo restarted, so nothing was done. Ask the
+  bot again." rather than left looking answerable. Questions and failures stay.
+- **Routine results in the bot's chat.** Each run reports its answer once, as
+  a normal bot message with the routine's name, the time in IST and "See run"
+  to open the run itself. A webhook or event routine, or one that runs more
+  often than every 15 minutes, reports into its own "Results" chat. A report
+  never interrupts a reply being written: it waits and is written right after,
+  in order, and survives a restart.
+- **Quiet runs stay quiet.** A run whose last line is NOTHING NEW posts
+  nothing and notifies nobody; its card says "Checked, nothing new". A run
+  whose last line is NEEDS INPUT asks you a question you can answer from the
+  Inbox or the chat, and the bot reads your answer with the report.
+- **Also send to.** Each routine chooses Telegram, WhatsApp, Slack or Discord
+  for its results, among the channels you have set up. Routines get the
+  channels the old Bot reports group reached. Keys and tokens are masked
+  before anything leaves OpenAlgo, and a failed send shows on the routine's
+  card with the reason without counting as a failed run. A stopped Telegram or
+  WhatsApp bot sends nothing and the run says so, one slow channel never
+  delays another, and a report that asks you something can be answered from
+  Telegram or WhatsApp with your next message there.
+- **Price alerts reach your phone.** A watch also sends its answer to the
+  chat apps you talk to its bot from, and a check-back or watch set from
+  Telegram or WhatsApp answers there too. Change where one goes from the menu
+  on its line above the chat box, or ask the bot.
+- **A run that asks you waits for you.** A routine run that asks a question
+  or waits for an approval reports once, after your answer, and an order the
+  bot sends in the same message as a question waits for your answer instead of
+  being placed.
+- **Run history on the routine card.** Each run shows whether it reported,
+  found nothing new or could not be sent, with See run.
+- **Every bot's automations in one place.** Automations in the sidebar opens
+  All bots, each bot's automations under its name. Pick one bot from the list
+  to see only its own, and a bot with none says which bots have some. Each row
+  has a menu to run it now, pause or resume it, edit it, or delete it after
+  you confirm.
+- **Any bot can tidy your routines.** Ask any bot in a chat to list your
+  routines: it shows every bot's, saying whose each is, and it can pause or
+  resume any of them. A delete, from any bot, waits for you to approve a card
+  showing the routine and its bot, since it cannot be undone. Only a
+  routine's own bot can make or change it, and a routine that trades on its
+  own is resumed only on the Automations page or in a chat with its own bot.
+- **The Trading page's panel too.** Orders, confirmations and questions from
+  the assistant beside the chart wait in the same Inbox. Open one there to go
+  straight to that conversation in the panel; an answer in either place clears
+  it in the other, and the reply goes on even with the panel closed. Routine
+  results never go to the panel. The panel's Inbox button shows how many items
+  wait on you and opens the Inbox.
+- **An Inbox that is hard to misclick.** A double-click answers once, focus
+  moves to the next item after an answer, and an order, a routine's code or a
+  connector call reads exactly as it does in the chat. A routine that could
+  not run opens its own card. Try again appears only under the bot's reply to
+  your last message, so a retry never removes a report that came after it.
+- **Engines ask too.** Claude Code and Codex can ask you questions with the
+  same card as an API model. The engine ends its turn on the question, nothing
+  else it tries in that turn runs, and your answer arrives as your next message
+  in the same session.
 
 ### Development: gthread problems are caught before CI
 

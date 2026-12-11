@@ -468,6 +468,32 @@ def test_a_store_from_before_learned_skills_gains_them_and_keeps_its_memory(tmp_
         engine.dispose()
 
 
+def test_a_store_from_before_agent_files_gains_their_tables_and_keeps_its_bots(tmp_path):
+    engine = _engine(tmp_path, "transfer.db")
+    try:
+        assert migration.apply(engine)
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO ag_bot (user_id, name, may_trade, paper, archived, automations_on, "
+                "position, created_at, updated_at) VALUES ('trader', 'Desk', 0, 0, 0, 1, 0, "
+                "'2026-12-07 00:00:00', '2026-12-07 00:00:00')"
+            )
+            connection.exec_driver_sql("DROP TABLE ag_transfer")
+            connection.exec_driver_sql("DROP TABLE ag_imported_call")
+
+        assert migration.apply(engine)
+
+        with engine.connect() as connection:
+            kept = connection.exec_driver_sql("SELECT name FROM ag_bot").all()
+        assert kept == [("Desk",)]
+        assert {"sha256", "kind", "bots", "counts"} <= _columns(engine, "ag_transfer")
+        assert {"tool", "line", "outcome", "transfer_id"} <= _columns(engine, "ag_imported_call")
+        assert "ix_ag_imported_call_owner_at" in _indexes(engine, "ag_imported_call")
+        assert migration.schema_drift(engine) == ([], [], [])
+    finally:
+        engine.dispose()
+
+
 def test_a_column_sqlite_cannot_add_is_refused_rather_than_half_applied(tmp_path, capsys):
     """A NOT NULL column with no constant default needs a rebuild, not a guess."""
     engine = _engine(tmp_path, "refused.db")

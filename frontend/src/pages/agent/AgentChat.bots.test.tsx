@@ -17,9 +17,10 @@ import type {
   Conversation,
   ListConversationsParams,
 } from '@/api/agent'
-import type { AgentFrame, AgentStreamRequest } from '@/lib/agent/stream'
 import { SETUP_JOBS } from '@/lib/agent/setup'
+import type { AgentFrame, AgentStreamRequest } from '@/lib/agent/stream'
 import { listing, modelRow } from '@/test/engineFixtures'
+import { transferResult, transferReview } from '@/test/transferFixtures'
 import AgentChat from './AgentChat'
 
 const sol = modelRow({ id: 1, is_default: true })
@@ -113,6 +114,16 @@ vi.mock('@/api/client', async (importOriginal) => ({
   fetchCSRFToken: async () => 'test-csrf-token',
 }))
 
+vi.mock('@/api/agentTransfer', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/agentTransfer')>()),
+  checkImport: async () => transferReview(),
+  runImport: async (upload: { kind: string; file?: File }) => {
+    if (upload.file) api.importedFiles.push(upload.file.name)
+    api.bots = [...api.bots, { ...DESK, id: 9, name: 'Night watch', may_trade: false }]
+    return transferResult()
+  },
+}))
+
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   listModels: async () => models,
@@ -126,23 +137,6 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     const created = { ...DESK, ...values, id: 8, instructions: null, model_id: null }
     api.bots = [...api.bots, created]
     return created
-  },
-  checkBotFile: async () => ({
-    name: 'Night watch',
-    description: 'Watches the close',
-    instructions: 'Flag gaps over 1 percent.',
-    color: 'teal',
-    face_color: null,
-    shape: 'star',
-    toolkits: null,
-    skills: [],
-    memory_lines: 0,
-  }),
-  importBot: async (file: File) => {
-    api.importedFiles.push(file.name)
-    const imported = { ...DESK, id: 9, name: 'Night watch', may_trade: false }
-    api.bots = [...api.bots, imported]
-    return imported
   },
   updateBot: async (id: number, values: BotValues) => {
     api.bots = api.bots.map((bot) => (bot.id === id ? { ...bot, ...values } : bot))
@@ -387,8 +381,8 @@ describe('AgentChat with bots', () => {
     )
 
     const preview = await screen.findByRole('dialog', { name: 'Import a bot' })
-    expect(await within(preview).findByText('Flag gaps over 1 percent.')).toBeInTheDocument()
-    expect(within(preview).getByText('All tools')).toBeInTheDocument()
+    expect(await within(preview).findByText('Watches the close')).toBeInTheDocument()
+    expect(within(preview).getByText('Flag gaps over 1 percent.')).toBeInTheDocument()
     await user.click(within(preview).getByRole('button', { name: 'Import' }))
 
     await waitFor(() => expect(address()).toHaveTextContent('/agent?bot=9'))

@@ -32,6 +32,7 @@ const SOURCES: readonly EngineRequestSource[] = [
   'timeout',
   'disconnect',
   'turn_end',
+  'asked',
 ]
 
 function text(value: unknown): string {

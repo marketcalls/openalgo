@@ -1278,16 +1278,20 @@ OpenAlgo's MCP server for engines, and the only tool surface an engine has.
     (`test/test_agent_engine_toolkits.py`). Offered: market, account,
     symbols, options, instrument, indicators, viz, option_viz, live, openui,
     sdk_guide, skills, strategy_gen, openscript_gen, flow_gen, websearch,
-    memory, the MCP connector tools, watch, check_back and routines, and
+    memory, the MCP connector tools, watch, check_back, routines and ask, and
     orders only while trading is on, and only for a spec whose
     `mcp_call_timeout` can be raised above the approval timeout. Each is built
     on the surfaces its spec declares and behind the same gates as an API
     model: the bot's toolkits and switches, trading, and no order tool on a
     quick message.
   - Not offered: chart, since engine turns run only in the chat and its tools
-    draw on the chart panel's chart; and ask, since `ask_trader` ends the turn
-    with the call and the bridge has no step yet that ends an engine's turn
-    there, so the engine would answer before the trader picks.
+    draw on the chart panel's chart.
+  - `ask_trader` ends an API model's run with the call. An engine's CLI goes
+    on after a tool result, so once the questions are drawn the bridge refuses
+    every other call of the turn, gated or not (`bridge_host.ASKED_TEXT`), and
+    the engine, told by the result to end its turn, ends it itself: a finished
+    turn, its session whole for the trader's answer, which is the next
+    message.
   - An engine turn offered skills, openscript_gen or flow_gen carries the
     skills section of the prompt, as an API turn does
     (`builder.skill_prompt_sections`).
@@ -1318,7 +1322,7 @@ OpenAlgo's MCP server for engines, and the only tool surface an engine has.
   most one order request may be pending per turn; a second gets "Wait for the
   trader to answer the order already waiting".
 - **Approval is enforced here.** For any tool in `MUTATING_TOOLS`, for
-  `request_mcp_action`, and for `routine_code` and `routine_resume`, the host
+  `request_mcp_action`, and for `routine_code`, `routine_resume` and `routine_delete`, the host
   opens an `engine_request` and parks the call.
   Only on allow is the toolkit method run, which then writes the attempt row,
   runs `RiskGuard`, calls the service and writes the result row. The CLI's own
@@ -1354,6 +1358,7 @@ section is bookkeeping only (`CLAUDE.md:535`).
   | client gone (`GeneratorExit` in `_pump`) | `disconnect` |
   | turn ended | `turn_end` |
   | server stopping (`utils.shutdown`) | `turn_end` |
+  | the turn showed the trader questions (`ask_trader`) while it waited | `asked` |
 
   A deny reaches the engine as a tool result saying why, so it can tell the
   trader instead of retrying.
@@ -1382,7 +1387,8 @@ section is bookkeeping only (`CLAUDE.md:535`).
     `routine_code` shows the whole code as it would be saved, its kind,
     schedule, time limit and orders line, `routine_resume` shows the routine
     as stored, with its kind, schedule, an AI routine's task and the orders
-    it places, and the three saves show the whole source or workflow exactly
+    it places, `routine_delete` shows the routine as stored and its bot's
+    name, and the three saves show the whole source or workflow exactly
     as it would be written, as the API card does. A tool that asks for
     confirmation and has no view there is not offered to an engine.
     - The code card's `orders` line says what saving does to Places orders,
@@ -2084,7 +2090,7 @@ Both new frames follow the wire rule: every field on every frame
 | type | fields |
 | --- | --- |
 | `engine_request` | `run_id, request_id, kind (order, connector or confirmation), tool, server, args, summary, missing, expires_at` |
-| `engine_request_resolved` | `run_id, request_id, decision (allow or deny), source (user, timeout, disconnect or turn_end)` |
+| `engine_request_resolved` | `run_id, request_id, decision (allow or deny), source (user, routine, timeout, disconnect, turn_end or asked)` |
 
 Neither ends the stream, unlike `confirm`. `usage.billing` gains `"engine"`.
 Both frames are recorded in `ag_message.notices` by `_TurnRecorder`.

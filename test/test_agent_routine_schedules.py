@@ -411,7 +411,8 @@ class TestDailyLimit:
         routines.run_due(starter, tomorrow + timedelta(minutes=1))
 
         assert len(starter.asked) == 1
-        assert [line["kind"] for line in inbox()] == ["failed", "failed"]
+        [told] = inbox()
+        assert (told["kind"], told["text"]) == ("failed", routine_limits.notice(1))
         assert run_rows(routine)[0]["outcome"] == routine_limits.reason(1)
 
     def test_run_now_is_neither_held_back_nor_counted(self) -> None:

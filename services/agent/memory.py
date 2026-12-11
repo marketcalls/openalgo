@@ -52,6 +52,7 @@ _DATED = re.compile(rf"^- (?:~~)?({_DAY}){re.escape(_SEP)}")
 _STRUCK = re.compile(rf"^- ~~.*~~{re.escape(_SEP)}superseded {_DAY}\s*$")
 _UNTIL = re.compile(rf"{re.escape(_SEP)}until ({_DAY})\s*$")
 _HEX_SECRET = re.compile(r"\b[0-9a-fA-F]{32,}\b")
+_SOURCES = ('from chat "', 'imported from "')
 
 RULES = prompts.PromptSection(
     key=RULES_KEY,
@@ -142,6 +143,11 @@ def entry_line(
     return _SEP.join(parts)
 
 
+def imported_source(where: str) -> str:
+    """The source field of an entry brought from elsewhere."""
+    return f'imported from "{clean(where)[:80]}"'
+
+
 def _fact(line: str) -> str:
     """The words of an entry, without its date, source and tails."""
     body = line[2:].strip()
@@ -150,7 +156,7 @@ def _fact(line: str) -> str:
     fields = body.split(_SEP)
     if fields and re.fullmatch(_DAY, fields[0]):
         fields = fields[1:]
-    if fields and (fields[0].startswith('from chat "') or fields[0] == NOTICED):
+    if fields and (fields[0].startswith(_SOURCES) or fields[0] == NOTICED):
         fields = fields[1:]
     while len(fields) > 1 and re.match(rf"^(until|superseded|moved) {_DAY}$", fields[-1]):
         fields = fields[:-1]
@@ -162,6 +168,16 @@ def _same_fact(left: str, right: str) -> bool:
         return " ".join(text.split()).rstrip(".")
 
     return norm(left) == norm(right)
+
+
+def fact_of(line: str) -> str:
+    """The words of an entry, without its date, source and tails; a line that is no entry, whole."""
+    return _fact(line) if is_entry(line) else line.strip()
+
+
+def same_fact(left: str, right: str) -> bool:
+    """Whether two facts say the same, apart from spacing and a closing full stop."""
+    return _same_fact(left, right)
 
 
 def visible(notes: str, today: date) -> str:

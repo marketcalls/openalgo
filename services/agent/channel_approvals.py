@@ -1,7 +1,10 @@
-"""Calls waiting on the trader's approval, offered as buttons in a paired chat app.
+"""What waits on the trader in a paired chat app: calls to approve, and a report's question.
 
 Each waiting call is held under a random token that its buttons carry. A press
 is taken once, and only for the trader the call belongs to.
+
+A routine's report that asks, sent to a chat app, is held for that app's next
+message from the trader, which answers it in the chat the report is in.
 """
 
 from __future__ import annotations
@@ -12,6 +15,8 @@ from dataclasses import dataclass
 
 LIFE_SECONDS = 24 * 3600.0
 LIMIT = 64
+#: How long the next message in a chat app answers a report's question sent there.
+QUESTION_LIFE_SECONDS = 30 * 60.0
 TOKEN_BYTES = 9
 
 
@@ -52,6 +57,15 @@ def hold(waiting: Waiting, now: float | None = None) -> str:
     return token
 
 
+def peek(token: str, user_id: str, now: float | None = None) -> Waiting | None:
+    """The call a press would answer, left held, and only for its own trader; None otherwise."""
+    now = time.monotonic() if now is None else now
+    entry = _held.get(token)
+    if entry is None or entry[0].user_id != user_id or now - entry[1] >= LIFE_SECONDS:
+        return None
+    return entry[0]
+
+
 def take(token: str, user_id: str, now: float | None = None) -> Waiting | None:
     """The call a press answers, once, and only for its own trader; None otherwise."""
     now = time.monotonic() if now is None else now
@@ -64,5 +78,37 @@ def take(token: str, user_id: str, now: float | None = None) -> Waiting | None:
     return waiting if now - held_at < LIFE_SECONDS else None
 
 
+_questions: dict[tuple[str, str], tuple[str, float]] = {}
+
+
+def hold_question(kind: str, user_id: str, request_id: str, now: float | None = None) -> None:
+    """Let the trader's next message in chat app ``kind`` answer the question of ``request_id``.
+
+    A newer question replaces the one held before it.
+    """
+    _questions[(kind, user_id)] = (request_id, time.monotonic() if now is None else now)
+
+
+def take_question(kind: str, user_id: str, now: float | None = None) -> str | None:
+    """The request whose question this message answers, once; None when none is held."""
+    entry = _questions.pop((kind, user_id), None)
+    if entry is None:
+        return None
+    request_id, held_at = entry
+    now = time.monotonic() if now is None else now
+    return request_id if now - held_at < QUESTION_LIFE_SECONDS else None
+
+
+def is_held(token: str) -> bool:
+    """Whether a press of ``token`` would still answer its call."""
+    return token in _held
+
+
+def give_back(token: str, waiting: Waiting, now: float | None = None) -> None:
+    """Hold ``waiting`` under its token again, after a press that failed for a passing reason."""
+    _held[token] = (waiting, time.monotonic() if now is None else now)
+
+
 def _reset_for_tests() -> None:
     _held.clear()
+    _questions.clear()

@@ -15,6 +15,7 @@ const ORDER: JournalCall = {
   conversation_id: 12,
   chat: 'Morning plan',
   chat_deleted: false,
+  imported: false,
 }
 
 function journal(fields: Partial<BotJournal> = {}): BotJournal {
@@ -146,6 +147,20 @@ describe('the journal', () => {
       'href',
       '/agent/c/12'
     )
+  })
+
+  it('marks an entry brought with an agent file, beside an own entry of the same id', async () => {
+    state.days.today = journal({
+      next: null,
+      calls: [ORDER, { ...ORDER, conversation_id: null, chat: 'Old desk', imported: true }],
+    })
+    renderJournal()
+
+    expect(
+      await screen.findByText(/Imported, from the chat Old desk, order 2512040001/)
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Morning plan' })).toBeInTheDocument()
+    expect(screen.getAllByText('place_order')).toHaveLength(2)
   })
 
   it('says when a day is empty', async () => {

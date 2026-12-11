@@ -9,20 +9,14 @@ from typing import Any
 
 import httpx
 import pytest
-import test_agent_bot_reports as report_tests
 import test_agent_bots as bot_tests
 import test_agent_inbox as inbox_tests
 
-from services.agent import chat_markdown, inbox, telegram_chat, whatsapp_chat
-from services.alerts.formatting import BOT_REPORT, build_message
-from services.telegram_alert_service import render_report
-from services.whatsapp_alert_service import WhatsAppAlertService
+from services.agent import chat_markdown, report_delivery, telegram_chat, whatsapp_chat
 
 USER = bot_tests.USER
 PAIRED_AT = datetime(2026, 12, 8, 9, 0)
-AT = datetime(2026, 12, 9, 15, 45, 0)
-store = report_tests.store
-reports = report_tests.reports
+store = inbox_tests.store
 
 QUOTES = """The market has closed for the day, so these are today's final figures.
 
@@ -554,55 +548,16 @@ class TestApprovalOffers:
         assert telegram("<b>5 < 6</b> & [a]") == [{"chat_id": "42", "text": "<b>5 < 6</b> & [a]"}]
 
 
-class TestBotReports:
-    def test_a_report_carries_the_answer_laid_out_as_plain_lines(self, reports: list[Any]) -> None:
-        inbox.turn_ended(
-            USER,
-            inbox_tests.conversation(),
-            "routine",
-            "[Routine] Funds",
-            paused=False,
-            answer=FUNDS,
-        )
+class TestRoutineResultsSentOn:
+    def test_a_report_goes_out_laid_out_as_plain_lines_under_its_caption(self) -> None:
+        message = report_delivery.message("Funds, 15:45 IST", FUNDS, 4000)
 
-        (sent,) = reports
-        assert sent.text == FUNDS_ON_TELEGRAM
-        (row,) = inbox_tests.lines()
-        assert "\n" not in row["text"]
+        assert message == f"Funds, 15:45 IST\n\n{FUNDS_ON_TELEGRAM}"
 
-    def test_a_long_report_is_cut_between_rows_and_says_where_the_rest_is(
-        self, reports: list[Any]
-    ) -> None:
-        inbox.turn_ended(
-            USER,
-            inbox_tests.conversation(),
-            "watch",
-            "[Watch] Chain",
-            paused=True,
-            answer=QUOTES * 3,
-        )
+    def test_a_long_report_is_cut_between_rows_and_says_where_the_rest_is(self) -> None:
+        message = report_delivery.message("Chain, 15:45 IST", QUOTES * 3, 700)
 
-        (sent,) = reports
-        *answer, cut, waits = sent.text.split("\n\n")
-        assert (cut, waits) == (inbox.REPORT_CUT, inbox.WAITS)
-        assert len("\n\n".join(answer)) <= inbox.PREVIEW_CHARS
-        assert answer[:3] == QUOTES_ON_TELEGRAM.split("\n\n")[:3]
-
-    def test_the_alert_shows_a_laid_out_answer_under_its_label(self) -> None:
-        report = {
-            "bot": "Funds desk",
-            "kind": "result",
-            "origin": "routine",
-            "subject": "Funds",
-            "text": FUNDS_ON_TELEGRAM,
-        }
-
-        message = build_message(BOT_REPORT, report, {}, now=AT)
-
-        assert WhatsAppAlertService.render(message) == (
-            "*Bot Report*\nBot: Funds desk\nFrom: Routine\nAsked: Funds\nAnswer:\n"
-            f"{FUNDS_ON_TELEGRAM}\nTime: 15:45:00"
-        )
-        assert "\nAnswer:\nYour live account funds:\n\nAmount (₹)\nAvailable cash: 524.29\n" in (
-            render_report(message)
-        )
+        caption, *answer, rest = message.split("\n\n")
+        assert (caption, rest) == ("Chain, 15:45 IST", report_delivery.REST_IN_OPENALGO)
+        assert len(message) <= 700
+        assert answer[:2] == QUOTES_ON_TELEGRAM.split("\n\n")[:2]

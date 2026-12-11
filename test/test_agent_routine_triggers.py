@@ -291,11 +291,14 @@ class TestWebhookCalls:
             == (404, {"status": "error", "message": routine_calls.UNKNOWN_ADDRESS})
         )
 
-    def test_a_paused_routine_refuses_its_calls(self, routes: Any) -> None:
+    def test_a_paused_routine_says_so_and_runs_nothing(self, routes: Any) -> None:
         routine, token = made("webhook")
         agent_db.update_routine(routine, USER, {"enabled": False})
 
-        assert post(routes, token, {"a": 1})[0] == 409
+        assert post(routes, token, {"a": 1}) == (
+            409,
+            {"status": "paused", "message": routine_calls.PAUSED},
+        )
         assert runs(routine) == []
 
     def test_a_call_sent_again_runs_once(self, routes: Any) -> None:

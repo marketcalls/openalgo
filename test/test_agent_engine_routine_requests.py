@@ -1,7 +1,8 @@
-"""A routine's code and its resume, asked for on an engine: one card, and exactly what it shows runs.
+"""A routine's code, its resume and its delete, asked for on an engine: one card, and exactly
+what it shows runs.
 
 The routines toolkit runs through the real bridge host and its child over
-stdio, over a scratch database. ``routine_code`` and ``routine_resume`` are
+stdio, over a scratch database. ``routine_code``, ``routine_resume`` and ``routine_delete`` are
 parked as ``confirmation`` requests whose card shows what the API-model card
 shows, and run only on the trader's allow, and only while the call and the
 routine still read as the card showed them.
@@ -461,6 +462,40 @@ class TestRoutineResume:
 
         assert result["isError"] is True and CHANGED in _text(result)
         assert kinds_tests.stored_routine(routine_id)["enabled"] is False
+
+
+class TestRoutineDelete:
+    def test_a_delete_shows_the_routine_and_deletes_it_only_on_approval(
+        self, mounted: Any, chat: int
+    ) -> None:
+        session, client = mounted
+        routine_id = kinds_tests.made("code", code="print(1)\n")
+        call = _send(client, "routine_delete", {"routine": routine_id})
+        frame = _opened(session)
+
+        shown, unshown = routine_tools.delete_arguments({"routine": routine_id}, chat)
+        assert unshown == [] and frame.args == shown
+        assert frame.kind == "confirmation" and frame.tool == "routine_delete"
+        assert frame.summary == f"Delete routine #{routine_id}: Desk."
+        assert _still_waiting(client, call)
+        assert agent_db.get_routine(routine_id, USER) is not None
+
+        approvals.answer("run-1", frame.request_id, user_id=USER, allow=True)
+        result = _result(client, call)
+
+        assert result["isError"] is False
+        assert agent_db.get_routine(routine_id, USER) is None
+
+    def test_a_denied_delete_keeps_the_routine(self, mounted: Any) -> None:
+        session, client = mounted
+        routine_id = kinds_tests.made("code", code="print(1)\n")
+        call = _send(client, "routine_delete", {"routine": routine_id})
+        frame = _opened(session)
+
+        approvals.answer("run-1", frame.request_id, user_id=USER, allow=False)
+        _result(client, call)
+
+        assert agent_db.get_routine(routine_id, USER) is not None
 
 
 class TestRoutineManage:
