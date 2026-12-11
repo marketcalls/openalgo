@@ -34,7 +34,15 @@ from datetime import UTC, datetime
 from typing import Any
 
 from database import agent_db
-from services.agent import events, inbox, routine_code, routine_kinds, routine_limits, routines
+from services.agent import (
+    bots,
+    events,
+    inbox,
+    routine_code,
+    routine_kinds,
+    routine_limits,
+    routines,
+)
 from services.agent import routine_schedule as schedules
 from services.agent.journal import DAY_ZONE as IST
 from services.agent.prompts import wrap_tool_result
@@ -54,6 +62,17 @@ ONLY_CODE = (
     "change those with routine_manage."
 )
 ACTIONS = ("list", "create", "change", "pause", "resume", "delete")
+OTHER_BOTS_NOTE = (
+    "Another bot's routine can be paused, resumed or deleted from here, never changed."
+)
+OTHER_BOTS_CHANGE = (
+    "Routine #{number} is {bot}'s: from this chat it can only be paused, resumed or "
+    "deleted. Change it on the Automations page or in a chat with {bot}."
+)
+OTHER_BOTS_TRADING = (
+    "Routine #{number} is {bot}'s and places orders on its own, so only the trader "
+    "resumes it: on the Automations page, or in a chat with {bot}."
+)
 KIND_WORDS = {"ai": "", "code": ", runs code", "check": ", checks first"}
 SHOWN_TEXT_CHARS = routines.TASK_CHARS
 CARD_CHANGED = (
@@ -104,7 +123,13 @@ def approved_cards(cards: Iterable[tuple[str, Mapping[str, Any]]]) -> Iterator[N
 
 
 class RoutinesToolkit(OpenAlgoToolkit):
-    """Make, change, pause and delete the routines of the bot this chat runs as."""
+    """Make, change, pause and delete the routines of the bot this chat runs as.
+
+    SECURITY: another bot's routines are listed, paused, resumed and deleted
+    from here, never made, changed or given code, and one that places orders
+    on its own is never resumed from here, so a bot never widens what another
+    bot may do.
+    """
 
     def __init__(self, context: ToolContext) -> None:
         self.bot_id = context.bot_id
@@ -170,7 +195,8 @@ class RoutinesToolkit(OpenAlgoToolkit):
         of mine is rejected, tell me why"). Each run is a new chat of yours that starts
         with the task. Only on the trader's own request in this chat. A routine started
         by a webhook (TradingView, Chartink and the like) is made on the Automations page,
-        never here.
+        never here. list shows every bot's routines; another bot's can be paused,
+        resumed or deleted, never changed.
 
         Pick what runs. An AI routine (this tool) is a turn of yours each run: for
         judgement, reading the news, web research. To watch something, a check
@@ -349,12 +375,36 @@ class RoutinesToolkit(OpenAlgoToolkit):
         return self._reply(text, CODE_TOOL)
 
     def _list(self) -> str:
-        found = agent_db.list_routines(str(self.user_id), self.bot_id)
+        found = agent_db.list_user_routines(str(self.user_id))
         if found is None:
             return self._reply("Could not read the routines.")
         if not found:
             return self._reply("You have no routines.")
-        return self._reply("\n".join(self._line(routine) for routine in found))
+        names = self._bot_names()
+        lines: list[str] = []
+        for bot_id, listed in _by_bot(found, self.bot_id):
+            name = names.get(bot_id, "A removed bot")
+            lines.append(f"{name} (this chat's bot):" if bot_id == self.bot_id else f"{name}'s:")
+            lines.extend(self._line(routine) for routine in listed)
+        if any(routine["bot_id"] != self.bot_id for routine in found):
+            lines.append(OTHER_BOTS_NOTE)
+        return self._reply("\n".join(lines))
+
+    def _bot_names(self) -> dict[int | None, str]:
+        names: dict[int | None, str] = {None: bots.builtin_name()}
+        names.update({bot["id"]: bot["name"] for bot in agent_db.list_bots(str(self.user_id))})
+        return names
+
+    def _other_bots_refusal(
+        self, action: str, number: int, stored: Mapping[str, Any], asked: _Asked, tool: str
+    ) -> str:
+        """Why a call may not touch another bot's routine; empty when it may."""
+        bot = self._bot_names().get(stored["bot_id"], "another bot")
+        if action == "resume" and routines.places_orders_unasked(stored):
+            return self._reply(OTHER_BOTS_TRADING.format(number=number, bot=bot), tool)
+        if tool != TOOL or action not in ("pause", "resume", "delete") or asked.changes():
+            return self._reply(OTHER_BOTS_CHANGE.format(number=number, bot=bot), tool)
+        return ""
 
     def _with_search_words(self, values: dict[str, Any]) -> dict[str, Any]:
         return routines.with_search_words(
@@ -405,8 +455,12 @@ class RoutinesToolkit(OpenAlgoToolkit):
         self, action: str, number: int, asked: _Asked, *, tool: str = TOOL, approved: bool = False
     ) -> str:
         owned = agent_db.get_routine(number, str(self.user_id)) if number else None
-        if owned is None or owned["bot_id"] != self.bot_id:
+        if owned is None:
             return self._reply(f"No routine #{number} of yours. List them first.", tool)
+        if owned["bot_id"] != self.bot_id:
+            refused = self._other_bots_refusal(action, number, owned, asked, tool)
+            if refused:
+                return refused
         card = _resume_card(number, owned)
         if tool == RESUME_TOOL:
             _check_approved(RESUME_TOOL, *card)
@@ -449,6 +503,16 @@ class RoutinesToolkit(OpenAlgoToolkit):
                 tool,
             )
         return self._reply(f"Now {self._line(changed)}.{self._when(changed)}", tool)
+
+
+def _by_bot(
+    found: Sequence[dict[str, Any]], first: int | None
+) -> list[tuple[int | None, list[dict[str, Any]]]]:
+    """``found`` grouped by bot, the bot ``first`` leading and the rest as they come."""
+    groups: dict[int | None, list[dict[str, Any]]] = {}
+    for routine in found:
+        groups.setdefault(routine["bot_id"], []).append(routine)
+    return sorted(groups.items(), key=lambda group: group[0] != first)
 
 
 def _ist(moment: datetime) -> str:

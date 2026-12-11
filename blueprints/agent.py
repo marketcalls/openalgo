@@ -3977,6 +3977,23 @@ def _routine_bot(username: str, bot_ref: str):
     return int(bot_ref), None
 
 
+ALL_BOTS = "all"
+
+
+def _listed_routines(username: str, bot_ref: str):
+    """``(routines, error_response)`` for a listing route: one bot's, or every bot's for ``all``."""
+    if bot_ref == ALL_BOTS:
+        found = agent_db.list_user_routines(username)
+    else:
+        bot_id, error = _routine_bot(username, bot_ref)
+        if error:
+            return None, error
+        found = agent_db.list_routines(username, bot_id)
+    if found is None:
+        return None, _error("Could not read the routines. Reload the page to try again.", 500)
+    return found, None
+
+
 def _utc_iso(moment: datetime) -> str:
     return moment.replace(tzinfo=UTC).isoformat()
 
@@ -4053,17 +4070,14 @@ def preview_routine_schedule():
 @check_session_validity
 @_api_limit
 def list_bot_routines(bot_ref: str):
-    """A bot's routines, ``builtin`` for the built-in bot's."""
+    """A bot's routines, ``builtin`` for the built-in bot's and ``all`` for every bot's."""
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
-    bot_id, error = _routine_bot(username, bot_ref)
+    found, error = _listed_routines(username, bot_ref)
     if error:
         return error
-    found = agent_db.list_routines(username, bot_id)
-    if found is None:
-        return _error("Could not read the routines", 500)
-    return _ok({"data": [_routine_view(routine, username) for routine in found]})
+    return _ok({"data": [_routine_view(routine, username) for routine in found or []]})
 
 
 @agent_bp.route("/api/routines/send-to", methods=["GET"])
@@ -4158,11 +4172,12 @@ def undo_routine_change(routine_id: int):
 @check_session_validity
 @_api_limit
 def bot_routines_calendar(bot_ref: str):
-    """Where a bot's scheduled routines fall on up to seven IST days: ``?start=YYYY-MM-DD&days=7``."""
+    """Where a bot's scheduled routines, or every bot's for ``all``, fall on up to seven IST
+    days: ``?start=YYYY-MM-DD&days=7``."""
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
-    bot_id, error = _routine_bot(username, bot_ref)
+    found, error = _listed_routines(username, bot_ref)
     if error:
         return error
     now = routines.utcnow()
@@ -4172,10 +4187,7 @@ def bot_routines_calendar(bot_ref: str):
         )
     except routine_calendar.CalendarRefusal as refusal:
         return _error(str(refusal), 400)
-    found = agent_db.list_routines(username, bot_id)
-    if found is None:
-        return _error("Could not read the routines", 500)
-    days_found = routine_calendar.days_ahead(found, start, days, now)
+    days_found = routine_calendar.days_ahead(found or [], start, days, now)
     return _ok({"data": [day.to_dict() for day in days_found]})
 
 

@@ -3776,7 +3776,14 @@ A bot does a task on a schedule, each run in a new chat of its own
   message stores them, so an approval resumes with the same words.
 - **The tool**: `routine_manage(action, routine, name, task, when, event,
   ai_runs_per_day, watch_url)` makes, changes, pauses, resumes, lists and deletes
-  the routines of the bot the chat runs as, at the trader's request in a chat;
+  the routines of the bot the chat runs as, at the trader's request in a chat.
+  `list` shows every bot's routines, the chat's own bot first and each group
+  under its bot's name, and another bot's routine can be paused, resumed or
+  deleted from here too. SECURITY: another bot's routine is never made,
+  changed or given code from here, and one that places orders on its own is
+  never resumed from here (`OTHER_BOTS_TRADING`: the trader resumes it on the
+  Automations page or in a chat with its bot), so a bot never widens what
+  another bot may do;
   `watch_url` makes a page watch (see **What a routine runs**), and
   `routine_code` saves Python.
   `when` is the schedule in words or cron (`every minute from 9:15 to 15:30 on
@@ -3786,13 +3793,20 @@ A bot does a task on a schedule, each run in a new chat of its own
   says the rule, the next three times and, when the schedule comes due more
   often in a day than the limit allows, that the rest are skipped. It makes
   scheduled and event routines, never a webhook routine.
-- **The Automations page** (`/agent/automations/<id or builtin>`, one bot at a
-  time, opened from the chat sidebar or the Automations row in the bot
-  panel's details, which says how many are on) lists a bot's schedules,
-  webhooks and events: each one's rule in words, its state (on, paused,
-  waiting to start, needs you after three failures, or done) and its next
-  time, and a switch beside it; a done one-time routine has no switch, and
-  the server's reason for refusing a switch shows beside it. A switch holds
+- **The Automations page** (`/agent/automations/<all, builtin or id>`) opens
+  on All bots from the chat sidebar (`/agent/automations` with no bot reads
+  as `all`, and an old `builtin` or id link still opens that bot): every
+  routine of the trader, read from `GET /bots/all/routines`, grouped under
+  its bot's name and mascot in the sidebar's order. The bot list narrows it
+  to one bot, and the Automations row in the bot panel's details, which says
+  how many are on, opens its own bot. New automation on All bots asks which
+  bot it is for. A bot with none says which other bots have some ("mossbot
+  has 1 automation"), each opening that bot. Each row shows the rule in words,
+  its state (on, paused, waiting to start, needs you after three failures,
+  or done) and its next time, a switch, and a menu of Run now (Test run for a
+  webhook or event routine), Pause or Resume, Edit and Delete, which asks
+  first as the card does; a done one-time routine has no switch and no Pause,
+  and the server's reason for refusing a switch shows beside it. A switch holds
   what was asked, and is off, until its own change lands, and Pause on the
   card the same. Opening one shows its card: the rule and the next three
   runs from the listing's `next_runs` (as the clock will start them: no more
@@ -3803,7 +3817,7 @@ A bot does a task on a schedule, each run in a new chat of its own
   webhook address or event, its instructions, its recent runs with a link to
   each chat, and Run now (Test run for a webhook or event routine), Pause or
   Resume, Edit, Undo and Delete. A Calendar view shows the week's runs from
-  `GET /bots/<id>/routines/calendar`: each run as a mark at its time, a day
+  `GET /bots/<all, builtin or id>/routines/calendar`: each run as a mark at its time, a day
   with many runs as one band from its first to its last, and the runs past
   the daily AI-run limit as a muted band labelled skipped (today, every run
   after the limit was reached). Each mark's name says its routine, day and
@@ -3940,7 +3954,7 @@ A routine's `trigger`, set when it is made, is `schedule`, `webhook` or `event`
 
 | method | path | purpose |
 | --- | --- | --- |
-| GET | `/bots/<id or builtin>/routines` | a bot's routines, each with `trigger`, `described`, `next_at` and `next_runs` (up to three runs as the clock will start them; for a paused one, if turned on), `ai_runs_per_day`, `ai_runs_today`, `runs_left`, `runs_per_day`, `done`, `waiting`, `undo` (the fields an undo puts back, or null), `last_run` and `has_address` |
+| GET | `/bots/<id, builtin or all>/routines` | a bot's routines, or every bot's for `all`, each with `bot_id`, `trigger`, `described`, `next_at` and `next_runs` (up to three runs as the clock will start them; for a paused one, if turned on), `ai_runs_per_day`, `ai_runs_today`, `runs_left`, `runs_per_day`, `done`, `waiting`, `undo` (the fields an undo puts back, or null), `last_run` and `has_address` |
 | POST | `/bots/<id or builtin>/routines` | make one: `{name, task, trigger?, schedule or event, enabled?, options?, ai_runs_per_day?, kind?, code?, check?, time_limit?, confirm_code?}`, the schedule as fields, as words, or `{text, trading_days?, repeat?}`; 400 with the reason (a syntax error with its line); a webhook routine's answer carries its `address`, the one time it is shown |
 | POST | `/routines/preview` | `{schedule}`, in words or as fields: its stored form, `described`, the `next` three times and `runs_per_day`; 400 with what is accepted; saves nothing |
 | PATCH | `/routines/<id>` | change any of those fields but `trigger` and `kind`; new code turns Places orders off unless `confirm_code` is that code; 404 for another trader's |
@@ -3949,7 +3963,7 @@ A routine's `trigger`, set when it is made, is `schedule`, `webhook` or `event`
 | POST | `/routines/<id>/run` | start a run now; the run, with its chat; 409 while its previous run still answers, 429 when every stream is busy |
 | GET | `/routines/<id>/runs` | its newest runs, newest first, each with its `source`, `ai`, `output`, `errors`, `duration_ms` and `orders` |
 | POST | `/routines/<id>/undo` | put back the fields the last change from the page replaced; the routine; 409 with the reason when there is nothing to undo, the clock finished it since, it changed since, or its earlier time has passed |
-| GET | `/bots/<id or builtin>/routines/calendar?start=YYYY-MM-DD&days=1..7` | each enabled scheduled routine's runs per IST day in that span from now on: up to 24 `times` of the runs that start, their `count` and `last`, and the times past its daily AI-run limit as `skipped` with `skipped_from` and `skipped_until` (today's room is the limit less the runs already counted; skipped times do not count down a repeat); 400 for a span past seven days or more than a year away |
+| GET | `/bots/<id, builtin or all>/routines/calendar?start=YYYY-MM-DD&days=1..7` | each enabled scheduled routine's, every bot's for `all`, runs per IST day in that span from now on: up to 24 `times` of the runs that start, their `count` and `last`, and the times past its daily AI-run limit as `skipped` with `skipped_from` and `skipped_until` (today's room is the limit less the runs already counted; skipped times do not count down a repeat); 400 for a span past seven days or more than a year away |
 | POST | `/agent/webhook/<token>` | public, outside `/agent/api`: a call to a webhook routine |
 
 ### What a routine runs

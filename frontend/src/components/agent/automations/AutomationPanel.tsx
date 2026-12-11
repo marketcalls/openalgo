@@ -12,7 +12,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
-import { Button, buttonVariants } from '@/components/ui/button'
+import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
@@ -41,7 +41,7 @@ import {
 import { reachedLimit, useRoutineRuns } from '@/lib/agent/routines'
 import { cn } from '@/lib/utils'
 import { CopyButton } from '../config/CopyButton'
-import { GroupHeading, StatusMark } from './parts'
+import { DeleteAutomationDialog, GroupHeading, StatusMark } from './parts'
 
 const RUNS_SHOWN = 10
 const DEFAULT_TIME_LIMIT = 60
@@ -491,25 +491,12 @@ function Actions(props: AutomationPanelProps & { state: ReturnType<typeof stateO
         <Trash2 aria-hidden />
         Delete
       </Button>
-      <AlertDialog open={deleting} onOpenChange={setDeleting}>
-        <AlertDialogContent role="alertdialog">
-          <AlertDialogHeader>
-            <AlertDialogTitle>{`Delete ${routine.name}?`}</AlertDialogTitle>
-            <AlertDialogDescription>
-              It stops running, and its run history goes with it. The chats its runs opened stay.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep it</AlertDialogCancel>
-            <AlertDialogAction
-              className={buttonVariants({ variant: 'destructive' })}
-              onClick={props.onDelete}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <DeleteAutomationDialog
+        routine={routine}
+        open={deleting}
+        onOpenChange={setDeleting}
+        onDelete={props.onDelete}
+      />
     </div>
   )
 }

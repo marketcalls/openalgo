@@ -2271,9 +2271,12 @@ export interface RoutineValues {
 /** A bot named in a routine route: its id, or `builtin`. */
 export type RoutineBotRef = number | 'builtin'
 
-export async function listRoutines(bot: RoutineBotRef): Promise<Routine[]> {
+/** Whose routines a listing reads: one bot's, or `all` for every bot's. */
+export type RoutineScope = RoutineBotRef | 'all'
+
+export async function listRoutines(scope: RoutineScope): Promise<Routine[]> {
   const response = await webClient.get<{ data: Routine[] }>(
-    `${AGENT_API_BASE}/bots/${bot}/routines`
+    `${AGENT_API_BASE}/bots/${scope}/routines`
   )
   return response.data.data ?? []
 }
@@ -2341,12 +2344,12 @@ export async function listRoutineRuns(id: number): Promise<RoutineRun[]> {
 
 /** Where a bot's scheduled routines fall on `days` IST days from `start`, `YYYY-MM-DD`. */
 export async function routineCalendar(
-  bot: RoutineBotRef,
+  scope: RoutineScope,
   start: string,
   days: number
 ): Promise<RoutineCalendarDay[]> {
   const response = await webClient.get<{ data: RoutineCalendarDay[] }>(
-    `${AGENT_API_BASE}/bots/${bot}/routines/calendar`,
+    `${AGENT_API_BASE}/bots/${scope}/routines/calendar`,
     { params: { start, days } }
   )
   return response.data.data ?? []
@@ -2807,10 +2810,10 @@ export const agentQueryKeys = {
   reportChannels: () => [...agentQueryKeys.all, 'report-channels'] as const,
   channels: () => [...agentQueryKeys.all, 'channels'] as const,
   routines: () => [...agentQueryKeys.all, 'routines'] as const,
-  botRoutines: (bot: RoutineBotRef) => [...agentQueryKeys.routines(), bot] as const,
+  botRoutines: (scope: RoutineScope) => [...agentQueryKeys.routines(), scope] as const,
   routineRuns: (id: number) => [...agentQueryKeys.routines(), 'runs', id] as const,
-  routineCalendar: (bot: RoutineBotRef, start: string, days: number) =>
-    [...agentQueryKeys.routines(), 'calendar', bot, start, days] as const,
+  routineCalendar: (scope: RoutineScope, start: string, days: number) =>
+    [...agentQueryKeys.routines(), 'calendar', scope, start, days] as const,
   schedulePreview: (schedule: string) =>
     [...agentQueryKeys.all, 'schedule-preview', schedule] as const,
 }

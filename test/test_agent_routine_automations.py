@@ -556,6 +556,47 @@ class TestCalendar:
     def test_a_bot_that_is_not_yours_has_no_calendar(self, routes: Any) -> None:
         assert calendar(routes, bot="999")[0] == 404
 
+    def test_every_bot_s_week_shows_on_one_calendar(self, routes: Any) -> None:
+        bot = bot_tests.new_bot()
+        builtin = made(TRADING_DAYS_0920)
+        theirs = made(TRADING_DAYS_0920, bot_id=bot["id"])
+        made(TRADING_DAYS_0920, user=OTHER)
+
+        status, body = calendar(routes, bot="all")
+
+        assert status == 200, body
+        assert {day["routine_id"] for day in body["data"]} == {builtin, theirs}
+        assert {day["routine_id"] for day in calendar(routes)[1]["data"]} == {builtin}
+
+
+@pytest.mark.usefixtures("store")
+class TestEveryBot:
+    def test_every_bot_s_routines_are_listed_with_their_bot(self, routes: Any) -> None:
+        bot = bot_tests.new_bot()
+        builtin = made()
+        theirs = made(bot_id=bot["id"])
+        made(user=OTHER)
+
+        status, body = bot_tests.call(routes, "get", "/bots/all/routines")
+
+        assert status == 200, body
+        assert [(view["id"], view["bot_id"]) for view in body["data"]] == [
+            (builtin, None),
+            (theirs, bot["id"]),
+        ]
+        assert all("next_runs" in view and "last_run" in view for view in body["data"])
+
+    def test_a_routine_is_never_made_for_every_bot(self, routes: Any) -> None:
+        status, _body = bot_tests.call(
+            routes,
+            "post",
+            "/bots/all/routines",
+            {"name": "x", "task": "y", "schedule": {"kind": "daily", "at": "09:20"}},
+        )
+
+        assert status == 404
+        assert agent_db.list_user_routines(USER) == []
+
 
 @pytest.fixture(params=[False, True], ids=["asks", "trades-alone"])
 def trades(request: pytest.FixtureRequest) -> dict[str, Any]:

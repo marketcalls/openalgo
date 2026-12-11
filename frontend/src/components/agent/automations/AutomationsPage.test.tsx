@@ -8,6 +8,7 @@ import type {
   RoutineRun,
   RoutineSchedule,
   RoutineScheduleWords,
+  RoutineScope,
   RoutineValues,
 } from '@/api/agent'
 import {
@@ -21,6 +22,9 @@ import { AutomationsPage } from './AutomationsPage'
 
 const server = vi.hoisted(() => ({
   routines: [] as Routine[],
+  /** Each scope's own listing when set; else every scope lists `routines`. */
+  byScope: null as ((scope: RoutineScope) => Routine[]) | null,
+  created: [] as Array<[RoutineBotRef, RoutineValues]>,
   listRefuse: null as string | null,
   updated: [] as Array<[number, RoutineValues]>,
   updateRefuse: null as string | null,
@@ -36,9 +40,13 @@ const server = vi.hoisted(() => ({
 
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
-  listRoutines: async () => {
+  listRoutines: async (scope: RoutineScope) => {
     if (server.listRefuse) throw new Error(server.listRefuse)
-    return server.routines
+    return server.byScope ? server.byScope(scope) : server.routines
+  },
+  createRoutine: async (bot: RoutineBotRef, values: RoutineValues) => {
+    server.created.push([bot, values])
+    return routine(99, { bot_id: bot === 'builtin' ? null : bot })
   },
   updateRoutine: async (id: number, values: RoutineValues) => {
     if (server.updateRefuse) throw new Error(server.updateRefuse)
@@ -83,6 +91,8 @@ function renderPage(onOpenChat = vi.fn()) {
 
 beforeEach(() => {
   server.routines = []
+  server.byScope = null
+  server.created = []
   server.listRefuse = null
   server.updated = []
   server.updateRefuse = null
@@ -472,5 +482,166 @@ describe('AutomationsPage', () => {
     expect(
       screen.queryByRole('button', { name: /^Tape, \w+ \d+ \w+, \d+ runs from .* to [^,]*$/ })
     ).toBeNull()
+  })
+})
+
+const EVERY_BOT = [
+  { ref: 'builtin' as const, name: 'OpenAlgo' },
+  { ref: 7, name: 'Options desk' },
+  { ref: 9, name: 'mossbot' },
+]
+
+function renderScope(bot: RoutineScope, onChangeBot = vi.fn()) {
+  renderWithQuery(
+    <AutomationsPage bot={bot} bots={EVERY_BOT} onChangeBot={onChangeBot} onOpenChat={vi.fn()} />
+  )
+  return onChangeBot
+}
+
+describe('AutomationsPage for every bot', () => {
+  it("groups every bot's automations under its name, in the bots' order", async () => {
+    server.routines = [
+      routine(1, { bot_id: 9, name: 'NHPC quote' }),
+      routine(2, { bot_id: 7, name: 'Open check' }),
+      routine(3, { bot_id: null, name: 'Close look' }),
+      routine(4, { bot_id: 9, name: 'Gap watch' }),
+    ]
+    renderScope('all')
+
+    const groups = await screen.findAllByRole('region', { name: /OpenAlgo|Options desk|mossbot/ })
+    expect(groups.map((group) => group.getAttribute('aria-label'))).toEqual([
+      'OpenAlgo',
+      'Options desk',
+      'mossbot',
+    ])
+    const moss = within(groups[2] as HTMLElement)
+    expect(moss.getByRole('heading')).toHaveTextContent('mossbot2 automations')
+    const rows = within(moss.getByRole('list', { name: "mossbot's automations" })).getAllByRole(
+      'listitem'
+    )
+    expect(rows.map((row) => within(row).getByRole('button', { name: /^Open / }).textContent)).toEqual(
+      ['NHPC quote', 'Gap watch']
+    )
+    expect(screen.getByText(/Or ask a bot in a chat/)).toBeInTheDocument()
+  })
+
+  it('narrows to one bot from the list of bots, and back to every bot', async () => {
+    server.routines = [routine(1, { bot_id: 9 })]
+    const user = userEvent.setup()
+    const onChangeBot = renderScope(9)
+    await screen.findByRole('list', { name: 'Automations' })
+
+    await user.click(screen.getByRole('combobox', { name: 'Bot' }))
+    await user.click(await screen.findByRole('option', { name: 'All bots' }))
+    expect(onChangeBot).toHaveBeenLastCalledWith('all')
+
+    await user.click(screen.getByRole('combobox', { name: 'Bot' }))
+    await user.click(await screen.findByRole('option', { name: 'Options desk' }))
+    expect(onChangeBot).toHaveBeenLastCalledWith(7)
+  })
+
+  it('makes a new automation for the bot picked from every bot', async () => {
+    server.routines = [routine(1, { bot_id: 7 })]
+    const user = userEvent.setup()
+    renderScope('all')
+
+    await user.click(await screen.findByRole('button', { name: 'New automation' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'mossbot' }))
+
+    expect(await screen.findByRole('dialog')).toHaveTextContent('mossbot')
+  })
+
+  it("says which other bots have automations when the bot shown has none, each opening its own", async () => {
+    server.byScope = (scope) =>
+      scope === 'all'
+        ? [routine(1, { bot_id: 9 }), routine(2, { bot_id: null }), routine(3, { bot_id: null })]
+        : []
+    const user = userEvent.setup()
+    const onChangeBot = renderScope(7)
+
+    expect(await screen.findByText('No automations yet')).toBeInTheDocument()
+    const others = await screen.findByRole('list', { name: "Other bots' automations" })
+    expect(within(others).getAllByRole('button').map((link) => link.textContent)).toEqual([
+      'OpenAlgo has 2 automations',
+      'mossbot has 1 automation',
+    ])
+
+    await user.click(within(others).getByRole('button', { name: 'mossbot has 1 automation' }))
+    expect(onChangeBot).toHaveBeenCalledWith(9)
+  })
+
+  it('names no other bot when none has an automation', async () => {
+    renderScope(7)
+
+    expect(await screen.findByText('No automations yet')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.queryByRole('list', { name: "Other bots' automations" })).toBeNull()
+    )
+  })
+})
+
+describe("An automation's row menu", () => {
+  async function openMenu(name = 'Open check') {
+    const user = userEvent.setup()
+    renderScope('all')
+    await user.click(await screen.findByRole('button', { name: `Actions for ${name}` }))
+    return user
+  }
+
+  it('deletes from the row only after it is confirmed', async () => {
+    server.routines = [routine(1, { bot_id: 9 })]
+    const user = await openMenu()
+
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete' }))
+    const confirm = await screen.findByRole('alertdialog')
+    expect(confirm).toHaveTextContent('Delete Open check?')
+    expect(server.deleted).toEqual([])
+    await user.click(within(confirm).getByRole('button', { name: 'Keep it' }))
+    expect(server.deleted).toEqual([])
+
+    await user.click(screen.getByRole('button', { name: 'Actions for Open check' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete' }))
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete' })
+    )
+    await waitFor(() => expect(server.deleted).toEqual([1]))
+  })
+
+  it('runs it now', async () => {
+    server.routines = [routine(1)]
+    const user = await openMenu()
+
+    await user.click(await screen.findByRole('menuitem', { name: 'Run now' }))
+
+    await waitFor(() => expect(server.ran).toEqual([1]))
+  })
+
+  it('pauses one that is on, and resumes one that is paused', async () => {
+    server.routines = [routine(1), routine(2, { name: 'Late look', enabled: false })]
+    const user = await openMenu()
+
+    await user.click(await screen.findByRole('menuitem', { name: 'Pause' }))
+    await waitFor(() => expect(server.updated).toEqual([[1, { enabled: false }]]))
+    await user.click(screen.getByRole('button', { name: 'Actions for Late look' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Resume' }))
+
+    await waitFor(() => expect(server.updated).toContainEqual([2, { enabled: true }]))
+  })
+
+  it('opens its editor under its own bot', async () => {
+    server.routines = [routine(1, { bot_id: 9, name: 'Tape' })]
+    const user = await openMenu('Tape')
+
+    await user.click(await screen.findByRole('menuitem', { name: 'Edit' }))
+
+    expect(await screen.findByRole('dialog', { name: 'Edit Tape' })).toBeInTheDocument()
+  })
+
+  it('offers no pause on a one-time routine that is done', async () => {
+    server.routines = [routine(1, { done: true, enabled: false, next_at: null })]
+    await openMenu()
+
+    expect(await screen.findByRole('menuitem', { name: 'Run now' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: /Pause|Resume/ })).toBeNull()
   })
 })

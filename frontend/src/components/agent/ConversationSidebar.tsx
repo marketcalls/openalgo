@@ -435,7 +435,7 @@ export function ConversationSidebar({
           size="sm"
           className="w-full justify-start text-muted-foreground"
         >
-          <Link to={automationsPath(activeBotId ?? 'builtin')}>
+          <Link to={automationsPath('all')}>
             <CalendarClock className="h-4 w-4" aria-hidden />
             Automations
           </Link>

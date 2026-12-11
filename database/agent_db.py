@@ -4864,6 +4864,22 @@ def list_routines(user_id: str, bot_id: int | None) -> list[dict] | None:
         return None
 
 
+def list_user_routines(user_id: str) -> list[dict] | None:
+    """Every routine of ``user_id``, whichever bot it belongs to, oldest first; None when the read failed."""
+    try:
+        rows = (
+            db_session.query(AgRoutine)
+            .filter(AgRoutine.user_id == user_id)
+            .order_by(AgRoutine.id)
+            .all()
+        )
+        return [routine_to_dict(row) for row in rows]
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the routines of %s", user_id)
+        return None
+
+
 def get_routine(routine_id: int, user_id: str) -> dict | None:
     try:
         row = _owned_routine(routine_id, user_id)

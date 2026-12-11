@@ -45,6 +45,16 @@ fix, live in [docs/releases](releases/).
   card with the reason without counting as a failed run.
 - **Run history on the routine card.** Each run shows whether it reported,
   found nothing new or could not be sent, with See run.
+- **Every bot's automations in one place.** Automations in the sidebar opens
+  All bots, each bot's automations under its name. Pick one bot from the list
+  to see only its own, and a bot with none says which bots have some. Each row
+  has a menu to run it now, pause or resume it, edit it, or delete it after
+  you confirm.
+- **Any bot can tidy your routines.** Ask any bot in a chat to list your
+  routines: it shows every bot's, saying whose each is, and it can pause,
+  resume or delete any of them. Only a routine's own bot can make or change
+  it, and a routine that trades on its own is resumed only on the Automations
+  page or in a chat with its own bot.
 - **The Trading page's panel too.** Orders, confirmations and questions from
   the assistant beside the chart wait in the same Inbox. Open one there to go
   straight to that conversation in the panel; an answer in either place clears

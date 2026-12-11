@@ -7,6 +7,7 @@ import type {
   RoutineOrderCall,
   RoutineRun,
   RoutineRunKind,
+  RoutineScope,
 } from '@/api/agent'
 import { formatDateTimeIst } from '@/lib/trading/format'
 import {
@@ -18,15 +19,45 @@ import {
   reachedLimit,
 } from './routines'
 
-/** The Automations page of a bot. */
-export function automationsPath(bot: RoutineBotRef): string {
-  return `/agent/automations/${bot}`
+/** The Automations page of a bot, or of every bot for `all`. */
+export function automationsPath(scope: RoutineScope): string {
+  return `/agent/automations/${scope}`
 }
 
-/** The bot an address names: `builtin`, a bot's id, or null for neither. */
-export function botOfAddress(raw: string | undefined): RoutineBotRef | null {
-  if (raw === undefined || raw === 'builtin') return 'builtin'
+/** Whose automations an address names: `all` when it names none, `builtin`, a bot's id, or null. */
+export function botOfAddress(raw: string | undefined): RoutineScope | null {
+  if (raw === undefined || raw === 'all') return 'all'
+  if (raw === 'builtin') return 'builtin'
   return /^\d+$/.test(raw) ? Number(raw) : null
+}
+
+/** The bot a routine belongs to, as routine routes name it. */
+export function botOfRoutine(routine: Pick<Routine, 'bot_id'>): RoutineBotRef {
+  return routine.bot_id ?? 'builtin'
+}
+
+/** Routines grouped by their bot, the bots in `order` first and any other after, each group in list order. */
+export function groupByBot(
+  routines: readonly Routine[],
+  order: readonly RoutineBotRef[]
+): { bot: RoutineBotRef; routines: Routine[] }[] {
+  const groups = new Map<RoutineBotRef, Routine[]>()
+  for (const routine of routines) {
+    const bot = botOfRoutine(routine)
+    groups.set(bot, [...(groups.get(bot) ?? []), routine])
+  }
+  const rank = (bot: RoutineBotRef) => {
+    const at = order.indexOf(bot)
+    return at === -1 ? order.length : at
+  }
+  return [...groups.entries()]
+    .sort(([first], [second]) => rank(first) - rank(second))
+    .map(([bot, listed]) => ({ bot, routines: listed }))
+}
+
+/** "1 automation", "3 automations". */
+export function automationCount(count: number): string {
+  return `${count} automation${count === 1 ? '' : 's'}`
 }
 
 /**

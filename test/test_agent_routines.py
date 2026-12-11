@@ -16,6 +16,7 @@ from database import agent_db
 from services.agent import live_turns, routines
 from services.agent import routine_schedule as schedules
 from services.agent.tools import ToolContext
+from services.agent.tools import routines as routine_tools
 from services.agent.tools.check_back import CheckBackToolkit
 from services.agent.tools.routines import RoutinesToolkit
 from services.agent.unattended import TurnStart
@@ -73,6 +74,11 @@ def runs(routine_id: int) -> list[tuple[str, str | None]]:
     return [
         (run["status"], run["outcome"]) for run in agent_db.routine_runs(routine_id, USER) or []
     ]
+
+
+def chats_of(user: str) -> int:
+    """Every chat of ``user``, a run's own included, which the sidebar leaves out."""
+    return agent_db.db_session.query(agent_db.AgConversation).filter_by(user_id=user).count()
 
 
 class Starter:
@@ -269,7 +275,7 @@ class TestClock:
 
         assert len(starter.asked) == 1
         assert [status for status, _ in runs(routine)] == ["started"]
-        assert len(agent_db.list_conversations(USER)) == 1
+        assert chats_of(USER) == 1
 
     def test_a_refused_run_fails_with_why_and_leaves_no_chat(self) -> None:
         routine = made()
@@ -277,7 +283,7 @@ class TestClock:
         routines.run_due(Starter(TurnStart(reason="No API key")), NOW)
 
         assert runs(routine) == [("failed", "No API key")]
-        assert agent_db.list_conversations(USER) == []
+        assert chats_of(USER) == 0
 
     def test_three_failures_in_a_row_space_out_the_next_run(self) -> None:
         routine = made(
@@ -424,11 +430,65 @@ class TestTool:
         assert reply.count("Not made.") == 1
         assert agent_db.list_routines(USER, None) == []
 
-    def test_another_bot_s_routine_is_not_this_bot_s(self) -> None:
-        bot = bot_tests.new_bot()
+    def test_the_list_names_every_bot_s_routines_this_bot_s_first(self) -> None:
+        bot = bot_tests.new_bot(name="mossbot")
+        theirs = made(bot_id=bot["id"])
+        mine = made()
+
+        listed = tool().routine_manage("list")
+
+        assert listed.index("OpenAlgo (this chat's bot):") < listed.index(f"#{mine} Open check")
+        assert listed.index(f"#{mine} Open check") < listed.index("mossbot's:")
+        assert listed.index("mossbot's:") < listed.index(f"#{theirs} Open check")
+        assert routine_tools.OTHER_BOTS_NOTE in listed
+
+    def test_another_bot_s_routine_is_paused_resumed_and_deleted_from_here(self) -> None:
+        bot = bot_tests.new_bot(name="mossbot")
         theirs = made(bot_id=bot["id"])
 
+        assert "(paused)" in tool().routine_manage("pause", routine=theirs)
+        assert agent_db.get_routine(theirs, USER)["enabled"] is False
+        assert "(on)" in tool().routine_manage("resume", routine=theirs)
+        assert agent_db.get_routine(theirs, USER)["enabled"] is True
+        assert f"Deleted routine #{theirs}." in tool().routine_manage("delete", routine=theirs)
+        assert agent_db.get_routine(theirs, USER) is None
+
+    @pytest.mark.parametrize(
+        ("action", "given"),
+        [("change", {"name": "Mine now"}), ("pause", {"task": "Buy everything"})],
+    )
+    def test_another_bot_s_routine_is_never_changed_from_here(
+        self, action: str, given: dict[str, str]
+    ) -> None:
+        bot = bot_tests.new_bot(name="mossbot")
+        theirs = made(bot_id=bot["id"])
+        before = agent_db.get_routine(theirs, USER)
+
+        reply = tool().routine_manage(action, routine=theirs, **given)
+
+        assert routine_tools.OTHER_BOTS_CHANGE.format(number=theirs, bot="mossbot") in reply
+        assert agent_db.get_routine(theirs, USER) == before
+
+    def test_another_bot_s_routine_that_trades_on_its_own_is_never_resumed_from_here(
+        self,
+    ) -> None:
+        bot = bot_tests.new_bot(name="mossbot")
+        theirs = made(bot_id=bot["id"])
+        agent_db.db_session.query(agent_db.AgRoutine).filter_by(id=theirs).update(
+            {"enabled": False, "options": {"trading_enabled": True, "may_trade": True}}
+        )
+        agent_db.db_session.commit()
+        refusal = routine_tools.OTHER_BOTS_TRADING.format(number=theirs, bot="mossbot")
+
+        assert refusal in tool().routine_manage("resume", routine=theirs)
+        assert refusal in tool().routine_resume(routine=theirs)
+        assert agent_db.get_routine(theirs, USER)["enabled"] is False
+
+    def test_another_trader_s_routine_is_never_found(self) -> None:
+        theirs = made(user="someone-else")
+
         assert f"No routine #{theirs} of yours" in tool().routine_manage("delete", routine=theirs)
+        assert "You have no routines." in tool().routine_manage("list")
 
     @pytest.mark.parametrize("origin", ["routine", "check_back"])
     def test_only_the_trader_s_own_turn_changes_routines(self, origin: str) -> None:
