@@ -41,6 +41,8 @@ arrives (every mode exits on stdin EOF, as the real CLI does):
 - ``bridge-call``: calls the mounted bridge's ``tool`` knob (``get_quote`` by
   default) with the ``args`` knob, ``calls`` times (1 by default), streaming
   each ``tool_use`` block and writing its ``tool_result``, then the happy answer
+- ``bridge-script``: makes each call of the ``script`` knob in turn, then
+  answers with the ``report`` knob's dotted paths read from the last result
 - ``bridge-down``: ``init`` reports the mounted server ``failed`` with no tools
 - ``bridge-stale``: calls ``mcp__<server>__<tool>`` for the ``tool`` knob
   (``web_search`` by default), a tool the mounted server does not list, as a
@@ -666,6 +668,15 @@ def bridge_calls(session: str, settings: dict, mounts: Mounts) -> None:
     answer(session)
 
 
+def bridge_script(session: str, settings: dict, mounts: Mounts) -> None:
+    server = mounts.first_server()
+    result: dict = {}
+    for index, call in enumerate(fake.script_of(settings)):
+        name = f"mcp__{server}__{call['tool']}"
+        result = tool_call(session, mounts, f"toolu_s{index + 1}", name, call.get("args") or {})
+    answer(session, (fake.report_of(result.get("content") or [], settings.get("report") or []),))
+
+
 def lookup(session: str, settings: dict, mounts: Mounts) -> None:
     qualified = f"mcp__{mounts.first_server()}__{settings.get('tool', 'list_indicators')}"
     query = {"query": f"select:{qualified}"}
@@ -694,6 +705,8 @@ def play(
     """Play ``mode`` after ``init``. Returns an exit code to exit with at once."""
     if mode == "bridge-call":
         bridge_calls(session, settings, mounts)
+    elif mode == "bridge-script":
+        bridge_script(session, settings, mounts)
     elif mode == "lookup":
         lookup(session, settings, mounts)
     elif mode == "web-search":

@@ -8,6 +8,30 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: describe a strategy and the agent backtests it on your data
+
+- **Backtest in plain words.** Ask "backtest a supertrend long only strategy
+  on SBIN for 5 years, daily, 10 lakh capital, 95 percent". The agent writes
+  the strategy, runs it on your own bars (Historify first, then the broker),
+  fixes its own mistakes up to 3 times, and explains the result from the
+  run's own numbers. Defaults it chose are named, and it asks only when the
+  test cannot run without an answer.
+- **A result card.** The strategy, symbol, interval, period, capital and
+  position size; net profit, return, CAGR, max drawdown in percent and
+  rupees, trades, win rate, profit factor, Sharpe, exposure and charges; the
+  equity curve against NIFTY, the drawdown, each year's return in green or
+  red, the best and worst trades, and buttons for the tearsheet, the trades
+  CSV and the code that ran. In the /trading Assistant panel, a backtest of
+  the chart's own symbol can put its trades on the chart. On Telegram and
+  WhatsApp you get the main figures and the tearsheet's link.
+- **Every model.** API models, Claude Code and Codex all backtest the same
+  way, through the new Backtesting skill.
+- **Safe to run without asking.** The strategy is checked against a strict
+  allowlist before it runs, then runs in a separate process with no API key
+  and no secrets, under a time limit and memory and output caps. It cannot
+  place an order, reach the network or read your files. Your last 200 runs are kept, and only
+  you can open their tearsheets and trades.
+
 ### Agent: Claude Code and Codex draw payoffs, stream live quotes, build cards, set up routines and save strategies
 
 - **Option charts on an engine.** On a chat answered by Claude Code or Codex,

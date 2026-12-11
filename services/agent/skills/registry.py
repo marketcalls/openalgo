@@ -22,7 +22,7 @@ every surface named here is one the toolkit is offered on, so a skill offered on
 a new surface fails loudly instead of being listed in a prompt whose tools
 cannot read it.
 
-Voice is deliberately absent from both entries. Authoring a script or a workflow
+Voice is deliberately absent from every entry. Authoring a script or a workflow
 is a typing job, for the reason ``CHAT_ONLY`` gives in the tool registry.
 """
 
@@ -31,6 +31,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from services.agent.tools import SURFACE_CHART, SURFACE_CHAT
+
+#: The toolkit holding the order tools, which no skill may bring.
+ORDERS_TOOLKIT = "orders"
 
 #: Folders, relative to the skill folder, that hold reference pages. Both
 #: spellings exist in this repository: the CI generators write ``reference/``
@@ -57,6 +60,10 @@ class SkillSpec:
         reference_dirs: Folders inside the skill folder whose files the model
             may read with ``get_skill_reference``.
         reference_suffixes: File types those folders may serve.
+        title: How the Skills settings name it.
+        toolkits: The toolkit keys the skill brings: a bot with the skill on
+            is offered them, whatever its own toolkit list says. Never the
+            order toolkit.
     """
 
     name: str
@@ -65,6 +72,17 @@ class SkillSpec:
     agent_notes: str
     reference_dirs: tuple[str, ...] = DEFAULT_REFERENCE_DIRS
     reference_suffixes: tuple[str, ...] = DEFAULT_REFERENCE_SUFFIXES
+    title: str = ""
+    toolkits: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        """Refuse a skill that would bring the order tools.
+
+        Raises:
+            ValueError: :attr:`toolkits` names the order toolkit.
+        """
+        if ORDERS_TOOLKIT in self.toolkits:
+            raise ValueError(f"Skill {self.name!r} may not bring the order tools")
 
     def offered_on(self, surface: str) -> bool:
         """Report whether this skill is offered on a surface.
@@ -111,6 +129,27 @@ SKILLS: tuple[SkillSpec, ...] = (
             "validate_flow does not flag a data key nothing reads, so copy every key from "
             "reference/nodes.md exactly."
         ),
+    ),
+    SkillSpec(
+        name="backtesting",
+        title="Backtesting",
+        folder=".claude/skills/backtesting",
+        # The chart panel too: a backtest of the chart's own symbol marks its
+        # trades on that chart.
+        surfaces=frozenset({SURFACE_CHAT, SURFACE_CHART}),
+        agent_notes=(
+            "You run nothing yourself. Step 1 is yours: the settings from the trader's words, "
+            "with defaults you name. Step 2 is indicator_help for any indicator you are not "
+            "sure of. Step 3 is run_backtest with the whole strategy, the dates and the "
+            "capital: it checks the code, fetches the bars from Historify or the broker, runs "
+            "it in a sandbox, keeps the run and shows the result card with the code. Step 4: "
+            "on a refused or error result, fix the code and call run_backtest again, at most 3 "
+            "times. Step 5 is the summary its result's report field describes, from its "
+            "numbers only."
+        ),
+        reference_dirs=("reference", "examples"),
+        reference_suffixes=(".md", ".txt", ".json", ".py"),
+        toolkits=("backtest",),
     ),
 )
 

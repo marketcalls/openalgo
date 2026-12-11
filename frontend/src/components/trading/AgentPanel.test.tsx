@@ -12,7 +12,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { chartMarkersFrom } from '@/lib/trading/backtestMarkers'
 import type { ChartContext } from '@/lib/trading/chartContract'
+import { BACKTEST_SPEC } from '@/test/backtestFixtures'
 import { render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import { AgentPanel } from './AgentPanel'
 
@@ -560,5 +562,43 @@ describe('AgentPanel model choice', () => {
     await userEvent.type(box(), 'read this chart{Enter}')
     await waitFor(() => expect(streams).toHaveLength(1))
     expect(streams[0].body).not.toHaveProperty('model_id')
+  })
+})
+
+describe('AgentPanel backtest card', () => {
+  const card = { type: 'viz', kind: 'backtest', spec: BACKTEST_SPEC, title: 'Backtest', source: '' }
+
+  it('draws the card and puts its trades on the chart that shows its symbol', async () => {
+    replies = [card]
+    const onMarkBacktest = vi.fn(() => true)
+    wrap(
+      <AgentPanel
+        getChartContext={() => context({ symbol: 'SBIN' })}
+        onChartCommand={vi.fn()}
+        onMarkBacktest={onMarkBacktest}
+      />
+    )
+
+    await userEvent.type(box(), 'backtest a supertrend on SBIN{Enter}')
+    await userEvent.click(await screen.findByRole('button', { name: 'Show trades on chart' }))
+
+    expect(screen.getByText('Backtest: SupertrendLong')).toBeInTheDocument()
+    expect(onMarkBacktest).toHaveBeenCalledWith(chartMarkersFrom(BACKTEST_SPEC.markers))
+  })
+
+  it('offers no chart button when the chart shows another symbol', async () => {
+    replies = [card]
+    wrap(
+      <AgentPanel
+        getChartContext={() => context({ symbol: 'RELIANCE' })}
+        onChartCommand={vi.fn()}
+        onMarkBacktest={vi.fn()}
+      />
+    )
+
+    await userEvent.type(box(), 'backtest a supertrend on SBIN{Enter}')
+
+    expect(await screen.findByText('Backtest: SupertrendLong')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Show trades on chart' })).not.toBeInTheDocument()
   })
 })

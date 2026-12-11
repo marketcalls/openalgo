@@ -644,6 +644,20 @@ TOOLKITS: list[ToolkitSpec] = [
         description="Read a skill's authoring instructions and reference pages, live from disk.",
     ),
     ToolkitSpec(
+        key="backtest",
+        engines=True,
+        module="services.agent.tools.backtest",
+        attr="BacktestToolkit",
+        # The chart panel too: a backtest of the chart's own symbol marks its
+        # trades on that chart. Not voice, which writes no code.
+        surfaces=frozenset({SURFACE_CHAT, SURFACE_CHART}),
+        order=62,
+        description=(
+            "Backtest a strategy the model writes on the trader's bars, in a sandbox, and show "
+            "its result card. Never places an order."
+        ),
+    ),
+    ToolkitSpec(
         key="openscript_gen",
         engines=True,
         module="services.agent.tools.openscript_gen",

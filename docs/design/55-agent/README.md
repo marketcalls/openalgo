@@ -55,6 +55,8 @@ services/agent/
   chart_contract.py     the /trading wire contract, both directions
   chart_geometry.py     levels and zones computed from real bars
   indicators/           registry, compute and descriptions for openalgo.ta
+  backtest/             the backtesting skill's check, sandboxed run, kept runs and card
+                        (see [backtesting.md](backtesting.md))
   skills/
     registry.py         SkillSpec: which skill folders, on which surfaces
     loader.py           reads a skill folder live, path-checked, never executes
@@ -72,7 +74,7 @@ services/agent/
     base.py             OpenAlgoToolkit, call_service, call_on_hub
     market.py account.py orders.py symbols.py options.py instrument.py
     live.py indicators.py chart.py viz.py option_viz.py openui.py
-    websearch.py strategy_gen.py flow_gen.py openscript_gen.py
+    websearch.py strategy_gen.py flow_gen.py openscript_gen.py backtest.py
     skills.py mcp.py sdk_guide.py
 
 services/openscript_store.py  the one OpenScript write path, shared with /trading
@@ -1722,6 +1724,10 @@ knowingly.
   operator has no reason to trust.
 
 ### Generated code never runs itself
+
+A backtest is the one exception, and it runs without an API key: the
+strategy is checked against an allowlist, then run in a sandboxed child
+process on bars written to its folder. See [backtesting.md](backtesting.md).
 
 Generating a Python strategy is generating code that will execute as a
 subprocess with the operator's live API key injected. That is arbitrary code

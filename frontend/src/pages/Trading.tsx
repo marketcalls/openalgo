@@ -612,6 +612,31 @@ function TradingWorkspace({ account }: { account: string | null }) {
     [focusedPane]
   )
 
+  /**
+   * Put a backtest's fills on the chart, or clear them with an empty list.
+   *
+   * The marks live on one chart. Clearing goes to that chart, wherever focus
+   * has moved since; a new run on another chart takes the old marks down
+   * first, so none are left behind with nothing pointing at them. The
+   * Backtest panel and the assistant's backtest card share it, so the chart
+   * holds one run's marks at a time.
+   */
+  const markBacktest = useCallback(
+    (markers: readonly unknown[], owner?: { file: string; onCleared: () => void }) => {
+      const marked = backtestMarked.current
+      const target = markers.length > 0 ? panelTarget() : (marked ?? panelTarget())
+      if (marked && marked !== target) marked.setBacktestMarkers([])
+      const ok =
+        target?.setBacktestMarkers(
+          markers as never,
+          owner ? { indicatorId: idForScript(owner.file), onCleared: owner.onCleared } : null
+        ) ?? false
+      backtestMarked.current = ok && markers.length > 0 ? target : null
+      return ok
+    },
+    [panelTarget]
+  )
+
   const focusPane = useCallback(
     (t: TradingTerminal | null, paneId?: string) => {
       if (workspacePending.current) return
@@ -1973,6 +1998,7 @@ function TradingWorkspace({ account }: { account: string | null }) {
                 getChartContext={readChartContext}
                 onChartCommand={applyChartCommands}
                 onCaptureChart={captureChart}
+                onMarkBacktest={markBacktest}
               />
             </Suspense>
           )}
@@ -2024,24 +2050,7 @@ function TradingWorkspace({ account }: { account: string | null }) {
               chartRevision={chartRevision}
               // The same pane helper every panel uses: the focused one, else any
               // that is up. A run marks the chart it was a run of.
-              onMarkChart={(markers, owner) => {
-                // The marks live on one chart. Clearing (an empty list) goes to
-                // that chart, wherever focus has moved since; a new run on
-                // another chart takes the old marks down first, so none are
-                // left behind with nothing pointing at them.
-                const marked = backtestMarked.current
-                const target = markers.length > 0 ? panelTarget() : (marked ?? panelTarget())
-                if (marked && marked !== target) marked.setBacktestMarkers([])
-                const ok =
-                  target?.setBacktestMarkers(
-                    markers as never,
-                    owner
-                      ? { indicatorId: idForScript(owner.file), onCleared: owner.onCleared }
-                      : null
-                  ) ?? false
-                backtestMarked.current = ok && markers.length > 0 ? target : null
-                return ok
-              }}
+              onMarkChart={markBacktest}
               runFile={backtestFile}
               onRan={() => setBacktestFile(null)}
             />

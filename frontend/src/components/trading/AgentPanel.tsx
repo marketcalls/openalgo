@@ -38,7 +38,7 @@
 
 import { useQuery } from '@tanstack/react-query'
 import { AlertCircle, Bot, SquarePen } from 'lucide-react'
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { agentQueryKeys, getSettings, type ReasoningEffort } from '@/api/agent'
 import { AgentSetupGate, useAgentConfigured } from '@/components/agent/AgentSetupGate'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
@@ -46,6 +46,7 @@ import { Message } from '@/components/agent/Message'
 import { ModelPicker } from '@/components/agent/ModelPicker'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { type BacktestOnChart, BacktestOnChartContext } from '@/lib/agent/backtestOnChart'
 import { prefillComposer } from '@/lib/agent/composer'
 import type { AgentChartCommand } from '@/lib/agent/stream'
 import { useAgentStream } from '@/lib/agent/useAgentStream'
@@ -105,13 +106,36 @@ export interface AgentPanelProps {
    * question is about.
    */
   onCaptureChart?: () => Promise<File | null>
+  /**
+   * Put a backtest card's trades on the chart, as the chart's own backtest
+   * does. Answers false when no chart took them.
+   */
+  onMarkBacktest?: (markers: readonly unknown[]) => boolean
 }
 
 const ENGINE_ONLY =
   'Engines answer only in the Agent chat. To ask about charts here, add an API model and make it the default.'
 
-export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: AgentPanelProps) {
+export function AgentPanel({
+  getChartContext,
+  onChartCommand,
+  onCaptureChart,
+  onMarkBacktest,
+}: AgentPanelProps) {
   const { configured, loading, apiDefault } = useAgentConfigured()
+  const onChart = useMemo<BacktestOnChart | null>(
+    () =>
+      onMarkBacktest
+        ? {
+            chart: () => {
+              const context = getChartContext()
+              return context ? { symbol: context.symbol, exchange: context.exchange } : null
+            },
+            mark: onMarkBacktest,
+          }
+        : null,
+    [getChartContext, onMarkBacktest]
+  )
   const threadRef = useRef<HTMLDivElement>(null)
 
   // The same model as /agent, remembered in this browser, except an engine,
@@ -210,15 +234,17 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
               </div>
             ) : (
               <div className="space-y-5 px-3 py-3">
-                {messages.map((message) => (
-                  <Message
-                    key={message.id}
-                    message={message}
-                    busy={running}
-                    showUsage={showUsage}
-                    onConfirm={handleConfirm}
-                  />
-                ))}
+                <BacktestOnChartContext.Provider value={onChart}>
+                  {messages.map((message) => (
+                    <Message
+                      key={message.id}
+                      message={message}
+                      busy={running}
+                      showUsage={showUsage}
+                      onConfirm={handleConfirm}
+                    />
+                  ))}
+                </BacktestOnChartContext.Provider>
                 {/* Lets the newest question reach the top even when the answer
                     under it is a line long. */}
                 <div className="h-[40vh]" aria-hidden />

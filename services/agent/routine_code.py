@@ -261,19 +261,35 @@ def run(code: str, *, seconds: int, handed: Mapping[str, Any]) -> Outcome:
             JSON values: ``api_key`` and ``host`` for its ``client()`` among them.
     """
     folder = Path(tempfile.mkdtemp(prefix="openalgo-routine-"))
-    started = time.monotonic()
     try:
         (folder / SCRIPT_FILE).write_text(code, encoding="utf-8", newline="")
-        return _run_in(folder, seconds, handed, started)
+        return run_script(folder, folder / SCRIPT_FILE, seconds=seconds, handed=handed)
     finally:
         _remove(folder)
 
 
-def _run_in(folder: Path, seconds: int, handed: Mapping[str, Any], started: float) -> Outcome:
+def run_script(folder: Path, script: Path, *, seconds: int, handed: Mapping[str, Any]) -> Outcome:
+    """Run ``script`` in ``folder``, under the same limits as a routine; blocks the caller until it ends.
+
+    ``folder`` is the run's working directory, home and temp folder, and stays
+    the caller's to read and remove.
+
+    Args:
+        folder: A folder of the caller's own, empty but for what the run reads.
+        script: The Python file to run, in ``folder`` or a module of this server.
+        seconds: Its time limit.
+        handed: What the script finds in the ``openalgo_routine`` module, as JSON values.
+    """
+    return _run_in(folder, script, seconds, handed, time.monotonic())
+
+
+def _run_in(
+    folder: Path, script: Path, seconds: int, handed: Mapping[str, Any], started: float
+) -> Outcome:
     output = _Output()
     marker = secrets.token_hex(16)
     given_read, given_write = os.pipe()
-    process = _spawn(folder, seconds, output, given_read, marker)
+    process = _spawn(folder, script, seconds, output, given_read, marker)
     os.close(given_read)
     if process is None:
         output.discard()
@@ -334,7 +350,7 @@ def _environment(folder: Path, marker: str) -> dict[str, str]:
 
 
 def _spawn(
-    folder: Path, seconds: int, output: _Output, given: int, marker: str
+    folder: Path, script: Path, seconds: int, output: _Output, given: int, marker: str
 ) -> subprocess.Popen[bytes] | None:
     command = [
         sys.executable,
@@ -344,7 +360,7 @@ def _spawn(
         "utf8",
         "-c",
         CHILD_BOOTSTRAP,
-        str(folder / SCRIPT_FILE),
+        str(script),
         str(seconds),
         str(MEMORY_MB),
         str(FILES_OPEN),
