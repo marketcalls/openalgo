@@ -72,6 +72,8 @@ interface AutomationsPageProps {
   /** The bot whose automations show, or `all` for every bot's, grouped by bot. */
   bot: RoutineScope
   bots: readonly BotChoice[]
+  /** The routine whose card opens with the page, as its address asks. */
+  openRoutine?: number | null
   onChangeBot: (bot: RoutineScope) => void
   onOpenChat: (conversationId: number) => void
 }
@@ -93,11 +95,17 @@ function nameOf(bots: readonly BotChoice[], ref: RoutineBotRef): string {
 }
 
 /** A bot's automations, or every bot's: schedules, webhooks and events as a list or a week, each opening its card. */
-export function AutomationsPage({ bot, bots, onChangeBot, onOpenChat }: AutomationsPageProps) {
+export function AutomationsPage({
+  bot,
+  bots,
+  openRoutine = null,
+  onChangeBot,
+  onOpenChat,
+}: AutomationsPageProps) {
   const routines = useRoutines(bot)
   const wide = useWide()
   const [view, setView] = useState<View>('list')
-  const [openId, setOpenId] = useState<number | null>(null)
+  const [openId, setOpenId] = useState<number | null>(openRoutine)
   const [editing, setEditing] = useState<Editing | null>(null)
   const [shown, setShown] = useState<ShownAddress | null>(null)
   const listed = ordered(routines.items)

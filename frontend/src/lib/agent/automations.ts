@@ -1,5 +1,4 @@
 import type {
-  ConfirmRequirement,
   ReportChannel,
   Routine,
   RoutineBotRef,
@@ -22,6 +21,20 @@ import {
 /** The Automations page of a bot, or of every bot for `all`. */
 export function automationsPath(scope: RoutineScope): string {
   return `/agent/automations/${scope}`
+}
+
+/** The search parameter of an Automations page address that opens one routine's card. */
+const ROUTINE_PARAM = 'routine'
+
+/** The Automations page of a routine's bot, with that routine's card open. */
+export function routinePath(bot: RoutineBotRef, routine: number): string {
+  return `${automationsPath(bot)}?${ROUTINE_PARAM}=${routine}`
+}
+
+/** The routine whose card an address asks to open, or null. */
+export function routineOfAddress(params: URLSearchParams): number | null {
+  const raw = params.get(ROUTINE_PARAM) ?? ''
+  return /^\d+$/.test(raw) ? Number(raw) : null
 }
 
 /** Whose automations an address names: `all` when it names none, `builtin`, a bot's id, or null. */
@@ -208,12 +221,27 @@ export function reportLines(run: RoutineRun): { text: string; failed: boolean }[
   return lines
 }
 
-/** Where a routine's results go, in words. */
-export function reportWords(routine: Routine): string[] {
+/** The chat a routine's results report into when it names one, rather than its bot's or its own. */
+export function reportChatOf(routine: Routine): number | null {
+  const chat = routine.options.report_to
+  return typeof chat === 'number' && !routine.reports_apart ? chat : null
+}
+
+function reportsInto(routine: Routine, chatTitle: string | null): string {
+  const chat = reportChatOf(routine)
+  if (chat !== null)
+    return chatTitle ? `Reports to the chat "${chatTitle}"` : `Reports to Chat #${chat}`
+  if (routine.reports_apart || routine.options.report_to === 'results') {
+    return 'Reports to its results chat'
+  }
+  return "Reports to the bot's chat"
+}
+
+/** Where a routine's results go, in words; `chatTitle` names the chat it reports into, when known. */
+export function reportWords(routine: Routine, chatTitle: string | null = null): string[] {
   const chosen = routine.options.send_to ?? []
-  const apart = routine.reports_apart || routine.options.report_to === 'results'
   return [
-    apart ? 'Reports to its results chat' : "Reports to the bot's chat",
+    reportsInto(routine, chatTitle),
     chosen.length > 0
       ? `Also sends to ${chosen.map((channel) => CHANNEL_LABELS[channel]).join(', ')}`
       : 'Sends nowhere else',
@@ -393,23 +421,11 @@ export function hourSpan(days: readonly RoutineCalendarDay[]): { first: number; 
 /** The bot's tool that saves a routine's code, approved only with the whole code shown. */
 export const ROUTINE_CODE_TOOL = 'routine_code'
 
-export function isRoutineCodeRequirement(requirement: ConfirmRequirement): boolean {
-  return requirement.tool_name === ROUTINE_CODE_TOOL
-}
-
 /** The bot's tool that resumes a routine placing orders on its own, only once the trader approves. */
 export const ROUTINE_RESUME_TOOL = 'routine_resume'
 
-export function isRoutineResumeRequirement(requirement: ConfirmRequirement): boolean {
-  return requirement.tool_name === ROUTINE_RESUME_TOOL
-}
-
 /** The bot's tool that deletes a routine, any bot's, only once the trader approves. */
 export const ROUTINE_DELETE_TOOL = 'routine_delete'
-
-export function isRoutineDeleteRequirement(requirement: ConfirmRequirement): boolean {
-  return requirement.tool_name === ROUTINE_DELETE_TOOL
-}
 
 /** What a routine's runs are, in a word or three. */
 export const KIND_WORD: Record<RoutineRunKind, string> = {

@@ -398,6 +398,16 @@ describe("AgentPanel and the Inbox's items", () => {
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
   })
 
+  it('links to the Inbox with how many items wait on the trader', async () => {
+    inboxView = { rows: [WAITING, { ...WAITING, id: 6 }], count: 2 }
+
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+
+    const link = await screen.findByRole('link', { name: 'Inbox, 2 waiting on you' })
+    expect(link).toHaveAttribute('href', '/agent/inbox')
+    expect(link).toHaveTextContent('2')
+  })
+
   it('says so when the conversation the link names is gone', async () => {
     const opened = vi.fn()
 

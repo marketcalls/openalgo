@@ -4,7 +4,9 @@ import {
   agentErrorMessage,
   agentQueryKeys,
   cancelWatch,
+  changeWatchSendTo,
   listWatches,
+  type ReportChannel,
   type Watch,
 } from '@/api/agent'
 import { istTime } from '@/lib/agent/istTime'
@@ -42,6 +44,7 @@ export interface UseWatchesResult {
   items: Watch[]
   error: string | null
   cancel: (item: Watch) => void
+  sendTo: (item: Watch, sendTo: ReportChannel[]) => void
 }
 
 /** The price watches of the chat on screen, kept current by the `agent_watches` event. */
@@ -53,16 +56,26 @@ export function useWatches(conversationId: number | null): UseWatchesResult {
     queryFn: () => listWatches(conversationId ?? 0),
     enabled: conversationId !== null,
   })
+  const reread = (item: Watch) =>
+    queryClient.invalidateQueries({ queryKey: agentQueryKeys.watches(item.conversation_id) })
   const { mutate } = useMutation({
     mutationFn: (item: Watch) => cancelWatch(item.conversation_id, item.id),
     onMutate: () => setError(null),
     onError: (failure) => setError(agentErrorMessage(failure, 'Could not stop the watch')),
-    onSettled: (_result, _failure, item) =>
-      queryClient.invalidateQueries({ queryKey: agentQueryKeys.watches(item.conversation_id) }),
+    onSettled: (_result, _failure, item) => reread(item),
+  })
+  const changing = useMutation({
+    mutationFn: ({ item, sendTo }: { item: Watch; sendTo: ReportChannel[] }) =>
+      changeWatchSendTo(item.conversation_id, item.id, sendTo),
+    onMutate: () => setError(null),
+    onError: (failure) =>
+      setError(agentErrorMessage(failure, 'Could not change where its answer also goes')),
+    onSettled: (_result, _failure, { item }) => reread(item),
   })
   return {
     items: conversationId === null ? NONE : (listing.data ?? NONE),
     error,
     cancel: mutate,
+    sendTo: (item, sendTo) => changing.mutate({ item, sendTo }),
   }
 }

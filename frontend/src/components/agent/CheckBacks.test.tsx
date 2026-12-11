@@ -15,11 +15,36 @@ function checkBack(id: number, values: Partial<CheckBack> = {}): CheckBack {
     status: 'pending',
     outcome: null,
     created_at: '2026-12-07T04:30:00+00:00',
+    send_to: [],
+    sent: null,
     ...values,
   }
 }
 
 describe('CheckBacks', () => {
+  it('says where its answer also goes and changes it from the menu', async () => {
+    const onSendTo = vi.fn()
+    const item = checkBack(5, { send_to: ['telegram'] })
+    render(
+      <CheckBacks
+        items={[item]}
+        error={null}
+        botName="Desk"
+        onCancel={vi.fn()}
+        channels={['telegram', 'slack']}
+        onSendTo={onSendTo}
+      />
+    )
+
+    expect(screen.getByText('Also sent to Telegram.')).toBeInTheDocument()
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Also send to: Has NIFTY held 24000?' })
+    )
+    await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Slack' }))
+
+    expect(onSendTo).toHaveBeenCalledWith(item, ['telegram', 'slack'])
+  })
+
   it('says when the bot comes back and what for, and cancels one', async () => {
     const onCancel = vi.fn()
     render(<CheckBacks items={[checkBack(1)]} error={null} botName="Desk" onCancel={onCancel} />)

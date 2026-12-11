@@ -1,10 +1,18 @@
-import { render, screen, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
-import type { BotListing, InboxAnswer, InboxItem } from '@/api/agent'
+import type { BotListing, InboxAnswer, InboxItem, InboxView } from '@/api/agent'
 import type { UseInboxResult } from '@/lib/agent/inbox'
-import { InboxPanel } from './Inbox'
+import { InboxButton, InboxPanel } from './Inbox'
+
+const listed = vi.hoisted(() => ({ view: { rows: [], count: 0 } as InboxView }))
+
+vi.mock('@/api/agent', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/agent')>()),
+  getInbox: async () => listed.view,
+}))
 
 const BOTS = {
   bots: [{ id: 3, name: 'Desk' }],
@@ -51,11 +59,35 @@ function item(id: number, values: Partial<InboxItem> = {}): InboxItem {
 function inbox(rows: InboxItem[], answers = true) {
   return {
     view: { rows, count: rows.length },
+    ready: true,
+    listError: null,
+    retry: vi.fn(),
     error: null,
-    answering: null,
+    sending: null,
     answer: vi.fn(async (_item: InboxItem, _answer: InboxAnswer) => answers),
     dismiss: vi.fn(async (_item: InboxItem) => answers),
   } satisfies UseInboxResult
+}
+
+const CODE = 'import openalgo\nprint("scan")\n'
+
+function approvalOf(id: number, toolName: string, args: Record<string, unknown>): InboxItem {
+  return item(id, {
+    card: {
+      source: 'api',
+      requirements: [
+        {
+          id: `call-${id}`,
+          tool_call_id: `call-${id}`,
+          tool_name: toolName,
+          args,
+          missing: [],
+          kind: 'confirmation',
+          summary: `The bot asks to run ${toolName}.`,
+        },
+      ],
+    },
+  })
 }
 
 function panel(state: UseInboxResult, onOpenChat = vi.fn(), onLeave = vi.fn()) {
@@ -182,6 +214,7 @@ describe('InboxPanel', () => {
 
     expect(state.answer).toHaveBeenCalledWith(asked, {
       text: 'Q: Should I widen the band to 3%?\nA: Yes, 3%',
+      trading_enabled: false,
     })
   })
 
@@ -249,5 +282,202 @@ describe('InboxPanel', () => {
     panel(inbox([]))
 
     expect(screen.getByText('Nothing waits on you.')).toBeInTheDocument()
+  })
+
+  it('approves only the item read when Approve is clicked twice fast, and arms the next after a pause', async () => {
+    const state = inbox([item(1), item(2, { subject: 'Evening scan' })])
+    panel(state)
+
+    await open(/Morning scan/)
+    await userEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    await screen.findByRole('heading', { name: 'Evening scan' })
+    await userEvent.click(screen.getByRole('button', { name: 'Approve' }))
+
+    expect(state.answer).toHaveBeenCalledTimes(1)
+    expect(state.answer).toHaveBeenCalledWith(state.view.rows[0], { decision: 'approve' })
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled())
+  })
+
+  it('keeps every action of an item off while its answer or dismissal is on its way', async () => {
+    const failed = item(1, { kind: 'failed', conversation_id: null, text: 'No API key.' })
+    panel({ ...inbox([failed, item(2, { subject: 'Evening scan' })]), sending: 1 })
+
+    await open(/Morning scan/)
+
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeDisabled()
+  })
+
+  it('shows routine code to approve as the chat does: the whole code under its warning', async () => {
+    panel(
+      inbox([
+        approvalOf(1, 'routine_code', {
+          code: CODE,
+          routine: 0,
+          name: 'Gap scan',
+          kind: 'code',
+          when: 'Weekdays at 09:20 IST',
+          time_limit: 60,
+        }),
+      ])
+    )
+
+    await open(/Morning scan/)
+
+    expect(screen.getByText('Save a new code routine: Gap scan')).toBeInTheDocument()
+    expect(
+      screen.getByText("This code runs on this computer with OpenAlgo's access.")
+    ).toBeInTheDocument()
+    expect(screen.getByText('The whole code, 2 lines:')).toBeInTheDocument()
+    expect(screen.queryByText(/"code":/)).toBeNull()
+  })
+
+  it('shows a resume and a delete as the chat does', async () => {
+    panel(
+      inbox([
+        approvalOf(1, 'routine_resume', {
+          routine: 4,
+          name: 'Gap scan',
+          kind: 'ai',
+          when: 'Weekdays at 09:20 IST',
+          ai_runs_per_day: 24,
+          orders: 'It places orders without asking you.',
+        }),
+        item(2, {
+          subject: 'Evening scan',
+          card: {
+            source: 'engine',
+            kind: 'confirmation',
+            tool: 'routine_delete',
+            args: { routine: 5, name: 'Close check', bot: 'Desk', kind: 'ai', when: 'Daily' },
+            summary: 'Delete routine #5.',
+            missing: [],
+          },
+          request_id: 'req-2',
+        }),
+      ])
+    )
+
+    await open(/Morning scan/)
+    expect(screen.getByText('Resume routine #4: Gap scan')).toBeInTheDocument()
+    expect(screen.getByText('At most 24 a day')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'All items' }))
+
+    await open(/Evening scan/)
+    expect(screen.getByText('Delete routine #5: Close check')).toBeInTheDocument()
+    expect(
+      screen.getByText('It stops running, and its run history goes with it.')
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/"routine":/)).toBeNull()
+  })
+
+  it('answers a question with trading on when the turn that asked had it on', async () => {
+    const question = item(1, {
+      kind: 'question',
+      subject: 'Gap scan',
+      card: { questions: [{ question: 'Buy the dip?', options: [] }], trading: true },
+      request_id: 'run-9',
+    })
+    const state = inbox([question])
+    panel(state)
+
+    await open(/Gap scan/)
+    await userEvent.type(screen.getByRole('textbox'), 'Yes')
+    await userEvent.keyboard('{Enter}')
+
+    expect(state.answer).toHaveBeenCalledWith(question, {
+      text: 'Q: Buy the dip?\nA: Yes',
+      trading_enabled: true,
+    })
+  })
+
+  it('says it is reading the inbox until the first read lands', () => {
+    panel({ ...inbox([]), ready: false })
+
+    expect(screen.getByRole('status')).toHaveTextContent('Reading the inbox')
+    expect(screen.queryByText('Nothing waits on you.')).toBeNull()
+  })
+
+  it('says why the inbox could not be read, and reads it again', async () => {
+    const state = { ...inbox([]), ready: false, listError: 'Could not read the inbox' }
+    panel(state)
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not read the inbox')
+    expect(screen.queryByText('Nothing waits on you.')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+
+    expect(state.retry).toHaveBeenCalled()
+  })
+
+  it('links a routine that could not run to its card on the Automations page', async () => {
+    const { onLeave } = panel(
+      inbox([
+        item(1, {
+          kind: 'failed',
+          origin: 'routine',
+          routine_id: 5,
+          bot_id: null,
+          conversation_id: null,
+          text: 'No API key.',
+        }),
+        item(2, {
+          kind: 'failed',
+          origin: 'routine',
+          routine_id: 6,
+          subject: 'Evening scan',
+          conversation_id: null,
+        }),
+      ])
+    )
+
+    await open(/Evening scan/)
+    expect(screen.getByRole('link', { name: 'Open the automation' })).toHaveAttribute(
+      'href',
+      '/agent/automations/3?routine=6'
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'All items' }))
+    await open(/Morning scan/)
+    const link = screen.getByRole('link', { name: 'Open the automation' })
+    expect(link).toHaveAttribute('href', '/agent/automations/builtin?routine=5')
+    await userEvent.click(link)
+
+    expect(onLeave).toHaveBeenCalled()
+  })
+
+  it('moves focus to the next item after an answer and says which it is', async () => {
+    panel(inbox([item(1), item(2, { subject: 'Evening scan' })]))
+
+    await open(/Morning scan/)
+    await userEvent.click(screen.getByRole('button', { name: 'Reject' }))
+
+    const heading = await screen.findByRole('heading', { name: 'Evening scan' })
+    expect(heading).toHaveFocus()
+    expect(screen.getByText('Sent. Next: Evening scan, from Desk.')).toBeInTheDocument()
+  })
+
+  it('takes focus back to the row the trader came from', async () => {
+    panel(inbox([item(1), item(2, { subject: 'Evening scan' })]))
+
+    await open(/Evening scan/)
+    await userEvent.click(screen.getByRole('button', { name: 'All items' }))
+
+    expect(screen.getByRole('button', { name: /Evening scan/ })).toHaveFocus()
+  })
+})
+
+describe('InboxButton', () => {
+  it('opens at the Inbox address, as the Trading page links it', async () => {
+    listed.view = { rows: [item(1)], count: 1 }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/agent/inbox']}>
+          <InboxButton bots={BOTS} onOpenChat={vi.fn()} />
+        </MemoryRouter>
+      </QueryClientProvider>
+    )
+
+    const sheet = await screen.findByRole('dialog', { name: 'Inbox' })
+    expect(await within(sheet).findByRole('button', { name: /Morning scan/ })).toBeInTheDocument()
   })
 })

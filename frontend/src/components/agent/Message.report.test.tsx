@@ -26,7 +26,9 @@ describe("a routine's report", () => {
     const caption = screen.getByTestId('report-caption')
     expect(caption).toHaveTextContent('Gap scan')
     expect(caption).toHaveTextContent('Mon 7 Dec, 09:21 IST')
-    expect(screen.getByRole('link', { name: 'See run' })).toHaveAttribute('href', '/agent/c/31')
+    expect(
+      screen.getByRole('link', { name: 'See run of Gap scan, Mon 7 Dec, 09:21 IST' })
+    ).toHaveAttribute('href', '/agent/c/31')
     expect(screen.getByText('NIFTY gapped up 1.2%.')).toBeInTheDocument()
   })
 

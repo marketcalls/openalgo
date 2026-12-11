@@ -21,11 +21,51 @@ function watch(id: number, values: Partial<Watch> = {}): Watch {
     last_price: 124401.5,
     expires_at: '2026-12-14T04:30:00+00:00',
     created_at: '2026-12-07T04:30:00+00:00',
+    send_to: [],
     ...values,
   }
 }
 
 describe('Watches', () => {
+  it('says where its answer also goes and offers no channel that is not set up', async () => {
+    const onSendTo = vi.fn()
+    const item = watch(3, { send_to: ['telegram', 'whatsapp'] })
+    render(
+      <Watches
+        items={[item]}
+        error={null}
+        botName="Desk"
+        onCancel={vi.fn()}
+        channels={['telegram', 'whatsapp']}
+        onSendTo={onSendTo}
+      />
+    )
+
+    expect(screen.getByText('Also sent to Telegram and WhatsApp.')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Also send to: Check the straddle' }))
+    const telegram = await screen.findByRole('menuitemcheckbox', { name: 'Telegram' })
+    expect(screen.queryByRole('menuitemcheckbox', { name: 'Slack' })).not.toBeInTheDocument()
+    await userEvent.click(telegram)
+
+    expect(onSendTo).toHaveBeenCalledWith(item, ['whatsapp'])
+  })
+
+  it('offers no menu for a watch that ended', () => {
+    render(
+      <Watches
+        items={[watch(4, { status: 'expired', send_to: ['telegram'] })]}
+        error={null}
+        botName="Desk"
+        onCancel={vi.fn()}
+        channels={['telegram']}
+        onSendTo={vi.fn()}
+      />
+    )
+
+    expect(screen.queryByRole('button', { name: /^Also send to/ })).not.toBeInTheDocument()
+    expect(screen.queryByText(/Also sent to/)).not.toBeInTheDocument()
+  })
+
   it('says what the bot watches for and stops one', async () => {
     const onCancel = vi.fn()
     render(<Watches items={[watch(1)]} error={null} botName="Desk" onCancel={onCancel} />)
