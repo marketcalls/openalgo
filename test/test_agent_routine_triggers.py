@@ -801,7 +801,7 @@ class TestTool:
             "create",
             name="x",
             task="y",
-            schedule=routine_tests.WEEKDAYS_0920,
+            when="weekdays at 09:20",
             event={"on": "order_filled"},
         )
 

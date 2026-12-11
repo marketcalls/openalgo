@@ -11,8 +11,9 @@ Adding a capability is **one new file plus one registry line**:
 1. Write ``services/agent/tools/<name>.py`` holding a subclass of
    ``services.agent.tools.base.OpenAlgoToolkit``.
 2. Add one ``ToolkitSpec(...)`` entry to :data:`TOOLKITS` below naming the
-   module, the class, the surfaces it belongs to, and any run capability it
-   requires (:data:`CAPABILITIES`).
+   module, the class, the surfaces it belongs to, any run capability it
+   requires (:data:`CAPABILITIES`), and whether engines get it: ``engines=True``,
+   or :class:`NotForEngines` with the reason.
 
 Nothing else changes. ``builder.py`` passes :func:`build_toolkits` to agno as a
 callable factory, so the list is re-evaluated on every run against the current
@@ -54,7 +55,7 @@ from __future__ import annotations
 import importlib
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field, fields
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from utils.logging import get_logger
 
@@ -115,12 +116,14 @@ __all__ = [
     "SURFACE_CHART",
     "SURFACE_CHAT",
     "TOOLKITS",
+    "NotForEngines",
     "ToolContext",
     "ToolkitSpec",
     "add_spec",
     "agno_available",
     "build_toolkits",
     "context_value",
+    "engine_keys",
     "register",
     "registered_specs",
     "select_specs",
@@ -291,6 +294,21 @@ def context_value(context: Any, *keys: str) -> Any:
     return None
 
 
+@dataclass(frozen=True)
+class NotForEngines:
+    """Why an engine (Claude Code, Codex) is not offered a toolkit through the bridge.
+
+    Attributes:
+        reason: What the toolkit needs that an engine turn does not have.
+    """
+
+    reason: str
+
+    def __post_init__(self) -> None:
+        if not self.reason.strip():
+            raise ValueError("an engine exclusion needs its reason")
+
+
 @dataclass
 class ToolkitSpec:
     """One registry entry: a toolkit class named by module and attribute.
@@ -309,6 +327,10 @@ class ToolkitSpec:
             toolkit is always offered on its surfaces.
         order: Sort weight. Lower is offered first; ties break on ``key``.
         description: One line for logs and for the settings UI.
+        engines: True when engines are offered the toolkit, on the same
+            surfaces and gates as an API model; :class:`NotForEngines` with
+            the reason when they are not. None is undecided: engines are not
+            offered it, and :func:`add_spec` refuses it.
         cls: Resolved class, filled in by :meth:`resolve` or supplied up front
             by :func:`register`.
     """
@@ -320,6 +342,7 @@ class ToolkitSpec:
     requires: frozenset[str] = frozenset()
     order: int = 100
     description: str = ""
+    engines: Literal[True] | NotForEngines | None = None
     cls: type | None = None
 
     def __post_init__(self) -> None:
@@ -342,6 +365,12 @@ class ToolkitSpec:
         if unknown:
             raise ValueError(
                 f"Toolkit spec {self.key!r} requires unknown capabilities: {', '.join(unknown)}"
+            )
+        if not (
+            self.engines is True or self.engines is None or isinstance(self.engines, NotForEngines)
+        ):
+            raise ValueError(
+                f"Toolkit spec {self.key!r} sets engines to {self.engines!r}: True or NotForEngines"
             )
 
     def resolve(self) -> type:
@@ -396,6 +425,7 @@ class ToolkitSpec:
 #:
 #:     ToolkitSpec(
 #:         key="market",
+#:         engines=True,
 #:         module="services.agent.tools.market",
 #:         attr="MarketToolkit",
 #:         surfaces=ALL_SURFACES,
@@ -404,12 +434,15 @@ class ToolkitSpec:
 #:     ),
 #:
 #: An order toolkit adds ``requires=frozenset({CAPABILITY_TRADING})``; a chart
-#: toolkit narrows to ``surfaces=CHART_ONLY``. Entries name a module and an
+#: toolkit narrows to ``surfaces=CHART_ONLY``. Engines get a toolkit with
+#: ``engines=True`` on the same surfaces and gates as an API model; one they
+#: cannot use yet says why in :class:`NotForEngines`. Entries name a module and an
 #: attribute rather than importing anything, so a toolkit that is not selected
 #: costs nothing.
 TOOLKITS: list[ToolkitSpec] = [
     ToolkitSpec(
         key="market",
+        engines=True,
         module="services.agent.tools.market",
         attr="MarketToolkit",
         surfaces=ALL_SURFACES,
@@ -418,6 +451,7 @@ TOOLKITS: list[ToolkitSpec] = [
     ),
     ToolkitSpec(
         key="symbols",
+        engines=True,
         module="services.agent.tools.symbols",
         attr="SymbolsToolkit",
         surfaces=ALL_SURFACES,
@@ -426,6 +460,7 @@ TOOLKITS: list[ToolkitSpec] = [
     ),
     ToolkitSpec(
         key="indicators",
+        engines=True,
         module="services.agent.tools.indicators",
         attr="IndicatorsToolkit",
         surfaces=ALL_SURFACES,
@@ -437,6 +472,7 @@ TOOLKITS: list[ToolkitSpec] = [
     ),
     ToolkitSpec(
         key="account",
+        engines=True,
         module="services.agent.tools.account",
         attr="AccountToolkit",
         surfaces=ALL_SURFACES,
@@ -445,6 +481,7 @@ TOOLKITS: list[ToolkitSpec] = [
     ),
     ToolkitSpec(
         key="options",
+        engines=True,
         module="services.agent.tools.options",
         attr="OptionsToolkit",
         surfaces=ALL_SURFACES,
@@ -453,6 +490,7 @@ TOOLKITS: list[ToolkitSpec] = [
     ),
     ToolkitSpec(
         key="viz",
+        engines=True,
         module="services.agent.tools.viz",
         attr="VizToolkit",
         surfaces=ALL_SURFACES,
@@ -464,6 +502,7 @@ TOOLKITS: list[ToolkitSpec] = [
     ),
     ToolkitSpec(
         key="instrument",
+        engines=True,
         module="services.agent.tools.instrument",
         attr="InstrumentToolkit",
         surfaces=ALL_SURFACES,
@@ -475,6 +514,7 @@ TOOLKITS: list[ToolkitSpec] = [
     ),
     ToolkitSpec(
         key="option_viz",
+        engines=True,
         module="services.agent.tools.option_viz",
         attr="OptionVizToolkit",
         surfaces=ALL_SURFACES,
@@ -486,6 +526,7 @@ TOOLKITS: list[ToolkitSpec] = [
     ),
     ToolkitSpec(
         key="live",
+        engines=True,
         module="services.agent.tools.live",
         attr="LiveToolkit",
         surfaces=ALL_SURFACES,
@@ -497,6 +538,12 @@ TOOLKITS: list[ToolkitSpec] = [
     ),
     ToolkitSpec(
         key="chart",
+        engines=NotForEngines(
+            reason=(
+                "Engine turns run only in the chat (engines/chat.py refuses another surface), "
+                "and these tools read and draw on the chart panel's own chart."
+            )
+        ),
         module="services.agent.tools.chart",
         attr="ChartToolkit",
         surfaces=CHART_ONLY,
@@ -509,6 +556,7 @@ TOOLKITS: list[ToolkitSpec] = [
     ),
     ToolkitSpec(
         key="openui",
+        engines=True,
         module="services.agent.tools.openui",
         attr="OpenUiToolkit",
         # Reaches voice. It was chat-only at first, on the reasoning that an
@@ -527,6 +575,13 @@ TOOLKITS: list[ToolkitSpec] = [
     ),
     ToolkitSpec(
         key="ask",
+        engines=NotForEngines(
+            reason=(
+                "ask_trader ends the turn with the call (agno's stop_after_tool_call). An engine's "
+                "CLI goes on after a tool result and the bridge has no step that ends the "
+                "engine's turn there, so it would answer before the trader picks."
+            )
+        ),
         module="services.agent.tools.ask",
         attr="AskToolkit",
         surfaces=CHAT_ONLY,
@@ -538,6 +593,7 @@ TOOLKITS: list[ToolkitSpec] = [
     ),
     ToolkitSpec(
         key="orders",
+        engines=True,
         module="services.agent.tools.orders",
         attr="OrdersToolkit",
         # Every surface, but only ever through CAPABILITY_TRADING: the builder
@@ -557,6 +613,7 @@ TOOLKITS: list[ToolkitSpec] = [
     ),
     ToolkitSpec(
         key="strategy_gen",
+        engines=True,
         module="services.agent.tools.strategy_gen",
         attr="StrategyGenToolkit",
         surfaces=CHAT_ONLY,
@@ -565,6 +622,7 @@ TOOLKITS: list[ToolkitSpec] = [
     ),
     ToolkitSpec(
         key="sdk_guide",
+        engines=True,
         module="services.agent.tools.sdk_guide",
         attr="SdkGuideToolkit",
         # Not voice, which speaks no code and is not taught the SDK.
@@ -574,6 +632,7 @@ TOOLKITS: list[ToolkitSpec] = [
     ),
     ToolkitSpec(
         key="skills",
+        engines=True,
         module="services.agent.tools.skills",
         attr="SkillsToolkit",
         # The surfaces services/agent/skills/registry.py offers a skill on. A
@@ -586,6 +645,7 @@ TOOLKITS: list[ToolkitSpec] = [
     ),
     ToolkitSpec(
         key="openscript_gen",
+        engines=True,
         module="services.agent.tools.openscript_gen",
         attr="OpenScriptToolkit",
         # The chart panel too, unlike the other writers: a study is written
@@ -599,6 +659,7 @@ TOOLKITS: list[ToolkitSpec] = [
     ),
     ToolkitSpec(
         key="flow_gen",
+        engines=True,
         module="services.agent.tools.flow_gen",
         attr="FlowGenToolkit",
         surfaces=CHAT_ONLY,
@@ -607,6 +668,7 @@ TOOLKITS: list[ToolkitSpec] = [
     ),
     ToolkitSpec(
         key="memory",
+        engines=True,
         module="services.agent.tools.memory",
         attr="MemoryToolkit",
         surfaces=CHAT_ONLY,
@@ -618,6 +680,7 @@ TOOLKITS: list[ToolkitSpec] = [
     ),
     ToolkitSpec(
         key="check_back",
+        engines=True,
         module="services.agent.tools.check_back",
         attr="CheckBackToolkit",
         surfaces=CHAT_ONLY,
@@ -626,6 +689,7 @@ TOOLKITS: list[ToolkitSpec] = [
     ),
     ToolkitSpec(
         key="routines",
+        engines=True,
         module="services.agent.tools.routines",
         attr="RoutinesToolkit",
         surfaces=CHAT_ONLY,
@@ -634,6 +698,7 @@ TOOLKITS: list[ToolkitSpec] = [
     ),
     ToolkitSpec(
         key="watch",
+        engines=True,
         module="services.agent.tools.watch",
         attr="WatchToolkit",
         surfaces=CHAT_ONLY,
@@ -642,6 +707,7 @@ TOOLKITS: list[ToolkitSpec] = [
     ),
     ToolkitSpec(
         key="websearch",
+        engines=True,
         module="services.agent.tools.websearch",
         attr="WebSearchToolkit",
         surfaces=ALL_SURFACES,
@@ -651,6 +717,7 @@ TOOLKITS: list[ToolkitSpec] = [
     ),
     ToolkitSpec(
         key="mcp",
+        engines=True,
         module="services.agent.tools.mcp",
         attr="McpToolkit",
         # One toolkit for every server in services/agent/mcp/registry.py; a
@@ -674,7 +741,15 @@ def add_spec(spec: ToolkitSpec) -> ToolkitSpec:
 
     Returns:
         The spec that was registered.
+
+    Raises:
+        ValueError: The spec does not say whether engines get it.
     """
+    if spec.engines is None:
+        raise ValueError(
+            f"Toolkit spec {spec.key!r} must say whether engines get it: "
+            "engines=True or NotForEngines(reason)"
+        )
     for index, existing in enumerate(TOOLKITS):
         if existing.key == spec.key:
             logger.debug("Replacing agent toolkit spec %r", spec.key)
@@ -715,6 +790,7 @@ def register(
     requires: Iterable[str] = (),
     order: int = 100,
     description: str = "",
+    engines: Literal[True] | NotForEngines,
 ) -> Any:
     """Register a toolkit class, as a decorator or by direct call.
 
@@ -731,6 +807,7 @@ def register(
         requires: Capabilities from :data:`CAPABILITIES` the run must have.
         order: Sort weight, lower first.
         description: One line describing the toolkit.
+        engines: Whether engines get it, as :attr:`ToolkitSpec.engines` says.
 
     Returns:
         The class when used directly, or the decorator when used with keywords.
@@ -747,6 +824,7 @@ def register(
                 requires=frozenset(requires),
                 order=order,
                 description=description or (first_line[0] if first_line else ""),
+                engines=engines,
                 cls=target,
             )
         )
@@ -764,6 +842,15 @@ def registered_specs() -> tuple[ToolkitSpec, ...]:
         A tuple snapshot of the registry, safe to iterate while it changes.
     """
     return tuple(TOOLKITS)
+
+
+def engine_keys() -> frozenset[str]:
+    """The keys of the toolkits engines are offered (``engines=True``).
+
+    Returns:
+        The keys, from the registry as it is now.
+    """
+    return frozenset(spec.key for spec in TOOLKITS if spec.engines is True)
 
 
 def select_specs(context: Any, *, only: Collection[str] | None = None) -> list[ToolkitSpec]:

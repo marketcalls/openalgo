@@ -941,8 +941,12 @@ export interface ConfirmDecision {
   tool?: string
 }
 
-/** What an engine's parked call would do: place, change or cancel an order, or write to a connector. */
-export type EngineRequestKind = 'order' | 'connector'
+/**
+ * What an engine's parked call would do: place, change or cancel an order,
+ * write to a connector, or a call an API turn asks to confirm too (a routine's
+ * code or its resume), shown as that turn's card shows it.
+ */
+export type EngineRequestKind = 'order' | 'connector' | 'confirmation'
 
 export type EngineRequestDecision = 'allow' | 'deny'
 
@@ -961,13 +965,14 @@ export interface EngineRequest {
   run_id: string
   request_id: string
   kind: EngineRequestKind
-  /** The bare tool name, such as `place_order` or `request_mcp_action`. */
+  /** The bare tool name, such as `place_order`, `request_mcp_action` or `routine_code`. */
   tool: string
-  /** The connector key for a connector call; null for an order. */
+  /** The connector key for a connector call; null otherwise. */
   server: string | null
   /**
    * Redacted by the server for display. A connector call's are
-   * `{server, tool, arguments}` exactly as they will be sent.
+   * `{server, tool, arguments}` exactly as they will be sent; a confirmation's
+   * are what the API turn's confirm card shows, such as a routine's whole code.
    */
   args: Record<string, unknown>
   /** One plain sentence written by the server, such as "Buy 1 SBIN on NSE at market (MIS)." */

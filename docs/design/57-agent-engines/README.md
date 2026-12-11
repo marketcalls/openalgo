@@ -1271,10 +1271,38 @@ OpenAlgo's MCP server for engines, and the only tool surface an engine has.
     (`blueprints/agent.py:2380-2382`); the AND with the database lives in the
     builder today (`services/agent/builder.py:845,906-928`). The new helper is
     the one place both the agno tool factory and the bridge call.
-  - Filtered to the toolkits engines may use: market, account, symbols,
-    options, instrument, indicators, viz, websearch, the MCP connector tools,
-    and orders only while trading is on, and only for a spec whose
-    `mcp_call_timeout` can be raised above the approval timeout.
+  - Filtered to the toolkits engines may use: every `ToolkitSpec` says
+    whether engines get it, `engines=True` or `NotForEngines(reason)`
+    (`tools.engine_keys`), and a test fails while a spec leaves it unset and
+    lists today's exclusions with their reasons
+    (`test/test_agent_engine_toolkits.py`). Offered: market, account,
+    symbols, options, instrument, indicators, viz, option_viz, live, openui,
+    sdk_guide, skills, strategy_gen, openscript_gen, flow_gen, websearch,
+    memory, the MCP connector tools, watch, check_back and routines, and
+    orders only while trading is on, and only for a spec whose
+    `mcp_call_timeout` can be raised above the approval timeout. Each is built
+    on the surfaces its spec declares and behind the same gates as an API
+    model: the bot's toolkits and switches, trading, and no order tool on a
+    quick message.
+  - Not offered: chart, since engine turns run only in the chat and its tools
+    draw on the chart panel's chart; and ask, since `ask_trader` ends the turn
+    with the call and the bridge has no step yet that ends an engine's turn
+    there, so the engine would answer before the trader picks.
+  - An engine turn offered skills, openscript_gen or flow_gen carries the
+    skills section of the prompt, as an API turn does
+    (`builder.skill_prompt_sections`).
+  - `test/test_agent_flagship_parity.py` checks, for an API model, Claude Code
+    and Codex alike, that the payoff, combined premium and live straddle
+    charts, live quotes and depth, OpenUI views, routines and watches are
+    reachable (listed, or behind `call_tool` on the API chat) and that a call
+    through each path brings its card back.
+  - A turn offered openui or live also gets the extra tool `read_ui_guide`
+    (`bridge_tools.guide_tool`), with one topic for each of the two it was
+    offered: `openui` answers the OpenUI Lang reference and `live` the live
+    card guidance, each the same text an API turn carries in its prompt
+    (`prompts.UI_GUIDES`). The engine prompt keeps a short section for each
+    that says to read the guide first, so neither reference is sent with every
+    request. Like every extra tool it is listed whole, never deferred.
   - Schemas are agno's own `Function` schemas, so a name or argument cannot
     drift between the two paths.
 - **Execution.**
@@ -1289,8 +1317,9 @@ OpenAlgo's MCP server for engines, and the only tool surface an engine has.
   after `DEFAULT_TOOL_CALL_LIMIT` (25, `services/agent/builder.py:116`). At
   most one order request may be pending per turn; a second gets "Wait for the
   trader to answer the order already waiting".
-- **Approval is enforced here.** For any tool in `MUTATING_TOOLS`, and for
-  `request_mcp_action`, the host opens an `engine_request` and parks the call.
+- **Approval is enforced here.** For any tool in `MUTATING_TOOLS`, for
+  `request_mcp_action`, and for `routine_code` and `routine_resume`, the host
+  opens an `engine_request` and parks the call.
   Only on allow is the toolkit method run, which then writes the attempt row,
   runs `RiskGuard`, calls the service and writes the result row. The CLI's own
   permission settings cannot skip this, because the gate is inside the tool.
@@ -1304,8 +1333,8 @@ configuration in every CLI.
 `approvals.py` owns pending requests in a dict behind a real lock. The critical
 section is bookkeeping only (`CLAUDE.md:535`).
 
-- **Open.** A `PendingRequest` gets a `request_id`, the run, `kind` (`order` or
-  `connector`), tool, server, redacted arguments, the `missing` list an order
+- **Open.** A `PendingRequest` gets a `request_id`, the run, `kind` (`order`,
+  `connector` or `confirmation`), tool, server, redacted arguments, the `missing` list an order
   card already uses (`docs/design/55-agent/README.md:933-945`), `expires_at`,
   and the parked call. The `engine_request` frame is offered to the run's
   queue. No thread waits on it.
@@ -1340,12 +1369,47 @@ section is bookkeeping only (`CLAUDE.md:535`).
   - **A call missing a required argument is corrected at once.** No card is
     opened: the engine reads which arguments are missing and calls again. The
     card's `missing` guard stays, as the agno card's does.
-  - **One request waits per turn, of either kind.** A second gets "Wait for
+  - **One request waits per turn, of any kind.** A second gets "Wait for
     the trader to answer the order already waiting." (or the connector
-    request).
+    request, or the request already waiting).
   - **Trading and the connectors are read afresh on allow.** A switch turned
     off while a card waited sends nothing, and the risk guard inside the order
     tool still runs after that.
+  - **A routine's code or its resume, and saving a strategy, an OpenScript
+    study or a flow, are a `confirmation`.** These are the calls an API turn
+    pauses on with a confirm card, and the engine card shows them through the
+    same view (`approval_views.VIEWS`, which `stream.py` reads too):
+    `routine_code` shows the whole code as it would be saved, its kind,
+    schedule, time limit and orders line, `routine_resume` shows the routine
+    as stored, with its kind, schedule, an AI routine's task and the orders
+    it places, and the three saves show the whole source or workflow exactly
+    as it would be written, as the API card does. A tool that asks for
+    confirmation and has no view there is not offered to an engine.
+    - The code card's `orders` line says what saving does to Places orders,
+      worked out with `routine_kinds.approval` as the save works it out: the
+      code a routine runs now keeps it on, other code turns it off. The resume
+      card shows the routine's daily limit on AI runs (`ai_runs_per_day`, 0
+      for code).
+    - A field the view cannot show whole (code over its cap, a routine of
+      another chat, trader or bot, a character that reorders how text reads,
+      a flow that writes out a credential) refuses the call at once with no
+      card, and the engine reads which field to fix and why.
+    - On allow a routine's call runs under the approved card
+      (`routines.approved_cards`, as an API approval does); a save runs the
+      parked call as parked. The
+      routine tool builds its card again from the call
+      and from the routine it reads for the write, on that same read, and any
+      difference from the approved card refuses the call ("changed after the
+      trader saw it"), so approving runs exactly the arguments shown.
+    - Only a turn the trader started in the chat is offered a confirmation
+      tool: a routine run, a check-back or a watch (`turn_origin` set) is not.
+      A routine run never allows one on its own either: `allow_for_routine`
+      takes only an order.
+    - A chat app shows a code request or a save with the "approve it on the
+      page" wording and never approves it; it can deny it. A resume is shown
+      as stored and can be approved there when its whole line fits, as an API
+      turn's resume can. A `confirmation` for any other tool, and any API call
+      the app has no line for, is never approvable from a chat app.
   - **Frame order.** The run takes the bridge's request frames before the
     CLI's lines on each tick, so `engine_request_resolved` always comes before
     the `tool_end` of the call it decided. `engine_request` may come before or
@@ -2019,7 +2083,7 @@ Both new frames follow the wire rule: every field on every frame
 
 | type | fields |
 | --- | --- |
-| `engine_request` | `run_id, request_id, kind (order or connector), tool, server, args, summary, missing, expires_at` |
+| `engine_request` | `run_id, request_id, kind (order, connector or confirmation), tool, server, args, summary, missing, expires_at` |
 | `engine_request_resolved` | `run_id, request_id, decision (allow or deny), source (user, timeout, disconnect or turn_end)` |
 
 Neither ends the stream, unlike `confirm`. `usage.billing` gains `"engine"`.

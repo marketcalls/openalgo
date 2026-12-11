@@ -95,6 +95,29 @@ describe('the confirm card for routine code', () => {
     expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled()
   })
 
+  it('says what saving the code does to Places orders, as the server worked it out', () => {
+    const keeps =
+      'This is the code it runs now, so Places orders stays on: it places orders without asking you.'
+    renderPending([
+      requirement({
+        args: {
+          code: 'print(2)\n',
+          routine: 7,
+          name: 'Close report',
+          task: 'Report the close',
+          kind: 'code',
+          when: 'Weekdays at 15:35 IST',
+          event: '',
+          time_limit: 300,
+          orders: keeps,
+        },
+      }),
+    ])
+
+    expect(screen.getByText(keeps)).toBeInTheDocument()
+    expect(screen.queryByText(/It places no orders/)).toBeNull()
+  })
+
   it('cannot be approved for a routine that is not yours', () => {
     renderPending([
       requirement({
@@ -143,6 +166,55 @@ describe('the confirm card for resuming a routine', () => {
     expect(within(card).getByText(/places orders without asking you/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Approve' }))
     expect(onConfirm).toHaveBeenLastCalledWith({ 'req-2': true })
+  })
+
+  it('shows how many AI runs a day a routine that trades on its own may start', () => {
+    renderPending([
+      {
+        id: 'req-3',
+        tool_call_id: 'call-3',
+        tool_name: 'routine_resume',
+        args: {
+          routine: 8,
+          name: 'Open',
+          kind: 'ai',
+          when: 'Weekdays at 09:20 IST',
+          orders: 'It trades on its own: its orders go out without asking you.',
+          ai_runs_per_day: 30,
+        },
+        kind: 'confirmation',
+        missing: [],
+      },
+    ])
+
+    const card = screen.getByText('Resume routine #8: Open').closest('li') as HTMLElement
+    expect(within(card).getByText('AI runs')).toBeInTheDocument()
+    expect(within(card).getByText('At most 30 a day')).toBeInTheDocument()
+  })
+
+  it("shows an AI routine's task, which its runs are told", () => {
+    renderPending([
+      {
+        id: 'req-4',
+        tool_call_id: 'call-4',
+        tool_name: 'routine_resume',
+        args: {
+          routine: 8,
+          name: 'Open',
+          kind: 'ai',
+          when: 'Weekdays at 09:20 IST',
+          task: 'Buy SBIN at the open',
+          orders: 'It trades on its own: its orders go out without asking you.',
+          ai_runs_per_day: 30,
+        },
+        kind: 'confirmation',
+        missing: [],
+      },
+    ])
+
+    const card = screen.getByText('Resume routine #8: Open').closest('li') as HTMLElement
+    expect(within(card).getByText('Task')).toBeInTheDocument()
+    expect(within(card).getByText('Buy SBIN at the open')).toBeInTheDocument()
   })
 
   it('cannot be approved for a routine that is not yours', () => {

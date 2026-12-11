@@ -8,6 +8,61 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: Claude Code and Codex draw payoffs, stream live quotes, build cards, set up routines and save strategies
+
+- **Option charts on an engine.** On a chat answered by Claude Code or Codex,
+  asking for a strategy's payoff or a straddle's combined premium now draws
+  the chart in the chat, as it does on an API model, instead of the engine
+  saying it has no such tool.
+- **Live cards.** "Stream NIFTY", "show me the depth of SBIN" or "keep an eye
+  on this straddle" opens a live card that keeps updating while you watch.
+- **Cards in the chat.** A request for a summary card, a table, a small chart
+  or a list with sections you can open is drawn as a card in the chat.
+- **Watches, check-backs and routines.** Ask the engine to tell you when a
+  price crosses a level or an order fills, to come back to the chat later, or
+  to make, pause or change a routine. A check-back it set can be cancelled
+  from the chat too. Changing the task, schedule or daily limit on AI runs of
+  a routine that trades on its own turns that off, on any model, until you
+  turn it back on.
+- **A routine's code waits for you, shown whole.** When the engine writes the
+  code of a routine, or resumes one, a card in the chat shows exactly what an
+  API model's approval card shows: the whole code, its kind, its schedule and
+  whether it places orders once saved (the code a routine runs now keeps
+  Places orders on; other code turns it off). A resume also shows how many AI
+  runs a day the routine may start. Approve saves exactly that. If the routine
+  changed while the card waited, nothing is saved and the engine is told to
+  ask again. Reject, or no answer within five minutes, saves nothing.
+- **Code is approved on the page only.** On WhatsApp or Telegram you are told
+  to approve a routine's code, or a saved strategy, study or flow, on the
+  page, and you can still reject it there. Resuming a routine can be approved
+  from the app when its whole description fits there; it now names an AI
+  routine's task too.
+- **A save shows all of what it writes.** On every model the card for saving
+  a Python strategy, an OpenScript study or a flow holds the whole source or
+  workflow exactly as it will be written, nothing cut or masked, folded
+  behind "Show all N lines" when it is long. Anything that cannot be shown
+  faithfully is named on the card and Approve stays off. A save refuses an
+  invisible character that changes how text reads, and a flow that writes
+  out a password, key or token: the bot leaves a placeholder you fill in on
+  the Flow page.
+- **Approving a routine runs what you saw, on every model.** On an API model
+  too, if the routine changed while its card waited, nothing is changed and
+  the bot is told to ask again.
+- **Skills stay yours.** A routine run, a watch or a check-back can read the
+  bot's skills but never writes one, and a routine that trades on its own
+  does not read them at all.
+- **Skills and saves on an engine.** The engine reads the skills, and saving a
+  Python strategy, an OpenScript study or a flow shows the same approval card
+  as on an API model; nothing is saved until you approve, and a strategy is
+  never started.
+- **Cards read in Analyze Mode.** Analyze Mode's page is dark, but approval
+  cards drew on a cream background with grey labels, and cards the bot draws
+  used dark text on the dark page. Everything that has dark colours now uses
+  them in Analyze Mode too.
+- **Not changed:** every order still waits for your approval. Asking you a
+  question with answer buttons, and the chart panel's own tools, still need an
+  API model.
+
 ### Agent: replies on WhatsApp and Telegram read well on a phone
 
 - **Tables no longer arrive as rows of pipes.** On WhatsApp, a table narrow

@@ -236,10 +236,15 @@ class TestEngineRequests:
         self, kind: RequestKind, decided: list[approvals.Decision]
     ) -> approvals.PendingRequest:
         asker = approvals.Asker("session-1", "run-1", USER, 7, "claude_code")
+        tools = {
+            RequestKind.ORDER: "place_order",
+            RequestKind.CONNECTOR: "request_mcp_action",
+            RequestKind.CONFIRMATION: "routine_code",
+        }
         ask = approvals.Ask(
             kind=kind,
-            tool="place_order" if kind is RequestKind.ORDER else "request_mcp_action",
-            server=None if kind is RequestKind.ORDER else "gmail",
+            tool=tools[kind],
+            server="gmail" if kind is RequestKind.CONNECTOR else None,
             args=ORDER_ARGS,
             summary="Buy 1 SBIN",
             missing=(),
@@ -262,9 +267,12 @@ class TestEngineRequests:
         )
         assert approvals.pending() == []
 
-    def test_a_connector_request_is_never_allowed_by_a_routine(self) -> None:
+    @pytest.mark.parametrize("kind", [RequestKind.CONNECTOR, RequestKind.CONFIRMATION])
+    def test_a_connector_or_a_confirmation_request_is_never_allowed_by_a_routine(
+        self, kind: RequestKind
+    ) -> None:
         decided: list[approvals.Decision] = []
-        request = self.opened(RequestKind.CONNECTOR, decided)
+        request = self.opened(kind, decided)
 
         with pytest.raises(UnknownRequest):
             approvals.allow_for_routine(
@@ -302,6 +310,26 @@ class TestEngineRequests:
             f"q{index}" for index in range(routine_trading.CALLS_PER_RUN)
         ]
         assert {(user, actor) for _request, user, actor in allowed} == {(USER, "routine 7")}
+
+    def test_a_confirmation_passes_through_the_stream_unanswered(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        allowed: list[str] = []
+
+        def allow(run_id: str, request_id: str, **_kwargs: Any) -> None:
+            allowed.append(request_id)
+
+        monkeypatch.setattr(agent_routes.engine_approvals, "allow_for_routine", allow)
+        code = engine_request("k", kind="confirmation", tool="routine_code")
+        disguised = engine_request("d", kind="confirmation", tool="place_order")
+
+        passed = agent_routes._routine_answers(
+            iter([code, disguised, DONE]), routine_trading.Allowance(ROUTINE), USER
+        )
+
+        assert list(passed) == [code, disguised, DONE]
+        assert allowed == []
+        assert not routine_trading.engine_order(json.loads(disguised[6:]))
 
     @pytest.mark.parametrize("ended", [UnknownRequest("q0"), AlreadyAnswered("answered")])
     def test_a_request_that_ended_before_the_routine_allowed_it_passes_on_unchanged(
@@ -354,9 +382,17 @@ class TestTool:
         assert self.options(trading) == {"web_search": True, "trading_enabled": True}
 
     def test_a_schedule_changed_from_a_chat_stops_it_too(self, trading: int) -> None:
-        self.toolkit().routine_manage("change", trading, schedule={"kind": "daily", "at": "15:10"})
+        self.toolkit().routine_manage("change", trading, when="every day at 15:10")
 
         assert "may_trade" not in self.options(trading)
+
+    def test_a_daily_ai_run_limit_changed_from_a_chat_stops_it_too(self, trading: int) -> None:
+        reply = self.toolkit().routine_manage("change", trading, ai_runs_per_day=200)
+
+        assert "no longer trades on its own" in reply
+        assert "may_trade" not in self.options(trading)
+        stored = agent_db.get_routine(trading, USER)
+        assert stored is not None and stored["ai_runs_per_day"] == 200
 
     def test_a_new_name_or_a_pause_keeps_it(self, trading: int) -> None:
         listed = self.toolkit().routine_manage("change", trading, name="Morning buy")
@@ -474,6 +510,36 @@ PLACED = [data({"type": "token", "delta": "Bought 1 SBIN."}), DONE]
 
 
 class TestTurns:
+    def test_a_run_that_trades_alone_is_not_given_the_skills_the_bot_wrote(
+        self, turns: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from services.agent import learned_skills
+        from services.agent.tools.memory import MemoryToolkit
+
+        wrote = MemoryToolkit(ToolContext(api_key="k", user_id=USER)).skill_manage(
+            "create",
+            name="open-entry",
+            description="Use when entering at the open",
+            body="- Buy the whole lot.",
+        )
+        assert "Saved the skill open-entry." in wrote
+        sections: list[set[str]] = []
+
+        def build_agent(_asked: ToolContext, **kwargs: Any) -> object:
+            sections.append({section.key for section in kwargs["extra_sections"]})
+            return object()
+
+        monkeypatch.setattr(agent_routes.builder, "build_agent", build_agent)
+        answered = [data({"type": "token", "delta": "Checked."}), DONE]
+        turns.scripts.extend([list(answered), list(answered)])
+
+        run(ALONE)
+        run({"trading_enabled": True})
+
+        alone, asking = sections
+        assert learned_skills.INDEX_KEY not in alone
+        assert learned_skills.INDEX_KEY in asking
+
     def test_a_trading_routine_s_run_approves_its_order_and_answers(self, turns: Any) -> None:
         turns.scripts.extend([paused(requirement("call-a")), PLACED])
 

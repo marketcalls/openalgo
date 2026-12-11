@@ -63,6 +63,7 @@ from typing import Any
 
 import psutil
 
+from services.agent import reordering
 from utils import real_threading, runtime
 from utils.logging import get_logger
 
@@ -105,11 +106,6 @@ THREAD_ENV = (
 )
 THREADS_UNSET = "1"
 MARKER_ENV = "OPENALGO_ROUTINE_RUN"
-#: Characters that reorder how text is shown (Trojan Source, CVE-2021-42574),
-#: so the code a trader reads is not the code that runs.
-BIDI_CONTROLS = frozenset(
-    "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\u200e\u200f\u061c"
-)
 MODULE = "openalgo_routine"
 SCRIPT_FILE = "routine.py"
 
@@ -171,19 +167,18 @@ def checked_code(raw: Any) -> str:
 
     Raises:
         CodeRefusal: It is empty, too long, holds a character of
-            :data:`BIDI_CONTROLS`, or does not compile; a syntax error and a
+            :data:`reordering.BIDI_CONTROLS`, or does not compile; a syntax error and a
             reordering character name their line.
     """
     if not isinstance(raw, str) or not raw.strip():
         raise CodeRefusal("A code routine needs its Python code.")
     if len(raw) > CODE_CHARS:
         raise CodeRefusal(f"A routine's code is at most {CODE_CHARS:,} characters.")
-    hidden = next((at for at, char in enumerate(raw) if char in BIDI_CONTROLS), None)
-    if hidden is not None:
+    where = reordering.first_reordering(raw)
+    if where is not None:
         raise CodeRefusal(
-            f"The code holds an invisible character that reorders how text reads "
-            f"(U+{ord(raw[hidden]):04X} on line {raw.count(chr(10), 0, hidden) + 1}), so what "
-            "you read may not be what runs. Remove it."
+            f"The code holds an invisible character that reorders how text reads ({where}), "
+            "so what you read may not be what runs. Remove it."
         )
     try:
         compile(raw, SCRIPT_FILE, "exec", dont_inherit=True)

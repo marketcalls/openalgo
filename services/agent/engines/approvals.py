@@ -1,7 +1,8 @@
 """The requests an engine turn makes of the trader, and how each one ends.
 
-A bridge call to an order tool or to ``request_mcp_action`` is not run when it
-arrives. The bridge opens a :class:`PendingRequest` here, parks the call, and
+A bridge call to an order tool, to ``request_mcp_action`` or to a routine tool
+that waits for the trader (``routine_code``, ``routine_resume``) is not run when
+it arrives. The bridge opens a :class:`PendingRequest` here, parks the call, and
 the turn's stream shows an ``engine_request`` card while the engine waits. The
 request then ends exactly once:
 
@@ -46,8 +47,16 @@ MAX_NOTE_CHARS = 500
 
 
 class RequestKind(StrEnum):
+    """What a parked call would do, as the ``engine_request`` frame's ``kind`` names it.
+
+    ``order`` places, changes or cancels an order. ``connector`` sends to a
+    connector. ``confirmation`` is a call an API turn pauses on too, a
+    routine's code or its resume, shown exactly as that turn's card shows it.
+    """
+
     ORDER = "order"
     CONNECTOR = "connector"
+    CONFIRMATION = "confirmation"
 
 
 class Source(StrEnum):
@@ -84,7 +93,7 @@ class Ask:
     """What the trader's card shows for one gated call.
 
     Attributes:
-        kind: Order or connector.
+        kind: Order, connector or confirmation.
         tool: The bare tool name the engine called.
         server: The connector key for a connector request.
         args: The arguments as the card shows them.
@@ -113,7 +122,7 @@ class PendingRequest:
         user_id: The trader the turn belongs to; only they may answer.
         conversation_id: The conversation, for the audit row.
         engine_kind: The engine that asked, for the audit row.
-        kind: Order or connector.
+        kind: Order, connector or confirmation.
         tool: The bare tool name.
         server: The connector key for a connector request.
         args: The arguments as the card shows them.
@@ -347,13 +356,7 @@ def _deliver(decision: Decision) -> None:
 def denial_text(decision: Decision) -> str:
     """What the engine reads when its request is denied."""
     request = decision.request
-    target = (
-        f"nothing was sent to {request.server}"
-        if request.kind is RequestKind.CONNECTOR and request.server
-        else "nothing was sent"
-        if request.kind is RequestKind.CONNECTOR
-        else "nothing was sent to the broker"
-    )
+    target = _nothing_done(request)
     if decision.source is Source.USER:
         text = (
             f"The trader declined this request, so {target}. Do not ask again unless the "
@@ -369,6 +372,14 @@ def denial_text(decision: Decision) -> str:
             "unless the trader asks you to."
         )
     return f"This reply ended before the trader answered, so {target}."
+
+
+def _nothing_done(request: PendingRequest) -> str:
+    if request.kind is RequestKind.CONNECTOR:
+        return f"nothing was sent to {request.server}" if request.server else "nothing was sent"
+    if request.kind is RequestKind.CONFIRMATION:
+        return "nothing was changed"
+    return "nothing was sent to the broker"
 
 
 def order_summary(tool: str, args: Mapping[str, Any]) -> str:
@@ -423,3 +434,33 @@ def _price_phrase(price_type: str, price: str, trigger: str) -> str:
 def connector_summary(server: str, tool: str) -> str:
     """One sentence saying what approving a connector action does."""
     return f"Send these arguments to {server or 'a connector'}'s {tool or 'unnamed'} tool."
+
+
+def confirmation_summary(tool: str, shown: Mapping[str, Any]) -> str:
+    """One sentence saying what approving a confirmation does, from its card."""
+    from services.agent.tools import flow_gen, openscript_gen, strategy_gen
+    from services.agent.tools.routines import CODE_TOOL, RESUME_TOOL
+
+    name = str(shown.get("name") or "").strip()
+    named = f": {name}" if name else ""
+    filename = str(shown.get("filename") or "").strip()
+    number = shown.get("routine")
+    if tool == strategy_gen.SAVE_TOOL:
+        return f"Save the Python strategy {filename}." if filename else "Save a Python strategy."
+    if tool == openscript_gen.SAVE_TOOL:
+        verb = "Replace" if shown.get("replace") is True else "Save"
+        return (
+            f"{verb} the OpenScript study {filename}."
+            if filename
+            else f"{verb} an OpenScript study."
+        )
+    if tool == flow_gen.SAVE_TOOL:
+        return f"Save the flow{named}."
+    if tool == CODE_TOOL and number:
+        return f"Replace the code of routine #{number}{named}."
+    if tool == CODE_TOOL:
+        made = "a new check" if shown.get("kind") == "check" else "a new code routine"
+        return f"Save {made}{named}."
+    if tool == RESUME_TOOL:
+        return f"Resume routine #{number}{named}."
+    return f"Run {tool}."

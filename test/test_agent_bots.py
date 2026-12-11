@@ -438,6 +438,8 @@ def every_section_a_bot_is_taught() -> list[prompts.PromptSection]:
         *prompts.sections_for(agent_tools.SURFACE_CHAT),
         prompts.ENGINE_SDK_SECTION,
         prompts.ENGINE_BRIDGE_SDK_SECTION,
+        prompts.ENGINE_LIVE_SECTION,
+        prompts.ENGINE_OPENUI_SECTION,
         memory.RULES,
         bot_setup.SECTION,
         index,
