@@ -80,6 +80,7 @@ from typing import Any
 from services.agent import stream as agent_stream
 from services.agent.catalog import input_window
 from services.agent.engines import bridge_calls, limits, procs
+from services.agent.engines.bridge_tools import is_details_answer
 from services.agent.engines.lines import decode_object
 from services.agent.engines.spec import EngineSpec
 from services.agent.engines.turn import Step, TurnRequest, Violation
@@ -1240,13 +1241,15 @@ class CodexStream:
             and not isinstance(item.get("error"), dict)
             and call_id not in self._not_offered
         )
+        text = _tool_text(item)
         frames.append(
             ToolEnd(
                 id=str(call_id),
                 name=name,
                 ok=ok,
-                result=redact(_tool_text(item)),
+                result=redact(text),
                 duration=round(time.monotonic() - began, 3),
+                loaded=not ok and call_id not in self._not_offered and is_details_answer(text),
             )
         )
         arguments = self._arguments.pop(str(call_id), None)

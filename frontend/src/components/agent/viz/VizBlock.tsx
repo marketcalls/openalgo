@@ -39,6 +39,7 @@ import type { AgentVizItem } from '@/lib/agent/viz'
 import { OPENUI_VIZ, openUiMarkup } from '@/lib/agent/viz'
 import { CandleViz } from './CandleViz'
 import { CONNECTOR_SIGN_IN_VIZ, ConnectorSignInCard } from './ConnectorSignInCard'
+import { SETTING_OFF_VIZ, SettingOffCard } from './SettingOffCard'
 import { InstrumentCard } from './InstrumentCard'
 import { LiveComboCard } from './LiveComboCard'
 import { LiveQuotesCard } from './LiveQuotesCard'
@@ -94,6 +95,7 @@ export interface VizBlockProps {
 export function VizBlock({ item, streaming, className }: VizBlockProps) {
   if (item.kind === CONNECTOR_SIGN_IN_VIZ)
     return <ConnectorSignInCard spec={item.spec} title={item.title} className={className} />
+  if (item.kind === SETTING_OFF_VIZ) return <SettingOffCard spec={item.spec} className={className} />
   const card = drawCard(item, streaming, className)
   if (card === null) return null
   return (

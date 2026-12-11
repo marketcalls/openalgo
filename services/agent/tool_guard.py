@@ -30,6 +30,7 @@ from __future__ import annotations
 import importlib
 import inspect
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
@@ -45,6 +46,55 @@ logger = get_logger(__name__)
 _MISSING = frozenset({"missing_argument", "missing", "missing_keyword_only_argument"})
 #: pydantic error types that mean an argument the tool does not take.
 _UNEXPECTED = frozenset({"unexpected_keyword_argument", "unexpected_positional_argument"})
+
+
+class ArgumentsRefused(RetryAgentRun):
+    """pydantic refused a call's own arguments, so the tool's body never ran.
+
+    agno treats it as any ``RetryAgentRun``; the engine bridge and the tool
+    directory tell it apart to answer a call made before its schema reached
+    the model.
+
+    Attributes:
+        names_only: Only argument names were wrong: some required ones missing
+            or some the tool does not take, and every value sent was valid.
+    """
+
+    def __init__(self, message: str, *, names_only: bool) -> None:
+        super().__init__(message)
+        self.names_only = names_only
+
+
+@dataclass(frozen=True)
+class Refusal:
+    """What pydantic refused in one call, each field name once, in order."""
+
+    missing: tuple[str, ...]
+    unexpected: tuple[str, ...]
+    wrong: tuple[str, ...]
+
+    @property
+    def names_only(self) -> bool:
+        return not self.wrong
+
+
+def refusal(exc: ValidationError) -> Refusal:
+    """Sort a tool's validation errors into missing, unexpected and wrong arguments."""
+    missing: list[str] = []
+    unexpected: list[str] = []
+    wrong: list[str] = []
+    for error in exc.errors(include_url=False):
+        kind = str(error.get("type") or "")
+        field = _field(error)
+        if kind in _MISSING:
+            missing.append(field)
+        elif kind in _UNEXPECTED:
+            unexpected.append(field)
+        else:
+            wrong.append(f"{field} ({error.get('msg') or 'invalid value'})")
+    return Refusal(
+        tuple(dict.fromkeys(missing)), tuple(dict.fromkeys(unexpected)), tuple(dict.fromkeys(wrong))
+    )
 
 
 def _belongs_to(exc: ValidationError, function_name: str) -> bool:
@@ -75,19 +125,7 @@ def correction(function_name: str, exc: ValidationError, arguments: Mapping[str,
     Returns:
         One paragraph naming what was missing, what was wrong and what to do.
     """
-    missing: list[str] = []
-    unexpected: list[str] = []
-    wrong: list[str] = []
-    for error in exc.errors(include_url=False):
-        kind = str(error.get("type") or "")
-        field = _field(error)
-        if kind in _MISSING:
-            missing.append(field)
-        elif kind in _UNEXPECTED:
-            unexpected.append(field)
-        else:
-            wrong.append(f"{field} ({error.get('msg') or 'invalid value'})")
-
+    refused = refusal(exc)
     if not arguments:
         lead = (
             f"The call to {function_name} was not run because its arguments did not arrive: "
@@ -97,13 +135,13 @@ def correction(function_name: str, exc: ValidationError, arguments: Mapping[str,
         lead = f"The call to {function_name} was not run because its arguments were refused."
 
     parts = [lead]
-    if missing:
-        parts.append(f"Missing: {', '.join(dict.fromkeys(missing))}.")
-    if wrong:
-        parts.append(f"Wrong type or value: {'; '.join(dict.fromkeys(wrong))}.")
-    if unexpected:
+    if refused.missing:
+        parts.append(f"Missing: {', '.join(refused.missing)}.")
+    if refused.wrong:
+        parts.append(f"Wrong type or value: {'; '.join(refused.wrong)}.")
+    if refused.unexpected:
         parts.append(
-            f"Not arguments of this tool: {', '.join(dict.fromkeys(unexpected))}. Leave them out."
+            f"Not arguments of this tool: {', '.join(refused.unexpected)}. Leave them out."
         )
     parts.append(
         f"Call {function_name} again with every required argument filled in, using the "
@@ -194,7 +232,7 @@ def argument_guard(
         Whatever the tool returned, with saved keys masked when it is text.
 
     Raises:
-        RetryAgentRun: When pydantic refused this tool's arguments.
+        ArgumentsRefused: When pydantic refused this tool's arguments.
     """
     try:
         result = function_call(**arguments)
@@ -208,5 +246,5 @@ def argument_guard(
             exc.error_count(),
             len(arguments or {}),
         )
-        raise RetryAgentRun(message) from None
+        raise ArgumentsRefused(message, names_only=refusal(exc).names_only) from None
     return mask(result) if isinstance(result, str) else result

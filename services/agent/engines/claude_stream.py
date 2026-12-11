@@ -45,6 +45,7 @@ from typing import Any
 from services.agent import stream as agent_stream
 from services.agent.catalog import input_window
 from services.agent.engines import bridge_calls, egress, limits, procs
+from services.agent.engines.bridge_tools import is_details_answer
 from services.agent.engines.lines import decode_object
 from services.agent.engines.procs import write_private
 from services.agent.engines.spec import EngineSpec
@@ -534,6 +535,8 @@ class ClaudeStream:
         self._web_ids: set[str] = set()
         #: Lookup calls started; they show no step.
         self._lookup_ids: set[str] = set()
+        #: Bridge tools a lookup loaded the schema of, by their bare names.
+        self._looked_up: set[str] = set()
         #: Calls named under the bridge for a tool it does not offer this turn.
         self._not_offered: set[str] = set()
         #: Content block indexes of bridge and web calls in the message streaming now.
@@ -978,19 +981,25 @@ class ClaudeStream:
                 continue
             call_id = block.get("tool_use_id")
             if isinstance(call_id, str) and call_id in self._lookup_ids:
+                self._looked_up.update(self._loaded_by(block.get("content")))
                 continue
             call = self._calls.pop(call_id, None) if isinstance(call_id, str) else None
             if call is None or not isinstance(call_id, str):
                 return Step(violation=Violation("tool_result"))
             name, started = call
             ok = block.get("is_error") is not True and call_id not in self._not_offered
+            text = _result_text(block.get("content"))
             frames.append(
                 ToolEnd(
                     id=call_id,
                     name=name,
                     ok=ok,
-                    result=redact(_result_text(block.get("content"))),
+                    result=redact(text),
                     duration=round(time.monotonic() - started, 3),
+                    loaded=not ok
+                    and call_id not in self._not_offered
+                    and name not in self._looked_up
+                    and is_details_answer(text),
                 )
             )
             arguments = self._arguments.pop(call_id, None)
@@ -998,6 +1007,19 @@ class ClaudeStream:
                 own = self._bridge.take_frames(name, arguments)
                 frames.extend(for_call(own, call_id))
         return Step(frames)
+
+    def _loaded_by(self, content: object) -> set[str]:
+        """The bridge tools a lookup's result loaded, from its ``tool_reference`` blocks."""
+        if self._bridge is None or not isinstance(content, list):
+            return set()
+        names = (
+            self._bridge.bare_name(block["tool_name"])
+            for block in content
+            if isinstance(block, dict)
+            and block.get("type") == "tool_reference"
+            and isinstance(block.get("tool_name"), str)
+        )
+        return {name for name in names if name is not None}
 
     def _result(self, message: dict[str, Any]) -> Step:
         origin = message.get("origin")

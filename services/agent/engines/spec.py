@@ -252,6 +252,11 @@ class Confinement:
     it, and its calls are never shown as steps. Security invariant: it loads
     only the turn's own deferred tools. Claude Code 2.1.337's ToolSearch,
     asked for ``select:Bash`` with every built-in off, finds nothing.
+
+    ``defers_mcp_tools`` is True when the CLI itself keeps every MCP tool's
+    schema out of its model's requests until the model looks it up, with a
+    lookup the stream never reports, so OpenAlgo cannot tell which schemas the
+    model holds.
     """
 
     lever: str = ""
@@ -260,6 +265,7 @@ class Confinement:
     loads_personal_instructions: bool = False
     web_tools: tuple[str, ...] = ()
     lookup_tools: tuple[str, ...] = ()
+    defers_mcp_tools: bool = False
 
 
 @dataclass(frozen=True)

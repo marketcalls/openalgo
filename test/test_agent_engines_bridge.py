@@ -300,7 +300,7 @@ def test_a_deferring_session_sends_the_core_tools_whole_and_the_rest_by_name(bri
     assert whole | deferred == set(marks)
     assert whole == (ALWAYS_LOADED & set(marks)) | {extra.name, prompts.UI_GUIDE_TOOL}
     assert {"get_quote", "get_history", "read_sdk_guide"} <= whole
-    assert {"get_depth", "web_search"} <= deferred
+    assert {"get_option_greeks", "web_search"} <= deferred
     with bridge.open_session(context) as session:
         assert not any("_meta" in tool for tool in session.listing)
 
@@ -312,6 +312,27 @@ def test_every_memory_tool_is_sent_whole_so_a_save_needs_no_lookup():
     toolkit = MemoryToolkit(_context())
 
     assert set(toolkit.functions) <= ALWAYS_LOADED
+
+
+def test_the_tools_an_options_question_calls_first_are_sent_whole(bridge, switches):
+    switches["mcp"] = True
+    opening = {
+        "get_expiry_dates",
+        "get_option_chain",
+        "get_option_symbol",
+        "plot_open_interest",
+        "plot_combined_premium",
+        "plot_payoff",
+        "plot_price_chart",
+        "get_depth",
+        "stream_quotes",
+        "get_skill_instructions",
+        "get_skill_reference",
+    }
+    with bridge.open_session(_context(), defer_tools=True) as session:
+        whole = {tool["name"] for tool in session.listing if "_meta" not in tool}
+
+    assert opening <= whole
 
 
 def test_no_order_tool_is_listed_even_when_the_session_asked_for_trading(bridge, switches):

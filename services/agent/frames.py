@@ -220,6 +220,10 @@ class ToolEnd(Frame):
         ok: False when the call raised or returned an error.
         result: The tool's return value, already JSON-safe and length-capped.
         duration: Wall-clock seconds the call took, or None when not measured.
+        loaded: The call was made before the model had the tool's schema, so
+            nothing ran and the result is that schema
+            (:func:`~services.agent.engines.bridge_tools.details_answer`). The
+            chat shows it as a neutral step, not a failure; ``ok`` stays False.
     """
 
     FRAME_TYPE: ClassVar[str] = "tool_end"
@@ -229,6 +233,7 @@ class ToolEnd(Frame):
     ok: bool
     result: Any = None
     duration: float | None = None
+    loaded: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -296,6 +301,11 @@ class Viz(Frame):
       once a turn per connector by `services/agent/tools/mcp.py`. Its `spec`
       is `{key, title, state, page}`: `state` is `needs_sign_in` or `expired`,
       and `page` is the connector's page in Agent settings.
+    * `setting_off` is not a chart either: it names a switch of the trader's
+      that keeps what they asked for off, sent by `show_setting`
+      (`services/agent/switches.py`). Its `spec` is
+      `{switch, ability, name, where, path}`, and `path` is the page the
+      switch is on, which the card's button opens. It changes no setting.
 
     Attributes:
         kind: Which renderer draws this. See above.

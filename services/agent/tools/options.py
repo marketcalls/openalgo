@@ -611,17 +611,11 @@ class OptionsToolkit(OpenAlgoToolkit):
         its ATM/ITM/OTM label. Set ``with_greeks`` to add implied volatility and
         delta, gamma, theta and vega to every leg.
 
-        Prefer this over ``get_option_greeks`` for anything covering more than a
-        contract or two. The Greeks here are computed from the quotes this call
-        has already fetched, so they cost no extra broker request, and they are
-        not bound by the 50-symbol cap the platform's batch Greeks path enforces.
-        Calling ``get_option_greeks`` once per strike is many broker round trips
-        for data this single call already returned.
+        Prefer this over ``get_option_greeks`` for more than a contract or two:
+        its Greeks cost no extra broker request.
 
-        Keep ``strike_count`` small. A strike with Greeks costs roughly 700
-        characters of the result budget, so about 7 strikes each side is the most
-        that fits; beyond that the strikes farthest from ATM are dropped to keep
-        the result valid, and ``strikes_omitted`` reports how many.
+        Keep ``strike_count`` small: about 7 strikes each side fit with Greeks;
+        beyond that the farthest are dropped and ``strikes_omitted`` says how many.
 
         Args:
             underlying: Underlying symbol, not an option symbol. ``NIFTY``,
@@ -648,10 +642,7 @@ class OptionsToolkit(OpenAlgoToolkit):
                 maximum is 100.
             with_greeks: True to attach ``implied_volatility``, ``delta``,
                 ``gamma``, ``theta`` and ``vega`` to every leg. Costs no extra
-                broker request. The Greeks are Black-76, priced off a forward
-                derived from the ATM call and put by put-call parity rather than
-                off the spot price, because an index future trades at a premium
-                to spot and pricing off spot biases every delta.
+                broker request.
 
         Returns:
             JSON carrying ``underlying``, ``underlying_ltp``, ``expiry_date``,

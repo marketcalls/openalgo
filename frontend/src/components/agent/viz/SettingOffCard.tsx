@@ -1,0 +1,85 @@
+import { ToggleLeft } from 'lucide-react'
+import { Link, type To, useLocation } from 'react-router'
+import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
+
+/** The `Viz` kind of the card a turn shows when one of the trader's switches keeps an ability off. */
+export const SETTING_OFF_VIZ = 'setting_off'
+
+interface Card {
+  ability: string
+  name: string
+  where: string
+  path: string
+}
+
+function text(spec: Record<string, unknown>, key: string): string | null {
+  const value = spec[key]
+  return typeof value === 'string' && value.trim() ? value : null
+}
+
+/** Only a page of the agent's own settings is linked: the card never leaves this app. */
+function isAgentPage(path: string): boolean {
+  return /^\/agent(?:\/config\/[a-z-]+|\?(?:bot=\d+&)?settings=(?:details|tools|connectors))$/.test(
+    path
+  )
+}
+
+/**
+ * A bot's own page opens its panel over the chat on screen, so the chat stays;
+ * anywhere else the card goes to the page's own address.
+ */
+function useTarget(path: string): To {
+  const location = useLocation()
+  const settings = new URLSearchParams(path.split('?')[1] ?? '').get('settings')
+  if (!settings || !location.pathname.startsWith('/agent')) return path
+  const search = new URLSearchParams(location.search)
+  search.set('settings', settings)
+  return { pathname: location.pathname, search: `?${search}` }
+}
+
+function cardOf(spec: Record<string, unknown>): Card | null {
+  const ability = text(spec, 'ability')
+  const name = text(spec, 'name')
+  const where = text(spec, 'where')
+  const path = text(spec, 'path')
+  if (!ability || !name || !where || !path || !isAgentPage(path)) return null
+  return { ability, name, where, path }
+}
+
+/**
+ * A switch of the trader's keeps what they asked for off. The card names the
+ * switch and where it is, and its button opens that page; it changes nothing
+ * itself, and every order still waits for the trader once the switch is on.
+ */
+export function SettingOffCard({
+  spec,
+  className,
+}: {
+  spec: Record<string, unknown>
+  className?: string
+}) {
+  const card = cardOf(spec)
+  const target = useTarget(card?.path ?? '')
+  if (!card) return null
+  return (
+    <div
+      className={cn(
+        'flex max-w-md flex-col gap-3 rounded-lg border border-border bg-card px-4 py-3',
+        className
+      )}
+      data-testid="setting-off-card"
+    >
+      <div className="flex items-start gap-2.5">
+        <ToggleLeft className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+        <p className="text-sm">
+          {card.ability} is off. Turn on <span className="font-medium">{card.name}</span> in{' '}
+          {card.where}.
+        </p>
+      </div>
+      <Button asChild size="sm" variant="outline" className="self-start">
+        <Link to={target}>Open {card.where}</Link>
+      </Button>
+    </div>
+  )
+}

@@ -838,6 +838,11 @@ export interface ToolCall {
   args?: Record<string, unknown>
   /** False when the call raised or returned an error. */
   ok?: boolean
+  /**
+   * The call was made before the model had the tool's schema: nothing ran and
+   * the result is that schema. `ok` is false; the step is neutral, not failed.
+   */
+  loaded?: boolean
   /** JSON safe and length capped by the server. */
   result?: unknown
   /** Wall clock seconds, or null when the call was not measured. */

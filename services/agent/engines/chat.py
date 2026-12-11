@@ -734,6 +734,8 @@ def system_prompt(*, tools: TurnTools | None = None) -> str:
         web=tools is not None and tools.web,
         extra_sections=tools.sections if tools is not None else (),
         toolkits=tools.toolkits if tools is not None else None,
+        switch_lines=tools.switches.lines if tools is not None else (),
+        orders_named=tools is not None and tools.switches.orders_named,
     )
 
 
@@ -750,6 +752,8 @@ class TurnTools:
         paper: The turn's bot trades on paper.
         web: The engine's own web tools are on this turn.
         toolkits: The toolkits the turn's bot may use, None for every one.
+        switches: What the prompt says about the switches that keep an
+            ability off.
     """
 
     bridge: bridge_host.BridgeSession
@@ -759,6 +763,7 @@ class TurnTools:
     paper: bool = False
     web: bool = False
     toolkits: frozenset[str] | None = None
+    switches: builder.SwitchesTold = builder.SwitchesTold(lines=(), orders_named=False)
 
 
 def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -> TurnTools:
@@ -790,11 +795,13 @@ def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -
             context if orders else replace(context, trading_enabled=False),
             ask_trader=ask_trader,
             defer_tools=bool(spec.confinement.lookup_tools),
+            engine_defers=spec.confinement.defers_mcp_tools,
         )
     except bridge_host.BridgeUnavailable as exc:
         raise EngineRefusal(exc.sentence, status=500, kind=ErrorKind.INTERNAL) from None
     try:
         sections = tuple(builder.tool_prompt_sections(context, approvals=ask_trader))
+        told = builder.switches_told(context)
     except BaseException:
         bridge.close()
         raise
@@ -811,6 +818,7 @@ def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -
         paper=context.paper,
         web=web,
         toolkits=context.toolkits,
+        switches=told,
     )
 
 

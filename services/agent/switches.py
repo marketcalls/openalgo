@@ -1,0 +1,228 @@
+"""The switches a trader sets that keep an ability off, and the page each is on.
+
+A run with an ability off names the switch and its page instead of saying the
+ability does not exist, and the settings card (:data:`SETTING_CARD`) opens that
+page. Nothing here turns a switch on: security invariant, a switch changes only
+on its own page, by the trader's hand.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Any
+
+from utils.logging import get_logger
+
+logger = get_logger(__name__)
+
+#: The viz kind of the settings card a run shows for a switch that is off.
+SETTING_CARD = "setting_off"
+#: The tool that shows it.
+SETTING_TOOL = "show_setting"
+#: The toolkit that offers it.
+SETTING_TOOLKIT = "settings_card"
+
+
+class Switch(StrEnum):
+    """One switch the trader sets, by the ability it keeps off."""
+
+    TRADING = "trading"
+    BOT_TRADING = "bot_trading"
+    CHAT_APP_TRADING = "chat_app_trading"
+    VOICE_TRADING = "voice_trading"
+    BOT_ACCOUNT = "bot_account"
+    CONNECTORS = "connectors"
+    BOT_CONNECTORS = "bot_connectors"
+
+
+#: The switches that keep orders off, each enough on its own.
+ORDER_SWITCHES = frozenset(
+    {Switch.TRADING, Switch.BOT_TRADING, Switch.CHAT_APP_TRADING, Switch.VOICE_TRADING}
+)
+
+
+@dataclass(frozen=True)
+class Place:
+    """Where a switch is, as the trader reads it.
+
+    Attributes:
+        ability: What it turns on, as the start of a sentence.
+        name: The switch as its page labels it.
+        where: The page, as the trader finds it.
+        path: The page's address on this server; a bot's own page carries its id.
+    """
+
+    ability: str
+    name: str
+    where: str
+    path: str
+
+
+def place(switch: Switch, bot_id: int | None = None) -> Place:
+    """Where ``switch`` is; a bot's switch on the page of bot ``bot_id``."""
+    bot_page = f"/agent?bot={bot_id}&settings=" if bot_id is not None else "/agent?settings="
+    return {
+        Switch.TRADING: Place(
+            "Placing orders",
+            "Let the agent place orders",
+            "Agent settings, Trading",
+            "/agent/config/trading",
+        ),
+        Switch.BOT_TRADING: Place(
+            "Placing orders for this bot",
+            "May place orders",
+            "this bot's settings",
+            bot_page + "details",
+        ),
+        Switch.CHAT_APP_TRADING: Place(
+            "Placing orders from this chat app",
+            "Trade from Telegram, or Trade from WhatsApp",
+            "Agent settings, Chat apps",
+            "/agent/config/chat-apps",
+        ),
+        Switch.VOICE_TRADING: Place(
+            "Placing orders by voice",
+            "Voice trading",
+            "Agent settings, Voice",
+            "/agent/config/voice",
+        ),
+        Switch.BOT_ACCOUNT: Place(
+            "Funds, positions, holdings and the order and trade books for this bot",
+            "Account",
+            "this bot's settings, Tools",
+            bot_page + "tools",
+        ),
+        Switch.CONNECTORS: Place(
+            "Connectors",
+            "Let the agent use connectors",
+            "Agent settings, Connectors",
+            "/agent/config/connectors",
+        ),
+        Switch.BOT_CONNECTORS: Place(
+            "Connectors for this bot",
+            "Connectors",
+            "this bot's settings, Connectors",
+            bot_page + "connectors",
+        ),
+    }[switch]
+
+
+def off_for(context: Any) -> tuple[Switch, ...]:
+    """The switches that keep one of this run's abilities off, in :class:`Switch` order.
+
+    The run's own (its bot's, its chat app's, its voice setting's) come on the
+    context; the platform's two are read here, each counted off when it cannot
+    be read, as the builder counts it.
+    """
+    off = {Switch(value) for value in getattr(context, "switches_off", ()) or ()}
+    if not _platform_trading():
+        off.add(Switch.TRADING)
+    if _has_connectors(str(getattr(context, "surface", "chat"))):
+        if not _platform_connectors():
+            off.add(Switch.CONNECTORS)
+    else:
+        off.discard(Switch.BOT_CONNECTORS)
+    return tuple(switch for switch in Switch if switch in off)
+
+
+def _platform_trading() -> bool:
+    from services.agent import settings
+
+    try:
+        return bool(settings.is_trading_enabled(fresh=True))
+    except Exception:
+        logger.exception("Could not read the agent trading setting to name it")
+        return False
+
+
+def _platform_connectors() -> bool:
+    from services.agent import settings
+
+    try:
+        return bool(settings.is_mcp_enabled(fresh=True))
+    except Exception:
+        logger.exception("Could not read the agent connector setting to name it")
+        return False
+
+
+def _has_connectors(surface: str) -> bool:
+    """Whether the trader has set up a connector offered on ``surface``."""
+    from services.agent.mcp.registry import servers_for_surface
+
+    try:
+        return bool(servers_for_surface(surface))
+    except Exception:
+        logger.exception("Could not read the agent connectors to name their switch")
+        return False
+
+
+def prompt_lines(switches: Iterable[Switch], bot_id: int | None, *, card: bool) -> list[str]:
+    """What a run is told about the switches that keep its abilities off.
+
+    Args:
+        switches: The switches off, from :func:`off_for`.
+        bot_id: The run's bot, whose own switches are on its page.
+        card: The run offers :data:`SETTING_TOOL`.
+
+    Returns:
+        One line per switch, then how to answer a request one of them keeps
+        off; nothing when none is off.
+    """
+    listed = list(dict.fromkeys(switches))
+    if not listed:
+        return []
+    lines = []
+    for switch in listed:
+        where = place(switch, bot_id)
+        lines.append(
+            f'- {where.ability} is off: the switch "{where.name}" in {where.where} is off. '
+            f"Its name for {SETTING_TOOL} is {switch.value}."
+            if card
+            else f'- {where.ability} is off: the switch "{where.name}" in {where.where} is off.'
+        )
+    show = (
+        f"call {SETTING_TOOL} with that switch so the chat shows a button to its page, then "
+        if card
+        else ""
+    )
+    lines.append(
+        "- When the trader asks for something a switch above keeps off, say in one line which "
+        f"switch it is and where, {show}offer the closest thing you can do now, such as the "
+        "analysis or the order you would suggest. Never say it was done and never turn a "
+        "switch on yourself; with orders on, every order still waits for the trader's approval."
+    )
+    return lines
+
+
+def card_spec(switch: Switch, bot_id: int | None) -> dict[str, str]:
+    """The settings card's spec: the switch, its words and the page its button opens."""
+    where = place(switch, bot_id)
+    return {
+        "switch": switch.value,
+        "ability": where.ability,
+        "name": where.name,
+        "where": where.where,
+        "path": where.path,
+    }
+
+
+def chat_app_line(spec: Any) -> str | None:
+    """The settings card as one line a chat app sends, with the page's whole address."""
+    if not isinstance(spec, dict):
+        return None
+    try:
+        switch = Switch(str(spec.get("switch")))
+    except ValueError:
+        return None
+    path = spec.get("path")
+    if not isinstance(path, str) or not path.startswith("/agent"):
+        return None
+    from utils.config import build_external_url
+
+    where = place(switch, None)
+    return (
+        f'{where.ability} is off. Turn on "{where.name}" in {where.where}: '
+        f"{build_external_url(path)}"
+    )

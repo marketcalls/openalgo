@@ -66,7 +66,7 @@ from services.agent.providers import (
     validate_provider_config,
     vision_capable,
 )
-from services.agent.tools import ToolContext
+from services.agent.tools import SURFACE_VOICE, ToolContext
 from utils.logging import get_logger
 from utils.real_threading import Lock
 
@@ -1029,6 +1029,31 @@ def tool_prompt_sections(
     ]
 
 
+@dataclass(frozen=True)
+class SwitchesTold:
+    """What a run is told about the trader's switches that keep its abilities off."""
+
+    lines: tuple[str, ...]
+    orders_named: bool
+
+
+def switches_told(context: ToolContext) -> SwitchesTold:
+    """The run's lines about the switches off, and whether one of them keeps orders off.
+
+    The settings card is offered on the chat and chart surfaces, to every bot.
+    """
+    from services.agent import switches
+
+    off = switches.off_for(context)
+    card = context.surface != SURFACE_VOICE and (
+        context.toolkits is None or switches.SETTING_TOOLKIT in context.toolkits
+    )
+    return SwitchesTold(
+        lines=tuple(switches.prompt_lines(off, context.bot_id, card=card)),
+        orders_named=any(switch in switches.ORDER_SWITCHES for switch in off),
+    )
+
+
 def skill_prompt_sections(surface: str, *, saves: bool = True) -> list[prompts.PromptSection]:
     """The skills offered on ``surface``, read from disk on every build so an edited
     SKILL.md applies on the next message. A skill that cannot be read costs its
@@ -1284,6 +1309,7 @@ def build_agent(
     skill_sections = skill_prompt_sections(context.surface)
     tool_sections = _tool_sections(context.surface, state, connectors=context.connectors)
 
+    told = switches_told(context)
     system_prompt = prompts.build_system_prompt(
         surface=context.surface,
         trading_enabled=bool(state["trading_enabled"]),
@@ -1293,6 +1319,8 @@ def build_agent(
         extra_sections=[*skill_sections, *tool_sections, *extra_sections],
         max_chars=max_prompt_chars,
         toolkits=context.toolkits,
+        switch_lines=told.lines,
+        orders_named=told.orders_named,
     )
 
     agent = agent_cls(

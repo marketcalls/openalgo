@@ -142,6 +142,7 @@ from services.agent.frames import (
 )
 from services.agent.providers import litellm_model_id, pdf_capable, reasoning_capable
 from services.agent.safety import audit
+from services.agent.switches import Switch
 from services.agent.tools import ToolContext
 from services.agent.unattended import ChannelResume, FollowedTurn, TurnStart
 from utils import stream_registry
@@ -4991,6 +4992,8 @@ class _TurnRecorder:
             entry["ok"] = payload.get("ok")
             entry["result"] = payload.get("result")
             entry["duration"] = payload.get("duration")
+            if payload.get("loaded") is True:
+                entry["loaded"] = True
         elif kind == Media.FRAME_TYPE:
             self._keep_media(payload)
         elif kind == "viz":
@@ -5449,8 +5452,12 @@ def _start_server_turn(
     message: str,
     options: Mapping[str, Any],
     origin: str | None,
+    switches_off: frozenset[str] = frozenset(),
 ) -> Any:
-    """Start a turn no request asked for: the streamed response, or the refusal."""
+    """Start a turn no request asked for: the streamed response, or the refusal.
+
+    ``switches_off`` names the switches the starter knows keep an ability off.
+    """
     search_words = str(options.get("search_words") or "")
     allowance = _allowance_of(options, origin)
     body = {
@@ -5473,6 +5480,7 @@ def _start_server_turn(
             origin=origin,
             search_words=search_words,
             allowance=allowance,
+            switches_off=switches_off,
         )
 
     return _with_stream_slot(start)
@@ -5508,8 +5516,11 @@ def start_channel_turn(
     frames come back still followed, so a call that waits on the trader keeps
     the turn going until the app answers it or closes them.
     """
+    off = frozenset() if trading else frozenset({Switch.CHAT_APP_TRADING.value})
     return _followed(
-        _start_server_turn(user_id, conversation_id, message, {"trading_enabled": trading}, None)
+        _start_server_turn(
+            user_id, conversation_id, message, {"trading_enabled": trading}, None, off
+        )
     )
 
 
@@ -5877,7 +5888,23 @@ def _build_context(
         web_search_enabled=bool(web_search),
         analyzer_mode=_analyzer_mode(),
         extras=extras,
+        switches_off=(
+            frozenset({Switch.VOICE_TRADING.value})
+            if _voice_trading_off(body, surface)
+            else frozenset()
+        ),
     )
+
+
+def _voice_trading_off(body: dict, surface: str) -> bool:
+    """Whether a spoken run asked for orders and its own voice switch keeps them off."""
+    if surface != tools_module.SURFACE_VOICE or not body.get("trading_enabled"):
+        return False
+    try:
+        return not agent_settings.get_voice_config().get("voice_trading_enabled")
+    except Exception:
+        logger.exception("Could not read the voice trading switch to name it")
+        return False
 
 
 def _trading_capability(body: dict, surface: str) -> bool:
@@ -6258,12 +6285,14 @@ def _start_chat_turn(
     origin: str | None = None,
     search_words: str = "",
     allowance: routine_trading.Allowance | None = None,
+    switches_off: frozenset[str] = frozenset(),
 ):
     """Start one turn from a ``/chat/stream`` body: its SSE response, or an error response.
 
     ``origin`` marks a message the server wrote, such as a check-back's, and
     ``search_words`` are what the trader typed that such a turn searches with.
-    ``allowance`` is a run of a routine that trades on its own.
+    ``allowance`` is a run of a routine that trades on its own. ``switches_off``
+    names the switches a server turn's starter knows keep an ability off.
     """
     message = str(body.get("message") or "").strip()
     if not message:
@@ -6312,6 +6341,7 @@ def _start_chat_turn(
                 turn_bot=turn_bot,
                 origin=origin,
                 allowance=allowance,
+                switches_off=switches_off,
             ),
         )
     gate = _api_model_gate(surface, body.get("model_id"))
@@ -6357,7 +6387,7 @@ def _start_chat_turn(
             web_search=web_search,
         ),
     )
-    context = replace(context, turn_origin=origin)
+    context = replace(context, turn_origin=origin, switches_off=context.switches_off | switches_off)
     quick = (
         None
         if turn_bot.setup
@@ -6820,6 +6850,7 @@ class _EngineAsk:
     turn_bot: _TurnBot
     origin: str | None = None
     allowance: routine_trading.Allowance | None = None
+    switches_off: frozenset[str] = frozenset()
 
 
 def _engine_refusal(exc: engine_chat.EngineRefusal):
@@ -6971,7 +7002,9 @@ def _backup_run(
             web_search=ask.web_search,
         ),
     )
-    context = replace(context, turn_origin=ask.origin)
+    context = replace(
+        context, turn_origin=ask.origin, switches_off=context.switches_off | ask.switches_off
+    )
     history = backup_model.history_section(conversation_id, before=before)
     session_id = f"backup-{uuid.uuid4().hex}"
     agent = builder.build_agent(
@@ -7155,7 +7188,9 @@ def _engine_chat_turn(
             web_search=ask.web_search,
         ),
     )
-    context = replace(context, turn_origin=ask.origin)
+    context = replace(
+        context, turn_origin=ask.origin, switches_off=context.switches_off | ask.switches_off
+    )
     quick = (
         None
         if ask.turn_bot.setup

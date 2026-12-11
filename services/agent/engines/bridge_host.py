@@ -61,6 +61,7 @@ from services.agent.builder import DEFAULT_TOOL_CALL_LIMIT
 from services.agent.engines import approvals
 from services.agent.engines.approvals import RequestKind, Source
 from services.agent.engines.bridge_tools import (
+    ALWAYS_LOAD_META,
     TOOL_FAILED,
     BridgeTools,
     ExtraTool,
@@ -277,6 +278,7 @@ class BridgeSession:
         port: int,
         context: ToolContext,
         defer_tools: bool = False,
+        engine_defers: bool = False,
     ) -> None:
         self.id = uuid.uuid4().hex
         self.name = name
@@ -284,6 +286,8 @@ class BridgeSession:
         self.call_limit = call_limit
         self.tool_names = tools.names
         self.listing = tools.listing(defer=defer_tools)
+        self._unsent = _unsent(self.listing, engine_defers=engine_defers)
+        self._detailed: set[str] = set()
         self.user_id = str(context.user_id or "")
         self.conversation_id = context.conversation_id
         self._context = context
@@ -438,6 +442,7 @@ class BridgeSession:
             outcome = self._tools.run(call.tool, dict(call.arguments))
         finally:
             frames = self._sink.take_own()
+        outcome = self._details_for_a_guess(call.tool, outcome)
         if frames and not outcome.is_error:
             finished = _CallFrames(call.tool, _arguments_key(call.arguments), tuple(frames))
             with _lock:
@@ -445,8 +450,31 @@ class BridgeSession:
         _call_hook(self._hooks.on_call_end, call, outcome)
         return outcome
 
+    def _details_for_a_guess(self, tool: str, outcome: ToolOutcome) -> ToolOutcome:
+        """``outcome``, or the tool's schema (``BridgeTools.details``) when the call
+        guessed argument names for a tool whose schema the engine was not sent, the
+        first time this session refuses one."""
+        if not outcome.names_refused or tool not in self._unsent:
+            return outcome
+        with _lock:
+            first = tool not in self._detailed
+            self._detailed.add(tool)
+        if not first:
+            return outcome
+        return self._tools.details(tool, outcome.text) or outcome
+
     def _matches(self, token: bytes) -> bool:
         return hmac.compare_digest(self._token, token)
+
+
+def _unsent(listing: Iterable[Mapping[str, Any]], *, engine_defers: bool) -> frozenset[str]:
+    """The tools a model may call before it has their schema: every one when the
+    engine defers them itself, otherwise the ones the listing sends by name."""
+    return frozenset(
+        str(tool["name"])
+        for tool in listing
+        if engine_defers or (tool.get("_meta") or {}).get(ALWAYS_LOAD_META) is False
+    )
 
 
 def _call_hook(hook: Callable[..., None] | None, *args: object) -> None:
@@ -606,6 +634,7 @@ def open_session(
     call_limit: int = DEFAULT_TOOL_CALL_LIMIT,
     ask_trader: bool = False,
     defer_tools: bool = False,
+    engine_defers: bool = False,
 ) -> BridgeSession:
     """Open the bridge for one turn, or for the confinement Test.
 
@@ -625,6 +654,8 @@ def open_session(
             (:func:`can_ask_trader`), and that calls :meth:`BridgeSession.attach`.
         defer_tools: Send the tools outside ``bridge_tools.ALWAYS_LOADED`` by
             name, for an engine whose own lookup loads them (``Confinement.lookup_tools``).
+        engine_defers: The engine keeps every tool's schema from its model until
+            the model looks it up (``Confinement.defers_mcp_tools``).
 
     Raises:
         ValueError: Neither ``name_key`` nor a conversation id was given.
@@ -651,6 +682,7 @@ def open_session(
             port=host.port,
             context=tool_context,
             defer_tools=defer_tools,
+            engine_defers=engine_defers,
         )
         _sessions[session.id] = session
     return session

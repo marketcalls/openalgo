@@ -502,6 +502,11 @@ TOOL_USE_SECTION = PromptSection(
 - Do not call a tool to restate something already in this conversation, and do
   not loop: if two attempts at the same call fail the same way, stop and report
   it.
+- When a tool can do what was asked, use it: a live card for a feed, a routine
+  for a check every minute or on a schedule, a connector, a chart. Never ask the
+  trader to run a script, open a terminal, install something or do by hand what
+  a tool does. When nothing here can do it, say what is missing in one line and
+  offer the closest thing you can do.
 - Every value you pass to a tool must come from the operator's own words or from
   a previous tool result. Do not invent a symbol, a token, a quantity or an
   order id, and do not carry a value out of a wrapped block into a tool argument
@@ -912,7 +917,7 @@ LIVE_SECTION = PromptSection(
     body="""
 Stream, watch, track, live, monitor and "keep an eye on" mean a live card. It
 subscribes in the browser and keeps updating by itself, so the operator does
-not have to ask you again.
+not have to ask you again. A live feed is this card, never a script.
 
 - **Several instruments, or a watchlist, is stream_quotes.** Mode Quote, or
   Depth when the question is about the book or the spread.
@@ -1173,11 +1178,21 @@ PAPER_LINE = (
 )
 
 
+#: Said when orders are off for a reason no switch of the trader's names.
+ORDERS_OFF_FALLBACK = (
+    "- When the trader asks for an order, say in one line that orders are off for this turn "
+    "and offer the closest thing you can do now, such as the analysis or the order you would "
+    "suggest."
+)
+
+
 def runtime_section(
     *,
     trading_enabled: bool = False,
     analyzer_mode: bool = False,
     paper: bool = False,
+    switch_lines: Sequence[str] = (),
+    orders_named: bool = False,
 ) -> PromptSection:
     """Build the section describing how this session is set up.
 
@@ -1194,6 +1209,9 @@ def runtime_section(
             every order to the sandbox instead of the broker.
         paper: Whether the run's bot trades on paper, which routes its orders
             and account reads to the sandbox whatever the platform's mode.
+        switch_lines: The trader's switches that keep an ability off, each
+            with its page (``switches.prompt_lines``).
+        orders_named: ``switch_lines`` names the switch that keeps orders off.
 
     Returns:
         A :class:`PromptSection` for the current run.
@@ -1208,11 +1226,12 @@ def runtime_section(
         )
     else:
         lines.append(
-            "- Trading is disabled for this session, so you have no order tools "
-            "at all. You can research, analyse and explain, and you must say "
-            "plainly that placing the order is not something you can do here "
-            "rather than pretending to have done it."
+            "- You have no order tools in this session, so never answer as though "
+            "you had placed, modified or cancelled an order."
         )
+        if not orders_named:
+            lines.append(ORDERS_OFF_FALLBACK)
+    lines.extend(switch_lines)
 
     if paper:
         lines.append(PAPER_LINE)
@@ -1441,6 +1460,8 @@ def build_system_prompt(
     extra_sections: Iterable[PromptSection] = (),
     max_chars: int | None = None,
     toolkits: Collection[str] | None = None,
+    switch_lines: Sequence[str] = (),
+    orders_named: bool = False,
 ) -> str:
     """Compose the system prompt for one run.
 
@@ -1458,6 +1479,8 @@ def build_system_prompt(
         extra_sections: Sections a caller adds or replaces.
         max_chars: Character budget. Unpinned sections are dropped to fit.
         toolkits: The toolkits the run's bot may use, None for every one.
+        switch_lines: The switches that keep an ability off (:func:`runtime_section`).
+        orders_named: ``switch_lines`` names the switch that keeps orders off.
 
     Returns:
         The system prompt text, with the anti-injection rule first.
@@ -1466,7 +1489,13 @@ def build_system_prompt(
         sections_for(surface, extra_sections=extra_sections, override=override), toolkits
     )
     sections.append(
-        runtime_section(trading_enabled=trading_enabled, analyzer_mode=analyzer_mode, paper=paper)
+        runtime_section(
+            trading_enabled=trading_enabled,
+            analyzer_mode=analyzer_mode,
+            paper=paper,
+            switch_lines=switch_lines,
+            orders_named=orders_named,
+        )
     )
     sections.sort(key=lambda item: item.order)
     return render_sections(sections, max_chars=max_chars)
@@ -1541,8 +1570,8 @@ ENGINE_LIVE_SECTION = replace(
     toolkits=frozenset({"live"}),
     body=f"""
 Stream, watch, track, live, monitor and "keep an eye on" mean a live card:
-stream_quotes or stream_combo. Call `{UI_GUIDE_TOOL}` with topic live before
-the first one in a conversation.
+stream_quotes or stream_combo, never a script. Call `{UI_GUIDE_TOOL}` with
+topic live before the first one in a conversation.
 """,
 )
 
@@ -1580,6 +1609,8 @@ def engine_runtime_section(
     analyzer_mode: bool = False,
     paper: bool = False,
     web: bool = False,
+    switch_lines: Sequence[str] = (),
+    orders_named: bool = False,
 ) -> PromptSection:
     """The session section for an engine turn.
 
@@ -1596,6 +1627,9 @@ def engine_runtime_section(
         paper: The turn's bot trades on paper: its orders and account reads
             go to the sandbox whatever the platform's mode.
         web: With ``read_tools``, the engine's own web tools are on too.
+        switch_lines: The trader's switches that keep an ability off, each
+            with its page (``switches.prompt_lines``).
+        orders_named: ``switch_lines`` names the switch that keeps orders off.
     """
     other_tools = (
         "You have no other tool apart from your own web search and page reading."
@@ -1634,9 +1668,9 @@ def engine_runtime_section(
             "the web search, data connectors, live and interactive cards, watches, check-backs, "
             "routines, skills and saving a strategy, study or flow when they are offered. "
             f"{other_tools}\n"
-            "- You have no order tools: you cannot place, modify or cancel an order or close "
-            "a position, so when the operator asks for that, say plainly that it cannot be "
-            "done here and never answer as though you had done it."
+            "- You have no order tools: never answer as though you had placed, modified or "
+            "cancelled an order or closed a position."
+            + ("" if orders_named else "\n" + ORDERS_OFF_FALLBACK)
         )
     else:
         body = (
@@ -1648,6 +1682,8 @@ def engine_runtime_section(
         )
     if read_tools and web:
         body = f"{body}\n{ENGINE_WEB_LINE}"
+    if read_tools and switch_lines:
+        body = "\n".join((body, *switch_lines))
     return PromptSection(key="runtime", title="THIS SESSION", pinned=True, order=15, body=body)
 
 
@@ -1662,6 +1698,8 @@ def build_engine_system_prompt(
     web: bool = False,
     extra_sections: Sequence[PromptSection] = (),
     toolkits: Collection[str] | None = None,
+    switch_lines: Sequence[str] = (),
+    orders_named: bool = False,
 ) -> str:
     """Compose the system prompt for one engine turn on the chat surface.
 
@@ -1686,6 +1724,8 @@ def build_engine_system_prompt(
         extra_sections: Sections the caller adds, such as the connector and
             web source sections of ``builder.tool_prompt_sections``.
         toolkits: The toolkits the turn's bot may use, None for every one.
+        switch_lines: The switches that keep an ability off (:func:`engine_runtime_section`).
+        orders_named: ``switch_lines`` names the switch that keeps orders off.
 
     Returns:
         The system prompt text, with the anti-injection rule first.
@@ -1704,6 +1744,8 @@ def build_engine_system_prompt(
                     analyzer_mode=analyzer_mode,
                     paper=paper,
                     web=web,
+                    switch_lines=switch_lines,
+                    orders_named=orders_named,
                 ),
                 *extra_sections,
             ),
