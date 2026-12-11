@@ -189,6 +189,7 @@ def engines(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Any]:
     from services.agent.engines import run as engine_run
     from utils import stream_registry
 
+    (tmp_path / "engines").mkdir()
     iso = isolate(monkeypatch, tmp_path / "engines", fakes=("claude", "codex"))
     bound_marker_walk(monkeypatch, tmp_path)
     monkeypatch.setenv("LOG_DIR", str(tmp_path / "log"))

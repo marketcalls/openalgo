@@ -129,7 +129,7 @@ def _run(plan: Plan) -> Ran:
         raise
     ran.printed = outcome.output
     ran.seconds = round(outcome.seconds, 2)
-    written = _read_result(folder / FILES["result"])
+    written = None if outcome.stopped else _read_result(folder / FILES["result"])
     if written is not None and (outcome.ok or written.get("status") == "error"):
         ran.result = written
     else:

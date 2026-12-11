@@ -155,8 +155,9 @@ class TestSandbox:
 
         assert ran.result["status"] == "error"
         assert ran.result["error"].startswith("ZeroDivisionError")
+        number = code.splitlines().index("        ratio = bar.close / 0") + 1
         (line,) = [item for item in ran.result["traceback"] if "on_bar" in item]
-        assert line.startswith("line 10, in on_bar: ratio = bar.close / 0")
+        assert line == f"line {number}, in on_bar: ratio = bar.close / 0"
 
     def test_one_run_too_many_is_refused_at_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(runner._slots, "running", runner.RUNNING_AT_ONCE)

@@ -25,14 +25,14 @@ ROOT = Path(__file__).resolve().parent.parent
 SKILL = ROOT / ".claude" / "skills" / "backtesting"
 TOOLS = {"run_backtest", "indicator_help"}
 INDICATOR_PAGES = {
-    "introduction.md": "Introduction - openalgo indicators.md",
-    "trend.md": "Trend Indicators - openalgo indicators.md",
-    "momentum.md": "Momentum Indicators - openalgo indicators.md",
-    "volatility.md": "Volatility Indicators - openalgo indicators.md",
-    "volume.md": "Volume Indicators - openalgo indicators.md",
-    "statistical.md": "Statistical Indicators - openalgo indicators.md",
-    "hybrid.md": "Hybrid Indicators - openalgo indicators.md",
-    "utility.md": "Utility Functions - openalgo indicators.md",
+    "introduction.md": "openalgo indicators - introduction.md",
+    "trend.md": "trend - openalgo indicators.md",
+    "momentum.md": "momentum - openalgo indicators.md",
+    "volatility.md": "volatility - openalgo indicators.md",
+    "volume.md": "volume - openalgo indicators.md",
+    "statistical.md": "statistical - openalgo indicators.md",
+    "hybrid.md": "hybrid - openalgo indicators.md",
+    "utility.md": "utility - openalgo indicators.md",
 }
 
 requires_agno = pytest.mark.skipif(not agno_available(), reason="the agno package is not installed")
