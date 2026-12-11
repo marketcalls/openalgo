@@ -1157,11 +1157,11 @@ call would change something or mean nothing (`tool_guard.NEEDS_ARGUMENTS`:
 `check_back`, `watch_price`, `watch_order`, `profile_update`, `plot_payoff`,
 `plot_combined_premium`, `stream_combo`) is refused the same way, on every kind
 of model. The one such tool an engine is offered whose bare call is a whole
-request, `list_indicators`, runs: it lists the catalogue. The bridge answers the first
-such call of a tool whose schema the engine was not sent with that schema
-instead (`bridge_tools.details_answer`: the refusal, the
-description, the parameters and "Nothing ran. Call it again now"), still as an
-error, so nothing runs and the model calls again at once. The stream reader
+request, `list_indicators`, runs: it lists the catalogue. The bridge answers
+the first such call of a tool whose schema the engine was not sent with that
+schema instead (`bridge_tools.details_answer`: the refusal, the description,
+the parameters and "Nothing ran. Call it again now"), still as an error, so
+nothing runs and the model calls again at once. The stream reader
 marks that step `loaded` (`ToolEnd.loaded`) when its result is such an answer,
 and the chat shows it grey, "Loaded the tool's details", not red.
 
