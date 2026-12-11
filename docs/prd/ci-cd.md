@@ -88,8 +88,8 @@ A comprehensive GitHub Actions-based pipeline that:
 │  Triggers: push to main, PR to main                             │
 │                                                                  │
 │  ┌──────────────┐  ┌──────────────┐  ┌──────────────────────┐  │
-│  │ backend-lint │  │ frontend-    │  │    security-scan     │  │
-│  │    (Ruff)    │  │    lint      │  │ (Bandit, pip-audit)  │  │
+│  │ backend-lint │  │ frontend-    │  │  security.yml weekly │  │
+│  │    (Ruff)    │  │    lint      │  │ (Bandit, pip, npm)   │  │
 │  └──────────────┘  │   (Biome)    │  └──────────────────────┘  │
 │                    └──────────────┘                              │
 │  ┌──────────────┐  ┌──────────────┐  ┌──────────────────────┐  │

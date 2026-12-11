@@ -57,6 +57,19 @@ jobs:
       - name: pip-audit check
         run: uv run pip-audit --format=json --output=pip-audit.json || true
 
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      # Reads frontend/package-lock.json only: nothing is installed, so it
+      # takes seconds. Dev packages are included because they build the
+      # shipped bundle.
+      - name: npm audit
+        working-directory: frontend
+        run: |
+          npm audit --package-lock-only --json > ../npm-audit.json || true
+          npm audit --package-lock-only || true
+
       - name: Upload audit results
         if: always()
         uses: actions/upload-artifact@v6
@@ -66,4 +79,5 @@ jobs:
             bandit.sarif
             bandit.json
             pip-audit.json
+            npm-audit.json
           retention-days: 30
