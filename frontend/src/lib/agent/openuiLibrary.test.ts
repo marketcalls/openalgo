@@ -33,7 +33,9 @@ function repoFile(path: string): string {
     const candidate = resolve(process.cwd(), prefix, path)
     if (existsSync(candidate)) return readFileSync(candidate, 'utf8').replace(/\r\n/g, '\n')
   }
-  throw new Error(`${path} was not found. Generate it: cd frontend && node scripts/generate-openui-prompt.mjs`)
+  throw new Error(
+    `${path} was not found. Generate it: cd frontend && node scripts/generate-openui-prompt.mjs`
+  )
 }
 
 describe('the committed files', () => {
@@ -91,7 +93,7 @@ describe('the guide', () => {
 
   it('is plain ASCII', () => {
     expect(foldToAscii(guide)).toBe(guide)
-    expect(guide).not.toMatch(/[^\x09\x0a\x0d\x20-\x7e]/)
+    expect(guide).not.toMatch(/[^\t\n\r -~]/)
   })
 
   it('is generated with the library spec, the call that names components', () => {

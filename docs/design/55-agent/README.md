@@ -2172,11 +2172,10 @@ browser against a running instance rather than asserted in a test:
 - Ask a question whose answer is numeric and get a **rendered chart in the
   conversation**, not a markdown table: "plot NIFTY's last 30 daily closes",
   "compare these three stocks", "show my position sizes as a bar chart".
-- The chart is OpenUI's own Recharts component with OpenUI's `ocean` palette,
+- The chart is OpenUI's own D3 chart component with OpenUI's `ocean` palette,
   its colours assigned by the midpoint-outward rule rather than sequentially,
-  and **no entrance animation**, which is what OpenUI's own LLM path does.
-  Holds for every shape in the subset except `PieChart`, whose own default is
-  `true`; see **OpenUI specifics**.
+  and **no entrance animation**, which is what OpenUI's own LLM path does; see
+  **OpenUI specifics**.
 - It renders progressively as the spec streams, and a half-written block never
   flashes as broken output.
 - Tables, metric cards and callouts render the same way.
@@ -2678,20 +2677,19 @@ backend cannot break an older client mid-turn.
 
 - Three direct dependencies and no others: `@openuidev/react-lang`,
   `@openuidev/react-ui` and `@openuidev/react-headless`. React 19 is supported.
-  `recharts` and `zod` are **not** pinned here and did not need to be:
-  `recharts` is a dependency of `@openuidev/react-ui`, and `zod` a peer of that
-  package and of `@openuidev/react-lang`, so both arrive with the install.
+  The D3 modules the charts draw with are dependencies of
+  `@openuidev/react-ui`, and `zod` a peer of that package and of
+  `@openuidev/react-lang`, so they arrive with the install.
 - **`zustand` is the one thing that did not reconcile.** It has been a direct
-  dependency of this frontend since the React app was initialised, currently
-  `^5.0.10`, and every store in `src/stores/` is built on it, while
-  `@openuidev/react-ui` and `@openuidev/react-headless` both name it a peer at
-  `^4.5.5`. `npm ls zustand` reports the installed 5.x as `invalid` against
-  those two ranges, and nothing here re-pins or overrides it. Check that before
-  reading a `zustand@4.5.7` in the tree as OpenUI's: that one is a separate
-  nested copy under `@xyflow/react`, for the Flow editor.
+  dependency of this frontend since the React app was initialised, and every
+  store in `src/stores/` is built on it, while `@openuidev/react-ui` and
+  `@openuidev/react-headless` name an older major as a peer. The `overrides`
+  entry in `package.json` points both at this app's own copy (`$zustand`).
+  Check that before reading a `zustand@4.5.7` in the tree as OpenUI's: that one
+  is a separate nested copy under `@xyflow/react`, for the Flow editor.
 - **react-lang 1.3, react-ui 0.20.3, react-headless 0.20.3**, upgraded
-  together (react-ui 0.18 and later need react-lang 1.x). The override that
-  points OpenUI's `zustand` peer at this app's own copy stays.
+  together (react-ui 0.18 and later need react-lang 1.x; react-ui 0.17 moved
+  the charts from Recharts to D3).
   `OPENUI_TELEMETRY_DISABLED=1` is set wherever OpenUI is installed or built
   (CI, the Dockerfile, `install/update.sh` and `update.bat`); nothing in the
   packages calls out at runtime.
@@ -2746,25 +2744,20 @@ backend cannot break an older client mid-turn.
   action the library does not have, `Mutation`, and a Query on a read the view
   registry does not list, as a tool error the model can fix in one retry.
 - **Guide cost, measured.** The view library's guide, with the view reads'
-  input and output shapes, is about 21,600 characters and is pinned by
+  input and output shapes, is about 22,000 characters and is pinned by
   `test_agent_prompt_size.py`. It costs nothing on a turn that draws no view.
   The guide tool is offered on **chat and voice**, the two surfaces whose
   `render_ui` tool is registered, and never on the chart panel, which drives
   the real `/trading` chart and has no `render_ui`: a surface is never taught a
   tool it does not have.
-- **Do not reimplement palettes, and pass animation off where it is on.**
-  `isAnimationActive` is a prop, not a hardcoded value, and it defaults to
-  `false` on the area, bar, horizontal bar, line, radar, radial and scatter
-  components, so those match OpenUI as shipped with nothing passed.
-  **`PieChart` defaults it to `true`**, and `PieChart` is in the subset, so a
-  pie the agent draws animates on entry against the acceptance criterion below.
-  `@openuidev/react-lang` never passes the prop, so the component default is
-  what applies. `useChartPalette` already calls
-  `getDistributedColors(palette, dataLength)`, which starts at the palette
-  midpoint and walks outward with wraparound, so a two-series chart on `ocean`
-  uses the middle indices rather than 0 and 1. Sequential assignment is wrong,
-  and so is doing this by hand. Named palettes: `ocean`, `orchid`, `emerald`,
-  `spectrum`, `sunset`, `vivid`.
+- **Do not reimplement palettes or animation.** `isAnimationActive` defaults
+  to `false` on every chart react-ui 0.20 draws, `PieChart` included, and
+  `@openuidev/react-lang` never passes the prop, so no chart animates on entry.
+  The charts assign colours with `getDistributedColors(palette, dataLength)`,
+  which starts at the palette midpoint and walks outward with wraparound, so a
+  two-series chart on `ocean` uses the middle indices rather than 0 and 1.
+  Sequential assignment is wrong, and so is doing this by hand. Named
+  palettes: `ocean`, `orchid`, `emerald`, `spectrum`, `sunset`, `vivid`.
 - `ThemeProvider` is nesting-aware; mount it around the chat panel only, so
   `--openui-*` variables do not leak into the rest of OpenAlgo.
 

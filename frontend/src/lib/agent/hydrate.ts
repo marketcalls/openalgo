@@ -55,6 +55,9 @@ import type {
 } from '@/api/agent'
 import type { AgentAttachmentMeta } from './attachments'
 import { type AgentEngineRequest, readEngineRequest, withResolution } from './engineRequests'
+import { readMedia } from './media'
+import { isMessageOrigin } from './openings'
+import { type AgentQuestionSet, readQuestionSet } from './questions'
 import {
   type AgentBackup,
   type AgentCompaction,
@@ -65,9 +68,6 @@ import {
   compactionMessage,
   createAgentMessage,
 } from './useAgentStream'
-import { readMedia } from './media'
-import { isMessageOrigin } from './openings'
-import { type AgentQuestionSet, readQuestionSet } from './questions'
 import { type AgentVizItem, OPENUI_VIZ, openUiSpec } from './viz'
 
 /** The levels `Message.tsx` has a style for. Anything else is read as info. */

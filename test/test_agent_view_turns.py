@@ -119,7 +119,8 @@ class TestAnApiRunReadsTheGuide:
     def _guide(self, surface: str):
         from services.agent.engines.bridge_tools import guide_toolkit
 
-        return guide_toolkit(build_toolkits(ToolContext(api_key="k", surface=surface)))
+        context = ToolContext(api_key="k", surface=surface)
+        return guide_toolkit(context, build_toolkits(context))
 
     def test_a_run_offered_render_ui_gets_the_guide_tool(self):
         guide = self._guide(SURFACE_CHAT)

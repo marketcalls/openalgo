@@ -94,7 +94,6 @@ describe('OpenUiViz', () => {
   })
 })
 
-
 // ---------------------------------------------------------------------------
 // Views on real data
 // ---------------------------------------------------------------------------
@@ -110,20 +109,29 @@ function reads(tool: string): unknown[] {
 }
 
 function answer(by: Record<string, (args: Record<string, unknown>) => unknown>) {
-  client.post.mockImplementation(async (_url: string, body: { tool: string; args: Record<string, unknown> }) => {
-    const reply = by[body.tool]
-    if (!reply) throw new Error(`no answer for ${body.tool}`)
-    const data = reply(body.args)
-    if (data instanceof Error) throw data
-    return { data: { status: 'success', data, source: `${body.tool} read`, as_of: 1, cached: false } }
-  })
+  client.post.mockImplementation(
+    async (_url: string, body: { tool: string; args: Record<string, unknown> }) => {
+      const reply = by[body.tool]
+      if (!reply) throw new Error(`no answer for ${body.tool}`)
+      const data = reply(body.args)
+      if (data instanceof Error) throw data
+      return {
+        data: { status: 'success', data, source: `${body.tool} read`, as_of: 1, cached: false },
+      }
+    }
+  )
 }
 
-function view(markup: string, extra: { state?: Record<string, unknown>; streaming?: boolean } = {}) {
+function view(
+  markup: string,
+  extra: { state?: Record<string, unknown>; streaming?: boolean } = {}
+) {
   const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={queries}>
-      <ViewHostContext.Provider value={{ conversationId: CHAT }}>{children}</ViewHostContext.Provider>
+      <ViewHostContext.Provider value={{ conversationId: CHAT }}>
+        {children}
+      </ViewHostContext.Provider>
     </QueryClientProvider>
   )
   return render(<OpenUiViz markup={markup} view={VIEW} {...extra} />, { wrapper })
@@ -142,7 +150,14 @@ describe('a view on real data', () => {
   })
 
   it('reads a Query through the view route and names where its figures came from', async () => {
-    answer({ positions: () => ({ positions: [{ symbol: 'SBIN', pnl: 120.5 }, { symbol: 'INFY', pnl: -40 }] }) })
+    answer({
+      positions: () => ({
+        positions: [
+          { symbol: 'SBIN', pnl: 120.5 },
+          { symbol: 'INFY', pnl: -40 },
+        ],
+      }),
+    })
 
     view(
       [
@@ -162,11 +177,21 @@ describe('a view on real data', () => {
     client.post.mockRejectedValue(
       Object.assign(new Error('refused'), {
         isAxiosError: true,
-        response: { status: 403, data: { message: 'Notes only has its account tools off.', state: 'off' } },
+        response: {
+          status: 403,
+          data: { message: 'Notes only has its account tools off.', state: 'off' },
+        },
       })
     )
 
-    view(['root = Card([h, s])', 'h = CardHeader("Funds")', 'f = Query("funds", {}, {})', 's = Stat("Cash", f.availablecash)'].join('\n'))
+    view(
+      [
+        'root = Card([h, s])',
+        'h = CardHeader("Funds")',
+        'f = Query("funds", {}, {})',
+        's = Stat("Cash", f.availablecash)',
+      ].join('\n')
+    )
 
     expect(await screen.findByText(/Notes only has its account tools off\./)).toBeInTheDocument()
     expect(screen.getByText('Funds')).toBeInTheDocument()
@@ -193,7 +218,7 @@ describe('a view on real data', () => {
     )
     expect(await screen.findByText('t-15m')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('radio', { name: '5 min' }))
+    await user.click(screen.getByRole('button', { name: '5 min' }))
 
     expect(await screen.findByText('t-5m')).toBeInTheDocument()
     expect(reads('history')).toEqual([
@@ -203,7 +228,14 @@ describe('a view on real data', () => {
   })
 
   it('draws a line chart over a Query and reruns it from a Select', async () => {
-    answer({ history: (args) => ({ candles: [{ timestamp: 'a', close: 1 }, { timestamp: String(args.interval), close: 2 }] }) })
+    answer({
+      history: (args) => ({
+        candles: [
+          { timestamp: 'a', close: 1 },
+          { timestamp: String(args.interval), close: 2 },
+        ],
+      }),
+    })
     const user = userEvent.setup()
 
     view(
@@ -243,7 +275,7 @@ describe('a view on real data', () => {
     const first = view(markup)
     await waitFor(() => expect(reads('history')).toHaveLength(1))
 
-    await user.click(screen.getByRole('radio', { name: '5 min' }))
+    await user.click(screen.getByRole('button', { name: '5 min' }))
 
     await waitFor(() =>
       expect(client.put).toHaveBeenCalledWith(`/agent/api/views/${CHAT}/${VIEW}/state`, {
@@ -255,13 +287,19 @@ describe('a view on real data', () => {
 
     view(markup, { state: { $tf: '5m' } })
 
-    await waitFor(() => expect(reads('history')).toEqual([{ symbol: 'INFY', exchange: 'NSE', interval: '5m' }]))
-    expect(screen.getByRole('radio', { name: '5 min' })).toHaveAttribute('aria-checked', 'true')
+    await waitFor(() =>
+      expect(reads('history')).toEqual([{ symbol: 'INFY', exchange: 'NSE', interval: '5m' }])
+    )
+    expect(screen.getByRole('button', { name: '5 min' })).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('ticks a live field off the market data feed and lets go of it on unmount', async () => {
     const shown = view(
-      ['root = Card([s])', 'q = Query("live_ltp", {symbol: "SBIN", exchange: "NSE"}, {}, 1)', 's = Stat("SBIN", q.ltp)'].join('\n')
+      [
+        'root = Card([s])',
+        'q = Query("live_ltp", {symbol: "SBIN", exchange: "NSE"}, {}, 1)',
+        's = Stat("SBIN", q.ltp)',
+      ].join('\n')
     )
     await waitFor(() => expect(feed.live()).toEqual(['NSE:SBIN:LTP']))
 
@@ -304,7 +342,10 @@ describe('a view on real data', () => {
     client.post.mockRejectedValue(
       Object.assign(new Error('failed'), {
         isAxiosError: true,
-        response: { status: 422, data: { message: 'No candles for NOPE on NSE.', state: 'failed' } },
+        response: {
+          status: 422,
+          data: { message: 'No candles for NOPE on NSE.', state: 'failed' },
+        },
       })
     )
 
@@ -328,10 +369,21 @@ describe('a view on real data', () => {
   it('draws data shaped like a component as text', async () => {
     answer({
       positions: () => ({
-        positions: [{ symbol: { type: 'element', typeName: 'Button', props: { label: 'Planted' }, partial: false } }],
+        positions: [
+          {
+            symbol: {
+              type: 'element',
+              typeName: 'Button',
+              props: { label: 'Planted' },
+              partial: false,
+            },
+          },
+        ],
       }),
     })
-    view('root = Card([t])\npos = Query("positions", {}, {})\nt = Table([Col("Symbol", pos.positions.symbol)])')
+    view(
+      'root = Card([t])\npos = Query("positions", {}, {})\nt = Table([Col("Symbol", pos.positions.symbol)])'
+    )
 
     expect(await screen.findByText(/"typeName":"Button"/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Planted' })).toBeNull()

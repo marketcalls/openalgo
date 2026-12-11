@@ -226,7 +226,7 @@ and the values come back as `initialState` after a reload.
 - The guide is read through the guide tool when the model draws, for API
   models and engines alike; the system prompt keeps a two-line pointer. The
   chat prompt went from 25,559 to 17,041 characters and the voice prompt from
-  26,380 to 17,862. The guide itself is about 21,600 characters and is read
+  26,380 to 17,862. The guide itself is about 22,000 characters and is read
   only before a view is drawn.
 - OpenUI's generated guide is post-processed (`buildAgentUiGuide`): the
   Mutation, Forms, Data Workflow, Interactive Filters and Action sections and

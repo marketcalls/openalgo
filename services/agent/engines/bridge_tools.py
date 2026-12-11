@@ -394,19 +394,21 @@ def guide_tool(toolkits: Iterable[Any], topics: Iterable[str] | None = None) -> 
     )
 
 
-def guide_toolkit(toolkits: Iterable[Any]) -> Any | None:
-    """The guide tool of an API turn, as an agno toolkit, or None when no guide is offered.
+def guide_toolkit(context: ToolContext, toolkits: Iterable[Any]) -> Any | None:
+    """The guide tool of an API turn, as a toolkit of the run, or None when no guide is offered.
 
     It offers the topics of :data:`~services.agent.prompts.API_GUIDE_TOPICS`; an
     API turn carries the others in its prompt. A wrong topic is raised as
-    ``RetryAgentRun``, the way a listed tool fails.
+    ``RetryAgentRun``, the way a listed tool fails. It is built on the run's
+    ``context`` like every other toolkit, so a paper run wraps it as it wraps
+    the rest.
     """
     import copy
 
     from agno.exceptions import RetryAgentRun
-    from agno.tools.toolkit import Toolkit
 
     from services.agent.prompts import API_GUIDE_TOPICS, UI_GUIDE_TOOL
+    from services.agent.tools.base import OpenAlgoToolkit
 
     guide = guide_tool(toolkits, API_GUIDE_TOPICS)
     if guide is None:
@@ -419,7 +421,7 @@ def guide_toolkit(toolkits: Iterable[Any]) -> Any | None:
         return outcome.text
 
     read_ui_guide.__name__ = UI_GUIDE_TOOL
-    toolkit = Toolkit(name="ui_guide", tools=[read_ui_guide])
+    toolkit = OpenAlgoToolkit(context, name="ui_guide", tools=[read_ui_guide])
     toolkit.functions[UI_GUIDE_TOOL].description = guide.description
     toolkit.functions[UI_GUIDE_TOOL].parameters = copy.deepcopy(dict(guide.input_schema))
     return toolkit

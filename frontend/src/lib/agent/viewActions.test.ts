@@ -4,7 +4,10 @@ import { composerTextFor, orderTicketText } from './viewActions'
 describe('a view action', () => {
   it('puts what @ToAssistant says in the composer', () => {
     expect(
-      composerTextFor({ type: 'continue_conversation', humanFriendlyMessage: '  Explain\nthe move ' })
+      composerTextFor({
+        type: 'continue_conversation',
+        humanFriendlyMessage: '  Explain\nthe move ',
+      })
     ).toBe('Explain the move')
   })
 
@@ -32,6 +35,8 @@ describe('a view action', () => {
   })
 
   it('refuses an empty message', () => {
-    expect(composerTextFor({ type: 'continue_conversation', humanFriendlyMessage: '   ' })).toBeNull()
+    expect(
+      composerTextFor({ type: 'continue_conversation', humanFriendlyMessage: '   ' })
+    ).toBeNull()
   })
 })

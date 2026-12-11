@@ -29,7 +29,7 @@ TOOL_CEILINGS = {"chat": 72_500, "chart": 93_000, "voice": 80_000}
 CLAUDE_CODE_TOOLS_CEILING = 23_000
 CODEX_TOOLS_CEILING = 92_000
 #: The view guide ``read_ui_guide`` answers, read only before a view is drawn.
-OPENUI_GUIDE_CEILING = 22_500
+OPENUI_GUIDE_CEILING = 23_000
 
 
 @pytest.fixture
@@ -86,7 +86,7 @@ def test_the_tool_definitions_of_each_surface_stay_under_their_ceiling(surface: 
         mcp_enabled=False,
     )
     toolkits = agent_tools.build_toolkits(context)
-    guide = bridge_tools.guide_toolkit(toolkits)
+    guide = bridge_tools.guide_toolkit(context, toolkits)
     sent = tool_directory.as_sent(surface, [*toolkits, guide] if guide is not None else toolkits)
     functions, _gated = bridge_tools.prepared_functions(sent, approvals=True)
     size = chars([function.to_dict() for function in functions.values()])

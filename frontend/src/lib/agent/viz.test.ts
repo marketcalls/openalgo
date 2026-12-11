@@ -181,8 +181,15 @@ describe('useAgentStream visualizations', () => {
         DONE
     )
 
-    expect(assistant.viz.map((item) => item.kind)).toEqual([OPENUI_VIZ, OPENUI_VIZ, 'plotly', OPENUI_VIZ])
-    expect(assistant.viz.filter((item) => item.kind === OPENUI_VIZ).map((item) => item.spec)).toEqual([
+    expect(assistant.viz.map((item) => item.kind)).toEqual([
+      OPENUI_VIZ,
+      OPENUI_VIZ,
+      'plotly',
+      OPENUI_VIZ,
+    ])
+    expect(
+      assistant.viz.filter((item) => item.kind === OPENUI_VIZ).map((item) => item.spec)
+    ).toEqual([
       { markup: 'root = Card([a])', view: 'aaaaaaaaaaaa' },
       { markup: 'root = Card([b])', view: 'bbbbbbbbbbbb' },
       { markup: 'root = Card([c])', view: 'cccccccccccc' },

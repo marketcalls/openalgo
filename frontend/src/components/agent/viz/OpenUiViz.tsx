@@ -16,10 +16,25 @@
 import { type LibraryActionEvent, Renderer } from '@openuidev/react-lang'
 import { ThemeProvider } from '@openuidev/react-ui'
 import '@openuidev/react-ui/components.css'
-import { Component, memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Component,
+  memo,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { prefillComposer } from '@/lib/agent/composer'
 import { composerTextFor } from '@/lib/agent/viewActions'
-import { keptState, LiveFields, SourceBook, saveViewState, viewToolProvider } from '@/lib/agent/viewData'
+import {
+  keptState,
+  LiveFields,
+  SourceBook,
+  saveViewState,
+  viewToolProvider,
+} from '@/lib/agent/viewData'
 import { useViewHost, ViewScopeContext } from '@/lib/agent/viewScope'
 import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'

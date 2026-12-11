@@ -20,8 +20,8 @@ import type { McpClientLike } from '@openuidev/react-lang'
 import { isAxiosError } from 'axios'
 import { webClient } from '@/api/client'
 import {
-  MarketDataManager,
   type MarketData,
+  MarketDataManager,
   type SubscriptionMode,
   type SymbolData,
 } from '@/lib/MarketDataManager'
@@ -87,7 +87,8 @@ function failure(error: unknown): ViewReadError {
       typeof body?.message === 'string' && body.message
         ? body.message
         : 'OpenAlgo could not be reached for this read.'
-    const state = typeof body?.state === 'string' && READ_STATES.has(body.state) ? body.state : 'failed'
+    const state =
+      typeof body?.state === 'string' && READ_STATES.has(body.state) ? body.state : 'failed'
     return new ViewReadError(message, state as ViewReadState)
   }
   return new ViewReadError('OpenAlgo could not be reached for this read.', 'failed')
@@ -175,7 +176,9 @@ function liveShape(name: string, symbol: string, exchange: string, cached: Symbo
   if (name === 'live_ltp') return base
   if (name === 'live_depth') {
     const levels = (side: unknown) =>
-      Array.isArray(side) ? side.map((level) => ({ price: level.price, quantity: level.quantity })) : []
+      Array.isArray(side)
+        ? side.map((level) => ({ price: level.price, quantity: level.quantity }))
+        : []
     const bids = levels(data.depth?.buy)
     const asks = levels(data.depth?.sell)
     const total = (rows: Array<{ quantity: number }>) =>
@@ -234,7 +237,11 @@ export class LiveFields {
           'refused'
         )
       }
-      entry = { release: manager.subscribe(symbol, exchange, mode, () => {}), since: now, readAt: now }
+      entry = {
+        release: manager.subscribe(symbol, exchange, mode, () => {}),
+        since: now,
+        readAt: now,
+      }
       this.held.set(key, entry)
       const state = manager.getState()
       if (!state.isConnected) void manager.connect().catch(() => undefined)
@@ -322,7 +329,9 @@ export class SourceBook {
 
   /** What market components recorded with `cardKey`, in the order they drew. */
   cards(): SourceEntry[] {
-    return [...this.entries].filter(([key]) => key.startsWith(CARD_PREFIX)).map(([, entry]) => entry)
+    return [...this.entries]
+      .filter(([key]) => key.startsWith(CARD_PREFIX))
+      .map(([, entry]) => entry)
   }
 
   subscribe = (listener: () => void): (() => void) => {

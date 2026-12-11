@@ -118,11 +118,11 @@ import type { MemoryBot } from '@/lib/agent/memory'
 import type { PanelView } from '@/lib/agent/panelPages'
 import { offersSetup } from '@/lib/agent/setup'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
-import { useLastPick } from '@/lib/agent/useModelChoice'
 import { useChatQueue } from '@/lib/agent/useChatQueue'
+import { useLastPick } from '@/lib/agent/useModelChoice'
 import { useThreadEngine } from '@/lib/agent/useThreadEngine'
-import { ViewHostContext } from '@/lib/agent/viewScope'
 import { useFocusMessage, usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
+import { ViewHostContext } from '@/lib/agent/viewScope'
 import type { VoiceController, VoiceTranscriptLine } from '@/lib/agent/voice'
 import { useWatches } from '@/lib/agent/watches'
 import { cn } from '@/lib/utils'
@@ -932,7 +932,10 @@ export default function AgentChat() {
           {/* The one scrolling element on the page. overflow-x-hidden is the
               backstop: a message that cannot break scrolls inside its own
               container rather than widening the body. */}
-          <div ref={threadRef} className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
+          <div
+            ref={threadRef}
+            className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
+          >
             {/* Spoken lines count as content. A conversation that is only
                 speech - "hi Ava", an acknowledgement, a question the speech model
                 answered itself - produces no messages at all, and showing the
@@ -962,8 +965,9 @@ export default function AgentChat() {
                   <>
                     <p className="text-sm font-medium">Ask {botName}</p>
                     <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
-                      It reads your platform through the same service layer the rest of OpenAlgo uses,
-                      and it can write an OpenAlgo strategy or a Flow workflow for you to review.
+                      It reads your platform through the same service layer the rest of OpenAlgo
+                      uses, and it can write an OpenAlgo strategy or a Flow workflow for you to
+                      review.
                     </p>
                   </>
                 ) : (

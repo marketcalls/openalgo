@@ -44,7 +44,13 @@ beforeEach(() => {
 describe('readView', () => {
   it('posts the chat, the name and the arguments to the one route', async () => {
     client.post.mockResolvedValue({
-      data: { status: 'success', data: { quote: { ltp: 10 } }, source: 'Quote INFY', as_of: 5, cached: true },
+      data: {
+        status: 'success',
+        data: { quote: { ltp: 10 } },
+        source: 'Quote INFY',
+        as_of: 5,
+        cached: true,
+      },
     })
 
     const answer = await readView(7, 'quotes', { symbol: 'INFY', exchange: 'NSE' })
@@ -54,11 +60,18 @@ describe('readView', () => {
       tool: 'quotes',
       args: { symbol: 'INFY', exchange: 'NSE' },
     })
-    expect(answer).toEqual({ data: { quote: { ltp: 10 } }, source: 'Quote INFY', asOf: 5, cached: true })
+    expect(answer).toEqual({
+      data: { quote: { ltp: 10 } },
+      source: 'Quote INFY',
+      asOf: 5,
+      cached: true,
+    })
   })
 
   it('says what the server said when it refuses, in its state', async () => {
-    client.post.mockRejectedValue(refusal(403, { message: 'Notes only has its market tools off.', state: 'off' }))
+    client.post.mockRejectedValue(
+      refusal(403, { message: 'Notes only has its market tools off.', state: 'off' })
+    )
 
     const failed = await readView(7, 'quotes', {}).catch((error) => error)
 
@@ -105,7 +118,9 @@ describe('the tool provider', () => {
   })
 
   it('answers a refused read with no figures, and the Sources line says why', async () => {
-    client.post.mockRejectedValue(refusal(404, { message: "'x' is not something a view can read.", state: 'refused' }))
+    client.post.mockRejectedValue(
+      refusal(404, { message: "'x' is not something a view can read.", state: 'refused' })
+    )
     const sources = new SourceBook()
     const provider = viewToolProvider(7, new LiveFields(), sources)
 
@@ -129,7 +144,10 @@ describe('the tool provider', () => {
     const result = await provider.callTool({ name: 'funds', arguments: {} })
 
     expect(result.structuredContent).toEqual({ funds: 100 })
-    expect(sources.get(SourceBook.key('funds', {}))).toMatchObject({ stale: true, state: 'rate_limited' })
+    expect(sources.get(SourceBook.key('funds', {}))).toMatchObject({
+      stale: true,
+      state: 'rate_limited',
+    })
   })
 
   it('never fails a Query, which would hide the whole view', async () => {
@@ -146,17 +164,23 @@ describe('live fields', () => {
     const sources = new SourceBook()
     const provider = viewToolProvider(7, live, sources)
 
-    const first = await provider.callTool({ name: 'live_ltp', arguments: { symbol: 'sbin', exchange: 'nse' } })
+    const first = await provider.callTool({
+      name: 'live_ltp',
+      arguments: { symbol: 'sbin', exchange: 'nse' },
+    })
     expect(first.structuredContent).toMatchObject({ symbol: 'SBIN', ltp: null, waiting: true })
     expect(feed.live()).toEqual(['NSE:SBIN:LTP'])
 
     feed.push('SBIN', 'NSE', { ltp: 812.5 })
-    const second = await provider.callTool({ name: 'live_ltp', arguments: { symbol: 'SBIN', exchange: 'NSE' } })
+    const second = await provider.callTool({
+      name: 'live_ltp',
+      arguments: { symbol: 'SBIN', exchange: 'NSE' },
+    })
     expect(second.structuredContent).toMatchObject({ ltp: 812.5, from: 'websocket' })
     expect(feed.opened).toEqual(['NSE:SBIN:LTP'])
-    expect(sources.get(SourceBook.key('live_ltp', { symbol: 'SBIN', exchange: 'NSE' }))?.label).toBe(
-      'Live SBIN NSE (market data feed)'
-    )
+    expect(
+      sources.get(SourceBook.key('live_ltp', { symbol: 'SBIN', exchange: 'NSE' }))?.label
+    ).toBe('Live SBIN NSE (market data feed)')
     expect(client.post).not.toHaveBeenCalled()
 
     live.release()
@@ -210,9 +234,9 @@ describe('live fields', () => {
 
 describe('picked values', () => {
   it('keep only short scalar values under $ names', () => {
-    expect(keptState({ $tf: '5m', $n: 2, form: { a: 1 }, $deep: { a: 1 }, $long: 'x'.repeat(201) })).toEqual(
-      { $tf: '5m', $n: 2 }
-    )
+    expect(
+      keptState({ $tf: '5m', $n: 2, form: { a: 1 }, $deep: { a: 1 }, $long: 'x'.repeat(201) })
+    ).toEqual({ $tf: '5m', $n: 2 })
   })
 
   it('are put on the view in its chat', async () => {

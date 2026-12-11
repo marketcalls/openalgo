@@ -1211,7 +1211,7 @@ def run_toolkits(context: ToolContext, *, engine: bool = False, orders: bool = F
     from services.agent.engines.bridge_tools import guide_toolkit
 
     toolkits = agent_tools.build_toolkits(per_run)
-    guide = guide_toolkit(toolkits)
+    guide = guide_toolkit(per_run, toolkits)
     return [*toolkits, guide] if guide is not None else toolkits
 
 

@@ -227,6 +227,13 @@ tfs = Segmented("tf", [SelectItem("5m", "5 min"), SelectItem("15m", "15 min"), S
 candles = Candlestick("RELIANCE", "NSE", $tf)
 quote = LiveQuote("RELIANCE", "NSE")
 
+root = Card([header, range, chart])
+header = CardHeader("NIFTY closes")
+$interval = "D"
+range = Select("interval", [SelectItem("15m", "15 min"), SelectItem("1h", "1 hour"), SelectItem("D", "Daily")], "Candle size", null, $interval)
+h = Query("history", {symbol: "NIFTY", exchange: "NSE_INDEX", interval: $interval}, {})
+chart = LineChart(h.candles.timestamp, [Series("Close", h.candles.close)])
+
 root = Card([header, pnl, table])
 header = CardHeader("Open positions")
 pos = Query("positions", {}, {}, 30)

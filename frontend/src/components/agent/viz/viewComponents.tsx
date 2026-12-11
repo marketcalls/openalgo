@@ -29,14 +29,7 @@ import {
 } from '@openuidev/react-ui'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight } from 'lucide-react'
-import {
-  type ReactNode,
-  useEffect,
-  useId,
-  useMemo,
-  useState,
-  useSyncExternalStore,
-} from 'react'
+import { type ReactNode, useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react'
 import type { Options } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { buildAgentLibrary, type ViewRenderers } from '@/lib/agent/openuiViews'
@@ -118,7 +111,9 @@ const Callout: ComponentRenderer<{ variant?: string; title?: string; description
   <OpenUICallout
     variant={CALLOUT_VARIANT[props.variant as keyof typeof CALLOUT_VARIANT] ?? 'info'}
     title={asString(props.title)}
-    description={<OpenUIMarkdown textMarkdown={asString(props.description)} options={SAFE_MARKDOWN} />}
+    description={
+      <OpenUIMarkdown textMarkdown={asString(props.description)} options={SAFE_MARKDOWN} />
+    }
   />
 )
 
@@ -132,17 +127,19 @@ function nodes(value: unknown): NodeLike[] {
     : []
 }
 
-const ListBlock: ComponentRenderer<{ items?: unknown; size?: 'default' | 'small' }> = ({ props }) => {
-  const items = nodes(props.items)
+const ListBlock: ComponentRenderer<{ items?: unknown; size?: 'default' | 'small' }> = ({
+  props,
+}) => {
+  const items = listItemsOf(props.items)
   if (items.length === 0) return null
   return (
     <OpenUIListBlock size={props.size}>
-      {items.map((item, index) => (
+      {items.map((item) => (
         <OpenUIListItem
-          key={index}
-          index={index}
-          title={asString(item.props?.title)}
-          subtitle={item.props?.subtitle ? asString(item.props.subtitle) : undefined}
+          key={item.key}
+          index={item.position}
+          title={item.title}
+          subtitle={item.subtitle}
         />
       ))}
     </OpenUIListBlock>
@@ -214,15 +211,39 @@ const Stat: ComponentRenderer<{
 }
 
 interface Column {
+  key: string
+  position: number
   label: string
   data: unknown[]
 }
 
+function uniqueKeys(labels: readonly string[]): string[] {
+  const seen = new Map<string, number>()
+  return labels.map((label) => {
+    const count = (seen.get(label) ?? 0) + 1
+    seen.set(label, count)
+    return count === 1 ? label : `${label}#${count}`
+  })
+}
+
+function listItemsOf(value: unknown) {
+  const items = nodes(value).map((node, position) => ({
+    position,
+    title: asString(node.props?.title),
+    subtitle: node.props?.subtitle ? asString(node.props.subtitle) : undefined,
+  }))
+  const keys = uniqueKeys(items.map((item) => `${item.title}\u0000${item.subtitle ?? ''}`))
+  return items.map((item, position) => ({ ...item, key: keys[position] }))
+}
+
 function columnsOf(value: unknown): Column[] {
-  return nodes(value).map((node) => ({
+  const columns = nodes(value).map((node, position) => ({
+    position,
     label: asString(node.props?.label),
     data: Array.isArray(node.props?.data) ? (node.props.data as unknown[]) : [],
   }))
+  const keys = uniqueKeys(columns.map((column) => column.label))
+  return columns.map((column, position) => ({ ...column, key: keys[position] }))
 }
 
 function compare(a: unknown, b: unknown): number {
@@ -249,9 +270,7 @@ const Table: ComponentRenderer<{ columns?: unknown; pageSize?: number }> = ({ pr
   if (columns.length === 0) return null
   if (rowCount === 0) {
     return (
-      <p className="text-sm text-muted-foreground">
-        {loading ? 'Reading...' : 'No rows to show.'}
-      </p>
+      <p className="text-sm text-muted-foreground">{loading ? 'Reading...' : 'No rows to show.'}</p>
     )
   }
   const pages = Math.ceil(rowCount / pageSize)
@@ -263,21 +282,23 @@ const Table: ComponentRenderer<{ columns?: unknown; pageSize?: number }> = ({ pr
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-border">
-              {columns.map((column, index) => {
-                const sorted = sort?.column === index
+              {columns.map((column) => {
+                const sorted = sort?.column === column.position
                 return (
-                  <th key={index} className="px-2 py-1.5 text-left font-medium" scope="col">
+                  <th
+                    key={column.key}
+                    className="px-2 py-1.5 text-left font-medium"
+                    scope="col"
+                    aria-sort={sorted ? (sort?.descending ? 'descending' : 'ascending') : undefined}
+                  >
                     <button
                       type="button"
                       className="inline-flex items-center gap-1 hover:text-foreground"
-                      aria-sort={
-                        sorted ? (sort?.descending ? 'descending' : 'ascending') : undefined
-                      }
                       onClick={() =>
                         setSort((was) =>
-                          was?.column === index
-                            ? { column: index, descending: !was.descending }
-                            : { column: index, descending: false }
+                          was?.column === column.position
+                            ? { column: column.position, descending: !was.descending }
+                            : { column: column.position, descending: false }
                         )
                       }
                     >
@@ -298,11 +319,11 @@ const Table: ComponentRenderer<{ columns?: unknown; pageSize?: number }> = ({ pr
           <tbody>
             {shown.map((row) => (
               <tr key={row} className="border-b border-border/50 last:border-0">
-                {columns.map((column, index) => {
+                {columns.map((column) => {
                   const cell = column.data[row]
                   return (
                     <td
-                      key={index}
+                      key={column.key}
                       className={cn(
                         'px-2 py-1.5',
                         typeof cell === 'number' && 'text-right font-mono tabular-nums'
@@ -357,17 +378,15 @@ const Segmented: ComponentRenderer<{ name?: string; items?: unknown; value?: unk
   if (items.length === 0) return null
   const chosen = asString(field.value)
   return (
-    <div
-      role="radiogroup"
+    <fieldset
       aria-label={asString(props.name)}
-      className="inline-flex flex-wrap gap-1 rounded-md bg-muted p-0.5"
+      className="inline-flex min-w-0 flex-wrap gap-1 rounded-md bg-muted p-0.5"
     >
       {items.map((item) => (
         <button
           key={item.value}
           type="button"
-          role="radio"
-          aria-checked={item.value === chosen}
+          aria-pressed={item.value === chosen}
           onClick={() => field.setValue(item.value)}
           className={cn(
             'rounded px-2.5 py-1 text-xs',
@@ -379,7 +398,7 @@ const Segmented: ComponentRenderer<{ name?: string; items?: unknown; value?: unk
           {item.label}
         </button>
       ))}
-    </div>
+    </fieldset>
   )
 }
 
@@ -416,7 +435,9 @@ function SourcesLine() {
   const entries: SourceEntry[] = []
   const add = (entry: SourceEntry | undefined) => {
     if (!entry) return
-    const twin = entries.find((seen) => seen.label === entry.label && seen.problem === entry.problem)
+    const twin = entries.find(
+      (seen) => seen.label === entry.label && seen.problem === entry.problem
+    )
     if (!twin) entries.push(entry)
   }
   for (const query of Object.values(sources?.queries ?? {})) {
@@ -430,14 +451,13 @@ function SourcesLine() {
   return (
     <div className="space-y-1 border-t border-border/60 pt-2 text-[11px] leading-4">
       {problems.map((entry) => (
-        <p
+        <output
           key={`${entry.label}:${entry.problem}`}
-          role="status"
-          className="text-amber-700 dark:text-amber-400"
+          className="block text-amber-700 dark:text-amber-400"
         >
           {entry.label}: {entry.stale ? 'showing the last read. ' : ''}
           {entry.problem}
-        </p>
+        </output>
       ))}
       <p className="text-muted-foreground">
         {labels.length > 0 ? `Sources: ${labels.join(', ')}` : null}
@@ -535,7 +555,8 @@ function MarketCard({
   what: string
 }) {
   const query = useViewCard(view, args)
-  if (args === null) return <CardState tone="warn">{what} needs a symbol and an exchange.</CardState>
+  if (args === null)
+    return <CardState tone="warn">{what} needs a symbol and an exchange.</CardState>
   if (query.isPending) return <CardState>Reading {what.toLowerCase()}...</CardState>
   if (query.isError) {
     const error = query.error as ViewReadError
@@ -587,7 +608,8 @@ export function candleArgs(
   const exchange = upper(props.exchange)
   if (!symbol || !exchange) return null
   const args: Record<string, unknown> = { symbol, exchange }
-  if (typeof props.interval === 'string' && props.interval.trim()) args.interval = props.interval.trim()
+  if (typeof props.interval === 'string' && props.interval.trim())
+    args.interval = props.interval.trim()
   const days = typeof props.period === 'string' ? PERIOD_DAYS[props.period] : undefined
   if (days) {
     const start = new Date(today.getTime() - days * 86_400_000)
@@ -602,7 +624,10 @@ function legsOf(value: unknown): Array<Record<string, unknown>> {
     .filter((leg) => upper(leg.symbol))
     .slice(0, 8)
     .map((leg) => {
-      const out: Record<string, unknown> = { symbol: upper(leg.symbol), exchange: upper(leg.exchange) }
+      const out: Record<string, unknown> = {
+        symbol: upper(leg.symbol),
+        exchange: upper(leg.exchange),
+      }
       if (leg.action === 'BUY' || leg.action === 'SELL') out.action = leg.action
       if (typeof leg.quantity === 'number') out.quantity = leg.quantity
       return out
@@ -619,7 +644,12 @@ const Candlestick: ComponentRenderer<{
   const args = useMemo(
     () =>
       candleArgs(
-        { symbol: props.symbol, exchange: props.exchange, interval: props.interval, period: props.period },
+        {
+          symbol: props.symbol,
+          exchange: props.exchange,
+          interval: props.interval,
+          period: props.period,
+        },
         new Date(`${day}T00:00:00Z`)
       ),
     [props.symbol, props.exchange, props.interval, props.period, day]
@@ -671,7 +701,10 @@ const LiveDepth: ComponentRenderer<{ symbol?: string; exchange?: string }> = ({ 
 }
 
 const LiveTable: ComponentRenderer<{ instruments?: unknown; mode?: string }> = ({ props }) => {
-  const args = useMemo(() => quotesArgs(props.instruments, props.mode), [props.instruments, props.mode])
+  const args = useMemo(
+    () => quotesArgs(props.instruments, props.mode),
+    [props.instruments, props.mode]
+  )
   return <MarketCard view="live_quotes" args={args} what="Live quotes" />
 }
 
@@ -696,12 +729,13 @@ const LiveCombo: ComponentRenderer<{
     if (props.exchange) out.exchange = upper(props.exchange)
     return out
   }, [props.legs, props.formula, props.expiry, props.exchange])
-  if (args === null) return <CardState tone="warn">Live combo needs an underlying or legs.</CardState>
+  if (args === null)
+    return <CardState tone="warn">Live combo needs an underlying or legs.</CardState>
   return <MarketCard view="live_combo" args={args} what="Live combo" />
 }
 
 /** The renderers of the components the view library defines or replaces. */
-export const VIEW_RENDERERS: ViewRenderers = {
+const VIEW_RENDERERS: ViewRenderers = {
   Card,
   TextContent,
   MarkDownRenderer,

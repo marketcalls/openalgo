@@ -593,21 +593,29 @@ function withoutDefaults(section: string): string {
 }
 
 const REWRITES: ReadonlyArray<[RegExp, string]> = [
-  [/Use these with Query\(\) for read operations or Mutation\(\) for write operations\..*$/m,
-    'Read these with Query(). Use ONLY these, or mcp:<connector>/<tool> for a connector tool set to Allow.'],
+  [
+    /Use these with Query\(\) for read operations or Mutation\(\) for write operations\..*$/m,
+    'Read these with Query(). Use ONLY these, or mcp:<connector>/<tool> for a connector tool set to Allow.',
+  ],
   [/\{defaultField: 0, defaultData: \[\]\}/g, '{}'],
-  [/- Third arg: default data \(rendered immediately before fetch resolves\)/,
-    '- Third arg: defaults, always empty: {} or [] or null'],
-  [/- Fourth arg \(optional\): refresh interval in seconds.*$/m,
-    '- Fourth arg (optional): refresh in seconds: 0, or 5 and more; 1 for live_quote, live_ltp and live_depth'],
+  [
+    /- Third arg: default data \(rendered immediately before fetch resolves\)/,
+    '- Third arg: defaults, always empty: {} or [] or null',
+  ],
+  [
+    /- Fourth arg \(optional\): refresh interval in seconds.*$/m,
+    '- Fourth arg (optional): refresh in seconds: 0, or 5 and more; 1 for live_quote, live_ltp and live_depth',
+  ],
   [/Execute a Mutation or re-fetch a Query/g, 'Re-fetch a Query'],
   [/ \| Mutation/g, ''],
   [/, forms for input/g, ''],
   [/\(e\.g\. 30 for auto-refresh every 30s\)/g, ''],
   [/, @OpenUrl/g, ''],
   [/ \u2014 defaults resolve immediately so components render with data/g, ''],
-  [/Fetch data from available tools\. Returns defaults instantly, swaps in real data when it arrives\./,
-    'Reads data from the tools below when the view shows, and again when a $variable in its arguments changes.'],
+  [
+    /Fetch data from available tools\. Returns defaults instantly, swaps in real data when it arrives\./,
+    'Reads data from the tools below when the view shows, and again when a $variable in its arguments changes.',
+  ],
 ]
 
 /**
@@ -639,7 +647,11 @@ export function buildAgentUiGuide(library: Library, registry: ViewRegistry): str
 }
 
 /** The names `render_ui` checks a program against, as `docs/prompt/openui-components.json` holds them. */
-export function libraryNames(library: Library): { root: string; components: string[]; actions: string[] } {
+export function libraryNames(library: Library): {
+  root: string
+  components: string[]
+  actions: string[]
+} {
   return {
     root: library.root ?? 'Card',
     components: Object.keys(library.components).sort(),
