@@ -5,7 +5,10 @@ card drawn by one view (``approval_views``); every kind reads the same skills.
 Every kind draws the same interactive views, reads the same view guide with
 ``read_ui_guide``, and reaches every tool a view reads through
 ``POST /agent/api/view-data``. A view on every kind cites a web page only when
-that kind's own web step of the turn returned it.
+that kind's own web step of the turn returned it. A data tool draws a card of
+what it read on every kind, and says so, unless it is told not to or a chat app
+started the turn. ``get_history`` draws its range as the price chart, and MCX
+futures, tonight's live instruments, draw theirs on every kind.
 
 An API chat model reaches each tool listed or behind ``call_tool``; Claude Code
 in its listing, most of it by name behind its own tool search; Codex in its
@@ -21,9 +24,10 @@ import json
 import os
 import sys
 from collections.abc import Iterator
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, NamedTuple
 
 import pytest
 from agent_engines_harness import scratch_agent_db, wait_until
@@ -40,7 +44,7 @@ from services.agent import (
 )
 from services.agent.engines import approvals, bridge_host, bridge_tools
 from services.agent.frames import Ui, Viz
-from services.agent.tools import ToolContext, agno_available, websearch
+from services.agent.tools import ToolContext, agno_available, snapshot_cards, websearch
 
 pytestmark = pytest.mark.skipif(not agno_available(), reason="the agno package is not installed")
 
@@ -134,6 +138,93 @@ CONFIRMED: dict[str, tuple[str, dict[str, Any]]] = {
         {"code": "print('the close')\n", "name": "Close", "when": "weekdays at 15:35"},
     ),
 }
+
+
+class Card(NamedTuple):
+    """The card a trader's words call for: the call, the card's kind, what its spec holds
+    and the line the tool's answer ends with."""
+
+    tool: str
+    arguments: dict[str, Any]
+    kind: str
+    holds: dict[str, Any]
+    line: str
+
+
+def _snapshot(tool: str, arguments: dict[str, Any], read: str, **holds: Any) -> Card:
+    return Card(
+        tool,
+        arguments,
+        snapshot_cards.SNAPSHOT_KIND,
+        {"read": read, **holds},
+        snapshot_cards.CARD_SHOWN,
+    )
+
+
+#: The nearest listed future of each of tonight's MCX instruments, as the contract
+#: lookup tools name it.
+CRUDEOIL = {"symbol": "CRUDEOIL19DEC26FUT", "exchange": "MCX"}
+NATURALGAS = {"symbol": "NATURALGAS26DEC26FUT", "exchange": "MCX"}
+GOLDM = {"symbol": "GOLDM05JAN27FUT", "exchange": "MCX"}
+SILVERM = {"symbol": "SILVERM27FEB27FUT", "exchange": "MCX"}
+SNAPSHOTS: dict[str, Card] = {
+    "quote of X": _snapshot("get_quote", {"symbol": "SBIN", "exchange": "NSE"}, "quotes"),
+    "quotes of X, Y, Z": _snapshot(
+        "get_quotes", {"symbols": "NSE:SBIN, NSE:INFY, NSE:TCS"}, "multi_quotes"
+    ),
+    "depth of X": _snapshot("get_depth", {"symbol": "SBIN", "exchange": "NSE"}, "depth"),
+    "my funds": _snapshot("get_funds", {}, "funds"),
+    "quote of CRUDEOIL": _snapshot("get_quote", CRUDEOIL, "quotes", args=CRUDEOIL),
+    "depth of NATURALGAS": _snapshot("get_depth", NATURALGAS, "depth", args=NATURALGAS),
+    "quotes of CRUDEOIL, GOLDM, SILVERM": _snapshot(
+        "get_quotes",
+        {"symbols": [CRUDEOIL, GOLDM, SILVERM]},
+        "multi_quotes",
+        args={"symbols": [CRUDEOIL, GOLDM, SILVERM]},
+    ),
+    "chart of GOLDM 15m": Card(
+        "get_history",
+        {**GOLDM, "interval": "15m"},
+        "candles",
+        {**GOLDM, "interval": "15m", "bar_count": 3},
+        snapshot_cards.CHART_SHOWN,
+    ),
+}
+#: Where today's commodity session opens, in IST.
+SESSION = datetime(2026, 12, 11, 9, 0, tzinfo=timezone(timedelta(hours=5, minutes=30)))
+
+
+def _bars(start: datetime, step: timedelta, closes: list[float]) -> list[dict[str, Any]]:
+    return [
+        {
+            "timestamp": int((start + step * index).timestamp()),
+            "open": close - 2,
+            "high": close + 5,
+            "low": close - 5,
+            "close": close,
+            "volume": 40,
+        }
+        for index, close in enumerate(closes)
+    ]
+
+
+def _history(
+    symbol: str,
+    exchange: str,
+    interval: str,
+    start_date: str,
+    end_date: str,
+    source: str = "api",
+    api_key: str | None = None,
+) -> tuple[bool, dict[str, Any], int]:
+    """Three 15 minute candles of today's session, or the two daily candles before it."""
+    if interval == "D":
+        rows = _bars(SESSION - timedelta(days=2), timedelta(days=1), [13010.0, 13020.0])
+    else:
+        rows = _bars(SESSION, timedelta(minutes=15), [13030.0, 13045.0, 13040.0])
+    return True, {"status": "success", "data": rows}, 200
+
+
 #: The toolkit class and method of each tool that fetches market data.
 STUBBED = {
     "plot_payoff": ("services.agent.tools.option_viz", "OptionVizToolkit"),
@@ -158,7 +249,15 @@ def chat(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[int]:
     import importlib
 
     from database import agent_db
-    from services import quotes_service
+    from services import (
+        depth_service,
+        funds_service,
+        history_service,
+        intervals_service,
+        quotes_service,
+    )
+    from services.agent.tools import market
+    from services.agent.tools.price_reference import forget_previous_closes
 
     _session, cleanup = scratch_agent_db(monkeypatch, tmp_path)
     monkeypatch.setattr(builder.settings, "is_trading_enabled", lambda **_k: False)
@@ -172,6 +271,48 @@ def chat(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[int]:
             200,
         ),
     )
+    monkeypatch.setattr(
+        quotes_service,
+        "get_multiquotes",
+        lambda symbols, api_key=None: (
+            True,
+            {
+                "status": "success",
+                "results": [{**pair, "data": {"ltp": 800.0}} for pair in symbols],
+            },
+            200,
+        ),
+    )
+    monkeypatch.setattr(
+        depth_service,
+        "get_depth",
+        lambda symbol, exchange, api_key=None: (
+            True,
+            {"status": "success", "data": {"bids": [{"price": 800, "quantity": 5}], "ltp": 800.5}},
+            200,
+        ),
+    )
+    monkeypatch.setattr(
+        funds_service,
+        "get_funds",
+        lambda api_key=None: (
+            True,
+            {"status": "success", "data": {"availablecash": "1000.00"}},
+            200,
+        ),
+    )
+    monkeypatch.setattr(history_service, "get_history", _history)
+    monkeypatch.setattr(
+        intervals_service,
+        "get_intervals",
+        lambda api_key=None: (
+            True,
+            {"status": "success", "data": {"minutes": ["1m", "15m"], "days": ["D"]}},
+            200,
+        ),
+    )
+    monkeypatch.setattr(market, "is_listed", lambda _symbol, _exchange: True)
+    forget_previous_closes()
     for tool, (module, attr) in STUBBED.items():
         cls = getattr(importlib.import_module(module), attr)
         monkeypatch.setattr(cls, tool, _stub(getattr(cls, tool)))
@@ -180,13 +321,17 @@ def chat(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[int]:
     bridge_host.stop()
     yield int(created["id"])
     bridge_host.stop()
+    forget_previous_closes()
     cleanup()
 
 
-def _context(chat: int, sink: list[Any] | None = None) -> ToolContext:
+def _context(chat: int, sink: list[Any] | None = None, cards: bool = True) -> ToolContext:
+    """A turn's context; ``cards`` False for a turn a chat app started."""
     extras: dict[str, Any] = {web_sources.KEY: web_sources.WebPageLog()}
     if sink is not None:
         extras[viz_sink.SINK_KEY] = sink
+    if cards:
+        extras[snapshot_cards.KEY] = snapshot_cards.SnapshotCards()
     return ToolContext(
         api_key="k", conversation_id=chat, user_id=USER, web_search_enabled=False, extras=extras
     )
@@ -195,10 +340,10 @@ def _context(chat: int, sink: list[Any] | None = None) -> ToolContext:
 class ApiChat:
     """An API model's chat turn: the tools as sent, called as agno calls them."""
 
-    def __init__(self, chat: int) -> None:
+    def __init__(self, chat: int, cards: bool = True) -> None:
         self.chat = chat
         self.sink: list[Any] = []
-        self.context = _context(chat, self.sink)
+        self.context = _context(chat, self.sink, cards)
         sent = tool_directory.as_sent("chat", builder.run_toolkits(self.context))
         self.functions = {name: f for kit in sent for name, f in kit.functions.items()}
 
@@ -212,7 +357,7 @@ class ApiChat:
         describe = bridge_tools.prepare(self.functions[tool_directory.DESCRIBE_TOOL])
         return not bridge_tools.run_function(describe, {"names": [tool]}).is_error
 
-    def call(self, tool: str, arguments: dict[str, Any]) -> tuple[bool, list[Any]]:
+    def said(self, tool: str, arguments: dict[str, Any]) -> tuple[bool, str, list[Any]]:
         if tool in self.functions:
             function, called = self.functions[tool], arguments
         else:
@@ -221,7 +366,11 @@ class ApiChat:
         outcome = bridge_tools.run_function(bridge_tools.prepare(function), called)
         shown_tool, _shown = tool_directory.shown(function.name, called)
         frames = list(viz_sink.frame_hook(self.sink)(shown_tool, outcome.text))
-        return not outcome.is_error, frames
+        return not outcome.is_error, outcome.text, frames
+
+    def call(self, tool: str, arguments: dict[str, Any]) -> tuple[bool, list[Any]]:
+        ran, _said, frames = self.said(tool, arguments)
+        return ran, frames
 
     def card(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """The card the run's pause on ``tool`` shows, once agno holds the call for the trader."""
@@ -241,8 +390,8 @@ class ApiChat:
 class EngineChat:
     """An engine's chat turn through the bridge; Claude Code defers by name, Codex does not."""
 
-    def __init__(self, chat: int, kind: str) -> None:
-        self.context = _context(chat, [])
+    def __init__(self, chat: int, kind: str, cards: bool = True) -> None:
+        self.context = _context(chat, [], cards)
         self.session = bridge_host.open_session(
             self.context, ask_trader=True, defer_tools=kind == "claude_code"
         )
@@ -257,9 +406,14 @@ class EngineChat:
     def reaches(self, tool: str) -> bool:
         return tool in {entry["name"] for entry in self.session.listing}
 
-    def call(self, tool: str, arguments: dict[str, Any]) -> tuple[bool, list[Any]]:
+    def said(self, tool: str, arguments: dict[str, Any]) -> tuple[bool, str, list[Any]]:
         result = self.client.call_tool(tool, arguments)
-        return not result["isError"], self.session.take_frames(tool, arguments)
+        text = "".join(str(part.get("text", "")) for part in result["content"])
+        return not result["isError"], text, self.session.take_frames(tool, arguments)
+
+    def call(self, tool: str, arguments: dict[str, Any]) -> tuple[bool, list[Any]]:
+        ran, _said, frames = self.said(tool, arguments)
+        return ran, frames
 
     def card(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """The card the engine's request for ``tool`` shows; the trader then denies it."""
@@ -292,14 +446,24 @@ class EngineChat:
         self.session.close()
 
 
-@pytest.fixture(params=MODEL_KINDS)
-def model(request: pytest.FixtureRequest, chat: int) -> Iterator[Any]:
-    if request.param == "api":
-        yield ApiChat(chat)
+def _model_of(kind: str, chat: int, cards: bool) -> Iterator[Any]:
+    if kind == "api":
+        yield ApiChat(chat, cards)
         return
-    engine = EngineChat(chat, request.param)
+    engine = EngineChat(chat, kind, cards)
     yield engine
     engine.close()
+
+
+@pytest.fixture(params=MODEL_KINDS)
+def model(request: pytest.FixtureRequest, chat: int) -> Iterator[Any]:
+    yield from _model_of(request.param, chat, cards=True)
+
+
+@pytest.fixture(params=MODEL_KINDS)
+def app_model(request: pytest.FixtureRequest, chat: int) -> Iterator[Any]:
+    """A model in a turn a chat app started."""
+    yield from _model_of(request.param, chat, cards=False)
 
 
 @pytest.mark.parametrize("capability", list(FLAGSHIP))
@@ -384,3 +548,46 @@ def test_every_model_cites_only_a_page_its_own_web_step_returned_this_turn(model
     assert ran and [type(frame) for frame in frames] == [Ui]
     assert not refused and nothing == []
     assert not scripted and none == []
+
+
+@pytest.mark.parametrize("asked", list(SNAPSHOTS))
+def test_every_model_draws_a_data_tools_card_and_is_told_not_to_retype_it(
+    model: Any, asked: str
+) -> None:
+    card = SNAPSHOTS[asked]
+
+    assert model.reaches(card.tool), f"{asked}: {card.tool} cannot be reached"
+    ran, said, frames = model.said(card.tool, card.arguments)
+
+    assert ran, said
+    assert [type(frame) for frame in frames] == [Viz], asked
+    assert frames[0].kind == card.kind
+    assert {name: frames[0].spec[name] for name in card.holds} == card.holds
+    assert said.count(card.line) == 1
+    assert said.rstrip().endswith(card.line)
+
+
+@pytest.mark.parametrize("asked", ["quote of X", "chart of GOLDM 15m"])
+def test_every_model_draws_no_card_for_figures_it_reads_only_to_reason_with(
+    model: Any, asked: str
+) -> None:
+    card = SNAPSHOTS[asked]
+
+    ran, said, frames = model.said(card.tool, {**card.arguments, "display": False})
+
+    assert ran, said
+    assert frames == []
+    assert card.line not in said
+
+
+@pytest.mark.parametrize("asked", list(SNAPSHOTS))
+def test_no_model_in_a_chat_app_turn_draws_a_card_or_is_told_of_one(
+    app_model: Any, asked: str
+) -> None:
+    card = SNAPSHOTS[asked]
+
+    ran, said, frames = app_model.said(card.tool, card.arguments)
+
+    assert ran, said
+    assert frames == []
+    assert card.line not in said

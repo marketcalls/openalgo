@@ -143,7 +143,7 @@ from services.agent.frames import (
 )
 from services.agent.providers import litellm_model_id, pdf_capable, reasoning_capable
 from services.agent.safety import audit
-from services.agent.tools import ToolContext
+from services.agent.tools import ToolContext, snapshot_cards
 from services.agent.unattended import ChannelResume, FollowedTurn, TurnStart
 from utils import stream_registry
 from utils.logging import get_logger
@@ -276,6 +276,13 @@ MAX_STORED_VIZ = 4
 #: How many ``render_ui`` views one stored turn keeps, each up to
 #: ``openui.MAX_MARKUP_CHARS``.
 MAX_STORED_VIEWS = 8
+
+#: How many data tool cards one stored turn keeps, each one capped tool answer.
+MAX_STORED_SNAPSHOTS = 8
+
+#: Set in the body of a turn a chat app started: its data tools draw no card,
+#: because the app cannot show one.
+CHAT_APP_FIELD = "chat_app"
 
 #: How many media items one stored turn keeps across its calls. Each is a short
 #: description and a path on this server; the bytes are in the chat's folder.
@@ -4924,6 +4931,13 @@ def _stored_view(payload: dict[str, Any]) -> dict[str, Any]:
     return entry
 
 
+def _stored_kind(entry: dict[str, Any]) -> str:
+    """``snapshot`` for a data tool's card, else the frame's type."""
+    if entry.get("type") == "viz" and entry.get("kind") == snapshot_cards.SNAPSHOT_KIND:
+        return snapshot_cards.SNAPSHOT_KIND
+    return str(entry.get("type"))
+
+
 class _TurnRecorder:
     """Accumulates one turn's frames so it can be written to ``ag_message``.
 
@@ -5017,7 +5031,9 @@ class _TurnRecorder:
             # because a chart spec is a data series rather than a sentence, and
             # this row is stored JSON: a turn that drew a dozen of them would
             # otherwise put a megabyte in one column.
-            if self._drawn("viz") < MAX_STORED_VIZ:
+            stored = _stored_kind(payload)
+            cap = MAX_STORED_SNAPSHOTS if stored == snapshot_cards.SNAPSHOT_KIND else MAX_STORED_VIZ
+            if self._drawn(stored) < cap:
                 self._viz.append(payload)
         elif kind == "usage":
             # Every usage frame carries the running total for the turn, so the
@@ -5038,8 +5054,8 @@ class _TurnRecorder:
             self.notices.append(payload)
 
     def _drawn(self, kind: str) -> int:
-        """How many ``ui`` views or ``viz`` charts the turn keeps so far."""
-        return sum(1 for entry in self._viz if entry.get("type") == kind)
+        """How many ``ui`` views, ``viz`` charts or data tool cards the turn keeps so far."""
+        return sum(1 for entry in self._viz if _stored_kind(entry) == kind)
 
     def _keep_media(self, payload: dict[str, Any]) -> None:
         """Put a ``media`` frame's items on the call it names, up to the turn's cap."""
@@ -5479,6 +5495,7 @@ def _start_server_turn(
         "surface": "chat",
         "web_search": options.get("web_search", True) is not False,
         "trading_enabled": bool(options.get("trading_enabled", False)),
+        CHAT_APP_FIELD: options.get(CHAT_APP_FIELD) is True,
     }
 
     def start(ticket: stream_registry.StreamTicket):
@@ -5529,7 +5546,13 @@ def start_channel_turn(
     the turn going until the app answers it or closes them.
     """
     return _followed(
-        _start_server_turn(user_id, conversation_id, message, {"trading_enabled": trading}, None)
+        _start_server_turn(
+            user_id,
+            conversation_id,
+            message,
+            {"trading_enabled": trading, CHAT_APP_FIELD: True},
+            None,
+        )
     )
 
 
@@ -5548,6 +5571,7 @@ def start_channel_resume(
         "surface": "chat",
         "web_search": True,
         "trading_enabled": trading,
+        CHAT_APP_FIELD: True,
     }
 
     def start(ticket: stream_registry.StreamTicket):
@@ -5860,6 +5884,10 @@ def _build_context(
     tool the model can still see is a tool it can still call, and an instruction
     not to would be a preference rather than a control.
 
+    A turn whose body sets :data:`CHAT_APP_FIELD` gets no data tool cards: its
+    answer goes to a chat app, which cannot show one, so the data tools neither
+    draw a card nor tell the model one is on screen.
+
     ``operator_message`` is the turn's own message from the person, and it is
     the surface's job to supply it. The web search taint boundary builds every
     outbound query from it and refuses outright when it is missing, so a route
@@ -5889,6 +5917,8 @@ def _build_context(
     if viz_sink is not None:
         extras[viz_sink_module.SINK_KEY] = viz_sink
     extras[web_sources_module.KEY] = web_sources_module.WebPageLog()
+    if body.get(CHAT_APP_FIELD) is not True:
+        extras[snapshot_cards.KEY] = snapshot_cards.SnapshotCards()
     return ToolContext(
         api_key=api_key,
         conversation_id=conversation_id,

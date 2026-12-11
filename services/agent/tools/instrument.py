@@ -421,8 +421,8 @@ class InstrumentToolkit(OpenAlgoToolkit):
         Reach for this whenever the operator asks for a price, a quote, a last
         traded price, or how something is doing, trading or moving. It is the
         right answer to "what is RELIANCE at", "how is NIFTY doing today" and
-        "give me a quote on SBIN". Prefer it over ``get_quote``, which is for
-        when you need the number to reason with rather than to show.
+        "give me a quote on SBIN". Prefer it over ``get_quote``, whose card is
+        the bare quote.
 
         The card carries the last traded price and the move against the previous
         close, the day's open, high, low and volume, an intraday price and

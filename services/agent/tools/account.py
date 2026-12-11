@@ -51,6 +51,7 @@ from typing import TYPE_CHECKING, Any
 from agno.exceptions import RetryAgentRun
 
 from services.agent.prompts import ASSISTANT_NAME, wrap_tool_result
+from services.agent.tools import snapshot_cards
 from services.agent.tools.base import (
     SERVICE_BUSY_MESSAGE,
     OpenAlgoToolkit,
@@ -398,7 +399,7 @@ class AccountToolkit(OpenAlgoToolkit):
 
     # -- tools ---------------------------------------------------------------
 
-    def get_funds(self) -> str:
+    def get_funds(self, display: bool = True) -> str:
         """Fetch the account's cash, collateral, used margin and P&L.
 
         Use this for any question about buying power, available balance, margin
@@ -417,6 +418,9 @@ class AccountToolkit(OpenAlgoToolkit):
         field in the result says which. Never present a sandbox balance as the
         operator's real money.
 
+        Args:
+            display: False reads only to reason with, no card.
+
         Returns:
             JSON carrying ``mode``, ``currency`` and the ``funds`` object.
         """
@@ -432,9 +436,16 @@ class AccountToolkit(OpenAlgoToolkit):
                 "The broker returned no fund figures. That is an empty answer rather than an "
                 "error; say the balance could not be read rather than reporting zero."
             )
-        return self._result("get_funds", result)
+        return snapshot_cards.show(
+            self,
+            tool="get_funds",
+            read="funds",
+            args={},
+            text=self._result("get_funds", result),
+            display=display,
+        )
 
-    def get_positions(self) -> str:
+    def get_positions(self, display: bool = True) -> str:
         """Fetch every open intraday and carry position for the trading day.
 
         Use this for "what am I holding", "what is my P&L", "am I long or short
@@ -452,6 +463,9 @@ class AccountToolkit(OpenAlgoToolkit):
         Figures reflect the platform's current mode; in analyzer mode these are
         sandbox positions, and the ``mode`` field says so.
 
+        Args:
+            display: False reads only to reason with, no card.
+
         Returns:
             JSON carrying ``mode``, ``count`` and the ``positions`` list.
         """
@@ -459,7 +473,7 @@ class AccountToolkit(OpenAlgoToolkit):
 
         payload = self.service_call(get_positionbook)
         rows, extras, recognised = _split_book(payload)
-        return self._book_result(
+        text = self._book_result(
             "get_positions",
             "positions",
             rows,
@@ -467,8 +481,11 @@ class AccountToolkit(OpenAlgoToolkit):
             recognised,
             "There are no open positions. The position book is empty, so the operator is flat.",
         )
+        return snapshot_cards.show(
+            self, tool="get_positions", read="positions", args={}, text=text, display=display
+        )
 
-    def get_holdings(self) -> str:
+    def get_holdings(self, display: bool = True) -> str:
         """Fetch the delivery portfolio: shares held beyond the trading day.
 
         Use this for "what is in my portfolio", long-term P&L, and any question
@@ -487,6 +504,9 @@ class AccountToolkit(OpenAlgoToolkit):
         Figures reflect the platform's current mode; in analyzer mode these are
         sandbox holdings, and the ``mode`` field says so.
 
+        Args:
+            display: False reads only to reason with, no card.
+
         Returns:
             JSON carrying ``mode``, ``count``, the ``holdings`` list and
             ``statistics``.
@@ -495,7 +515,7 @@ class AccountToolkit(OpenAlgoToolkit):
 
         payload = self.service_call(get_holdings)
         rows, extras, recognised = _split_book(payload, "holdings")
-        return self._book_result(
+        text = self._book_result(
             "get_holdings",
             "holdings",
             rows,
@@ -503,8 +523,11 @@ class AccountToolkit(OpenAlgoToolkit):
             recognised,
             "There are no holdings. The delivery portfolio is empty.",
         )
+        return snapshot_cards.show(
+            self, tool="get_holdings", read="holdings", args={}, text=text, display=display
+        )
 
-    def get_orderbook(self) -> str:
+    def get_orderbook(self, display: bool = True) -> str:
         """Fetch every order placed today, whatever state it ended in.
 
         Use this for "what orders did I place", "is my order filled", "what was
@@ -525,6 +548,9 @@ class AccountToolkit(OpenAlgoToolkit):
         Figures reflect the platform's current mode; in analyzer mode this is
         the sandbox order book, and the ``mode`` field says so.
 
+        Args:
+            display: False reads only to reason with, no card.
+
         Returns:
             JSON carrying ``mode``, ``count``, the ``orders`` list and
             ``statistics``.
@@ -533,13 +559,16 @@ class AccountToolkit(OpenAlgoToolkit):
 
         payload = self.service_call(get_orderbook)
         rows, extras, recognised = _split_book(payload, "orders")
-        return self._book_result(
+        text = self._book_result(
             "get_orderbook",
             "orders",
             rows,
             extras,
             recognised,
             "No orders were placed today. The order book is empty.",
+        )
+        return snapshot_cards.show(
+            self, tool="get_orderbook", read="order_book", args={}, text=text, display=display
         )
 
     def get_tradebook(self) -> str:

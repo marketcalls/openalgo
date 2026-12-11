@@ -12,6 +12,7 @@
  * | `instrument` | `openalgo-charts`, through `CandleViz` | as above |
  * | `live_quotes` | the shared market data feed | the trading surfaces |
  * | `live_combo` | the shared market data feed | as above |
+ * | `snapshot` | a card per views registry read; the live quotes card once it goes live | new here |
  *
  * `instrument` is a composed card rather than a fourth engine: it draws its
  * chart by mounting `CandleViz` in its inline variant, so the number of things
@@ -45,6 +46,7 @@ import { LiveQuotesCard } from './LiveQuotesCard'
 import { PayoffCard } from './PayoffCard'
 import { PlotlyViz } from './PlotlyViz'
 import { SavableCard } from './SavableCard'
+import { SnapshotCard } from './snapshot/SnapshotCard'
 
 /**
  * The OpenUI runtime, fetched only once a turn actually composes markup.
@@ -134,6 +136,15 @@ function drawCard(item: AgentVizItem, streaming?: boolean, className?: string): 
     case 'live_combo':
       return (
         <LiveComboCard
+          spec={item.spec}
+          title={item.title}
+          source={item.source}
+          className={className}
+        />
+      )
+    case 'snapshot':
+      return (
+        <SnapshotCard
           spec={item.spec}
           title={item.title}
           source={item.source}

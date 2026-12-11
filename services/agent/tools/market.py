@@ -68,6 +68,7 @@ import pandas as pd
 from database.token_db import get_token
 from services import depth_service, history_service, intervals_service, quotes_service
 from services.agent.prompts import wrap_tool_result
+from services.agent.tools import snapshot_cards
 from services.agent.tools.base import (
     MAX_JSON_CHARS,
     OpenAlgoToolkit,
@@ -1401,7 +1402,7 @@ class MarketToolkit(OpenAlgoToolkit):
 
     # -- tools ---------------------------------------------------------------
 
-    def get_quote(self, symbol: str, exchange: str) -> str:
+    def get_quote(self, symbol: str, exchange: str, display: bool = True) -> str:
         """Fetch the latest quote for one instrument.
 
         Use this for a single symbol. For several at once use ``get_quotes``,
@@ -1417,6 +1418,7 @@ class MarketToolkit(OpenAlgoToolkit):
                 codes NSE_INDEX, BSE_INDEX, MCX_INDEX and GLOBAL_INDEX. An index
                 such as NIFTY or SENSEX is quoted on an index code, never on NSE
                 or BSE.
+            display: False reads only to reason with, no card.
 
         Returns:
             JSON carrying the last traded price, open, high, low, previous
@@ -1432,9 +1434,16 @@ class MarketToolkit(OpenAlgoToolkit):
             "quote": response.get("data") if isinstance(response, Mapping) else response,
         }
         self._note(payload, notices)
-        return self._wrapped("get_quote", payload, symbol=symbol, exchange=exchange)
+        return snapshot_cards.show(
+            self,
+            tool="get_quote",
+            read="quotes",
+            args={"symbol": symbol, "exchange": exchange},
+            text=self._wrapped("get_quote", payload, symbol=symbol, exchange=exchange),
+            display=display,
+        )
 
-    def get_quotes(self, symbols: list[str | dict[str, str]] | str) -> str:
+    def get_quotes(self, symbols: list[str | dict[str, str]] | str, display: bool = True) -> str:
         """Fetch the latest quote for several instruments in one call.
 
         Prefer this over repeated ``get_quote`` calls: it is a single broker
@@ -1450,6 +1459,7 @@ class MarketToolkit(OpenAlgoToolkit):
                 batches. A plain ``"NSE:INFY"`` string is accepted in place of
                 an object, and so is one comma separated string of them, such
                 as ``"NSE:INFY, NSE_INDEX:NIFTY"``.
+            display: False reads only to reason with, no card.
 
         Returns:
             JSON with one result per requested instrument, each carrying either
@@ -1480,9 +1490,16 @@ class MarketToolkit(OpenAlgoToolkit):
             return payload
 
         payload = fit_to_budget(build, total)
-        return self._wrapped("get_quotes", payload, count=len(pairs))
+        return snapshot_cards.show(
+            self,
+            tool="get_quotes",
+            read="multi_quotes",
+            args={"symbols": pairs},
+            text=self._wrapped("get_quotes", payload, count=len(pairs)),
+            display=display,
+        )
 
-    def get_depth(self, symbol: str, exchange: str) -> str:
+    def get_depth(self, symbol: str, exchange: str, display: bool = True) -> str:
         """Fetch the order book depth for one instrument.
 
         Depth is the resting bid and ask ladder, normally five levels a side,
@@ -1496,6 +1513,7 @@ class MarketToolkit(OpenAlgoToolkit):
             exchange: Exchange code the symbol is listed on: NSE, BSE, NFO, BFO,
                 CDS, BCD, MCX, NCDEX, NCO or CRYPTO. Depth on a quote-only index
                 exchange is normally unavailable.
+            display: False reads only to reason with, no card.
 
         Returns:
             JSON with the bid and ask ladders, total buy and sell quantity, the
@@ -1510,7 +1528,14 @@ class MarketToolkit(OpenAlgoToolkit):
             "depth": response.get("data") if isinstance(response, Mapping) else response,
         }
         self._note(payload, notices)
-        return self._wrapped("get_depth", payload, symbol=symbol, exchange=exchange)
+        return snapshot_cards.show(
+            self,
+            tool="get_depth",
+            read="depth",
+            args={"symbol": symbol, "exchange": exchange},
+            text=self._wrapped("get_depth", payload, symbol=symbol, exchange=exchange),
+            display=display,
+        )
 
     def get_history(
         self,
@@ -1521,6 +1546,7 @@ class MarketToolkit(OpenAlgoToolkit):
         end_date: str | None = None,
         source: str = "api",
         sessions: int | None = None,
+        display: bool = True,
     ) -> str:
         """Fetch historical candles for one instrument.
 
@@ -1561,6 +1587,7 @@ class MarketToolkit(OpenAlgoToolkit):
             sessions: Keep only the last this many trading sessions of the
                 range, 1 to 60, before the summary is taken. The last week of
                 dates with ``sessions`` 1 is the latest session that traded.
+            display: False reads only to reason with, no chart.
 
         Returns:
             JSON carrying ``summary`` (first open, last close, highest high,
@@ -1637,8 +1664,26 @@ class MarketToolkit(OpenAlgoToolkit):
             return payload
 
         payload = fit_to_budget(build, min(total, MAX_HISTORY_ROWS))
-        return self._wrapped(
+        text = self._wrapped(
             "get_history", payload, symbol=symbol, exchange=exchange, interval=interval
+        )
+        from services.agent.tools.candles_card import Candles, ChartRange, candles_spec
+        from services.agent.tools.price_reference import DailyReader
+
+        span = ChartRange(symbol, exchange, interval, start, end, source, kept_sessions)
+
+        def chart() -> dict[str, Any] | None:
+            reader = DailyReader(
+                self.service_call,
+                symbol,
+                exchange,
+                source,
+                daily_interval(self._intervals.accepted()),
+            )
+            return candles_spec(span, Candles(records, columns, summary), reader, list(notices))
+
+        return snapshot_cards.show_chart(
+            self, tool="get_history", span=span, text=text, display=display, build=chart
         )
 
     def get_intervals(self) -> str:

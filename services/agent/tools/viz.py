@@ -84,6 +84,7 @@ from typing import TYPE_CHECKING, Any
 
 from services import history_service
 from services.agent.prompts import wrap_tool_result
+from services.agent.tools import snapshot_cards
 from services.agent.tools.base import (
     OpenAlgoToolkit,
     as_number,
@@ -91,10 +92,15 @@ from services.agent.tools.base import (
     invalid_argument,
     json_safe,
 )
+from services.agent.tools.candles_card import (
+    DEFAULT_CHART_TYPE,
+    Candles,
+    ChartRange,
+    candles_spec,
+)
 from services.agent.tools.market import (
     BrokerIntervals,
     candle_columns,
-    chart_bars,
     daily_interval,
     epoch_seconds,
     history_range,
@@ -113,7 +119,7 @@ from services.agent.tools.options import (
     normalise_int,
     normalise_symbol,
 )
-from services.agent.tools.price_reference import DailyReader, reference_close
+from services.agent.tools.price_reference import DailyReader
 from services.agent.tools.trading_sessions import last_sessions, session_count
 from services.agent.viz_sink import emit, no_sink_message, sink_of
 from services.gex_service import get_gex_data
@@ -156,14 +162,6 @@ CHART_TYPES: tuple[str, ...] = (
     "baseline",
     "heikin-ashi",
 )
-
-DEFAULT_CHART_TYPE = "candlestick"
-
-#: Most bars one chart carries. Well past what a reader can see on a screen, and
-#: it costs the conversation nothing because the bars never enter the model's
-#: context; the cap is here so a five-year minute range cannot build a frame
-#: measured in megabytes.
-MAX_CHART_BARS = 1500
 
 #: Most indicators one price chart may carry. The chart computes them from the
 #: bars it was given, so they cost no data and no request; the cap is about a
@@ -860,19 +858,19 @@ class VizToolkit(OpenAlgoToolkit):
                 records, kept_sessions, lambda row: epoch_seconds(row.get(time_key))
             )
         summary = summarise_candles(records, columns)
-        bars = chart_bars(records, columns)
-
-        total = len(bars)
-        omitted = max(0, total - MAX_CHART_BARS)
-        if omitted:
-            bars = bars[-MAX_CHART_BARS:]
-            notices.append(
-                f"{omitted} of {total} bars were older than the {MAX_CHART_BARS} the chart "
-                "carries, so the chart starts later than the range asked for. The summary "
-                "covers the whole range."
-            )
-
-        if not bars:
+        span = ChartRange(symbol, exchange, interval, start, end, source, kept_sessions)
+        reader = DailyReader(
+            self.service_call, symbol, exchange, source, daily_interval(self._intervals.accepted())
+        )
+        spec = candles_spec(
+            span,
+            Candles(records, columns, summary),
+            reader,
+            notices,
+            chart_type=shape,
+            indicators=overlays,
+        )
+        if spec is None:
             return self._answer(
                 "plot_price_chart",
                 f"No candles came back for {symbol} on {exchange} at {interval} between "
@@ -882,46 +880,23 @@ class VizToolkit(OpenAlgoToolkit):
                 exchange=exchange,
             )
 
-        reader = DailyReader(
-            self.service_call, symbol, exchange, source, daily_interval(self._intervals.accepted())
-        )
-        reference, reference_source = reference_close(reader, interval, bars, notices)
-        spec: dict[str, Any] = {
-            "symbol": symbol,
-            "exchange": exchange,
-            "interval": interval,
-            "chart_type": shape,
-            "start_date": start,
-            "end_date": end,
-            "source": source,
-            "timezone": "Asia/Kolkata",
-            "bar_count": len(bars),
-            "bars": bars,
-            "indicators": overlays,
-            "summary": json_safe(summary),
-            "reference_close": reference,
-            "reference_source": reference_source,
-        }
-        if notices:
-            spec["notices"] = list(notices)
-
-        title = f"{symbol} {exchange} {interval}"
         drawn = self._deliver(
             tool="plot_price_chart",
             kind="candles",
             spec=spec,
-            title=title,
+            title=span.title,
             source="history_service",
         )
         if not drawn:
             return self._answer("plot_price_chart", _NO_SINK, symbol=symbol, exchange=exchange)
+        snapshot_cards.mark_charted(self, span)
 
         overlay_text = (
             " with " + ", ".join(_overlay_label(item) for item in overlays) if overlays else ""
         )
         message = (
             f"Drew a {shape} chart of {symbol} on {exchange} at {interval}{overlay_text}, "
-            f"{len(bars)} bars from {start} to {end}. "
+            f"{spec['bar_count']} bars from {start} to {end}. "
             f"Open {format_number(summary.get('first_open'))}, "
             f"close {format_number(summary.get('last_close'))}, "
             f"high {format_number(summary.get('highest_high'))}, "
