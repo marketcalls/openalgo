@@ -12,7 +12,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
-import { Button, buttonVariants } from '@/components/ui/button'
+import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
@@ -27,6 +27,9 @@ import {
   orderLines,
   placesOrders,
   problemOf,
+  reportChatOf,
+  reportLines,
+  reportWords,
   runFailed,
   runLine,
   STATE_WORD,
@@ -36,10 +39,10 @@ import {
   WAITING_LINE,
   waitsFor,
 } from '@/lib/agent/automations'
-import { reachedLimit, useRoutineRuns } from '@/lib/agent/routines'
+import { reachedLimit, useChatTitle, useRoutineRuns } from '@/lib/agent/routines'
 import { cn } from '@/lib/utils'
 import { CopyButton } from '../config/CopyButton'
-import { GroupHeading, StatusMark } from './parts'
+import { DeleteAutomationDialog, GroupHeading, StatusMark } from './parts'
 
 const RUNS_SHOWN = 10
 const DEFAULT_TIME_LIMIT = 60
@@ -96,6 +99,12 @@ export function AutomationPanel(props: AutomationPanelProps) {
           <Badge variant="outline">{KIND_WORD[routine.kind]}</Badge>
           {placesOrders(routine) ? <Badge variant="outline">Places orders</Badge> : null}
         </div>
+        {routine.delivery_error ? (
+          <p className="text-sm text-destructive">
+            A result could not be sent on ({routine.delivery_error}). Its run still counts as done;
+            fix the channel in the alert settings, or choose another in Edit.
+          </p>
+        ) : null}
         <When routine={routine} />
         {routine.kind === 'code' ? null : (
           <section aria-label="AI runs" className="space-y-1">
@@ -115,7 +124,7 @@ export function AutomationPanel(props: AutomationPanelProps) {
         ) : null}
         <WhatRuns routine={routine} />
         {routine.kind === 'ai' ? null : <LastOutput run={routine.last_run} />}
-        <RecentRuns routineId={routine.id} onOpenChat={props.onOpenChat} />
+        <RecentRuns routine={routine} onOpenChat={props.onOpenChat} />
         {props.refusal ? (
           <p role="alert" className="text-sm text-destructive">
             {props.refusal}
@@ -268,23 +277,25 @@ function NextTimes({ times }: { times: readonly string[] }) {
   )
 }
 
-function settingWords(routine: Routine): string[] {
+function settingWords(routine: Routine, chatTitle: string | null): string[] {
   const { options } = routine
   if (routine.kind === 'code') {
     return [
       ...(placesOrders(routine) ? [] : ['Places no orders']),
       `Stops after ${routine.time_limit ?? DEFAULT_TIME_LIMIT} s`,
+      ...reportWords(routine, chatTitle),
     ]
   }
   return [
     options.web_search ? 'Searches the web' : 'No web search',
     options.trading_enabled ? 'May offer orders' : 'Offers no orders',
     ...(tradesOnItsOwn(routine) ? ['Trades on its own'] : []),
+    ...reportWords(routine, chatTitle),
   ]
 }
 
 function Settings({ routine }: { routine: Routine }) {
-  const shown = settingWords(routine)
+  const shown = settingWords(routine, useChatTitle(reportChatOf(routine)))
   return (
     <section aria-label="Settings" className="space-y-2">
       <GroupHeading>Settings</GroupHeading>
@@ -369,13 +380,13 @@ function AddressSection({
 }
 
 function RecentRuns({
-  routineId,
+  routine,
   onOpenChat,
 }: {
-  routineId: number
+  routine: Routine
   onOpenChat: (conversationId: number) => void
 }) {
-  const { runs, loading, error } = useRoutineRuns(routineId)
+  const { runs, loading, error } = useRoutineRuns(routine.id)
   return (
     <section aria-label="Recent runs" className="space-y-2">
       <GroupHeading>Recent runs</GroupHeading>
@@ -396,6 +407,17 @@ function RecentRuns({
                   {run.outcome && run.status !== 'started' ? (
                     <span className="block text-xs text-muted-foreground">{run.outcome}</span>
                   ) : null}
+                  {reportLines(run).map((line) => (
+                    <span
+                      key={line.text}
+                      className={cn(
+                        'block text-xs',
+                        line.failed ? 'text-destructive' : 'text-muted-foreground'
+                      )}
+                    >
+                      {line.text}
+                    </span>
+                  ))}
                   {run.orders.length > 0 ? <OrderList orders={run.orders} /> : null}
                 </div>
                 {chat !== null ? (
@@ -404,9 +426,10 @@ function RecentRuns({
                     size="sm"
                     variant="ghost"
                     className="shrink-0"
+                    aria-label={`See run of ${routine.name}, ${istWhen(run.scheduled_for)}`}
                     onClick={() => onOpenChat(chat)}
                   >
-                    Open chat
+                    See run
                   </Button>
                 ) : null}
               </li>
@@ -470,25 +493,12 @@ function Actions(props: AutomationPanelProps & { state: ReturnType<typeof stateO
         <Trash2 aria-hidden />
         Delete
       </Button>
-      <AlertDialog open={deleting} onOpenChange={setDeleting}>
-        <AlertDialogContent role="alertdialog">
-          <AlertDialogHeader>
-            <AlertDialogTitle>{`Delete ${routine.name}?`}</AlertDialogTitle>
-            <AlertDialogDescription>
-              It stops running, and its run history goes with it. The chats its runs opened stay.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep it</AlertDialogCancel>
-            <AlertDialogAction
-              className={buttonVariants({ variant: 'destructive' })}
-              onClick={props.onDelete}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <DeleteAutomationDialog
+        routine={routine}
+        open={deleting}
+        onOpenChange={setDeleting}
+        onDelete={props.onDelete}
+      />
     </div>
   )
 }

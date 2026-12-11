@@ -13,6 +13,7 @@ import types
 from typing import Any
 
 import pytest
+import test_agent_bots as bot_tests
 from agent_engines_harness import agent_app, scratch_agent_db, signed_in
 from agno.models.response import ModelResponse, ModelResponseEvent
 
@@ -572,6 +573,7 @@ class TestChatRoute:
     def test_an_approval_resumes_the_run_with_the_time_it_was_given(self, routes, monkeypatch):
         conversation_id, _rows = chat_with(2)
         exchange(conversation_id, 2, confirm=True, run_id="paused")
+        bot_tests.paused_on(conversation_id, user=USER)
         monkeypatch.setattr(
             agent_routes.agent_stream,
             "stream_continue",

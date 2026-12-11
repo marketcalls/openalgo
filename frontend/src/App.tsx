@@ -343,6 +343,7 @@ function App() {
                     so it renders its own Navbar like /trading does. */}
                 <Route path="/agent" element={<AgentIndex />} />
                 <Route path="/agent/c/:conversationId" element={<AgentIndex />} />
+                <Route path="/agent/inbox" element={<AgentIndex />} />
                 {/* Config shares the agent's shell rather than Layout's: the
                     registry and the provider catalog are wide, and a returning
                     operator moves between the two surfaces without the chrome

@@ -146,3 +146,58 @@ export function RoutineResumeRequest({
     </li>
   )
 }
+
+/**
+ * One pending `routine_delete` call: the routine as stored and whose bot it is,
+ * since deleting it cannot be undone and takes its run history with it.
+ */
+export function RoutineDeleteRequest({
+  args,
+  missing,
+}: {
+  args: Record<string, unknown>
+  missing: readonly string[]
+}) {
+  const routine = count(args.routine)
+  const name = text(args.name)
+  const bot = text(args.bot)
+  const task = text(args.task)
+  const unread = missing.includes('routine')
+
+  return (
+    <li className="rounded-md border border-amber-500/40 bg-background/60 p-2 dark:border-amber-600/40">
+      <p className="text-xs font-medium text-foreground">
+        {name ? `Delete routine #${routine}: ${name}` : `Delete routine #${routine}`}
+      </p>
+      {unread ? (
+        <p className="mt-1 text-xs text-amber-900 dark:text-amber-200">
+          No routine #{routine} of yours, so it cannot be deleted from here.
+        </p>
+      ) : (
+        <>
+          <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-xs">
+            {bot ? (
+              <>
+                <dt className="text-muted-foreground">Bot</dt>
+                <dd className="break-words">{bot}</dd>
+              </>
+            ) : null}
+            <dt className="text-muted-foreground">Kind</dt>
+            <dd>{kindWord(text(args.kind))}</dd>
+            <dt className="text-muted-foreground">Runs</dt>
+            <dd className="break-words">{text(args.when)}</dd>
+            {task ? (
+              <>
+                <dt className="text-muted-foreground">Task</dt>
+                <dd className="break-words">{task}</dd>
+              </>
+            ) : null}
+          </dl>
+          <p className="mt-1 text-xs font-medium text-foreground">
+            It stops running, and its run history goes with it.
+          </p>
+        </>
+      )}
+    </li>
+  )
+}

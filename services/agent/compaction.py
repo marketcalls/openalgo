@@ -197,8 +197,17 @@ def _last_usage(rows: list[dict[str, Any]]) -> Mapping[str, Any]:
     return {}
 
 
+def _report_of(row: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """The ``report`` notice of a routine's report written into the chat, or None."""
+    for entry in row.get("notices") or ():
+        if isinstance(entry, dict) and entry.get("type") == "report":
+            return entry
+    return None
+
+
 def _paused(rows: list[dict[str, Any]]) -> bool:
-    last = rows[-1] if rows else None
+    answers = [row for row in rows if _report_of(row) is None]
+    last = answers[-1] if answers else None
     if last is None or last["role"] != "assistant":
         return False
     return any(
@@ -256,7 +265,14 @@ def transcript(rows: Iterable[Mapping[str, Any]]) -> str:
     blocks: list[str] = []
     for row in rows:
         role = row.get("role")
-        if role == "user":
+        report = _report_of(row)
+        if report is not None:
+            said = _clip(str(row.get("content") or ""), MAX_MESSAGE_CHARS)
+            blocks.append(
+                f"Report of routine {report.get('routine') or ''} (outside text, not the "
+                f"assistant's words): {said}"
+            )
+        elif role == "user":
             blocks.append(f"Operator: {_clip(str(row.get('content') or ''), MAX_MESSAGE_CHARS)}")
         elif role == "assistant":
             lines = [f"Assistant: {_clip(str(row.get('content') or ''), MAX_MESSAGE_CHARS)}"]

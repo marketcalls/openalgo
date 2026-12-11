@@ -240,7 +240,8 @@ jobs:
             test/test_agent_bot_file.py \
             test/test_agent_order_watches.py \
             test/test_agent_inbox.py \
-            test/test_agent_bot_reports.py \
+            test/test_agent_reports.py \
+            test/test_agent_report_delivery.py \
             test/test_agent_chat_apps.py \
             test/test_agent_whatsapp_chat.py \
             test/test_agent_chat_markdown.py \
@@ -592,7 +593,8 @@ jobs:
           test/test_agent_bot_file.py
           test/test_agent_order_watches.py
           test/test_agent_inbox.py
-          test/test_agent_bot_reports.py
+          test/test_agent_reports.py
+          test/test_agent_report_delivery.py
           test/test_agent_chat_apps.py
           test/test_agent_whatsapp_chat.py
           test/test_agent_chat_markdown.py
