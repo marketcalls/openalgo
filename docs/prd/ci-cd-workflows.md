@@ -30,7 +30,6 @@ This document details all GitHub Actions workflows in the OpenAlgo CI/CD pipelin
 | frontend-build | Production build and `frontend-dist` artifact |
 | frontend-test | Vitest and coverage artifact |
 | frontend-e2e | Chromium Playwright checks |
-| security-scan | Informational Bandit and pip-audit checks |
 | commit-dist | Rebuild and commit `frontend/dist` on main pushes |
 | docker-build | Native amd64/arm64 image builds and PR smoke tests, beside the tests |
 | docker-manifest | Main-push multi-arch manifest assembly and Trivy scan, once the test jobs pass |
@@ -156,20 +155,6 @@ steps:
 **Artifacts (on failure):**
 - `playwright-report` - HTML test report
 
-### security-scan
-
-Scans for security vulnerabilities.
-
-```yaml
-steps:
-  - uv run bandit -r . -x .venv,test,frontend,node_modules -ll
-  - uv run pip-audit
-```
-
-**Notes:**
-- `continue-on-error: true` - Findings are informational
-- Results visible in job logs
-
 ### docker-build And docker-manifest
 
 Builds the Docker image natively for `linux/amd64` and `linux/arm64`.
@@ -183,7 +168,7 @@ steps:
   - run informational Trivy CRITICAL/HIGH scanning on the assembled image
 ```
 
-**Order:** `docker-build` needs only `backend-lint`, so it runs beside the tests; the Dockerfile builds the frontend itself and does not use the `frontend-build` artifact. The tests gate the tags instead: `docker-manifest` needs `docker-build` and the test jobs (`backend-lint`, `backend-lint-changed`, `backend-test`, `frontend-build`, `security-scan`, `gunicorn-boot`, `eventlet-fallback`, `gthread-gates`, `gthread-migration`, `gthread-platforms`). Its `if:` has no status function, so a need that failed, was cancelled or was skipped skips it. On main, an image whose tests fail stays an untagged digest on Docker Hub, and `latest` and the commit SHA tag never point at it.
+**Order:** `docker-build` needs only `backend-lint`, so it runs beside the tests; the Dockerfile builds the frontend itself and does not use the `frontend-build` artifact. The tests gate the tags instead: `docker-manifest` needs `docker-build` and the test jobs (`backend-lint`, `backend-lint-changed`, `backend-test`, `frontend-build`, `gunicorn-boot`, `eventlet-fallback`, `gthread-gates`, `gthread-migration`, `gthread-platforms`). Its `if:` has no status function, so a need that failed, was cancelled or was skipped skips it. On main, an image whose tests fail stays an untagged digest on Docker Hub, and `latest` and the commit SHA tag never point at it.
 
 **Caching:**
 - Uses GitHub Actions cache (`type=gha`)
@@ -205,7 +190,7 @@ After frontend build, lint, and unit tests pass on a main push, this job rebuild
 
 ### Purpose
 
-Comprehensive security audit that runs independently of CI to:
+Bandit, pip-audit and npm audit run here once a week, not on every push: their findings never failed a CI run, so the per-push job only cost runner time. It runs independently of CI to:
 - Generate SARIF reports for GitHub Security tab
 - Audit all dependencies for known vulnerabilities
 - Provide detailed security artifacts
@@ -216,10 +201,11 @@ Comprehensive security audit that runs independently of CI to:
 security-audit:
   - Bandit SARIF report → GitHub Security tab
   - pip-audit JSON report → Artifacts
+  - npm audit JSON report (frontend/package-lock.json, read without installing) → Artifacts
 ```
 
 **Artifacts:**
-- `security-reports` - Bandit SARIF + pip-audit JSON (30-day retention)
+- `security-reports` - Bandit SARIF and JSON, pip-audit JSON, npm audit JSON (30-day retention)
 
 ---
 
