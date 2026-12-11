@@ -27,7 +27,7 @@ from database import agent_db
 from limiter import limiter
 from services.agent import live_turns, routine_trading, routines
 from services.agent.engines import approvals
-from services.agent.engines.approvals import AlreadyAnswered, RequestKind, Source, UnknownRequest
+from services.agent.engines.approvals import RequestKind, Source, UnknownRequest
 from services.agent.tools import ToolContext
 from services.agent.tools.routines import RoutinesToolkit
 from services.agent.unattended import TurnStart
@@ -36,6 +36,7 @@ from utils import stream_registry
 pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
 
 USER = bot_tests.USER
+OTHER = bot_tests.OTHER
 DONE = bot_tests.DONE
 conversation = check_back_tests.conversation
 wait_until = check_back_tests.wait_until
@@ -213,20 +214,6 @@ def paused_frame(*asked: dict[str, Any]) -> dict[str, Any]:
     return {"type": "confirm", "run_id": "api-run", "session_id": "s", "requirements": list(asked)}
 
 
-def engine_request(request_id: str, kind: str = "order", tool: str = "place_order") -> str:
-    return data(
-        {
-            "type": "engine_request",
-            "run_id": "r",
-            "request_id": request_id,
-            "kind": kind,
-            "tool": tool,
-            "missing": [],
-            "answered_by": None,
-        }
-    )
-
-
 class TestEngineRequests:
     @pytest.fixture(autouse=True)
     def fresh_registry(self) -> Iterator[None]:
@@ -284,70 +271,65 @@ class TestEngineRequests:
         assert decided == []
         assert [pending.request_id for pending in approvals.pending()] == [request.request_id]
 
-    def test_the_stream_allows_order_requests_first_up_to_the_allowance(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        allowed: list[tuple[str, str, str]] = []
-
-        def allow(run_id: str, request_id: str, *, user_id: str, actor: str, note: str) -> None:
-            allowed.append((request_id, user_id, actor))
-
-        monkeypatch.setattr(agent_routes.engine_approvals, "allow_for_routine", allow)
-        asked = [engine_request(f"q{index}") for index in range(routine_trading.CALLS_PER_RUN + 1)]
-        connector = engine_request("c", kind="connector", tool="request_mcp_action")
-
-        passed = agent_routes._routine_answers(
-            iter([connector, *asked, DONE]), routine_trading.Allowance(ROUTINE), USER
+    def opened_as(
+        self, kind: RequestKind, tool: str, *, user: str = USER, chat: int = 7
+    ) -> approvals.PendingRequest:
+        asker = approvals.Asker("session-1", "run-1", user, chat, "claude_code")
+        ask = approvals.Ask(
+            kind=kind, tool=tool, server=None, args=ORDER_ARGS, summary="Buy 1 SBIN", missing=()
         )
+        return approvals.open_request(asker, ask, lambda _decision: None)
 
-        assert next(passed) == connector
-        for index, chunk in enumerate(asked[:-1]):
-            assert json.loads(next(passed)[6:]) == {
-                **json.loads(chunk[6:]),
-                "answered_by": "routine",
-            }
-            assert len(allowed) == index + 1
-        assert list(passed) == [asked[-1], DONE]
-        assert [request for request, _user, _actor in allowed] == [
-            f"q{index}" for index in range(routine_trading.CALLS_PER_RUN)
-        ]
-        assert {(user, actor) for _request, user, actor in allowed} == {(USER, "routine 7")}
+    def test_the_chat_s_turn_takes_its_order_requests_up_to_the_allowance(self) -> None:
+        allowance = routine_trading.Allowance(ROUTINE)
+        routine_trading.answer_in(7, USER, allowance)
+        try:
+            taken = [
+                routine_trading.allowance_for(self.opened_as(RequestKind.ORDER, "place_order"))
+                for _ in range(routine_trading.CALLS_PER_RUN + 1)
+            ]
+        finally:
+            routine_trading.stop_answering(7, allowance)
 
-    def test_a_confirmation_passes_through_the_stream_unanswered(
-        self, monkeypatch: pytest.MonkeyPatch
+        assert taken == [allowance] * routine_trading.CALLS_PER_RUN + [None]
+        assert allowance.actor == f"routine {ROUTINE}"
+
+    @pytest.mark.parametrize(
+        ("kind", "tool"),
+        [
+            (RequestKind.CONNECTOR, "request_mcp_action"),
+            (RequestKind.CONFIRMATION, "routine_code"),
+            (RequestKind.CONFIRMATION, "place_order"),
+        ],
+    )
+    def test_anything_but_an_order_request_waits_for_the_trader(
+        self, kind: RequestKind, tool: str
     ) -> None:
-        allowed: list[str] = []
+        allowance = routine_trading.Allowance(ROUTINE)
+        routine_trading.answer_in(7, USER, allowance)
+        try:
+            assert routine_trading.allowance_for(self.opened_as(kind, tool)) is None
+        finally:
+            routine_trading.stop_answering(7, allowance)
 
-        def allow(run_id: str, request_id: str, **_kwargs: Any) -> None:
-            allowed.append(request_id)
+        assert allowance.left == routine_trading.CALLS_PER_RUN
 
-        monkeypatch.setattr(agent_routes.engine_approvals, "allow_for_routine", allow)
-        code = engine_request("k", kind="confirmation", tool="routine_code")
-        disguised = engine_request("d", kind="confirmation", tool="place_order")
-
-        passed = agent_routes._routine_answers(
-            iter([code, disguised, DONE]), routine_trading.Allowance(ROUTINE), USER
-        )
-
-        assert list(passed) == [code, disguised, DONE]
-        assert allowed == []
-        assert not routine_trading.engine_order(json.loads(disguised[6:]))
-
-    @pytest.mark.parametrize("ended", [UnknownRequest("q0"), AlreadyAnswered("answered")])
-    def test_a_request_that_ended_before_the_routine_allowed_it_passes_on_unchanged(
-        self, monkeypatch: pytest.MonkeyPatch, ended: Exception
+    def test_only_its_own_chat_s_and_trader_s_order_requests_are_taken_while_it_runs(
+        self,
     ) -> None:
-        def allow(*_args: Any, **_kwargs: Any) -> None:
-            raise ended
+        allowance = routine_trading.Allowance(ROUTINE)
+        routine_trading.answer_in(7, USER, allowance)
+        try:
+            elsewhere = self.opened_as(RequestKind.ORDER, "place_order", chat=8)
+            someone_else = self.opened_as(RequestKind.ORDER, "place_order", user=OTHER)
+            assert routine_trading.allowance_for(elsewhere) is None
+            assert routine_trading.allowance_for(someone_else) is None
+        finally:
+            routine_trading.stop_answering(7, allowance)
 
-        monkeypatch.setattr(agent_routes.engine_approvals, "allow_for_routine", allow)
-        asked = engine_request("q0")
-
-        passed = agent_routes._routine_answers(
-            iter([asked, DONE]), routine_trading.Allowance(ROUTINE), USER
-        )
-
-        assert list(passed) == [asked, DONE]
+        after = self.opened_as(RequestKind.ORDER, "place_order")
+        assert routine_trading.allowance_for(after) is None
+        assert allowance.left == routine_trading.CALLS_PER_RUN
 
 
 class TestTool:

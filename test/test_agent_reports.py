@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import threading
+from collections.abc import Hashable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import pytest
@@ -330,6 +333,59 @@ class TestHolding:
         live_turns._reset_for_tests()
 
         assert reports.flush(chat) + reports.flush(chat) == 1
+
+    def test_a_turn_starting_while_a_report_is_written_registers_after_it(
+        self, store: list[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        chat = main_chat()
+        run = started_run()
+        live_turns._reset_for_tests()
+        live_turns.begin(chat, USER, keep_unwatched=True)
+        reports.turn_ended(run["conversation_id"], USER, "Between turns.")
+        live_turns._reset_for_tests()
+        claims = _WatchedClaims(getattr(live_turns, "_claims", None))
+        monkeypatch.setattr(live_turns, "_claims", claims, raising=False)
+        begun = threading.Event()
+        starter = threading.Thread(
+            target=lambda: (live_turns.begin(chat, USER, keep_unwatched=True), begun.set())
+        )
+        during: list[bool] = []
+        write = agent_db.add_message
+
+        def add_message(*args: Any, **kwargs: Any) -> Any:
+            starter.start()
+            assert wait_until(lambda: begun.is_set() or claims.waited.is_set())
+            during.append(live_turns.running(chat, USER) is not None)
+            return write(*args, **kwargs)
+
+        monkeypatch.setattr(agent_db, "add_message", add_message)
+
+        assert reports.flush(chat) == 1
+        starter.join(timeout=10)
+
+        assert during == [False]
+        assert begun.is_set() and live_turns.running(chat, USER) is not None
+        assert [row["content"] for row in written(chat)] == ["Between turns."]
+        live_turns._reset_for_tests()
+
+
+class _WatchedClaims:
+    """The turn claims, noting when a thread other than the one that made it waits on one."""
+
+    def __init__(self, real: Any) -> None:
+        self.real = real
+        self.owner = threading.current_thread()
+        self.waited = threading.Event()
+
+    @contextmanager
+    def hold(self, key: Hashable, timeout: float | None = None) -> Iterator[None]:
+        if threading.current_thread() is not self.owner:
+            self.waited.set()
+        with self.real.hold(key, timeout):
+            yield
+
+    def try_hold(self, key: Hashable, timeout: float | None = None) -> Any:
+        return self.real.try_hold(key, timeout)
 
 
 class TestTheBotReadsReportsAsOutsideText:

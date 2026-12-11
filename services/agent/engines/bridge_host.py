@@ -56,7 +56,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from services.agent import viz_sink
+from services.agent import routine_trading, viz_sink
 from services.agent.builder import DEFAULT_TOOL_CALL_LIMIT
 from services.agent.engines import approvals
 from services.agent.engines.approvals import RequestKind, Source
@@ -1147,14 +1147,21 @@ def _park(host: _Host, job: _Job, kind: RequestKind) -> ToolOutcome | None:
         raise
     from services.agent import inbox
 
-    inbox.engine_request_opened(request)
+    allowance = routine_trading.allowance_for(request)
+    frame = request.frame()
+    if allowance is None:
+        inbox.engine_request_opened(request)
+    else:
+        frame = replace(frame, answered_by=str(Source.ROUTINE))
     with _lock:
         closed = session._closed
         session._request = (request.request_id, kind)
         session._parked[request.request_id] = job
-        session._live.append(request.frame())
+        session._live.append(frame)
     if closed:
         approvals.end_session(session.id, Source.TURN_END)
+    if allowance is not None:
+        _allow_for_routine(request, allowance)
     logger.info(
         "Engine reply %s asks the trader about %s (request %s)",
         request.run_id,
@@ -1162,6 +1169,22 @@ def _park(host: _Host, job: _Job, kind: RequestKind) -> ToolOutcome | None:
         request.request_id,
     )
     return None
+
+
+def _allow_for_routine(
+    request: approvals.PendingRequest, allowance: routine_trading.Allowance
+) -> None:
+    """Allow an order request the run's routine took, after its frame went out marked so."""
+    try:
+        approvals.allow_for_routine(
+            request.run_id,
+            request.request_id,
+            user_id=request.user_id,
+            actor=allowance.actor,
+            note=routine_trading.NOTE,
+        )
+    except (approvals.UnknownRequest, approvals.AlreadyAnswered):
+        logger.warning("A routine's order request had already ended")
 
 
 def _decided(host: _Host, session: BridgeSession, decision: approvals.Decision) -> None:

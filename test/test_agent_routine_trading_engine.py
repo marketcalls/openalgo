@@ -181,6 +181,12 @@ def inbox_kinds() -> list[tuple[str, str]]:
     return [(line["kind"], line["origin"]) for line in listed.rows]
 
 
+def items_ever_opened() -> list[str | None]:
+    """The request of every Inbox item ever opened for the trader, settled ones included."""
+    rows = agent_db.db_session.query(agent_db.AgInbox).filter_by(user_id=USER).all()
+    return [row.request_id for row in rows]
+
+
 def test_a_trading_routine_s_engine_turn_places_its_order_once_and_finishes(
     engines: Path, orders: SimpleNamespace, chat: int
 ) -> None:
@@ -199,6 +205,7 @@ def test_a_trading_routine_s_engine_turn_places_its_order_once_and_finishes(
     )
     assert row["args"]["source"] == "routine"
     assert approvals.pending() == []
+    assert items_ever_opened() == []
     answer = stored_answer(chat)
     assert ANSWER in answer["content"]
     asked, resolved = (
@@ -245,3 +252,4 @@ def test_an_order_past_the_allowance_waits_for_the_trader_in_the_inbox(
     assert orders.decisions[-1]["args"]["source"] == "user"
     assert approvals.pending() == []
     assert inbox_kinds() == []
+    assert items_ever_opened() == [waiting["request_id"]]

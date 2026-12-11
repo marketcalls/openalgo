@@ -121,7 +121,6 @@ from services.agent import stream as agent_stream
 from services.agent import tools as tools_module
 from services.agent import viz_sink as viz_sink_module
 from services.agent import voice as agent_voice
-from services.agent.engines import approvals as engine_approvals
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import confinement as engine_confinement
 from services.agent.engines import discovery as engine_discovery
@@ -5337,8 +5336,9 @@ def _stream_response(
     ``trading`` is the switch the turn was asked with, which an approval
     answered from the Inbox resumes with.
     """
-    if unattended is not None and unattended.allowance is not None:
-        chunks = _routine_answers(chunks, unattended.allowance, username)
+    allowance = unattended.allowance if unattended is not None else None
+    if allowance is not None:
+        routine_trading.answer_in(conversation_id, username, allowance)
     if unattended is not None:
         chunks = _pinged_requests(chunks, username)
     turn = live_turns.begin(
@@ -5375,6 +5375,8 @@ def _stream_response(
             on_recorded()
 
     def then(ended: live_turns.LiveTurn) -> None:
+        if allowance is not None:
+            routine_trading.stop_answering(conversation_id, allowance)
         if approved and (
             unattended is None
             or not _resume_alone(username, conversation_id, recorder, unattended, approved[0])
@@ -5397,24 +5399,6 @@ def _stream_response(
     for header, value in SSE_HEADERS.items():
         response.headers[header] = value
     return response
-
-
-def _routine_answers(
-    chunks: Iterable[str], allowance: routine_trading.Allowance, username: str
-) -> Iterator[str]:
-    """``chunks``, each engine order request a trading routine may approve allowed first.
-
-    The request is allowed before it is passed on, and passed on marked as
-    answered by the routine, because a turn nobody follows is given up as soon
-    as a request in it waits on the trader.
-    """
-    try:
-        for chunk in chunks:
-            yield _allowed_by_routine(chunk, allowance, username)
-    finally:
-        close = getattr(chunks, "close", None)
-        if close is not None:
-            close()
 
 
 def _pinged_requests(chunks: Iterable[str], username: str) -> Iterator[str]:
@@ -5445,35 +5429,6 @@ def _ping_request(chunk: str, username: str) -> None:
         and frame.get("answered_by") is None
     ):
         inbox.ping_request(username, str(frame.get("request_id") or ""))
-
-
-def _allowed_by_routine(chunk: str, allowance: routine_trading.Allowance, username: str) -> str:
-    """``chunk``, or the engine order request in it allowed by the routine and marked so."""
-    if not chunk.startswith("data: ") or '"engine_request"' not in chunk:
-        return chunk
-    try:
-        frame = json.loads(chunk[6:])
-    except ValueError:
-        return chunk
-    if not (
-        isinstance(frame, dict)
-        and frame.get("type") == "engine_request"
-        and routine_trading.engine_order(frame)
-        and allowance.take(1)
-    ):
-        return chunk
-    try:
-        engine_approvals.allow_for_routine(
-            str(frame["run_id"]),
-            str(frame["request_id"]),
-            user_id=username,
-            actor=allowance.actor,
-            note=routine_trading.NOTE,
-        )
-    except (engine_approvals.UnknownRequest, engine_approvals.AlreadyAnswered):
-        logger.warning("A routine's order request had already ended")
-        return chunk
-    return sse({**frame, "answered_by": str(engine_approvals.Source.ROUTINE)})
 
 
 def _approved_alone(

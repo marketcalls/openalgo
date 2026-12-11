@@ -15,7 +15,8 @@ The report goes to the routine's chat (:func:`target`): its own
 more often than every :data:`RESULTS_EVERY_MINUTES` minutes, else the chat its
 ``report_to`` names, else the bot's main chat. It is held on the run's row
 (``report`` ``held``) and written by :func:`flush` once no turn runs in that
-chat, oldest finish first: right after a turn there ends, on each clock tick,
+chat, holding the chat's claim so no turn starts between that check and the
+write (:func:`live_turns.while_idle`), oldest finish first: right after a turn there ends, on each clock tick,
 and at start. Its "Also send to" channels get it when it is held, on a worker.
 
 SECURITY: a run's answer is outside text to every other chat. It is written as
@@ -50,7 +51,7 @@ SECTION_KEY = "routine_reports"
 SHOWN_IN_SECTION = 3
 SECTION_TEXT_CHARS = 3000
 ENDED_WITH_ERROR = "The run ended with an error: {message}"
-#: Seconds a flush waits for another one writing into the same chat.
+#: Seconds a flush waits for the chat's claim: another flush writing there, or a turn registering.
 WRITE_WAIT_S = 5.0
 
 RULES = (
@@ -70,7 +71,6 @@ _ASKS = re.compile(
 )
 _ASKED_IN = re.compile(r"(?:^|\n)Question: (?P<question>[^\n]+)\s*$")
 
-_writing = KeyedLocks(name="agent-reports")
 _making = KeyedLocks(name="agent-report-chats")
 
 
@@ -215,8 +215,8 @@ def flush(conversation_id: int | None = None) -> int:
     written = 0
     for chat, rows in waiting.items():
         user_id = str(rows[0]["user_id"])
-        with _writing.try_hold(chat, timeout=WRITE_WAIT_S) as mine:
-            if not mine or live_turns.busy(chat, user_id):
+        with live_turns.while_idle(chat, user_id, timeout=WRITE_WAIT_S) as idle:
+            if not idle:
                 continue
             for held in rows:
                 written += 1 if _write(chat, held) else 0
