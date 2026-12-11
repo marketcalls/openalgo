@@ -1899,6 +1899,7 @@ def test_claude_takes_a_question_in_mid_answer_and_the_answer_splits_there(
         ("assistant", "Answering: And BANKNIFTY?"),
     ]
     assert (steered["answer_id"], steered["message_id"]) == (rows[1]["id"], rows[2]["id"])
+    assert [row["sent_mid_turn"] for row in rows] == [False, False, True, False]
     assert wait_until(lambda: engine_run.running() == [], 15)
 
 

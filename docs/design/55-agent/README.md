@@ -263,7 +263,10 @@ row.
 `ag_message`: `id`, `conversation_id` (indexed), `role`, `content` (Text),
 `tools` (JSON), `notices` (JSON), `origin` (null for the trader's words;
 `check_back`, `routine` or `watch` on a `user` row the server wrote),
-`created_at`.
+`sent_mid_turn` (a `user` row the running answer took in), `created_at`.
+`upgrade/migrate_agent.py` adds a column a model gained to an existing
+install, such as `sent_mid_turn` here and `steer_group` and `held` on
+`ag_queued_message`.
 
 ### `ag_check_back`
 
@@ -1113,6 +1116,10 @@ turn can take (`services/agent/follow_ups.py`, one decision for every route):
   frame says it was taken in. A turn that ends first, or refuses it, puts it
   back to wait in its place; so does an app restart (`init_db`). A steering
   message cannot be deleted.
+- **A message taken in is stored where it was taken in,** between the answer
+  so far and the rest of the answer, with `sent_mid_turn` set on its row. The
+  chat shows "sent mid-turn" under it, live and after a reload. While the bot
+  works, Stop wears that bot's colour, with a mark dark or white by contrast.
 - **What a turn cannot take waits, and says why** (`held`). A message with
   files waits for the next turn unless the turn is Claude Code's and every file
   is a picture (`files`); while the turn waits on the trader (an approval, or a

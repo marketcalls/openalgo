@@ -5792,7 +5792,7 @@ def _store_steer(recorder: _TurnRecorder, conversation_id: int, payload: dict[st
     content = str(payload.get("content") or "")
     answer = _store_answer(recorder, conversation_id)
     recorder.restart()
-    question, _error = agent_db.add_message(conversation_id, "user", content)
+    question, _error = agent_db.add_message(conversation_id, "user", content, sent_mid_turn=True)
     if agent_db.settle_steered(conversation_id, content):
         agent_events.queue_changed(conversation_id)
     return sse(

@@ -15,7 +15,8 @@ fix, live in [docs/releases](releases/).
   as well as Claude Code and Codex, in the Agent chat and the /trading
   Assistant panel. Several messages in a row are all taken in, in order. An
   API model takes a message in between steps, never in the middle of a batch
-  of tool calls.
+  of tool calls. A message the answer took in reads "sent mid-turn" under
+  its text, then and after a reload, and Stop wears the working bot's colour.
 - **Enter or Ctrl+Enter.** Enter steers and Ctrl or Cmd with Enter queues the
   message for after the answer. Agent settings, Behaviour, "Sending while a
   bot works" swaps them. The menu beside Send offers Steer now, Queue and

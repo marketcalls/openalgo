@@ -1079,6 +1079,7 @@ export default function AgentChat() {
               steers={followUps.steers}
               followUpDefault={followUps.followUpDefault}
               botName={botName}
+              botColor={botColor}
               onCommand={commands.handleCommand}
               running={running}
               disabled={compacting}

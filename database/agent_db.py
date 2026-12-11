@@ -540,6 +540,8 @@ class AgMessage(Base):
     #: Who wrote a ``user`` row the trader did not type: one of MESSAGE_ORIGINS,
     #: or None for the trader's own words.
     origin = Column(String(20), nullable=True)
+    #: A ``user`` row the running answer took in while it worked.
+    sent_mid_turn = Column(Boolean, nullable=False, default=False)
 
     created_at = Column(
         DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
@@ -1392,6 +1394,7 @@ def message_to_dict(row: AgMessage) -> dict:
         "tools": row.tools or [],
         "notices": row.notices or [],
         "origin": row.origin,
+        "sent_mid_turn": bool(row.sent_mid_turn),
         "created_at": _iso(row.created_at),
     }
 
@@ -3499,6 +3502,8 @@ def add_message(
     tools: list | None = None,
     notices: list | None = None,
     origin: str | None = None,
+    *,
+    sent_mid_turn: bool = False,
 ) -> tuple[dict | None, str | None]:
     """Append one turn, and move its conversation to the top of the list.
 
@@ -3511,6 +3516,8 @@ def add_message(
         content: The rendered text.
         tools: Tool timeline entries, as the UI renders them.
         notices: Notice frames raised during the turn.
+        origin: Who wrote a ``user`` row the trader did not type.
+        sent_mid_turn: Whether the running answer took this ``user`` row in.
 
     Returns:
         ``(payload, error)``. Exactly one of the two is not None.
@@ -3527,6 +3534,7 @@ def add_message(
             tools=tools,
             notices=notices,
             origin=origin,
+            sent_mid_turn=sent_mid_turn,
         )
         db_session.add(row)
         db_session.query(AgConversation).filter(AgConversation.id == conversation_id).update(

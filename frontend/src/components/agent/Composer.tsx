@@ -57,7 +57,7 @@
  *   answer is assembled rather than read off the model row.
  */
 
-import { Camera, Globe, Loader2, Paperclip, Plus, Send, Square } from 'lucide-react'
+import { Camera, Globe, Loader2, Paperclip, Plus, Send } from 'lucide-react'
 import type { ChangeEvent, ClipboardEvent, DragEvent, ReactNode } from 'react'
 import {
   type KeyboardEvent,
@@ -98,11 +98,13 @@ import {
   isAlternateSend,
   resolveFollowUp,
 } from '@/lib/agent/followUp'
+import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
 import { asTyped, insertIntoBox, pastedText } from '@/lib/agent/pastedText'
 import { useVisionCapable } from '@/lib/agent/useVisionCapable'
 import { cn } from '@/lib/utils'
 import { AttachmentChip } from './AttachmentChip'
 import { FollowUpSend } from './FollowUpSend'
+import { StopTurnButton } from './StopTurnButton'
 
 /** The textarea stops growing here and scrolls inside itself. */
 const MAX_HEIGHT_PX = 200
@@ -131,6 +133,8 @@ export interface ComposerProps {
   followUpDefault?: FollowUpDefault
   /** The bot answering, as the composer names it while it works. */
   botName?: string
+  /** That bot's colour, which Stop wears while it works. */
+  botColor?: string
   /**
    * Runs a bare `/compact` or `/context` instead of sending it. Without it
    * they are sent as typed.
@@ -182,6 +186,7 @@ export function Composer({
   steers = false,
   followUpDefault = DEFAULT_FOLLOW_UP,
   botName = '',
+  botColor = BUILTIN_COLOR,
   onCommand,
   running,
   controls,
@@ -564,6 +569,7 @@ export function Composer({
             <FollowUpSend
               choices={followUpChoices(followUpDefault, steers)}
               botName={botName}
+              botColor={botColor}
               canSend={!disabled && hasText}
               onSend={submit}
               onStop={onStop}
@@ -571,6 +577,7 @@ export function Composer({
           ) : (
             <SendControls
               running={running}
+              botColor={botColor}
               canSend={!disabled && hasText}
               onSubmit={() => submit()}
               onStop={onStop}
@@ -630,13 +637,14 @@ function idleHint(hasFiles: boolean, hasText: boolean): string {
 
 interface SendControlsProps {
   running: boolean
+  botColor: string
   canSend: boolean
   onSubmit: () => void
   onStop: () => void
 }
 
 /** Send when idle; Stop while a turn runs on a surface that cannot send then. */
-function SendControls({ running, canSend, onSubmit, onStop }: SendControlsProps) {
+function SendControls({ running, botColor, canSend, onSubmit, onStop }: SendControlsProps) {
   if (!running) {
     return (
       <Button
@@ -651,16 +659,5 @@ function SendControls({ running, canSend, onSubmit, onStop }: SendControlsProps)
       </Button>
     )
   }
-  return (
-    <Button
-      type="button"
-      size="icon-sm"
-      variant="outline"
-      onClick={onStop}
-      aria-label="Stop the running turn"
-      title="Stop"
-    >
-      <Square className="h-3.5 w-3.5 fill-current" aria-hidden />
-    </Button>
-  )
+  return <StopTurnButton color={botColor} onStop={onStop} />
 }

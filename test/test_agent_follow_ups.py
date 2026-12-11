@@ -375,6 +375,8 @@ def test_an_api_model_takes_two_messages_sent_during_a_tool_call_and_answers_the
         ("user", "And the holdings"),
         ("assistant", reply),
     ]
+    marked = [row["sent_mid_turn"] for row in agent_db.list_messages(chat)]
+    assert marked == [False, False, True, True, False]
     assert agent_db.list_queued(chat) == []
 
 

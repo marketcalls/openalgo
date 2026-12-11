@@ -470,6 +470,29 @@ describe('the "+" menu', () => {
 })
 
 describe('while a turn runs', () => {
+  it("wears the working bot's colour on Stop, with a mark that reads on it", () => {
+    renderComposer(
+      <Composer
+        onSend={vi.fn()}
+        onStop={vi.fn()}
+        onFollowUp={vi.fn()}
+        steers
+        running
+        botColor="yellow"
+      />
+    )
+
+    const stop = screen.getByRole('button', { name: 'Stop the running turn' })
+    expect(stop).toHaveStyle({ backgroundColor: '#d8a729', color: '#111827' })
+  })
+
+  it("wears the bot's colour on Stop where the surface cannot send while it works", () => {
+    renderComposer(<Composer onSend={vi.fn()} onStop={vi.fn()} running botColor="#1e3a8a" />)
+
+    const stop = screen.getByRole('button', { name: 'Stop the running turn' })
+    expect(stop).toHaveStyle({ backgroundColor: '#1e3a8a', color: '#ffffff' })
+  })
+
   it('steers the message into the turn on Enter by default, and clears the box', async () => {
     const user = userEvent.setup()
     const onSend = vi.fn()

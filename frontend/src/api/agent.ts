@@ -1067,6 +1067,8 @@ export interface ChatMessage {
   notices: MessageNotice[]
   /** Set on a `user` row the server wrote, such as a check-back's opening; null for the trader's words. */
   origin?: MessageOrigin | null
+  /** Set on a `user` row the running answer took in while it worked. */
+  sent_mid_turn?: boolean
   created_at: string
 }
 

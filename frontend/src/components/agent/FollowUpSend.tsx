@@ -6,7 +6,7 @@
  * the key for each. Stop ends the turn on the server.
  */
 
-import { ChevronUp, Clock, CornerDownRight, RotateCcw, Send, Square } from 'lucide-react'
+import { ChevronUp, Clock, CornerDownRight, RotateCcw, Send } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -23,6 +23,7 @@ import {
   followUpSendLabel,
   isAlternateSend,
 } from '@/lib/agent/followUp'
+import { StopTurnButton } from './StopTurnButton'
 
 const FOLLOW_UP_ICON = { steer: CornerDownRight, queue: Clock, restart: RotateCcw } as const
 
@@ -30,13 +31,22 @@ interface FollowUpSendProps {
   /** What Enter does first, then the other one where the turn can be steered, then restart. */
   choices: readonly FollowUp[]
   botName: string
+  /** The working bot's colour, which its Stop wears. */
+  botColor: string
   /** There is a message to send. */
   canSend: boolean
   onSend: (choice: FollowUp) => void
   onStop: () => void
 }
 
-export function FollowUpSend({ choices, botName, canSend, onSend, onStop }: FollowUpSendProps) {
+export function FollowUpSend({
+  choices,
+  botName,
+  botColor,
+  canSend,
+  onSend,
+  onStop,
+}: FollowUpSendProps) {
   const [first, second] = choices
   const alternate = second !== 'restart' ? second : undefined
   const waits = first === 'queue'
@@ -90,16 +100,7 @@ export function FollowUpSend({ choices, botName, canSend, onSend, onStop }: Foll
           <Send className="h-3.5 w-3.5" aria-hidden />
         )}
       </Button>
-      <Button
-        type="button"
-        size="icon-sm"
-        variant="outline"
-        onClick={onStop}
-        aria-label="Stop the running turn"
-        title="Stop"
-      >
-        <Square className="h-3.5 w-3.5 fill-current" aria-hidden />
-      </Button>
+      <StopTurnButton color={botColor} onStop={onStop} />
     </div>
   )
 }
