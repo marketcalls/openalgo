@@ -133,9 +133,9 @@ SPEC = EngineSpec(
         # tool as `web.run` (or `web__run`), and every search or page it opens
         # arrives as a `webSearch` item, run by OpenAI.
         web_tools=("web_search", "web.run", "web__run"),
-        # codex-cli 0.174.0 sends MCP tools to the model by name and loads a
-        # schema through its own tool_search: a bridge listing cut by more than
-        # half left a turn's input tokens unchanged.
+        # codex-cli 0.174.0 keeps MCP tool schemas out of its model's requests:
+        # a bridge listing cut by more than half left a turn's input tokens
+        # unchanged.
         defers_mcp_tools=True,
     ),
     # Security invariant: the listing names OpenAI's own provider, so a provider

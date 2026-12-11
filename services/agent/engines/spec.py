@@ -253,10 +253,10 @@ class Confinement:
     only the turn's own deferred tools. Claude Code 2.1.337's ToolSearch,
     asked for ``select:Bash`` with every built-in off, finds nothing.
 
-    ``defers_mcp_tools`` is True when the CLI itself keeps every MCP tool's
-    schema out of its model's requests until the model looks it up, with a
-    lookup the stream never reports, so OpenAlgo cannot tell which schemas the
-    model holds.
+    ``defers_mcp_tools`` is True when the CLI itself keeps MCP tool schemas
+    out of its model's requests, and its stream never says which ones the
+    model has read, so OpenAlgo cannot tell whether a call was made with the
+    schema in hand.
     """
 
     lever: str = ""

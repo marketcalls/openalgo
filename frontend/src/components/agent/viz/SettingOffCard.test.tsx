@@ -1,0 +1,92 @@
+import { render, screen } from '@testing-library/react'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
+import { describe, expect, it } from 'vitest'
+import { viewForSettings } from '@/lib/agent/panelPages'
+import { SettingOffCard } from './SettingOffCard'
+import { VizBlock } from './VizBlock'
+
+const TRADING = {
+  switch: 'trading',
+  ability: 'Placing orders',
+  name: 'Let the agent place orders',
+  where: 'Agent settings, Trading',
+  path: '/agent/config/trading',
+}
+const BOT_TRADING = {
+  switch: 'bot_trading',
+  ability: 'Placing orders for this bot',
+  name: 'May place orders',
+  where: "this bot's settings",
+  path: '/agent?bot=7&settings=details',
+}
+
+function Where() {
+  const location = useLocation()
+  return <output data-testid="where">{location.pathname + location.search}</output>
+}
+
+function renderAt(at: string, spec: Record<string, unknown>) {
+  render(
+    <MemoryRouter initialEntries={[at]}>
+      <Routes>
+        <Route
+          path="*"
+          element={
+            <>
+              <SettingOffCard spec={spec} />
+              <Where />
+            </>
+          }
+        />
+      </Routes>
+    </MemoryRouter>
+  )
+}
+
+describe('SettingOffCard', () => {
+  it('names the switch and where it is, and its button opens that page', () => {
+    renderAt('/agent/c/12', TRADING)
+    expect(screen.getByTestId('setting-off-card')).toHaveTextContent(
+      'Placing orders is off. Turn on Let the agent place orders in Agent settings, Trading.'
+    )
+    expect(screen.getByRole('link', { name: 'Open Agent settings, Trading' })).toHaveAttribute(
+      'href',
+      '/agent/config/trading'
+    )
+  })
+
+  it("opens a bot's own switch over the chat on screen", () => {
+    renderAt('/agent/c/12', BOT_TRADING)
+    expect(screen.getByRole('link', { name: "Open this bot's settings" })).toHaveAttribute(
+      'href',
+      '/agent/c/12?settings=details'
+    )
+  })
+
+  it('draws nothing for a page outside the agent settings', () => {
+    renderAt('/agent/c/12', { ...TRADING, path: 'https://evil.test/agent/config/trading' })
+    expect(screen.queryByTestId('setting-off-card')).toBeNull()
+  })
+
+  it('is drawn by VizBlock without a save button', () => {
+    render(
+      <MemoryRouter>
+        <VizBlock
+          item={{ kind: 'setting_off', spec: TRADING, title: 'Placing orders', source: '', at: 0 }}
+        />
+      </MemoryRouter>
+    )
+    expect(screen.getByTestId('setting-off-card')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /save/i })).toBeNull()
+  })
+})
+
+describe('viewForSettings', () => {
+  it('opens the details tab, or the tools and connectors pages over it', () => {
+    expect(viewForSettings('details')).toEqual({ tab: 'details', pages: [] })
+    expect(viewForSettings('tools')).toEqual({ tab: 'details', pages: ['tools'] })
+    expect(viewForSettings('connectors')).toEqual({ tab: 'details', pages: ['connectors'] })
+    expect(viewForSettings('history')).toBeNull()
+    expect(viewForSettings(null)).toBeNull()
+  })
+})

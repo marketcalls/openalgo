@@ -547,6 +547,10 @@ def _tool_text(item: Mapping[str, Any]) -> str:
     error = item.get("error")
     if isinstance(error, dict) and isinstance(error.get("message"), str):
         return str(error["message"])
+    return _content_text(item)
+
+
+def _content_text(item: Mapping[str, Any]) -> str:
     result = item.get("result")
     content = result.get("content") if isinstance(result, dict) else None
     if not isinstance(content, list):
@@ -1241,15 +1245,16 @@ class CodexStream:
             and not isinstance(item.get("error"), dict)
             and call_id not in self._not_offered
         )
-        text = _tool_text(item)
+        content = _content_text(item)
+        loaded = not ok and call_id not in self._not_offered and is_details_answer(content)
         frames.append(
             ToolEnd(
                 id=str(call_id),
                 name=name,
                 ok=ok,
-                result=redact(text),
+                result=redact(content if loaded else _tool_text(item)),
                 duration=round(time.monotonic() - began, 3),
-                loaded=not ok and call_id not in self._not_offered and is_details_answer(text),
+                loaded=loaded,
             )
         )
         arguments = self._arguments.pop(str(call_id), None)

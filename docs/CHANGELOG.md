@@ -8,6 +8,27 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: no dead ends
+
+- **Options questions answer at once on Claude Code and Codex.** Expiries,
+  the option chain, option symbols, the open interest, straddle and payoff
+  charts, the price chart, depth, live quotes and the skill tools are now sent
+  to the engine whole, so an options question no longer starts with a failed
+  call.
+- **A tool's first call is not a failure.** When a model calls a tool before
+  it has read the tool's details, the chat shows a grey step, "Loaded the
+  tool's details", nothing runs, and the model calls it again straight away.
+  A call that is still wrong after that shows red as before.
+- **An ability that is off says which switch turns it on.** Asking to buy with
+  orders off, or asking a bot that may not place orders, now names the switch
+  and where it is, and shows a card with a button that opens that settings
+  page, in the chat and in the /trading Assistant panel. Telegram and WhatsApp
+  get the same as one line with the link. The agent never turns a switch on
+  itself, and with orders on every order still asks you first.
+- **The agent does the work.** It uses a live card for a live feed, a routine
+  for a check every minute, a connector or a chart, and never asks you to run
+  a script, open a terminal or install something to do what a tool does.
+
 ### Agent: Claude Code and Codex draw payoffs, stream live quotes, build cards, set up routines and save strategies
 
 - **Option charts on an engine.** On a chat answered by Claude Code or Codex,

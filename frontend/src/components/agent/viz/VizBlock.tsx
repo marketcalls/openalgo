@@ -95,7 +95,8 @@ export interface VizBlockProps {
 export function VizBlock({ item, streaming, className }: VizBlockProps) {
   if (item.kind === CONNECTOR_SIGN_IN_VIZ)
     return <ConnectorSignInCard spec={item.spec} title={item.title} className={className} />
-  if (item.kind === SETTING_OFF_VIZ) return <SettingOffCard spec={item.spec} className={className} />
+  if (item.kind === SETTING_OFF_VIZ)
+    return <SettingOffCard spec={item.spec} className={className} />
   const card = drawCard(item, streaming, className)
   if (card === null) return null
   return (
