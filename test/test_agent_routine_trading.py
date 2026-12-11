@@ -386,6 +386,21 @@ class TestRoutineChangedMidRun:
         assert not allowance.take(1)
         assert allowance.left == routine_trading.CALLS_PER_RUN - 1
 
+    def test_a_pause_from_another_thread_counts_though_this_thread_read_the_routine(
+        self, store: None
+    ) -> None:
+        routine = trading_routine()
+        allowance = routine_trading.Allowance(routine, USER)
+        held = agent_db.get_routine(routine, USER)
+        assert held is not None and held["enabled"] is True
+        pausing = threading.Thread(
+            target=agent_db.update_routine, args=(routine, USER, {"enabled": False})
+        )
+        pausing.start()
+        pausing.join(10)
+
+        assert not allowance.take(1)
+
     def test_another_trader_s_allowance_never_reads_this_routine_as_theirs(
         self, store: None
     ) -> None:

@@ -4538,14 +4538,13 @@ def run_chat_routine_gone(conversation_id: int | None) -> bool:
         return False
     try:
         chat = db_session.get(AgConversation, conversation_id)
-        gone = (
+        return (
             chat is not None
             and chat.kind == "run"
             and chat.routine_id is not None
-            and db_session.get(AgRoutine, chat.routine_id) is None
+            and db_session.query(AgRoutine.id).filter(AgRoutine.id == chat.routine_id).first()
+            is None
         )
-        db_session.rollback()
-        return gone
     except Exception:
         db_session.rollback()
         logger.exception("Could not read the routine of chat %s", conversation_id)
@@ -4978,6 +4977,28 @@ def _owned_routine(routine_id: int, user_id: str) -> AgRoutine | None:
         .filter(AgRoutine.id == routine_id, AgRoutine.user_id == user_id)
         .first()
     )
+
+
+def routine_trades_alone(routine_id: int, user_id: str) -> bool:
+    """Whether the trader's routine exists, is on, and still may trade on its own; False when
+    unreadable.
+
+    Read as columns, never as a row this thread's session already holds, so a
+    pause or a switch turned off in another thread counts at once.
+    """
+    try:
+        found = (
+            db_session.query(AgRoutine.enabled, AgRoutine.options)
+            .filter(AgRoutine.id == routine_id, AgRoutine.user_id == user_id)
+            .first()
+        )
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read whether routine %s trades on its own", routine_id)
+        return False
+    if found is None or not found[0] or not isinstance(found[1], dict):
+        return False
+    return found[1].get("may_trade") is True and found[1].get("trading_enabled") is True
 
 
 def _same_bot(column: Any, bot_id: int | None) -> Any:
@@ -6029,7 +6050,6 @@ def run_report_state(run_id: int, user_id: str) -> str | None:
             .filter(AgRoutineRun.id == run_id, AgRoutineRun.user_id == user_id)
             .first()
         )
-        db_session.rollback()
         return None if found is None else found[0]
     except Exception:
         db_session.rollback()

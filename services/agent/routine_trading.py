@@ -66,11 +66,7 @@ class Allowance:
 
 def still_trades(routine_id: int, user_id: str) -> bool:
     """Whether the routine still exists, is on, and still has its switch to trade on its own."""
-    routine = agent_db.get_routine(routine_id, user_id)
-    if routine is None or not routine.get("enabled"):
-        return False
-    options = routine.get("options") or {}
-    return options.get("may_trade") is True and options.get("trading_enabled") is True
+    return agent_db.routine_trades_alone(routine_id, user_id)
 
 
 _answering_lock = real_threading.Lock()
