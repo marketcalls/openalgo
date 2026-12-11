@@ -87,7 +87,9 @@ def test_the_skill_brings_the_backtest_toolkit_on_the_chat_and_the_chart() -> No
 
 
 def test_the_skill_loads_with_its_reference_pages_and_examples() -> None:
-    skill = loader.load_skill(registry.find_skill("backtesting", SURFACE_CHAT))
+    spec = registry.find_skill("backtesting", SURFACE_CHAT)
+    assert spec is not None
+    skill = loader.load_skill(spec)
 
     assert skill is not None and skill.description
     assert {

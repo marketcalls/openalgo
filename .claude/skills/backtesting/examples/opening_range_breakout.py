@@ -19,7 +19,9 @@ class OpeningRangeBreakout(bt.Strategy):
             self.range_high = max(self.high[-3:])
             self.range_low = min(self.low[-3:])
             self.traded_today = False
-        elif clock > "09:25" and clock < "14:30" and self.position.is_flat and not self.traded_today:
+        elif (
+            clock > "09:25" and clock < "14:30" and self.position.is_flat and not self.traded_today
+        ):
             if bar.close > self.range_high:
                 self.buy(size=bt.size.percent(95), stop=bt.points(bar.close - self.range_low))
                 self.traded_today = True

@@ -169,10 +169,12 @@ def api_turn(chat: int) -> Turn:
     answer = ""
     for event in agent.run(MESSAGE, stream=True, stream_events=True):
         name = type(event).__name__
-        if name == "ToolCallCompletedEvent":
-            steps.append((str(event.tool.result), not event.tool.tool_call_error))
-        elif name == "RunContentEvent" and isinstance(event.content, str):
-            answer += event.content
+        tool = getattr(event, "tool", None)
+        content = getattr(event, "content", None)
+        if name == "ToolCallCompletedEvent" and tool is not None:
+            steps.append((str(tool.result), not tool.tool_call_error))
+        elif name == "RunContentEvent" and isinstance(content, str):
+            answer += content
     frames = viz_sink.drain(sink)
     return Turn(
         steps,
