@@ -17,8 +17,11 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-# Force in-memory DB for testing
-os.environ["DATABASE_URL"] = "sqlite:///:memory:"
+# Force in-memory DB for testing when run standalone. Under pytest, conftest
+# has already assigned the isolated test database -- overwriting it here would
+# leak ``:memory:`` into every module imported later in the run, so each of
+# their engine connections saw a fresh empty database.
+os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 
 
 def setup_test_db():
