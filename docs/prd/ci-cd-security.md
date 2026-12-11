@@ -2,7 +2,7 @@
 
 ## Overview
 
-This document details the security scanning tools and configurations in the OpenAlgo CI/CD pipeline.
+This document details the security scanning tools and configurations in the OpenAlgo CI/CD pipeline. Bandit, pip-audit and npm audit run once a week in `security.yml` and on manual dispatch, not on every push. Trivy scans the Docker image on main pushes. detect-secrets runs in pre-commit.
 
 ## Security Tools
 
@@ -64,7 +64,21 @@ requests    2.25.0   PYSEC-2021-123   2.25.1
    - Evaluate risk based on how the package is used
    - Add to security exceptions log if acceptable
 
-### 3. Trivy - Docker Image Scanning
+### 3. npm audit - Frontend Dependency Scan
+
+**Purpose:** Checks the frontend's npm packages against the npm advisory database.
+
+**Configuration:**
+```bash
+cd frontend
+npm audit --package-lock-only
+```
+
+It reads `frontend/package-lock.json` only and installs nothing. Dev packages are included, because they build the shipped bundle.
+
+**Handling Vulnerabilities:** run `npm audit fix` in `frontend`, or update the package that pulls the vulnerable one in, then rebuild and run the frontend tests. Dependabot security alerts also flag npm advisories between weekly runs.
+
+### 4. Trivy - Docker Image Scanning
 
 **Purpose:** Scans Docker images for OS and application vulnerabilities.
 
@@ -89,7 +103,7 @@ requests    2.25.0   PYSEC-2021-123   2.25.1
 - **Language packages:** Python packages in image
 - **Misconfigurations:** Dockerfile best practices
 
-### 4. detect-secrets - Secrets Detection
+### 5. detect-secrets - Secrets Detection
 
 **Purpose:** Prevents accidental commit of API keys, passwords, and tokens.
 
@@ -142,7 +156,9 @@ Bandit results are uploaded to GitHub's Security tab via SARIF format:
 | Artifact | Format | Retention | Purpose |
 |----------|--------|-----------|---------|
 | `bandit.sarif` | SARIF | 30 days | GitHub Security integration |
-| `pip-audit.json` | JSON | 30 days | Dependency audit trail |
+| `bandit.json` | JSON | 30 days | Bandit findings when the SARIF formatter fails |
+| `pip-audit.json` | JSON | 30 days | Python dependency audit trail |
+| `npm-audit.json` | JSON | 30 days | Frontend dependency audit trail |
 
 ---
 
