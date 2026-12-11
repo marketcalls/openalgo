@@ -152,6 +152,12 @@ def codex_sent(iso: Any, method: str) -> dict:
     return sent["params"]
 
 
+def claude_turn(iso: Any) -> dict:
+    """The last turn the fake ``claude`` dumped: its settings and proxy variables."""
+    path = iso.home / ".oa-fake" / "claude-turns.jsonl"
+    return json.loads(path.read_text(encoding="utf-8").splitlines()[-1])
+
+
 def codex_argv(iso: Any) -> list[str]:
     turns = [
         call["argv"] for call in calls(iso.home, "codex") if call["argv"][:1] == ["app-server"]
@@ -265,6 +271,27 @@ class TestFullAccess:
             assert "shell_environment_policy.ignore_default_excludes=false" in codex_argv(engines)
             ended = [f for f in frames if f["type"] == "tool_end" and f["name"] == "run_command"]
             assert f"ran in {work}" in ended[0]["result"]
+
+    def test_web_fetches_still_go_through_the_guard_that_refuses_local_addresses(
+        self, app: Any, engines: Any, kind: str, work: Path, tmp_path: Path
+    ) -> None:
+        model = ready(app, kind)
+        commands_at("full", work)
+        knobs(engines, kind, tmp_path / "ran.txt", turn="run-command")
+
+        stream(app, model)
+
+        if kind == "claude_code":
+            dump = claude_turn(engines)
+            guard = dump["proxy_env"]["HTTPS_PROXY"]
+            assert guard.startswith("http://127.0.0.1:")
+            assert dump["settings"]["env"]["HTTPS_PROXY"] == guard
+            assert "WebFetch" in (after(dump["argv"], "--tools") or "")
+        else:
+            (start,) = [
+                call for call in calls(engines.home, "codex") if call["argv"][:1] == ["app-server"]
+            ][-1:]
+            assert {"HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"} <= set(start["env_names"])
 
     def test_the_prompt_names_the_work_folder(
         self, app: Any, engines: Any, kind: str, work: Path, tmp_path: Path
