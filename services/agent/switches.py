@@ -52,12 +52,20 @@ class Place:
         name: The switch as its page labels it.
         where: The page, as the trader finds it.
         path: The page's address on this server; a bot's own page carries its id.
+        said: How a run's prompt names it, when the page's label is a long
+            sentence; empty to quote ``name``.
     """
 
     ability: str
     name: str
     where: str
     path: str
+    said: str = ""
+
+    @property
+    def told(self) -> str:
+        """The switch as a run's prompt names it."""
+        return self.said or f'"{self.name}"'
 
 
 def place(switch: Switch, bot_id: int | None = None) -> Place:
@@ -94,6 +102,7 @@ def place(switch: Switch, bot_id: int | None = None) -> Place:
             _toolkit_label("account"),
             bot_tools,
             bot_page + "tools",
+            said="the account tools",
         ),
         Switch.CONNECTORS: Place(
             "Connectors",
@@ -106,6 +115,7 @@ def place(switch: Switch, bot_id: int | None = None) -> Place:
             _toolkit_label("mcp"),
             bot_tools,
             bot_page + "tools",
+            said="the connector tools",
         ),
     }[switch]
 
@@ -175,33 +185,23 @@ def prompt_lines(switches: Iterable[Switch], bot_id: int | None, *, card: bool) 
         card: The run offers :data:`SETTING_TOOL`.
 
     Returns:
-        One line per switch, then how to answer a request one of them keeps
-        off; nothing when none is off.
+        One line naming every switch off and how to answer a request one of
+        them keeps off; nothing when none is off.
     """
     listed = list(dict.fromkeys(switches))
     if not listed:
         return []
-    lines = []
+    pages: dict[str, list[str]] = {}
     for switch in listed:
         where = place(switch, bot_id)
-        lines.append(
-            f'- {where.ability} is off: the switch "{where.name}" in {where.where} is off. '
-            f"Its name for {SETTING_TOOL} is {switch.value}."
-            if card
-            else f'- {where.ability} is off: the switch "{where.name}" in {where.where} is off.'
-        )
-    show = (
-        f"call {SETTING_TOOL} with that switch so the chat shows a button to its page, then "
-        if card
-        else ""
-    )
-    lines.append(
-        "- When the trader asks for something a switch above keeps off, say in one line which "
-        f"switch it is and where, {show}offer the closest thing you can do now, such as the "
-        "analysis or the order you would suggest. Never say it was done and never turn a "
-        "switch on yourself; with orders on, every order still waits for the trader's approval."
-    )
-    return lines
+        tag = f" [{switch.value}]" if card else ""
+        pages.setdefault(where.where, []).append(f"{where.told}{tag}")
+    named = "; ".join(f"{' and '.join(names)} in {where}" for where, names in pages.items())
+    show = f", call {SETTING_TOOL} with its [name]" if card else ""
+    return [
+        f"- Switches off: {named}. For a request one keeps off, name it and its page in one "
+        f"line{show} and offer the closest thing; never turn one on yourself or say it was done."
+    ]
 
 
 def card_spec(switch: Switch, bot_id: int | None) -> dict[str, str]:

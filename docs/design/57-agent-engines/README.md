@@ -1119,11 +1119,13 @@ window, which on these models is always.
 call first (`CORE_TOOLS`): quotes, `show_instrument`, `search_symbols`,
 history, one indicator, positions, holdings, funds, the order book and
 `place_order`, `read_sdk_guide`, which a request for a script reads first, and
-the memory tools; the tools an options, depth, chart or skill question calls
-first (`OPENING_TOOLS`): expiries, the option chain, one option symbol, the
-open interest, combined premium, payoff and price charts, depth,
-`stream_quotes` and the two skill tools; and `show_setting`, which the session
-section names when a switch is off. With
+the memory tools; the tools an options, chart or skill question calls first
+and a model called before their schema in live chats (`OPENING_TOOLS`): the
+option chain and Greeks, the payoff, combined premium, price and open interest
+charts and the two skill tools; and `show_setting`, which the session section
+names when a switch is off. Expiries, option symbols, depth and `stream_quotes`
+stay behind the lookup: a first call made without it is grey, not red (below).
+With
 `defer_tools`, the bridge's `tools/list` marks every other toolkit tool with
 `_meta: {"anthropic/alwaysLoad": false}`; extra tools, such as the Test's
 report tool, are always whole. Claude Code 2.1.337 honours the mark only on a
@@ -1133,11 +1135,11 @@ its first call. The turn sets `ENABLE_TOOL_SEARCH=true`, because 2.1.312 and
 later hold a resumed session that ran without ToolSearch to the old way
 otherwise. The Test runs the same way, so it checks what a turn does.
 
-Sending the opening tools whole doubled the Claude Code listing, from 22,012
-to 44,474 characters (`test_agent_prompt_size.py`), about 6,400 tokens a
-request and mostly cache reads; the whole list would be 88,803. Before, every
-options, chart or skill question paid a lookup round trip first, or a failed
-call when the model skipped the lookup.
+The opening tools cost the Claude Code listing 9,867 characters, from 22,012
+to 31,879 (`test_agent_prompt_size.py`), about 2,800 tokens a request and mostly
+cache reads, after their descriptions were cut by about 40 percent; the whole
+list would be 82,224. Before, every options, chart or skill question paid a
+lookup round trip first, or a failed call when the model skipped the lookup.
 
 **What a turn shows.** A lookup call and its `tool_reference` result produce no
 step; the tool it loaded shows as usual. Progress and summary lines may name a
@@ -1149,13 +1151,13 @@ tool sent by name without loading it first: in one chat Claude Code called
 another called `get_skill_reference` with `reference` for `reference_path`.
 The argument guard refuses such a call before the tool runs
 (`tool_guard.ArgumentsRefused`, `names_only` when only argument names were
-wrong: required ones missing, or ones the tool does not take). On Codex a call
-with no arguments to a tool that takes some is not run at all, even when every
-argument is optional (`BridgeTools.guessed`): Codex never says which schemas
-its model read, so that call is a guess. On Claude Code it runs, because a
-ToolSearch result reaches the stream reader on another thread than the next
-call reaches the bridge, so the bridge cannot know in time that the model just
-loaded that schema. The bridge answers the first
+wrong: required ones missing, or ones the tool does not take). A call with no
+arguments at all to a tool whose every argument is optional but whose bare
+call would change something or mean nothing (`tool_guard.NEEDS_ARGUMENTS`:
+`check_back`, `watch_price`, `watch_order`, `profile_update`, `plot_payoff`,
+`plot_combined_premium`, `stream_combo`) is refused the same way, on every kind
+of model. The one such tool an engine is offered whose bare call is a whole
+request, `list_indicators`, runs: it lists the catalogue. The bridge answers the first
 such call of a tool whose schema the engine was not sent with that schema
 instead (`bridge_tools.details_answer`: the refusal, the
 description, the parameters and "Nothing ran. Call it again now"), still as an

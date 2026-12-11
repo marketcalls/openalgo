@@ -74,20 +74,15 @@ class SkillsToolkit(OpenAlgoToolkit):
     # -- tools ---------------------------------------------------------------
 
     def get_skill_instructions(self, skill_name: str, offset: int = 0) -> str:
-        """Read a skill's instructions: how to author one kind of thing on this platform.
-
-        Call this before writing anything a skill in the SKILLS section covers,
-        then read the reference pages it names with get_skill_reference. Long
-        instructions come back in pages: while next_offset is not null, call
-        again with offset set to it to read the rest. The skill was written for
-        a reader that can run commands; agent_notes says how to do each step
-        with your own tools instead.
+        """Read a skill's instructions before writing anything a skill in the
+        SKILLS section covers. Long ones come in pages: while ``next_offset`` is not
+        null, call again with ``offset`` set to it. ``agent_notes`` says how to do
+        each step with your own tools.
 
         Args:
-            skill_name: A skill name exactly as the SKILLS section lists it, for
-                example ``openscript`` or ``flow-builder``.
-            offset: Character offset to read from. 0 for the first page, then
-                the next_offset the previous page returned.
+            skill_name: A name exactly as the SKILLS section lists it, such as
+                ``openscript``.
+            offset: 0, then the ``next_offset`` the last page returned.
 
         Returns:
             JSON with ``skill``, ``content`` (this page of the instructions),
@@ -106,21 +101,16 @@ class SkillsToolkit(OpenAlgoToolkit):
         return self._paged(tool, skill, skill.instructions, offset, extra)
 
     def get_skill_reference(self, skill_name: str, reference_path: str, offset: int = 0) -> str:
-        """Read one reference page of a skill, such as a name table or a list of pitfalls.
-
-        Use the paths get_skill_instructions listed under references, or a path
-        the instructions name. Long pages come back in pages: while next_offset
-        is not null, call again with offset set to it. Read a page to the end
-        before relying on it; a table you have half read looks complete.
+        """Read one reference page of a skill, by a path
+        ``get_skill_instructions`` listed or named. Long pages come in parts: while
+        ``next_offset`` is not null, call again with ``offset`` set to it, and read to
+        the end before relying on a table.
 
         Args:
-            skill_name: A skill name exactly as the SKILLS section lists it, for
-                example ``openscript``.
-            reference_path: The page's path inside the skill folder, for
-                example ``reference/library.md``. A bare file name such as
-                ``library.md`` works when only one page has that name.
-            offset: Character offset to read from. 0 for the first page, then
-                the next_offset the previous page returned.
+            skill_name: A name exactly as the SKILLS section lists it.
+            reference_path: The page's path in the skill, such as
+                ``reference/library.md``; a file name alone works when it is unique.
+            offset: 0, then the ``next_offset`` the last page returned.
 
         Returns:
             JSON with ``skill``, ``reference``, ``content`` (this page),

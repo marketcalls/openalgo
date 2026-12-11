@@ -1211,15 +1211,16 @@ surface the tools outside a core are reached by name
   chat marks the step failed. Their schemas are set whole: agno 3.0.5 derives
   `dict[str, Any]` as an object whose every value must be an empty object.
 - *A guess is not a failure.* A `call_tool` refused for its argument names
-  (`ToolOutcome.names_refused`), or sent with no arguments to a tool that
-  takes some (not run, even when every argument is optional), to a tool
+  (`ToolOutcome.names_refused`), which includes a call with no arguments at all
+  to a tool whose bare call would change something or mean nothing
+  (`tool_guard.NEEDS_ARGUMENTS`), to a tool
   `describe_tools` has not answered this turn answers with that tool's schema
   (`bridge_tools.details_answer`),
   once a tool a turn, and the step shows grey, "Loaded the tool's details"
   (`ToolEnd.loaded`), not red. Nothing runs. A second wrong call, a wrong
   value, or a wrong call after `describe_tools` stays red. The options tools an
   engine is sent whole (`bridge_tools.OPENING_TOOLS`) stay behind the
-  directory here: listing them would add about 13,000 characters to every
+  directory here: listing them would add about 9,000 characters to every
   chat request.
 - *What the chat shows.* A `call_tool` step is shown as the tool it ran, with
   that tool's arguments (`tool_directory.shown`, in the stream's tool frames).
@@ -1303,12 +1304,16 @@ tool executes, so an approved call reaches it on resume like any other.
   the trader (the chat always sent them, but the measure dropped them until the
   bridge could gate them), the engine prompt 17,027 (without the skills
   section, as the API prompts are measured), Claude Code 22,012 and Codex
-  89,114. Set again when a switch that is off came to be named and the options,
-  chart, depth, live and skill tools were sent to engines whole: the largest
-  system prompt is now the one with orders off and its switch named, chat
-  26,387 (25,559 before), chart 19,286 (18,458) and voice 27,090 (26,380);
-  Claude Code 44,474 (22,012), still under the 88,803 Codex is sent and the
-  88,416 of the chart's tool definitions.
+  89,114. Set again when a switch that is off came to be named and the option
+  chain, Greeks, chart and skill tools were sent to Claude Code whole, their
+  descriptions cut by about 40 percent: Claude Code 31,879 (22,012 before), its
+  ceiling that plus 3 percent, and Codex 82,224 (88,803). The system prompts
+  keep their ceilings with orders off and the switch named (chat 25,862, chart
+  18,761, voice 26,638, the engine 16,991), and with every switch a surface can
+  have off at once (chart 18,836, voice 26,887, the engine 17,322), except the
+  chat surface's every-switch case, a chat app's turn of a bot with its orders,
+  account tools and connectors off as well as the platform's: 26,193, under its
+  own ceiling of 27,000. The never-hand-back rule costs every prompt about 190.
 
 **A long thread is condensed, not cut off** (`services/agent/compaction.py`).
 Agno replays at most `DEFAULT_NUM_HISTORY_RUNS` runs, so without a summary the
@@ -1612,11 +1617,15 @@ and where it is, and the model can show a card whose button opens that page
   with voice orders off adds `voice_trading`. Every switch that is off is
   named, since each one alone keeps the ability off. A connector switch is
   named only when the trader has a connector to use.
-- *What the model is told.* One line a switch, then the rule: say in one line
-  which switch is off and where, call `show_setting` with it, offer the closest
-  thing it can do, never say it was done, never turn a switch on itself.
-  Without order tools it is still told never to answer as though an order was
-  placed. An engine gets the same lines in its session section.
+- *What the model is told.* One line for every switch off, grouped by page,
+  each with its `show_setting` name in brackets (`"Let the agent place orders"
+  [trading] in Agent settings, Trading`), then the rule: name the switch and
+  its page in one line, call `show_setting` with its name, offer the closest
+  thing, never turn one on itself or say it was done. A bot's toolkit switch is
+  named by what it holds ("the account tools"); its card quotes the Tools
+  page's label. With orders off for a reason no switch names, the model is told
+  to say so and never that an order was placed. An engine gets the same line in
+  its session section.
 - *The card.* `show_setting(switch)` (the `settings_card` toolkit, chat and
   chart surfaces, engines included, offered on every bot and only when a switch
   is off) emits a `setting_off` view. It changes nothing. The card in the chat

@@ -1,8 +1,10 @@
 """No dead ends on any kind of model, the /trading Assistant panel included.
 
 A model that calls a tool before it has the tool's schema gets the schema back
-and a neutral step, never a red one; the options, depth, chart and skill tools
-are sent whole to an engine, so an F&O question needs no lookup at all. An
+and a neutral step, never a red one; the option chain and Greeks, the payoff,
+straddle, price and open interest charts and the skill tools are sent whole to
+an engine, and the rest load with one lookup. A call with no arguments to a tool
+whose bare call would change something or mean nothing runs nothing. An
 ability a switch keeps off names that switch and its page, and a card with a
 button opens it. A tool that can do the job is used, never handed back to the
 trader as a script.
@@ -17,6 +19,7 @@ from __future__ import annotations
 import functools
 import json
 import os
+import re
 import sys
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -43,7 +46,8 @@ from services.agent import (
     viz_sink,
 )
 from services.agent import stream as agent_stream
-from services.agent.engines import bridge_host, discovery
+from services.agent import tools as agent_tools
+from services.agent.engines import bridge_host, bridge_tools, discovery
 from services.agent.engines import run as engine_run
 from services.agent.engines.claude import SPEC as CLAUDE_SPEC
 from services.agent.engines.claude_stream import ClaudeStream
@@ -114,6 +118,20 @@ STUBBED = {
     "stream_quotes": ("services.agent.tools.live", "LiveToolkit"),
 }
 GREY, GREEN, RED = "grey", "green", "red"
+#: The tools whose every argument is optional and whose call with none is a whole
+#: request, with what it does then. Every other such tool refuses a bare call.
+RUNS_BARE = {
+    "list_indicators": "lists the whole indicator catalogue, read-only",
+    "analyse_chart": "reads the chart on screen",
+    "find_patterns": "finds candle patterns on the chart on screen",
+    "list_chart_indicators": "lists the indicators the chart can draw",
+    "draw_levels": "draws support and resistance on the chart on screen",
+    "draw_trendline": "draws a trendline on the chart on screen",
+    "draw_zone": "draws a demand or supply zone on the chart on screen",
+    "clear_drawings": "clears the agent's drawings from the chart on screen",
+}
+#: Of those, the ones an engine is offered: the chart tools stay on the chart.
+RUNS_BARE_ON_ENGINES = frozenset({"list_indicators"})
 
 
 def _stub(method: Any) -> Any:
@@ -474,12 +492,15 @@ class TestFnOQuestions:
         assert turn.red == [], f"{question}: red steps {turn.red}"
         assert [name for shade, name in turn.steps if shade == GREEN] == [t for t, _a in calls]
 
-    def test_claude_code_is_sent_every_fno_tool_whole(self, chat: int) -> None:
+    def test_claude_code_is_sent_the_opening_tools_whole_and_the_rest_by_name(
+        self, chat: int
+    ) -> None:
         claude = ClaudeChat(chat)
         try:
-            for calls in QUESTIONS.values():
-                for tool, _arguments in calls:
-                    assert claude.held(tool), tool
+            for tool in bridge_tools.OPENING_TOOLS:
+                assert claude.held(tool), tool
+            for tool in ("get_expiry_dates", "get_option_symbol", "get_depth", "stream_quotes"):
+                assert claude.reaches(tool) and not claude.held(tool), tool
         finally:
             claude.close()
 
@@ -488,50 +509,110 @@ class TestFirstCall:
     def test_a_guess_before_the_schema_is_grey_and_a_wrong_call_after_it_is_red(
         self, model: Any
     ) -> None:
-        tool = "get_option_greeks"
+        tool = "get_depth"
         if model.held(tool):
             pytest.skip("this kind is sent the schema, so it has nothing to guess")
-        right = {"symbol": "NIFTY28NOV2524500CE", "exchange": "NFO"}
+        right = {"symbol": "SBIN", "exchange": "NSE"}
 
-        turn = model.turn([(tool, {}), (tool, right), (tool, {"sym": "NIFTY"})])
+        turn = model.turn([(tool, {}), (tool, right), (tool, {"sym": "SBIN"})])
 
         assert turn.steps == [(GREY, tool), (GREEN, tool), (RED, tool)]
 
-    @pytest.mark.parametrize("kind", ["api", "codex"])
-    def test_an_empty_guess_runs_nothing_even_when_every_argument_is_optional(
-        self, request: pytest.FixtureRequest, chat: int, kind: str
-    ) -> None:
-        made = _model(kind, chat, request)
-        try:
-            turn = made.turn([("plot_payoff", {})])
-        finally:
-            made.close()
+    def test_a_bare_call_that_would_mean_nothing_runs_nothing(self, model: Any) -> None:
+        turn = model.turn([("plot_payoff", {})])
 
-        assert turn.steps == [(GREY, "plot_payoff")]
+        shade = RED if model.held("plot_payoff") else GREY
+        assert turn.steps == [(shade, "plot_payoff")]
         assert turn.cards == []
+
+    def test_a_payoff_of_nothing_named_refuses_instead_of_guessing_the_positions(
+        self, chat: int
+    ) -> None:
+        from agno.exceptions import RetryAgentRun
+
+        from services.agent.tools.option_viz import OptionVizToolkit
+
+        sink = viz_sink.new_sink()
+        toolkit = OptionVizToolkit(_context(chat, sink=sink))
+
+        with pytest.raises(RetryAgentRun, match="include_open_positions"):
+            toolkit.plot_payoff(underlying="NIFTY")
+        assert viz_sink.drain(sink) == []
+
+    def test_a_bare_call_that_would_change_something_changes_nothing(self, model: Any) -> None:
+        from database import agent_db
+
+        if not model.reaches("watch_price"):
+            pytest.skip("this kind has no watches")
+
+        turn = model.turn([("watch_price", {})])
+
+        assert [name for _shade, name in turn.steps] == ["watch_price"]
+        assert GREEN not in {shade for shade, _name in turn.steps}
+        assert agent_db.watches_of(model.chat, USER) == []
+
+    def test_every_tool_with_only_optional_arguments_refuses_a_bare_call_or_is_whole(
+        self, chat: int
+    ) -> None:
+        optional: dict[str, set[str]] = {}
+        for surface in ("chat", "chart", "voice"):
+            context = ToolContext(
+                api_key="k",
+                conversation_id=chat,
+                user_id=USER,
+                surface=surface,
+                trading_enabled=True,
+                web_search_enabled=True,
+                mcp_enabled=True,
+            )
+            functions, _gated = bridge_tools.prepared_functions(
+                agent_tools.build_toolkits(context), approvals=True
+            )
+            for name, function in functions.items():
+                schema = function.parameters or {}
+                if schema.get("properties") and not schema.get("required"):
+                    optional.setdefault(name, set()).add(surface)
+        engine = bridge_tools.tools_of(
+            agent_tools.build_toolkits(_context(chat), only=agent_tools.engine_keys()),
+            approvals=True,
+        )
+        on_engines = {
+            entry["name"]
+            for entry in engine.listing(defer=False)
+            if entry["inputSchema"].get("properties") and not entry["inputSchema"].get("required")
+        }
+
+        assert set(optional) == tool_guard.NEEDS_ARGUMENTS | set(RUNS_BARE)
+        assert not tool_guard.NEEDS_ARGUMENTS & set(RUNS_BARE)
+        assert on_engines - tool_guard.NEEDS_ARGUMENTS == RUNS_BARE_ON_ENGINES
+
+    def test_a_bare_call_that_is_a_whole_request_runs(self, model: Any) -> None:
+        turn = model.turn([("list_indicators", {})])
+
+        assert turn.steps == [(GREEN, "list_indicators")]
 
     def test_the_schema_answer_teaches_the_call_and_runs_nothing(self, chat: int) -> None:
         engine = ClaudeChat(chat)
         try:
-            result = engine.client.call_tool("get_option_greeks", {"name": "x"})
+            result = engine.client.call_tool("get_depth", {"name": "x"})
         finally:
             engine.close()
         answer = json.loads(result["content"][0]["text"])
 
         assert result["isError"] is True
-        assert answer["tool_details_loaded"] == "get_option_greeks"
+        assert answer["tool_details_loaded"] == "get_depth"
         assert "symbol" in answer["parameters"]["properties"]
         assert answer["next_step"].startswith("Nothing ran.")
 
     def test_a_tool_claude_looked_up_is_red_when_called_wrong(self, chat: int) -> None:
         engine = ClaudeChat(chat)
         try:
-            engine.look_up("get_option_greeks")
-            turn = engine.turn([("get_option_greeks", {})])
+            engine.look_up("get_depth")
+            turn = engine.turn([("get_depth", {})])
         finally:
             engine.close()
 
-        assert turn.steps == [(RED, "get_option_greeks")]
+        assert turn.steps == [(RED, "get_depth")]
 
     def test_a_tool_claude_looked_up_runs_on_no_arguments_when_none_are_needed(
         self, chat: int
@@ -556,11 +637,11 @@ class TestFirstCall:
     def test_a_wrong_value_is_red_even_before_the_schema(self, chat: int) -> None:
         engine = ClaudeChat(chat)
         try:
-            turn = engine.turn([("get_option_greeks", {"symbol": ["a", "b"], "exchange": "NFO"})])
+            turn = engine.turn([("get_depth", {"symbol": ["a", "b"], "exchange": "NSE"})])
         finally:
             engine.close()
 
-        assert turn.steps == [(RED, "get_option_greeks")]
+        assert turn.steps == [(RED, "get_depth")]
 
     def test_the_grey_step_is_kept_when_the_chat_is_reopened(self) -> None:
         from blueprints.agent import _TurnRecorder
@@ -597,7 +678,7 @@ def asked_api(chat: int, context: ToolContext) -> Asked:
     functions = {name: f for kit in tools for name, f in kit.functions.items()}
     card = None
     if switches.SETTING_TOOL in functions:
-        switch = next(line.split("for show_setting is ")[1].rstrip(".") for line in told.lines)
+        switch = card_name(told.lines)
         from services.agent.engines import bridge_tools
 
         outcome = bridge_tools.run_function(
@@ -607,6 +688,13 @@ def asked_api(chat: int, context: ToolContext) -> Asked:
         frames = viz_sink.frame_hook(sink)(switches.SETTING_TOOL, outcome.text)
         card = next(frame.to_dict() for frame in frames)
     return Asked(prompt, set(functions), card)
+
+
+def card_name(lines: list[str]) -> str:
+    """The first switch the session section names for show_setting."""
+    found = re.search(r"\[([a-z_]+)\]", " ".join(lines))
+    assert found, lines
+    return found.group(1)
 
 
 def asked_engine(context: ToolContext) -> Asked:
@@ -620,12 +708,7 @@ def asked_engine(context: ToolContext) -> Asked:
         client = StdioMcpClient.from_entry(tools.bridge.mcp_server)
         try:
             client.initialize()
-            switch = next(
-                line.split("for show_setting is ")[1].rstrip(".")
-                for line in tools.switches.lines
-                if "for show_setting is " in line
-            )
-            arguments = {"switch": switch}
+            arguments = {"switch": card_name(tools.switches.lines)}
             result = client.call_tool(switches.SETTING_TOOL, arguments)
             assert result["isError"] is False, result
             (frame,) = tools.bridge.take_frames(switches.SETTING_TOOL, arguments)
@@ -666,8 +749,8 @@ class TestSwitchOff:
         asked = asked_engine(context) if kind == "engine" else asked_api(chat, context)
 
         assert not ORDER_TOOLS & asked.offered
-        assert '"Let the agent place orders" in Agent settings, Trading is off' in asked.prompt
-        assert "never turn a switch on yourself" in asked.prompt
+        assert '"Let the agent place orders" [trading] in Agent settings, Trading' in asked.prompt
+        assert "never turn one on yourself or say it was done." in asked.prompt
         assert "cannot be done here" not in asked.prompt
         assert asked.card is not None
         assert asked.card["kind"] == switches.SETTING_CARD
@@ -685,7 +768,7 @@ class TestSwitchOff:
         asked = asked_engine(context) if kind == "engine" else asked_api(chat, context)
 
         assert not ORDER_TOOLS & asked.offered
-        assert '"May place orders" in this bot\'s settings is off' in asked.prompt
+        assert '"May place orders" [bot_trading] in this bot\'s settings' in asked.prompt
         assert "Agent settings, Trading" not in asked.prompt
         assert asked.card is not None
         assert asked.card["spec"]["path"] == "/agent?bot=7&settings=details"
@@ -772,8 +855,9 @@ class TestSwitchOff:
 
 class TestNeverHandBack:
     RULE = (
-        "Never ask the trader to run a script, open a terminal, install something or do by "
-        "hand what a tool does."
+        "Do the work with a tool: a live card, a routine, a connector, a chart. Never ask the "
+        "trader to run a script, open a terminal or install anything; if no tool can, say "
+        "what is missing and offer the closest thing."
     )
 
     def test_the_rule_is_in_every_api_surface_and_the_engine_prompt(self, chat: int) -> None:
@@ -787,10 +871,6 @@ class TestNeverHandBack:
             assert self.RULE in " ".join(engine_chat.system_prompt(tools=tools).split())
         finally:
             tools.bridge.close()
-
-    def test_a_live_feed_is_a_card_never_a_script(self) -> None:
-        assert "A live feed is this card, never a script." in prompts.LIVE_SECTION.body
-        assert "never a script" in prompts.ENGINE_LIVE_SECTION.body
 
     def test_show_nifty_live_opens_a_live_card(self, model: Any) -> None:
         calls = [("stream_quotes", {"symbols": "NSE_INDEX:NIFTY", "mode": "Quote"})]

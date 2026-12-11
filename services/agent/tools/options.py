@@ -604,45 +604,23 @@ class OptionsToolkit(OpenAlgoToolkit):
         strike_count: int = DEFAULT_STRIKE_COUNT,
         with_greeks: bool = False,
     ) -> str:
-        """Fetch the option chain around ATM for one underlying and one expiry.
-
-        Returns a strike ladder centred on the at-the-money strike, with a call
-        and a put leg per strike, each carrying its live quote, its lot size and
-        its ATM/ITM/OTM label. Set ``with_greeks`` to add implied volatility and
-        delta, gamma, theta and vega to every leg.
-
-        Prefer this over ``get_option_greeks`` for more than a contract or two:
-        its Greeks cost no extra broker request.
-
-        Keep ``strike_count`` small: about 7 strikes each side fit with Greeks;
-        beyond that the farthest are dropped and ``strikes_omitted`` says how many.
+        """Option chain around ATM for one underlying and expiry: a call and a put per
+        strike with quote, lot size and ATM/ITM/OTM label. ``with_greeks`` adds IV and
+        the Greeks at no extra broker cost; prefer it to ``get_option_greeks`` for more
+        than one or two contracts. About 7 strikes a side fit with Greeks.
 
         Args:
-            underlying: Underlying symbol, not an option symbol. ``NIFTY``,
-                ``BANKNIFTY``, ``SENSEX``, ``RELIANCE``, ``CRUDEOIL``, ``BTC``. A
-                futures symbol that carries its own expiry, such as
-                ``NIFTY28OCT25FUT``, is accepted and its embedded expiry then
-                wins over ``expiry_date``.
-            exchange: Exchange of the **underlying**, not of the options.
-                ``NSE_INDEX`` for NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY;
-                ``BSE_INDEX`` for SENSEX, BANKEX; ``NSE`` or ``BSE`` for a stock;
-                ``MCX`` for a commodity; ``CDS`` or ``BCD`` for currency;
-                ``CRYPTO`` for crypto. ``NFO`` and ``BFO`` are accepted too and
-                are mapped back to the right underlying automatically.
-            expiry_date: Expiry in DDMMMYY format, for example ``28NOV25`` or
-                ``30DEC25``. Look the expiry up first rather than guessing one; a
-                date with no listed contracts returns an error, not an empty
-                chain. Pass an empty string only when ``underlying`` already
-                carries the expiry, as ``NIFTY28OCT25FUT`` does.
-            strike_count: How many strikes to return on each side of ATM, so the
-                ladder is ``2 * strike_count + 1`` strikes wide. Defaults to 5,
-                which is 11 strikes. Pass 0 for the entire listed chain, which is
-                rarely wanted: a NIFTY weekly runs to hundreds of strikes, takes
-                far longer to fetch, and is trimmed to fit the result anyway. The
-                maximum is 100.
-            with_greeks: True to attach ``implied_volatility``, ``delta``,
-                ``gamma``, ``theta`` and ``vega`` to every leg. Costs no extra
-                broker request.
+            underlying: Underlying symbol such as ``NIFTY``, ``BANKNIFTY``,
+                ``RELIANCE`` or ``CRUDEOIL``. A futures symbol with its own expiry
+                (``NIFTY28OCT25FUT``) is accepted and its expiry wins.
+            exchange: The underlying's exchange: ``NSE_INDEX``, ``BSE_INDEX``,
+                ``NSE``, ``BSE``, ``MCX``, ``CDS``, ``BCD`` or ``CRYPTO``. ``NFO`` and
+                ``BFO`` are mapped back.
+            expiry_date: DDMMMYY such as ``28NOV25``; look it up, never guess. Empty
+                only when ``underlying`` carries the expiry.
+            strike_count: Strikes each side of ATM, 5 by default, at most 100; 0 for
+                the whole chain, rarely wanted.
+            with_greeks: True to add IV, delta, gamma, theta and vega to every leg.
 
         Returns:
             JSON carrying ``underlying``, ``underlying_ltp``, ``expiry_date``,
@@ -768,30 +746,16 @@ class OptionsToolkit(OpenAlgoToolkit):
         )
 
     def get_option_greeks(self, symbol: str, exchange: str) -> str:
-        """Fetch implied volatility and the Greeks for one option contract.
-
-        This is the single-contract tool. For a ladder, a spread, or any question
-        about more than a couple of strikes, call ``get_option_chain`` with
-        ``with_greeks=True`` instead: it returns the same Greeks for every leg
-        from quotes it has already fetched, costs no extra broker request, and is
-        not limited to 50 symbols the way the batch Greeks path is. Calling this
-        tool repeatedly across a chain is the slow way to get data one call
-        already had.
-
-        The numbers are Black-76, priced off the forward for that expiry, which
-        is derived from the ATM call and put by put-call parity where those are
-        available and falls back to the underlying spot otherwise. Read them as
-        given; do not recompute or re-scale them.
+        """Implied volatility and the Greeks of one option contract (Black-76, off
+        the expiry's forward); read them as given. For a ladder or a spread call
+        ``get_option_chain`` with ``with_greeks`` instead: the same numbers in one
+        request.
 
         Args:
-            symbol: The exact OpenAlgo option symbol, in
-                ``[Base][DDMMMYY][Strike][CE|PE]`` form, for example
-                ``NIFTY28NOV2524000CE`` or ``VEDL25APR24292.5PE``. Resolve it
-                with ``get_option_symbol`` or read it from a chain leg first; a
-                symbol assembled by guesswork usually does not exist.
-            exchange: The exchange the **option** lists on, which is not the
-                underlying's exchange. One of NFO, BFO, MCX, CDS, BCD, NCDEX,
-                NCO, CRYPTO. A NIFTY option is NFO, a SENSEX option is BFO.
+            symbol: The exact option symbol, ``[Base][DDMMMYY][Strike][CE|PE]`` such
+                as ``NIFTY28NOV2524000CE``, from ``get_option_symbol`` or a chain leg.
+            exchange: The option's exchange, not the underlying's: NFO, BFO, MCX,
+                CDS, BCD, NCDEX, NCO or CRYPTO.
 
         Returns:
             JSON with ``symbol``, ``underlying``, ``strike``, ``option_type``,

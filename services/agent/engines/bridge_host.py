@@ -62,7 +62,6 @@ from services.agent.engines import approvals
 from services.agent.engines.approvals import RequestKind, Source
 from services.agent.engines.bridge_tools import (
     ALWAYS_LOAD_META,
-    NO_ARGUMENTS,
     TOOL_FAILED,
     BridgeTools,
     ExtraTool,
@@ -287,7 +286,6 @@ class BridgeSession:
         self.call_limit = call_limit
         self.tool_names = tools.names
         self.listing = tools.listing(defer=defer_tools)
-        self._engine_defers = engine_defers
         self._unsent = _unsent(self.listing, engine_defers=engine_defers)
         self._detailed: set[str] = set()
         self.user_id = str(context.user_id or "")
@@ -440,34 +438,18 @@ class BridgeSession:
         if self.closed:
             return ToolOutcome(CLOSED_TEXT.format(name=call.tool), is_error=True)
         _call_hook(self._hooks.on_call_start, call)
-        outcome = self._unrun_guess(call)
-        frames: list[Frame] = []
-        if outcome is None:
-            try:
-                outcome = self._tools.run(call.tool, dict(call.arguments))
-            finally:
-                frames = self._sink.take_own()
-            if outcome.names_refused and self._first_details(call.tool):
-                outcome = self._tools.details(call.tool, outcome.text) or outcome
+        try:
+            outcome = self._tools.run(call.tool, dict(call.arguments))
+        finally:
+            frames = self._sink.take_own()
+        if outcome.names_refused and self._first_details(call.tool):
+            outcome = self._tools.details(call.tool, outcome.text) or outcome
         if frames and not outcome.is_error:
             finished = _CallFrames(call.tool, _arguments_key(call.arguments), tuple(frames))
             with _lock:
                 self._frames.append(finished)
         _call_hook(self._hooks.on_call_end, call, outcome)
         return outcome
-
-    def _unrun_guess(self, call: BridgeCall) -> ToolOutcome | None:
-        """The tool's schema, not run, for a call with no arguments to a tool that
-        takes some, on an engine that keeps every schema from its model.
-
-        Claude Code loads a schema with ToolSearch, whose result the stream reads
-        on another thread than this call arrives on, so there an empty call runs.
-        """
-        if not self._engine_defers or not self._tools.guessed(call.tool, call.arguments):
-            return None
-        if not self._first_details(call.tool):
-            return None
-        return self._tools.details(call.tool, NO_ARGUMENTS)
 
     def _first_details(self, tool: str) -> bool:
         """Whether ``tool``'s schema answers a guess at it: the engine was not sent

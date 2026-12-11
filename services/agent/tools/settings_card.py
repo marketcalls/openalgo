@@ -25,13 +25,11 @@ class SettingsCardToolkit(OpenAlgoToolkit):
         )
 
     def show_setting(self, switch: str) -> str:
-        """Show the trader a card naming a switch that keeps what they asked for off,
-        with a button to the page it is on. It changes no setting: only the trader
-        turns a switch on, on that page.
+        """Show a card naming a switch that keeps what was asked for off, with a
+        button to its page. It changes no setting.
 
         Args:
-            switch: The switch's name for this tool, as THIS SESSION gives it,
-                such as ``trading``.
+            switch: The switch's [name] in THIS SESSION, such as ``trading``.
 
         Returns:
             What the card says, or which switches can be shown.

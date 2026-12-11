@@ -758,54 +758,32 @@ class VizToolkit(OpenAlgoToolkit):
         indicators: list[str | dict] | str | None = None,
         source: str = "api",
     ) -> str:
-        """Draw a price chart of one instrument in the conversation.
-
-        Use this whenever the operator asks to see, plot, chart or graph a
-        price, a trend, a range or a pattern. The candles are fetched here, from
-        the same service ``get_history`` uses, so the chart cannot show a bar
-        the platform did not return, and none of the series reaches you: you get
-        a one line summary and the operator gets the chart.
-
-        Do not follow this with ``get_history`` for the same range unless you
-        need to reason about individual bars. The summary this returns already
-        carries the open, close, high, low and change.
+        """Draw a price chart of one instrument whenever the operator asks to see,
+        plot or chart a price, trend, range or pattern. The candles come from the
+        ``get_history`` service and you get a one line summary with the open, close,
+        high, low and change, so do not follow it with ``get_history`` for the same
+        range.
 
         Args:
-            symbol: OpenAlgo symbol, in capitals, exactly as the instrument is
-                listed. For example ``INFY``, ``NIFTY`` or
+            symbol: OpenAlgo symbol in capitals, such as ``INFY``, ``NIFTY`` or
                 ``BANKNIFTY24APR24FUT``.
-            exchange: Exchange code the symbol is listed on: NSE, BSE, NFO, BFO,
-                CDS, BCD, MCX, NCDEX, NCO, CRYPTO, or an index code such as
-                NSE_INDEX or BSE_INDEX for an index.
-            interval: Candle size. Call ``get_intervals`` for the ones this
-                broker accepts. Case matters: ``1m`` is one minute and ``M`` is
-                one month. Defaults to ``D``.
-            start_date: First day of the range, as ``YYYY-MM-DD``. Inclusive,
-                and interpreted in IST. Leave it out for about the last 100
-                candles at ``interval`` up to ``end_date``.
-            end_date: Last day of the range, as ``YYYY-MM-DD``. Inclusive, and
-                interpreted in IST. It must not be before ``start_date``.
-                Defaults to today.
-            chart_type: The shape to draw: ``candlestick`` (the default),
-                ``hollow-candle``, ``bar``, ``high-low``, ``line``, ``step``,
-                ``area``, ``baseline`` or ``heikin-ashi``. Use ``line`` or
-                ``area`` for a long daily range where individual candles are too
-                small to read.
-            indicators: Overlays and oscillators the chart computes from those
-                same bars, at most six. Either shorthand strings such as
-                ``["ema:20", "ema:50", "rsi:14"]`` or objects such as
-                ``[{"id": "supertrend", "inputs": {"length": 10, "multiplier":
-                3}}]``. Ids are the chart's own: ``sma``, ``ema``, ``wma``,
-                ``hma``, ``vwap``, ``bollinger``, ``supertrend``, ``rsi``,
-                ``macd``, ``atr``, ``adx``, ``stochastic``, ``obv`` and the
-                rest; ``bbands`` and ``psar`` are read as ``bollinger`` and
-                ``parabolic-sar``, and an id the chart cannot draw is refused
-                with the nearest ones it can. A single string such as
-                ``"ema:20, rsi:14"`` is accepted too. Leave it out when the
-                question is about price alone.
-            source: Where the candles come from. ``api`` (the default) asks the
-                broker. ``db`` reads the local Historify store, which only holds
-                what the operator has already downloaded.
+            exchange: NSE, BSE, NFO, BFO, CDS, BCD, MCX, NCDEX, NCO, CRYPTO,
+                NSE_INDEX or BSE_INDEX.
+            interval: Candle size, ``D`` by default; ``get_intervals`` lists them.
+                ``1m`` is a minute, ``M`` a month.
+            start_date: First day, ``YYYY-MM-DD`` in IST; empty for about the last
+                100 candles.
+            end_date: Last day, ``YYYY-MM-DD`` in IST; today by default.
+            chart_type: ``candlestick`` (default), ``hollow-candle``, ``bar``,
+                ``high-low``, ``line``, ``step``, ``area``, ``baseline`` or
+                ``heikin-ashi``; ``line`` or ``area`` for a long daily range.
+            indicators: At most six: strings such as ``["ema:20", "rsi:14"]`` or
+                objects such as ``[{"id": "supertrend", "inputs": {"length": 10}}]``,
+                with the chart's ids (``sma``, ``ema``, ``vwap``, ``bollinger``,
+                ``supertrend``, ``rsi``, ``macd``, ``atr`` and the rest). Leave it
+                out for price alone.
+            source: ``api`` (default) asks the broker; ``db`` reads the local
+                Historify store.
 
         Returns:
             One line confirming what was drawn, with the range summary. The
@@ -917,27 +895,16 @@ class VizToolkit(OpenAlgoToolkit):
         expiry_date: str,
         strike_count: int = DEFAULT_OI_STRIKE_COUNT,
     ) -> str:
-        """Draw call and put open interest by strike for one expiry.
-
-        This is the OI wall picture: where the market has written the most
-        contracts, which strikes are acting as resistance and support, and what
-        the put-call ratio is. Reach for it whenever the operator asks about
-        open interest, OI walls, max OI strikes, PCR or where the market expects
-        an expiry to land.
+        """Draw call and put open interest by strike for one expiry: the OI walls,
+        the strikes acting as support and resistance, and the put-call ratio. Use it
+        for any question about OI, max OI strikes, PCR or where an expiry may land.
 
         Args:
-            underlying: Underlying symbol, not an option symbol. ``NIFTY``,
-                ``BANKNIFTY``, ``SENSEX``, ``RELIANCE``, ``CRUDEOIL``.
-            exchange: Exchange of the **underlying**, not of the options.
-                ``NSE_INDEX`` for NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY;
-                ``BSE_INDEX`` for SENSEX, BANKEX; ``NSE`` or ``BSE`` for a
-                stock; ``MCX`` for a commodity. ``NFO`` and ``BFO`` are accepted
-                and mapped back to the right underlying automatically.
-            expiry_date: Expiry in DDMMMYY format, for example ``28NOV25``. Look
-                the listed expiries up first rather than guessing a date.
-            strike_count: Strikes each side of ATM, so the ladder is
-                ``2 * strike_count + 1`` wide. Defaults to 15, which shows both
-                walls on an index weekly. The maximum is 100.
+            underlying: Underlying symbol such as ``NIFTY`` or ``RELIANCE``.
+            exchange: The underlying's exchange: ``NSE_INDEX``, ``BSE_INDEX``,
+                ``NSE``, ``BSE`` or ``MCX``; ``NFO`` and ``BFO`` are mapped back.
+            expiry_date: DDMMMYY such as ``28NOV25``; look it up, never guess.
+            strike_count: Strikes each side of ATM, 15 by default, at most 100.
 
         Returns:
             One line naming the OI peaks, the totals and the put-call ratio. The

@@ -46,6 +46,20 @@ logger = get_logger(__name__)
 _MISSING = frozenset({"missing_argument", "missing", "missing_keyword_only_argument"})
 #: pydantic error types that mean an argument the tool does not take.
 _UNEXPECTED = frozenset({"unexpected_keyword_argument", "unexpected_positional_argument"})
+#: Tools whose every argument is optional but whose call with none would change
+#: something or ask for nothing. A call that arrives with no arguments at all is
+#: refused before the tool runs, as a call missing a required one is.
+NEEDS_ARGUMENTS: frozenset[str] = frozenset(
+    {
+        "check_back",
+        "plot_combined_premium",
+        "plot_payoff",
+        "profile_update",
+        "stream_combo",
+        "watch_order",
+        "watch_price",
+    }
+)
 
 
 class ArgumentsRefused(RetryAgentRun):
@@ -216,6 +230,15 @@ def missing_arguments(tool_name: str, arguments: Mapping[str, Any] | None) -> li
     )
 
 
+def no_arguments(function_name: str) -> str:
+    """The correction for a call of a :data:`NEEDS_ARGUMENTS` tool that carried none."""
+    return (
+        f"The call to {function_name} was not run because it arrived with no arguments, and "
+        f"{function_name} needs at least one. Call it again with the arguments its "
+        "description names."
+    )
+
+
 def argument_guard(
     function_name: str, function_call: Callable[..., Any], arguments: dict[str, Any]
 ) -> Any:
@@ -232,8 +255,11 @@ def argument_guard(
         Whatever the tool returned, with saved keys masked when it is text.
 
     Raises:
-        ArgumentsRefused: When pydantic refused this tool's arguments.
+        ArgumentsRefused: When pydantic refused this tool's arguments, or a
+            :data:`NEEDS_ARGUMENTS` tool was called with none.
     """
+    if not arguments and function_name in NEEDS_ARGUMENTS:
+        raise ArgumentsRefused(no_arguments(function_name), names_only=True)
     try:
         result = function_call(**arguments)
     except ValidationError as exc:

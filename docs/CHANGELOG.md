@@ -10,15 +10,16 @@ fix, live in [docs/releases](releases/).
 
 ### Agent: no dead ends
 
-- **Options questions answer at once on Claude Code and Codex.** Expiries,
-  the option chain, option symbols, the open interest, straddle and payoff
-  charts, the price chart, depth, live quotes and the skill tools are now sent
-  to the engine whole, so an options question no longer starts with a failed
-  call.
+- **Options questions answer at once on Claude Code.** The option chain and
+  Greeks, the payoff, straddle, price and open interest charts and the skill
+  tools are now sent to the engine whole, with shorter descriptions, so an
+  options question no longer starts with a failed call.
 - **A tool's first call is not a failure.** When a model calls a tool before
   it has read the tool's details, the chat shows a grey step, "Loaded the
   tool's details", nothing runs, and the model calls it again straight away.
-  A call that is still wrong after that shows red as before.
+  A call that is still wrong after that shows red as before. A call with no
+  arguments to a tool that would then change something or mean nothing, such
+  as a payoff with no legs or a price watch with no symbol, never runs.
 - **An ability that is off says which switch turns it on.** Asking to buy with
   orders off, or asking a bot that may not place orders, now names the switch
   and where it is, and shows a card with a button that opens that settings

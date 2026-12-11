@@ -74,20 +74,18 @@ CORE_TOOLS: frozenset[str] = frozenset(
         "profile_update",
     }
 )
-#: What an options, depth, chart or skill question calls first. An engine is
-#: sent them whole as well; an API chat keeps them behind its directory, because
-#: agno sends every listed definition with every model request.
+#: What an options, chart or skill question calls first, sent whole to an engine
+#: as well: the option chain and Greeks, the payoff, straddle, price and open
+#: interest charts, and the skill tools. An API chat keeps them behind its
+#: directory, because agno sends every listed definition with every model request.
 OPENING_TOOLS: frozenset[str] = frozenset(
     {
-        "get_expiry_dates",
         "get_option_chain",
-        "get_option_symbol",
-        "plot_open_interest",
-        "plot_combined_premium",
+        "get_option_greeks",
         "plot_payoff",
+        "plot_combined_premium",
         "plot_price_chart",
-        "get_depth",
-        "stream_quotes",
+        "plot_open_interest",
         "get_skill_instructions",
         "get_skill_reference",
     }
@@ -97,8 +95,6 @@ OPENING_TOOLS: frozenset[str] = frozenset(
 #: when needed.
 ALWAYS_LOADED: frozenset[str] = CORE_TOOLS | OPENING_TOOLS | {SETTING_TOOL}
 TOOL_FAILED = "{name} failed inside OpenAlgo. Answer without it, or try it once more."
-#: Why a call with no arguments to a tool that takes some did not run.
-NO_ARGUMENTS = "The call arrived with no arguments."
 
 
 @dataclass(frozen=True)
@@ -217,12 +213,6 @@ class BridgeTools:
             return ToolOutcome(UNKNOWN_TOOL.format(name=name[:80]), is_error=True)
         return run_function(function, arguments)
 
-    def guessed(self, name: str, arguments: Mapping[str, Any]) -> bool:
-        """Whether a call of toolkit tool ``name`` with ``arguments`` can only be a
-        guess at its schema: no arguments, to a tool that takes some."""
-        function = self._functions.get(name)
-        return function is not None and not arguments and takes_arguments(function)
-
     def details(self, name: str, refusal: str) -> ToolOutcome | None:
         """The answer to a call of toolkit tool ``name`` refused before its schema
         reached the model, :func:`details_answer`; None for any other name."""
@@ -257,11 +247,6 @@ def details_answer(function: Function, refusal: str, call_again: str) -> str:
         },
         ensure_ascii=False,
     )
-
-
-def takes_arguments(function: Function) -> bool:
-    """Whether the prepared ``function`` has any parameter."""
-    return bool((function.parameters or {}).get("properties"))
 
 
 def is_details_answer(text: object) -> bool:
