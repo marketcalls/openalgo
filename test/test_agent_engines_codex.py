@@ -30,6 +30,7 @@ from agent_engines_harness import (
     isolate,
     scratch_agent_db,
     set_knobs,
+    statuses_of,
     wait_until,
 )
 
@@ -739,6 +740,28 @@ class TestConfigCheck:
         assert error_of(frames) == "Codex's reply failed in OpenAlgo. Try again."
         assert len(starts(engines.home)) == engine_run.MAX_LAUNCHES
         assert process_gone(run.pid)
+
+
+class TestLiveStatus:
+    """What Codex's own frames put on the live line under the answer."""
+
+    def test_its_reasoning_summary_is_the_phrase(self, engines):
+        set_knobs(engines.home, "codex", turn="reasoning")
+
+        frames, _ = play(request())
+
+        assert ("Thinking it through", "thinking") in statuses_of(frames)
+
+    def test_a_bridge_call_is_said_from_its_arguments(self, engines, mounted):
+        set_knobs(
+            engines.home, "codex", turn="bridge-call", args={"symbol": "INFY", "exchange": "NSE"}
+        )
+
+        frames, _ = play(request(bridge=mounted))
+
+        said = statuses_of(frames)
+        assert said[0] == ("Checking the INFY price", "prices")
+        assert all("get_quote" not in phrase for phrase, _step in said)
 
 
 class TestBridge:

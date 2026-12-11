@@ -299,6 +299,21 @@ def confine(kind: str = "claude_code") -> str:
     return fingerprint
 
 
+def statuses_of(frames) -> list[tuple[str, str]]:
+    """The ``(phrase, step)`` a turn's frames show on its live line, a second apart."""
+    from services.agent.live_status import TurnStatus
+
+    seconds = iter(range(1, 1_000_000))
+    status = TurnStatus(1, clock=lambda: float(next(seconds)), publish=lambda *_: None)
+    said = []
+    for frame in frames:
+        chunk = status.observe(frame)
+        if chunk is not None:
+            payload = json.loads(chunk[len("data: ") :])
+            said.append((payload["phrase"], payload["step"]))
+    return said
+
+
 def wait_until(predicate, timeout: float = 30.0, poll: float = 0.05) -> bool:
     import time
 

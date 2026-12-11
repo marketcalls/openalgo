@@ -94,6 +94,7 @@ from services.agent import (
     inbox,
     journal,
     learned_skills,
+    live_status,
     live_turns,
     media_store,
     memory,
@@ -5304,8 +5305,10 @@ def _record_stream(
     Yields:
         Each chunk exactly as it arrived.
     """
+    status = live_status.TurnStatus(conversation_id)
     try:
         for chunk in chunks:
+            said = None
             if chunk.startswith("data: "):
                 try:
                     payload = json.loads(chunk[6:])
@@ -5313,11 +5316,16 @@ def _record_stream(
                         chunk = _store_steer(recorder, conversation_id, payload)
                     else:
                         recorder.observe(payload)
+                    said = status.observe(payload)
                 except (ValueError, TypeError):
                     # A frame the recorder cannot read still reaches the client.
                     # The transcript is worth less than the answer.
                     logger.exception("Could not record an agent frame")
+            else:
+                said = status.tick()
             yield chunk
+            if said is not None:
+                yield said
     finally:
         try:
             _persist_turn(recorder, conversation_id, username)

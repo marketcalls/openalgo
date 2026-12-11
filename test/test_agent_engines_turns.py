@@ -35,6 +35,7 @@ from agent_engines_harness import (
     isolate,
     sample_env_names,
     set_knobs,
+    statuses_of,
     wait_until,
 )
 
@@ -996,6 +997,28 @@ def child_pids(pid: int | None) -> list[int]:
         return [child.pid for child in psutil.Process(pid).children(recursive=True)]
     except psutil.NoSuchProcess:
         return []
+
+
+class TestLiveStatus:
+    """What Claude Code's own frames put on the live line under the answer."""
+
+    def test_its_thinking_is_the_phrase(self, engines):
+        set_knobs(engines.home, "claude", turn="reasoning")
+
+        frames, _ = play(request())
+
+        assert ("Thinking it through", "thinking") in statuses_of(frames)
+
+    def test_a_bridge_call_is_said_from_its_arguments(self, engines, mounted):
+        set_knobs(
+            engines.home, "claude", turn="bridge-call", args={"symbol": "INFY", "exchange": "NSE"}
+        )
+
+        frames, _run = play(request(bridge=mounted))
+
+        said = statuses_of(frames)
+        assert said[0] == ("Checking the INFY price", "prices")
+        assert all("get_quote" not in phrase for phrase, _step in said)
 
 
 class TestBridgeExits:

@@ -457,6 +457,54 @@ class Notice(Frame):
 
 
 @dataclass(frozen=True, slots=True)
+class Status(Frame):
+    """What the bot is doing now, in the trader's words, for the line under the answer.
+
+    Live only: never stored, and a page that misses one shows the next.
+
+    Attributes:
+        phrase: Plain words, at most :data:`STATUS_PHRASE_MAX` characters, with
+            secrets masked. Empty when the bot says nothing more specific than
+            ``step``; the page then shows its own words for the step.
+        step: The kind of step, one of :data:`STATUS_STEPS`. Never carries a
+            symbol, a query or a file, so the sidebar may show it anywhere.
+    """
+
+    FRAME_TYPE: ClassVar[str] = "status"
+
+    phrase: str
+    step: str
+
+
+#: The longest :attr:`Status.phrase`.
+STATUS_PHRASE_MAX = 60
+
+#: Every :attr:`Status.step`.
+STATUS_STEPS: frozenset[str] = frozenset(
+    {
+        "thinking",
+        "writing",
+        "waiting",
+        "asking",
+        "prices",
+        "options",
+        "account",
+        "orders",
+        "charts",
+        "analysis",
+        "symbols",
+        "web",
+        "connector",
+        "memory",
+        "building",
+        "planning",
+        "reading",
+        "working",
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
 class Usage(Frame):
     """What the turn has consumed so far, in tokens and money.
 
@@ -650,6 +698,7 @@ FRAME_CLASSES: Mapping[str, type[Frame]] = MappingProxyType(
         EngineRequest.FRAME_TYPE: EngineRequest,
         EngineRequestResolved.FRAME_TYPE: EngineRequestResolved,
         Notice.FRAME_TYPE: Notice,
+        Status.FRAME_TYPE: Status,
         Usage.FRAME_TYPE: Usage,
         Compaction.FRAME_TYPE: Compaction,
         Steered.FRAME_TYPE: Steered,

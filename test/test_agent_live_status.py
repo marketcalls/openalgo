@@ -1,0 +1,361 @@
+"""The live line under a running answer: its words, their order, their pace.
+
+Every tool a bot can run has words a trader would use, built from its
+arguments, and a kind of step the sidebar may show anywhere. An API model's
+turn through the chat route carries the status frames; Claude Code's and
+Codex's own frames are read in ``test_agent_engines_turns.py`` and
+``test_agent_engines_codex.py``.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+pytest.importorskip("agno")
+
+from agent_engines_harness import scratch_agent_db  # noqa: E402
+from agno.models.response import ModelResponse  # noqa: E402
+from test_agent_follow_ups import (  # noqa: E402
+    WAIT,
+    api_turn,  # noqa: F401
+    conversation,
+    frames_of,
+    start,
+    store,  # noqa: F401
+    stored,
+)
+from test_agent_steering import says  # noqa: E402
+
+from services.agent import live_status, tool_phrases  # noqa: E402
+from services.agent import tools as agent_tools  # noqa: E402
+from services.agent.engines import bridge_tools  # noqa: E402
+from services.agent.frames import STATUS_PHRASE_MAX, STATUS_STEPS  # noqa: E402
+from services.agent.mcp import registry  # noqa: E402
+from services.agent.tools import ToolContext  # noqa: E402
+
+pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class Watched:
+    """A turn's status, with the frames it sent and the steps the sidebar heard."""
+
+    def __init__(self) -> None:
+        self.clock = Clock()
+        self.pushed: list[tuple[int, str]] = []
+        self.status = live_status.TurnStatus(
+            7, clock=self.clock, publish=lambda chat, step: self.pushed.append((chat, step))
+        )
+        self.sent: list[tuple[str, str]] = []
+
+    def see(self, frame: dict[str, Any], after: float = 1.0) -> None:
+        self.clock.now += after
+        chunk = self.status.observe(frame)
+        if chunk is not None:
+            said = json.loads(chunk[len("data: ") :])
+            assert said["type"] == "status"
+            self.sent.append((said["phrase"], said["step"]))
+
+    @property
+    def shown(self) -> tuple[str, str]:
+        return self.sent[-1] if self.sent else ("", "thinking")
+
+
+def every_tool_name(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> set[str]:
+    _session, cleanup = scratch_agent_db(monkeypatch, tmp_path)
+    names: set[str] = set()
+    try:
+        for surface in sorted(agent_tools.ALL_SURFACES):
+            asked = ToolContext(
+                api_key="k",
+                conversation_id=7,
+                trading_enabled=True,
+                web_search_enabled=True,
+                mcp_enabled=True,
+                surface=surface,
+            )
+            for toolkit in agent_tools.build_toolkits(asked):
+                names.update(toolkit.functions)
+            engine = bridge_tools.tools_of(
+                agent_tools.build_toolkits(asked, only=agent_tools.engine_keys()), approvals=True
+            ).listing(defer=False)
+            names.update(entry["name"] for entry in engine)
+    finally:
+        cleanup()
+    always = {"describe_tools", "call_tool", "web_search", "web_fetch"}
+    connectors = {"list_mcp_tools", "call_mcp_tool", "show_media", "request_mcp_action"}
+    return names | always | connectors
+
+
+# ---------------------------------------------------------------------------
+# The words for every tool
+# ---------------------------------------------------------------------------
+
+
+def test_every_tool_a_bot_can_run_has_words_a_trader_would_use(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    names = every_tool_name(monkeypatch, tmp_path)
+
+    missing = sorted(name for name in names if name not in tool_phrases.PHRASES)
+    assert missing == []
+    assert len(names) > 60
+    for name in names:
+        phrase, step = tool_phrases.tool_phrase(name, {})
+        assert step in STATUS_STEPS, name
+        assert name not in phrase and "_" not in phrase and "{" not in phrase, (name, phrase)
+        assert phrase[:1].isupper() and len(phrase) <= STATUS_PHRASE_MAX, (name, phrase)
+
+
+@pytest.mark.parametrize(
+    ("name", "args", "phrase", "step"),
+    [
+        (
+            "get_quotes",
+            {"symbols": [{"symbol": "NIFTY", "exchange": "NSE_INDEX"}]},
+            "Checking the NIFTY price",
+            "prices",
+        ),
+        (
+            "get_quotes",
+            {"symbols": [{"symbol": "NIFTY"}, {"symbol": "BANKNIFTY"}]},
+            "Checking NIFTY and BANKNIFTY prices",
+            "prices",
+        ),
+        (
+            "get_quotes",
+            {"symbols": [{"symbol": "A"}, {"symbol": "B"}, {"symbol": "C"}]},
+            "Checking 3 prices",
+            "prices",
+        ),
+        (
+            "get_quote",
+            {"symbol": "reliance", "exchange": "NSE"},
+            "Checking the RELIANCE price",
+            "prices",
+        ),
+        (
+            "get_option_chain",
+            {"underlying": "NIFTY", "exchange": "NSE_INDEX"},
+            "Reading the NIFTY option chain",
+            "options",
+        ),
+        ("get_positions", {}, "Looking at your positions", "account"),
+        ("place_order", {"symbol": "SBIN", "quantity": 1}, "Preparing your order", "orders"),
+        ("web_search", {"query": "nifty outlook"}, "Searching the web for “nifty outlook”", "web"),
+        ("web_fetch", {"url": "https://www.nseindia.com/market"}, "Reading nseindia.com", "web"),
+        (
+            "compute_indicator",
+            {"symbol": "NIFTY", "indicator": "rsi"},
+            "Working out RSI on NIFTY",
+            "analysis",
+        ),
+        ("close_position", {"symbol": "SBIN"}, "Closing your SBIN position", "orders"),
+    ],
+)
+def test_a_tool_is_said_from_its_arguments(name, args, phrase, step) -> None:
+    assert tool_phrases.tool_phrase(name, args) == (phrase, step)
+
+
+def test_a_connector_call_names_the_connector(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        registry,
+        "connector_by_key",
+        lambda key: SimpleNamespace(title="Market Pulse") if key == "pulse" else None,
+    )
+
+    assert tool_phrases.tool_phrase("call_mcp_tool", {"server": "pulse", "tool": "x"}) == (
+        "Working in Market Pulse",
+        "connector",
+    )
+    assert tool_phrases.tool_phrase("call_mcp_tool", {"server": "gone"})[0] == (
+        "Working in a connector"
+    )
+
+
+def test_arguments_that_do_not_look_like_a_symbol_or_carry_a_secret_are_never_shown() -> None:
+    assert tool_phrases.tool_phrase("get_quote", {"symbol": '{"a": 1}'})[0] == "Checking a price"
+    assert tool_phrases.tool_phrase("get_quote", {"symbol": ["NIFTY"]})[0] == "Checking a price"
+    secret = "sk-" + "a" * 24
+    phrase, _ = tool_phrases.tool_phrase("web_search", {"query": f"key {secret}"})
+    assert secret not in phrase
+    long, _ = tool_phrases.tool_phrase("web_search", {"query": "word " * 40})
+    assert len(long) <= STATUS_PHRASE_MAX and long.endswith("”")
+
+
+def test_a_tool_it_does_not_know_is_plain_work_never_its_name() -> None:
+    assert tool_phrases.tool_phrase("mcp__x__strange_tool", {"a": 1}) == (
+        "Working on it",
+        "working",
+    )
+
+
+# ---------------------------------------------------------------------------
+# The model's own words
+# ---------------------------------------------------------------------------
+
+
+def test_a_summary_heading_is_the_phrase_and_the_newest_one_wins() -> None:
+    text = "**Checking Nifty levels**\n\nI pull the quote.\n\n**Weighing the option chain**\n\nThe"
+
+    assert live_status.reasoning_title(text) == "Weighing the option chain"
+
+
+def test_thinking_with_no_heading_gives_its_first_finished_clause() -> None:
+    assert (
+        live_status.reasoning_title("The trader wants NIFTY levels. Let me look.")
+        == "The trader wants NIFTY levels"
+    )
+    assert (
+        live_status.reasoning_title("first thought, done.\n\nstill writi") == "First thought, done"
+    )
+    assert live_status.reasoning_title("no clause yet") == ""
+
+
+def test_the_model_s_words_lose_their_markdown_and_secrets_and_stay_short() -> None:
+    secret = "sk-" + "b" * 30
+    assert live_status.words(f"**Use** `{secret}` now.") == "Use redacted now"
+    long = live_status.words("word " * 30)
+    assert len(long) <= STATUS_PHRASE_MAX and long.endswith("…")
+
+
+def test_the_sentence_before_a_tool_call_is_its_narration() -> None:
+    assert live_status.narration("NIFTY is up. Let me check the chain.") == "Let me check the chain"
+
+
+# ---------------------------------------------------------------------------
+# The order of the words
+# ---------------------------------------------------------------------------
+
+
+def test_the_words_follow_the_turn_in_their_order() -> None:
+    turn = Watched()
+
+    turn.see({"type": "start"})
+    assert turn.sent == []
+
+    turn.see({"type": "reasoning", "delta": "**Checking Nifty levels**\n\nFirst the quote."})
+    turn.see({"type": "tool_start", "id": "a", "name": "get_quote", "args": {"symbol": "NIFTY"}})
+    assert turn.shown == ("Checking Nifty levels", "prices")
+
+    turn.see({"type": "tool_end", "id": "a", "name": "get_quote", "ok": True})
+    assert turn.shown == ("", "thinking")
+
+    turn.see({"type": "token", "delta": "Up 1%. Let me read the chain."})
+    turn.see(
+        {
+            "type": "tool_start",
+            "id": "b",
+            "name": "get_option_chain",
+            "args": {"underlying": "NIFTY"},
+        }
+    )
+    assert turn.shown == ("Let me read the chain", "options")
+
+    turn.see({"type": "tool_end", "id": "b", "name": "get_option_chain", "ok": True})
+    turn.see({"type": "tool_start", "id": "c", "name": "get_positions", "args": {}})
+    assert turn.shown == ("Looking at your positions", "account")
+
+    turn.see({"type": "engine_request", "run_id": "r", "request_id": "q"})
+    assert turn.shown == ("Waiting for your approval", "waiting")
+    turn.see({"type": "engine_request_resolved", "run_id": "r", "request_id": "q"})
+    assert turn.shown == ("Looking at your positions", "account")
+
+    turn.see({"type": "tool_end", "id": "c", "name": "get_positions", "ok": True})
+    turn.see({"type": "token", "delta": "Here is"})
+    assert turn.shown == ("", "writing")
+
+    sent = len(turn.sent)
+    turn.see({"type": "done", "reason": "stop"})
+    turn.see({"type": "token", "delta": "late"})
+    assert len(turn.sent) == sent
+
+
+def test_a_question_card_waits_for_the_trader_s_answer() -> None:
+    turn = Watched()
+    turn.see({"type": "question", "id": "q", "questions": []})
+
+    assert turn.shown == ("Waiting for your answer", "asking")
+
+
+def test_deltas_send_one_frame_a_gap_and_a_step_goes_out_at_once() -> None:
+    turn = Watched()
+
+    for index in range(100):
+        turn.see({"type": "reasoning", "delta": f"**Step {index}**\n\n"}, after=0.001)
+    assert len(turn.sent) == 1
+
+    turn.clock.now += live_status.FRAME_GAP_S
+    chunk = turn.status.tick()
+    assert chunk is not None and "Step 99" in chunk
+
+    turn.see({"type": "tool_start", "id": "a", "name": "get_funds", "args": {}}, after=0.001)
+    turn.see({"type": "tool_end", "id": "a", "name": "get_funds", "ok": True}, after=0.001)
+    assert turn.sent[-1] == ("", "thinking")
+
+
+def test_the_sidebar_hears_only_the_kind_of_step_at_most_once_a_second() -> None:
+    turn = Watched()
+
+    turn.see({"type": "tool_start", "id": "a", "name": "get_quote", "args": {"symbol": "NIFTY"}})
+    turn.see({"type": "tool_end", "id": "a", "ok": True}, after=0.1)
+    turn.see(
+        {"type": "tool_start", "id": "b", "name": "web_search", "args": {"query": "q"}}, after=0.1
+    )
+    turn.see({"type": "tool_end", "id": "b", "ok": True}, after=1.0)
+
+    assert turn.pushed == [(7, "prices"), (7, "thinking")]
+    assert all(step in STATUS_STEPS for _chat, step in turn.pushed)
+
+
+# ---------------------------------------------------------------------------
+# Through the chat route, on an API model
+# ---------------------------------------------------------------------------
+
+
+def test_an_api_model_s_turn_says_what_it_does_and_stores_none_of_it(api_turn, monkeypatch):  # noqa: F811
+    client, turn = api_turn
+    pushed: list[tuple[int, str]] = []
+    monkeypatch.setattr(
+        live_status.agent_events, "status_changed", lambda chat, step: pushed.append((chat, step))
+    )
+
+    def heading_then_funds(_sent: list[tuple[str, str]]) -> ModelResponse:
+        call = {
+            "id": "call_0",
+            "type": "function",
+            "function": {"name": "get_funds", "arguments": "{}"},
+        }
+        return ModelResponse(
+            role="assistant",
+            reasoning_content="**Checking the cash on hand**\n\nThe trader asked for funds.",
+            tool_calls=[call],
+        )
+
+    turn.script(heading_then_funds, says("You have 50000."))
+    chat = conversation()
+    response = start(client, chat, "What are my funds?")
+    assert turn.tool_started.wait(WAIT)
+    turn.release.set()
+    frames = frames_of(response.get_data(as_text=True))
+    response.close()
+
+    said = [(frame["phrase"], frame["step"]) for frame in frames if frame["type"] == "status"]
+    assert ("Checking the cash on hand", "account") in said
+    types = [frame["type"] for frame in frames]
+    assert types[-1] == "done" and "status" not in types[types.index("done") :]
+    assert "account" in {step for _chat, step in pushed}
+    assert all(chat_id == chat for chat_id, _step in pushed)
+    assert stored(chat) == [("user", "What are my funds?"), ("assistant", "You have 50000.")]
