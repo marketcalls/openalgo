@@ -42,7 +42,18 @@ fix, live in [docs/releases](releases/).
   for its results, among the channels you have set up. Routines get the
   channels the old Bot reports group reached. Keys and tokens are masked
   before anything leaves OpenAlgo, and a failed send shows on the routine's
-  card with the reason without counting as a failed run.
+  card with the reason without counting as a failed run. A stopped Telegram or
+  WhatsApp bot sends nothing and the run says so, one slow channel never
+  delays another, and a report that asks you something can be answered from
+  Telegram or WhatsApp with your next message there.
+- **Price alerts reach your phone.** A watch also sends its answer to the
+  chat apps you talk to its bot from, and a check-back or watch set from
+  Telegram or WhatsApp answers there too. Ask the bot to send one elsewhere,
+  or nowhere else.
+- **A run that asks you waits for you.** A routine run that asks a question
+  or waits for an approval reports once, after your answer, and an order the
+  bot sends in the same message as a question waits for your answer instead of
+  being placed.
 - **Run history on the routine card.** Each run shows whether it reported,
   found nothing new or could not be sent, with See run.
 - **Every bot's automations in one place.** Automations in the sidebar opens

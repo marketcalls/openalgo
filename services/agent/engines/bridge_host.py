@@ -453,12 +453,15 @@ class BridgeSession:
             outcome = self._tools.run(call.tool, dict(call.arguments))
         finally:
             frames = self._sink.take_own()
+        asked = any(isinstance(frame, Question) for frame in frames)
         if frames and not outcome.is_error:
             finished = _CallFrames(call.tool, _arguments_key(call.arguments), tuple(frames))
             with _lock:
                 self._frames.append(finished)
-                if any(isinstance(frame, Question) for frame in frames):
+                if asked:
                     self._asked = True
+            if asked:
+                approvals.end_session(self.id, Source.ASKED)
         _call_hook(self._hooks.on_call_end, call, outcome)
         return outcome
 

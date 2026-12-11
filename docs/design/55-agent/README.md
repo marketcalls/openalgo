@@ -3476,11 +3476,18 @@ A bot comes back to a chat at a time it set, to look again at something the
 trader wants checked then (`services/agent/check_backs.py`, the `check_back`
 toolkit, chat surface only).
 
-- **The tool**: `check_back(note, at | in_minutes, cancel)`. `at` is IST,
-  `HH:MM` for the next one or `YYYY-MM-DD HH:MM`; a time from a minute to 30
-  days away. A chat holds at most 10 waiting and a bot 50. `cancel` drops one
-  set in this chat by its number. The row keeps the turn's trading and web
-  search switches, and the turn it starts asks for the same.
+- **The tool**: `check_back(note, at | in_minutes, cancel, send_to, change)`.
+  `at` is IST, `HH:MM` for the next one or `YYYY-MM-DD HH:MM`; a time from a
+  minute to 30 days away. A chat holds at most 10 waiting and a bot 50.
+  `cancel` drops one set in this chat by its number. The row keeps the turn's
+  trading and web search switches, and the turn it starts asks for the same.
+- **Also send to**: `send_to` names the channels its answer also goes to
+  (Telegram, WhatsApp, Slack, Discord, set up ones only; `[]` for none). Left
+  out, it is the chat app whose messages go to this chat, if any, so one set
+  from Telegram answers there; otherwise none, since it continues its chat.
+  `change` with `send_to` changes a waiting one's. When its turn ends without
+  waiting on the trader, the answer goes to each on the report channels'
+  workers, redacted, and the row keeps how each took it (`sent`).
 - **The prompt**: `CHECK-BACKS YOU SET IN THIS CHAT` (order 995, at the tail so
   a change disturbs no cached prefix) lists the waiting ones with their
   numbers, and says they are reminders to look again, not permission to act.
@@ -3518,8 +3525,11 @@ toolkit, chat surface only).
 model running, and the bot comes back to the chat when it is met
 (`services/agent/watches.py`, the `watch` toolkit, chat surface only).
 
-- **The tools**: `watch_price(symbol, exchange, when, note, days, cancel)`,
-  and `watch_order` for an order (below).
+- **The tools**: `watch_price(symbol, exchange, when, note, days, cancel,
+  send_to, change)`, and `watch_order` for an order (below). `send_to` is as
+  a check-back's, but left out it is every chat app the trader talks to the
+  watch's bot from, as a price alert is time-critical; the fired watch's
+  check-back carries it.
   `when` is `above <price>` or `below <price>`, met at that price or past it.
   The pair must be listed; the tool reads the price now and refuses a level
   already met. A watch lasts 1 to 30 days (7 when not given). A chat holds at
@@ -3546,7 +3556,7 @@ model running, and the bot comes back to the chat when it is met
 "When my limit buy fills, place the stop": the order's own update brings the
 bot back (`services/agent/order_watches.py`).
 
-- **The tool**: `watch_order(order_id, note, days)` reads the order from
+- **The tool**: `watch_order(order_id, note, days, send_to)` reads the order from
   today's book through the turn's API key. It refuses an id not in the book,
   an order already complete, rejected or cancelled (saying which), and a live
   order whose broker sends OpenAlgo no order updates (no update adapter runs
@@ -3904,7 +3914,12 @@ A run's result is a report into a chat the trader reads, never an Inbox item
   such as `sk-`, `ghp_`, `xoxb-`, `AKIA`, JWTs and long hex); a redactor that
   fails sends a fixed line instead. Each channel's outcome is kept on the run
   (`sent`); a failed send sets the routine's `delivery_error`, shown on its
-  card, and never counts toward its failure streak.
+  card, and never counts toward its failure streak. Each channel has its own
+  worker and at most 20 reports waiting, a stopped Telegram or WhatsApp bot
+  sends nothing ("Telegram bot is stopped"), and Telegram's copy has its
+  Markdown characters escaped. A report that asks says, in a chat app, that
+  the next message there answers it in the report's chat
+  (`channel_approvals.hold_question`).
 
 ### Routines started from outside
 

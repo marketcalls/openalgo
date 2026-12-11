@@ -201,11 +201,6 @@ def lacks(item: Mapping[str, Any]) -> list[str]:
     ]
 
 
-# ---------------------------------------------------------------------------
-# Opening
-# ---------------------------------------------------------------------------
-
-
 def approval_paused(
     user_id: str, conversation_id: int, origin: str, subject: str, confirm: Mapping[str, Any]
 ) -> int | None:
@@ -249,9 +244,15 @@ def approval_paused(
 
 
 def question_asked(
-    user_id: str, conversation_id: int, origin: str, subject: str, frame: Mapping[str, Any]
+    user_id: str,
+    conversation_id: int,
+    origin: str,
+    subject: str,
+    frame: Mapping[str, Any],
+    *,
+    trading: bool = False,
 ) -> int | None:
-    """Open the item of an ``ask_trader`` card a turn showed."""
+    """Open the item of an ``ask_trader`` card a turn showed, with the turn's trading switch."""
     questions = [q for q in frame.get("questions") or () if isinstance(q, Mapping)]
     if not questions:
         return None
@@ -265,7 +266,7 @@ def question_asked(
             origin=origin or CHAT_ORIGIN,
             subject=_one_line(subject, SUBJECT_CHARS) or "A question for you",
             text=f"{first}{more}",
-            card={"questions": [dict(q) for q in questions]},
+            card={"questions": [dict(q) for q in questions], "trading": trading},
             request_id=str(frame.get("id") or "") or None,
         ),
     )
@@ -377,6 +378,23 @@ def engine_request_opened(request: Any) -> int | None:
         return None
 
 
+def ping_question(
+    user_id: str, bot_id: int | None, subject: str, question: str, skip: Iterable[str]
+) -> None:
+    """Ping the phone about a routine report's question that did not reach a channel it chose."""
+    _ping(
+        user_id,
+        bot_id,
+        agent_db.NewInboxItem(
+            kind="question",
+            origin="routine",
+            subject=_one_line(subject, SUBJECT_CHARS),
+            text=_one_line(question, PREVIEW_CHARS),
+        ),
+        skip,
+    )
+
+
 def ping_request(user_id: str, request_id: str) -> None:
     """Ping the phone about an engine request a server-started turn waits on. Never raises."""
     try:
@@ -406,6 +424,8 @@ def engine_request_ended(decision: Any) -> None:
         by, outcome = "routine", "Allowed by the routine, which trades on its own."
     elif source is Source.TIMEOUT:
         by, outcome = "timeout", "It expired unanswered, so nothing was done."
+    elif source is Source.ASKED:
+        by, outcome = "turn_end", "Your bot asked you a question first, so nothing was done."
     else:
         by, outcome = "turn_end", "Its reply ended before you answered, so nothing was done."
     try:
@@ -539,11 +559,14 @@ class TurnLeft:
         confirm: The ``confirm`` frame it paused on, with the turn's ``trading``.
         questions: Its ``question`` frames.
         link: The page of a connector a server-started turn waits to be signed in to.
+        trading: The switch the turn was asked with, which an answer to its
+            questions from the Inbox asks with too.
     """
 
     confirm: Mapping[str, Any] | None = None
     questions: Sequence[Mapping[str, Any]] = ()
     link: str | None = None
+    trading: bool = False
 
 
 def turn_ended(
@@ -562,7 +585,9 @@ def turn_ended(
         if left.confirm is not None:
             approval_paused(user_id, conversation_id, origin or "", subject, left.confirm)
         for frame in left.questions:
-            question_asked(user_id, conversation_id, origin or "", subject, frame)
+            question_asked(
+                user_id, conversation_id, origin or "", subject, frame, trading=left.trading
+            )
         if left.link and origin:
             sign_in_needed(user_id, conversation_id, origin, subject, left.link)
     except Exception:
@@ -575,11 +600,6 @@ def end_at_restart() -> int:
     if ended:
         events.inbox_changed()
     return len(ended)
-
-
-# ---------------------------------------------------------------------------
-# The gate
-# ---------------------------------------------------------------------------
 
 
 def _read(user_id: str, item_id: int) -> dict[str, Any]:

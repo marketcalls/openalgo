@@ -1358,6 +1358,7 @@ section is bookkeeping only (`CLAUDE.md:535`).
   | client gone (`GeneratorExit` in `_pump`) | `disconnect` |
   | turn ended | `turn_end` |
   | server stopping (`utils.shutdown`) | `turn_end` |
+  | the turn showed the trader questions (`ask_trader`) while it waited | `asked` |
 
   A deny reaches the engine as a tool result saying why, so it can tell the
   trader instead of retrying.
@@ -2089,7 +2090,7 @@ Both new frames follow the wire rule: every field on every frame
 | type | fields |
 | --- | --- |
 | `engine_request` | `run_id, request_id, kind (order, connector or confirmation), tool, server, args, summary, missing, expires_at` |
-| `engine_request_resolved` | `run_id, request_id, decision (allow or deny), source (user, timeout, disconnect or turn_end)` |
+| `engine_request_resolved` | `run_id, request_id, decision (allow or deny), source (user, routine, timeout, disconnect, turn_end or asked)` |
 
 Neither ends the stream, unlike `confirm`. `usage.billing` gains `"engine"`.
 Both frames are recorded in `ag_message.notices` by `_TurnRecorder`.

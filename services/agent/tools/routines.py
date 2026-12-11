@@ -372,8 +372,13 @@ class RoutinesToolkit(OpenAlgoToolkit):
         stored = agent_db.get_routine(number, str(self.user_id)) if number > 0 else None
         if stored is None:
             return self._reply(f"No routine #{number} of yours. List them first.", DELETE_TOOL)
-        _check_approved(DELETE_TOOL, *_delete_card(number, stored, str(self.user_id)))
-        deleted, error = agent_db.delete_routine(number, str(self.user_id))
+        card, unshown = _delete_card(number, stored, str(self.user_id))
+        _check_approved(DELETE_TOOL, card, unshown)
+        deleted, error = agent_db.delete_routine(
+            number,
+            str(self.user_id),
+            unchanged=lambda now: _delete_card(number, now, str(self.user_id))[0] == card,
+        )
         if not deleted:
             return self._reply(f"Not deleted. {error}.", DELETE_TOOL)
         inbox.routine_removed(number)

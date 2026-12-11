@@ -16,8 +16,9 @@ from agent_engines_harness import agent_app, scratch_agent_db, signed_in
 
 import blueprints.agent as agent_routes
 from database import agent_db
+from database.agent_db import ChannelAccount
 from limiter import limiter
-from services.agent import check_backs, clock, live_turns
+from services.agent import channels, check_backs, clock, live_turns, report_delivery
 from services.agent.tools import ToolContext, build_toolkits
 from services.agent.tools.check_back import CheckBackToolkit
 from services.agent.unattended import TurnStart
@@ -59,6 +60,13 @@ def status_of(check_back_id: int) -> tuple[str, str | None]:
     assert row is not None
     agent_db.db_session.refresh(row)
     return str(row.status), None if row.outcome is None else str(row.outcome)
+
+
+def paired_app(kind: str, *, bot_id: int | None = None, conversation_id: int | None) -> None:
+    """The trader's chat app, paired to ``bot_id`` with its messages going to ``conversation_id``."""
+    account = ChannelAccount(kind, f"{kind}-1", f"{kind}-1", "@trader")
+    assert channels.pair(account, channels.new_code(USER, kind).text).user_id == USER
+    assert agent_db.point_channel(USER, kind, bot_id, conversation_id)
 
 
 def toolkit(chat: int | None, **values: Any) -> CheckBackToolkit:
@@ -140,7 +148,49 @@ class TestTool:
         assert f"Check-back #{row['id']} is set for" in reply
         stored_row = agent_db.db_session.get(agent_db.AgCheckBack, row["id"])
         assert stored_row is not None
-        assert stored_row.options == {"trading_enabled": True, "web_search": False}
+        assert stored_row.options == {"trading_enabled": True, "web_search": False, "send_to": []}
+
+    def test_it_is_sent_nowhere_else_by_default_even_with_the_bot_s_chat_apps(self) -> None:
+        chat = conversation()
+        paired_app("telegram", conversation_id=None)
+
+        toolkit(chat).check_back(note="Has NIFTY held?", in_minutes=30)
+
+        (row,) = agent_db.check_backs_of(chat, USER) or []
+        assert row["send_to"] == []
+
+    def test_one_set_from_a_chat_app_s_chat_goes_back_to_that_app(self) -> None:
+        chat = conversation()
+        paired_app("telegram", conversation_id=chat)
+
+        toolkit(chat).check_back(note="Has NIFTY held?", in_minutes=30)
+
+        (row,) = agent_db.check_backs_of(chat, USER) or []
+        assert row["send_to"] == ["telegram"]
+
+    def test_where_it_is_also_sent_is_chosen_and_changed_from_the_chat(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(report_delivery, "set_up", lambda _name: True)
+        chat = conversation()
+
+        toolkit(chat).check_back(note="Has NIFTY held?", in_minutes=30, send_to=["slack"])
+        (row,) = agent_db.check_backs_of(chat, USER) or []
+        assert row["send_to"] == ["slack"]
+
+        reply = toolkit(chat).check_back(change=row["id"], send_to=["telegram", "slack"])
+
+        assert "also sent to Telegram and Slack" in reply
+        (row,) = agent_db.check_backs_of(chat, USER) or []
+        assert row["send_to"] == ["telegram", "slack"]
+
+    def test_an_unknown_channel_is_refused_and_says_which(self) -> None:
+        chat = conversation()
+
+        reply = toolkit(chat).check_back(note="x", in_minutes=30, send_to=["pager"])
+
+        assert reply.count("Not set.") == 1 and "pager" in reply
+        assert agent_db.check_backs_of(chat, USER) == []
 
     def test_a_note_is_needed_and_a_bad_time_sets_nothing(self) -> None:
         chat = conversation()
@@ -195,7 +245,11 @@ class TestClock:
         assert check_backs.run_due(starter, NOW) == 0
 
         ((user, asked_chat, message, options),) = starter.asked
-        assert (user, asked_chat, options) == (USER, chat, {"trading_enabled": True})
+        assert (user, asked_chat, options) == (
+            USER,
+            chat,
+            {"trading_enabled": True, "check_back": due},
+        )
         assert message.startswith("[Check back]") and "NIFTY at 24000" in message
         assert status_of(due)[0] == "started"
 
@@ -334,9 +388,31 @@ class TestRoutes:
         assert status_of(due)[0] == "cancelled"
         assert bot_tests.call(routes, "get", f"/conversations/{chat}/check-backs")[1]["data"] == []
 
+    def test_the_page_changes_where_one_is_also_sent(
+        self, routes: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(report_delivery, "set_up", lambda name: name != "discord")
+        chat = conversation()
+        due = stored(chat, due=NOW + timedelta(days=1))
+        path = f"/conversations/{chat}/check-backs/{due}"
+
+        status, body = bot_tests.call(routes, "patch", path, {"send_to": ["slack"]})
+        refused, said = bot_tests.call(routes, "patch", path, {"send_to": ["discord"]})
+
+        assert status == 200, body
+        assert refused == 400 and "not set up" in said["message"]
+        (row,) = bot_tests.call(routes, "get", f"/conversations/{chat}/check-backs")[1]["data"]
+        assert row["send_to"] == ["slack"]
+
     def test_another_trader_s_chat_is_not_found(self, routes: Any) -> None:
         theirs = conversation(OTHER)
         due = stored(theirs, user=OTHER)
+        assert (
+            bot_tests.call(
+                routes, "patch", f"/conversations/{theirs}/check-backs/{due}", {"send_to": []}
+            )[0]
+            == 404
+        )
 
         assert bot_tests.call(routes, "get", f"/conversations/{theirs}/check-backs")[0] == 404
         assert (
@@ -390,6 +466,44 @@ def unattended(monkeypatch: pytest.MonkeyPatch, store: None) -> Iterator[Any]:
 
 
 class TestUnattendedTurn:
+    def test_its_answer_is_also_sent_where_it_was_chosen_and_says_how_it_went(
+        self, unattended: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        chat = conversation()
+        due = stored(chat, options={"send_to": ["telegram", "slack"]})
+        sent: list[tuple[str, str]] = []
+
+        def send_one(name: str, _user: str, text: str) -> str:
+            sent.append((name, text))
+            return report_delivery.DELIVERED if name == "telegram" else "Slack refused it."
+
+        def stream_run(*_args: Any, **_kwargs: Any) -> Iterator[str]:
+            yield 'data: {"type": "token", "delta": "NIFTY held 24,000."}\n\n'
+            yield DONE
+
+        monkeypatch.setattr(report_delivery, "send_one", send_one)
+        monkeypatch.setattr(agent_routes.agent_stream, "stream_run", stream_run)
+
+        outcome = agent_routes.start_unattended_turn(
+            USER,
+            chat,
+            "[Check back] Has NIFTY held 24,000?",
+            {"send_to": ["telegram", "slack"], "check_back": due},
+            "check_back",
+        )
+
+        assert outcome == TurnStart(started=True)
+        assert wait_until(lambda: len(sent) == 2)
+        assert sorted(name for name, _text in sent) == ["slack", "telegram"]
+        assert all("NIFTY held 24,000." in text for _name, text in sent)
+
+        def kept() -> Any:
+            agent_db.db_session.expire_all()
+            (row,) = agent_db.check_backs_of(chat, USER) or []
+            return row["sent"]
+
+        assert wait_until(lambda: kept() == {"telegram": "delivered", "slack": "Slack refused it."})
+
     def test_it_answers_in_the_chat_with_no_page_and_marks_its_message(
         self, unattended: Any
     ) -> None:

@@ -410,6 +410,34 @@ class TestFailures:
 
         assert items() == []
 
+    def test_a_deleted_routine_takes_its_runs_approvals_with_it(self) -> None:
+        routine_id = routine_tests.made()
+        run_chat = conversation()
+        agent_db.mark_run_chat(run_chat, routine_id)
+        approval(run_chat)
+        inbox.engine_request_opened(
+            types.SimpleNamespace(
+                conversation_id=run_chat,
+                user_id=USER,
+                kind="order",
+                tool="place_order",
+                server=None,
+                args={"symbol": "SBIN"},
+                summary="Buy 1 SBIN.",
+                missing=[],
+                paper=False,
+                run_id="engine-run",
+                request_id="engine-request",
+                expires_at=NOW.timestamp() + 600,
+            )
+        )
+        assert len(items()) == 2
+
+        assert agent_db.delete_routine(routine_id, USER) == (True, None)
+        inbox.routine_removed(routine_id)
+
+        assert items() == []
+
     def test_a_check_back_that_never_started_says_why_in_its_chat(self) -> None:
         chat = conversation()
         check_back_tests.stored(chat, due=NOW - check_backs.LATE_LIMIT - timedelta(minutes=1))
@@ -656,6 +684,41 @@ class TestRoutes:
         assert [context.surface for context in contexts] == ["chart"]
         assert [turn.keep_unwatched for turn in live] == [True]
         assert items() == []
+
+    def test_a_question_keeps_the_trading_switch_its_turn_asked_with(self, turns: Any) -> None:
+        turns.frames[1:1] = [frame(QUESTION)]
+        chat = conversation()
+        started = agent_routes.start_unattended_turn(
+            USER, chat, "[Routine] Buy the dip", {"trading_enabled": True}, "routine"
+        )
+        assert started == TurnStart(started=True)
+        assert wait_until(lambda: not live_turns.busy(chat, USER))
+
+        (asked,) = items()
+
+        assert asked["card"]["trading"] is True
+
+    @pytest.mark.parametrize("trading", ["yes", 1])
+    def test_an_answer_with_a_trading_switch_that_is_not_true_or_false_is_refused(
+        self, turns: Any, trading: Any
+    ) -> None:
+        chat = conversation()
+        item_id = agent_db.open_inbox_item(
+            USER,
+            None,
+            chat,
+            agent_db.NewInboxItem(kind="question", origin="chat", subject="S", text="Which?"),
+        )
+
+        status, _body = call(
+            turns,
+            "post",
+            f"/inbox/{item_id}/answer",
+            {"text": "A: Weekly", "trading_enabled": trading},
+        )
+
+        assert status == 400
+        assert len(items()) == 1
 
     def test_a_trading_panel_question_answered_in_the_inbox_runs_on_the_chart_unfollowed(
         self, turns: Any, monkeypatch: pytest.MonkeyPatch

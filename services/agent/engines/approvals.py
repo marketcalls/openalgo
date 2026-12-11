@@ -67,6 +67,7 @@ class Source(StrEnum):
     TIMEOUT = "timeout"
     DISCONNECT = "disconnect"
     TURN_END = "turn_end"
+    ASKED = "asked"
 
 
 class UnknownRequest(Exception):
@@ -307,7 +308,8 @@ def expire_due(now: float | None = None) -> list[Decision]:
 
 
 def end_session(session_id: str, source: Source) -> list[Decision]:
-    """Deny every request a closing bridge session still has open."""
+    """Deny every request a bridge session still has open: it is closing, or its turn asked
+    the trader, whose answer may change what the requests would do."""
     with _lock:
         ended = [request for request in _pending.values() if request.session_id == session_id]
         for request in ended:
@@ -370,6 +372,12 @@ def denial_text(decision: Decision) -> str:
             f"The trader did not answer within {int(ENGINE_REQUEST_TIMEOUT_S // 60)} minutes, "
             f"so the request expired and {target}. Say that it expired; do not ask again "
             "unless the trader asks you to."
+        )
+    if decision.source is Source.ASKED:
+        return (
+            f"You asked the trader a question while this waited, so {target}: their answer "
+            "may change it. End your turn now; act on their answer when it arrives as their "
+            "next message."
         )
     return f"This reply ended before the trader answered, so {target}."
 

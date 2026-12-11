@@ -588,7 +588,8 @@ class AgCheckBack(Base):
     restart is failed, never started again. ``retry_at`` puts off a row whose
     chat was busy. ``bot_id`` None is the built-in bot. ``options`` holds the
     switches of the turn that set it (``web_search``, ``trading_enabled``), and
-    its own turn asks for the same.
+    its own turn asks for the same, and ``send_to``, the channels its answer is
+    also sent to. ``sent`` keeps how each of them took it.
     """
 
     __tablename__ = "ag_check_back"
@@ -609,6 +610,7 @@ class AgCheckBack(Base):
     outcome = Column(String(300), nullable=True)
     options = Column(JSON, nullable=True)
     watch_id = Column(Integer, nullable=True)
+    sent = Column(JSON, nullable=True)
     created_at = Column(
         DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
     )
@@ -629,7 +631,8 @@ class AgWatch(Base):
     update. ``options`` holds the switches of the turn that set it.
     ``fired_words`` say what it saw when it fired, which its turn's opening
     puts before ``note``. ``paper`` marks an order read from the sandbox, the
-    book it is looked up in again at start.
+    book it is looked up in again at start. ``options.send_to`` names the
+    channels its check-back's answer is also sent to.
     """
 
     __tablename__ = "ag_watch"
@@ -898,6 +901,7 @@ class AgRoutineRun(Base):
     orders = Column(JSON, nullable=True)
     report = Column(String(8), nullable=True)
     report_text = Column(Text, nullable=True)
+    report_question = Column(Text, nullable=True)
     report_to = Column(Integer, nullable=True)
     report_message = Column(Integer, nullable=True)
     finished_at = Column(DateTime, nullable=True)
@@ -3184,7 +3188,8 @@ def bot_changes(user_id: str, bot_id: int, limit: int = 50) -> list[dict] | None
 
 def delete_bot(bot_id: int, user_id: str) -> tuple[bool, str | None]:
     """Remove a bot. Its conversations, calls and spend stay, under the built-in bot, so a
-    later bot given the same id starts with none of them.
+    later bot given the same id starts with none of them. Its main chat stays as a plain
+    chat, so routine reports never land in it as the built-in bot's.
 
     Returns:
         ``(deleted, error)``.
@@ -3193,6 +3198,9 @@ def delete_bot(bot_id: int, user_id: str) -> tuple[bool, str | None]:
         row = get_bot(bot_id, user_id)
         if row is None:
             return False, BOT_NOT_FOUND
+        db_session.query(AgConversation).filter_by(
+            bot_id=bot_id, user_id=user_id, kind="main"
+        ).update({AgConversation.kind: None}, synchronize_session=False)
         for moved in (AgConversation, AgAudit, AgUsage):
             db_session.query(moved).filter_by(bot_id=bot_id, user_id=user_id).update(
                 {moved.bot_id: None}, synchronize_session=False
@@ -3859,8 +3867,16 @@ def check_back_to_dict(row: AgCheckBack) -> dict:
         "status": row.status,
         "outcome": row.outcome,
         "watch_id": row.watch_id,
+        "send_to": send_to_of(row.options),
+        "sent": dict(row.sent) if isinstance(row.sent, Mapping) else None,
         "created_at": _iso(row.created_at),
     }
+
+
+def send_to_of(options: Any) -> list[str]:
+    """The channels a check-back's or a watch's answer is also sent to."""
+    chosen = options.get("send_to") if isinstance(options, Mapping) else None
+    return [str(name) for name in chosen] if isinstance(chosen, list) else []
 
 
 def add_check_back(
@@ -3925,6 +3941,53 @@ def check_backs_of(conversation_id: int, user_id: str) -> list[dict] | None:
         db_session.rollback()
         logger.exception("Could not read the check-backs of conversation %s", conversation_id)
         return None
+
+
+def change_send_to(
+    model: type[AgCheckBack] | type[AgWatch],
+    row_id: int,
+    conversation_id: int | None,
+    user_id: str,
+    send_to: Sequence[str],
+) -> tuple[bool, str | None]:
+    """Set where a waiting check-back's or watch's answer is also sent.
+
+    ``conversation_id`` None finds the trader's row in any of their chats.
+
+    Returns:
+        ``(done, error)``: the not-found message when no such row of theirs waits.
+    """
+    waiting = "pending" if model is AgCheckBack else "watching"
+    missing = CHECK_BACK_NOT_FOUND if model is AgCheckBack else WATCH_NOT_FOUND
+    try:
+        query = db_session.query(model).filter(
+            model.id == row_id, model.user_id == user_id, model.status == waiting
+        )
+        if conversation_id is not None:
+            query = query.filter(model.conversation_id == conversation_id)
+        row = query.with_for_update().first()
+        if row is None:
+            db_session.rollback()
+            return False, missing
+        row.options = {**(row.options or {}), "send_to": list(send_to)}
+        db_session.commit()
+        return True, None
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not change where %s %s is also sent", model.__tablename__, row_id)
+        return False, "Could not change where it is also sent"
+
+
+def record_check_back_sent(check_back_id: int, sent: Mapping[str, str]) -> None:
+    """Add how some channels took a check-back's answer to what the check-back keeps."""
+    try:
+        row = db_session.get(AgCheckBack, check_back_id)
+        if row is not None:
+            row.sent = {**(row.sent or {}), **sent}
+        db_session.commit()
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not keep how check-back %s was sent", check_back_id)
 
 
 def cancel_check_back(
@@ -4081,6 +4144,7 @@ def watch_to_dict(row: AgWatch) -> dict:
         "expires_at": _iso(row.expires_at),
         "created_at": _iso(row.created_at),
         "ended_at": _iso(row.ended_at),
+        "send_to": send_to_of(row.options),
     }
 
 
@@ -4438,10 +4502,19 @@ def _prune_settled(user_id: str) -> None:
 def open_inbox_item(
     user_id: str, bot_id: int | None, conversation_id: int | None, item: NewInboxItem
 ) -> int | None:
-    """Store an open item; its id, or None when it could not be stored."""
+    """Store an open item; its id, or None when it could not be stored.
+
+    An item of a run's own chat carries the run's routine, so deleting the
+    routine settles it.
+    """
     if item.kind not in INBOX_KINDS:
         raise ValueError(f"Unknown inbox kind {item.kind!r}")
     try:
+        routine_id = item.routine_id
+        if routine_id is None and conversation_id is not None:
+            chat = db_session.get(AgConversation, conversation_id)
+            if chat is not None and chat.kind == "run":
+                routine_id = chat.routine_id
         row = AgInbox(
             user_id=user_id,
             bot_id=bot_id,
@@ -4455,7 +4528,7 @@ def open_inbox_item(
             card=dict(item.card) if item.card is not None else None,
             run_id=item.run_id[:64] if item.run_id else None,
             request_id=item.request_id[:64] if item.request_id else None,
-            routine_id=item.routine_id,
+            routine_id=routine_id,
             expires_at=item.expires_at,
         )
         db_session.add(row)
@@ -5185,11 +5258,25 @@ def routine_search_words(routine_id: int, user_id: str) -> str:
         return ""
 
 
-def delete_routine(routine_id: int, user_id: str) -> tuple[bool, str | None]:
+def delete_routine(
+    routine_id: int, user_id: str, *, unchanged: Callable[[dict], bool] | None = None
+) -> tuple[bool, str | None]:
+    """Delete a routine and its runs.
+
+    Args:
+        unchanged: Given the routine as this delete reads it, False when it is
+            no longer what the trader approved deleting; it is then kept.
+
+    Returns:
+        ``(deleted, error)``: :data:`ROUTINE_CHANGED` when ``unchanged`` says no.
+    """
     try:
         row = _owned_routine(routine_id, user_id)
         if row is None:
             return False, ROUTINE_NOT_FOUND
+        if unchanged is not None and not unchanged(routine_to_dict(row)):
+            db_session.rollback()
+            return False, ROUTINE_CHANGED
         db_session.query(AgRoutineRun).filter(AgRoutineRun.routine_id == routine_id).delete(
             synchronize_session=False
         )
@@ -5825,10 +5912,14 @@ def record_run_report(
     report: str,
     *,
     text: str | None = None,
+    question: str | None = None,
     report_to: int | None = None,
     finished_at: datetime | None = None,
 ) -> bool:
-    """Record how a run reports, once: True only for the first end of its turn."""
+    """Record how a run reports, once: True only for the first end of its turn.
+
+    ``question`` is what a ``NEEDS INPUT`` line asked, which its written report opens.
+    """
     if report not in RUN_REPORTS:
         raise ValueError(f"Unknown run report {report!r}")
     try:
@@ -5839,6 +5930,7 @@ def record_run_report(
                 {
                     AgRoutineRun.report: report,
                     AgRoutineRun.report_text: text[:REPORT_CHARS] if text else None,
+                    AgRoutineRun.report_question: question[:REPORT_CHARS] if question else None,
                     AgRoutineRun.report_to: report_to,
                     AgRoutineRun.finished_at: finished_at or utcnow(),
                 },
@@ -5869,6 +5961,7 @@ def held_reports(conversation_id: int | None = None, limit: int = 50) -> list[di
                 **routine_run_to_dict(run),
                 "user_id": run.user_id,
                 "report_text": run.report_text,
+                "report_question": run.report_question,
                 "routine": routine_to_dict(routine),
             }
             for run, routine in rows
@@ -5894,6 +5987,22 @@ def take_held_report(run_id: int, report: str) -> bool:
     except Exception:
         db_session.rollback()
         logger.exception("Could not take the report of run %s", run_id)
+        return False
+
+
+def retarget_held_report(run_id: int, conversation_id: int) -> bool:
+    """Point a held report at another chat, as when its own was deleted: True when moved."""
+    try:
+        changed = (
+            db_session.query(AgRoutineRun)
+            .filter(AgRoutineRun.id == run_id, AgRoutineRun.report == "held")
+            .update({AgRoutineRun.report_to: conversation_id}, synchronize_session=False)
+        )
+        db_session.commit()
+        return bool(changed)
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not move the report of run %s", run_id)
         return False
 
 
@@ -5946,23 +6055,34 @@ def reports_in(conversation_id: int, limit: int = 3) -> list[dict]:
 
 
 def record_sent(run_id: int, routine_id: int, sent: Mapping[str, str]) -> None:
-    """Keep how each "Also send to" channel took a run's report, and the routine's newest failure.
+    """Add how some "Also send to" channels took a run's report to what the run keeps.
 
-    A failed send is the routine's delivery error until a later send goes through; it is
-    never a run failure.
+    The routine's delivery error is then the run's failures, unless a newer run
+    of the routine has sends of its own: an older run's late failure never hides
+    a newer one's success. A failed send is never a run failure. The caller
+    holds the run's write, so two channels' outcomes are never added at once.
     """
-    failures = [f"{channel}: {why}" for channel, why in sent.items() if why != "delivered"]
     try:
-        db_session.query(AgRoutineRun).filter(AgRoutineRun.id == run_id).update(
-            {AgRoutineRun.sent: dict(sent)}, synchronize_session=False
+        run = db_session.get(AgRoutineRun, run_id)
+        merged = {**(run.sent or {}), **sent} if run is not None else dict(sent)
+        if run is not None:
+            run.sent = merged
+        newer = (
+            db_session.query(AgRoutineRun.sent)
+            .filter(AgRoutineRun.routine_id == routine_id, AgRoutineRun.id > run_id)
+            .all()
         )
-        db_session.query(AgRoutine).filter(AgRoutine.id == routine_id).update(
-            {
-                AgRoutine.delivery_error: "; ".join(failures)[:300] if failures else None,
-                AgRoutine.delivery_failed_at: utcnow() if failures else None,
-            },
-            synchronize_session=False,
-        )
+        if not any(kept for (kept,) in newer):
+            failures = [
+                f"{channel}: {why}" for channel, why in merged.items() if why != "delivered"
+            ]
+            db_session.query(AgRoutine).filter(AgRoutine.id == routine_id).update(
+                {
+                    AgRoutine.delivery_error: "; ".join(failures)[:300] if failures else None,
+                    AgRoutine.delivery_failed_at: utcnow() if failures else None,
+                },
+                synchronize_session=False,
+            )
         db_session.commit()
     except Exception:
         db_session.rollback()

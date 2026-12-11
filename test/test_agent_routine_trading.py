@@ -572,6 +572,22 @@ class TestTurns:
         assert turns.decided == []
         assert [line["kind"] for line in inbox()] == ["approval"]
 
+    def test_an_order_sent_with_a_question_waits_and_opens_only_the_question(
+        self, turns: Any
+    ) -> None:
+        asked = {
+            "type": "question",
+            "id": "q1",
+            "questions": [{"question": "Buy at the open or wait?", "options": []}],
+        }
+        turns.scripts.append([data(asked), *paused(requirement("call-a"))])
+
+        run(turns, ALONE)
+
+        assert turns.resumed == []
+        assert turns.decided == []
+        assert [line["kind"] for line in inbox()] == ["question"]
+
     def test_a_run_stops_approving_once_its_allowance_is_spent(self, turns: Any) -> None:
         turns.scripts.extend(
             paused(requirement(f"call-{index}"))
