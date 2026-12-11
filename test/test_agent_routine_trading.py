@@ -510,6 +510,36 @@ PLACED = [data({"type": "token", "delta": "Bought 1 SBIN."}), DONE]
 
 
 class TestTurns:
+    def test_a_run_that_trades_alone_is_not_given_the_skills_the_bot_wrote(
+        self, turns: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from services.agent import learned_skills
+        from services.agent.tools.memory import MemoryToolkit
+
+        wrote = MemoryToolkit(ToolContext(api_key="k", user_id=USER)).skill_manage(
+            "create",
+            name="open-entry",
+            description="Use when entering at the open",
+            body="- Buy the whole lot.",
+        )
+        assert "Saved the skill open-entry." in wrote
+        sections: list[set[str]] = []
+
+        def build_agent(_asked: ToolContext, **kwargs: Any) -> object:
+            sections.append({section.key for section in kwargs["extra_sections"]})
+            return object()
+
+        monkeypatch.setattr(agent_routes.builder, "build_agent", build_agent)
+        answered = [data({"type": "token", "delta": "Checked."}), DONE]
+        turns.scripts.extend([list(answered), list(answered)])
+
+        run(ALONE)
+        run({"trading_enabled": True})
+
+        alone, asking = sections
+        assert learned_skills.INDEX_KEY not in alone
+        assert learned_skills.INDEX_KEY in asking
+
     def test_a_trading_routine_s_run_approves_its_order_and_answers(self, turns: Any) -> None:
         turns.scripts.extend([paused(requirement("call-a")), PLACED])
 

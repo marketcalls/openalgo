@@ -329,8 +329,8 @@ class ToolkitSpec:
         description: One line for logs and for the settings UI.
         engines: True when engines are offered the toolkit, on the same
             surfaces and gates as an API model; :class:`NotForEngines` with
-            the reason when they are not. None is undecided, and engines are
-            not offered it.
+            the reason when they are not. None is undecided: engines are not
+            offered it, and :func:`add_spec` refuses it.
         cls: Resolved class, filled in by :meth:`resolve` or supplied up front
             by :func:`register`.
     """
@@ -741,7 +741,15 @@ def add_spec(spec: ToolkitSpec) -> ToolkitSpec:
 
     Returns:
         The spec that was registered.
+
+    Raises:
+        ValueError: The spec does not say whether engines get it.
     """
+    if spec.engines is None:
+        raise ValueError(
+            f"Toolkit spec {spec.key!r} must say whether engines get it: "
+            "engines=True or NotForEngines(reason)"
+        )
     for index, existing in enumerate(TOOLKITS):
         if existing.key == spec.key:
             logger.debug("Replacing agent toolkit spec %r", spec.key)
@@ -782,7 +790,7 @@ def register(
     requires: Iterable[str] = (),
     order: int = 100,
     description: str = "",
-    engines: Literal[True] | NotForEngines | None = None,
+    engines: Literal[True] | NotForEngines,
 ) -> Any:
     """Register a toolkit class, as a decorator or by direct call.
 

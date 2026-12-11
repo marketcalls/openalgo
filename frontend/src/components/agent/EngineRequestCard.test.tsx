@@ -357,6 +357,44 @@ describe('a routine request from an engine', () => {
   })
 })
 
+describe('the engine request card for a save', () => {
+  it('shows the whole source under its own headline, as the API card does', () => {
+    const source = `${'# a line of the strategy\n'.repeat(400)}print('the end')\n`
+    renderCard(
+      engineRequest({
+        kind: 'confirmation',
+        tool: 'save_python_strategy',
+        args: { filename: 'ema_cross', description: '', source, hidden: [] },
+        summary: 'Save the Python strategy ema_cross.',
+      })
+    )
+
+    expect(screen.getByText('Save the Python strategy ema_cross')).toBeInTheDocument()
+    expect(screen.queryByText('Save the Python strategy ema_cross.')).toBeNull()
+    expect(document.querySelector('pre')?.textContent).toBe(source)
+    expect(approve()).toBeEnabled()
+  })
+
+  it('cannot be approved while part of it cannot be shown', () => {
+    renderCard(
+      engineRequest({
+        kind: 'confirmation',
+        tool: 'save_flow',
+        args: {
+          name: 'Hook (imported)',
+          workflow: '{}',
+          hidden: ['The workflow writes out a password, key or token at nodes[0].data.headers.'],
+        },
+        missing: ['workflow'],
+        summary: 'Save the flow: Hook (imported).',
+      })
+    )
+
+    expect(screen.getByText(/writes out a password, key or token/)).toBeInTheDocument()
+    expect(approve()).toBeDisabled()
+  })
+})
+
 describe('the engine request card in a message', () => {
   it('sits where the turn paused, inside the answer that is still streaming', () => {
     const before = 'Placing it.'

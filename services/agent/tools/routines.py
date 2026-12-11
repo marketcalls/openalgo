@@ -26,7 +26,7 @@ runs from a chat turns its trading on its own off.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -60,6 +60,10 @@ CARD_CHANGED = (
     "What {tool} would do changed after the trader saw it, so nothing was changed. Call it "
     "again so the trader sees it as it is now."
 )
+CARD_UNSEEN = (
+    "No card the trader approved came with this {tool} call, so nothing was changed. Call it "
+    "again so the trader sees it."
+)
 NEW_CODE_ORDERS = (
     "It places no orders. Only you can turn that on, on the Automations page, after "
     "reading it; new code turns it off until you confirm again."
@@ -73,22 +77,30 @@ ORDERS_OFF = (
     "it again on the Automations page."
 )
 
-_APPROVED: ContextVar[dict[str, Any] | None] = ContextVar("routine_card_approved", default=None)
+_APPROVED: ContextVar[list[tuple[str, dict[str, Any]]] | None] = ContextVar(
+    "routine_cards_approved", default=None
+)
 
 
 @contextmanager
-def approved_card(shown: Mapping[str, Any]) -> Iterator[None]:
-    """Run ``routine_code`` or ``routine_resume`` under the card the trader approved.
+def approved_cards(cards: Iterable[tuple[str, Mapping[str, Any]]]) -> Iterator[None]:
+    """Run ``routine_code`` and ``routine_resume`` calls under the cards the trader
+    approved, as ``(tool, card)``, each card once.
 
-    SECURITY: the tool builds its card again from the call and from the routine
-    it reads for the write, on that same read, and refuses any difference from
-    ``shown``, so approving runs exactly what was shown.
+    SECURITY: either tool runs only under a card approved for it, on an API turn
+    and an engine's alike. It builds its card again from the call and from the
+    routine it reads for the write, on that same read, and refuses a card that
+    is not one of these, so approving runs exactly what was shown.
+
+    The previous value is set back rather than reset by token, so this may wrap
+    a generator another thread ends.
     """
-    token = _APPROVED.set(dict(shown))
+    previous = _APPROVED.get()
+    _APPROVED.set([(tool, dict(card)) for tool, card in cards])
     try:
         yield
     finally:
-        _APPROVED.reset(token)
+        _APPROVED.set(previous)
 
 
 class RoutinesToolkit(OpenAlgoToolkit):
@@ -305,7 +317,8 @@ class RoutinesToolkit(OpenAlgoToolkit):
         owned = agent_db.get_routine(number, str(self.user_id)) if number else None
         if owned is None or owned["bot_id"] != self.bot_id:
             return self._reply(f"No routine #{number} of yours. List them first.", CODE_TOOL)
-        _check_approved(CODE_TOOL, *_code_card(*_code_fields(called), owned))
+        card = _code_card(*_code_fields(called), owned)
+        _check_approved(CODE_TOOL, *card)
         code, time_limit = called["code"], called["time_limit"]
         wanted: dict[str, Any] = {"code": code}
         if time_limit:
@@ -314,7 +327,12 @@ class RoutinesToolkit(OpenAlgoToolkit):
             values = routines.checked(wanted, creating=False, stored=owned)
         except routines.RoutineRefusal as refusal:
             return self._reply(f"Not saved. {refusal}", CODE_TOOL)
-        changed, error = agent_db.update_routine(number, str(self.user_id), values)
+        changed, error = agent_db.update_routine(
+            number,
+            str(self.user_id),
+            values,
+            unchanged=lambda now: _code_card(*_code_fields(called), now) == card,
+        )
         if changed is None:
             return self._reply(f"Not saved. {error}", CODE_TOOL)
         events.routines_changed()
@@ -389,8 +407,9 @@ class RoutinesToolkit(OpenAlgoToolkit):
         owned = agent_db.get_routine(number, str(self.user_id)) if number else None
         if owned is None or owned["bot_id"] != self.bot_id:
             return self._reply(f"No routine #{number} of yours. List them first.", tool)
+        card = _resume_card(number, owned)
         if tool == RESUME_TOOL:
-            _check_approved(RESUME_TOOL, *_resume_card(number, owned))
+            _check_approved(RESUME_TOOL, *card)
         if action == "delete":
             agent_db.delete_routine(number, str(self.user_id))
             events.routines_changed()
@@ -414,7 +433,10 @@ class RoutinesToolkit(OpenAlgoToolkit):
         if stopped:
             values["options"] = routines.trades_alone_switched_off(owned["options"])
         changed, error = agent_db.update_routine(
-            number, str(self.user_id), self._with_search_words(values)
+            number,
+            str(self.user_id),
+            self._with_search_words(values),
+            unchanged=(lambda now: _resume_card(number, now) == card) if approved else None,
         )
         if changed is None:
             return self._reply(f"Not changed. {error}", tool)
@@ -611,9 +633,10 @@ def resume_arguments(tool_args: Any, chat: object = None) -> tuple[dict[str, Any
         chat: The conversation the card is for, as :func:`approval_arguments` takes it.
 
     Returns:
-        ``({"routine", "name", "kind", "when", "orders", "ai_runs_per_day"}, ["routine"]
-        when it is not the chat's or cannot be read)``. ``ai_runs_per_day`` is 0 for
-        code, which starts no AI run.
+        ``({"routine", "name", "kind", "when", "task", "orders", "ai_runs_per_day"},
+        ["routine"] when it is not the chat's or cannot be read)``. ``task`` is what an
+        AI run is told, empty for code; ``ai_runs_per_day`` is 0 for code, which starts
+        no AI run.
     """
     raw = tool_args if isinstance(tool_args, Mapping) else {}
     missing: list[str] = []
@@ -631,6 +654,7 @@ def _resume_card(number: int, stored: Mapping[str, Any] | None) -> tuple[dict[st
             "name": "",
             "kind": "",
             "when": "",
+            "task": "",
             "orders": "",
             "ai_runs_per_day": 0,
         }, ["routine"]
@@ -645,24 +669,30 @@ def _resume_card(number: int, stored: Mapping[str, Any] | None) -> tuple[dict[st
         "name": stored["name"],
         "kind": stored["kind"],
         "when": when,
+        "task": "" if stored["kind"] == "code" else stored["task"],
         "orders": orders,
         "ai_runs_per_day": 0 if stored["kind"] == "code" else int(stored["ai_runs_per_day"]),
     }, []
 
 
 def _check_approved(tool: str, shown: Mapping[str, Any], unshown: Sequence[str]) -> None:
-    """Refuse a call run under an approved card (:func:`approved_card`) that no longer
-    reads as that card."""
+    """Use up the approved card (:func:`approved_cards`) that ``shown`` is; refuse the
+    call when it is none of them."""
     from agno.exceptions import RetryAgentRun
 
-    approved = _APPROVED.get()
-    if approved is not None and (unshown or dict(shown) != approved):
-        raise RetryAgentRun(CARD_CHANGED.format(tool=tool))
+    approved = _APPROVED.get() or []
+    card = (tool, dict(shown))
+    if not unshown and card in approved:
+        approved.remove(card)
+        return
+    seen = any(name == tool for name, _card in approved)
+    raise RetryAgentRun((CARD_CHANGED if seen else CARD_UNSEEN).format(tool=tool))
 
 
 #: What the approval card of each tool here that waits for the trader shows, on
-#: an API turn's confirm card and an engine's request card alike. Each tool
-#: checks the card it runs under (:func:`approved_card`) on its own read.
+#: an API turn's confirm card and an engine's request card alike. Each tool runs
+#: only under a card the trader approved (:func:`approved_cards`), checked on the
+#: read it writes from.
 APPROVAL_VIEWS: Mapping[str, Callable[[Any, object], tuple[dict[str, Any], list[str]]]] = {
     CODE_TOOL: approval_arguments,
     RESUME_TOOL: resume_arguments,

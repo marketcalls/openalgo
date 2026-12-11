@@ -1019,7 +1019,7 @@ def tool_prompt_sections(
         The sections for the toolkits the run is offered, in prompt order.
     """
     return [
-        *skill_prompt_sections(context.surface),
+        *skill_prompt_sections(context.surface, saves=context.turn_origin is None),
         *_tool_sections(
             context.surface,
             build_session_state(context),
@@ -1029,14 +1029,15 @@ def tool_prompt_sections(
     ]
 
 
-def skill_prompt_sections(surface: str) -> list[prompts.PromptSection]:
+def skill_prompt_sections(surface: str, *, saves: bool = True) -> list[prompts.PromptSection]:
     """The skills offered on ``surface``, read from disk on every build so an edited
     SKILL.md applies on the next message. A skill that cannot be read costs its
-    own line, never the run."""
+    own line, never the run. ``saves`` is False on a turn not offered the saves
+    the skills end in."""
     try:
         from services.agent.skills.prompt import skills_section
 
-        section = skills_section(surface)
+        section = skills_section(surface, saves=saves)
     except Exception:
         logger.exception("The agent skills section could not be built; continuing without it")
         return []

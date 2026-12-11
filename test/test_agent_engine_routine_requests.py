@@ -440,8 +440,12 @@ class TestRoutineResume:
 
     @pytest.mark.parametrize(
         "change",
-        [{"options": {"trading_enabled": True}}, {"name": "Buy everything"}],
-        ids=["orders-off", "renamed"],
+        [
+            {"options": {"trading_enabled": True}},
+            {"name": "Buy everything"},
+            {"task": "Sell everything at the open"},
+        ],
+        ids=["orders-off", "renamed", "task-changed"],
     )
     def test_a_resume_changed_after_its_card_is_not_run(
         self, mounted: Any, change: dict[str, Any]

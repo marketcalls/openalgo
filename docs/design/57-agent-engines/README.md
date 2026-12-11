@@ -1381,20 +1381,22 @@ section is bookkeeping only (`CLAUDE.md:535`).
     same view (`approval_views.VIEWS`, which `stream.py` reads too):
     `routine_code` shows the whole code as it would be saved, its kind,
     schedule, time limit and orders line, `routine_resume` shows the routine
-    as stored, with its kind, schedule and the orders it places, and the three
-    saves show their arguments redacted and bounded, as the API card does. A
-    tool that asks for confirmation and has no view there is not offered to
-    an engine.
+    as stored, with its kind, schedule, an AI routine's task and the orders
+    it places, and the three saves show the whole source or workflow exactly
+    as it would be written, as the API card does. A tool that asks for
+    confirmation and has no view there is not offered to an engine.
     - The code card's `orders` line says what saving does to Places orders,
       worked out with `routine_kinds.approval` as the save works it out: the
       code a routine runs now keeps it on, other code turns it off. The resume
       card shows the routine's daily limit on AI runs (`ai_runs_per_day`, 0
       for code).
     - A field the view cannot show whole (code over its cap, a routine of
-      another chat, trader or bot) refuses the call at once with no card, and
-      the engine reads which field to fix.
+      another chat, trader or bot, a character that reorders how text reads,
+      a flow that writes out a credential) refuses the call at once with no
+      card, and the engine reads which field to fix and why.
     - On allow a routine's call runs under the approved card
-      (`routines.approved_card`); a save runs the parked call as parked. The
+      (`routines.approved_cards`, as an API approval does); a save runs the
+      parked call as parked. The
       routine tool builds its card again from the call
       and from the routine it reads for the write, on that same read, and any
       difference from the approved card refuses the call ("changed after the
@@ -1403,10 +1405,11 @@ section is bookkeeping only (`CLAUDE.md:535`).
       tool: a routine run, a check-back or a watch (`turn_origin` set) is not.
       A routine run never allows one on its own either: `allow_for_routine`
       takes only an order.
-    - A chat app shows a code request with the "approve it on the page"
-      wording and never approves it; it can deny it. A resume is shown as
-      stored and can be approved there, as an API turn's resume can. A
-      `confirmation` for any other tool is never approvable from a chat app.
+    - A chat app shows a code request or a save with the "approve it on the
+      page" wording and never approves it; it can deny it. A resume is shown
+      as stored and can be approved there when its whole line fits, as an API
+      turn's resume can. A `confirmation` for any other tool, and any API call
+      the app has no line for, is never approvable from a chat app.
   - **Frame order.** The run takes the bridge's request frames before the
     CLI's lines on each tick, so `engine_request_resolved` always comes before
     the `tool_end` of the call it decided. `engine_request` may come before or

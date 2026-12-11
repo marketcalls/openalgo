@@ -883,6 +883,7 @@ ENGINE_AI_RESUME: dict[str, Any] = {
         "name": "Open",
         "kind": "ai",
         "when": "Weekdays at 09:20 IST",
+        "task": "Buy SBIN at the open",
         "orders": "It trades on its own: its orders go out without asking you.",
         "ai_runs_per_day": 30,
     },
@@ -1004,10 +1005,24 @@ class TestDeciding:
         ((text, _token, can_approve),) = app.asked
         assert text == chat_bridge.ASKS.format(
             what="Resume routine #4: Open\nKind: AI\nRuns: Weekdays at 09:20 IST\n"
+            "Task: Buy SBIN at the open\n"
             "AI runs: at most 30 a day\n"
             "It trades on its own: its orders go out without asking you."
         )
         assert can_approve
+
+    def test_an_engines_resume_with_a_task_too_long_to_show_is_approved_on_the_page(
+        self, bridge: Any
+    ) -> None:
+        paired()
+        long_task = {**ENGINE_AI_RESUME, "args": {**ENGINE_AI_RESUME["args"], "task": "x" * 2000}}
+        app = Messages()
+
+        chat_bridge.offer(long_task, chat_bridge.Turn(USER, 7, True), app)
+
+        ((text, _token, can_approve),) = app.asked
+        assert "too long to show here in full" in text and "x" * 2000 in text
+        assert not can_approve
 
     def test_an_engines_request_of_a_tool_the_app_cannot_show_is_never_approved_here(
         self, bridge: Any
@@ -1076,6 +1091,145 @@ class TestDeciding:
         said = chat_bridge.decide(link(), offered(PAUSED_ORDER), True, Messages())
 
         assert said == agent_routes.RUN_BEING_RESUMED
+
+
+SAVES = [
+    (
+        "save_python_strategy",
+        {"filename": "ema_cross", "description": "", "source": "print(1)\n", "hidden": []},
+        "Save the Python strategy ema_cross.",
+    ),
+    (
+        "save_openscript",
+        {"filename": "ema.oscript", "replace": True, "source": "plot(close)\n", "hidden": []},
+        "Replace the OpenScript study ema.oscript.",
+    ),
+    (
+        "save_flow",
+        {"name": "Funds (imported)", "workflow": '{"nodes": []}', "hidden": []},
+        "Save the flow: Funds (imported).",
+    ),
+]
+
+
+def saving(tool: str, args: dict[str, Any], *, engine: bool) -> dict[str, Any]:
+    """A save waiting for the trader, as an engine's request or an API turn's pause."""
+    if engine:
+        return {
+            **ENGINE_CODE,
+            "request_id": "req-save",
+            "tool": tool,
+            "args": args,
+            "summary": chat_bridge.engine_approvals.confirmation_summary(tool, args),
+        }
+    return {
+        **PAUSED_ORDER,
+        "requirements": [
+            {
+                "id": "req-save",
+                "tool_call_id": "call-save",
+                "tool_name": tool,
+                "args": args,
+                "missing": [],
+                "kind": "confirmation",
+            }
+        ],
+    }
+
+
+class TestSavesAreApprovedOnThePage:
+    @pytest.mark.parametrize("engine", [False, True], ids=["api", "engine"])
+    @pytest.mark.parametrize(("tool", "args", "summary"), SAVES, ids=[tool for tool, *_ in SAVES])
+    def test_a_save_is_never_approved_from_the_app_and_can_be_denied(
+        self,
+        bridge: Any,
+        monkeypatch: pytest.MonkeyPatch,
+        engine: bool,
+        tool: str,
+        args: dict[str, Any],
+        summary: str,
+    ) -> None:
+        paired()
+        answered: list[tuple[str, bool]] = []
+        monkeypatch.setattr(
+            chat_bridge.engine_approvals,
+            "answer",
+            lambda _run, request_id, *, user_id, allow: answered.append((request_id, allow)),
+        )
+        frame = saving(tool, args, engine=engine)
+        app = Messages()
+
+        chat_bridge.offer(frame, chat_bridge.Turn(USER, 7, True), app)
+
+        ((text, token, can_approve),) = app.asked
+        assert text == chat_bridge.READ_CODE.format(what=summary)
+        assert not can_approve
+        assert chat_bridge.decide(link(), token, True, Messages()) == chat_bridge.ENDED
+        assert answered == [] and bridge.resumed == []
+
+        assert chat_bridge.decide(link(), offered(frame), False, Messages()) == chat_bridge.DENIED
+        if engine:
+            assert answered == [("req-save", False)]
+        else:
+            ((_user, _chat, resume, _trading),) = bridge.resumed
+            assert resume.approved is False and resume.calls == (("call-save", tool),)
+
+    def test_an_api_turn_s_routine_code_is_approved_on_the_page_only(self, bridge: Any) -> None:
+        paired()
+        frame = {
+            **PAUSED_ORDER,
+            "requirements": [
+                {
+                    "id": "req-code",
+                    "tool_call_id": "call-code",
+                    "tool_name": "routine_code",
+                    "args": ENGINE_CODE["args"],
+                    "missing": [],
+                }
+            ],
+        }
+        app = Messages()
+
+        chat_bridge.offer(frame, chat_bridge.Turn(USER, 7, True), app)
+
+        ((text, _token, can_approve),) = app.asked
+        assert text == chat_bridge.READ_CODE.format(
+            what=f"{chat_bridge.SAVES_CODE}: Close report.\n{NEW_CODE_ORDERS}"
+        )
+        assert not can_approve
+
+    def test_an_api_turn_s_call_the_app_has_no_line_for_is_not_approved_here(
+        self, bridge: Any
+    ) -> None:
+        paired()
+        frame = {
+            **PAUSED_ORDER,
+            "requirements": [
+                {
+                    "id": "req-other",
+                    "tool_call_id": "call-other",
+                    "tool_name": "routine_delete_all",
+                    "args": {"everything": True},
+                    "missing": [],
+                }
+            ],
+        }
+        app = Messages()
+
+        chat_bridge.offer(frame, chat_bridge.Turn(USER, 7, True), app)
+
+        ((text, _token, can_approve),) = app.asked
+        assert text == chat_bridge.TOO_LONG.format(what="Run routine_delete_all.")
+        assert not can_approve
+
+    def test_an_api_turn_s_order_is_still_approved_from_the_app(self, bridge: Any) -> None:
+        paired()
+        app = Messages()
+
+        chat_bridge.offer(PAUSED_ORDER, chat_bridge.Turn(USER, 7, True), app)
+
+        ((_text, _token, can_approve),) = app.asked
+        assert can_approve
 
 
 class TestHeldCalls:
