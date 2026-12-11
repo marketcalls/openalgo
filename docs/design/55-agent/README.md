@@ -3890,8 +3890,11 @@ A routine's `kind`, set when it is made, is `ai`, `code` or `check`
 other two run Python or read a page on the clock's tick, on the shared
 executor pool `agent-routine-code` (two at once: the background run queue's
 code slots, each held until its job ends), never on the clock's own thread. A
-check that wakes its bot takes an AI slot for that turn; with none free its
-run gives its time back, and the time counts toward its wait.
+check that wakes its bot takes an AI slot for that turn. With none free, the
+check does not run again: its run gives its time back and waits in the queue
+for an AI slot with what the check found, and the turn starts with those
+findings when one frees; past the queue's wait bound it is skipped like any
+run. Run now's check that finds no AI slot free is recorded skipped with why.
 
 - **Code** runs the routine's Python on its schedule, webhook or event, with no
   model. What it prints (the first 4,000 characters) is the run's result: a
@@ -3928,8 +3931,9 @@ run gives its time back, and the time counts toward its wait.
   20,000 characters of text in `check_state`. The first read is a baseline and
   wakes nobody; the same hash wakes nobody; a new one wakes the bot with a
   unified diff of the lines that changed, up to 4,000 characters. The new
-  state is kept on the first read and once the woken run has started, so a
-  change seen while every stream was busy is seen again. A page that cannot be
+  state is kept on the first read and once the woken run has started or
+  failed, so a change whose run was skipped while it waited for a slot is
+  seen again. A page that cannot be
   read fails the run with why. The address must be one the trader typed: on
   the page, or in the chat's messages when a bot makes it. Changing the
   address forgets the state.

@@ -9,8 +9,8 @@ first; what finds no free slot stays due for a later tick. A webhook call or an
 event that records a routine run rings the bell, so that run starts at once
 rather than on the next tick, and so does a background run that ends while
 others wait. The clock also wakes when the spacing between starts lets the next
-one go. Each tick also starts the safety Test of an engine
-whose program changed since it passed (``services.agent.engines.retest``). At
+one go. What it offers includes the safety Test of an engine whose program
+changed since it passed (``services.agent.engines.retest``). At
 start it also listens for order updates and the events routines wait on, and
 settles the watches on orders that ended while OpenAlgo was not running.
 """
@@ -64,13 +64,13 @@ def tick(
         except Exception:
             logger.exception("The agent clock's tick failed")
     try:
+        due.extend(engine_retest.due_work(now))
+    except Exception:
+        logger.exception("The agent clock's engine check failed")
+    try:
         run_queue.start_due(due, now)
     except Exception:
         logger.exception("The agent clock could not start the runs that came due")
-    try:
-        engine_retest.check()
-    except Exception:
-        logger.exception("The agent clock's engine check failed")
 
 
 def start(app: Flask, start_turn: TurnStarter, engine_of: run_queue.EngineOf | None = None) -> bool:

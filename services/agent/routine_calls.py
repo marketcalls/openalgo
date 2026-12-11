@@ -500,20 +500,26 @@ def _settled_now(waiting: agent_db.WaitingRun, now: datetime) -> bool:
 
 
 def _start(
-    waiting: agent_db.WaitingRun, start_turn: TurnStarter, now: datetime, slot: run_queue.Slot
+    waiting: agent_db.WaitingRun,
+    start_turn: TurnStarter,
+    now: datetime,
+    slot: run_queue.Slot,
+    woken: object | None,
 ) -> bool:
     if not agent_db.take_waiting_run(waiting.id):
         return False
-    return routines.start(_run_of(waiting), start_turn, now, slot).started
+    return routines.start(_run_of(waiting), start_turn, now, slot, woken).started
 
 
 def _work(waiting: agent_db.WaitingRun, start_turn: TurnStarter, now: datetime) -> run_queue.Work:
+    work_key = run_queue.key(run_queue.RUN, waiting.id)
+    woken = run_queue.carried(work_key, waiting.scheduled_for)
     return run_queue.Work(
-        key=run_queue.key(run_queue.RUN, waiting.id),
+        key=work_key,
         due=waiting.scheduled_for,
-        lane=routines.lane(waiting.kind),
+        lane=routines.lane(waiting.kind, woken),
         owner=run_queue.Owner(waiting.user_id, waiting.bot_id),
-        start=lambda slot: _start(waiting, start_turn, now, slot),
+        start=lambda slot: _start(waiting, start_turn, now, slot, woken),
         skip=lambda _when, reason: _skip_run(waiting, reason),
         routine_id=waiting.routine_id,
     )

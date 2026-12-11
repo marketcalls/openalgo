@@ -13,6 +13,7 @@ import json
 import threading
 import time
 from collections.abc import Callable
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -32,17 +33,21 @@ from agent_engines_harness import (
 import blueprints.agent as agent_routes
 from database import agent_db, agent_engines_db
 from limiter import limiter
-from services.agent import clock, inbox
+from services.agent import clock, inbox, run_queue
 from services.agent import settings as agent_settings
 from services.agent import stream as agent_stream
 from services.agent.engines import bridge_host, confinement, discovery, retest
 from services.agent.engines import run as engine_run
+from services.agent.engines.turn import TurnRequest
 from services.agent.tools import agno_available
 from services.agent.unattended import TurnStart
 from utils import stream_registry
 
 requires_agno = pytest.mark.skipif(not agno_available(), reason="the agno package is not installed")
-pytestmark = [pytest.mark.usefixtures("rollover_half_a_day_away"), requires_agno]
+pytestmark = [
+    pytest.mark.usefixtures("rollover_half_a_day_away", "background_starts_not_spaced"),
+    requires_agno,
+]
 
 USER = "engine-retest-tests"
 KIND = "claude_code"
@@ -460,17 +465,19 @@ def never_starts(*_args: Any) -> TurnStart:
     raise AssertionError("no turn is due")
 
 
-def test_every_clock_tick_checks_the_engines(monkeypatch):
-    checked: list[bool] = []
+def test_every_clock_tick_offers_the_tests_due_with_the_rest_of_its_work(monkeypatch):
+    routine_due, test_due = object(), object()
+    offered: list[list[Any]] = []
     monkeypatch.setattr(clock.watches, "check", lambda *_a: None)
     monkeypatch.setattr(clock.routine_calls, "due_work", lambda *_a: [])
     monkeypatch.setattr(clock.check_backs, "due_work", lambda *_a: [])
-    monkeypatch.setattr(clock.routines, "due_work", lambda *_a: [])
-    monkeypatch.setattr(clock.engine_retest, "check", lambda: checked.append(True))
+    monkeypatch.setattr(clock.routines, "due_work", lambda *_a: [routine_due])
+    monkeypatch.setattr(clock.engine_retest, "due_work", lambda *_a: [test_due])
+    monkeypatch.setattr(clock.run_queue, "start_due", lambda due, _now: offered.append(due))
 
     clock.tick(never_starts)
 
-    assert checked == [True]
+    assert offered == [[routine_due, test_due]]
 
 
 def test_with_no_account_to_run_it_for_nothing_is_tested(client, engines, ready, monkeypatch):
@@ -633,11 +640,10 @@ def test_an_engine_line_is_reported_from_the_safety_test_not_a_bot(engines, read
 
 
 def test_a_chat_while_the_test_cannot_start_yet_waits_and_keeps_the_engine_confined(
-    client, engines, ready, monkeypatch
+    client, engines, ready
 ):
     update(engines.home)
-    slots = engine_run.MAX_ENGINE_PROCESSES
-    monkeypatch.setattr(engine_run, "MAX_ENGINE_PROCESSES", 0)
+    [routine_turn] = background_slots_taken(KIND)
 
     status, text = send(client, ready["id"])
 
@@ -646,7 +652,7 @@ def test_a_chat_while_the_test_cannot_start_yet_waits_and_keeps_the_engine_confi
     assert not retest.running(KIND)
     assert saved()["confinement"] == "confined"
 
-    monkeypatch.setattr(engine_run, "MAX_ENGINE_PROCESSES", slots)
+    routine_turn.release()
     assert retest.check() == KIND
     finished()
     assert saved()["confined_fingerprint"] == confinement.current_fingerprint(KIND)
@@ -660,3 +666,94 @@ def test_an_engine_discovery_does_not_know_holds_no_other_back(engines, ready):
     assert retest.check() == KIND
     finished()
     assert saved()["confined_fingerprint"] == confinement.current_fingerprint(KIND)
+
+
+def background_slots_taken(engine: str | None) -> list[run_queue.Slot]:
+    """Routines' turns holding background AI slots: one on ``engine``, or every slot on API models."""
+    count = 1 if engine is not None else run_queue.MAX_AI_TURNS
+    slots = [
+        run_queue.claim(run_queue.Lane.AI, run_queue.Owner(USER), engine) for _ in range(count)
+    ]
+    assert all(slot is not None for slot in slots)
+    return [slot for slot in slots if slot is not None]
+
+
+@pytest.mark.parametrize("engine", [KIND, None], ids=["a-turn-on-the-engine", "api-turns"])
+def test_the_test_waits_for_a_free_background_slot_like_a_routine_s_turn(engines, ready, engine):
+    update(engines.home)
+    taken = background_slots_taken(engine)
+
+    assert retest.check() is None
+    assert run_queue.status()["queued"]["ai"] == 1
+    assert not retest.running(KIND)
+    assert turn_dumps(engines.home) == []
+
+    taken[0].release()
+    assert retest.check() == KIND
+    assert run_queue.status()["queued"]["ai"] == 0
+    finished()
+    assert saved()["confined_fingerprint"] == confinement.current_fingerprint(KIND)
+    for slot in taken:
+        slot.release()
+
+
+def test_the_test_keeps_its_place_however_long_it_waits(engines, ready):
+    update(engines.home)
+    taken = background_slots_taken(None)
+    now = datetime(2026, 12, 7, 4, 30)
+
+    assert retest.check(now) is None
+    assert retest.check(now + run_queue.MAX_WAIT + timedelta(minutes=1)) is None
+
+    assert run_queue.status()["queued"]["ai"] == 1
+    taken[0].release()
+    assert retest.check(now + 2 * run_queue.MAX_WAIT) == KIND
+    finished()
+    for slot in taken:
+        slot.release()
+
+
+def trader_engine_turns(monkeypatch) -> list[Any]:
+    """Every engine slot the trader has, taken by chats on another engine; nothing is spawned."""
+    real_program = engine_run._program
+    monkeypatch.setattr(
+        engine_run,
+        "_program",
+        lambda spec: ("engine",) if spec.kind == "codex" else real_program(spec),
+    )
+    return [
+        engine_run.claim_turn(
+            TurnRequest(
+                engine_kind="codex", conversation_id=f"chat-{n}", message="hi", system_prompt="S"
+            )
+        )
+        for n in range(engine_run.MAX_ENGINE_PROCESSES)
+    ]
+
+
+def test_the_test_runs_while_the_trader_s_engine_slots_are_all_taken(engines, ready, monkeypatch):
+    update(engines.home)
+    chats = trader_engine_turns(monkeypatch)
+
+    assert retest.check() == KIND
+    finished()
+
+    assert saved()["confined_fingerprint"] == confinement.current_fingerprint(KIND)
+    for chat in chats:
+        chat.abandon()
+
+
+def test_the_test_never_takes_a_trader_s_engine_slot(engines, ready, monkeypatch):
+    monkeypatch.setattr(confinement, "TEST_LIMIT_S", 3.0)
+    update(engines.home, turn="test-hang")
+    assert retest.check() == KIND
+    assert wait_until(lambda: len(turn_dumps(engines.home)) == 1, 30)
+
+    tests = [run for run in engine_run.running() if run.spec.kind == KIND]
+    chats = trader_engine_turns(monkeypatch)
+
+    assert [run.request.background for run in tests] == [True]
+    assert all(isinstance(chat, engine_run.EngineRun) for chat in chats), chats
+    for chat in chats:
+        chat.abandon()
+    finished()

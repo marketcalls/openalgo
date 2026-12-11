@@ -11,14 +11,19 @@ fix, live in [docs/releases](releases/).
 ### Agent: routines, check-backs and watches wait their turn, and never crowd out your chats
 
 - **A few at a time.** Runs the agent starts on its own (routines, check-backs,
-  fired watches, webhook and event runs) now take turns: at most 2 AI runs at
-  once, 1 per engine, and 2 routines running their code. Twenty routines due
+  fired watches, webhook and event runs, an engine's safety test after an
+  update) now take turns: at most 2 AI runs at once, 1 per engine, and 2
+  routines running their code. Twenty routines due
   at 09:20 start a few seconds apart as runs finish, earliest first, instead
   of all at once, so OpenAlgo never starts an unbounded number of threads or
   processes for them.
+- **A check runs once.** A check routine that finds something while every AI
+  slot is busy keeps what it found and wakes the bot with it when a slot
+  frees, instead of running its check again on every tick.
 - **Your chats come first.** A routine never takes the place of your own chat,
   on an API model or an engine: chats keep their own slots and never wait
-  behind routines.
+  behind routines, and the safety test OpenAlgo runs after an engine updates
+  never takes one of your engine slots.
 - **You can see the wait.** A routine waiting for a slot shows "Waiting for a
   free slot (N ahead)". A run that waits 10 minutes, or until its routine's
   next time, is skipped with "it waited too long behind other runs" rather than

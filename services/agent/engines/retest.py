@@ -13,15 +13,20 @@ chats and saved ``confined``; it is not kept off after using its own tools; the
 program discovery found for it is installed, current and signed in, and
 fingerprints differently from the one that passed; and no Test of that
 fingerprint has run in this process. It is tested only while no turn or Test of
-that engine runs and an engine slot is free, and one engine at a time. A Test
-refused twice in a row for the same program waits :data:`REFUSED_RETRY_S`.
+that engine runs, and one engine at a time. A Test refused twice in a row for
+the same program waits :data:`REFUSED_RETRY_S`.
 
-The agent clock checks on every tick, which also reads what the last discovery
-refresh found, and starts discovery's first check when it has none. A chat
-refused for the change checks at once and is told to wait for the Test. Only
-once those checks find the engine due and free does discovery look again,
-without a new search, before the Test runs, so the fingerprint it saves holds
-the new version.
+The Test is an engine turn the server starts on its own, so it runs in one of
+the background run queue's engine slots (``run_queue``) and never in one of
+the trader's: the agent clock offers it on every tick with the rest of what is
+due, and it waits its turn like a routine's run on that engine, keeping its
+place in line however long it waits, since the engine answers no chat until
+it runs. Each tick also reads what the last discovery refresh found, and starts
+discovery's first check when it has none. A chat refused for the change starts
+the Test at once when a background engine slot is free, as Run now does, and
+is told to wait for it otherwise. Only once the engine is due and free does
+discovery look again, without a new search, before the Test runs, so the
+fingerprint it saves holds the new version.
 
 How it ends:
 
@@ -41,6 +46,7 @@ from __future__ import annotations
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -48,7 +54,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from database import agent_db, agent_engines_db
 from database.auth_db import get_api_key_for_tradingview
 from database.user_db import find_user_by_username
-from services.agent import events, inbox
+from services.agent import events, inbox, run_queue
 from services.agent import settings as agent_settings
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import confinement, discovery
@@ -111,6 +117,8 @@ _running: str | None = None
 _attempted: dict[str, str] = {}
 _refused: dict[str, _Refused] = {}
 _outcomes: dict[str, Outcome] = {}
+#: When each engine's Test first came due for the program it is due for, its place in line.
+_due_since: dict[str, tuple[str, datetime]] = {}
 _first_check_asked = False
 
 
@@ -144,31 +152,76 @@ def reset_state() -> None:
         _attempted.clear()
         _refused.clear()
         _outcomes.clear()
+        _due_since.clear()
 
 
-def check() -> str | None:
-    """Start the automatic Test of an engine that is due and free.
+def due_work(now_utc: datetime | None = None) -> list[run_queue.Work]:
+    """Each engine's automatic Test that is due, as work for the background run queue.
 
-    The agent clock calls it on every tick. An engine discovery has not checked
-    yet is skipped, and discovery's first check is started for it, once in the
-    life of the process.
+    The agent clock offers it on every tick with the rest of what is due. An
+    engine discovery has not checked yet is skipped, and discovery's first
+    check is started for it, once in the life of the process.
+    """
+    return _works(now_utc or _utcnow(), [])
+
+
+def check(now_utc: datetime | None = None) -> str | None:
+    """Offer the automatic Tests that are due to the background run queue, and nothing else.
 
     Returns:
         The kind whose Test started, or None.
     """
+    now = now_utc or _utcnow()
+    started: list[str] = []
+    run_queue.start_due(_works(now, started), now, {run_queue.RETEST})
+    return started[0] if started else None
+
+
+def _utcnow() -> datetime:
+    return datetime.now(UTC).replace(tzinfo=None)
+
+
+def _works(now: datetime, started: list[str]) -> list[run_queue.Work]:
+    """The Tests that are due, each adding its engine to ``started`` when it starts."""
     if not agent_settings.retests_engines_after_update():
-        return None
+        return []
     saved = agent_db.engine_settings()
     if not saved:
-        return None
+        return []
     passed = {kind: str(row["confined_fingerprint"]) for kind, row in saved.items() if _passed(row)}
     if any(discovery.current_state(kind) is None for kind in passed):
         _ask_first_check(saved)
+    works = []
     for kind, fingerprint in passed.items():
         due = _due(kind, fingerprint)
-        if due is not None and _start(due):
-            return kind
-    return None
+        if due is not None:
+            works.append(_work(due, now, started))
+    return works
+
+
+def _work(due: _Due, now: datetime, started: list[str]) -> run_queue.Work:
+    kind = due.spec.kind
+    with _lock:
+        since = _due_since.get(kind)
+        if since is None or since[0] != due.fingerprint:
+            since = _due_since[kind] = (due.fingerprint, now)
+
+    def start(slot: run_queue.Slot) -> bool:
+        if not _start(due, slot):
+            return False
+        started.append(kind)
+        return True
+
+    return run_queue.Work(
+        key=run_queue.key(run_queue.RETEST, kind),
+        due=since[1],
+        lane=run_queue.Lane.AI,
+        owner=run_queue.Owner(due.owner),
+        start=start,
+        skip=lambda _when, _reason: None,
+        engine=kind,
+        goes_stale=False,
+    )
 
 
 def _ask_first_check(saved: Mapping[str, Mapping[str, Any]]) -> None:
@@ -195,9 +248,20 @@ def after_change(spec: EngineSpec, switch: agent_engines_db.EngineSwitch) -> str
     due = _due(spec.kind, str(switch.confined_fingerprint))
     if due is None:
         return None
-    if _start(due):
+    if _start_now(due):
         return confinement.retesting_sentence(spec.title)
     return confinement.retest_waits_sentence(spec.title)
+
+
+def _start_now(due: _Due) -> bool:
+    """Start the Test in a free background engine slot, ahead of the runs waiting for one."""
+    slot = run_queue.claim(run_queue.Lane.AI, run_queue.Owner(due.owner), due.spec.kind)
+    if slot is None:
+        return False
+    try:
+        return _start(due, slot)
+    finally:
+        slot.done_starting()
 
 
 def _passed(row: Mapping[str, Any]) -> bool:
@@ -260,18 +324,15 @@ def _owner() -> tuple[str, str] | None:
 
 
 def _free(kind: str) -> bool:
-    """Whether the Test would compete with nothing: no turn or Test of ``kind`` runs,
-    and an engine slot is free."""
-    runs = engine_run.running()
-    return (
-        not confinement.testing(kind)
-        and all(run.spec.kind != kind for run in runs)
-        and len(runs) < engine_run.MAX_ENGINE_PROCESSES
+    """Whether the Test would compete with no turn or Test of ``kind``."""
+    return not confinement.testing(kind) and all(
+        run.spec.kind != kind for run in engine_run.running()
     )
 
 
-def _start(due: _Due) -> bool:
-    """Claim the one automatic Test for ``due`` and run it on its own thread.
+def _start(due: _Due, slot: run_queue.Slot) -> bool:
+    """Claim the one automatic Test for ``due`` and run it on its own thread, holding ``slot``
+    until it ends.
 
     Returns:
         False when the engine is busy or another engine's Test holds the claim.
@@ -284,9 +345,11 @@ def _start(due: _Due) -> bool:
         if _running is not None:
             return False
         _running = kind
+    slot.keep()
     try:
-        spawn_background(lambda: _job(due.spec), f"engine-retest-{kind}")
+        spawn_background(lambda: _job(due.spec, slot), f"engine-retest-{kind}")
     except BaseException:
+        slot.release()
         _release(kind, None)
         raise
     events.engines_checked()
@@ -302,7 +365,7 @@ def _release(kind: str, outcome: Outcome | None) -> None:
             _outcomes[kind] = outcome
 
 
-def _job(spec: EngineSpec) -> None:
+def _job(spec: EngineSpec, slot: run_queue.Slot) -> None:
     outcome = None
     try:
         with session_cleanup():
@@ -310,6 +373,7 @@ def _job(spec: EngineSpec) -> None:
     except Exception:
         logger.exception(f"The safety test of {spec.title} after its update did not finish")
     finally:
+        slot.release()
         _release(spec.kind, outcome)
         events.engines_checked()
 

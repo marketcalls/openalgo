@@ -15,9 +15,12 @@ minute never holds up the clock's other work.
 - A check runs its Python, or reads its page (``routine_pages``). One that
   finds nothing is recorded quietly; one that finds something wakes the bot
   with the task and the findings, as a turn of the routine that the daily
-  limit counts, in an AI slot of its own. A page's new text is kept once the
-  woken turn starts or fails, so a turn put off for want of a slot sees the
-  same change on the next tick.
+  limit counts, in an AI slot of its own. With no AI slot free, or the turn
+  refused as busy, the check does not run again: what it found waits with its
+  run in the queue (:class:`Woken`) and is handed to the turn when a slot
+  frees, unless the run waits too long and is skipped. A page's new text is
+  kept once the woken turn starts or fails, so a run skipped meanwhile leaves
+  the change for the next one.
 
 SECURITY: what a script printed may be text it read from anywhere, so it is
 stored as the routine's outside text (``wrap_outside_event``) on the run's
@@ -38,7 +41,7 @@ import json
 import threading
 from collections.abc import Callable
 from contextlib import nullcontext
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -79,6 +82,21 @@ NOTHING_SAID = "(the check said nothing more)"
 _stop_registered = threading.Event()
 
 
+@dataclass(frozen=True)
+class Woken:
+    """What a check found, kept with its run while the turn it wakes waits for an AI slot.
+
+    Attributes:
+        found: What the check said, for the turn's opening.
+        report: The check's output, errors and time, for the run's row.
+        page: For a page check, ``(url, state)`` to keep once the turn starts or fails.
+    """
+
+    found: str
+    report: agent_db.RunReport
+    page: tuple[str, dict[str, Any]] | None = None
+
+
 def submit(work: Callable[..., None], *args: Any) -> None:
     """Hand ``work`` to the shared pool."""
     get_executor(POOL, RUNNING_AT_ONCE).submit(work, *args)
@@ -104,9 +122,16 @@ def _stop_with_openalgo() -> None:
 
 
 def start(
-    run: routines.Run, start_turn: TurnStarter, now: datetime, slot: run_queue.Slot
+    run: routines.Run,
+    start_turn: TurnStarter,
+    now: datetime,
+    slot: run_queue.Slot,
+    woken: object | None = None,
 ) -> TurnStart:
-    """Start a code run or a check on the shared pool, holding ``slot`` until it ends."""
+    """Start a code run or a check on the shared pool, holding ``slot`` until it ends; or,
+    for a check that already found something (``woken``), the turn it wakes, in ``slot``."""
+    if isinstance(woken, Woken):
+        return start_woken(run, woken, start_turn, now, slot)
     _stop_with_openalgo()
     app = app_ctx.app if has_app_context() else None
     slot.keep()
@@ -184,7 +209,7 @@ def _check(
     if not said.wakes:
         _quiet(run, FOUND_NOTHING, report, now)
         return
-    _wake(run, start_turn, now, said.context, report)
+    _wake(run, start_turn, now, Woken(said.context, report))
 
 
 def _page(
@@ -202,9 +227,8 @@ def _page(
         _quiet(run, reading.outcome, agent_db.RunReport(), now)
         return
     findings = routine_pages.findings(url, reading, held.check_state.get("at", ""))
-    woke = _wake(run, start_turn, now, findings, agent_db.RunReport(output=reading.diff))
-    if not woke.busy:
-        agent_db.save_check_state(run.routine_id, url, reading.state)
+    woken = Woken(findings, agent_db.RunReport(output=reading.diff), (url, dict(reading.state)))
+    _wake(run, start_turn, now, woken)
 
 
 def _execute(
@@ -305,33 +329,64 @@ def _deliver(run: routines.Run, text: str) -> int | None:
     return int(chat["id"])
 
 
-def _wake(
+def _wake(run: routines.Run, start_turn: TurnStarter, now: datetime, woken: Woken) -> TurnStart:
+    """Start the bot's turn a check woke, in an AI slot of its own.
+
+    With none free, the run gives its time back and waits in the queue with
+    ``woken``; Run now's run is recorded skipped with why, as nothing offers
+    it again.
+    """
+    slot = run_queue.claim(run_queue.Lane.AI, run_queue.Owner(run.user_id, run.bot_id))
+    if slot is None:
+        reason = run_queue.full_sentence(run_queue.Lane.AI)
+        if run.source == "manual":
+            agent_db.settle_routine_run(
+                run.id,
+                run.routine_id,
+                "skipped",
+                outcome=reason,
+                started_at=now,
+                report=woken.report,
+            )
+            routines.settled(run)
+        else:
+            _give_back(run)
+            _wait_with(run, woken, now)
+        return TurnStart(busy=True, reason=reason)
+    try:
+        return start_woken(run, woken, start_turn, now, slot)
+    finally:
+        slot.done_starting()
+
+
+def start_woken(
     run: routines.Run,
+    woken: Woken,
     start_turn: TurnStarter,
     now: datetime,
-    found: str,
-    report: agent_db.RunReport,
+    slot: run_queue.Slot,
 ) -> TurnStart:
-    """Start the bot's turn with the task and what the check found; its orders wait for the trader.
-
-    The turn takes an AI slot of its own. With none free, the run gives its
-    time back as a busy start does, and the queue counts the time it waits.
-    """
+    """Start the bot's turn with the task and what the check found, in ``slot``; its orders
+    wait for the trader. A turn refused as busy waits in the queue with ``woken``."""
+    agent_db.wake_routine_run(run.id, woken.report)
     opening = (
         routines.opening(run.name, run.task, run.scheduled_for, now)
         + "\n\n"
-        + wrap_outside_event("check", found or NOTHING_SAID, routine=run.name)
+        + wrap_outside_event("check", woken.found or NOTHING_SAID, routine=run.name)
     )
-    agent_db.wake_routine_run(run.id, report)
-    slot = run_queue.claim(run_queue.Lane.AI, run_queue.Owner(run.user_id, run.bot_id))
-    if slot is None:
-        _give_back(run)
-        run_queue.held_back(_key(run), run.scheduled_for, run_queue.Lane.CODE, run.routine_id)
-        return TurnStart(busy=True, reason=run_queue.full_sentence(run_queue.Lane.AI))
-    try:
-        return routines.start_run(replace(run, opening=opening), slot.starter(start_turn), now)
-    finally:
-        slot.done_starting()
+    outcome = routines.start_run(replace(run, opening=opening), slot.starter(start_turn), now)
+    if outcome.busy:
+        if run.source != "manual":
+            _wait_with(run, woken, now)
+    elif woken.page is not None:
+        agent_db.save_check_state(run.routine_id, *woken.page)
+    return outcome
+
+
+def _wait_with(run: routines.Run, woken: Woken, now: datetime) -> None:
+    run_queue.held_back(
+        _key(run), run.scheduled_for, run_queue.Lane.AI, run.routine_id, now, carried=woken
+    )
 
 
 def _key(run: routines.Run) -> str:

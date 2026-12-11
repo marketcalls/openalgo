@@ -1,8 +1,8 @@
 """Where the agent's background runs wait for a free slot, and the slots they run in.
 
 Every run the server starts on its own waits here: a routine's run of any
-kind, a check-back, a fired watch's turn, a webhook's or an event's run, and
-Run now. However OpenAlgo runs (eventlet, gthread or the development server),
+kind, a check-back, a fired watch's turn, a webhook's or an event's run, Run
+now, and the safety Test of an engine whose program changed. However OpenAlgo runs (eventlet, gthread or the development server),
 no more than these run at once:
 
 - :data:`MAX_AI_TURNS` AI turns, an API model's and an engine's together;
@@ -16,13 +16,15 @@ the stream slots of ``blueprints.agent`` and the engine slots of
 ``engines.run``, which count only the trader's own turns.
 
 The queue is the database. On each tick the clock reads what has come due
-(``routines``, ``check_backs``, ``routine_calls``) and offers it here, earliest
-first. What finds no free slot is left as it is, still due, and offered again
+(``routines``, ``check_backs``, ``routine_calls``, ``engines.retest``) and
+offers it here, earliest first. What finds no free slot is left as it is, still due, and offered again
 on the next tick, so a restart loses none of it, and the compare-and-set
 claims that start a run still start each one once. Only how long each has
-waited, and where it stands, is kept in memory. A run that waits
-:data:`MAX_WAIT` for a slot, or whose routine's next time comes while it
-waits, is recorded skipped with :data:`WAITED_TOO_LONG`, never run late.
+waited, where it stands, and what a check that found something carries to the
+turn it wakes, is kept in memory. A run that waits :data:`MAX_WAIT` for a
+slot, or whose routine's next time comes while it waits, is recorded skipped
+with :data:`WAITED_TOO_LONG`, never run late; an engine's safety Test keeps its
+place instead.
 Starts are at least :data:`START_SPACING` apart, so runs due in the same
 minute do not reach the broker and the model in the same second.
 
@@ -61,7 +63,8 @@ WAITED_TOO_LONG = "Skipped: it waited too long behind other runs."
 ROUTINE = "routine"
 RUN = "run"
 CHECK_BACK = "check_back"
-SOURCES = frozenset({ROUTINE, RUN, CHECK_BACK})
+RETEST = "engine_retest"
+SOURCES = frozenset({ROUTINE, RUN, CHECK_BACK, RETEST})
 
 
 class Lane(StrEnum):
@@ -107,6 +110,11 @@ class Work:
             run, which replaces the one that waited, as a scheduled
             routine's next time does; otherwise it is the same run put off,
             as a check-back is while its chat answers, and waits afresh.
+        engine: The engine its turn runs on when that is not its owner's
+            bot's, as an engine's safety Test.
+        goes_stale: Whether it is skipped once it has waited :data:`MAX_WAIT`;
+            an engine's safety Test is not, as nothing it does depends on
+            when it runs and the engine answers no chat until it has.
     """
 
     key: str
@@ -117,10 +125,12 @@ class Work:
     skip: Callable[[datetime, str], None]
     routine_id: int | None = None
     newer_due_replaces: bool = False
+    engine: str | None = None
+    goes_stale: bool = True
 
 
-def key(source: str, ident: int) -> str:
-    """The key of a routine's scheduled time, a waiting run or a check-back."""
+def key(source: str, ident: int | str) -> str:
+    """The key of a routine's scheduled time, a waiting run, a check-back or an engine's Test."""
     return f"{source}:{ident}"
 
 
@@ -198,13 +208,13 @@ class _Waiting:
     routine_id: int | None
     ahead: int = 0
     for_slot: bool = True
+    carried: object | None = None
 
 
 @dataclass
 class _State:
     running: dict[int, Slot] = field(default_factory=dict)
     waiting: dict[str, _Waiting] = field(default_factory=dict)
-    held: dict[str, tuple[datetime, datetime]] = field(default_factory=dict)
     last_start: datetime | None = None
     told_full: bool = False
     listening: bool = False
@@ -250,13 +260,15 @@ def _lane_has_room(lane: Lane) -> bool:
         return _room(lane, None)
 
 
-def _take(lane: Lane, owner: Owner) -> Slot | None:
-    """A slot of ``lane`` for ``owner``'s run, or None when none is free.
+def _take(lane: Lane, owner: Owner, engine: str | None = None) -> Slot | None:
+    """A slot of ``lane`` for ``owner``'s run, on ``engine`` when given, or None when none is free.
 
-    The engine is read outside the lock, only when the lane has room, and
-    the room is checked again with it under the lock that takes the slot.
+    Without ``engine``, the owner's is read outside the lock, only when the
+    lane has room, and the room is checked again with it under the lock that
+    takes the slot.
     """
-    engine = _engine(owner) if lane is Lane.AI and _lane_has_room(lane) else None
+    if engine is None and lane is Lane.AI and _lane_has_room(lane):
+        engine = _engine(owner)
     with _lock:
         if not _room(lane, engine):
             return None
@@ -265,12 +277,12 @@ def _take(lane: Lane, owner: Owner) -> Slot | None:
         return slot
 
 
-def claim(lane: Lane, owner: Owner) -> Slot | None:
+def claim(lane: Lane, owner: Owner, engine: str | None = None) -> Slot | None:
     """A slot for a run started outside the clock's order, as Run now's; None when none is free.
 
     The caller calls :meth:`Slot.done_starting` once it has tried to start.
     """
-    slot = _take(lane, owner)
+    slot = _take(lane, owner, engine)
     if slot is not None:
         now = _utcnow()
         with _lock:
@@ -288,18 +300,31 @@ def full_sentence(lane: Lane) -> str:
     return f"{MAX_AI_TURNS} background runs are already answering. Run it again when one finishes."
 
 
-def held_back(work_key: str, due: datetime, lane: Lane, routine_id: int | None) -> None:
-    """Note that a started run found no slot later on, as a check that woke the bot can.
+def held_back(
+    work_key: str,
+    due: datetime,
+    lane: Lane,
+    routine_id: int | None,
+    now: datetime,
+    carried: object | None = None,
+) -> None:
+    """Note that a started run waits again, for a slot of ``lane``, with ``carried`` for its
+    next start, as a check that found something waits for an AI slot to wake its bot.
 
-    Its wait counts from the first time its due time was held back, however
-    often it starts again meanwhile, so it reaches :data:`MAX_WAIT` like any.
+    It waits in line like any run, from ``now``, and :func:`carried` gives back
+    ``carried`` while it waits for ``due``.
     """
-    now = _utcnow()
     with _lock:
-        first = _state.held.get(work_key)
-        since = first[1] if first is not None and first[0] == due else now
-        _state.held[work_key] = (due, since)
-        _state.waiting.setdefault(work_key, _Waiting(due, since, lane, routine_id))
+        before = _state.waiting.get(work_key)
+        since = before.since if before is not None and before.due == due else now
+        _state.waiting[work_key] = _Waiting(due, since, lane, routine_id, carried=carried)
+
+
+def carried(work_key: str, due: datetime) -> object | None:
+    """What a run waiting for ``due`` carries to its start (see :func:`held_back`), or None."""
+    with _lock:
+        waiting = _state.waiting.get(work_key)
+        return waiting.carried if waiting is not None and waiting.due == due else None
 
 
 def _spaced(now: datetime) -> bool:
@@ -341,9 +366,11 @@ def _waited_since(work: Work) -> datetime | None:
 
 def _attempt(work: Work, now: datetime) -> bool | None:
     """Start ``work`` in a free slot: whether it started, or None when no slot was free."""
-    slot = _take(work.lane, work.owner)
+    slot = _take(work.lane, work.owner, work.engine)
     if slot is None:
         return None
+    with _lock:
+        waited = _state.waiting.get(work.key)
     started = False
     try:
         started = work.start(slot)
@@ -357,7 +384,8 @@ def _attempt(work: Work, now: datetime) -> bool | None:
     if started:
         with _lock:
             _state.last_start = now
-            _state.waiting.pop(work.key, None)
+            if _state.waiting.get(work.key) is waited:
+                _state.waiting.pop(work.key, None)
     return started
 
 
@@ -385,7 +413,7 @@ def start_due(works: Iterable[Work], now: datetime, sources: Collection[str] = S
     for work in sorted(works, key=lambda work: (work.due, work.key)):
         offered.add(work.key)
         since = _waited_since(work)
-        if since is not None and now - since >= MAX_WAIT:
+        if work.goes_stale and since is not None and now - since >= MAX_WAIT:
             with _lock:
                 _state.waiting.pop(work.key, None)
             _skip(work, work.due)
@@ -413,8 +441,6 @@ def _keep_waiting(left: _Left, now: datetime, offered: set[str], sources: Collec
         gone = [k for k in _state.waiting if k.partition(":")[0] in sources and k not in offered]
         for work_key in gone:
             del _state.waiting[work_key]
-        for work_key in [k for k, (_due, since) in _state.held.items() if now - since > MAX_WAIT]:
-            del _state.held[work_key]
         for work in held:
             before = _state.waiting.get(work.key)
             _state.waiting[work.key] = _Waiting(
@@ -424,6 +450,7 @@ def _keep_waiting(left: _Left, now: datetime, offered: set[str], sources: Collec
                 work.routine_id,
                 ahead.get(work.lane, 0),
                 work.key not in spacing,
+                before.carried if before is not None else None,
             )
             ahead[work.lane] = ahead.get(work.lane, 0) + 1
         for_slot = sum(waiting.for_slot for waiting in _state.waiting.values())

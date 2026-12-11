@@ -1,8 +1,8 @@
 # 61. Agent background run queue
 
 The agent starts work on its own: routines (AI, code and check), check-backs,
-fired price and order watches, and the runs a webhook call or an OpenAlgo event
-asks for. This design puts every one of those starts behind one bounded queue,
+fired price and order watches, the runs a webhook call or an OpenAlgo event
+asks for, and the safety Test of an engine whose program changed. This design puts every one of those starts behind one bounded queue,
 so they can never start an unbounded number of threads and processes, and can
 never take the place of the trader's own chats.
 
@@ -71,10 +71,11 @@ most once.
 
 1. **One queue for every server-started run**
    (`services/agent/run_queue.py`): routines of every kind, check-backs, fired
-   watches, webhook and event runs, and Run now. The clock collects what is
-   due from its three sources (`routines.due_work`, `check_backs.due_work`,
-   `routine_calls.due_work`) and offers it to the queue in one pass, ordered by
-   due time.
+   watches, webhook and event runs, Run now, and an engine's safety Test after
+   an update. The clock collects what is due from its four sources
+   (`routines.due_work`, `check_backs.due_work`, `routine_calls.due_work`,
+   `engines.retest.due_work`) and offers it to the queue in one pass, ordered
+   by due time.
 2. **The database is the queue.** A run that finds no free slot is not claimed:
    it stays due exactly as it was (a scheduled time with no run row, a
    `waiting` call or event run, a `pending` check-back) and is offered again
@@ -144,8 +145,25 @@ processes, however many routines come due.
 - **A code run holds its slot until its job ends.** `routine_jobs.start` keeps
   the slot and its job frees it in a `finally`. The pool has `MAX_CODE_RUNS`
   workers. A check that finds something wakes the bot: that turn takes an AI
-  slot of its own; with none free the run gives its time back, as a busy
-  start did before, and the queue counts its wait.
+  slot of its own. With none free, or that turn refused as busy, the check
+  does not run again: the run gives its time back, and what the check found
+  (`routine_jobs.Woken`) waits with it in the queue (`run_queue.held_back`),
+  in the AI lane. On each tick the run is offered as a turn, not a check, and
+  when a slot frees it starts with the kept findings, its opening saying how
+  late it started. Its wait counts from when the check found something; past
+  `MAX_WAIT` it is skipped like any run, and a page check's new text is not
+  kept, so the next run sees the change. Run now's check that finds no AI
+  slot free is recorded skipped with why, as nothing offers it again.
+- **An engine's safety Test after an update is an engine turn the server
+  starts by itself.** `engines.retest` offers it as AI work on that engine, so
+  it takes a background engine slot (its process claim is a background one,
+  `TurnRequest.background`) and never one of the trader's. It waits in line
+  like a routine's turn on that engine, holds its slot until the Test ends,
+  and is never skipped for waiting: nothing it does depends on when it runs,
+  and the engine answers no chat until it has, so it keeps its place,
+  earliest first from when it came due. A chat refused for the changed
+  program starts it at once when a background engine slot is free, as Run
+  now does, and is told it waits otherwise.
 - **A freed slot rings the clock's bell** when anything waits, so the next run
   starts at once rather than on the next tick; a pass that left a run waiting
   only for the spacing has the clock tick again when the spacing ends.
@@ -189,7 +207,10 @@ Nothing about the queue is stored, because nothing needs to be. A run that
 waited is unclaimed in the database, so after a restart it is found due and
 runs once. A run that was `starting` when OpenAlgo stopped is failed at the
 next start, as before, because it may have started. A run's wait starts again
-from the restart; the late-run rules that apply to any run after a stop (the
+from zero after a restart: how long it had waited lived in memory, and this is
+accepted, since a stop already shows in the late-run rules. A check's kept
+findings are lost the same way, so its check runs again when its time is
+offered after the restart. The late-run rules that apply to any run after a stop (the
 opening says how late it started; a routine that trades on its own waits for
 approval when more than 5 minutes late; more than 12 hours late is missed)
 apply as before.
@@ -236,6 +257,13 @@ apply as before.
   kept alive), under gthread (many threads offering and releasing at once,
   barrier-synchronised) and on the development server.
 - A trader's chat starts, API and engine, while every background slot is full.
+- A check that found something runs once while its turn waits several ticks
+  for an AI slot, and its turn starts with the findings; past the bound it is
+  skipped, still having run once.
+- An engine's safety Test waits for a background slot like a routine's turn,
+  keeps its place past `MAX_WAIT`, runs while the trader's engine slots are
+  all taken, and its process is a background one, so the trader's slots stay
+  free while it runs.
 - A restart with queued work runs each queued run once.
 - Work that waits too long, or past its routine's next time, is skipped with
   its reason; a webhook run waiting past the bound too.

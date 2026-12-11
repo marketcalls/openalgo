@@ -31,6 +31,7 @@ from services.agent import (
     clock,
     live_turns,
     routine_calls,
+    routine_code,
     routine_jobs,
     routines,
     run_queue,
@@ -56,7 +57,7 @@ LATER_TODAY = {"kind": "daily", "at": "15:00", "days": "1"}
 def store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     _session, cleanup = scratch_agent_db(monkeypatch, tmp_path)
     monkeypatch.setattr(routines, "trading_day", lambda _day: True)
-    monkeypatch.setattr(clock.engine_retest, "check", lambda: None)
+    monkeypatch.setattr(clock.engine_retest, "due_work", lambda *_a: [])
     live_turns._reset_for_tests()
     yield
     live_turns._reset_for_tests()
@@ -70,6 +71,7 @@ def made(
     bot_id: int | None = None,
     schedule: dict | None = None,
     code: str | None = None,
+    check: dict | None = None,
 ) -> int:
     """A routine due at 09:``minute`` IST on weekdays, whose task names the minute."""
     values = routines.checked(
@@ -78,6 +80,7 @@ def made(
             "task": f"Task {minute:02d}",
             "kind": kind,
             "code": code,
+            "check": check,
             "schedule": schedule or {"kind": "daily", "at": f"09:{minute:02d}", "days": "12345"},
         },
         creating=True,
@@ -108,6 +111,7 @@ class Turns:
     def __init__(self) -> None:
         self.running: dict[int, live_turns.LiveTurn] = {}
         self.started: list[str] = []
+        self.messages: list[str] = []
         self.most_at_once = 0
 
     def __call__(
@@ -116,6 +120,7 @@ class Turns:
         self.running[chat] = live_turns.begin(chat, user, keep_unwatched=True, background=True)
         found = re.search(r"(Task|Note) \d+", message)
         self.started.append(found.group(0) if found else message)
+        self.messages.append(message)
         self.most_at_once = max(self.most_at_once, len(self.running))
         return TurnStart(started=True)
 
@@ -652,35 +657,85 @@ def test_the_numbers_live_in_one_place() -> None:
     assert min(check_backs.LATE_LIMIT, routines.LATE_LIMIT) > run_queue.MAX_WAIT
 
 
-def test_a_check_put_off_for_its_turn_keeps_counting_its_wait(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    clock_now = [NOW]
-    monkeypatch.setattr(run_queue, "_utcnow", lambda: clock_now[0])
-    due = NOW - timedelta(minutes=5)
-    checks: list[datetime] = []
-    skipped: list[tuple[datetime, str]] = []
+FOUND = "RSI 28 on SBIN"
 
-    def check_runs(_slot: run_queue.Slot) -> bool:
-        checks.append(clock_now[0])
-        return True
 
-    work = run_queue.Work(
-        key=run_queue.key(run_queue.ROUTINE, 9),
-        due=due,
-        lane=Lane.CODE,
-        owner=run_queue.Owner(USER),
-        start=check_runs,
-        skip=lambda when, reason: skipped.append((when, reason)),
-        routine_id=9,
-    )
+@pytest.fixture
+def checks(monkeypatch: pytest.MonkeyPatch, store: None) -> list[str]:
+    """Each check's Python, run in the clock's thread, finding :data:`FOUND`; the ticks it ran at."""
+    ran: list[str] = []
 
-    for minutes in (0, 4, 8):
-        clock_now[0] = NOW + timedelta(minutes=minutes)
-        run_queue.start_due([work], clock_now[0])
-        run_queue.held_back(work.key, due, Lane.CODE, 9)
-    clock_now[0] = NOW + run_queue.MAX_WAIT
-    run_queue.start_due([work], clock_now[0])
+    def check(code: str, *, seconds: int, handed: dict[str, Any]) -> routine_code.Outcome:
+        ran.append(handed["scheduled_for"])
+        return routine_code.Outcome(0, f'{{"wake": true, "context": "{FOUND}"}}', "", 0.1)
 
-    assert checks == [NOW + timedelta(minutes=minutes) for minutes in (0, 4, 8)]
-    assert skipped == [(due, run_queue.WAITED_TOO_LONG)]
+    monkeypatch.setattr(routine_jobs, "submit", lambda work, *args: work(*args))
+    monkeypatch.setattr(routine_jobs.routine_code, "run", check)
+    return ran
+
+
+def a_check(minute: int, schedule: dict | None = None) -> int:
+    return made(minute, kind="check", code="print(1)\n", check={"type": "code"}, schedule=schedule)
+
+
+class TestChecksWaitingForATurn:
+    def test_a_check_that_found_something_runs_once_while_its_turn_waits(
+        self, checks: list[str]
+    ) -> None:
+        made(1)
+        made(2)
+        check = a_check(3)
+        turns = Turns()
+        now = ticks(turns, NOW, 3)
+
+        now = ticks(turns, now, 6)
+
+        assert len(checks) == 1
+        assert turns.started == ["Task 01", "Task 02"]
+        assert run_queue.waiting_line(check) == {
+            "ahead": 0,
+            "line": "Waiting for a free slot (0 ahead)",
+        }
+        assert run_queue.status()["queued"] == {"ai": 1, "code": 0}
+        turns.end_oldest()
+        tick(turns, now)
+        assert len(checks) == 1
+        assert turns.started == ["Task 01", "Task 02", "Task 03"]
+        assert FOUND in turns.messages[-1]
+        assert runs(check) == [("started", None)]
+        assert run_queue.waiting_line(check) is None
+        turns.end_all()
+
+    def test_a_check_whose_turn_waits_too_long_is_skipped_and_ran_once(
+        self, checks: list[str]
+    ) -> None:
+        made(1)
+        made(2)
+        check = a_check(3)
+        turns = Turns()
+        now = ticks(turns, NOW, 3)
+
+        tick(turns, now + run_queue.MAX_WAIT)
+
+        assert len(checks) == 1
+        assert runs(check) == [("skipped", run_queue.WAITED_TOO_LONG)]
+        assert run_queue.waiting_line(check) is None
+        turns.end_all()
+
+    def test_run_now_of_a_check_with_no_turn_free_is_skipped_and_says_why(
+        self, checks: list[str]
+    ) -> None:
+        made(1)
+        made(2)
+        check = a_check(40, LATER_TODAY)
+        turns = Turns()
+        ticks(turns, NOW, 2)
+
+        outcome, error = routines.run_now(check, USER, turns)
+
+        assert error is None
+        assert outcome == TurnStart(started=True)
+        assert len(checks) == 1
+        assert runs(check) == [("skipped", run_queue.full_sentence(Lane.AI))]
+        assert run_queue.waiting_line(check) is None
+        turns.end_all()

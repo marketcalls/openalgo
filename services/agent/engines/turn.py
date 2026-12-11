@@ -125,8 +125,8 @@ class TurnRequest:
             trader's request: no question, no tools, and ``message`` unused.
             The engine's own command for it is the only thing sent.
         background: The server started the turn on its own (a routine's run,
-            a check-back), so it takes a background engine slot, never one of
-            the trader's (``engines.run``).
+            a check-back, a safety Test after an update), so it takes a
+            background engine slot, never one of the trader's (``engines.run``).
 
     Raises:
         ValueError: A model or session id that could be read as a flag, or a

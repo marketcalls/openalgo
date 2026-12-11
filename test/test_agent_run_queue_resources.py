@@ -125,7 +125,7 @@ class GatedAgent:
 def api_turns(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[threading.Event]:
     _session, cleanup = scratch_agent_db(monkeypatch, tmp_path)
     monkeypatch.setattr(routines, "trading_day", lambda _day: True)
-    monkeypatch.setattr(clock.engine_retest, "check", lambda: None)
+    monkeypatch.setattr(clock.engine_retest, "due_work", lambda *_a: [])
     monkeypatch.setattr(run_queue, "MAX_WAIT", WAIT_NOT_UNDER_TEST)
     monkeypatch.setattr(limiter, "enabled", False)
     monkeypatch.setattr(agent_routes, "_openalgo_api_key", lambda _username: "oa-test-key")
@@ -185,7 +185,7 @@ def test_one_engine_turn_per_engine_runs_and_leaves_no_thread_or_process(
 ) -> None:
     user = engine_chat_tests.USER
     monkeypatch.setattr(routines, "trading_day", lambda _day: True)
-    monkeypatch.setattr(clock.engine_retest, "check", lambda: None)
+    monkeypatch.setattr(clock.engine_retest, "due_work", lambda *_a: [])
     monkeypatch.setattr(run_queue, "MAX_WAIT", WAIT_NOT_UNDER_TEST)
     live_turns._reset_for_tests()
     assert client.post(f"{engine_chat_tests.API}/models/{ready['id']}/default").status_code == 200
@@ -224,7 +224,7 @@ def test_one_engine_turn_per_engine_runs_and_leaves_no_thread_or_process(
 def code_store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     _session, cleanup = scratch_agent_db(monkeypatch, tmp_path)
     monkeypatch.setattr(routines, "trading_day", lambda _day: True)
-    monkeypatch.setattr(clock.engine_retest, "check", lambda: None)
+    monkeypatch.setattr(clock.engine_retest, "due_work", lambda *_a: [])
     monkeypatch.setattr(run_queue, "MAX_WAIT", WAIT_NOT_UNDER_TEST)
     yield
     cleanup()

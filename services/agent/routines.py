@@ -474,18 +474,26 @@ def start_run(run: Run, start_turn: TurnStarter, now: datetime) -> TurnStart:
     return outcome
 
 
-def lane(kind: str) -> run_queue.Lane:
-    """The background slot a routine of ``kind`` runs in."""
-    return run_queue.Lane.AI if kind == "ai" else run_queue.Lane.CODE
+def lane(kind: str, woken: object | None = None) -> run_queue.Lane:
+    """The background slot a routine of ``kind`` runs in; an AI one for a check that already
+    found something (``woken``, what its queued run carries)."""
+    return run_queue.Lane.AI if kind == "ai" or woken is not None else run_queue.Lane.CODE
 
 
-def start(run: Run, start_turn: TurnStarter, now: datetime, slot: run_queue.Slot) -> TurnStart:
-    """Start a run of any kind in ``slot``: a turn, or a code run or a check on the shared runner."""
+def start(
+    run: Run,
+    start_turn: TurnStarter,
+    now: datetime,
+    slot: run_queue.Slot,
+    woken: object | None = None,
+) -> TurnStart:
+    """Start a run of any kind in ``slot``: a turn, a code run or a check on the shared runner,
+    or the turn a check that found something (``woken``) wakes."""
     if run.kind == "ai":
         return start_run(run, slot.starter(start_turn), now)
     from services.agent import routine_jobs
 
-    return routine_jobs.start(run, start_turn, now, slot)
+    return routine_jobs.start(run, start_turn, now, slot, woken)
 
 
 def last_run_answering(routine_id: int, user_id: str) -> bool:
@@ -554,12 +562,14 @@ def _due(
     once = schedule.kind == "once"
     if _held(routine, due, now, once):
         return None
+    work_key = run_queue.key(run_queue.ROUTINE, routine.id)
+    woken = run_queue.carried(work_key, due)
     return run_queue.Work(
-        key=run_queue.key(run_queue.ROUTINE, routine.id),
+        key=work_key,
         due=due,
-        lane=lane(routine.kind),
+        lane=lane(routine.kind, woken),
         owner=run_queue.Owner(routine.user_id, routine.bot_id),
-        start=lambda slot: _claim_and_start(routine, due, once, start_turn, now, slot),
+        start=lambda slot: _claim_and_start(routine, due, once, start_turn, now, slot, woken),
         skip=lambda when, reason: _pass_by(routine, when, once, "skipped", reason),
         routine_id=routine.id,
         newer_due_replaces=True,
@@ -573,6 +583,7 @@ def _claim_and_start(
     start_turn: TurnStarter,
     now: datetime,
     slot: run_queue.Slot,
+    woken: object | None,
 ) -> bool:
     run_id = agent_db.claim_routine_run(
         routine.id, routine.user_id, due, "starting", ai=routine.kind == "ai"
@@ -592,7 +603,7 @@ def _claim_and_start(
         search_words=routine.search_words,
         kind=routine.kind,
     )
-    return start(run, start_turn, now, slot).started
+    return start(run, start_turn, now, slot, woken).started
 
 
 def due_work(start_turn: TurnStarter, now_utc: datetime | None = None) -> list[run_queue.Work]:
