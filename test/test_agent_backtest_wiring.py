@@ -54,13 +54,32 @@ def test_both_tools_are_sent_whole_to_every_model_kind() -> None:
     assert TOOLS <= bridge_tools.ALWAYS_LOADED
 
 
-def listed_for(surface: str, skills: frozenset[str]) -> set[str]:
-    context = bots.scoped(
+def scoped_for(
+    surface: str, skills: frozenset[str], toolkits: frozenset[str] | None = None
+) -> ToolContext:
+    return bots.scoped(
         ToolContext(api_key="k", user_id="u", surface=surface, web_search_enabled=False),
-        bots.Bot(id=None, name="OpenAlgo", skills=skills),
+        bots.Bot(id=None, name="OpenAlgo", skills=skills, toolkits=toolkits),
     )
-    sent = tool_directory.as_sent(surface, builder.run_toolkits(context))
+
+
+def listed_for(
+    surface: str, skills: frozenset[str], toolkits: frozenset[str] | None = None
+) -> set[str]:
+    sent = tool_directory.as_sent(
+        surface, builder.run_toolkits(scoped_for(surface, skills, toolkits))
+    )
     return {name for kit in sent for name in kit.functions}
+
+
+def offered_to(
+    kind: str, surface: str, skills: frozenset[str], toolkits: frozenset[str] | None
+) -> set[str]:
+    """The tools one model kind is offered: an API model's list, or the bridge's listing an engine reads."""
+    if kind == "api":
+        return listed_for(surface, skills, toolkits)
+    tools = bridge_tools.engine_tools(scoped_for(surface, skills, toolkits), (), approvals=True)
+    return {entry["name"] for entry in tools.listing(defer=kind == "claude_code")}
 
 
 @requires_agno
@@ -73,6 +92,25 @@ def test_an_api_model_gets_both_tools_listed_on_the_chat_and_the_chart(
 
     assert listed_for(surface, frozenset({"backtesting"})) >= TOOLS
     assert not listed_for(surface, frozenset()) & TOOLS
+
+
+def test_the_tools_page_never_offers_a_toolkit_a_skill_brings() -> None:
+    assert "backtest" not in bots.toolkit_choices()
+    assert registry.brought_toolkits() <= bots.NOT_CHOSEN
+
+
+@requires_agno
+@pytest.mark.parametrize("surface", [SURFACE_CHAT, SURFACE_CHART])
+@pytest.mark.parametrize("kind", ["api", "claude_code", "codex"])
+def test_a_tool_list_naming_backtest_never_brings_it_without_the_skill(
+    monkeypatch: pytest.MonkeyPatch, kind: str, surface: str
+) -> None:
+    monkeypatch.setattr(builder.settings, "is_trading_enabled", lambda **_k: False)
+    monkeypatch.setattr(builder.settings, "is_mcp_enabled", lambda **_k: False)
+
+    assert not offered_to(kind, surface, frozenset(), frozenset({"backtest"})) & TOOLS
+    assert not offered_to(kind, surface, frozenset(), None) & TOOLS
+    assert offered_to(kind, surface, frozenset({"backtesting"}), frozenset()) >= TOOLS
 
 
 @requires_agno

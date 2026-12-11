@@ -333,6 +333,38 @@ class TestKeptRuns:
         assert store.runs(USER) == made[5:]
         assert len(store.runs(USER)) == store.KEEP
 
+    def test_pruning_keeps_the_newest_runs_under_the_size_cap_too(
+        self, kept: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(store, "KEEP_BYTES", 25_000)
+        made = [
+            store.save(USER, None, code="x" * 6_000, settings={}, result={"status": "error"})
+            for _ in range(6)
+        ]
+
+        assert store.runs(USER) == made[-4:]
+
+    def test_a_run_over_the_size_cap_by_itself_is_still_the_one_kept(
+        self, kept: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(store, "KEEP_BYTES", 1_000)
+        made = [
+            store.save(USER, None, code="x" * 6_000, settings={}, result={"status": "error"})
+            for _ in range(3)
+        ]
+
+        assert store.runs(USER) == made[-1:]
+
+    def test_another_traders_runs_are_never_pruned_for_this_ones(
+        self, kept: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(store, "KEEP_BYTES", 10_000)
+        theirs = store.save("someone-else", None, code="x" * 6_000, settings={}, result={})
+        for _ in range(4):
+            store.save(USER, None, code="x" * 6_000, settings={}, result={})
+
+        assert store.runs("someone-else") == [theirs]
+
 
 def test_rupees_are_grouped_the_indian_way() -> None:
     assert card.rupees(106069) == "Rs 1,06,069"

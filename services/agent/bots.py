@@ -23,6 +23,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from database import agent_db
 from services.agent import prompts
 from services.agent import tools as agent_tools
+from services.agent.skills import registry as skill_registry
 from services.agent.tools import ToolContext
 from utils.logging import get_logger
 
@@ -272,8 +273,11 @@ def section(bot: Bot) -> prompts.PromptSection:
 
 
 #: Toolkits a bot's Tools page does not list: the order tools are ``may_trade``'s, and
-#: the skill tools come with a skill turned on.
-NOT_CHOSEN = frozenset({ORDERS_TOOLKIT, SKILLS_TOOLKIT, SKILL_CARD_TOOLKIT})
+#: the skill tools, a skill's own toolkits among them, come with a skill turned on.
+NOT_CHOSEN = (
+    frozenset({ORDERS_TOOLKIT, SKILLS_TOOLKIT, SKILL_CARD_TOOLKIT})
+    | skill_registry.brought_toolkits()
+)
 
 
 def toolkit_choices() -> dict[str, str]:

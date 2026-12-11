@@ -19,7 +19,10 @@ a second later: Linux sends a run at its soft limit ``SIGXCPU``, read as past it
 time limit, where equal limits would send ``SIGKILL``, which says nothing of why.
 Whether it ends by itself or is stopped, everything it started is killed
 with it: on Windows every process it starts is in a Job Object that is ended
-then and lets it run at most :data:`PROCESSES` at once. Its first process
+then, lets it run at most :data:`PROCESSES` at once, and refuses to commit
+more than :data:`MEMORY_MB` of memory to them together, so an allocation past
+it fails (a ``MemoryError`` in Python) before any of it is committed, where the
+memory poll alone would see it only after. Its first process
 starts suspended and runs only once it is in the job, since a venv's
 ``python.exe`` is a launcher that starts the real interpreter at once; a run
 that cannot be put in a job does not run. Elsewhere it leads a session of its
@@ -646,6 +649,7 @@ if sys.platform == "win32":
     _CREATE_SUSPENDED = 0x00000004
     _JOB_KILL_ON_CLOSE = 0x2000
     _JOB_ACTIVE_PROCESSES = 0x0008
+    _JOB_MEMORY = 0x0200
     _JOB_EXTENDED_LIMITS = 9
     _PROCESS_SET_QUOTA = 0x0100
     _PROCESS_TERMINATE = 0x0001
@@ -709,8 +713,11 @@ if sys.platform == "win32":
             logger.warning("Could not make a Job Object for a routine's run")
             return None
         limits = _ExtendedLimits()
-        limits.BasicLimitInformation.LimitFlags = _JOB_KILL_ON_CLOSE | _JOB_ACTIVE_PROCESSES
+        limits.BasicLimitInformation.LimitFlags = (
+            _JOB_KILL_ON_CLOSE | _JOB_ACTIVE_PROCESSES | _JOB_MEMORY
+        )
         limits.BasicLimitInformation.ActiveProcessLimit = PROCESSES
+        limits.JobMemoryLimit = MEMORY_MB * 1024 * 1024
         process = _kernel32.OpenProcess(_PROCESS_SET_QUOTA | _PROCESS_TERMINATE, False, pid)
         try:
             held = bool(

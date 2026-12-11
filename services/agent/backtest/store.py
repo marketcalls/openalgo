@@ -1,11 +1,14 @@
-"""Every backtest the agent ran, kept on the data volume, the newest :data:`KEEP` per trader.
+"""Every backtest the agent ran, kept on the data volume: per trader the newest
+:data:`KEEP`, and of those only the newest that fit in :data:`KEEP_BYTES`.
 
 A run is a folder ``db/agent_backtests/<owner>/<run id>/`` holding the
 strategy's code, the run's settings, its result, and when it ran its trades
 and tearsheet. ``<owner>`` is a digest of the trader's user name, so a run is
 found only under the name of the trader who ran it: another trader's run id
 reads as a missing one. A run id sorts by the time it was made, so the oldest
-are the first names, and :func:`prune` removes all but the newest :data:`KEEP`.
+are the first names, and :func:`prune` removes the oldest past either cap. The
+newest run is always kept, whatever its size: each file a run keeps has its own
+cap (:data:`KEPT_OUTPUTS`).
 
 A run is written into a folder of its own and renamed into place once whole,
 so a reader never sees half of one.
@@ -33,6 +36,7 @@ logger = get_logger(__name__)
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 ROOT = PROJECT_ROOT / "db" / "agent_backtests"
 KEEP = 200
+KEEP_BYTES = 500 * 1024 * 1024
 RUN_ID = re.compile(r"\A\d{8}-\d{6}-\d{6}-[0-9a-f]{6}\Z")
 STAGING_PREFIX = ".new-"
 STALE_STAGING_SECONDS = 3600
@@ -129,10 +133,10 @@ def runs(user_id: str) -> list[str]:
 
 
 def prune(user_id: str) -> None:
-    """Remove all but the trader's newest :data:`KEEP` runs, and any half-written one left by a crash."""
-    for run_id in runs(user_id)[:-KEEP]:
-        shutil.rmtree(owner_folder(user_id) / run_id, ignore_errors=True)
+    """Remove the trader's runs past :data:`KEEP` or :data:`KEEP_BYTES`, oldest first, and any half-written one left by a crash."""
     owner = owner_folder(user_id)
+    for run_id in _past_the_caps(owner, runs(user_id)):
+        shutil.rmtree(owner / run_id, ignore_errors=True)
     cutoff = time.time() - STALE_STAGING_SECONDS
     for entry in owner.glob(f"{STAGING_PREFIX}*"):
         try:
@@ -141,6 +145,30 @@ def prune(user_id: str) -> None:
             continue
         if stale:
             shutil.rmtree(entry, ignore_errors=True)
+
+
+def _past_the_caps(owner: Path, run_ids: list[str]) -> list[str]:
+    """The oldest of ``run_ids`` (oldest first) past :data:`KEEP`, or past :data:`KEEP_BYTES` counted from the newest."""
+    kept = run_ids[-KEEP:]
+    past_count = len(run_ids) - len(kept)
+    newest = len(kept) - 1
+    total = 0
+    for position in range(newest, -1, -1):
+        total += _size(owner / kept[position])
+        if total > KEEP_BYTES and position < newest:
+            return run_ids[: past_count + position + 1]
+    return run_ids[:past_count]
+
+
+def _size(folder: Path) -> int:
+    total = 0
+    for entry in folder.iterdir():
+        try:
+            if entry.is_file() and not entry.is_symlink():
+                total += entry.stat().st_size
+        except OSError:
+            continue
+    return total
 
 
 def find(user_id: str, run_id: str, name: str) -> Path | None:

@@ -426,6 +426,27 @@ class TestTheRunner:
         assert not outcome.ok
         assert outcome.stopped == routine_code.STOPPED_FOR_MEMORY or "Memory" in outcome.errors
 
+    @pytest.mark.skipif(sys.platform != "win32", reason="a Job Object is Windows")
+    def test_a_run_cannot_commit_past_its_memory_cap_between_two_polls(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(routine_code, "MEMORY_MB", 256)
+        script = code(
+            """
+            import time
+            started = time.monotonic()
+            try:
+                held = "a" * 2_000_000_000
+            except MemoryError:
+                print("refused", round(time.monotonic() - started, 2))
+            """
+        )
+
+        outcome = routine_code.run(script, seconds=20, handed={})
+
+        assert outcome.output.split()[:1] == ["refused"], outcome
+        assert float(outcome.output.split()[1]) < routine_code.MEMORY_EVERY_SECONDS
+
     def test_an_error_is_told_by_its_last_line(self) -> None:
         outcome = routine_code.run("1 / 0\n", seconds=20, handed={})
         assert outcome.failure() == "It stopped with an error: ZeroDivisionError: division by zero"

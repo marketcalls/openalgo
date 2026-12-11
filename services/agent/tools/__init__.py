@@ -934,12 +934,10 @@ def _allowed(
     skill_owned: Collection[str],
 ) -> bool:
     """Whether a run's bot may use toolkit ``key``: a toolkit a skill brings comes
-    with that skill on, or when the bot's own list names it; any other comes
+    only with that skill on, whatever the bot's own list names; any other comes
     with a list that names it, or with no list at all."""
-    if key in brought:
-        return True
     if key in skill_owned:
-        return allowed is not None and key in allowed
+        return key in brought
     return allowed is None or key in allowed
 
 

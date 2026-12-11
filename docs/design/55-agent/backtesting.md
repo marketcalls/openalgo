@@ -71,10 +71,13 @@ Skills page.
    routines' sandbox (`services/agent/routine_code.py`, `run_script`): its own
    folder, an environment with no server secret, a 90 second time limit
    (also its CPU time limit on Linux and macOS), an output cap, a memory cap,
-   and on Windows a Job Object that ends every process it started. Two runs at once at most; a third is told to wait.
+   and on Windows a Job Object that ends every process it started and holds
+   them together to the memory cap, so an allocation past it fails at once.
+   Two runs at once at most; a third is told to wait.
 4. **Keep.** The code, the settings, the result, the trades CSV and the HTML
    tearsheet are kept in `db/agent_backtests/<owner>/<run id>/`, the newest
-   200 per trader. `<owner>` is a digest of the user name, so a run is only
+   200 per trader, and of those only the newest that fit in 500 MB (the newest
+   run is always kept). `<owner>` is a digest of the user name, so a run is only
    ever found under the trader who ran it.
 5. **Answer.** The model gets a result shaped for it: percent fields already
    in percent, yearly returns, best and worst trades, exits by reason, the
@@ -83,6 +86,13 @@ Skills page.
    `backtest`.
 
 ## The strategy check
+
+One walk visits every node of the syntax tree, every field of each, and
+refuses any node type that is not on `ALLOWED_NODES`: a node type a later
+Python adds is refused until someone reviews it, and a test pins the list.
+On every node it allows, it applies the name and attribute rules below. Code
+nested more than 64 levels deep, and whole numbers past 64 bits, are refused
+before anything recurses over them.
 
 Allowed, and nothing else:
 
@@ -106,15 +116,19 @@ Allowed, and nothing else:
   `getattr`, `setattr`, `delattr`, `globals`, `locals`, `vars`, `input`,
   `breakpoint`, `help`, `type` or `memoryview`.
 - No name, attribute or keyword that starts with an underscore; no `.format`
-  or `.format_map` call; no `global`, `nonlocal`, `with`, `yield`, `async`,
-  `match`, decorator or nested class; `self` only as a method's first
-  argument; the strategy API on `self` only, and settings such as `symbol`,
-  `interval`, `product` and `square_off` set on the class.
+  or `.format_map` call; no type annotation or type parameter (Python 3.12
+  and 3.13 run an annotation as the module and class bodies run); no `global`,
+  `nonlocal`, `with`, `yield`, `async`, `match`, `:=`, `except*`, `@`,
+  decorator, bytes or nested class; `self` only as a method's first argument;
+  attributes set on `self` only; the strategy API on `self` only, and settings
+  such as `symbol`, `interval`, `product` and `square_off` set on the class.
 - One symbol of NSE or BSE, at `D`, `Nh` or `Nm`.
 
 The child process also runs the strategy with only those builtins, and an
-`__import__` that hands out nothing beyond the three allowed modules and what
-is already loaded.
+`__import__` with its own allowlist: `openalgo.backtest`, `ta` from
+`openalgo`, `math`, and `time`, which `strftime` on a datetime imports from
+C while a strategy frame runs. A module is never handed out because it is
+already loaded.
 
 ## Security
 
@@ -124,6 +138,10 @@ or reach a key: the check and the sandbox together are the boundary, and the
 card always shows the code that ran. The known open risk is a way past the
 check's allowlists: it would run with the OpenAlgo user's file access, the
 same open risk Code routines document.
+
+A skill's toolkit comes only with its skill switch: the Tools page never
+lists `backtest`, and a bot whose own tool list names it gets neither tool
+unless Backtesting is on.
 
 The tearsheet is the SDK's own page, with its charts' scripts inline. It is
 served with `Content-Security-Policy: default-src 'none'; ... sandbox
@@ -136,6 +154,7 @@ another trader's run reads as not found.
 | What | File |
 | --- | --- |
 | The check: the escape corpus is refused with a fixable message, the 5 examples pass | `test/test_agent_backtest_check.py` |
+| Every allowed node type with a payload in every position a strategy has, the allowlist pinned, every other node type refused, deep nesting and huge numbers, attributes set on `self` only, the child's importer | `test/test_agent_backtest_escapes.py` |
 | The sandbox caps, the child's environment, errors and tracebacks, a run matching a direct `bt.backtest`, the kept runs and pruning | `test/test_agent_backtest_run.py` |
 | An API model, Claude Code and Codex: a self-fix, one card, a summary from the result, no red step | `test/test_agent_backtest_models.py` |
 | The routes: owner only, sandboxed, the paths that never reach a file | `test/test_agent_backtest_routes.py` |

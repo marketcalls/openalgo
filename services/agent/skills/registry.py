@@ -202,7 +202,7 @@ def builtin_names() -> frozenset[str]:
 
 
 def brought_toolkits() -> frozenset[str]:
-    """Every toolkit some skill brings: offered only with that skill on, or by name."""
+    """Every toolkit some skill brings: offered only with that skill on."""
     return frozenset(key for spec in SKILLS for key in spec.toolkits)
 
 

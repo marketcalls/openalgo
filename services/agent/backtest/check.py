@@ -2,21 +2,30 @@
 
 A strategy is the imports ``import openalgo.backtest as bt``, ``from openalgo
 import ta`` and ``import math``, module constants, and exactly one class that
-subclasses ``bt.Strategy``. Inside the class, only names from allowlists are
-read: on ``bt`` the strategy-authoring names (:data:`BT_NAMES`), on
-``bt.size`` its sizers, on ``ta`` its public indicator functions, on ``math``
-its public names, on ``self`` the strategy API, its settings and what the class
-sets itself, and on any other value the attributes of :data:`VALUE_ATTRIBUTES`.
-No name or attribute starts with an underscore, no builtin outside
-:data:`BUILTINS` is named, and ``.format`` and ``.format_map`` are never
-called, since their format strings reach attributes.
+subclasses ``bt.Strategy``.
+
+One walk visits every node of the syntax tree, every field of each, and
+refuses any node type not on :data:`ALLOWED_NODES`: a type annotation, a type
+parameter, ``with``, ``match``, ``async``, ``yield`` and ``:=`` among them, and
+any node type a later Python adds. On each node it allows, it applies the name
+and attribute rules: on ``bt`` only the strategy-authoring names
+(:data:`BT_NAMES`), on ``bt.size`` its sizers, on ``ta`` its public indicator
+functions, on ``math`` its public names, on ``self`` the strategy API, its
+settings and what the class sets itself, and on any other value the attributes
+of :data:`VALUE_ATTRIBUTES`. No name or attribute starts with an underscore, no
+builtin outside :data:`BUILTINS` is named, ``.format`` and ``.format_map`` are
+never called, since their format strings reach attributes, and only attributes
+of ``self`` are set. Code nested past :data:`MAX_DEPTH` and whole numbers past
+:data:`MAX_INT_BITS` bits are refused before anything recurses over them. The
+shape of the module and the class is checked after the walk.
 
 SECURITY: the strategy runs without the trader's approval, so this check and
 the child process it runs in (:mod:`services.agent.backtest.runner`, on
 :mod:`services.agent.routine_code`) are together the boundary. A way past the
 allowlists would run with the OpenAlgo user's file access in a process with no
 secret in its environment: the known open risk, the one Code routines document.
-The check reads the code's syntax tree and never runs it.
+Annotations are refused because Python 3.12 and 3.13 run them as the module
+and class bodies run. The check reads the code's syntax tree and never runs it.
 """
 
 from __future__ import annotations
@@ -311,7 +320,108 @@ VALUE_ATTRIBUTES = frozenset(
     }
 )
 FORMAT_CALLS = frozenset({"format", "format_map"})
-REFUSED_STATEMENTS: dict[type, str] = {
+MAX_DEPTH = 64
+MAX_INT_BITS = 64
+CONSTANT_TYPES = (str, int, float, complex, bool, type(None), type(Ellipsis))
+
+#: Every node type a strategy may hold. Any other is refused wherever it
+#: stands, a node type a later Python adds among them.
+ALLOWED_NODES: frozenset[type[ast.AST]] = frozenset(
+    {
+        ast.Module,
+        ast.FunctionDef,
+        ast.ClassDef,
+        ast.Return,
+        ast.Delete,
+        ast.Assign,
+        ast.AugAssign,
+        ast.For,
+        ast.While,
+        ast.If,
+        ast.Raise,
+        ast.Try,
+        ast.Assert,
+        ast.Import,
+        ast.ImportFrom,
+        ast.Expr,
+        ast.Pass,
+        ast.Break,
+        ast.Continue,
+        ast.BoolOp,
+        ast.BinOp,
+        ast.UnaryOp,
+        ast.Lambda,
+        ast.IfExp,
+        ast.Dict,
+        ast.Set,
+        ast.ListComp,
+        ast.SetComp,
+        ast.DictComp,
+        ast.GeneratorExp,
+        ast.Compare,
+        ast.Call,
+        ast.FormattedValue,
+        ast.JoinedStr,
+        ast.Constant,
+        ast.Attribute,
+        ast.Subscript,
+        ast.Starred,
+        ast.Name,
+        ast.List,
+        ast.Tuple,
+        ast.Slice,
+        ast.Load,
+        ast.Store,
+        ast.Del,
+        ast.And,
+        ast.Or,
+        ast.Add,
+        ast.Sub,
+        ast.Mult,
+        ast.Div,
+        ast.Mod,
+        ast.Pow,
+        ast.LShift,
+        ast.RShift,
+        ast.BitOr,
+        ast.BitXor,
+        ast.BitAnd,
+        ast.FloorDiv,
+        ast.Invert,
+        ast.Not,
+        ast.UAdd,
+        ast.USub,
+        ast.Eq,
+        ast.NotEq,
+        ast.Lt,
+        ast.LtE,
+        ast.Gt,
+        ast.GtE,
+        ast.Is,
+        ast.IsNot,
+        ast.In,
+        ast.NotIn,
+        ast.comprehension,
+        ast.ExceptHandler,
+        ast.arguments,
+        ast.arg,
+        ast.keyword,
+        ast.alias,
+    }
+)
+ANNOTATIONS = (
+    "type annotations are not allowed in a strategy: write `period = 10` and "
+    "`def on_bar(self, bar):`, without `: int` or `-> float`"
+)
+TYPE_PARAMETERS = "type parameters such as `def f[T]()` are not allowed in a strategy"
+TOO_DEEP = (
+    "The strategy nests too deeply to check; split long expressions and deep "
+    "blocks into simpler lines and send the whole strategy again."
+)
+#: Why a node type off :data:`ALLOWED_NODES` is refused, where a reason helps the model.
+REFUSED_NODES: dict[type[ast.AST], str] = {
+    ast.AnnAssign: ANNOTATIONS,
+    ast.TypeAlias: TYPE_PARAMETERS,
     ast.Global: "`global` is not allowed in a strategy: keep state on self, set in init",
     ast.Nonlocal: "`nonlocal` is not allowed in a strategy: keep state on self, set in init",
     ast.With: "`with` is not allowed in a strategy",
@@ -322,7 +432,9 @@ REFUSED_STATEMENTS: dict[type, str] = {
     ast.Yield: "`yield` is not allowed in a strategy: return a value instead",
     ast.YieldFrom: "`yield` is not allowed in a strategy: return a value instead",
     ast.Match: "`match` is not allowed in a strategy: use if and elif",
-    ast.ClassDef: "the code may hold only one class, the strategy",
+    ast.TryStar: "`except*` is not allowed in a strategy: use `except`",
+    ast.NamedExpr: "`:=` is not allowed in a strategy: assign on a line of its own",
+    ast.MatMult: "`@` is not allowed in a strategy",
 }
 
 
@@ -388,34 +500,253 @@ def check_strategy(code: object) -> Checked:
         return Checked(
             problem=f"Line {exc.lineno}: {exc.msg}. Fix the syntax and send the whole strategy again."
         )
-    return _Strategy(tree).checked()
+    except (RecursionError, MemoryError):
+        return Checked(problem=TOO_DEEP)
+    try:
+        return _Strategy(tree).checked()
+    except RecursionError:
+        return Checked(problem=TOO_DEEP)
+
+
+def refused_in(tree: ast.AST) -> list[str]:
+    """What the walk over every node of ``tree`` refuses, outside any strategy class.
+
+    :func:`check_strategy` runs the same walk first, with the strategy class's
+    own names known.
+    """
+    problems = _Problems()
+    _Walk(tree, None, problems).run()
+    return problems.lines()
 
 
 @dataclass
 class _Problems:
-    found: list[str] = field(default_factory=list)
+    found: dict[tuple[float, str], None] = field(default_factory=dict)
 
-    def add(self, node: ast.AST | None, message: str) -> None:
-        if len(self.found) >= MAX_PROBLEMS:
-            return
-        line = getattr(node, "lineno", None)
-        self.found.append(f"Line {line}: {message}." if line else f"{message}.")
+    def add(self, line: int | None, message: str) -> None:
+        text = f"Line {line}: {message}." if line else f"{message}."
+        self.found.setdefault((line or math.inf, text), None)
+
+    def lines(self) -> list[str]:
+        return [text for _line, text in sorted(self.found)][:MAX_PROBLEMS]
 
     def text(self) -> str:
-        if not self.found:
+        lines = self.lines()
+        if not lines:
             return ""
         return "\n".join(
             [
                 "The strategy was not run:",
-                *self.found,
+                *lines,
                 "Fix these and call run_backtest again with the whole strategy.",
             ]
         )
 
 
+def _line(node: ast.AST | None) -> int | None:
+    return getattr(node, "lineno", None)
+
+
 def _source(node: ast.AST) -> str:
-    text = ast.unparse(node)
+    try:
+        text = ast.unparse(node)
+    except (ValueError, RecursionError):
+        return "this line"
     return text if len(text) <= 60 else f"{text[:57]}..."
+
+
+class _Walk:
+    """Every node of the tree, every field of each: its type against
+    :data:`ALLOWED_NODES`, then the name and attribute rules for it."""
+
+    def __init__(self, tree: ast.AST, strategy: ast.ClassDef | None, problems: _Problems) -> None:
+        self.tree = tree
+        self.strategy = strategy
+        self.problems = problems
+        self.class_name = strategy.name if strategy is not None else None
+        self.own = _own_names(strategy) if strategy is not None else frozenset()
+        self.selves = _method_selves(strategy) if strategy is not None else frozenset()
+        self.bases = frozenset(map(id, strategy.bases)) if strategy is not None else frozenset()
+
+    def run(self) -> bool:
+        """Walk the tree; False when it nests past :data:`MAX_DEPTH`, the rest unwalked."""
+        waiting: list[tuple[ast.AST, ast.AST | None, int, int | None]] = [
+            (self.tree, None, 0, None)
+        ]
+        while waiting:
+            node, parent, depth, line = waiting.pop()
+            line = _line(node) or line
+            if depth > MAX_DEPTH:
+                self.problems.add(
+                    line,
+                    f"the code nests more than {MAX_DEPTH} levels deep; split it into simpler lines",
+                )
+                return False
+            self._node(node, parent, line)
+            children = list(ast.iter_child_nodes(node))
+            waiting.extend((child, node, depth + 1, line) for child in reversed(children))
+        return True
+
+    def _node(self, node: ast.AST, parent: ast.AST | None, line: int | None) -> None:
+        kind = type(node)
+        if kind not in ALLOWED_NODES:
+            self.problems.add(
+                line,
+                REFUSED_NODES.get(kind) or f"`{kind.__name__}` is not allowed in a strategy",
+            )
+        elif isinstance(node, ast.Name):
+            self._name(node, parent, line)
+        elif isinstance(node, ast.Attribute):
+            self._attribute(node, parent, line)
+        elif isinstance(node, ast.arg):
+            self._argument(node, line)
+        elif isinstance(node, ast.FunctionDef):
+            self._function(node, line)
+        elif isinstance(node, ast.ClassDef):
+            self._class(node, line)
+        elif isinstance(node, ast.Constant):
+            self._constant(node, line)
+        elif isinstance(node, ast.keyword) and node.arg and node.arg.startswith("_"):
+            self.problems.add(line, _name_problem(node.arg))
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            self._bound(line, node.name)
+        elif isinstance(node, ast.Import | ast.ImportFrom) and parent is not self.tree:
+            self.problems.add(
+                line,
+                f"`{_source(node)}` is not allowed; imports go at the top: " + ", ".join(IMPORTS),
+            )
+
+    def _function(self, node: ast.FunctionDef, line: int | None) -> None:
+        if node.decorator_list:
+            self.problems.add(line, "a decorator is not allowed")
+        if node.returns is not None:
+            self.problems.add(line, ANNOTATIONS)
+        if node.type_params:
+            self.problems.add(line, TYPE_PARAMETERS)
+        self._bound(line, node.name)
+
+    def _class(self, node: ast.ClassDef, line: int | None) -> None:
+        if node is not self.strategy:
+            self.problems.add(line, "the code may hold only one class, the strategy")
+        if node.decorator_list:
+            self.problems.add(line, "a decorator is not allowed on the class")
+        if node.type_params:
+            self.problems.add(line, TYPE_PARAMETERS)
+
+    def _argument(self, node: ast.arg, line: int | None) -> None:
+        if node.annotation is not None:
+            self.problems.add(line, ANNOTATIONS)
+        if id(node) not in self.selves:
+            self._bound(line, node.arg)
+
+    def _constant(self, node: ast.Constant, line: int | None) -> None:
+        value = node.value
+        if not isinstance(value, CONSTANT_TYPES):
+            self.problems.add(line, f"a {type(value).__name__} value is not allowed in a strategy")
+        elif isinstance(value, int) and value.bit_length() > MAX_INT_BITS:
+            self.problems.add(
+                line,
+                f"a number is too large for a strategy; keep whole numbers under 2**{MAX_INT_BITS}",
+            )
+
+    def _bound(self, line: int | None, name: str) -> None:
+        if name == "self":
+            self.problems.add(
+                line, "`self` is only the first parameter of a method; never rebind it"
+            )
+        elif name == self.class_name:
+            self.problems.add(line, f"`{name}` names the strategy class; pick another name")
+        elif not _plain_name(name):
+            self.problems.add(line, _name_problem(name))
+
+    def _name(self, node: ast.Name, parent: ast.AST | None, line: int | None) -> None:
+        name = node.id
+        if not isinstance(node.ctx, ast.Load):
+            self._bound(line, name)
+        elif name in MODULES:
+            if not (isinstance(parent, ast.Attribute) and parent.value is node):
+                self.problems.add(line, f"`{name}` is used only as `{name}.<name>`, never alone")
+        elif name == self.class_name:
+            self.problems.add(
+                line, f"`{name}` is the strategy class; reach its methods through self"
+            )
+        elif name.startswith("_") or (name in EVERY_BUILTIN and name not in BUILTINS):
+            self.problems.add(line, _name_problem(name))
+
+    def _attribute(self, node: ast.Attribute, parent: ast.AST | None, line: int | None) -> None:
+        name = node.attr
+        base = node.value
+        on_self = isinstance(base, ast.Name) and base.id == "self"
+        if name.startswith("_"):
+            self.problems.add(line, _name_problem(name))
+        elif name in FORMAT_CALLS:
+            self.problems.add(
+                line,
+                f"`.{name}` is not allowed in a strategy (its format string reaches attributes); "
+                "use an f-string or % instead",
+            )
+        elif not isinstance(node.ctx, ast.Load) and not on_self:
+            self.problems.add(
+                line,
+                f"`{_source(node)}` cannot be set: a strategy sets attributes on self only, "
+                f"such as `self.{name}`",
+            )
+        elif isinstance(base, ast.Name) and base.id in MODULES:
+            self._module_attribute(node, parent, line, base.id)
+        elif _is_size(base):
+            if name not in SIZE_NAMES:
+                self.problems.add(
+                    line, f"`bt.size.{name}` is not a sizer; use one of " + _listed(SIZE_NAMES)
+                )
+        elif on_self:
+            self._self_attribute(node, line)
+        elif name not in VALUE_ATTRIBUTES:
+            self.problems.add(
+                line,
+                f"`.{name}` is not on the list of attributes a strategy may read; "
+                "compute it another way with the strategy API, ta and plain Python",
+            )
+
+    def _module_attribute(
+        self, node: ast.Attribute, parent: ast.AST | None, line: int | None, module: str
+    ) -> None:
+        name = node.attr
+        if module == "bt" and name == "Strategy":
+            if id(node) not in self.bases:
+                self.problems.add(line, "`bt.Strategy` is only the class's base")
+        elif module == "bt" and name == "size":
+            if not (isinstance(parent, ast.Attribute) and parent.value is node):
+                self.problems.add(
+                    line,
+                    "`bt.size` is used only as `bt.size.<sizer>`, such as `bt.size.percent(95)`",
+                )
+        elif module == "bt" and name not in BT_NAMES:
+            self.problems.add(
+                line,
+                f"`bt.{name}` is not available in a strategy; on bt use only " + _listed(BT_NAMES),
+            )
+        elif module == "ta" and name not in _INDICATORS.get():
+            self.problems.add(
+                line,
+                f"`ta.{name}` is not an indicator function of openalgo.ta; call indicator_help to find the right name",
+            )
+        elif module == "math" and name not in MATH_NAMES:
+            self.problems.add(line, f"`math.{name}` is not in the math module")
+
+    def _self_attribute(self, node: ast.Attribute, line: int | None) -> None:
+        name = node.attr
+        if not isinstance(node.ctx, ast.Load) and (
+            name in STRATEGY_API or name in SETTINGS or name in ENGINE_NAMES
+        ):
+            self.problems.add(
+                line,
+                f"`self.{name}` is part of the strategy API; store your value under another name",
+            )
+        elif name not in STRATEGY_API and name not in SETTINGS and name not in self.own:
+            self.problems.add(
+                line,
+                f"`self.{name}` is neither part of the strategy API nor set by this class; set it in init first",
+            )
 
 
 class _Strategy:
@@ -425,60 +756,63 @@ class _Strategy:
         self.tree = tree
         self.problems = _Problems()
         self.constants: set[str] = set()
-        self.classes: list[ast.ClassDef] = []
 
     def checked(self) -> Checked:
+        classes = [node for node in self.tree.body if isinstance(node, ast.ClassDef)]
+        strategy = classes[0] if len(classes) == 1 else None
+        if not _Walk(self.tree, strategy, self.problems).run():
+            return Checked(problem=self.problems.text())
         for index, node in enumerate(self.tree.body):
             self._top(index, node)
-        if len(self.classes) != 1:
+        if strategy is None:
             self.problems.add(
-                self.classes[1] if len(self.classes) > 1 else None,
+                _line(classes[1]) if len(classes) > 1 else None,
                 "The code needs exactly one class, the strategy, such as "
                 "`class MyStrategy(bt.Strategy):`",
             )
             return Checked(problem=self.problems.text())
-        facts = _Class(self.classes[0], self.constants, self.problems).facts()
+        facts = _Class(strategy, self.constants, self.problems).facts()
         problem = self.problems.text()
         return Checked(problem=problem) if problem else facts
 
     def _top(self, index: int, node: ast.stmt) -> None:
-        if index == 0 and _is_docstring(node):
+        if (index == 0 and _is_docstring(node)) or isinstance(node, ast.ClassDef):
             return
         if isinstance(node, ast.Import | ast.ImportFrom):
             self._import(node)
-        elif isinstance(node, ast.Assign | ast.AnnAssign):
+        elif isinstance(node, ast.Assign):
             self._constant(node)
-        elif isinstance(node, ast.ClassDef):
-            self.classes.append(node)
         else:
             self.problems.add(
-                node,
-                "nothing may run at the top level except the imports, constants and the "
+                _line(node),
+                REFUSED_NODES.get(type(node))
+                or "nothing may run at the top level except the imports, constants and the "
                 f"strategy class; move `{_source(node)}` into a method of the class or remove it",
             )
 
     def _import(self, node: ast.Import | ast.ImportFrom) -> None:
         if _source(node) not in IMPORTS:
             self.problems.add(
-                node,
+                _line(node),
                 f"`{_source(node)}` is not allowed; the only imports are "
                 + ", ".join(f"`{line}`" for line in IMPORTS),
             )
 
-    def _constant(self, node: ast.Assign | ast.AnnAssign) -> None:
-        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-        for target in targets:
-            if not isinstance(target, ast.Name) or not _plain_name(target.id):
-                self.problems.add(node, f"`{_source(target)}` cannot be set at the top level")
+    def _constant(self, node: ast.Assign) -> None:
+        for target in node.targets:
+            if not isinstance(target, ast.Name):
+                self.problems.add(
+                    _line(node), f"`{_source(target)}` cannot be set at the top level"
+                )
                 return
-        if node.value is None or not _is_constant(node.value, self.constants):
+        if not _is_constant(node.value, self.constants):
             self.problems.add(
-                node,
+                _line(node),
                 "a module-level line may only set a constant, such as `PERIOD = 14`; "
                 f"move `{_source(node)}` into the class",
             )
             return
-        self.constants.update(target.id for target in targets if isinstance(target, ast.Name))
+        self.constants.update(target.id for target in node.targets if isinstance(target, ast.Name))
 
 
 def _is_docstring(node: ast.stmt) -> bool:
@@ -519,7 +853,6 @@ class _Class:
         self.constants = constants
         self.problems = problems
         self.settings: dict[str, tuple[ast.AST, object]] = {}
-        self.own = _own_names(node)
 
     def facts(self) -> Checked:
         self._header()
@@ -544,30 +877,29 @@ class _Class:
         )
         if not is_strategy or node.keywords:
             self.problems.add(
-                node, f"the class must subclass bt.Strategy: `class {node.name}(bt.Strategy):`"
+                _line(node),
+                f"the class must subclass bt.Strategy: `class {node.name}(bt.Strategy):`",
             )
-        if node.decorator_list:
-            self.problems.add(node, "a decorator is not allowed on the class")
         if not _plain_name(node.name):
-            self.problems.add(node, f"`{node.name}` cannot name the class; pick another name")
+            self.problems.add(
+                _line(node), f"`{node.name}` cannot name the class; pick another name"
+            )
 
     def _member(self, statement: ast.stmt) -> None:
         if isinstance(statement, ast.FunctionDef):
             self._method(statement)
-        elif isinstance(statement, ast.Assign | ast.AnnAssign):
+        elif isinstance(statement, ast.Assign):
             self._setting(statement)
         elif not isinstance(statement, ast.Pass):
-            message = REFUSED_STATEMENTS.get(type(statement))
             self.problems.add(
-                statement,
-                message
+                _line(statement),
+                REFUSED_NODES.get(type(statement))
                 or f"the class body may hold settings and methods only; move `{_source(statement)}` into a method",
             )
 
-    def _setting(self, statement: ast.Assign | ast.AnnAssign) -> None:
-        targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
+    def _setting(self, statement: ast.Assign) -> None:
         value = statement.value
-        for target in targets:
+        for target in statement.targets:
             names = target.elts if isinstance(target, ast.Tuple) else [target]
             values = (
                 value.elts
@@ -577,7 +909,7 @@ class _Class:
             for position, name in enumerate(names):
                 if not isinstance(name, ast.Name):
                     self.problems.add(
-                        statement, f"`{_source(name)}` cannot be set in the class body"
+                        _line(statement), f"`{_source(name)}` cannot be set in the class body"
                     )
                     continue
                 self._named(statement, name.id)
@@ -586,51 +918,33 @@ class _Class:
                     statement,
                     given.value if isinstance(given, ast.Constant) else given,
                 )
-        if value is not None:
-            _Body(self, statement).visit(value)
-        if isinstance(statement, ast.AnnAssign):
-            _Body(self, statement).visit(statement.annotation)
 
     def _named(self, node: ast.AST, name: str) -> None:
         if name in SEVERAL_SYMBOLS:
             self.problems.add(
-                node,
+                _line(node),
                 f"this backtest runs one symbol of NSE or BSE: set `symbol`, not `{name}`",
             )
         elif name in STRATEGY_API or name in ENGINE_NAMES:
-            self.problems.add(node, f"`{name}` is part of the strategy API; pick another name")
-        elif not _plain_name(name):
-            self.problems.add(node, _name_problem(name))
+            self.problems.add(
+                _line(node), f"`{name}` is part of the strategy API; pick another name"
+            )
 
     def _method(self, method: ast.FunctionDef) -> None:
         if method.name not in HOOKS:
             self._named(method, method.name)
-        if method.decorator_list:
-            self.problems.add(method, "a decorator is not allowed on a method")
         positional = [*method.args.posonlyargs, *method.args.args]
         if not positional or positional[0].arg != "self":
-            self.problems.add(method, f"`{method.name}` must take `self` as its first parameter")
-        body = _Body(self, method)
-        for argument in [
-            *positional[1:],
-            *method.args.kwonlyargs,
-            method.args.vararg,
-            method.args.kwarg,
-        ]:
-            if argument is not None:
-                body.argument(argument)
-        for default in [*method.args.defaults, *method.args.kw_defaults]:
-            if default is not None:
-                body.visit(default)
-        for statement in method.body:
-            body.visit(statement)
+            self.problems.add(
+                _line(method), f"`{method.name}` must take `self` as its first parameter"
+            )
 
     def _text(self, name: str, example: str, *, required: bool) -> str:
         found = self.settings.get(name)
         if found is None:
             if required:
                 self.problems.add(
-                    self.node,
+                    _line(self.node),
                     f'set `{name} = "{example}"` on the class: the bars are fetched for '
                     "symbol, exchange and interval before the strategy runs",
                 )
@@ -638,17 +952,18 @@ class _Class:
         node, value = found
         if not isinstance(value, str) or not value.strip():
             self.problems.add(
-                node, f'`{name}` must be text written in the class, such as "{example}"'
+                _line(node), f'`{name}` must be text written in the class, such as "{example}"'
             )
             return ""
         return self._valid(node, name, value.strip())
 
     def _valid(self, node: ast.AST, name: str, value: str) -> str:
         if name == "exchange" and value.upper() not in EXCHANGES:
-            self.problems.add(node, f"this backtest runs shares of NSE or BSE, not {value}")
+            self.problems.add(_line(node), f"this backtest runs shares of NSE or BSE, not {value}")
         if name == "interval" and not INTERVAL.match(value):
             self.problems.add(
-                node, f'`interval` "{value}" is not one of D, 1h or a minute interval such as "5m"'
+                _line(node),
+                f'`interval` "{value}" is not one of D, 1h or a minute interval such as "5m"',
             )
         return value.upper() if name in ("symbol", "exchange") else value
 
@@ -659,8 +974,9 @@ def _own_names(node: ast.ClassDef) -> frozenset[str]:
     for statement in node.body:
         if isinstance(statement, ast.FunctionDef):
             names.add(statement.name)
-        for target in _targets(statement):
-            names.update(item.id for item in ast.walk(target) if isinstance(item, ast.Name))
+        if isinstance(statement, ast.Assign):
+            for target in statement.targets:
+                names.update(item.id for item in ast.walk(target) if isinstance(item, ast.Name))
     for item in ast.walk(node):
         if (
             isinstance(item, ast.Attribute)
@@ -672,12 +988,15 @@ def _own_names(node: ast.ClassDef) -> frozenset[str]:
     return frozenset(names)
 
 
-def _targets(statement: ast.stmt) -> list[ast.expr]:
-    if isinstance(statement, ast.Assign):
-        return list(statement.targets)
-    if isinstance(statement, ast.AnnAssign):
-        return [statement.target]
-    return []
+def _method_selves(node: ast.ClassDef) -> frozenset[int]:
+    """The ``self`` parameter of each method of the class, the one place ``self`` is bound."""
+    selves: set[int] = set()
+    for statement in node.body:
+        if isinstance(statement, ast.FunctionDef):
+            positional = [*statement.args.posonlyargs, *statement.args.args]
+            if positional and positional[0].arg == "self":
+                selves.add(id(positional[0]))
+    return frozenset(selves)
 
 
 def _name_problem(name: str) -> str:
@@ -690,164 +1009,6 @@ def _name_problem(name: str) -> str:
     if name in EVERY_BUILTIN:
         return f"`{name}` is a builtin; pick another name"
     return f"`{name}` cannot be used here"
-
-
-class _Body(ast.NodeVisitor):
-    """The code inside a method, or a setting's value: every name and attribute against the allowlists."""
-
-    def __init__(self, owner: _Class, scope: ast.AST) -> None:
-        self.owner = owner
-        self.scope = scope
-        self.problems = owner.problems
-
-    def generic_visit(self, node: ast.AST) -> None:
-        refused = REFUSED_STATEMENTS.get(type(node))
-        if refused:
-            self.problems.add(node, refused)
-            return
-        super().generic_visit(node)
-
-    def visit_Import(self, node: ast.Import) -> None:
-        self.problems.add(
-            node, f"`{_source(node)}` is not allowed; imports go at the top: " + ", ".join(IMPORTS)
-        )
-
-    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
-        self.problems.add(
-            node, f"`{_source(node)}` is not allowed; imports go at the top: " + ", ".join(IMPORTS)
-        )
-
-    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
-        if node.decorator_list:
-            self.problems.add(node, "a decorator is not allowed")
-        self._bound(node, node.name)
-        self._arguments(node.args)
-        for statement in node.body:
-            self.visit(statement)
-
-    def visit_Lambda(self, node: ast.Lambda) -> None:
-        self._arguments(node.args)
-        self.visit(node.body)
-
-    def _arguments(self, arguments: ast.arguments) -> None:
-        every = [
-            *arguments.posonlyargs,
-            *arguments.args,
-            *arguments.kwonlyargs,
-            arguments.vararg,
-            arguments.kwarg,
-        ]
-        for argument in every:
-            if argument is not None:
-                self.argument(argument)
-        for default in [*arguments.defaults, *arguments.kw_defaults]:
-            if default is not None:
-                self.visit(default)
-
-    def argument(self, node: ast.arg) -> None:
-        self._bound(node, node.arg)
-        if node.annotation is not None:
-            self.visit(node.annotation)
-
-    def _bound(self, node: ast.AST, name: str) -> None:
-        if name == "self":
-            self.problems.add(
-                node, "`self` is only the first parameter of a method; never rebind it"
-            )
-        elif name == self.owner.node.name:
-            self.problems.add(node, f"`{name}` names the strategy class; pick another name")
-        elif not _plain_name(name):
-            self.problems.add(node, _name_problem(name))
-
-    def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
-        if node.name:
-            self._bound(node, node.name)
-        self.generic_visit(node)
-
-    def visit_keyword(self, node: ast.keyword) -> None:
-        if node.arg and node.arg.startswith("_"):
-            self.problems.add(node, _name_problem(node.arg))
-        self.visit(node.value)
-
-    def visit_Name(self, node: ast.Name) -> None:
-        name = node.id
-        if not isinstance(node.ctx, ast.Load):
-            self._bound(node, name)
-        elif name in MODULES:
-            self.problems.add(node, f"`{name}` is used only as `{name}.<name>`, never alone")
-        elif name == self.owner.node.name:
-            self.problems.add(
-                node, f"`{name}` is the strategy class; reach its methods through self"
-            )
-        elif name.startswith("_") or (name in EVERY_BUILTIN and name not in BUILTINS):
-            self.problems.add(node, _name_problem(name))
-
-    def visit_Attribute(self, node: ast.Attribute) -> None:
-        name = node.attr
-        if name.startswith("_"):
-            self.problems.add(node, _name_problem(name))
-            return
-        if name in FORMAT_CALLS:
-            self.problems.add(
-                node,
-                f"`.{name}` is not allowed in a strategy (its format string reaches attributes); "
-                "use an f-string or % instead",
-            )
-            return
-        base = node.value
-        if isinstance(base, ast.Name) and base.id in MODULES:
-            self._module_attribute(node, base.id, name)
-            return
-        if _is_size(base):
-            if name not in SIZE_NAMES:
-                self.problems.add(
-                    node, f"`bt.size.{name}` is not a sizer; use one of " + _listed(SIZE_NAMES)
-                )
-            return
-        if isinstance(base, ast.Name) and base.id == "self":
-            self._self_attribute(node, name)
-            return
-        self.visit(base)
-        if name not in VALUE_ATTRIBUTES:
-            self.problems.add(
-                node,
-                f"`.{name}` is not on the list of attributes a strategy may read; "
-                "compute it another way with the strategy API, ta and plain Python",
-            )
-
-    def _module_attribute(self, node: ast.Attribute, module: str, name: str) -> None:
-        if module == "bt" and name == "Strategy":
-            self.problems.add(node, "`bt.Strategy` is only the class's base")
-        elif module == "bt" and name == "size":
-            self.problems.add(
-                node, "`bt.size` is used only as `bt.size.<sizer>`, such as `bt.size.percent(95)`"
-            )
-        elif module == "bt" and name not in BT_NAMES:
-            self.problems.add(
-                node,
-                f"`bt.{name}` is not available in a strategy; on bt use only " + _listed(BT_NAMES),
-            )
-        elif module == "ta" and name not in _INDICATORS.get():
-            self.problems.add(
-                node,
-                f"`ta.{name}` is not an indicator function of openalgo.ta; call indicator_help to find the right name",
-            )
-        elif module == "math" and name not in MATH_NAMES:
-            self.problems.add(node, f"`math.{name}` is not in the math module")
-
-    def _self_attribute(self, node: ast.Attribute, name: str) -> None:
-        if isinstance(node.ctx, ast.Store | ast.Del) and (
-            name in STRATEGY_API or name in SETTINGS or name in ENGINE_NAMES
-        ):
-            self.problems.add(
-                node,
-                f"`self.{name}` is part of the strategy API; store your value under another name",
-            )
-        elif name not in STRATEGY_API and name not in SETTINGS and name not in self.owner.own:
-            self.problems.add(
-                node,
-                f"`self.{name}` is neither part of the strategy API nor set by this class; set it in init first",
-            )
 
 
 def _is_size(node: ast.expr) -> bool:

@@ -28,13 +28,20 @@ fix, live in [docs/releases](releases/).
   way, through the new Backtesting skill. Turn it on in a bot's Skills page;
   for the /trading panel, turn it on for the built-in bot.
 - **Safe to run without asking.** The strategy is checked against a strict
-  allowlist before it runs, then runs in a separate process with no API key
-  and no secrets, under a time limit and memory and output caps. It cannot
-  place an order, reach the network or read your files. Your last 200 runs
-  are kept, and only you can open their tearsheets and trades.
+  allowlist before it runs: every part of the code is checked, and any kind of
+  Python statement or expression not on the list is refused, type annotations
+  among them. It then runs in a separate process with no API key and no
+  secrets, under a time limit and memory and output caps. It cannot place an
+  order, reach the network or read your files. Your last 200 runs are kept,
+  up to 500 MB, and only you can open their tearsheets and trades.
+- **Backtesting comes only with its switch.** The Tools page never lists the
+  backtest tools, and a bot gets them only when its Backtesting skill is on.
 - **Code routines say why a busy script stopped.** On Linux and macOS, a
   routine's Python that keeps the processor busy past its time limit is
   reported as past its time limit, not as a bare exit code.
+- **Code routines hold to their memory cap on Windows at once.** A routine's
+  Python that asks for more memory than its cap in one go now gets a
+  `MemoryError` straight away, instead of using it until the next check.
 
 ### Agent: skills, automations, alerts and chat links switch on and off per bot, and skills start off
 

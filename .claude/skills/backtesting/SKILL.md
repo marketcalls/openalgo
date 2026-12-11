@@ -53,6 +53,9 @@ file.
   send only the imports and the class.
 - No name or attribute that starts with an underscore, no `getattr`,
   `type`, `open`, `eval` or `exec`, and no `.format(...)`: use an f-string.
+- No type annotations (`period: int = 10`, `def f(self) -> float`), and no
+  `with`, `match`, `global`, `yield`, `async`, `:=` or decorators. Set
+  attributes only on `self`, never on `ta`, `math` or a value.
 - Class settings: `symbol, exchange, interval = "SBIN", "NSE", "D"`.
   One symbol of NSE or BSE. Intervals: `"D"` daily, or intraday `"1m"`,
   `"5m"`, `"15m"`, `"30m"`, `"1h"`. Daily bars trade CNC (delivery).

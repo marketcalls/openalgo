@@ -10,11 +10,12 @@ tearsheet, into the same folder, and prints nothing of its own.
 
 SECURITY: the strategy runs with only the builtins the check allows
 (:data:`services.agent.backtest.check.BUILTINS`, handed in as ``builtins``) and
-an ``__import__`` that loads only the modules the check allows. A module this
-process has already loaded is handed back too, because the C runtime imports
-lazily inside the strategy's frames (``datetime.strftime`` imports ``time``).
-It is a second fence behind :mod:`services.agent.backtest.check`, not the
-boundary itself.
+an ``__import__`` that loads only the modules of :data:`IMPORTABLE`, each with
+only the names listed for it, whether or not this process has loaded it
+already. ``time`` is among them because C code imports it through the
+strategy's own ``__import__`` while a strategy frame runs: ``strftime`` on a
+datetime does on CPython 3.12 to 3.14. It is a second fence behind
+:mod:`services.agent.backtest.check`, not the boundary itself.
 """
 
 from __future__ import annotations
@@ -34,7 +35,13 @@ import openalgo.backtest as bt
 import pandas as pd
 
 IST = "Asia/Kolkata"
-MODULES = {"openalgo.backtest": "openalgo.backtest", "openalgo": "openalgo", "math": "math"}
+#: What a strategy's ``__import__`` loads: each module, and the names it may take from it.
+IMPORTABLE: dict[str, frozenset[str]] = {
+    "openalgo.backtest": frozenset(),
+    "openalgo": frozenset({"ta"}),
+    "math": frozenset(),
+    "time": frozenset(),
+}
 
 PERCENT_METRICS = (
     "total_return",
@@ -142,7 +149,9 @@ def _importer(real: Callable[..., Any]) -> Callable[..., Any]:
     def guarded(
         name: str, globals_: Any = None, locals_: Any = None, fromlist: Any = (), level: int = 0
     ) -> Any:
-        if level != 0 or (name not in MODULES and name not in sys.modules):
+        names = IMPORTABLE.get(name)
+        taken = {str(item) for item in fromlist or ()}
+        if level != 0 or names is None or not taken <= names:
             raise ImportError(f"{name} cannot be imported in a strategy")
         return real(name, globals_, locals_, fromlist, level)
 
