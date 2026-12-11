@@ -88,8 +88,8 @@ A comprehensive GitHub Actions-based pipeline that:
 │  Triggers: push to main, PR to main                             │
 │                                                                  │
 │  ┌──────────────┐  ┌──────────────┐  ┌──────────────────────┐  │
-│  │ backend-lint │  │ frontend-    │  │  security.yml weekly │  │
-│  │    (Ruff)    │  │    lint      │  │ (Bandit, pip, npm)   │  │
+│  │ backend-lint │  │ frontend-    │  │ backend-lint-changed │  │
+│  │    (Ruff)    │  │    lint      │  │   (changed lines)    │  │
 │  └──────────────┘  │   (Biome)    │  └──────────────────────┘  │
 │                    └──────────────┘                              │
 │  ┌──────────────┐  ┌──────────────┐  ┌──────────────────────┐  │
@@ -106,7 +106,7 @@ A comprehensive GitHub Actions-based pipeline that:
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-The current workflow also includes `gunicorn-boot`, `eventlet-fallback`, `gthread-gates`, `gthread-migration`, `gthread-platforms`, and `chart-indicator-skill`; see the [workflows reference](ci-cd-workflows.md) for their current scope. The diagram above summarizes the original application/build lanes rather than every job.
+The current workflow also includes `gunicorn-boot`, `eventlet-fallback`, `gthread-gates`, `gthread-migration`, `gthread-platforms`, and `chart-indicator-skill`; see the [workflows reference](ci-cd-workflows.md) for their current scope. The diagram above summarizes the original application/build lanes rather than every job. Bandit, pip-audit and npm audit run weekly in `security.yml`, not on every push; see [CI/CD security scanning](ci-cd-security.md).
 
 ## Quick Start
 

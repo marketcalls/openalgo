@@ -46,6 +46,14 @@ def test_the_weekly_workflow_runs_every_scanner():
     assert npm["working-directory"] == "frontend"
 
 
+def test_an_audit_that_wrote_no_report_warns():
+    (job,) = _load("security.yml")["jobs"].values()
+    commands = _commands(job)
+    assert "grep -qs '\"dependencies\"' pip-audit.json" in commands
+    assert "grep -qs '\"auditReportVersion\"' ../npm-audit.json" in commands
+    assert commands.count("::warning::") >= 3
+
+
 def test_the_weekly_reports_are_kept():
     (job,) = _load("security.yml")["jobs"].values()
     upload = next(

@@ -783,7 +783,6 @@ jobs:
           path: frontend/playwright-report/
           retention-days: 7
 
-  # Security scanning
   # Auto-commit built frontend dist (main branch only)
   commit-dist:
     runs-on: ubuntu-latest
