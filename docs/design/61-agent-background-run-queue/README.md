@@ -192,8 +192,13 @@ processes, however many routines come due.
 ## Visibility
 
 - **The Automations page** reads `queued` on each routine in
-  `GET /bots/<id>/routines`: null, or `{"ahead": N, "line": "Waiting for a free
-  slot (N ahead)"}`, where N counts the runs of the same lane before it.
+  `GET /bots/<id or all>/routines`: null, or `{"ahead": N, "line": "Waiting for
+  a free slot (N ahead)"}`, where N counts the runs of the same lane before it.
+  The line shows on the routine's card and under its row in every list, All
+  bots included, in `muted-foreground`, which is readable in light and dark,
+  and it wraps at 400 px. The queue sends `agent_routines` each time a
+  routine's run begins to wait, moves up in line or stops waiting, so the
+  page reads it again then rather than on a timer.
 - **Diagnostics.** `GET /admin/api/system` (the admin runtime report, beside the
   stream counts) carries `agent_background_runs`: running AI turns, running
   engine turns by engine, running code runs, queued runs by lane, and the
@@ -239,7 +244,8 @@ apply as before.
 
 - Many routines due together start a few seconds apart, two AI runs and two
   code runs at a time, instead of all at once.
-- A routine waiting for a slot shows "Waiting for a free slot (N ahead)".
+- A routine waiting for a slot shows "Waiting for a free slot (N ahead)" on its
+  card and in the list, and the count goes down as runs ahead of it start.
 - A run that waits more than 10 minutes, or past its routine's next time, is
   skipped with "it waited too long behind other runs".
 - Their own chats, API or engine, are never refused because of routines.
@@ -268,6 +274,9 @@ apply as before.
 - Work that waits too long, or past its routine's next time, is skipped with
   its reason; a webhook run waiting past the bound too.
 - Starts are spaced, and the clock wakes for the next one.
+- The page is told each time a routine's place in line changes, and not on a
+  tick that changed nothing; the card and the All bots rows show the line
+  (`AutomationPanel.test.tsx`, `AutomationsPage.test.tsx`).
 - The engine caps (one per engine, two in all) and the code cap hold, at the
   queue and at the engine claim.
 - No thread or child process is left after runs end: real threads and child

@@ -149,6 +149,13 @@ describe('AutomationPanel', () => {
     expect(screen.getByRole('region', { name: 'AI runs' })).toBeInTheDocument()
     expect(screen.getByText('Each run is asked')).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Last output' })).toBeNull()
+    expect(screen.queryByText(/Waiting for a free slot/)).toBeNull()
+  })
+
+  it('says how many runs wait ahead while its run waits behind others for a free slot', () => {
+    renderPanel(routine(1, { queued: { ahead: 2, line: 'Waiting for a free slot (2 ahead)' } }))
+
+    expect(screen.getByText('Waiting for a free slot (2 ahead)')).toBeInTheDocument()
   })
 
   it('names each run its See run button opens', async () => {

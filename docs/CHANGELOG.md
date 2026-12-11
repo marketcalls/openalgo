@@ -24,10 +24,11 @@ fix, live in [docs/releases](releases/).
   behind routines, and the safety test OpenAlgo runs after an engine updates
   never takes one of your engine slots.
 - **You can see the wait.** A routine waiting for a slot shows "Waiting for a
-  free slot (N ahead)". A run that waits 10 minutes, or until its routine's
-  next time, is skipped with "it waited too long behind other runs" rather than
-  run late on old prices. Run now starts at once when a slot is free and says
-  so when none is.
+  free slot (N ahead)" on its Automations card and in the list, All bots
+  included, and the count goes down as runs ahead of it start. A run that
+  waits 10 minutes, or until its routine's next time, is skipped with "it
+  waited too long behind other runs" rather than run late on old prices. Run
+  now starts at once when a slot is free and says so when none is.
 - **Nothing is lost on a restart.** Waiting runs stay due in the database and
   each runs once after OpenAlgo starts again. The admin system report
   (`/admin/api/system`) counts the background runs running and waiting.

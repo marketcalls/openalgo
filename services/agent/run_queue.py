@@ -24,7 +24,9 @@ waited, where it stands, and what a check that found something carries to the
 turn it wakes, is kept in memory. A run that waits :data:`MAX_WAIT` for a
 slot, or whose routine's next time comes while it waits, is recorded skipped
 with :data:`WAITED_TOO_LONG`, never run late; an engine's safety Test keeps its
-place instead.
+place instead. The Automations page is told (``events.routines_changed``) each
+time a routine's run begins to wait, moves up in line or stops waiting, so its
+card shows where it stands.
 Starts are at least :data:`START_SPACING` apart, so runs due in the same
 minute do not reach the broker and the model in the same second.
 
@@ -44,7 +46,7 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
-from services.agent import clock_bell, live_turns
+from services.agent import clock_bell, events, live_turns
 from services.agent.unattended import TurnStart, TurnStarter
 from utils import real_threading
 from utils.logging import get_logger
@@ -315,9 +317,11 @@ def held_back(
     ``carried`` while it waits for ``due``.
     """
     with _lock:
+        lines = _lines()
         before = _state.waiting.get(work_key)
         since = before.since if before is not None and before.due == due else now
         _state.waiting[work_key] = _Waiting(due, since, lane, routine_id, carried=carried)
+    _tell_if_moved(lines)
 
 
 def carried(work_key: str, due: datetime) -> object | None:
@@ -407,6 +411,8 @@ def start_due(works: Iterable[Work], now: datetime, sources: Collection[str] = S
             them is no longer due, and stops waiting.
     """
     _reap()
+    with _lock:
+        lines = _lines()
     started = 0
     left = _Left()
     offered: set[str] = set()
@@ -429,6 +435,7 @@ def start_due(works: Iterable[Work], now: datetime, sources: Collection[str] = S
         elif outcome:
             started += 1
     _keep_waiting(left, now, offered, sources)
+    _tell_if_moved(lines)
     return started
 
 
@@ -539,14 +546,32 @@ def status() -> dict[str, Any]:
     }
 
 
+def _lines() -> dict[int, int]:
+    """How many runs wait ahead of each routine's earliest waiting run. Under ``_lock``."""
+    first: dict[int, _Waiting] = {}
+    for waiting in _state.waiting.values():
+        if waiting.routine_id is None:
+            continue
+        known = first.get(waiting.routine_id)
+        if known is None or waiting.due < known.due:
+            first[waiting.routine_id] = waiting
+    return {routine_id: waiting.ahead for routine_id, waiting in first.items()}
+
+
+def _tell_if_moved(before: dict[int, int]) -> None:
+    with _lock:
+        moved = _lines() != before
+    if moved:
+        events.routines_changed()
+
+
 def waiting_line(routine_id: int) -> dict[str, Any] | None:
     """Where a routine's run waits for a slot, for its card; None when none waits."""
     with _lock:
-        found = [waiting for waiting in _state.waiting.values() if waiting.routine_id == routine_id]
-    if not found:
+        ahead = _lines().get(routine_id)
+    if ahead is None:
         return None
-    first = min(found, key=lambda waiting: waiting.due)
-    return {"ahead": first.ahead, "line": f"Waiting for a free slot ({first.ahead} ahead)"}
+    return {"ahead": ahead, "line": f"Waiting for a free slot ({ahead} ahead)"}
 
 
 def _reset_for_tests() -> None:

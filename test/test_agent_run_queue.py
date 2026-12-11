@@ -525,6 +525,39 @@ class TestWhatTheTraderSees:
         ]
         turns.end_all()
 
+    def test_the_page_is_told_each_time_a_routine_s_place_in_line_changes(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        routine_ids = [made(minute) for minute in (1, 2, 3, 4)]
+        told: list[dict[int, int]] = []
+
+        def places() -> dict[int, int]:
+            lines = {routine_id: run_queue.waiting_line(routine_id) for routine_id in routine_ids}
+            return {routine_id: line["ahead"] for routine_id, line in lines.items() if line}
+
+        monkeypatch.setattr(
+            run_queue,
+            "events",
+            types.SimpleNamespace(routines_changed=lambda: told.append(places())),
+        )
+        first, second, third, fourth = routine_ids
+        turns = Turns()
+
+        now = ticks(turns, NOW, 4)
+        turns.end_oldest()
+        now = tick(turns, now)
+        turns.end_oldest()
+        tick(turns, now)
+
+        assert told == [
+            {second: 0, third: 1, fourth: 2},
+            {third: 0, fourth: 1},
+            {fourth: 0},
+            {},
+        ]
+        assert first not in told[0]
+        turns.end_all()
+
     def test_a_full_queue_is_logged_once_until_it_has_room(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
