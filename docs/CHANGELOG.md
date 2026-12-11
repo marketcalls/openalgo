@@ -71,7 +71,13 @@ fix, live in [docs/releases](releases/).
   the assistant beside the chart wait in the same Inbox. Open one there to go
   straight to that conversation in the panel; an answer in either place clears
   it in the other, and the reply goes on even with the panel closed. Routine
-  results never go to the panel.
+  results never go to the panel. The panel's Inbox button shows how many items
+  wait on you and opens the Inbox.
+- **An Inbox that is hard to misclick.** A double-click answers once, focus
+  moves to the next item after an answer, and an order, a routine's code or a
+  connector call reads exactly as it does in the chat. A routine that could
+  not run opens its own card. Try again appears only under the bot's reply to
+  your last message, so a retry never removes a report that came after it.
 - **Engines ask too.** Claude Code and Codex can ask you questions with the
   same card as an API model. The engine ends its turn on the question, nothing
   else it tries in that turn runs, and your answer arrives as your next message
