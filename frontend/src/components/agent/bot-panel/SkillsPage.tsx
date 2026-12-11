@@ -386,7 +386,7 @@ function DeleteSkillDialog({
         if (!open && !busy) onClose()
       }}
     >
-      <AlertDialogContent>
+      <AlertDialogContent role="alertdialog">
         <AlertDialogHeader>
           <AlertDialogTitle>Delete {name}?</AlertDialogTitle>
           <AlertDialogDescription>
