@@ -31,6 +31,21 @@ type RowProps = Pick<CheckBacksProps, 'botName' | 'onCancel' | 'channels' | 'onS
 const NO_CHANNELS: readonly ReportChannel[] = []
 const STILL_TO_COME = new Set<CheckBack['status']>(['pending', 'paused'])
 
+/** When it comes back, or why it does not, ahead of its note. */
+function whenLine(item: CheckBack, botName: string): string {
+  const due = istTime(item.due_at)
+  switch (item.status) {
+    case 'failed':
+      return `Did not come back at ${due}: `
+    case 'paused':
+      return `Paused, does not start until resumed on the Automations page (due ${due}): `
+    case 'starting':
+      return `${botName} comes back now: `
+    default:
+      return `${botName} comes back at ${due}: `
+  }
+}
+
 function CheckBackRow({ item, botName, onCancel, channels = NO_CHANNELS, onSendTo }: RowProps) {
   const failed = item.status === 'failed'
   const starting = item.status === 'starting'
@@ -45,13 +60,7 @@ function CheckBackRow({ item, botName, onCancel, channels = NO_CHANNELS, onSendT
         aria-hidden
       />
       <span className="min-w-0 flex-1 px-0.5 text-xs">
-        <span className="text-muted-foreground">
-          {failed
-            ? `Did not come back at ${istTime(item.due_at)}: `
-            : item.status === 'paused'
-              ? `Paused, does not start until resumed on the Automations page (due ${istTime(item.due_at)}): `
-              : `${botName} comes back ${starting ? 'now' : `at ${istTime(item.due_at)}`}: `}
-        </span>
+        <span className="text-muted-foreground">{whenLine(item, botName)}</span>
         <span className="line-clamp-2 break-words">{item.note}</span>
         {item.outcome ? (
           <span className="block text-muted-foreground">
