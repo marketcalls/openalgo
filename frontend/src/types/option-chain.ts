@@ -14,10 +14,29 @@ export interface OptionChainResponse {
   atm_strike: number
   /** Forward price used for Greeks, present when the server computed them */
   forward_price?: number | null
+  /** Where `forward_price` came from, present when the server computed Greeks */
+  forward_source?: ForwardSource | null
   greeks_included?: boolean
   chain: OptionStrike[]
   message?: string
 }
+
+/**
+ * Where a chain's forward came from:
+ *
+ * - `atm_pair`: the ATM call and put, which agree with the underlying or with
+ *   most of the strikes around them
+ * - `atm_pair_unconfirmed`: the ATM call and put, away from the underlying with
+ *   too few priced strikes around them to confirm or outvote them
+ * - `strikes_around_atm`: most of the strikes around the ATM pair agree with
+ *   one another and not with it, and their median is used in its place
+ * - `underlying`: the ATM call or put has no price, and the underlying LTP is used
+ */
+export type ForwardSource =
+  | 'atm_pair'
+  | 'atm_pair_unconfirmed'
+  | 'strikes_around_atm'
+  | 'underlying'
 
 /** Immutable derivative request identity attached when an option-chain poll starts. */
 export interface OptionChainDataIdentity {

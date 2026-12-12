@@ -1,4 +1,8 @@
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import type { ForwardSource } from '@/types/option-chain'
 import {
   black76Greeks,
   black76Price,
@@ -460,16 +464,115 @@ describe('priceForGreeks', () => {
   })
 })
 
+/**
+ * The cases the server's `services/parity_forward.py` answers in
+ * `test/test_parity_forward.py`. Each forward is written out by hand from
+ * put-call parity, so the page and the server cannot drift apart.
+ */
+interface ParityVector {
+  name: string
+  atm_strike: number
+  underlying_ltp: number
+  years_to_expiry: number
+  /** [strike, call price, put price], 0 for an unpriced leg */
+  pairs: [number, number, number][]
+  /** null when the ATM pair has no price and the underlying is the forward */
+  forward: number | null
+  source: ForwardSource
+}
+
+const PARITY_VECTORS = (
+  JSON.parse(
+    readFileSync(
+      resolve(
+        dirname(fileURLToPath(import.meta.url)),
+        '../../../test/fixtures/parity_forward/vectors.json'
+      ),
+      'utf-8'
+    )
+  ) as { vectors: ParityVector[] }
+).vectors
+
 describe('forwardFromParity', () => {
   it('recovers the forward from the ATM legs', () => {
     // A NIFTY future 80 points over spot: parity must find it, not the spot LTP.
-    expect(forwardFromParity(24000, 350, 270, 23950)).toBeCloseTo(24080, 10)
+    const legs = [{ strike: 24000, cePrice: 350, pePrice: 270 }]
+    expect(forwardFromParity(legs, 24000, 23950, 7 / 365)).toEqual({
+      price: 24080,
+      source: 'atm_pair',
+    })
   })
 
   it('falls back to the underlying LTP when an ATM leg is unpriced', () => {
-    expect(forwardFromParity(24000, 0, 270, 23950)).toBe(23950)
-    expect(forwardFromParity(24000, 350, 0, 23950)).toBe(23950)
-    expect(forwardFromParity(undefined, 350, 270, 23950)).toBe(23950)
+    const underlying = { price: 23950, source: 'underlying' }
+    const week = 7 / 365
+    expect(
+      forwardFromParity([{ strike: 24000, cePrice: 0, pePrice: 270 }], 24000, 23950, week)
+    ).toEqual(underlying)
+    expect(
+      forwardFromParity([{ strike: 24000, cePrice: 350, pePrice: 0 }], 24000, 23950, week)
+    ).toEqual(underlying)
+    expect(
+      forwardFromParity([{ strike: 24000, cePrice: 350, pePrice: 270 }], undefined, 23950, week)
+    ).toEqual(underlying)
+    expect(forwardFromParity([], 24000, 23950, week)).toEqual(underlying)
+  })
+
+  it('reads every shared case', () => {
+    expect(PARITY_VECTORS).toHaveLength(26)
+    expect([...new Set(PARITY_VECTORS.map((vector) => vector.source))].sort()).toEqual([
+      'atm_pair',
+      'atm_pair_unconfirmed',
+      'strikes_around_atm',
+      'underlying',
+    ])
+  })
+
+  it.each(PARITY_VECTORS)('$name', (vector) => {
+    const legs = vector.pairs.map(([strike, cePrice, pePrice]) => ({ strike, cePrice, pePrice }))
+
+    const forward = forwardFromParity(
+      legs,
+      vector.atm_strike,
+      vector.underlying_ltp,
+      vector.years_to_expiry
+    )
+
+    expect(forward.price).toBeCloseTo(vector.forward ?? vector.underlying_ltp, 8)
+    expect(forward.source).toBe(vector.source)
+  })
+
+  it.each([
+    // 2% of 20000 is 400 points, and half a year of carry at 10% is 1000 more.
+    [0, 20390, 'atm_pair'],
+    [0, 19610, 'atm_pair'],
+    [0, 20410, 'atm_pair_unconfirmed'],
+    [0, 19590, 'atm_pair_unconfirmed'],
+    [0.5, 21390, 'atm_pair'],
+    [0.5, 21410, 'atm_pair_unconfirmed'],
+    [0.5, 18610, 'atm_pair'],
+    [0.5, 18590, 'atm_pair_unconfirmed'],
+    [-1, 20410, 'atm_pair_unconfirmed'],
+  ])('allows 2% plus 10% a year against the underlying: %s years, %s', (years, price, source) => {
+    const legs = [{ strike: 20000, cePrice: price - 20000 + 2000, pePrice: 2000 }]
+
+    expect(forwardFromParity(legs, 20000, 20000, years)).toEqual({ price, source })
+  })
+
+  it.each([
+    // Two strikes vote against an ATM pair on 21000. The lower says 20000, and
+    // 2% of that is 400 points: a second within it makes a majority of the
+    // three priced pairs, one outside it does not.
+    [20390, 20195, 'strikes_around_atm'],
+    [20410, 21000, 'atm_pair_unconfirmed'],
+  ])('outvotes the ATM pair only with strikes within 2% of each other: %s', (second, price, source) => {
+    const legs = [
+      { strike: 19900, cePrice: 400, pePrice: 300 },
+      { strike: 20000, cePrice: 3000, pePrice: 2000 },
+      { strike: 20100, cePrice: second - 20100 + 300, pePrice: 300 },
+    ]
+
+    expect(forwardFromParity(legs, 20000, 20000, 0)).toEqual({ price, source })
   })
 })
 

@@ -376,10 +376,14 @@ update_chart_preferences(api_key, data)
 already fetched. It costs no extra broker requests and is not bound by the
 50-symbol cap that `get_multi_option_greeks` enforces, so prefer it over a second
 Greeks call whenever a whole chain is involved. The response also carries
-`expiry_ts`, `server_ts` and `forward_price`; the forward comes from the ATM call
-and put via put-call parity, not from spot. An ATM pair whose forward is more
-than 2% away from both the underlying LTP and the median parity forward of the
-strikes around it is replaced by that median.
+`expiry_ts`, `server_ts`, `forward_price` and `forward_source`; the forward comes
+from the ATM call and put via put-call parity, not from spot. The ATM pair is
+checked by `services/parity_forward.py` and replaced only on evidence that it is
+wrong: when it sits further from the underlying LTP than 2% plus 10% a year of
+carry, and most of the priced pairs of the two strikes either side agree with one
+another and not with it, their median is the forward. `forward_source` is
+`atm_pair`, `atm_pair_unconfirmed`, `strikes_around_atm` or `underlying`.
+`calculate_synthetic_future` applies the same check and reports the same field.
 
 ## Payload rules
 

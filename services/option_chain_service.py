@@ -46,7 +46,6 @@ Strike Labels (different for CE and PE):
 """
 
 from datetime import UTC, datetime
-from statistics import median
 from typing import Any
 
 from database.auth_db import get_auth_token_broker
@@ -68,20 +67,12 @@ from services.option_symbol_service import (
     parse_underlying_symbol,
     resolve_underlying_quote,
 )
+from services.parity_forward import UNDERLYING, checked_forward
 from services.quotes_service import get_multiquotes, get_quotes, import_broker_module
 from utils.constants import CRYPTO_EXCHANGES, INSTRUMENT_PERPFUT
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
-
-# Past two strikes from the money one leg of a pair is deep in the money, and
-# its last traded price is often hours old.
-PARITY_STRIKES_EACH_SIDE = 2
-PAIRS_TO_OUTVOTE_ONE = 3
-# Three months of carry at 7% is 1.75%, and NSE adjusts the strikes for a
-# dividend of 2% or more, so an ATM pair further than this from the underlying
-# is a far expiry's carry or a bad quote, and the strikes around it say which.
-FORWARD_AGREEMENT = 0.02
 
 
 def _reference_metadata(symbol: str, exchange: str) -> dict[str, str]:
@@ -244,22 +235,12 @@ def get_option_symbols_for_chain(
     return chain_symbols
 
 
-def _parity_forward(row: dict[str, Any]) -> float | None:
-    """The forward one strike's call and put imply, or None when either is unpriced."""
-    ce_ltp = (row.get("ce") or {}).get("ltp") or 0
-    pe_ltp = (row.get("pe") or {}).get("ltp") or 0
-    if ce_ltp > 0 and pe_ltp > 0:
-        return row["strike"] + ce_ltp - pe_ltp
-    return None
-
-
-def _agrees(forward: float, reference: float) -> bool:
-    return abs(forward - reference) <= FORWARD_AGREEMENT * reference
-
-
-def _forward_from_chain(
-    chain: list[dict[str, Any]], atm_strike: float, underlying_ltp: float
-) -> float:
+def _checked_forward_from_chain(
+    chain: list[dict[str, Any]],
+    atm_strike: float,
+    underlying_ltp: float,
+    expiry_dt: datetime | None = None,
+) -> tuple[float, str]:
     """
     Derive the forward price from the chain's own ATM legs via put-call parity.
 
@@ -269,52 +250,36 @@ def _forward_from_chain(
     nothing extra.
 
     Every Greek in the chain is priced off this one number, so the ATM pair is
-    checked before it is used. A forward within FORWARD_AGREEMENT of the
-    underlying LTP is returned as it is. One further away needs the strikes
-    around it to confirm it: it must sit within FORWARD_AGREEMENT of the median
-    parity forward of the ATM strike and the two strikes either side, which one
-    bad pair cannot move. When it does not, that median is the forward. With
-    fewer than three priced pairs nothing can outvote a bad one, and the
-    underlying LTP is the forward.
-
-    Falls back to the underlying LTP when the ATM legs have no usable quotes.
+    checked before it is used, and replaced only when the strikes around it
+    show it is wrong: see checked_forward.
 
     Args:
         chain: Assembled chain rows
         atm_strike: ATM strike
         underlying_ltp: Underlying spot or near-month future price
+        expiry_dt: Expiry instant, for the carry a far expiry honestly holds;
+            None allows none
 
     Returns:
-        Forward price to use for the whole chain
+        (forward price for the whole chain, where it came from). The source is
+        "underlying" when the ATM legs have no usable quotes.
     """
-    near_atm = sorted(chain, key=lambda row: abs(row["strike"] - atm_strike))[
-        : 2 * PARITY_STRIKES_EACH_SIDE + 1
-    ]
-    atm_forward = _parity_forward(near_atm[0]) if near_atm else None
-    if atm_forward is None:
+    years_to_expiry = calculate_time_to_expiry(expiry_dt)[0] if expiry_dt is not None else 0.0
+    checked = checked_forward(chain, atm_strike, underlying_ltp, years_to_expiry)
+    if checked is None:
         logger.info("ATM legs unpriced; falling back to underlying LTP as the forward")
-        return underlying_ltp
-    if _agrees(atm_forward, underlying_ltp):
-        return round(atm_forward, 4)
+        return underlying_ltp, UNDERLYING
+    return round(checked.price, 4), checked.source
 
-    forwards = [forward for row in near_atm if (forward := _parity_forward(row)) is not None]
-    if len(forwards) < PAIRS_TO_OUTVOTE_ONE:
-        logger.warning(
-            f"ATM pair at {atm_strike} implies a forward of {atm_forward:.2f}, away from the "
-            f"underlying LTP {underlying_ltp}, and too few strikes around it are priced to "
-            "confirm it; pricing the chain off the underlying LTP"
-        )
-        return underlying_ltp
 
-    around_atm = round(median(forwards), 4)
-    if _agrees(atm_forward, around_atm):
-        return round(atm_forward, 4)
-    logger.warning(
-        f"ATM pair at {atm_strike} implies a forward of {atm_forward:.2f}, away from the "
-        f"underlying LTP {underlying_ltp} and from the strikes around it; pricing the chain "
-        f"off their median forward {around_atm:.2f}"
-    )
-    return around_atm
+def _forward_from_chain(
+    chain: list[dict[str, Any]],
+    atm_strike: float,
+    underlying_ltp: float,
+    expiry_dt: datetime | None = None,
+) -> float:
+    """The forward price of _checked_forward_from_chain, for callers with no use for its source."""
+    return _checked_forward_from_chain(chain, atm_strike, underlying_ltp, expiry_dt)[0]
 
 
 def _attach_chain_greeks(
@@ -760,6 +725,7 @@ def get_option_chain(
         expiry_dt = None
         expiry_ts = None
         forward_price = None
+        forward_source = None
         try:
             expiry_dt = get_expiry_datetime(final_expiry, options_exchange)
             expiry_ts = int(expiry_dt.timestamp())
@@ -767,7 +733,9 @@ def get_option_chain(
             logger.warning(f"Could not derive expiry timestamp from {final_expiry}")
 
         if with_quotes and with_greeks:
-            forward_price = _forward_from_chain(chain, atm_strike, underlying_ltp)
+            forward_price, forward_source = _checked_forward_from_chain(
+                chain, atm_strike, underlying_ltp, expiry_dt
+            )
             _attach_chain_greeks(chain, expiry_dt, forward_price, interest_rate)
 
         return (
@@ -787,6 +755,7 @@ def get_option_chain(
                 "quotes_included": with_quotes,
                 "greeks_included": bool(with_quotes and with_greeks),
                 "forward_price": forward_price,
+                "forward_source": forward_source,
                 "chain": chain,
             },
             200,

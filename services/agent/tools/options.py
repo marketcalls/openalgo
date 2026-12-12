@@ -622,7 +622,8 @@ class OptionsToolkit(OpenAlgoToolkit):
 
         Returns:
             JSON carrying ``underlying``, ``underlying_ltp``, ``expiry_date``,
-            ``atm_strike``, ``forward_price`` and ``chain``: one row per strike
+            ``atm_strike``, ``forward_price``, ``forward_source`` (tell the user when it
+            is not ``atm_pair``) and ``chain``: one row per strike
             with ``strike``, ``ce`` and ``pe``. Each leg holds ``symbol``,
             ``label`` (ATM, ITM1.., OTM1..), ``ltp``, ``bid``, ``ask``,
             ``volume``, ``oi``, ``lotsize`` and ``tick_size``, plus the Greeks
@@ -807,8 +808,11 @@ class OptionsToolkit(OpenAlgoToolkit):
 
         Returns:
             JSON with ``underlying``, ``underlying_ltp`` (the spot or near-month
-            reference price), ``expiry``, ``atm_strike`` and
-            ``synthetic_future_price``. The basis is
+            reference price), ``expiry``, ``atm_strike``,
+            ``synthetic_future_price`` and ``forward_source``: ``atm_pair``,
+            ``atm_pair_unconfirmed`` (away from the underlying, too few strikes
+            priced to confirm it) or ``strikes_around_atm`` (the strikes around
+            the ATM pair outvoted a bad quote in it). The basis is
             ``synthetic_future_price - underlying_ltp``: positive means the
             options are pricing a premium to spot, which is normal for an index
             before expiry.

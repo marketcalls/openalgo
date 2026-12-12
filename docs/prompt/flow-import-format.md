@@ -2037,7 +2037,7 @@ guard that refuses to run live.
 | `expiry` | `{status, message, data: ["04-AUG-26", ...]}` | `{{e.data[0]}}` |
 | `optionSymbol` | `{status, symbol, exchange, lotsize, tick_size, freeze_qty, underlying_ltp}` (**flat, not under `data`**) | `{{os.symbol}}`, `{{os.lotsize}}` |
 | `optionChain` | `{status, underlying, underlying_ltp, expiry_date, atm_strike, chain: [{strike, ce: {...}, pe: {...}}]}` | `{{ch.atm_strike}}`, `{{ch.chain[0].ce.ltp}}` |
-| `syntheticFuture` | `{status, underlying, expiry, atm_strike, synthetic_future_price, underlying_ltp}` | `{{sf.synthetic_future_price}}` |
+| `syntheticFuture` | `{status, underlying, expiry, atm_strike, synthetic_future_price, forward_source, underlying_ltp}` | `{{sf.synthetic_future_price}}` |
 
 **Condition nodes** do not produce an `outputVariable`; they emit a
 `condition` boolean consumed by edge routing. Reference a condition's *inputs*

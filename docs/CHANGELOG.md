@@ -1280,26 +1280,48 @@ fix, live in [docs/releases](releases/).
 - **"Use {bot}'s model"** stays the first row, and **Manage models** opens the
   model settings.
 
-### Option chain: one bad ATM quote no longer moves every Greek
+### Options: an ATM quote the strikes around it contradict no longer sets every Greek
 
-- **The forward is checked before the chain is priced off it.** The option
-  chain prices every IV and Greek off one forward, taken from the ATM call and
+- **The forward is checked before a chain is priced off it.** Every IV and
+  Greek of an expiry is priced off one forward, taken from the ATM call and
   put (`strike + call - put`). When one of those two prices was stale or
-  wrong, every delta, gamma, theta, vega and IV in the response moved with it:
-  a CRUDEOIL chain came back with a forward 4% under its own underlying price.
-  A forward within 2% of the underlying price is used as before. One further
-  away is now confirmed by the strikes around it: the same forward is taken at
-  the ATM strike and the two strikes either side, and the ATM pair must sit
-  within 2% of their median. When it does not, the median is the forward. When
-  fewer than three of those five strikes are priced, nothing can confirm the
-  pair and the underlying price is the forward.
-- **Not changed:** an ATM pair that passes is still the forward, to the same
-  number as before, so `forward_price` and the Greeks of a healthy chain do
-  not move, and a far expiry keeps its carry when the strikes around the ATM
-  pair agree on it. An unpriced ATM pair still falls back to the underlying
-  price. The option chain page recomputes the forward from the live ATM
-  quotes in the browser and does not apply this check yet, and neither does
-  the synthetic future the single option Greeks and Gamma Density use.
+  wrong, every delta, gamma, theta, vega and IV moved with it: a CRUDEOIL
+  chain came back with a forward 4% under its own underlying price while the
+  strikes around the ATM pair all agreed on another number. The ATM pair is
+  now replaced only on evidence that it is wrong. A forward within 2% of the
+  underlying price, plus 10% a year of carry for the time left, is used as
+  before. One further away is put to the priced pairs of the two strikes
+  either side: when most of the priced pairs, the ATM pair counted, agree
+  with one another within 2% and not with it, their median is the forward.
+- **One rule in three places.** The option chain API (`with_greeks`), the
+  option chain page, which reprices the chain in the browser on every tick,
+  and the synthetic future that the single and multi option Greeks, Gamma
+  Density, the agent tools and flows read all apply it, and one set of cases
+  is tested against both the server and the page.
+- **`forward_source` says which forward was used.** The option chain and
+  synthetic future responses carry it: `atm_pair` (the ATM call and put,
+  which agree with the underlying or with most of the strikes around them),
+  `atm_pair_unconfirmed` (the ATM call and put, away from the underlying with
+  too few priced strikes around them to confirm or outvote them),
+  `strikes_around_atm` (the ATM pair was outvoted) or `underlying` (option
+  chain only: the ATM call or put has no price).
+- **The synthetic future no longer reads an unpriced ATM leg as zero.** With
+  an ATM call or put at an LTP of 0 it returned `strike - put` or
+  `strike + call` as the forward. It now answers with a 404 and a message,
+  and the Greeks that asked fall back to spot as they do for any missing
+  forward.
+- **Not changed:** an ATM pair nothing contradicts is still the forward, to
+  the same number as before, from the same quotes. That holds for a lone ATM
+  pair, a tie, a far expiry carrying a year of interest and an MCX month
+  quoted beside another month's future: too little to judge a pair by is
+  never a reason to replace it. An unpriced ATM pair on the option chain
+  still falls back to the underlying price.
+- **Not caught:** a wrong ATM price that moves the forward by less than the
+  2% (plus carry) allowance. Two days from expiry that is more than twice an
+  index's ATM straddle, so a stale ATM leg inside it still moves every Greek.
+  The check reads last traded prices on the server, so strikes that all last
+  traded before a large move can outvote a fresh ATM pair the underlying
+  does not vouch for.
 
 ### Tools: Indian number and time formats on the options pages
 
