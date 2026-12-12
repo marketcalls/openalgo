@@ -176,6 +176,7 @@ class SurfaceMarket:
         self.strikes = list(strikes)
         self.expiries = {expiry.code: expiry for expiry in expiries}
         self.unpriced: set[str] = set()
+        self.last_traded_off: dict[float, Expiry] = {}
         self.requests: list[list[str]] = []
         self.underlying_quotes = 0
 
@@ -193,7 +194,8 @@ class SurfaceMarket:
     def _quote(self, symbol: str) -> dict[str, Any]:
         expiry = next(e for code, e in self.expiries.items() if code in symbol)
         strike = float(symbol[len(expiry.name) + len(expiry.code) : -2])
-        ltp = 0.0 if symbol in self.unpriced else expiry.ltp(strike, symbol[-2:])
+        priced_off = self.last_traded_off.get(strike, expiry)
+        ltp = 0.0 if symbol in self.unpriced else priced_off.ltp(strike, symbol[-2:])
         return {"symbol": symbol, "data": {"ltp": ltp}}
 
     def surface(
@@ -233,6 +235,18 @@ def test_every_expiry_of_a_flat_surface_reads_flat(monkeypatch):
         assert row == pytest.approx([15.0] * 9, abs=IV_IS_REPORTED_TO)
     assert data["underlying_ltp"] == NIFTY_SPOT
     assert data["atm_strike"] == 24000.0
+
+
+def test_a_far_expiry_of_the_surface_keeps_the_carry_its_atm_pair_shows(monkeypatch):
+    """A year out the ATM pair sits 5.5% over the index; strikes last traded lower do not replace it."""
+    market = SurfaceMarket(NIFTY_SPOT, NIFTY_STRIKES, FAR)
+    stale = Expiry("NIFTY", FAR.code, forward=24687.0, years=1.0, volatility=0.15)
+    market.last_traded_off = dict.fromkeys((23800.0, 23900.0, 24100.0, 24200.0), stale)
+
+    data = market.surface(monkeypatch)
+
+    at_the_money = data["surface"][0][data["strikes"].index(24000.0)]
+    assert at_the_money == pytest.approx(15.0, abs=IV_IS_REPORTED_TO)
 
 
 def test_the_forward_costs_the_surface_no_extra_request(monkeypatch):
