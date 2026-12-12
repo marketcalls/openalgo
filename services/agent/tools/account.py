@@ -419,7 +419,7 @@ class AccountToolkit(OpenAlgoToolkit):
         operator's real money.
 
         Args:
-            display: False reads only to reason with, no card.
+            display: No card when false.
 
         Returns:
             JSON carrying ``mode``, ``currency`` and the ``funds`` object.
@@ -462,7 +462,7 @@ class AccountToolkit(OpenAlgoToolkit):
         sandbox positions, and the ``mode`` field says so.
 
         Args:
-            display: False reads only to reason with, no card.
+            display: No card when false.
 
         Returns:
             JSON carrying ``mode``, ``count`` and the ``positions`` list.
@@ -503,7 +503,7 @@ class AccountToolkit(OpenAlgoToolkit):
         sandbox holdings, and the ``mode`` field says so.
 
         Args:
-            display: False reads only to reason with, no card.
+            display: No card when false.
 
         Returns:
             JSON carrying ``mode``, ``count``, the ``holdings`` list and
@@ -547,7 +547,7 @@ class AccountToolkit(OpenAlgoToolkit):
         the sandbox order book, and the ``mode`` field says so.
 
         Args:
-            display: False reads only to reason with, no card.
+            display: No card when false.
 
         Returns:
             JSON carrying ``mode``, ``count``, the ``orders`` list and

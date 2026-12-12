@@ -1535,7 +1535,7 @@ class MarketToolkit(OpenAlgoToolkit):
                 index codes NSE_INDEX, BSE_INDEX, MCX_INDEX and GLOBAL_INDEX. An
                 index such as NIFTY or SENSEX is quoted on an index code, never
                 on NSE or BSE.
-            display: False reads only to reason with, no card.
+            display: No card when false.
 
         Returns:
             JSON carrying the last traded price, open, high, low, previous
@@ -1575,12 +1575,11 @@ class MarketToolkit(OpenAlgoToolkit):
                 ``[{"symbol": "INFY", "exchange": "NSE"}, {"symbol": "NIFTY",
                 "exchange": "NSE_INDEX"}]``. Both fields are required on every
                 entry; the exchange is not inherited from the entry before it.
-                At most 50 entries per call, so split a longer watchlist into
-                batches. A plain ``"NSE:INFY"`` string is accepted in place of
-                an object, and so is one comma separated string of them, such
-                as ``"NSE:INFY, NSE_INDEX:NIFTY"``. A bare MCX, NFO, BFO or CDS
-                underlying reads its near-month future.
-            display: False reads only to reason with, no card.
+                At most 50 entries per call. A plain ``"NSE:INFY"`` string is
+                accepted in place of an object, and so is one comma separated
+                string of them, such as ``"NSE:INFY, NSE_INDEX:NIFTY"``. A bare
+                MCX, NFO, BFO or CDS underlying reads its near-month future.
+            display: No card when false.
 
         Returns:
             JSON with one result per requested instrument, each carrying either
@@ -1651,7 +1650,7 @@ class MarketToolkit(OpenAlgoToolkit):
             exchange: Exchange code the symbol is listed on: NSE, BSE, NFO, BFO,
                 CDS, BCD, MCX, NCDEX, NCO or CRYPTO. Depth on a quote-only index
                 exchange is normally unavailable.
-            display: False reads only to reason with, no card.
+            display: No card when false.
 
         Returns:
             JSON with the bid and ask ladders, total buy and sell quantity, the
@@ -1726,7 +1725,7 @@ class MarketToolkit(OpenAlgoToolkit):
             sessions: Keep only the last this many trading sessions of the
                 range, 1 to 60, before the summary is taken. The last week of
                 dates with ``sessions`` 1 is the latest session that traded.
-            display: False reads only to reason with, no chart.
+            display: No chart when false.
 
         Returns:
             JSON carrying ``summary`` (first open, last close, highest high,
