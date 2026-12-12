@@ -1685,15 +1685,19 @@ ENGINE_TOOL_NAMES_LINE = (
 #: :data:`ENGINE_TOOL_NAMES_LINE` for an engine whose spec gives that prefix.
 ENGINE_PREFIX_LINE = "- Call OpenAlgo's tools by their full names, {prefix}<name>."
 
-#: The tools a prompt tells the model to call by name, each written in backticks.
-CALLED_BY_NAME = (UI_GUIDE_TOOL, SDK_GUIDE_TOOL)
+SKILL_INSTRUCTIONS_TOOL = "get_skill_instructions"
+SKILL_REFERENCE_TOOL = "get_skill_reference"
+
+#: The tools a prompt tells the model to call by name.
+CALLED_BY_NAME = (UI_GUIDE_TOOL, SDK_GUIDE_TOOL, SKILL_INSTRUCTIONS_TOOL, SKILL_REFERENCE_TOOL)
+
+_CALLED_BY_NAME = re.compile(r"(?<!\w)(?:" + "|".join(CALLED_BY_NAME) + r")(?!\w)")
 
 
 def called_in_full(section: PromptSection, prefix: str) -> PromptSection:
-    """``section`` with each tool of :data:`CALLED_BY_NAME` written ``prefix`` and its name."""
-    body = section.body
-    for tool in CALLED_BY_NAME:
-        body = body.replace(f"`{tool}`", f"`{prefix}{tool}`")
+    """``section`` with each mention of a tool of :data:`CALLED_BY_NAME` written ``prefix``
+    and its name."""
+    body = _CALLED_BY_NAME.sub(lambda found: prefix + found.group(0), section.body)
     return section if body == section.body else replace(section, body=body)
 
 

@@ -17,8 +17,9 @@ fix, live in [docs/releases](releases/).
   instead of a red "Failed" step with Claude Code's raw error, and it stays
   grey after a reload. Any other answer to such a call still switches Claude
   Code off, as before.
-- **Fewer of those calls.** Claude Code's prompt now names the guide tools it
-  is told to call first by the full names in its tool list.
+- **Fewer of those calls.** Claude Code's prompt now names the guide tools
+  and the skill tools it is told to call first by the full names in its tool
+  list.
 - **A grey step stays grey after a reload.** A "Loaded the tool's details"
   step came back red when the chat was opened again; it now stays grey.
 

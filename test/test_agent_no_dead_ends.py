@@ -633,6 +633,29 @@ class TestFirstCall:
         assert set(called) <= listed, f"named bare: {sorted(set(called) - listed)}"
         assert f"by their full names, {tools.tool_prefix}<name>." in prompt
 
+    def test_claude_code_is_told_to_read_a_skill_by_the_names_in_its_tool_list(
+        self, chat: int
+    ) -> None:
+        from services.agent.engines import chat as engine_chat
+
+        tools = engine_chat.open_tools(_context(chat), CLAUDE_SPEC)
+        try:
+            prompt = engine_chat.system_prompt(tools=tools)
+            listed = set(tools.bridge.allowed_tools)
+        finally:
+            tools.bridge.close()
+        instructions, reference = (
+            f"{tools.tool_prefix}{tool}"
+            for tool in (prompts.SKILL_INSTRUCTIONS_TOOL, prompts.SKILL_REFERENCE_TOOL)
+        )
+        bare = re.findall(rf"(?<!\w)(?:{'|'.join(prompts.CALLED_BY_NAME)})(?!\w)", prompt)
+
+        assert {instructions, reference} <= listed
+        assert f"call {instructions} for it, then {reference} for each page" in " ".join(
+            prompt.split()
+        )
+        assert bare == []
+
     def test_the_schema_answer_teaches_the_call_and_runs_nothing(self, chat: int) -> None:
         engine = ClaudeChat(chat)
         try:
