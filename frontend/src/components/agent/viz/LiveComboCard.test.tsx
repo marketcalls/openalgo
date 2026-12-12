@@ -24,8 +24,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/MarketDataManager', () => import('@/test/marketDataHarness'))
 
-import { feed } from '@/test/marketDataHarness'
 import { RETURN_COLORS } from '@/lib/trading/returnTone'
+import { feed } from '@/test/marketDataHarness'
 import { driftText, LiveComboCard } from './LiveComboCard'
 import { BUDGET } from './live'
 
@@ -183,6 +183,52 @@ describe('LiveComboCard value', () => {
     expect(screen.getByText('-1.75 (0.80%)')).toBeInTheDocument()
     // Per unit, and what that is in money.
     expect(screen.getByText(/One lot of 75 is 16,181.25/)).toBeInTheDocument()
+  })
+
+  it('keeps the four decimals of a currency straddle, in its legs and its sum', () => {
+    const currencyLeg = { ...CALL, exchange: 'CDS', strike: 84, lot_size: 1000, tick_size: 0.0025 }
+    render(
+      <LiveComboCard
+        spec={{
+          ...STRADDLE,
+          label: 'USDINR 26DEC26 84 straddle',
+          underlying: 'USDINR',
+          underlying_exchange: 'CDS',
+          spot: {
+            symbol: 'USDINR26DEC26FUT',
+            exchange: 'CDS',
+            ltp: 84.1225,
+            seed: { ltp: 84.1225, prev_close: 84.05 },
+          },
+          legs: [
+            {
+              ...currencyLeg,
+              symbol: 'USDINR26DEC2684CE',
+              seed: { ltp: 0.1475, prev_close: 0.14 },
+            },
+            {
+              ...currencyLeg,
+              symbol: 'USDINR26DEC2684PE',
+              role: 'atm_put',
+              option_type: 'PE',
+              seed: { ltp: 0.12, prev_close: 0.13 },
+            },
+          ],
+          seed: { value: 0.2675, complete: true, legs_priced: 2 },
+          lot_size: 1000,
+          atm: null,
+          subscribe: [
+            { symbol: 'USDINR26DEC2684CE', exchange: 'CDS' },
+            { symbol: 'USDINR26DEC2684PE', exchange: 'CDS' },
+            { symbol: 'USDINR26DEC26FUT', exchange: 'CDS' },
+          ],
+        }}
+      />
+    )
+
+    expect(screen.getByText('0.1475')).toBeInTheDocument()
+    expect(screen.getByText('0.1200')).toBeInTheDocument()
+    expect(screen.getByText('0.2675')).toBeInTheDocument()
   })
 
   it('subtracts a short leg rather than adding it', () => {

@@ -61,7 +61,7 @@ import { Button } from '@/components/ui/button'
 import { useLiveQuote } from '@/hooks/useLiveQuote'
 import { useMarketStatus } from '@/hooks/useMarketStatus'
 import { prefillComposer, useComposerPrefill } from '@/lib/agent/composer'
-import { fmtPrice } from '@/lib/trading/format'
+import { fmtShownPrice, quoteTick } from '@/lib/trading/format'
 import { cn } from '@/lib/utils'
 import { CandleViz } from './CandleViz'
 import {
@@ -561,9 +561,9 @@ export function InstrumentCard({ spec, title, source, className }: InstrumentCar
   }
 
   const { quote, details, week52 } = parsed
-  const tick = details?.tickSize
+  const tick = details?.tickSize ?? quoteTick(parsed.exchange)
   const ltp = live.data.ltp ?? quote.ltp
-  const price = (value: number) => fmtPrice(value, tick, ltp)
+  const price = (value: number) => fmtShownPrice(value, tick, ltp)
 
   const prevClose = live.data.close ?? quote.prevClose
   // Derived from the price on screen rather than taken from the feed's own

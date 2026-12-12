@@ -208,6 +208,23 @@ describe('InstrumentCard', () => {
     ).toBeInTheDocument()
   })
 
+  it("writes a currency option's price to its 0.0025 tick", () => {
+    const option = {
+      ...QUOTE_ONLY,
+      symbol: 'USDINR26DEC2684CE',
+      exchange: 'CDS',
+      is_derivative: true,
+      quote: { ltp: 0.1475, prev_close: 0.14 },
+      change: 0.0075,
+      change_percent: 5.36,
+      instrument: { instrument_type: 'CE', lot_size: 1000, tick_size: 0.0025 },
+    }
+    render(<InstrumentCard spec={option} source="quotes_service" />)
+
+    expect(screen.getByText('0.1475')).toBeInTheDocument()
+    expect(screen.getByText('0.1400')).toBeInTheDocument()
+  })
+
   it('carries no fundamentals, and no placeholder where one would go', () => {
     render(<InstrumentCard spec={FULL} source="quotes_service" />)
     const card = screen.getByRole('figure')
