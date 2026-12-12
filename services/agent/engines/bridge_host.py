@@ -56,7 +56,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from services.agent import routine_trading, viz_sink
+from services.agent import routine_trading, viz_sink, web_sources
 from services.agent.builder import DEFAULT_TOOL_CALL_LIMIT
 from services.agent.engines import approvals
 from services.agent.engines.approvals import RequestKind, Source
@@ -201,12 +201,13 @@ class BridgeHooks:
     on_call_end: Callable[[BridgeCall, ToolOutcome], None] | None = None
 
 
-class _SharedSink(list[Any]):
+class _SharedSink(viz_sink.VizSink):
     """The viz sink of a session whose calls run on several workers at once.
 
     Each entry is kept with the worker thread that queued it. A worker runs one
     call at a time and every rendering tool queues on the thread it runs on, so
     :meth:`take_own` takes exactly the frames of the call that worker just ran.
+    The session is one turn, so its chart count is the turn's.
     """
 
     def __init__(self) -> None:
@@ -268,7 +269,8 @@ class BridgeSession:
 
     Every attribute below is fixed when the session opens. ``close`` may be
     called from any thread, any number of times, and never blocks. ``context``
-    carries the session's own viz sink under ``viz_sink.SINK_KEY``.
+    carries the session's own viz sink under ``viz_sink.SINK_KEY`` and the
+    turn's web page record under ``web_sources.KEY``.
     """
 
     def __init__(
@@ -295,6 +297,7 @@ class BridgeSession:
         self._tools = tools
         self._hooks = hooks
         self._sink: _SharedSink = context.extras[viz_sink.SINK_KEY]
+        self._pages: web_sources.WebPageLog = context.extras[web_sources.KEY]
         self._calls = 0
         self._closed = False
         self._connections: set[_Conn] = set()
@@ -378,6 +381,11 @@ class BridgeSession:
             frames = list(self._live)
             self._live.clear()
         return frames
+
+    def note_web(self, urls: Iterable[str]) -> None:
+        """Record pages the engine's own web steps returned or opened this turn, so
+        ``render_ui`` may cite them. Never blocks."""
+        self._pages.note(urls)
 
     def gate(self, tool: str) -> RequestKind | None:
         """The request ``tool`` needs before it runs, or None."""
@@ -667,7 +675,12 @@ def open_session(
     if key is None:
         raise ValueError("a bridge session needs a conversation id or a name key")
     sink = _SharedSink()
-    tool_context = replace(context, extras={**context.extras, viz_sink.SINK_KEY: sink})
+    pages = web_sources.log_of(context)
+    if pages is None:
+        pages = web_sources.WebPageLog()
+    tool_context = replace(
+        context, extras={**context.extras, viz_sink.SINK_KEY: sink, web_sources.KEY: pages}
+    )
     try:
         tools = engine_tools(tool_context, extra_tools, approvals=ask_trader)
     except Exception:

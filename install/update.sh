@@ -922,7 +922,8 @@ else
         if command -v npm >/dev/null 2>&1; then
             log_message "Building React frontend (dist/ not found)..." "$BLUE"
             cd "$OPENALGO_PATH/frontend"
-            npm ci && npm run build
+            # @openuidev/lang-core sends install telemetry unless this is set.
+            OPENUI_TELEMETRY_DISABLED=1 npm ci && npm run build
             if [ $? -eq 0 ]; then
                 log_message "Frontend built successfully" "$GREEN"
             else

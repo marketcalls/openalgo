@@ -1,0 +1,962 @@
+{
+  "views": [
+    {
+      "name": "quotes",
+      "label": "Quote",
+      "description": "One instrument's quote: last price, day open, high, low, previous close, volume.",
+      "served": "server",
+      "subject": [
+        "symbol"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "Trading symbol, e.g. NIFTY or RELIANCE"
+          },
+          "exchange": {
+            "type": "string",
+            "description": "Exchange, e.g. NSE, NFO, NSE_INDEX, BSE, MCX"
+          }
+        },
+        "required": [
+          "symbol",
+          "exchange"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string"
+          },
+          "exchange": {
+            "type": "string"
+          },
+          "quote": {
+            "type": "object",
+            "description": "ltp, open, high, low, prev_close, volume, bid, ask, oi"
+          }
+        }
+      }
+    },
+    {
+      "name": "multi_quotes",
+      "label": "Quotes",
+      "description": "Quotes for several instruments in one read.",
+      "served": "server",
+      "subject": [
+        "symbols"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "symbols": {
+            "type": "array",
+            "description": "Instruments as [{symbol, exchange}], e.g. [{symbol: \"INFY\", exchange: \"NSE\"}]"
+          }
+        },
+        "required": [
+          "symbols"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "results": {
+            "type": "array",
+            "description": "each {symbol, exchange, data: {ltp, open, high, low, prev_close, volume}}"
+          }
+        }
+      }
+    },
+    {
+      "name": "depth",
+      "label": "Market depth",
+      "description": "Five levels of bids and asks with totals.",
+      "served": "server",
+      "subject": [
+        "symbol"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "Trading symbol, e.g. NIFTY or RELIANCE"
+          },
+          "exchange": {
+            "type": "string",
+            "description": "Exchange, e.g. NSE, NFO, NSE_INDEX, BSE, MCX"
+          }
+        },
+        "required": [
+          "symbol",
+          "exchange"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string"
+          },
+          "exchange": {
+            "type": "string"
+          },
+          "depth": {
+            "type": "object",
+            "description": "bids and asks, each [{price, quantity}], ltp, totalbuyqty, totalsellqty"
+          }
+        }
+      }
+    },
+    {
+      "name": "history",
+      "label": "Candles",
+      "description": "Historical candles, oldest first: up to 200 of the newest, fewer when they would not fit the answer's size budget.",
+      "served": "server",
+      "subject": [
+        "symbol",
+        "interval"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "Trading symbol, e.g. NIFTY or RELIANCE"
+          },
+          "exchange": {
+            "type": "string",
+            "description": "Exchange, e.g. NSE, NFO, NSE_INDEX, BSE, MCX"
+          },
+          "interval": {
+            "type": "string",
+            "description": "Candle size, e.g. 1m, 5m, 15m, 1h, D"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "First day, YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Last day, YYYY-MM-DD"
+          },
+          "sessions": {
+            "type": "integer",
+            "description": "Keep only the last N trading sessions of the range, 1 to 60; with the last week of dates and 1, the latest session that traded"
+          }
+        },
+        "required": [
+          "symbol",
+          "exchange"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "candles": {
+            "type": "array",
+            "description": "each {timestamp, open, high, low, close, volume}"
+          },
+          "summary": {
+            "type": "object"
+          },
+          "interval": {
+            "type": "string"
+          },
+          "reference_close": {
+            "type": "number",
+            "description": "the price a line of these candles is coloured against; intraday the previous session's close, else the first close"
+          },
+          "reference_source": {
+            "type": "string",
+            "description": "previous_close or first_bar"
+          }
+        }
+      }
+    },
+    {
+      "name": "intervals",
+      "label": "Intervals",
+      "description": "The candle sizes the broker serves.",
+      "served": "server",
+      "subject": [],
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "intervals": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    {
+      "name": "expiries",
+      "label": "Expiries",
+      "description": "Listed expiry dates of an underlying's futures or options.",
+      "served": "server",
+      "subject": [
+        "symbol"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "Trading symbol, e.g. NIFTY or RELIANCE"
+          },
+          "exchange": {
+            "type": "string",
+            "description": "Derivatives exchange, e.g. NFO"
+          },
+          "instrument_type": {
+            "type": "string",
+            "description": "options or futures",
+            "enum": [
+              "options",
+              "futures"
+            ]
+          }
+        },
+        "required": [
+          "symbol",
+          "exchange",
+          "instrument_type"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "expiries": {
+            "type": "array",
+            "description": "each {expiry, ...}"
+          }
+        }
+      }
+    },
+    {
+      "name": "symbol_search",
+      "label": "Symbol search",
+      "description": "Instruments matching a search.",
+      "served": "server",
+      "subject": [
+        "query"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search text, e.g. RELIANCE"
+          },
+          "exchange": {
+            "type": "string",
+            "description": "Exchange to search, empty for all"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "matches": {
+            "type": "array",
+            "description": "each {symbol, exchange, name, instrumenttype, expiry, strike, lotsize, tick_size}"
+          },
+          "total_matches": {
+            "type": "integer"
+          },
+          "returned": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    {
+      "name": "option_chain",
+      "label": "Option chain",
+      "description": "Calls and puts by strike around the money, with LTP, OI and volume.",
+      "served": "server",
+      "subject": [
+        "underlying",
+        "expiry_date"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "underlying": {
+            "type": "string",
+            "description": "Underlying, e.g. NIFTY"
+          },
+          "exchange": {
+            "type": "string",
+            "description": "Exchange of the underlying, e.g. NSE_INDEX or NSE"
+          },
+          "expiry_date": {
+            "type": "string",
+            "description": "Expiry as DD-MMM-YY, e.g. 30-DEC-26"
+          },
+          "strike_count": {
+            "type": "integer",
+            "description": "Strikes each side of ATM, default 5"
+          },
+          "with_greeks": {
+            "type": "boolean",
+            "description": "Add delta, gamma, theta, vega and IV"
+          }
+        },
+        "required": [
+          "underlying",
+          "exchange",
+          "expiry_date"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "atm_strike": {
+            "type": "number"
+          },
+          "underlying_ltp": {
+            "type": "number"
+          },
+          "chain": {
+            "type": "array",
+            "description": "each {strike, ce: {symbol, ltp, oi, volume}, pe: {...}}"
+          }
+        }
+      }
+    },
+    {
+      "name": "option_greeks",
+      "label": "Greeks",
+      "description": "One option's delta, gamma, theta, vega and implied volatility.",
+      "served": "server",
+      "subject": [
+        "symbol"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "Trading symbol, e.g. NIFTY or RELIANCE"
+          },
+          "exchange": {
+            "type": "string",
+            "description": "Exchange, e.g. NSE, NFO, NSE_INDEX, BSE, MCX"
+          }
+        },
+        "required": [
+          "symbol",
+          "exchange"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "greeks": {
+            "type": "object",
+            "description": "delta, gamma, theta, vega"
+          },
+          "implied_volatility": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    {
+      "name": "oi_by_strike",
+      "label": "Open interest",
+      "description": "Call and put open interest by strike.",
+      "served": "server",
+      "subject": [
+        "underlying",
+        "expiry_date"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "underlying": {
+            "type": "string",
+            "description": "Underlying, e.g. NIFTY"
+          },
+          "exchange": {
+            "type": "string",
+            "description": "Exchange of the underlying, e.g. NSE_INDEX or NSE"
+          },
+          "expiry_date": {
+            "type": "string",
+            "description": "Expiry as DD-MMM-YY, e.g. 30-DEC-26"
+          },
+          "strike_count": {
+            "type": "integer",
+            "description": "Strikes each side of ATM, default 5"
+          }
+        },
+        "required": [
+          "underlying",
+          "exchange",
+          "expiry_date"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "atm_strike": {
+            "type": "number"
+          },
+          "spot": {
+            "type": "number"
+          },
+          "rows": {
+            "type": "array",
+            "description": "each {strike, call_oi, put_oi}"
+          }
+        }
+      }
+    },
+    {
+      "name": "combined_premium",
+      "label": "Combined premium",
+      "description": "A straddle's or a set of legs' combined premium over time: rows of {time, value}, time in epoch seconds. With no legs it is the rolling ATM straddle.",
+      "served": "server",
+      "subject": [
+        "underlying"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "underlying": {
+            "type": "string",
+            "description": "Underlying, e.g. NIFTY"
+          },
+          "exchange": {
+            "type": "string",
+            "description": "Exchange of the underlying, e.g. NSE_INDEX"
+          },
+          "expiry_date": {
+            "type": "string",
+            "description": "Expiry as DD-MMM-YY"
+          },
+          "legs": {
+            "type": "array",
+            "description": "Option legs, e.g. [{symbol: \"NIFTY30DEC2624000CE\", exchange: \"NFO\", action: \"SELL\", quantity: 75}]"
+          },
+          "interval": {
+            "type": "string",
+            "description": "Candle size, e.g. 1m, 5m, 15m, 1h, D"
+          },
+          "days": {
+            "type": "integer",
+            "description": "Sessions to cover, default 1"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "interval": {
+            "type": "string"
+          },
+          "rows": {
+            "type": "array",
+            "description": "each {time, value}"
+          },
+          "last": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    {
+      "name": "positions",
+      "label": "Positions",
+      "description": "The account's open positions.",
+      "served": "server",
+      "subject": [],
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "positions": {
+            "type": "array",
+            "description": "each {symbol, exchange, product, quantity, average_price, ltp, pnl}"
+          }
+        }
+      }
+    },
+    {
+      "name": "holdings",
+      "label": "Holdings",
+      "description": "The account's holdings.",
+      "served": "server",
+      "subject": [],
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "holdings": {
+            "type": "array",
+            "description": "each {symbol, exchange, quantity, average_price, ltp, pnl, pnlpercent}"
+          }
+        }
+      }
+    },
+    {
+      "name": "order_book",
+      "label": "Order book",
+      "description": "Today's orders and their status.",
+      "served": "server",
+      "subject": [],
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "orders": {
+            "type": "array",
+            "description": "each {orderid, symbol, exchange, action, quantity, price, order_status, timestamp}"
+          }
+        }
+      }
+    },
+    {
+      "name": "trade_book",
+      "label": "Trade book",
+      "description": "Today's executed trades.",
+      "served": "server",
+      "subject": [],
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trades": {
+            "type": "array",
+            "description": "each {orderid, symbol, exchange, action, product, quantity, average_price, trade_value, timestamp}"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "mode": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "funds",
+      "label": "Funds",
+      "description": "Available cash, collateral, used margin and realised and unrealised P&L.",
+      "served": "server",
+      "subject": [],
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "funds": {
+            "type": "object",
+            "description": "availablecash, collateral, utiliseddebits, m2mrealized, m2munrealized, each a number or a numeric string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "live_quote",
+      "label": "Live quote",
+      "description": "A live quote from the market data socket.",
+      "served": "browser",
+      "subject": [
+        "symbol"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "Trading symbol, e.g. NIFTY or RELIANCE"
+          },
+          "exchange": {
+            "type": "string",
+            "description": "Exchange, e.g. NSE, NFO, NSE_INDEX, BSE, MCX"
+          }
+        },
+        "required": [
+          "symbol",
+          "exchange"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string"
+          },
+          "exchange": {
+            "type": "string"
+          },
+          "ltp": {
+            "type": "number"
+          },
+          "open": {
+            "type": "number"
+          },
+          "high": {
+            "type": "number"
+          },
+          "low": {
+            "type": "number"
+          },
+          "prev_close": {
+            "type": "number"
+          },
+          "volume": {
+            "type": "number"
+          },
+          "change": {
+            "type": "number"
+          },
+          "change_percent": {
+            "type": "number"
+          },
+          "bid": {
+            "type": "number"
+          },
+          "ask": {
+            "type": "number"
+          },
+          "as_of": {
+            "type": "number",
+            "description": "epoch milliseconds of the last tick"
+          }
+        }
+      }
+    },
+    {
+      "name": "live_ltp",
+      "label": "Live LTP",
+      "description": "A live last price from the market data socket.",
+      "served": "browser",
+      "subject": [
+        "symbol"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "Trading symbol, e.g. NIFTY or RELIANCE"
+          },
+          "exchange": {
+            "type": "string",
+            "description": "Exchange, e.g. NSE, NFO, NSE_INDEX, BSE, MCX"
+          }
+        },
+        "required": [
+          "symbol",
+          "exchange"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string"
+          },
+          "exchange": {
+            "type": "string"
+          },
+          "ltp": {
+            "type": "number"
+          },
+          "change": {
+            "type": "number"
+          },
+          "change_percent": {
+            "type": "number"
+          },
+          "as_of": {
+            "type": "number",
+            "description": "epoch milliseconds of the last tick"
+          }
+        }
+      }
+    },
+    {
+      "name": "live_depth",
+      "label": "Live depth",
+      "description": "Live five-level depth from the market data socket.",
+      "served": "browser",
+      "subject": [
+        "symbol"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "Trading symbol, e.g. NIFTY or RELIANCE"
+          },
+          "exchange": {
+            "type": "string",
+            "description": "Exchange, e.g. NSE, NFO, NSE_INDEX, BSE, MCX"
+          }
+        },
+        "required": [
+          "symbol",
+          "exchange"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string"
+          },
+          "exchange": {
+            "type": "string"
+          },
+          "ltp": {
+            "type": "number"
+          },
+          "bids": {
+            "type": "array",
+            "description": "each {price, quantity}"
+          },
+          "asks": {
+            "type": "array",
+            "description": "each {price, quantity}"
+          },
+          "totalbuyqty": {
+            "type": "number"
+          },
+          "totalsellqty": {
+            "type": "number"
+          },
+          "as_of": {
+            "type": "number",
+            "description": "epoch milliseconds of the last tick"
+          }
+        }
+      }
+    },
+    {
+      "name": "candles",
+      "label": "Candles",
+      "description": "The candlestick card.",
+      "served": "component",
+      "subject": [
+        "symbol",
+        "interval"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "Trading symbol, e.g. NIFTY or RELIANCE"
+          },
+          "exchange": {
+            "type": "string",
+            "description": "Exchange, e.g. NSE, NFO, NSE_INDEX, BSE, MCX"
+          },
+          "interval": {
+            "type": "string",
+            "description": "Candle size, e.g. 1m, 5m, 15m, 1h, D"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "First day, YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Last day, YYYY-MM-DD"
+          },
+          "chart_type": {
+            "type": "string",
+            "description": "The shape to draw",
+            "enum": [
+              "candlestick",
+              "line",
+              "area",
+              "baseline"
+            ]
+          },
+          "sessions": {
+            "type": "integer",
+            "description": "Keep only the last N trading sessions of the range, 1 to 60; with the last week of dates and 1, the latest session that traded"
+          }
+        },
+        "required": [
+          "symbol",
+          "exchange"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "payoff",
+      "label": "Payoff",
+      "description": "The payoff card.",
+      "served": "component",
+      "subject": [
+        "underlying"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "legs": {
+            "type": "array",
+            "description": "Option legs, e.g. [{symbol: \"NIFTY30DEC2624000CE\", exchange: \"NFO\", action: \"SELL\", quantity: 75}]"
+          },
+          "underlying": {
+            "type": "string",
+            "description": "Underlying, e.g. NIFTY"
+          },
+          "expiry_date": {
+            "type": "string",
+            "description": "Expiry as DD-MMM-YY"
+          },
+          "include_open_positions": {
+            "type": "boolean",
+            "description": "Draw the account's open legs"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "live_quotes",
+      "label": "Live quotes",
+      "description": "The live quotes card.",
+      "served": "component",
+      "subject": [
+        "symbols"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "symbols": {
+            "type": "array",
+            "description": "Instruments as [{symbol, exchange}], e.g. [{symbol: \"INFY\", exchange: \"NSE\"}]"
+          },
+          "mode": {
+            "type": "string",
+            "description": "LTP, Quote or Depth",
+            "enum": [
+              "LTP",
+              "Quote",
+              "Depth"
+            ]
+          }
+        },
+        "required": [
+          "symbols"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "live_combo",
+      "label": "Live combo",
+      "description": "The live combined premium card.",
+      "served": "component",
+      "subject": [
+        "underlying",
+        "structure"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "underlying": {
+            "type": "string",
+            "description": "Underlying, e.g. NIFTY"
+          },
+          "exchange": {
+            "type": "string",
+            "description": "Exchange of the underlying"
+          },
+          "structure": {
+            "type": "string",
+            "description": "straddle, strangle, iron_fly, iron_condor"
+          },
+          "expiry": {
+            "type": "string",
+            "description": "Expiry as DD-MMM-YY, or nearest"
+          },
+          "width": {
+            "type": "integer",
+            "description": "Strikes between legs, for a strangle or wings"
+          },
+          "legs": {
+            "type": "array",
+            "description": "Option legs, e.g. [{symbol: \"NIFTY30DEC2624000CE\", exchange: \"NFO\", action: \"SELL\", quantity: 75}]"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "minRefreshSeconds": 5,
+  "connectorPrefix": "mcp:"
+}

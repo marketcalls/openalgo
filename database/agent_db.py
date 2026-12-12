@@ -3621,6 +3621,59 @@ def list_messages(conversation_id: int, limit: int = 500, through: int | None = 
         return []
 
 
+_view_state_writers = KeyedLocks(name="agent view state")
+
+
+def save_view_state(conversation_id: int, view: str, state: dict[str, Any]) -> bool:
+    """Keep a view's picked values on the message that drew it.
+
+    The caller has checked the conversation is the signed-in user's. Two views
+    of one message share its row, so writers in one conversation take turns.
+
+    Args:
+        conversation_id: The view's conversation.
+        view: The view's id, from its ``ui`` sidecar entry.
+        state: The values, already checked.
+
+    Returns:
+        True when a message holds the view and the values were kept.
+    """
+    with _view_state_writers.hold(conversation_id):
+        try:
+            rows = (
+                db_session.query(AgMessage)
+                .filter(
+                    AgMessage.conversation_id == conversation_id,
+                    AgMessage.role == "assistant",
+                    cast(AgMessage.notices, Text).contains(view, autoescape=True),
+                )
+                .order_by(AgMessage.id.desc())
+                .all()
+            )
+            for row in rows:
+                entries = _with_view_state(row.notices, view, state)
+                if entries is not None:
+                    row.notices = entries
+                    db_session.commit()
+                    return True
+            return False
+        except Exception:
+            db_session.rollback()
+            logger.exception(
+                "Could not keep a view's values in agent conversation %s", conversation_id
+            )
+            return False
+
+
+def _with_view_state(notices: Any, view: str, state: dict[str, Any]) -> list[Any] | None:
+    entries = list(notices or [])
+    for index, entry in enumerate(entries):
+        if isinstance(entry, dict) and entry.get("type") == "ui" and entry.get("view") == view:
+            entries[index] = {**entry, "state": state}
+            return entries
+    return None
+
+
 def turn_rows(conversation_id: int, *, from_id: int = 0, with_text: bool = False) -> list[dict]:
     """A conversation's rows from ``from_id`` on, oldest first, by id.
 

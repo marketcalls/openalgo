@@ -127,7 +127,7 @@ from typing import TYPE_CHECKING, Any
 import pytz
 
 from services import history_service, quotes_service, symbol_service
-from services.agent.tools.account import CURRENCY, current_mode, looks_flat
+from services.agent.tools.account import CURRENCY, account_allowed, current_mode, looks_flat
 from services.agent.tools.base import (
     OpenAlgoToolkit,
     as_number,
@@ -151,7 +151,7 @@ from services.agent.tools.viz import (
     normalise_indicators,
     tool_answer,
 )
-from services.agent.viz_sink import emit, no_sink_message, sink_of
+from services.agent.viz_sink import emit, not_drawn, sink_of
 from services.expiry_service import get_expiry_dates
 from services.intervals_service import get_intervals
 from services.option_greeks_service import (
@@ -328,8 +328,6 @@ _SELL = "SELL"
 _SEGMENT_OPTION = "OPTION"
 _SEGMENT_FUTURE = "FUTURE"
 
-_NO_SINK_CHART = no_sink_message("chart")
-_NO_SINK_PAYOFF = no_sink_message("payoff diagram")
 
 #: The window helpers in ``strategy_chart_service`` take a pytz zone, which is
 #: what ``straddle_chart_service`` hands them, so the fixed-leg series is framed
@@ -1300,7 +1298,8 @@ class OptionVizToolkit(OpenAlgoToolkit):
             notices=notices,
         )
         if not drawn:
-            return tool_answer("plot_combined_premium", _NO_SINK_CHART, notices, underlying=base)
+            missing = not_drawn(self._sink, "chart", base)
+            return tool_answer("plot_combined_premium", missing, notices, underlying=base)
 
         last = series[-1]
         message = (
@@ -1475,7 +1474,8 @@ class OptionVizToolkit(OpenAlgoToolkit):
             notices=notices,
         )
         if not drawn:
-            return tool_answer("plot_combined_premium", _NO_SINK_CHART, notices)
+            missing = not_drawn(self._sink, "chart", heading)
+            return tool_answer("plot_combined_premium", missing, notices)
 
         parts = " plus ".join(
             f"{leg_label(leg)} at {format_price(seen[times[-1]])}"
@@ -1561,6 +1561,13 @@ class OptionVizToolkit(OpenAlgoToolkit):
         named = self._named_legs(entries, base, shorthand_expiry, notices)
         held: list[dict[str, Any]] = []
         if not named or include_open_positions:
+            if not account_allowed(self.context):
+                invalid_argument(
+                    "legs",
+                    "this bot has its account tools off, so its position book is not read.",
+                    "Name the contracts of the structure in legs and leave "
+                    "include_open_positions out.",
+                )
             held = self._position_legs(excluded)
             sources.append("positionbook_service")
 
@@ -1642,7 +1649,8 @@ class OptionVizToolkit(OpenAlgoToolkit):
             source=", ".join(sources),
         )
         if not drawn:
-            return tool_answer("plot_payoff", _NO_SINK_PAYOFF, notices)
+            missing = not_drawn(self._sink, "payoff diagram", chosen[0]["base"])
+            return tool_answer("plot_payoff", missing, notices)
 
         message = (
             f"Drew the payoff at expiry for {len(resolved)} "

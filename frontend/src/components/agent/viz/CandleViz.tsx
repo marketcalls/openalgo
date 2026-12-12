@@ -38,12 +38,22 @@
  * component would take the whole conversation down with one bad frame.
  */
 
-import type { Bar, Chart, SeriesStyle, SeriesType } from 'openalgo-charts'
+import type {
+  Bar,
+  Chart,
+  ChartTheme,
+  LogoWatermarkOptions,
+  SeriesApi,
+  SeriesType,
+} from 'openalgo-charts'
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { useIsDarkTheme } from '@/hooks/useIsDarkTheme'
 import { useCardSnapshots } from '@/lib/agent/cardImage'
+import { fmtShownPrice, quoteTick } from '@/lib/trading/format'
+import { returnColors, returnStyle, returnTag, returnTone } from '@/lib/trading/returnTone'
 import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
+import { type NearMonth, nearMonthHeading, readNearMonths } from './nearMonth'
 import { asNumber, asRecord, asText, parseBars } from './spec'
 
 /** Most overlays one chart draws. The backend caps at six; this is the guard. */
@@ -60,6 +70,14 @@ const MAX_NOTICES = 4
  * three of them. Capping the spacing keeps a short range looking like a chart.
  */
 const MAX_BAR_SPACING = 24
+
+/** Room left of the first bar, so the date label centred on it is not cut at the card's edge. */
+const FIRST_LABEL_ROOM_PX = 28
+
+/** A price on this chart's axis, tag and footer: Indian grouping, the instrument's decimals. */
+function chartPrice(spec: CandleChartSpec, price: number, reference: number): string {
+  return fmtShownPrice(price, spec.tick ?? quoteTick(spec.exchange), reference || price)
+}
 
 // ---------------------------------------------------------------------------
 // Reading the frame
@@ -84,12 +102,18 @@ interface CandleChartSpec {
   overlays: CandleOverlay[]
   symbol: string | null
   exchange: string | null
+  /** The master contract's tick, when the spec carries one. */
+  tick: number | undefined
   interval: string | null
   timezone: string | null
   startDate: string | null
   endDate: string | null
-  changePercent: number | null
+  /** The price the chart's colour compares the last close with. */
+  reference: number
+  /** Where `reference` came from: the spec's `reference_source`, or `first_bar`. */
+  referenceSource: string
   notices: string[]
+  nearMonths: NearMonth[]
 }
 
 type CandleParse =
@@ -142,7 +166,9 @@ function parseCandleSpec(value: unknown): CandleParse {
     const empty = Array.isArray(root.bars) && root.bars.length === 0
     return { ok: false, reason: empty ? 'empty' : 'unreadable' }
   }
-  const summary = asRecord(root.summary)
+  const given = asNumber(root.reference_close)
+  const reference = given !== null && given > 0 ? given : bars[0].close
+  const tick = asNumber(root.tick_size)
   return {
     ok: true,
     spec: {
@@ -151,11 +177,15 @@ function parseCandleSpec(value: unknown): CandleParse {
       overlays: parseOverlays(root.indicators),
       symbol: asText(root.symbol),
       exchange: asText(root.exchange),
+      tick: tick !== null && tick > 0 ? tick : undefined,
       interval: asText(root.interval),
       timezone: asText(root.timezone),
       startDate: asText(root.start_date),
       endDate: asText(root.end_date),
-      changePercent: summary ? asNumber(summary.change_percent) : null,
+      reference,
+      nearMonths: readNearMonths(root.resolved),
+      referenceSource:
+        given !== null && given > 0 ? (asText(root.reference_source) ?? '') : 'first_bar',
       notices: parseNotices(root.notices),
     },
   }
@@ -177,6 +207,15 @@ function overlayLabel(overlay: CandleOverlay): string {
 function changeLabel(percent: number): string {
   const sign = percent > 0 ? '+' : ''
   return `${sign}${percent.toFixed(2)}%`
+}
+
+/** How the chart is coloured, in the footer's words: by return for a line, bar by bar otherwise. */
+function colourLabel(spec: CandleChartSpec, series: string): string {
+  if (!returnStyle(series, 'up', spec.reference, false)) return 'Coloured bar by bar'
+  const price = chartPrice(spec, spec.reference, spec.reference)
+  return spec.referenceSource === 'previous_close'
+    ? `Coloured against the previous close ${price}`
+    : `Coloured against the first close ${price}`
 }
 
 /** The screen-reader description of the whole figure. */
@@ -229,6 +268,12 @@ export interface CandleVizProps {
   variant?: 'figure' | 'inline'
   /** Extra classes on the figure, for a host that needs to adjust its margins. */
   className?: string
+  /**
+   * The live price, for a chart whose host takes ticks. It decides the colour
+   * in place of the last bar's close, and a change recolours the series
+   * without rebuilding the chart.
+   */
+  last?: number | null
 }
 
 /**
@@ -242,7 +287,81 @@ export interface CandleVizProps {
  *     host that supplies its own header.
  *   className: Extra classes on the figure.
  */
-export function CandleViz({ spec, title, source, variant = 'figure', className }: CandleVizProps) {
+function brandMark(inline: boolean, isDark: boolean): LogoWatermarkOptions {
+  // The brand mark, through the engine's own branding rather than as a
+  // primitive added on top of it. The engine draws one by default, so a
+  // host that adds its own gets two marks stacked in the corner. This
+  // configures the one that is already there.
+  //
+  // The glyph, not the app icon: that asset is a full-bleed plate whose
+  // mark fills under half of it, so scaling it up scales the padding too.
+  // Sized proportionally to the card, because a mark sized for a full
+  // screen would sit on the candles rather than under them.
+  return {
+    src: '/images/openalgo-glyph.svg',
+    position: 'bottom-left',
+    height: inline ? 15 : 22,
+    padding: 3,
+    margin: 8,
+    opacity: 0.8,
+    // Mark alone at rest; the wording unrolls to its right on hover, so
+    // it names itself when looked at without occupying the corner always.
+    label: 'OpenAlgo Charts',
+    labelColor: isDark ? '#e4e8f4' : '#3c4354',
+    href: 'https://openalgo.in',
+  }
+}
+
+interface PricePaint {
+  chart: Chart
+  series: SeriesApi
+  type: string
+  theme: ChartTheme
+}
+
+/**
+ * The chart's tone against its reference, and the recolouring when a live
+ * price crosses it: the series and its last-price tag change in place.
+ */
+function useReturnColour(
+  chartSpec: CandleChartSpec | null,
+  last: number | null | undefined,
+  isDark: boolean
+) {
+  const lastClose =
+    typeof last === 'number' && Number.isFinite(last) && last > 0
+      ? last
+      : (chartSpec?.bars[chartSpec.bars.length - 1].close ?? null)
+  const tone = chartSpec && lastClose !== null ? returnTone(lastClose, chartSpec.reference) : 'up'
+  const toneRef = useRef(tone)
+  const priceRef = useRef<PricePaint | null>(null)
+
+  // The chart is built after its imports resolve; it starts in the latest tone.
+  useEffect(() => {
+    toneRef.current = tone
+    const price = priceRef.current
+    if (!price || !chartSpec) return
+    const style = returnStyle(price.type, tone, chartSpec.reference, isDark)
+    const tag = returnTag(price.type, tone, isDark)
+    if (style) price.series.applyOptions(style)
+    if (tag) price.chart.setTheme({ ...price.theme, ...tag })
+  }, [tone, chartSpec, isDark])
+
+  const changePercent =
+    chartSpec && lastClose !== null
+      ? ((lastClose - chartSpec.reference) / chartSpec.reference) * 100
+      : null
+  return { tone, toneRef, priceRef, changePercent }
+}
+
+export function CandleViz({
+  spec,
+  title,
+  source,
+  variant = 'figure',
+  className,
+  last,
+}: CandleVizProps) {
   const inline = variant === 'inline'
   const mode = useThemeStore((state) => state.mode)
   const appMode = useThemeStore((state) => state.appMode)
@@ -254,6 +373,7 @@ export function CandleViz({ spec, title, source, variant = 'figure', className }
   const parsed = useMemo(() => parseCandleSpec(spec), [spec])
   const chartSpec = parsed.ok ? parsed.spec : null
   const label = useMemo(() => chartLabel(chartSpec, title, source), [chartSpec, title, source])
+  const { toneRef, priceRef, changePercent, tone } = useReturnColour(chartSpec, last, isDark)
 
   useEffect(() => {
     const host = hostRef.current
@@ -283,37 +403,21 @@ export function CandleViz({ spec, title, source, variant = 'figure', className }
       const zone = chartSpec.timezone
       const timezone = zone && core.isValidTimezone(zone) ? zone : undefined
 
+      const definition = types.CHART_TYPES[chartSpec.chartType] ?? types.CHART_TYPES.candlestick
+      const chartTheme = theme.buildChartTheme(mode, appMode)
+      const tag = returnTag(definition.series, toneRef.current, isDark)
+
       const created = core.createChart(host, {
-        theme: theme.buildChartTheme(mode, appMode),
-        priceAxisWidth: 64,
+        theme: tag ? { ...chartTheme, ...tag } : chartTheme,
+        priceAxisWidth: 72,
+        priceFormatter: (value: number) => chartPrice(chartSpec, value, chartSpec.reference),
         ariaLabel: label,
         // See the module docstring: the composer owns the keyboard, and a
         // compact card carries no hover rail.
         shortcuts: false,
         timeNavigator: false,
         ...(timezone ? { timezone } : {}),
-        // The brand mark, through the engine's own branding rather than as a
-        // primitive added on top of it. The engine draws one by default, so a
-        // host that adds its own gets two marks stacked in the corner. This
-        // configures the one that is already there.
-        //
-        // The glyph, not the app icon: that asset is a full-bleed plate whose
-        // mark fills under half of it, so scaling it up scales the padding too.
-        // Sized proportionally to the card, because a mark sized for a full
-        // screen would sit on the candles rather than under them.
-        branding: {
-          src: '/images/openalgo-glyph.svg',
-          position: 'bottom-left',
-          height: inline ? 15 : 22,
-          padding: 3,
-          margin: 8,
-          opacity: 0.8,
-          // Mark alone at rest; the wording unrolls to its right on hover, so
-          // it names itself when looked at without occupying the corner always.
-          label: 'OpenAlgo Charts',
-          labelColor: isDark ? '#e4e8f4' : '#3c4354',
-          href: 'https://openalgo.in',
-        },
+        branding: brandMark(inline, isDark),
       })
       instance = created
       // The component can unmount inside the awaits above, in which case the
@@ -325,24 +429,25 @@ export function CandleViz({ spec, title, source, variant = 'figure', className }
         return
       }
 
-      const definition = types.CHART_TYPES[chartSpec.chartType] ?? types.CHART_TYPES.candlestick
       // Only Heikin Ashi is reachable from the backend's list and it ignores
       // the box size, but the movement-driven types share one signature, so
       // one is computed rather than the map being read a second way. The chart
       // applies it to the bars it is fed, as `/trading` does.
       const transform = definition.transform?.(boxSize(chartSpec.bars))
 
-      const style: SeriesStyle = definition.baseline
-        ? {
-            baseValue:
-              chartSpec.bars.reduce((sum, bar) => sum + bar.close, 0) / chartSpec.bars.length,
-          }
-        : {}
+      const style =
+        returnStyle(definition.series, toneRef.current, chartSpec.reference, isDark) ?? {}
       const price = created.addSeries(definition.series as SeriesType, {
         style,
         ...(transform ? { transform } : {}),
       })
       price.setData(chartSpec.bars)
+      priceRef.current = {
+        chart: created,
+        series: price,
+        type: definition.series,
+        theme: chartTheme,
+      }
       // What the chart draws: the transform's elements, or the bars as given.
       // Under a transform the volume is the raw bars' summed onto the element
       // they formed, as on `/trading`: a brick carries no volume of its own
@@ -357,24 +462,7 @@ export function CandleViz({ spec, title, source, variant = 'figure', className }
       // Volume rides an overlay scale inside the price pane, as it does on
       // `/trading`: it autoscales on its own and draws no second axis, so the
       // card keeps one price ladder. Bars with no traded volume draw none.
-      if (bars.some((bar) => typeof bar.volume === 'number' && bar.volume > 0)) {
-        const volume = created.addSeries('histogram', {
-          paneIndex: 0,
-          priceScaleId: '',
-          style: { color: theme.volumeColor(mode, appMode) },
-          priceFormat: { type: 'volume' },
-        })
-        volume.setData(
-          bars.map((bar) => ({
-            time: bar.time,
-            open: 0,
-            high: bar.volume ?? 0,
-            low: 0,
-            close: bar.volume ?? 0,
-          }))
-        )
-        volume.priceScale().setOptions({ marginTop: 0.82, marginBottom: 0 })
-      }
+      addVolume(created, bars, theme.volumeColor(mode, appMode))
 
       // The frame is a finished range rather than a live feed, so the whole of
       // it is the view. A flat range (one bar, or a high that equals its low)
@@ -382,6 +470,12 @@ export function CandleViz({ spec, title, source, variant = 'figure', className }
       created.fitContent()
       if (created.timeScale.barSpacing > MAX_BAR_SPACING) {
         created.timeScale.setBarSpacing(MAX_BAR_SPACING)
+      } else {
+        const fitted = created.timeScale.getVisibleLogicalRange()
+        created.setVisibleLogicalRange({
+          from: fitted.from - FIRST_LABEL_ROOM_PX / created.timeScale.barSpacing,
+          to: fitted.to,
+        })
       }
 
       if (chartSpec.overlays.length === 0) return
@@ -413,6 +507,7 @@ export function CandleViz({ spec, title, source, variant = 'figure', className }
 
     return () => {
       disposed = true
+      priceRef.current = null
       release?.()
       try {
         instance?.destroy()
@@ -425,9 +520,11 @@ export function CandleViz({ spec, title, source, variant = 'figure', className }
       // rather than stacking a second canvas on the first.
       host.innerHTML = ''
     }
-  }, [chartSpec, label, mode, appMode, isDark, inline, snapshots])
+  }, [chartSpec, label, mode, appMode, isDark, inline, snapshots, toneRef, priceRef])
 
-  const heading = chartSpec?.symbol ?? asText(title) ?? 'Price chart'
+  const heading = chartSpec?.symbol
+    ? nearMonthHeading(chartSpec.nearMonths, chartSpec.symbol, chartSpec.exchange)
+    : (asText(title) ?? 'Price chart')
   const overlayText = chartSpec?.overlays.map(overlayLabel).join(', ') ?? ''
 
   let body: ReactNode
@@ -481,7 +578,10 @@ export function CandleViz({ spec, title, source, variant = 'figure', className }
       aria-label={label}
     >
       <figcaption className="flex items-center gap-2 border-b border-border bg-muted/50 px-3 py-1.5">
-        <span className="truncate font-mono text-[11px] font-medium text-foreground">
+        <span
+          className="min-w-0 truncate font-mono text-[11px] font-medium text-foreground"
+          title={heading}
+        >
           {heading}
         </span>
         {chartSpec?.exchange && (
@@ -490,16 +590,13 @@ export function CandleViz({ spec, title, source, variant = 'figure', className }
         {chartSpec?.interval && (
           <span className="text-[11px] text-muted-foreground">{chartSpec.interval}</span>
         )}
-        {chartSpec?.changePercent != null && (
+        {changePercent !== null && (
           <span
-            className={cn(
-              'ml-auto shrink-0 font-mono text-[11px] font-medium',
-              chartSpec.changePercent < 0
-                ? 'text-red-600 dark:text-red-400'
-                : 'text-emerald-600 dark:text-emerald-500'
-            )}
+            className="ml-auto shrink-0 font-mono text-[11px] font-medium"
+            style={{ color: returnColors(isDark)[tone] }}
+            data-tone={tone}
           >
-            {changeLabel(chartSpec.changePercent)}
+            {changeLabel(changePercent)}
           </span>
         )}
       </figcaption>
@@ -517,6 +614,7 @@ export function CandleViz({ spec, title, source, variant = 'figure', className }
             </span>
           )}
           {overlayText && <span className="truncate">{overlayText}</span>}
+          <span>{colourLabel(chartSpec, chartSpec.chartType)}</span>
         </div>
       )}
 
@@ -540,6 +638,26 @@ export function CandleViz({ spec, title, source, variant = 'figure', className }
  * percent of the last close, which is what the terminal's own box size works
  * out to before it snaps the result to the instrument's tick.
  */
+function addVolume(chart: Chart, bars: readonly Bar[], color: string): void {
+  if (!bars.some((bar) => typeof bar.volume === 'number' && bar.volume > 0)) return
+  const volume = chart.addSeries('histogram', {
+    paneIndex: 0,
+    priceScaleId: '',
+    style: { color },
+    priceFormat: { type: 'volume' },
+  })
+  volume.setData(
+    bars.map((bar) => ({
+      time: bar.time,
+      open: 0,
+      high: bar.volume ?? 0,
+      low: 0,
+      close: bar.volume ?? 0,
+    }))
+  )
+  volume.priceScale().setOptions({ marginTop: 0.82, marginBottom: 0 })
+}
+
 function boxSize(bars: readonly Bar[]): number {
   const last = bars.length ? bars[bars.length - 1].close : 0
   return Math.max(Math.abs(last) * 0.0015, 0.01)

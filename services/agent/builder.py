@@ -1186,7 +1186,8 @@ def run_toolkits(context: ToolContext, *, engine: bool = False, orders: bool = F
     database. An engine run is held to the toolkits whose spec says
     ``engines=True`` (``tools.engine_keys``), and gets the order tools only
     with ``orders``: its bridge can ask the trader and its CLI waits long
-    enough for the answer.
+    enough for the answer. An API run also gets the drawing guide tool when it
+    is offered ``render_ui``; an engine's bridge adds its own.
 
     Args:
         context: The run's tool context.
@@ -1205,7 +1206,13 @@ def run_toolkits(context: ToolContext, *, engine: bool = False, orders: bool = F
         trading_enabled=switches.trading and (orders or not engine),
         mcp_enabled=switches.mcp,
     )
-    return agent_tools.build_toolkits(per_run, only=agent_tools.engine_keys() if engine else None)
+    if engine:
+        return agent_tools.build_toolkits(per_run, only=agent_tools.engine_keys())
+    from services.agent.engines.bridge_tools import guide_toolkit
+
+    toolkits = agent_tools.build_toolkits(per_run)
+    guide = guide_toolkit(per_run, toolkits)
+    return [*toolkits, guide] if guide is not None else toolkits
 
 
 # ---------------------------------------------------------------------------

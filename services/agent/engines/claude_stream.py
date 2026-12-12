@@ -158,6 +158,9 @@ WEB_CALLS: Mapping[str, tuple[str, str]] = {
     "WebSearch": (bridge_calls.WEB_SEARCH, "query"),
     "WebFetch": (bridge_calls.WEB_FETCH, "url"),
 }
+#: Claude Code 2.x writes a WebSearch result as text holding one or more
+#: ``Links: [{"title": ..., "url": ...}]`` JSON arrays beside its summary.
+_SEARCH_LINKS = "Links: "
 
 
 def tools_missing(title: str) -> str:
@@ -469,6 +472,27 @@ def _text_of(blocks: Iterable[Mapping[str, Any]]) -> str:
     )
 
 
+def search_links(text: str) -> list[str]:
+    """The result links a Claude Code WebSearch listed, and no address its summary mentions."""
+    links: list[str] = []
+    decoder = json.JSONDecoder()
+    start = text.find(_SEARCH_LINKS)
+    while start >= 0:
+        at = start + len(_SEARCH_LINKS)
+        try:
+            listed, end = decoder.raw_decode(text, at)
+        except ValueError:
+            listed, end = None, at
+        if isinstance(listed, list):
+            links.extend(
+                item["url"]
+                for item in listed
+                if isinstance(item, dict) and isinstance(item.get("url"), str)
+            )
+        start = text.find(_SEARCH_LINKS, end)
+    return links
+
+
 def _result_text(content: object) -> str:
     """The text of a ``tool_result`` block: a string, or a list of text blocks."""
     if isinstance(content, str):
@@ -532,6 +556,8 @@ class ClaudeStream:
         self._arguments: dict[str, object] = {}
         self._call_ids: set[str] = set()
         self._web_ids: set[str] = set()
+        #: WebFetch calls not answered yet: ``tool_use`` id to the page asked for.
+        self._web_pages: dict[str, str] = {}
         #: Lookup calls started; they show no step.
         self._lookup_ids: set[str] = set()
         #: Calls named under the bridge for a tool it does not offer this turn.
@@ -952,6 +978,8 @@ class ClaudeStream:
             name, field = WEB_CALLS.get(qualified, (bridge_calls.WEB_SEARCH, "query"))
             value = given.get(field) if isinstance(given, dict) else None
             args: object = {field: value} if isinstance(value, str) else {}
+            if name == bridge_calls.WEB_FETCH and isinstance(value, str):
+                self._web_pages[call_id] = value
         elif bridge is not None:
             args = given
             bare = bridge.bare_name(qualified)
@@ -994,10 +1022,21 @@ class ClaudeStream:
                 )
             )
             arguments = self._arguments.pop(call_id, None)
-            if ok and self._bridge is not None and call_id not in self._web_ids:
+            if call_id in self._web_ids:
+                self._note_web(call_id, ok, block.get("content"))
+            elif ok and self._bridge is not None:
                 own = self._bridge.take_frames(name, arguments)
                 frames.extend(for_call(own, call_id))
         return Step(frames)
+
+    def _note_web(self, call_id: str, ok: bool, content: object) -> None:
+        """Record the page a WebFetch opened, or the pages a WebSearch returned."""
+        opened = self._web_pages.pop(call_id, None)
+        if not ok or self._bridge is None:
+            return
+        self._bridge.note_web(
+            [opened] if opened is not None else search_links(_result_text(content))
+        )
 
     def _result(self, message: dict[str, Any]) -> Step:
         origin = message.get("origin")

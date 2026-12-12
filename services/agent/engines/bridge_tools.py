@@ -18,8 +18,8 @@ tools: the bridge host never runs one until the trader allows it
 setting can skip it.
 
 Beside the toolkits, a turn offered ``render_ui`` or the live cards gets
-:data:`~services.agent.prompts.UI_GUIDE_TOOL`, which answers the guide an API
-turn carries in its prompt.
+:data:`~services.agent.prompts.UI_GUIDE_TOOL`, which answers the drawing
+guides; an API turn reads the OpenUI one through :func:`guide_toolkit`.
 
 agno is imported only when a tool list is built, so the engine modules stay
 importable without it.
@@ -344,8 +344,10 @@ def prepare(function: Function) -> Function:
     return prepared
 
 
-def guide_tool(toolkits: Iterable[Any]) -> ExtraTool | None:
+def guide_tool(toolkits: Iterable[Any], topics: Iterable[str] | None = None) -> ExtraTool | None:
     """The guide to the drawing tools among ``toolkits``, or None when none is offered.
+
+    ``topics`` limits the guides offered; None offers every one.
 
     Security invariant: every guide is a constant of ``services.agent.prompts``,
     written in this repository like the system prompt and never built from
@@ -355,21 +357,22 @@ def guide_tool(toolkits: Iterable[Any]) -> ExtraTool | None:
     from services.agent.prompts import UI_GUIDE_TOOL, UI_GUIDES
 
     built = {getattr(toolkit, "name", "") for toolkit in toolkits}
-    topics = [topic for topic in UI_GUIDES if topic in built]
-    if not topics:
+    wanted = set(UI_GUIDES if topics is None else topics)
+    offered = [topic for topic in UI_GUIDES if topic in built and topic in wanted]
+    if not offered:
         return None
     about = {
-        "openui": "openui, the OpenUI Lang that render_ui takes",
+        "openui": "openui, the OpenUI Lang that render_ui takes and the reads a view can make",
         "live": "live, when to open a live card with stream_quotes or stream_combo",
     }
 
     def read(arguments: dict[str, Any]) -> ToolOutcome:
         topic = arguments.get("topic")
-        if topic in topics:
+        if topic in offered:
             return ToolOutcome(UI_GUIDES[topic])
         return ToolOutcome(
             f"There is no guide named {str(topic)[:40]!r} here. The guides are: "
-            f"{', '.join(topics)}.",
+            f"{', '.join(offered)}.",
             is_error=True,
         )
 
@@ -378,17 +381,50 @@ def guide_tool(toolkits: Iterable[Any]) -> ExtraTool | None:
         description=(
             "Read a guide to drawing in this chat before your first call of the tools it "
             "covers in a conversation, and again once its text has left it. Topics: "
-            + "; ".join(about[topic] for topic in topics)
+            + "; ".join(about[topic] for topic in offered)
             + "."
         ),
         input_schema={
             "type": "object",
-            "properties": {"topic": {"type": "string", "enum": topics}},
+            "properties": {"topic": {"type": "string", "enum": offered}},
             "required": ["topic"],
             "additionalProperties": False,
         },
         run=read,
     )
+
+
+def guide_toolkit(context: ToolContext, toolkits: Iterable[Any]) -> Any | None:
+    """The guide tool of an API turn, as a toolkit of the run, or None when no guide is offered.
+
+    It offers the topics of :data:`~services.agent.prompts.API_GUIDE_TOPICS`; an
+    API turn carries the others in its prompt. A wrong topic is raised as
+    ``RetryAgentRun``, the way a listed tool fails. It is built on the run's
+    ``context`` like every other toolkit, so a paper run wraps it as it wraps
+    the rest.
+    """
+    import copy
+
+    from agno.exceptions import RetryAgentRun
+
+    from services.agent.prompts import API_GUIDE_TOPICS, UI_GUIDE_TOOL
+    from services.agent.tools.base import OpenAlgoToolkit
+
+    guide = guide_tool(toolkits, API_GUIDE_TOPICS)
+    if guide is None:
+        return None
+
+    def read_ui_guide(topic: str) -> str:
+        outcome = guide.run({"topic": topic})
+        if outcome.is_error:
+            raise RetryAgentRun(outcome.text)
+        return outcome.text
+
+    read_ui_guide.__name__ = UI_GUIDE_TOOL
+    toolkit = OpenAlgoToolkit(context, name="ui_guide", tools=[read_ui_guide])
+    toolkit.functions[UI_GUIDE_TOOL].description = guide.description
+    toolkit.functions[UI_GUIDE_TOOL].parameters = copy.deepcopy(dict(guide.input_schema))
+    return toolkit
 
 
 def tools_of(
