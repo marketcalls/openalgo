@@ -23,7 +23,7 @@ from flask import Flask
 
 from database import agent_db
 from database.agent_db import ChannelAccount
-from services.agent import bots, channel_approvals, inbox, live_turns, media_store
+from services.agent import bots, channel_approvals, inbox, live_turns, media_store, switches
 from services.agent.channel_approvals import Waiting
 from services.agent.engines import approvals as engine_approvals
 from services.agent.tools import flow_gen, openscript_gen, strategy_gen
@@ -120,6 +120,7 @@ class Reading:
 
     text: list[str] = field(default_factory=list)
     questions: list[str] = field(default_factory=list)
+    settings: list[str] = field(default_factory=list)
     media: list[str] = field(default_factory=list)
     error: str | None = None
     told: bool = False
@@ -135,7 +136,7 @@ class Reading:
 
     def answer(self) -> str | None:
         """What is left to send at the turn's end: None when it was all sent already."""
-        parts = ["".join(self.text).strip(), *self.questions]
+        parts = ["".join(self.text).strip(), *self.questions, *dict.fromkeys(self.settings)]
         if self.drawn:
             parts.append(DRAWN)
         if self.error:
@@ -378,6 +379,10 @@ def read(frames: Iterable[dict[str, Any]], messenger: Messenger, turn: Turn) -> 
             offer(frame, turn, messenger)
         elif kind == "media":
             reading.media.extend(ready_media(frame))
+        elif kind == "viz" and frame.get("kind") == switches.SETTING_CARD:
+            line = switches.chat_app_line(frame.get("spec"))
+            if line is not None:
+                reading.settings.append(line)
         elif kind == "ui" or (kind == "viz" and frame.get("kind") != CONNECTOR_CARD):
             reading.drawn = True
         elif kind == "error":

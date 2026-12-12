@@ -46,6 +46,7 @@ import { LiveQuotesCard } from './LiveQuotesCard'
 import { PayoffCard } from './PayoffCard'
 import { PlotlyViz } from './PlotlyViz'
 import { SavableCard } from './SavableCard'
+import { SETTING_OFF_VIZ, SettingOffCard } from './SettingOffCard'
 import { SnapshotCard } from './snapshot/SnapshotCard'
 
 /**
@@ -96,6 +97,8 @@ export interface VizBlockProps {
 export function VizBlock({ item, streaming, className }: VizBlockProps) {
   if (item.kind === CONNECTOR_SIGN_IN_VIZ)
     return <ConnectorSignInCard spec={item.spec} title={item.title} className={className} />
+  if (item.kind === SETTING_OFF_VIZ)
+    return <SettingOffCard spec={item.spec} className={className} />
   const card = drawCard(item, streaming, className)
   if (card === null) return null
   return (

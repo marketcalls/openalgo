@@ -4,6 +4,7 @@ import {
   describeRun,
   groupToolSteps,
   humanizeToolName,
+  isLoadedStep,
   toolStepLabel,
   toolStepName,
 } from './toolStepLabel'
@@ -111,5 +112,14 @@ describe('groupToolSteps', () => {
       'd',
       'e',
     ])
+  })
+})
+
+describe('isLoadedStep', () => {
+  it('is a call that only loaded the schema, never a success or a plain failure', () => {
+    expect(isLoadedStep({ ok: false, loaded: true })).toBe(true)
+    expect(isLoadedStep({ ok: false })).toBe(false)
+    expect(isLoadedStep({ ok: true, loaded: true })).toBe(false)
+    expect(isLoadedStep({ loaded: true })).toBe(false)
   })
 })

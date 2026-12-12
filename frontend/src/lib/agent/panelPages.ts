@@ -22,3 +22,16 @@ export const PAGE_TITLES: Record<PanelPage, string> = {
   connectors: 'Connectors',
   history: 'History',
 }
+
+/**
+ * The view a `settings` address parameter opens: `details` is the details tab,
+ * where May place orders is; `tools` opens the Tools page over it.
+ * Null for any other value.
+ *
+ * @param value - The parameter as the address carries it.
+ */
+export function viewForSettings(value: string | null): PanelView | null {
+  if (value === 'details') return { tab: 'details', pages: [] }
+  if (value === 'tools') return { tab: 'details', pages: ['tools'] }
+  return null
+}

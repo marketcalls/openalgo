@@ -1213,11 +1213,13 @@ surface the tools outside a core are reached by name
 (`services/agent/tool_directory.py`). `tool_directory.as_sent` is applied by
 `builder.tool_factory` to every chat run.
 
-- *Listed whole.* `bridge_tools.ALWAYS_LOADED` (quotes, `show_instrument`,
+- *Listed whole.* `bridge_tools.CORE_TOOLS` (quotes, `show_instrument`,
   `search_symbols`, history, one indicator, positions, holdings, funds, the
-  order book, `place_order`, `read_sdk_guide`), `NAMED_BY_PROMPT` (every tool
+  order book, `place_order`, `read_sdk_guide`, the memory tools),
+  `NAMED_BY_PROMPT` (every tool
   the chat prompt names: `render_ui`, the indicator, scan, stream and plot
-  tools, the MCP and skill tools, web search, fetch and research; a test fails when the
+  tools, the MCP and skill tools, web search, fetch and research,
+  `show_setting`; a test fails when the
   prompt names one that is not listed) and every tool that asks the trader
   before it runs. A gated tool is never behind the directory, so `call_tool`
   never needs an approval. A tool behind the directory costs a model request
@@ -1230,6 +1232,20 @@ surface the tools outside a core are reached by name
   are. Both fail the way a listed tool does, with `RetryAgentRun`, so the
   chat marks the step failed. Their schemas are set whole: agno 3.0.5 derives
   `dict[str, Any]` as an object whose every value must be an empty object.
+- *A guess is not a failure.* A `call_tool` refused for its argument names
+  (`ToolOutcome.names_refused`), which includes a call with no arguments at all
+  to a tool whose bare call would change something or mean nothing
+  (`tool_guard.NEEDS_ARGUMENTS`), to a tool
+  `describe_tools` has not answered this turn answers with that tool's schema
+  (`bridge_tools.details_answer`),
+  once a tool a turn, and the step shows grey, "Loaded the tool's details"
+  (`ToolEnd.loaded`), not red. Nothing runs. A second wrong call, a wrong
+  value, or a wrong call after `describe_tools` stays red. Of the tools an
+  engine is sent whole (`bridge_tools.OPENING_TOOLS`), the price and open
+  interest charts and the two skill tools are listed here too
+  (`NAMED_BY_PROMPT`); the option chain, Greeks, payoff and combined premium
+  stay behind the directory, since listing them would add about 5,000
+  characters to every chat request.
 - *What the chat shows.* A `call_tool` step is shown as the tool it ran, with
   that tool's arguments (`tool_directory.shown`, in the stream's tool frames).
 - *Where not.* The chart and voice surfaces keep every tool listed: their
@@ -1265,7 +1281,11 @@ defect above.
 Everything else passes through untouched: the tool's own `RetryAgentRun` or
 `StopAgentRun`, a cancellation, and a `ValidationError` raised by some model
 deep inside a tool body, which is a defect to see in the log rather than a
-correction to hand the model. The hook runs on the agent's thread, does no I/O
+correction to hand the model. The correction is raised as `tool_guard.ArgumentsRefused`, a
+`RetryAgentRun` that also says whether only argument names were wrong
+(`names_only`): the engine bridge and the tool directory answer such a call to
+a tool whose schema the model was never sent with that schema, as a neutral
+step (57-agent-engines, **Engine tool lookup**). The hook runs on the agent's thread, does no I/O
 and takes no lock. It never sees a paused confirmation: agno pauses before the
 tool executes, so an approved call reaches it on resume like any other.
 `test/test_agent_tool_guard.py` pins each case.
@@ -1314,6 +1334,19 @@ tool executes, so an approved call reaches it on resume like any other.
   tool definitions chat 69,489 and voice 76,460 with the guide tool; Claude
   Code 22,042 and Codex 88,288. The guide is pinned on its own and must stay
   out of every prompt.
+  Set again when a switch that is off came to be named and the option chain,
+  Greeks, chart and skill tools were sent to Claude Code whole, their
+  descriptions cut by about half: Claude Code 32,814 as CI measures it on
+  Python 3.12 (23,874 before; 32,590 on 3.14, where agno writes an optional
+  argument without its null), its ceiling that plus 3 percent, and Codex
+  83,538. The system prompts keep their ceilings with orders off and the
+  switch named (chat 17,716, chart 19,267, voice 18,492, the engine 17,599).
+  With every switch a surface can have off at once (chat 18,047, a chat app's
+  turn of a bot with its orders, account tools and connectors off as well as
+  the platform's; chart 19,342; voice 18,741) each has its own ceiling by the
+  same rule, 19,000, 20,000 and 19,500; the engine's, 17,930, stays under
+  18,000. The never-hand-back rule costs every prompt about 150, and the line
+  telling an engine to call OpenAlgo's tools by their listed names about 100.
 
 **A long thread is condensed, not cut off** (`services/agent/compaction.py`).
 Agno replays at most `DEFAULT_NUM_HISTORY_RUNS` runs, so without a summary the
@@ -1593,6 +1626,58 @@ answers the card as well.
 - **It is in `bridge_tools.ALWAYS_LOADED`**, so an engine is sent it whole and
   an API chat lists it whole rather than behind `call_tool`, which would run
   it without ending the turn.
+
+### A switch that is off is named, with a button to it
+
+An answer never ends at "I can't do that from here". When a setting keeps an
+ability off for the turn, the session section of the prompt names the switch
+and where it is, and the model can show a card whose button opens that page
+(`services/agent/switches.py`, `tools/settings_card.py`).
+
+| Switch | Off when | Where the card opens |
+|---|---|---|
+| `trading` | the operator's "Let the agent place orders" is off | `/agent/config/trading` |
+| `bot_trading` | the chat's bot may not place orders (`may_trade`) | the bot's settings, Details |
+| `chat_app_trading` | the chat app may not place orders | `/agent/config/chat-apps` |
+| `voice_trading` | voice may not place orders | `/agent/config/voice` |
+| `bot_account` | the bot's tools leave out the account tools | the bot's settings, Tools |
+| `connectors` | connectors are off and the trader has one set up | `/agent/config/connectors` |
+| `bot_connectors` | the bot's tools leave out connectors | the bot's settings, Tools |
+
+- *Which are off.* `switches.off_for` reads the platform switches fresh, fail
+  closed, and adds the ones the turn was started with
+  (`ToolContext.switches_off`): `bots.scoped` adds the bot's, a chat app turn
+  with trading off adds `chat_app_trading`, a voice turn that asked for orders
+  with voice orders off adds `voice_trading`. Every switch that is off is
+  named, since each one alone keeps the ability off. A connector switch is
+  named only when the trader has a connector to use.
+- *What the model is told.* One line for every switch off, grouped by page,
+  each with its `show_setting` name in brackets (`"Let the agent place orders"
+  [trading] in Agent settings, Trading`), then the rule: name the switch and
+  its page in one line, call `show_setting` with its name, offer the closest
+  thing, never turn one on itself or say it was done. A bot's toolkit switch is
+  named by what it holds ("the account tools"); its card quotes the Tools
+  page's label. With orders off for a reason no switch names, the model is told
+  to say so and never that an order was placed. An engine gets the same line in
+  its session section.
+- *The card.* `show_setting(switch)` (the `settings_card` toolkit, chat and
+  chart surfaces, engines included, offered on every bot and only when a switch
+  is off) emits a `setting_off` view. It changes nothing. The card in the chat
+  says what is off and which switch turns it on, and its button opens the page;
+  a bot's switch opens the bot's settings panel over the chat on screen
+  (`?settings=details|tools`). The page draws nothing for a path
+  outside the agent settings.
+- *Chat apps.* Telegram and WhatsApp get the card as one line with the
+  absolute link (`switches.chat_app_line`, rooted at `HOST_SERVER`), after the
+  answer.
+- *Voice.* No card: the switch is said in the answer.
+- *Turning it on.* Only the trader turns a switch on, on that page. With orders
+  on, every order still waits for the trader's approval (**Confirmation and
+  risk**).
+
+`test/test_agent_no_dead_ends.py` pins the platform and bot switches on an API
+chat, an engine and the `/trading` panel, the chat app line, and that no
+setting changes.
 
 ## Security
 
@@ -2988,8 +3073,8 @@ panel exactly as it reaches the chat page: only through the trading capability.
   because a control that writes a request this panel can only refuse reads as a
   route to a trade. The chart section of the prompt tells the model to state the
   exact order first, never to say it was placed until the tool returns, and,
-  with trading off, to say it is switched off rather than imply anything was
-  placed.
+  with trading off, to name the switch and show its card (**A switch that is
+  off is named, with a button to it**) rather than imply anything was placed.
 
 `test/test_agent_chart_surface.py` pins that the order toolkit is offered on
 the chart with trading on, withheld with it off, and that every mutating order

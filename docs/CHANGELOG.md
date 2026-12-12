@@ -8,6 +8,51 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: no dead ends
+
+- **Options questions answer at once on Claude Code.** The option chain and
+  Greeks, the payoff, straddle, price and open interest charts and the skill
+  tools are now sent to the engine whole, with shorter descriptions, so an
+  options question no longer starts with a failed call.
+- **A tool's first call is not a failure.** When a model calls a tool before
+  it has read the tool's details, the chat shows a grey step, "Loaded the
+  tool's details", nothing runs, and the model calls it again straight away.
+  A call that is still wrong after that shows red as before. A call with no
+  arguments to a tool that would then change something or mean nothing, such
+  as a price watch with no symbol, never runs.
+- **A payoff of your open positions is asked for by name.** The payoff tool
+  used to chart your open positions when it was called with no legs; it now
+  does so only with `include_open_positions=true`, and a call with neither
+  legs nor that flag is refused instead of guessing.
+- **An ability that is off says which switch turns it on.** Asking to buy with
+  orders off, or asking a bot that may not place orders, now names the switch
+  and where it is, and shows a card with a button that opens that settings
+  page, in the chat and in the /trading Assistant panel. Telegram and WhatsApp
+  get the same as one line with the link. The agent never turns a switch on
+  itself, and with orders on every order still asks you first.
+- **The agent does the work.** It uses a live card for a live feed, a routine
+  for a check every minute, a connector or a chart, and never asks you to run
+  a script, open a terminal or install something to do what a tool does.
+- **Claude Code is no longer switched off for a tool name it does not have.**
+  When the model called an OpenAlgo tool by its short name, such as
+  `read_ui_guide`, Claude Code answered that it has no such tool and ran
+  nothing, yet OpenAlgo treated the call as Claude Code using one of its own
+  tools and switched it off for chats until a passing Test. Such a call now
+  shows as a failed step and the chat carries on. A call to one of Claude
+  Code's own tools, such as Bash or Read, still switches it off, and the
+  prompt now tells the model the full names to call. Anything that shows such
+  a call ran (a progress line, or any answer other than Claude Code's own "no
+  such tool") still switches it off too.
+- **Routines and check-backs on an API model keep their limits.** A turn a
+  routine or a check-back started on an API model could create or change
+  routines, write skills, and set watches and check-backs, which only a turn
+  you start yourself may do. It now refuses them, as Claude Code and Codex
+  already did.
+- **Approving in Telegram or WhatsApp keeps the app's switch named.** When a
+  turn from a chat app with orders off paused for your approval, the turn
+  that went on after you approved no longer forgot that the app's switch was
+  what kept orders off.
+
 ### Agent: routines, check-backs and watches wait their turn, and never crowd out your chats
 
 - **A few at a time.** Runs the agent starts on its own (routines, check-backs,

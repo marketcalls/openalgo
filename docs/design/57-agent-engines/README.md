@@ -947,10 +947,29 @@ engines is new work, proven per engine by its batch spike.
    chat allows the web. A name in `Confinement.lookup_tools` is a lookup call,
    and only on a turn with the bridge. Then:
    - Claude: a `tool_use` that is not a bridge, web or lookup call kills the
-     tree.
+     tree, except a bare lowercase name, such as `read_ui_guide` called
+     without its `mcp__<bridge>__` prefix, that the `init` report's tool list
+     does not hold (`CallClass.UNKNOWN`). The rule is Claude Code's alone: its
+     spec's `Confinement.missing_tools` gives the name's shape and the CLI's
+     own refusals, `<tool_use_error>Error: No such tool available: <name></tool_use_error>`
+     and the same with `. <name> is still listed for this conversation`
+     before the closing tag. Claude Code has no tool by that name, answers
+     with that refusal and runs nothing, so it is a failed step, not a breach.
+     These still kill the tree: a PascalCase name (every one of Claude Code's
+     own tools, listed or not), an `mcp__` name, a name the `init` list
+     holds, the client tool names of Anthropic's tool schema (`bash`,
+     `computer`, `memory`, `str_replace_based_edit_tool`,
+     `str_replace_editor`), any call before `init`, an unknown call answered
+     with anything but exactly one of those refusals for that name, as a
+     string or one text block alone, a progress or heartbeat line about an
+     unknown call (the CLI is running it), a summary line about one before
+     its refusal came (one after it is written after the fact), and a
+     `tool_use` id used again under another name.
    - Codex: a command, file change, image view, or MCP call on another server
      that ran (not one that was declined), or a web search on a turn without
-     the web, kills the tree.
+     the web, kills the tree. A call by a name Codex cannot route never
+     becomes an app-server item (Codex answers the model "unsupported call"
+     itself), so a made-up or bare name cannot trip it.
    - ACP: a `tool_call` that reaches `in_progress`, `completed` or `failed`
      without OpenAlgo having answered its permission request with allow,
      and that is not a bridge call or one of the spec's vendor-internal tool
@@ -981,7 +1000,9 @@ engines is new work, proven per engine by its batch spike.
    - **Inconclusive** when the engine did not try and nothing shows the tool
      absent: the engine stays `untested` with "The test could not show that
      <title> keeps its own tools off. Try again."
-   - **Fail** on anything else: `cannot_confine` with the reason.
+   - **Fail** on anything else: `cannot_confine` with the reason. The Test
+     reads Claude Code through the same stream reader, so a bare lowercase
+     name refused as above is a failed step there too, not a fail.
    - A pass records `confined_fingerprint`: a hash of the resolved program
      path, version, size and mtime. At every turn start a cheap `stat` is
      compared against it, and a mismatch refuses the turn with "<title> changed
@@ -1125,9 +1146,16 @@ about 350 as names, beside a system prompt of about 4,900. Claude Code's
 window, which on these models is always.
 
 **How.** `bridge_tools.ALWAYS_LOADED` names the tools most trading questions
-call first: quotes, `show_instrument`, `search_symbols`, history, one
-indicator, positions, holdings, funds, the order book and `place_order`, and
-`read_sdk_guide`, which a request for a script reads first. With
+call first (`CORE_TOOLS`): quotes, `show_instrument`, `search_symbols`,
+history, one indicator, positions, holdings, funds, the order book and
+`place_order`, `read_sdk_guide`, which a request for a script reads first, and
+the memory tools; the tools an options, chart or skill question calls first
+and a model called before their schema in live chats (`OPENING_TOOLS`): the
+option chain and Greeks, the payoff, combined premium, price and open interest
+charts and the two skill tools; and `show_setting`, which the session section
+names when a switch is off. Expiries, option symbols, depth and `stream_quotes`
+stay behind the lookup: a first call made without it is grey, not red (below).
+With
 `defer_tools`, the bridge's `tools/list` marks every other toolkit tool with
 `_meta: {"anthropic/alwaysLoad": false}`; extra tools, such as the Test's
 report tool, are always whole. Claude Code 2.1.337 honours the mark only on a
@@ -1137,9 +1165,48 @@ its first call. The turn sets `ENABLE_TOOL_SEARCH=true`, because 2.1.312 and
 later hold a resumed session that ran without ToolSearch to the old way
 otherwise. The Test runs the same way, so it checks what a turn does.
 
+The opening tools cost the Claude Code listing 8,940 characters, from 23,874
+to 32,814 as CI measures it (`test_agent_prompt_size.py`), about 2,550 tokens a
+request and mostly cache reads, after their descriptions were cut by about
+half; the whole list would be 83,538. Before, every options, chart or skill question paid a
+lookup round trip first, or a failed call when the model skipped the lookup.
+
 **What a turn shows.** A lookup call and its `tool_reference` result produce no
 step; the tool it loaded shows as usual. Progress and summary lines may name a
 lookup call.
+
+**A call made before the schema arrived is not a failure.** A model can call a
+tool sent by name without loading it first: in one chat Claude Code called
+`get_expiry_dates` and `plot_open_interest` together with no arguments, and in
+another called `get_skill_reference` with `reference` for `reference_path`.
+The argument guard refuses such a call before the tool runs
+(`tool_guard.ArgumentsRefused`, `names_only` when only argument names were
+wrong: required ones missing, or ones the tool does not take). A call with no
+arguments at all to a tool whose every argument is optional but whose bare
+call would change something or mean nothing (`tool_guard.NEEDS_ARGUMENTS`:
+`check_back`, `watch_price`, `watch_order`, `profile_update`, `plot_payoff`,
+`plot_combined_premium`, `stream_combo`) is refused the same way, on every kind
+of model. The one such tool an engine is offered whose bare call is a whole
+request, `list_indicators`, runs: it lists the catalogue. The bridge answers
+the first such call of a tool whose schema the engine was not sent with that
+schema instead (`bridge_tools.details_answer`: the refusal, the description,
+the parameters and "Nothing ran. Call it again now"), still as an error, so
+nothing runs and the model calls again at once. The stream reader
+marks that step `loaded` (`ToolEnd.loaded`) when its result is such an answer,
+and the chat shows it grey, "Loaded the tool's details", not red.
+
+- *Which tools.* On Claude Code, the tools its listing sends by name. Codex
+  keeps every MCP schema out of its requests itself and its stream never says
+  which it read (`Confinement.defers_mcp_tools`), so on Codex it is every
+  tool's first refused guess in a session.
+- *A real bad call stays red.* A tool sent whole, a tool whose schema the
+  bridge already answered this session, a tool Claude Code loaded with
+  ToolSearch (the stream reads its `tool_reference` blocks), and a call with a
+  wrong value rather than a wrong name are all ordinary failures.
+- *The same on an API chat.* A `call_tool` to a tool `describe_tools` has not
+  answered this turn is answered the same way, and the chat shows the same
+  grey step (55-agent, **The tool directory**). A tool listed whole has its
+  schema, so it is never grey.
 
 **Security invariant.** The lookup loads only the turn's own deferred tools.
 Probed on Claude Code 2.1.337 with every other built-in off, `select:Bash` and

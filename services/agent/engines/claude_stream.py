@@ -45,6 +45,7 @@ from typing import Any
 from services.agent import stream as agent_stream
 from services.agent.catalog import input_window
 from services.agent.engines import bridge_calls, egress, limits, procs
+from services.agent.engines.bridge_tools import is_details_answer
 from services.agent.engines.lines import decode_object
 from services.agent.engines.procs import write_private
 from services.agent.engines.spec import EngineSpec
@@ -508,6 +509,22 @@ def _result_text(content: object) -> str:
     )
 
 
+def _sole_text(content: object) -> str | None:
+    """A ``tool_result``'s text when it is a string or exactly one text block; else None."""
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list) or len(content) != 1:
+        return None
+    (block,) = content
+    if (
+        isinstance(block, dict)
+        and block.get("type") == "text"
+        and isinstance(block.get("text"), str)
+    ):
+        return block["text"]
+    return None
+
+
 def _names_of(items: Sequence[object]) -> list[str]:
     """Every name in a list of names or ``{"name": ...}`` objects; anything else reads as ``""``."""
     names: list[str] = []
@@ -526,6 +543,7 @@ class ClaudeStream:
         self._bridge = request.bridge
         self._web = spec.confinement.web_tools if request.web else ()
         self._lookup = spec.confinement.lookup_tools if request.bridge is not None else ()
+        self._missing = spec.confinement.missing_tools
         self._resuming = request.session_id is not None
         self._session_id = request.session_id or str(uuid.uuid4())
         self._reported = request.session_id
@@ -560,8 +578,19 @@ class ClaudeStream:
         self._web_pages: dict[str, str] = {}
         #: Lookup calls started; they show no step.
         self._lookup_ids: set[str] = set()
-        #: Calls named under the bridge for a tool it does not offer this turn.
+        #: Bridge tools a lookup loaded the schema of, by their bare names.
+        self._looked_up: set[str] = set()
+        #: Calls named under the bridge for a tool it does not offer this turn,
+        #: and calls by a name the CLI does not have.
         self._not_offered: set[str] = set()
+        #: Calls by a name the CLI does not have (``CallClass.UNKNOWN``): id to that name.
+        self._unknown: dict[str, str] = {}
+        #: Those of them the CLI has answered with its own refusal.
+        self._unknown_refused: set[str] = set()
+        #: The tool each started call named, by ``tool_use`` id.
+        self._call_names: dict[str, object] = {}
+        #: Every tool the CLI's ``init`` reported, once the launch check passed.
+        self._listed: frozenset[str] | None = None
         #: Content block indexes of bridge and web calls in the message streaming now.
         self._tool_blocks: set[int] = set()
 
@@ -723,6 +752,8 @@ class ClaudeStream:
         ):
             return False
         name = message.get("tool_name")
+        if parent in self._unknown:
+            return False
         if parent in self._web_ids:
             return bridge_calls.classify_call(name, self._bridge, web=self._web) is (
                 bridge_calls.CallClass.WEB
@@ -732,7 +763,8 @@ class ClaudeStream:
         return False
 
     def _tool_line(self, kind: str, message: Mapping[str, Any]) -> Step:
-        """A tool's progress or summary line: allowed only about bridge, web and lookup calls."""
+        """A tool's progress or summary line: allowed only about bridge, web and lookup
+        calls, and a summary about a call the CLI has refused as a name it does not have."""
         ids: object = None
         if kind == "tool_progress":
             ids = [message.get("tool_use_id")]
@@ -741,13 +773,18 @@ class ClaudeStream:
         if (
             isinstance(ids, list)
             and ids
-            and all(
-                isinstance(item, str) and (item in self._call_ids or item in self._lookup_ids)
-                for item in ids
-            )
+            and all(isinstance(item, str) and self._may_mention(kind, item) for item in ids)
         ):
             return Step()
         return Step(violation=Violation(kind, tool_names([message.get("tool_name")])))
+
+    def _may_mention(self, kind: str, call_id: str) -> bool:
+        """Whether a ``kind`` line may be about ``call_id``: a progress line about a call by
+        a name the CLI does not have says it is running, and so does a summary before its
+        refusal."""
+        if call_id in self._unknown:
+            return kind == "tool_use_summary" and call_id in self._unknown_refused
+        return call_id in self._call_ids or call_id in self._lookup_ids
 
     def _system(self, message: dict[str, Any]) -> Step:
         subtype = message.get("subtype")
@@ -767,6 +804,7 @@ class ClaudeStream:
         if refused is not None:
             return refused
         self._saw_init = True
+        self._listed = frozenset(_names_of(message["tools"]))
         if self._holding:
             self._start_by = None
             self._silent_by = time.monotonic() + STEERED_SILENCE_S
@@ -863,7 +901,12 @@ class ClaudeStream:
         if block.get("type") != "tool_use":
             return bridge_calls.CallClass.OWN
         return bridge_calls.classify_call(
-            block.get("name"), self._bridge, web=self._web, lookup=self._lookup
+            block.get("name"),
+            self._bridge,
+            web=self._web,
+            lookup=self._lookup,
+            listed=self._listed,
+            missing=self._missing,
         )
 
     def _is_allowed_block(self, block: Mapping[str, Any]) -> bool:
@@ -954,12 +997,17 @@ class ClaudeStream:
             frames.append(Token(delta=text))
         for block in calls:
             call_id = block.get("id")
-            if not isinstance(call_id, str) or not call_id:
+            if not isinstance(call_id, str) or not call_id or not self._same_tool(call_id, block):
                 return Step(violation=Violation("tool_use", tool_names([block])))
             start = self._tool_start(call_id, block)
             if start is not None:
                 frames.append(start)
         return Step(frames)
+
+    def _same_tool(self, call_id: str, block: Mapping[str, Any]) -> bool:
+        """Whether ``call_id`` is new, or names the tool it named before."""
+        name = block.get("name")
+        return self._call_names.setdefault(call_id, name) == name
 
     def _tool_start(self, call_id: str, block: Mapping[str, Any]) -> ToolStart | None:
         """``tool_start`` once per call id: a bridge call with its prefix stripped, a web
@@ -980,6 +1028,11 @@ class ClaudeStream:
             args: object = {field: value} if isinstance(value, str) else {}
             if name == bridge_calls.WEB_FETCH and isinstance(value, str):
                 self._web_pages[call_id] = value
+        elif kind is bridge_calls.CallClass.UNKNOWN:
+            args = given
+            name = bounded_text(qualified, MAX_NAME_CHARS)
+            self._unknown[call_id] = qualified
+            self._not_offered.add(call_id)
         elif bridge is not None:
             args = given
             bare = bridge.bare_name(qualified)
@@ -1006,19 +1059,29 @@ class ClaudeStream:
                 continue
             call_id = block.get("tool_use_id")
             if isinstance(call_id, str) and call_id in self._lookup_ids:
+                self._looked_up.update(self._loaded_by(block.get("content")))
                 continue
             call = self._calls.pop(call_id, None) if isinstance(call_id, str) else None
             if call is None or not isinstance(call_id, str):
                 return Step(violation=Violation("tool_result"))
             name, started = call
+            if call_id in self._unknown:
+                if not self._refused_as_missing(call_id, block):
+                    return Step(violation=Violation("tool_use", tool_names([name])))
+                self._unknown_refused.add(call_id)
             ok = block.get("is_error") is not True and call_id not in self._not_offered
+            text = _result_text(block.get("content"))
             frames.append(
                 ToolEnd(
                     id=call_id,
                     name=name,
                     ok=ok,
-                    result=redact(_result_text(block.get("content"))),
+                    result=redact(text),
                     duration=round(time.monotonic() - started, 3),
+                    loaded=not ok
+                    and call_id not in self._not_offered
+                    and name not in self._looked_up
+                    and is_details_answer(text),
                 )
             )
             arguments = self._arguments.pop(call_id, None)
@@ -1028,6 +1091,29 @@ class ClaudeStream:
                 own = self._bridge.take_frames(name, arguments)
                 frames.extend(for_call(own, call_id))
         return Step(frames)
+
+    def _refused_as_missing(self, call_id: str, block: Mapping[str, Any]) -> bool:
+        """Whether a result is the CLI's own refusal of a name it has no tool for, whole."""
+        text = _sole_text(block.get("content"))
+        return (
+            block.get("is_error") is True
+            and text is not None
+            and self._missing is not None
+            and self._missing.refused(text, self._unknown[call_id])
+        )
+
+    def _loaded_by(self, content: object) -> set[str]:
+        """The bridge tools a lookup's result loaded, from its ``tool_reference`` blocks."""
+        if self._bridge is None or not isinstance(content, list):
+            return set()
+        names = (
+            self._bridge.bare_name(block["tool_name"])
+            for block in content
+            if isinstance(block, dict)
+            and block.get("type") == "tool_reference"
+            and isinstance(block.get("tool_name"), str)
+        )
+        return {name for name in names if name is not None}
 
     def _note_web(self, call_id: str, ok: bool, content: object) -> None:
         """Record the page a WebFetch opened, or the pages a WebSearch returned."""

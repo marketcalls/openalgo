@@ -80,6 +80,7 @@ from typing import Any
 from services.agent import stream as agent_stream
 from services.agent.catalog import input_window
 from services.agent.engines import bridge_calls, limits, procs
+from services.agent.engines.bridge_tools import is_details_answer
 from services.agent.engines.lines import decode_object
 from services.agent.engines.spec import EngineSpec
 from services.agent.engines.turn import Step, TurnRequest, Violation
@@ -546,6 +547,10 @@ def _tool_text(item: Mapping[str, Any]) -> str:
     error = item.get("error")
     if isinstance(error, dict) and isinstance(error.get("message"), str):
         return str(error["message"])
+    return _content_text(item)
+
+
+def _content_text(item: Mapping[str, Any]) -> str:
     result = item.get("result")
     content = result.get("content") if isinstance(result, dict) else None
     if not isinstance(content, list):
@@ -1256,13 +1261,16 @@ class CodexStream:
             and not isinstance(item.get("error"), dict)
             and call_id not in self._not_offered
         )
+        content = _content_text(item)
+        loaded = not ok and call_id not in self._not_offered and is_details_answer(content)
         frames.append(
             ToolEnd(
                 id=str(call_id),
                 name=name,
                 ok=ok,
-                result=redact(_tool_text(item)),
+                result=redact(content if loaded else _tool_text(item)),
                 duration=round(time.monotonic() - began, 3),
+                loaded=loaded,
             )
         )
         arguments = self._arguments.pop(str(call_id), None)
