@@ -109,7 +109,7 @@ import { useCheckBacks } from '@/lib/agent/checkBacks'
 import { prefillComposer } from '@/lib/agent/composer'
 import { useComposerCommands } from '@/lib/agent/composerCommands'
 import { contextReading, showsContext } from '@/lib/agent/context'
-import { conversationPin } from '@/lib/agent/engines'
+import { conversationPin, holdsTurns } from '@/lib/agent/engines'
 import { hydrateCompaction, hydrateMessages } from '@/lib/agent/hydrate'
 import { BUILTIN_COLOR, freeColor } from '@/lib/agent/mascot/palette'
 import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
@@ -409,7 +409,7 @@ export default function AgentChat() {
 
   const totals = useMemo(() => sumUsage(messages.map((message) => message.usage)), [messages])
 
-  const pin = conversationPin(threadEngine, conversationId !== null && messages.length > 0)
+  const pin = conversationPin(threadEngine, conversationId !== null && holdsTurns(messages))
   const viewHost = useMemo(() => ({ conversationId: conversationId ?? null }), [conversationId])
 
   const reading = useMemo(() => contextReading(messages), [messages])
@@ -596,7 +596,7 @@ export default function AgentChat() {
       setRouteError(null)
       setBotId(conversation.bot_id ?? null)
       setChatModel(conversation.model_id ?? null)
-      setFollowsLastPick(false)
+      setFollowsLastPick(!holdsTurns(loaded))
       setConversation(id, loaded)
       if (conversation.running) void followAnswer(id)
     },

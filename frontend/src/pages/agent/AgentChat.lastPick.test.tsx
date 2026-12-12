@@ -1,13 +1,14 @@
 /**
  * With no default model (an engine never is one), a new chat whose bot has no
  * model of its own starts on the model last picked, and its turns send it. A
- * default model, or the bot's own, still comes first.
+ * default model, or the bot's own, still comes first. A chat holding only a
+ * routine's reports has had no turn, so it reads as a new chat does.
  */
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AgentModel, listBots } from '@/api/agent'
+import type { AgentModel, ChatMessage, Conversation, listBots } from '@/api/agent'
 import type { AgentFrame, AgentStreamRequest } from '@/lib/agent/stream'
 import { MODEL_CHOICE_KEY } from '@/lib/agent/useModelChoice'
 import { claudeSnapshot, engineModelRow, listing, modelRow } from '@/test/engineFixtures'
@@ -34,6 +35,41 @@ const builtinOnly: BotListing = {
   toolkits: [],
 }
 let botListing: () => Promise<BotListing> = async () => builtinOnly
+let conversations: Conversation[] = []
+
+const resultsChat: Conversation = {
+  id: 69,
+  user_id: 'trader',
+  title: 'NHPC check · Results',
+  surface: 'chat',
+  agno_session_id: null,
+  engine_kind: null,
+  bot_id: null,
+  model_id: null,
+  created_at: '2026-12-11T03:50:00+00:00',
+  updated_at: '2026-12-11T03:50:00+00:00',
+}
+
+const onlyAReport: ChatMessage[] = [
+  {
+    id: 501,
+    conversation_id: 69,
+    role: 'assistant',
+    content: 'NHPC closed above 85 on twice the usual volume.',
+    tools: [],
+    notices: [
+      {
+        type: 'report',
+        routine_id: 3,
+        routine: 'NHPC check',
+        run_id: 9,
+        run_chat: 68,
+        at: '2026-12-11T03:50:00',
+      },
+    ],
+    created_at: '2026-12-11T03:50:00+00:00',
+  },
+]
 const sent: Record<string, unknown>[] = []
 const replies: AgentFrame[] = [
   { type: 'start', run_id: 'run-1', session_id: 'session-1', conversation_id: 50 },
@@ -60,7 +96,8 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   listCatalogModels: async () => ({ available: false, provider: null, data: [] }),
   getSettings: async () => ({ data: { trading_enabled: false } }),
   getVoiceConfig: async () => ({ data: {} }),
-  listConversations: async () => [],
+  listConversations: async () => conversations,
+  getConversation: async () => ({ conversation: resultsChat, messages: onlyAReport }),
   listBots: () => botListing(),
 }))
 
@@ -91,6 +128,7 @@ async function ask(words: string) {
 beforeEach(() => {
   models = [sonnet, opus]
   botListing = async () => builtinOnly
+  conversations = []
   sent.length = 0
   localStorage.clear()
   window.history.pushState({}, '', '/')
@@ -162,6 +200,29 @@ describe('AgentChat with no default model', () => {
 
     await waitFor(() => expect(sent).toHaveLength(1))
     expect(sent[0].model_id ?? null).toBeNull()
+  })
+
+  it('offers the engines in a chat holding only a report, on the model last picked', async () => {
+    localStorage.setItem(MODEL_CHOICE_KEY, String(sonnet.id))
+    conversations = [resultsChat]
+    wrap(<AgentChat />)
+    await userEvent.click(await screen.findByRole('button', { name: /^NHPC check · Results/ }))
+    expect(await screen.findByText(/NHPC closed above 85/)).toBeInTheDocument()
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: /^Model Claude Code: Claude Sonnet 5\.5/ })
+    )
+    const rail = await screen.findByRole('group', { name: 'Providers' })
+    await userEvent.click(await within(rail).findByRole('menuitemradio', { name: 'Claude Code' }))
+    for (const row of [/^Claude Code: Claude Sonnet 5\.5/, /^Claude Code: Claude Opus 5\.5/]) {
+      expect(await screen.findByRole('menuitemradio', { name: row })).not.toHaveAttribute(
+        'aria-disabled'
+      )
+    }
+    await userEvent.keyboard('{Escape}')
+
+    await ask('Should I add?')
+    expect(sent[0]).toMatchObject({ model_id: sonnet.id, conversation_id: resultsChat.id })
   })
 
   it('follows the default model while there is one, whatever was picked last', async () => {

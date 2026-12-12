@@ -536,8 +536,8 @@ def move_refusal(conversation_id: int, model_id: Any) -> EngineRefusal | None:
     """The 409 for moving a conversation to ``model_id`` (None: the default model), or None.
 
     A conversation that has had an engine turn stays on that engine, and one
-    with API-model messages stays on the API models: neither can read the
-    other's session.
+    with API-model turns stays on the API models: neither can read the
+    other's session. A routine's report written into it is no turn.
 
     Raises:
         EngineRefusal: ``model_id`` names an engine OpenAlgo does not know.
@@ -547,7 +547,7 @@ def move_refusal(conversation_id: int, model_id: Any) -> EngineRefusal | None:
     wanted = _spec_of(row)[0].kind if row is not None and is_engine_row(row) else None
     pinned = agent_engines_db.conversation_engine(conversation_id)
     current = pinned.engine_kind if pinned is not None else None
-    if current == wanted or (pinned is None and not agent_engines_db.has_messages(conversation_id)):
+    if current == wanted or (pinned is None and not agent_engines_db.has_turns(conversation_id)):
         return None
     return EngineRefusal(pin_sentence(current, wanted), status=409, kind=ErrorKind.INPUT)
 
@@ -657,7 +657,7 @@ def check_turn(
     pinned = None
     if conversation_id is not None:
         pinned = agent_engines_db.conversation_engine(conversation_id)
-        if pinned is None and agent_engines_db.has_messages(conversation_id):
+        if pinned is None and agent_engines_db.has_turns(conversation_id):
             raise EngineRefusal(pin_sentence(None, spec.kind), status=409, kind=ErrorKind.INPUT)
         if pinned is not None and pinned.engine_kind != spec.kind:
             raise EngineRefusal(

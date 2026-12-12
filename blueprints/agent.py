@@ -7085,6 +7085,10 @@ def _last_pick(username: str, conversation: Mapping[str, Any] | None) -> int | N
     conversation keeps it, so a later pick of another engine does not move a
     conversation the first engine has already answered in. A default, an API
     model or an engine row, comes first.
+
+    Raises:
+        engine_chat.EngineRefusal: 409 for a conversation that runs on API models
+            or on another engine than the pick's.
     """
     if agent_db.get_default_model() is not None:
         return None
@@ -7103,12 +7107,12 @@ def _last_pick(username: str, conversation: Mapping[str, Any] | None) -> int | N
     try:
         refusal = engine_chat.move_refusal(conversation_id, picked)
     except engine_chat.EngineRefusal:
-        return None
+        raise
     except Exception:
         logger.exception("Could not read the engine of conversation %s", conversation_id)
         return None
     if refusal is not None:
-        return None
+        raise refusal
     agent_db.set_conversation_model(conversation_id, username, picked)
     return picked
 
@@ -7117,7 +7121,8 @@ def _turn_bot(username: str, body: dict, surface: str):
     """``(turn_bot, error_response)``: whose turn this is and which model it runs on.
 
     A ``model_id`` in the request wins, then the conversation's own model, then
-    its bot's, then :func:`_last_pick`. A new conversation names its bot with
+    its bot's, then :func:`_last_pick`. The model a chat's first turn names
+    becomes its own. A new conversation names its bot with
     ``bot_id``; only the chat surface opens one under a bot. The chart surface
     is the built-in bot's: it opens and continues only that bot's chats, and
     resolves its model as a chat turn does. A turn on the voice surface in a
@@ -7168,20 +7173,40 @@ def _turn_bot(username: str, body: dict, surface: str):
         model = bots.model_for(bot, conversation)
         if model is not None:
             return _TurnBot(bot, model, username=username, setup=setup, chart_away=away), None
-        picked = _last_pick(username, conversation)
+        try:
+            picked = _last_pick(username, conversation)
+        except engine_chat.EngineRefusal as exc:
+            return None, _engine_refusal(exc)
         own = picked if conversation is None else None
         return (
             _TurnBot(bot, picked, own, username=username, setup=setup, chart_away=away),
             None,
         )
-    own = _whole(asked) if conversation is None else None
+    own = _whole(asked) if conversation is None or _first_turn(conversation) else None
     if own is not None:
         _remember_pick(own)
     own_model = own if own != bot.model_id else None
+    if conversation is not None and own_model is not None:
+        agent_db.set_conversation_model(int(conversation["id"]), username, own_model)
     return (
         _TurnBot(bot, asked, own_model, username=username, setup=setup, chart_away=away),
         None,
     )
+
+
+def _first_turn(conversation: Mapping[str, Any]) -> bool:
+    """Whether a stored chat with no model of its own runs on nothing yet, so the model
+    its next request names becomes its own, as a new chat's first request does."""
+    if conversation.get("model_id") is not None:
+        return False
+    conversation_id = int(conversation["id"])
+    try:
+        return agent_engines_db.conversation_engine(
+            conversation_id
+        ) is None and not agent_engines_db.has_turns(conversation_id)
+    except Exception:
+        logger.exception("Could not read the turns of conversation %s", conversation_id)
+        return False
 
 
 def _setup_of(bot: bots.Bot, conversation: dict | None, asked: bool):

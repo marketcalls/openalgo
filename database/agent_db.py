@@ -153,6 +153,16 @@ OPENED_ON = (OPENED_ON_TRADING,)
 
 MESSAGE_ROLES = ("user", "assistant", "system", "tool", "compaction")
 MESSAGE_ORIGINS = ("check_back", "routine", "watch")
+#: The notice of a routine's report written into a chat as an answer, which no turn there wrote.
+REPORT_NOTICE = "report"
+
+
+def carries_report(notices: Any) -> bool:
+    """Whether a message's ``notices`` mark it as a routine's report."""
+    return isinstance(notices, list) and any(
+        isinstance(entry, dict) and entry.get("type") == REPORT_NOTICE for entry in notices
+    )
+
 
 AUDIT_PHASES = ("attempt", "result", "decision")
 

@@ -16,6 +16,7 @@ import {
   engineQueryKeys,
   getEngines,
 } from '@/api/agentEngines'
+import type { AgentReport } from './reports'
 
 type ModelIdentity = Pick<AgentModel, 'provider_kind' | 'model_name'>
 
@@ -27,7 +28,7 @@ export type EngineTitles = ReadonlyMap<string, string>
 /**
  * Which models a conversation can still take, as the chat route decides it.
  *
- * - `null`: a new or empty conversation takes any model.
+ * - `null`: a new conversation, or one holding only routine reports, takes any model.
  * - `{ engine }`: its first engine turn pinned it to that engine.
  * - `'api'`: it has API-model turns, so it takes no engine.
  */
@@ -48,6 +49,15 @@ export function engineKindOf(model: ModelIdentity | null | undefined): string | 
   if (!model || !isEngineModel(model)) return null
   const cut = model.model_name.indexOf('/')
   return cut > 0 ? model.model_name.slice(0, cut) : null
+}
+
+/**
+ * Whether a model was asked or answered in the thread. A routine's report is
+ * written into a chat outside any turn there, so it is none, as the chat route
+ * reads it.
+ */
+export function holdsTurns(messages: readonly { report: AgentReport | null }[]): boolean {
+  return messages.some((message) => message.report === null)
 }
 
 export function conversationPin(
