@@ -17,15 +17,21 @@ the November future at 9300, a 17NOV26 chain belongs at 9300.
 
 from __future__ import annotations
 
+import importlib
 from datetime import datetime
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from flask import Flask
 
+import utils.session as session_utils
+from blueprints import scalping
 from services import (
     custom_straddle_service,
     iv_chart_service,
     multi_strike_oi_service,
+    oi_profile_service,
     oi_tracker_service,
     option_chain_service,
     option_symbol_service,
@@ -144,6 +150,23 @@ def _history(monkeypatch: pytest.MonkeyPatch, module: Any) -> list[tuple[str, st
 
 def _strikes(monkeypatch: pytest.MonkeyPatch, module: Any) -> None:
     monkeypatch.setattr(module, "get_available_strikes", lambda *_args, **_kwargs: list(STRIKES))
+
+
+def _every_option_is_listed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        option_symbol_service,
+        "find_option_in_database",
+        lambda symbol, exchange: {
+            "symbol": symbol,
+            "exchange": exchange,
+            "brexchange": exchange,
+            "token": "1",
+            "lotsize": 100,
+            "strike": 0.0,
+            "expiry": "",
+            "tick_size": 0.1,
+        },
+    )
 
 
 class TestTheFutureAnOptionIsWrittenOn:
@@ -274,20 +297,7 @@ class TestOptionSymbol:
     def _resolve(self, monkeypatch, expiry: str, offset: str, option_type: str) -> dict[str, Any]:
         _quotes(monkeypatch, option_symbol_service)
         _strikes(monkeypatch, option_symbol_service)
-        monkeypatch.setattr(
-            option_symbol_service,
-            "find_option_in_database",
-            lambda symbol, exchange: {
-                "symbol": symbol,
-                "exchange": exchange,
-                "brexchange": exchange,
-                "token": "1",
-                "lotsize": 100,
-                "strike": 0.0,
-                "expiry": "",
-                "tick_size": 0.1,
-            },
-        )
+        _every_option_is_listed(monkeypatch)
 
         ok, response, _status = option_symbol_service.get_option_symbol(
             "CRUDEOIL", "MCX", expiry, None, offset, option_type, api_key="key"
@@ -457,6 +467,61 @@ class TestVolSurface:
         assert ok, response
         assert [row["date"] for row in response["data"]["expiries"]] == ["17NOV26"]
         assert set(spots) == {"17NOV26"}
+        assert response["message"] == (
+            "The surface leaves out 15JAN27 (no CRUDEOIL futures contract expires on or after it)."
+        )
+
+    @pytest.mark.parametrize(
+        "december",
+        [{DECEMBER: 0.0}, {}],
+        ids=["a price of zero", "no quote at all"],
+    )
+    def test_an_expiry_whose_future_has_no_price_is_left_out(
+        self, monkeypatch, mid_october, spots, december
+    ):
+        _quotes(monkeypatch, vol_surface_service, {NOVEMBER: 9300.0, **december})
+
+        ok, response, _status = vol_surface_service.get_vol_surface_data(
+            "CRUDEOIL", "MCX", ["17NOV26", "16DEC26"], 2, "key"
+        )
+
+        assert ok, response
+        assert [row["date"] for row in response["data"]["expiries"]] == ["17NOV26"]
+        assert spots == {"17NOV26": {9300.0}}
+        assert response["data"]["atm_strike"] == 9300.0
+        assert response["message"] == (
+            f"The surface leaves out 16DEC26 ({DECEMBER} returned no price)."
+        )
+
+    def test_a_full_surface_carries_no_note(self, monkeypatch, mid_october, spots):
+        _quotes(monkeypatch, vol_surface_service)
+
+        ok, response, _status = vol_surface_service.get_vol_surface_data(
+            "CRUDEOIL", "MCX", ["17NOV26", "16DEC26"], 2, "key"
+        )
+
+        assert ok, response
+        assert "message" not in response
+
+    def test_a_surface_with_no_priced_future_at_all_fails(self, monkeypatch, mid_october, spots):
+        _quotes(monkeypatch, vol_surface_service, {NOVEMBER: 0.0, DECEMBER: 0.0})
+
+        ok, response, status = vol_surface_service.get_vol_surface_data(
+            "CRUDEOIL", "MCX", ["17NOV26", "16DEC26"], 2, "key"
+        )
+
+        assert (ok, status) == (False, 500)
+        assert response["message"] == "No LTP for CRUDEOIL"
+
+    def test_a_spot_that_does_not_quote_still_fails_the_surface(self, monkeypatch, spots):
+        _quotes(monkeypatch, vol_surface_service, {})
+
+        ok, response, status = vol_surface_service.get_vol_surface_data(
+            "NIFTY", "NSE_INDEX", ["24NOV26", "29DEC26"], 2, "key"
+        )
+
+        assert (ok, status) == (False, 404)
+        assert response["message"] == "Failed to fetch LTP for NIFTY: No quote for NIFTY"
 
     def test_a_surface_with_no_future_at_all_says_so(self, monkeypatch, mid_october):
         asked = _quotes(monkeypatch, vol_surface_service)
@@ -468,6 +533,295 @@ class TestVolSurface:
         assert (ok, status) == (False, 404)
         assert "expires on or after 15JAN27" in response["message"]
         assert asked == []
+
+
+class TestMultiOrder:
+    @pytest.fixture
+    def multiorder(self) -> Any:
+        """The multi-order service, loaded after restx_api as the app loads it."""
+        importlib.import_module("restx_api")
+        return importlib.import_module("services.options_multiorder_service")
+
+    @pytest.fixture
+    def placed(self, monkeypatch, multiorder) -> list[str]:
+        """The option symbol each leg was placed as, in the order they were placed."""
+        symbols: list[str] = []
+
+        def place_order(order_data: dict[str, Any], **_session: Any) -> tuple[bool, dict, int]:
+            symbols.append(order_data["symbol"])
+            return True, {"status": "success", "orderid": "1"}, 200
+
+        _strikes(monkeypatch, option_symbol_service)
+        _every_option_is_listed(monkeypatch)
+        monkeypatch.setattr(multiorder, "place_order", place_order)
+        monkeypatch.setattr(multiorder, "get_analyze_mode", lambda: False)
+        monkeypatch.setattr(multiorder, "bus", SimpleNamespace(publish=lambda _event: None))
+        return symbols
+
+    @staticmethod
+    def _calendar(underlying: str, exchange: str, sooner: str, later: str) -> dict[str, Any]:
+        return {
+            "underlying": underlying,
+            "exchange": exchange,
+            "strategy": "calendar",
+            "legs": [
+                {
+                    "offset": "ATM",
+                    "option_type": "CE",
+                    "action": "BUY",
+                    "quantity": 100,
+                    "expiry_date": later,
+                },
+                {
+                    "offset": "ATM",
+                    "option_type": "CE",
+                    "action": "SELL",
+                    "quantity": 100,
+                    "expiry_date": sooner,
+                },
+            ],
+        }
+
+    @pytest.mark.parametrize(
+        ("underlying", "exchange", "shared"),
+        [
+            ("CRUDEOIL", "MCX", False),
+            ("USDINR", "CDS", False),
+            ("crudeoil", "mcx", False),
+            (OCTOBER, "MCX", True),
+            ("NIFTY", "NFO", True),
+            ("NIFTY", "NSE_INDEX", True),
+            ("RELIANCE", "NSE", True),
+        ],
+    )
+    def test_one_price_serves_every_leg_only_where_one_exists(
+        self, multiorder, underlying, exchange, shared
+    ):
+        assert multiorder.legs_share_one_reference(underlying, exchange) is shared
+
+    def test_each_leg_is_priced_against_the_future_of_its_own_expiry(
+        self, monkeypatch, mid_october, multiorder, placed
+    ):
+        """Even from a broker that answers for the bare product with the near month's price."""
+        bare_product = _quotes(monkeypatch, multiorder, {"CRUDEOIL": 9522.0})
+        own_future = _quotes(monkeypatch, option_symbol_service)
+
+        ok, response, _status = multiorder.process_multiorder_with_auth(
+            self._calendar("CRUDEOIL", "MCX", "17NOV26", "16DEC26"), "token", "broker", "key", {}
+        )
+
+        assert ok, response
+        assert placed == ["CRUDEOIL16DEC269250CE", "CRUDEOIL17NOV269300CE"]
+        assert bare_product == []
+        assert own_future == [(DECEMBER, "MCX"), (NOVEMBER, "MCX")]
+
+    def test_a_named_future_is_the_reference_for_every_leg(
+        self, monkeypatch, mid_october, multiorder, placed
+    ):
+        named = _quotes(monkeypatch, multiorder)
+        own_future = _quotes(monkeypatch, option_symbol_service)
+
+        ok, response, _status = multiorder.process_multiorder_with_auth(
+            self._calendar(OCTOBER, "MCX", "17NOV26", "16DEC26"), "token", "broker", "key", {}
+        )
+
+        assert ok, response
+        assert placed == ["CRUDEOIL16DEC269500CE", "CRUDEOIL17NOV269500CE"]
+        assert named == [(OCTOBER, "MCX")]
+        assert own_future == []
+
+    def test_an_index_order_still_reads_its_spot_once(self, monkeypatch, multiorder, placed):
+        spot = _quotes(monkeypatch, multiorder, {"NIFTY": 9300.0})
+        per_leg = _quotes(monkeypatch, option_symbol_service, {})
+
+        ok, response, _status = multiorder.process_multiorder_with_auth(
+            self._calendar("NIFTY", "NFO", "24NOV26", "29DEC26"), "token", "broker", "key", {}
+        )
+
+        assert ok, response
+        assert placed == ["NIFTY29DEC269300CE", "NIFTY24NOV269300CE"]
+        assert spot == [("NIFTY", "NSE_INDEX")]
+        assert per_leg == []
+
+
+class TestScalpingLadder:
+    @pytest.fixture(scope="class", autouse=True)
+    def listed_options(self):
+        """CRUDEOIL calls and puts of 15 October and 17 November, every 50 from 9000 to 9800."""
+        from database.symbol import SymToken, db_session
+
+        added = []
+        for expiry in ("15-OCT-26", "17-NOV-26"):
+            for strike in STRIKES:
+                for kind in ("CE", "PE"):
+                    symbol = f"CRUDEOIL{expiry.replace('-', '')}{strike:g}{kind}"
+                    if SymToken.query.filter_by(symbol=symbol, exchange="MCX").first() is None:
+                        db_session.add(
+                            SymToken(
+                                symbol=symbol,
+                                brsymbol=symbol,
+                                name="CRUDEOIL",
+                                exchange="MCX",
+                                brexchange="MCX",
+                                token=f"contract-month-{symbol}",
+                                expiry=expiry,
+                                strike=strike,
+                                lotsize=100,
+                                instrumenttype=kind,
+                                tick_size=0.1,
+                            )
+                        )
+                        added.append(symbol)
+        db_session.commit()
+        yield
+        for symbol in added:
+            SymToken.query.filter_by(symbol=symbol, exchange="MCX").delete()
+        db_session.commit()
+
+    def test_a_november_ladder_is_centred_on_the_november_future(self, monkeypatch, mid_october):
+        asked = _quotes(monkeypatch, quotes_service)
+
+        ok, response, _status = scalping._mcx_cds_option_chain(
+            "CRUDEOIL", "MCX", "17NOV26", 2, "key"
+        )
+
+        assert ok, response
+        assert asked == [(NOVEMBER, "MCX")]
+        assert (response["underlying_symbol"], response["underlying_ltp"]) == (NOVEMBER, 9300.0)
+        assert response["atm_strike"] == 9300.0
+        assert [
+            (row["strike"], row["ce"]["symbol"], row["ce"]["label"], row["pe"]["label"])
+            for row in response["chain"]
+        ] == [
+            (9200.0, "CRUDEOIL17NOV269200CE", "ITM2", "OTM2"),
+            (9250.0, "CRUDEOIL17NOV269250CE", "ITM1", "OTM1"),
+            (9300.0, "CRUDEOIL17NOV269300CE", "ATM", "ATM"),
+            (9350.0, "CRUDEOIL17NOV269350CE", "OTM1", "ITM1"),
+            (9400.0, "CRUDEOIL17NOV269400CE", "OTM2", "ITM2"),
+        ]
+
+    def test_the_scalping_page_is_handed_the_november_atm(self, monkeypatch, mid_october):
+        _quotes(monkeypatch, quotes_service)
+        monkeypatch.setattr(session_utils, "is_session_valid", lambda: True)
+        monkeypatch.setattr(scalping, "_get_api_key", lambda: "key")
+        app = Flask(__name__)
+        app.config.update(TESTING=True, SECRET_KEY="test")
+        app.register_blueprint(scalping.scalping_bp)
+
+        answer = (
+            app.test_client()
+            .get("/scalping/api/strikes?underlying=CRUDEOIL&exchange=MCX&expiry=17-NOV-26")
+            .get_json()
+        )
+
+        assert answer["status"] == "success", answer
+        assert (answer["underlying_symbol"], answer["atm_strike"]) == (NOVEMBER, 9300.0)
+
+    def test_the_near_month_ladder_is_unchanged(self, monkeypatch, mid_october):
+        _quotes(monkeypatch, quotes_service)
+
+        ok, response, _status = scalping._mcx_cds_option_chain(
+            "CRUDEOIL", "MCX", "15OCT26", 2, "key"
+        )
+
+        assert ok, response
+        assert (response["underlying_symbol"], response["atm_strike"]) == (OCTOBER, 9500.0)
+
+    def test_a_ladder_no_future_outlives_says_so(self, monkeypatch, mid_october):
+        asked = _quotes(monkeypatch, quotes_service)
+
+        ok, response, status = scalping._mcx_cds_option_chain(
+            "CRUDEOIL", "MCX", "15JAN27", 2, "key"
+        )
+
+        assert (ok, status) == (False, 400)
+        assert "expires on or after 15JAN27" in response["message"]
+        assert asked == []
+
+
+class TestOiProfile:
+    def test_the_candles_are_those_of_the_options_own_future(self, monkeypatch, mid_october):
+        monkeypatch.setattr(
+            oi_profile_service,
+            "get_option_chain",
+            lambda **_request: (
+                True,
+                {
+                    "underlying": "CRUDEOIL",
+                    "underlying_ltp": 9300.0,
+                    "atm_strike": 9300.0,
+                    "chain": [],
+                },
+                200,
+            ),
+        )
+        asked = _history(monkeypatch, oi_profile_service)
+
+        ok, response, _status = oi_profile_service.get_oi_profile_data(
+            "CRUDEOIL", "MCX", "17NOV26", "5m", 3, "key"
+        )
+
+        assert ok, response
+        assert response["futures_symbol"] == NOVEMBER
+        assert asked == [(NOVEMBER, "MCX")]
+
+    @pytest.mark.parametrize(("today", "base", "exchange", "expiry", "future"), PAIRINGS)
+    def test_it_is_the_contract_the_chain_is_priced_against(
+        self, monkeypatch, today, base, exchange, expiry, future
+    ):
+        _today(monkeypatch, today)
+
+        found = oi_profile_service._find_futures_symbol(base, exchange, expiry, "key")
+
+        assert found is not None
+        assert (found["symbol"], found["exchange"]) == resolve_underlying_quote(
+            base, exchange, expiry=expiry
+        )
+        assert found["symbol"] == future
+
+    def test_an_index_future_is_still_searched_by_its_own_expiry(self, monkeypatch):
+        searched: list[dict[str, Any]] = []
+
+        def fno_search_symbols(**query: Any) -> list[dict[str, str]]:
+            searched.append(query)
+            return [{"symbol": "NIFTY24NOV26FUT", "exchange": "NFO"}]
+
+        monkeypatch.setattr(oi_profile_service, "fno_search_symbols", fno_search_symbols)
+
+        found = oi_profile_service._find_futures_symbol("NIFTY", "NFO", "24NOV26", "key")
+
+        assert found == {"symbol": "NIFTY24NOV26FUT", "exchange": "NFO"}
+        assert [query["expiry"] for query in searched] == ["24-NOV-26"]
+
+
+class TestAgentVolSurface:
+    def test_the_agent_is_told_what_the_surface_leaves_out(self, monkeypatch):
+        pytest.importorskip("agno", reason="the agent's toolkits need agno")
+        from services.agent.tools import ToolContext, viz
+
+        note = f"The surface leaves out 16DEC26 ({DECEMBER} returned no price)."
+        toolkit = viz.VizToolkit(ToolContext(api_key="key"))
+        monkeypatch.setattr(
+            toolkit,
+            "service_call",
+            lambda _service, **_request: {
+                "status": "success",
+                "message": note,
+                "data": {
+                    "underlying": "CRUDEOIL",
+                    "underlying_ltp": 9300.0,
+                    "atm_strike": 9300.0,
+                    "strikes": [9250.0, 9300.0, 9350.0],
+                    "expiries": [{"date": "17NOV26", "dte": 36.0}],
+                    "surface": [[30.0, 30.0, 30.0]],
+                },
+            },
+        )
+        monkeypatch.setattr(toolkit, "_deliver", lambda **_chart: True)
+
+        answer = toolkit.plot_volatility_surface("CRUDEOIL", "MCX", ["17NOV26", "16DEC26"])
+
+        assert note in answer
 
 
 class TestOiTrackerFuturesPrice:

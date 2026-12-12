@@ -38,18 +38,26 @@ changes in the app.
   future, GOLD 30JUN26 and 29JUL26 both on the 5 August future).
 - **Everywhere an option is priced.** The option chain's Spot, ATM strike and
   ITM and OTM labels, the ATM and offset strikes of `optionsymbol`,
-  `optionsorder` and `optionsmultiorder`, the synthetic future, the Straddle
-  Chart, Custom Straddle, IV Chart and Vol Surface (each expiry of a surface
-  against its own future), the Futures price on the OI Tracker and GEX pages,
-  the Strategy Builder charts, strategy module legs, flows and the agent's
-  option tools all read the same contract.
+  `optionsorder` and `optionsmultiorder`, the synthetic future, the Scalping
+  ladder and the strikes it preselects, the Straddle Chart, Custom Straddle,
+  IV Chart and Vol Surface (each expiry of a surface against its own future),
+  the Futures price on the OI Tracker and GEX pages, the candles of the OI
+  Profile, the Strategy Builder charts, strategy module legs, flows and the
+  agent's option tools all read the same contract.
+- **A multi-leg order on two expiries** prices each leg against the future of
+  its own expiry. A futures contract named in `underlying` is still the
+  reference for every leg.
 - **CDS, BCD, NCDEX and NCO** follow the same rule. NFO and BFO are priced
   against the index or the stock as before.
 - **Not changed:** the nearest expiry reads the same future as before, and a
   futures contract named in `underlying` is still used as given.
 - **When no listed future expires on or after the option,** the request is
   refused with a message naming the expiry, instead of pricing it against an
-  earlier month. A Vol Surface leaves that expiry out.
+  earlier month.
+- **A Vol Surface leaves out an expiry it cannot price** and says which and
+  why: no future expires on or after it, or its future returned no price (a
+  far month that has not traded yet). The other expiries are drawn. Before,
+  one such expiry was dropped without a word or failed the whole surface.
 
 ### Agent: the trading panel is the OpenAlgo bot, with Claude Code and Codex
 

@@ -55,6 +55,12 @@ def _get_quote_exchange(base_symbol: str, exchange: str) -> str:
     return exchange.upper()
 
 
+def _left_out_note(left_out: dict[str, str]) -> str:
+    """The sentence shown when the surface covers only some of the expiries asked for."""
+    expiries = ", ".join(f"{expiry} ({reason})" for expiry, reason in left_out.items())
+    return f"The surface leaves out {expiries}."
+
+
 def get_vol_surface_data(
     underlying: str,
     exchange: str,
@@ -82,6 +88,7 @@ def get_vol_surface_data(
         base_symbol = underlying.upper()
         quote_exchange = _get_quote_exchange(base_symbol, exchange)
         options_exchange = get_option_exchange(quote_exchange)
+        left_out: dict[str, str] = {}
         # CRYPTO: look up the canonical perpetual symbol from cache (e.g. BTC → BTCUSDFUT)
         if exchange.upper() in CRYPTO_EXCHANGES:
             _perp = fno_search_symbols(
@@ -103,9 +110,7 @@ def get_vol_surface_data(
             for expiry in expiry_dates:
                 _resolved = resolve_underlying_quote(base_symbol, exchange.upper(), expiry=expiry)
                 if _resolved is None:
-                    logger.warning(
-                        f"No {base_symbol} future expires on or after {expiry}, skipping"
-                    )
+                    left_out[expiry] = f"no {base_symbol} futures contract expires on or after it"
                     continue
                 references[expiry] = _resolved
             if not references:
@@ -126,32 +131,44 @@ def get_vol_surface_data(
 
         # Step 1: Fetch the LTP of each reference once
         reference_ltp = {}
+        unpriced = []
         for reference_symbol, reference_exchange in dict.fromkeys(references.values()):
             success, quote_response, status_code = get_quotes(
                 symbol=reference_symbol, exchange=reference_exchange, api_key=api_key
             )
             if not success:
-                return False, {
+                unpriced.append((False, {
                     "status": "error",
                     "message": f"Failed to fetch LTP for {base_symbol}: {quote_response.get('message', '')}",
-                }, status_code
+                }, status_code))
+                continue
 
             ltp = quote_response.get("data", {}).get("ltp")
             if not ltp:
-                return False, {"status": "error", "message": f"No LTP for {base_symbol}"}, 500
+                unpriced.append(
+                    (False, {"status": "error", "message": f"No LTP for {base_symbol}"}, 500)
+                )
+                continue
             reference_ltp[(reference_symbol, reference_exchange)] = ltp
+
+        if not reference_ltp:
+            return unpriced[0]
 
         # Step 2: For each expiry, get strikes and find ATM
         expiry_strike_data = []
         for expiry in expiry_dates:
             if expiry not in references:
                 continue
+            underlying_ltp = reference_ltp.get(references[expiry])
+            if underlying_ltp is None:
+                left_out[expiry] = f"{references[expiry][0]} returned no price"
+                continue
+
             strikes = get_available_strikes(base_symbol, expiry, "CE", options_exchange)
             if not strikes:
                 logger.warning(f"No strikes found for {base_symbol} expiry {expiry}, skipping")
                 continue
 
-            underlying_ltp = reference_ltp[references[expiry]]
             atm = find_atm_strike_from_actual(underlying_ltp, strikes)
             if atm is None:
                 continue
@@ -260,7 +277,7 @@ def get_vol_surface_data(
             except Exception:
                 expiry_info.append({"date": expiry, "dte": 0})
 
-        return True, {
+        response = {
             "status": "success",
             "data": {
                 "underlying": base_symbol,
@@ -270,7 +287,10 @@ def get_vol_surface_data(
                 "expiries": expiry_info,
                 "surface": surface,
             },
-        }, 200
+        }
+        if left_out:
+            response["message"] = _left_out_note(left_out)
+        return True, response, 200
 
     except Exception as e:
         logger.exception(f"Error computing vol surface: {e}")
