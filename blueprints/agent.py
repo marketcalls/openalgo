@@ -4553,18 +4553,12 @@ def _answer_approval(username: str, item: dict, approve: bool, note: str | None)
 
 
 def _surface_of_chat(conversation_id: Any, username: str) -> str:
-    """The surface a stored conversation is answered on, which its next turn runs on too.
-
-    A chat opened beside the chart is answered on the chart surface, so a run
-    paused there resumes with the chart toolkit it was asked with.
-    """
+    """The surface a stored conversation is answered on, which its next turn runs on too."""
     try:
         row = agent_db.get_conversation(int(conversation_id), username)
     except (TypeError, ValueError):
         return "chat"
-    if row is None:
-        return "chat"
-    return agent_db.answered_on(row.surface, row.opened_on) or "chat"
+    return "chat" if row is None else agent_db.answered_surface(row)
 
 
 def _answer_question(username: str, item: dict, text: str, trading: bool):

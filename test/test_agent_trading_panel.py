@@ -390,3 +390,52 @@ def test_an_unknown_place_is_refused(client: Any) -> None:
     response = client.get(f"{API}/conversations?opened_on=somewhere")
 
     assert response.status_code == 400
+
+
+def _panel_chat() -> int:
+    from database import agent_db
+
+    created, failure = agent_db.create_conversation(USER, title="Levels", surface="chart")
+    assert created is not None, failure
+    return int(created["id"])
+
+
+def test_a_panel_chat_is_answered_on_the_chart_however_it_is_stored(client: Any) -> None:
+    from database import agent_db
+
+    row = agent_db.get_conversation(_panel_chat(), USER)
+
+    assert row is not None
+    assert (row.surface, row.opened_on) == ("chat", agent_db.OPENED_ON_TRADING)
+    assert agent_db.answered_surface(row) == "chart"
+
+
+def test_no_routine_reports_into_a_panel_chat(client: Any) -> None:
+    from database import agent_db
+    from services.agent import reports, routines
+
+    panel = _panel_chat()
+    routine = {
+        "id": 1,
+        "name": "Scan",
+        "trigger": "schedule",
+        "bot_id": None,
+        "schedule": {"kind": "daily", "at": "09:20", "days": "12345"},
+        "options": {"report_to": panel},
+    }
+
+    with pytest.raises(routines.RoutineRefusal, match="Trading page"):
+        routines.check_report_chat({"report_to": panel}, USER, None, {})
+    to = reports.target({"user_id": USER, "routine": routine})
+    assert to is not None and to != panel
+    assert agent_db.answered_surface(agent_db.get_conversation(to, USER)) == "chat"
+
+
+@pytest.mark.parametrize("kind", ["main", "results", "run"])
+def test_no_routine_chat_is_opened_beside_the_chart(client: Any, kind: str) -> None:
+    from database import agent_db
+
+    made, failure = agent_db.create_conversation(USER, title="Main", surface="chart", kind=kind)
+
+    assert made is None
+    assert failure == "A routine's chat is never opened beside the chart"

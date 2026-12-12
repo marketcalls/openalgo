@@ -318,8 +318,10 @@ The panel beside the chart (`components/trading/AgentPanel.tsx`, surface
   conversation on screen settles while its card still waits there, they read
   the conversation again and follow the turn the answer started.
 - Routine results never go to the panel: a report's target is always an Agent
-  chat (`reports.target` passes over a chosen conversation of another
-  surface).
+  chat. A panel chat is stored as the built-in bot's chat opened on trading,
+  so `reports.target` and the "report to" check both ask
+  `agent_db.answered_surface`, and pass over or refuse any chat answered
+  elsewhere.
 - The engine step that ends a turn on `ask_trader` is the bridge's, whatever
   the surface; the panel turns `ask` on once engines answer there.
 - The panel's header has an Inbox button with the open count ("Inbox, 2

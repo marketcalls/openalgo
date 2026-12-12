@@ -2595,6 +2595,8 @@ def create_conversation(
         raise ValueError(f"Unknown conversation kind {kind!r}")
     if surface == "chart" and bot_id is not None:
         return None, "A chat opened beside the chart belongs to the built-in bot"
+    if surface == "chart" and kind is not None:
+        return None, "A routine's chat is never opened beside the chart"
     trading = surface == "chart"
     try:
         row = AgConversation(
@@ -4566,6 +4568,15 @@ class NewInboxItem:
 def answered_on(surface: str | None, opened_on: str | None) -> str | None:
     """Where a conversation is answered: ``chart`` for a chat opened beside the chart."""
     return "chart" if opened_on == OPENED_ON_TRADING else surface
+
+
+def answered_surface(row: AgConversation) -> str:
+    """Where a stored conversation is answered (:func:`answered_on`), ``chat`` when unset.
+
+    Only ``chat`` is an Agent page chat: a routine reports there, and an Inbox
+    answer resumes a run on the surface given here.
+    """
+    return answered_on(row.surface, row.opened_on) or "chat"
 
 
 def inbox_item_to_dict(row: AgInbox, surface: str | None = None) -> dict:

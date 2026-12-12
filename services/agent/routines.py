@@ -240,7 +240,7 @@ def check_report_chat(
     row = agent_db.get_conversation(chosen, user_id)
     if row is None or row.kind == "run":
         raise RoutineRefusal(f"No chat #{chosen} of yours to report into. {instead}")
-    if row.surface != "chat":
+    if agent_db.answered_surface(row) != "chat":
         raise RoutineRefusal(
             f"Chat #{chosen} is on the Trading page, where routine results are never "
             f"written. {instead}"
