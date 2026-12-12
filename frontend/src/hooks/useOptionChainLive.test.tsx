@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { useOptionChainLive } from './useOptionChainLive'
+import { mergeOptionChainMarketData, useOptionChainLive } from './useOptionChainLive'
 
 const marketDataCapture = vi.hoisted(() => ({
   symbols: [] as Array<{ symbol: string; exchange: string }>,
@@ -62,6 +62,49 @@ function option(symbol: string, ltp: number) {
     tick_size: 0.5,
   }
 }
+
+describe('mergeOptionChainMarketData', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('keeps the settled Greeks the server sent once the expiry cut-off has passed', () => {
+    const cutoff = Date.parse('2026-12-29T15:30:00+05:30')
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-29T15:35:00+05:30'))
+    const settled = { delta: 1, gamma: 0, theta: 0, vega: 0 }
+    const polled = {
+      ...optionChainResponse(),
+      underlying: 'RELIANCE',
+      underlying_symbol: 'RELIANCE',
+      underlying_exchange: 'NSE',
+      underlying_ltp: 1310,
+      expiry_date: '29DEC26',
+      expiry_ts: cutoff / 1000,
+      server_ts: cutoff / 1000 + 300,
+      atm_strike: 1300,
+      forward_price: 1310,
+      chain: [
+        {
+          strike: 1300,
+          ce: { ...option('RELIANCE29DEC261300CE', 10.4), ...settled },
+          pe: { ...option('RELIANCE29DEC261300PE', 0.05), ...settled, delta: 0 },
+        },
+      ],
+    }
+    const ticks = new Map([
+      [
+        'NFO:RELIANCE29DEC261300CE',
+        { exchange: 'NFO', symbol: 'RELIANCE29DEC261300CE', data: { ltp: 10.5 } },
+      ],
+    ])
+
+    const merged = mergeOptionChainMarketData(polled, 'NFO', ticks, 0)
+
+    expect(merged.chain[0].ce).toMatchObject({ ltp: 10.5, ...settled })
+    expect(merged.chain[0].ce?.implied_volatility).toBeUndefined()
+    expect(merged.chain[0].pe).toMatchObject({ delta: 0, gamma: 0, theta: 0, vega: 0 })
+  })
+})
 
 describe('useOptionChainLive', () => {
   beforeEach(() => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   computePayoff,
+  daysToExpiry,
   hasMultipleActiveExpiries,
   isLegExecutable,
   legPnlAt,
@@ -8,6 +9,7 @@ import {
   nearestLegDays,
   normCdf,
   type OptionType,
+  parseExpiryDate,
   payoffPriceRange,
   probabilityOfProfit,
   type Side,
@@ -77,6 +79,21 @@ function futureLeg(overrides: Partial<StrategyLeg> = {}): StrategyLeg {
     ...overrides,
   }
 }
+
+describe('expiry cut-off without a server timestamp', () => {
+  it('is 15:30 IST, when the settlement price is fixed, for an index and a stock series', () => {
+    expect(parseExpiryDate('29DEC26')?.toISOString()).toBe('2026-12-29T10:00:00.000Z')
+  })
+
+  it('counts the minutes really left, and none after 15:30 while a stock option still trades', () => {
+    expect(daysToExpiry('29DEC26', new Date('2026-12-29T15:20:00+05:30'))).toBeCloseTo(
+      10 / 1440,
+      12
+    )
+    expect(daysToExpiry('29DEC26', new Date('2026-12-29T15:30:00+05:30'))).toBe(0)
+    expect(daysToExpiry('29DEC26', new Date('2026-12-29T15:35:00+05:30'))).toBe(0)
+  })
+})
 
 describe('per-leg market valuation', () => {
   it.each([

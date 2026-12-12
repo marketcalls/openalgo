@@ -294,9 +294,9 @@ def test_invalid_symbol_format():
 
 
 def test_expired_option():
-    """Test 10: Error - Expired Option"""
+    """Test 10: An option past its expiry cut-off"""
     print("\n" + "=" * 60)
-    print("Test 10: Error - Expired Option")
+    print("Test 10: An option past its expiry cut-off")
     print("=" * 60)
 
     url = f"{BASE_URL}/api/v1/optiongreeks"

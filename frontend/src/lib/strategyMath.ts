@@ -1025,7 +1025,12 @@ export function parseExpiryDate(expiry: string): Date | null {
     DEC: 11,
   }
   if (!(monthName in months)) return null
-  // 15:30 IST = 10:00 UTC for Indian markets.
+  // 15:30 IST (10:00 UTC) is when an option stops having time value, not when
+  // it stops trading. SEBI circular HO/47/11/11(3)2025-MRD-POD2/I/23843/2026 of
+  // 15 October 2026, para 4.9.1, settles expiring index and stock contracts on
+  // the VWAP of the last 30 minutes of continuous cash trading, which ends at
+  // 15:30. A stock option trades on to 15:45 on its expiry day (para 4.2.5)
+  // with its exercise already decided.
   return new Date(Date.UTC(year, months[monthName], day, 10, 0, 0))
 }
 

@@ -14,7 +14,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from services.broker_busy import BROKER_BUSY_MESSAGE, BROKER_BUSY_STATUS, is_broker_busy
-from utils.constants import CRYPTO_EXCHANGES
+from utils.constants import CRYPTO_EXCHANGES, INDEX_DERIVATIVE_UNDERLYINGS
 from utils.logging import get_logger
 
 # opengreeks is lazy-loaded inside calculate_greeks() and check_opengreeks_availability().
@@ -87,14 +87,56 @@ MONTH_MAP = {
 EXCHANGE_EXPIRY_TIMES = {
     "MCX": (23, 30),
     "CDS": (12, 30),
+    # Delta Exchange India is the one broker on CRYPTO. Its options guide
+    # (guides.delta.exchange/delta-exchange-india-user-guide/derivatives-guide/options-guide)
+    # says "All options contract settle at 5:30 PM IST".
+    "CRYPTO": (17, 30),
+}
+
+# Underlyings that settle at another time than the rest of their exchange.
+# Delta Exchange India's product list (GET /v2/products, settlement_time) gives
+# every XAUT option 16:00 UTC.
+UNDERLYING_EXPIRY_TIMES = {
+    ("CRYPTO", "XAUT"): (21, 30),
 }
 
 # NFO and BFO, and anything else that follows the equity-derivatives session.
+# This is when an option stops having time value, not when it stops trading.
+# SEBI circular HO/47/11/11(3)2025-MRD-POD2/I/23843/2026 of 15 October 2026,
+# para 4.9.1, settles expiring index and stock contracts alike on the VWAP of
+# the last 30 minutes of continuous cash trading, which ends at 15:30. A stock
+# contract trades on to 15:45 on its expiry day (para 4.2.5) with its exercise
+# already decided, so 15:45 here would price time value that is not there.
 DEFAULT_EXPIRY_TIME = (15, 30)
+
+MCX_INDEX_SYMBOLS = {"MCXBULLDEX", "MCXMETLDEX", "MCXENRGDEX", "MCXCOMPDEX"}
+
+# What an in-the-money option becomes at expiry, by exchange and kind of
+# underlying: "delivery" leaves a position in the underlying, "cash" a fixed
+# amount of money. A contract that is not listed is treated as cash.
+# Stock, index and currency: SEBI Master Circular for Stock Exchanges and
+# Clearing Corporations, chapter 5, clause 3.1.10 ("Physical settlement is
+# mandatory for all stock derivatives"), clauses 1.1.8 and 2.1.8 (index), and
+# clauses 5.1.7 and 6.1.7 (currency). Commodity: SEBI FAQs on commodity
+# derivatives, para 26.3 (an option on a commodity future devolves into that
+# future) and para 26.5 (an option on a commodity index is settled in cash).
+# Crypto: Delta Exchange India options guide (open positions are closed at the
+# settlement price).
+OPTION_SETTLEMENT: dict[tuple[str, str], str] = {
+    ("NFO", "stock"): "delivery",
+    ("NFO", "index"): "cash",
+    ("BFO", "stock"): "delivery",
+    ("BFO", "index"): "cash",
+    ("MCX", "commodity"): "delivery",
+    ("MCX", "index"): "cash",
+    ("CDS", "currency"): "cash",
+    ("BCD", "currency"): "cash",
+    ("CRYPTO", "crypto"): "cash",
+}
 
 
 def get_exchange_expiry_time(
-    exchange: str, custom_expiry_time: str | None = None
+    exchange: str, custom_expiry_time: str | None = None, base_symbol: str | None = None
 ) -> tuple[int, int]:
     """
     Resolve the expiry cut-off time for an exchange.
@@ -106,6 +148,7 @@ def get_exchange_expiry_time(
     Args:
         exchange: Exchange code (NFO, BFO, CDS, MCX, ...)
         custom_expiry_time: Optional override in "HH:MM" format
+        base_symbol: Underlying, for one that settles apart from its exchange
 
     Returns:
         Tuple of (hour, minute) in IST
@@ -114,7 +157,8 @@ def get_exchange_expiry_time(
         ValueError: If custom_expiry_time is malformed or out of range
     """
     if not custom_expiry_time:
-        return EXCHANGE_EXPIRY_TIMES.get(exchange, DEFAULT_EXPIRY_TIME)
+        by_underlying = UNDERLYING_EXPIRY_TIMES.get((exchange, base_symbol or ""))
+        return by_underlying or EXCHANGE_EXPIRY_TIMES.get(exchange, DEFAULT_EXPIRY_TIME)
 
     time_parts = custom_expiry_time.split(":")
     if len(time_parts) != 2:
@@ -137,7 +181,10 @@ def get_exchange_expiry_time(
 
 
 def get_expiry_datetime(
-    expiry_date: str, exchange: str, custom_expiry_time: str | None = None
+    expiry_date: str,
+    exchange: str,
+    custom_expiry_time: str | None = None,
+    base_symbol: str | None = None,
 ) -> datetime:
     """
     Build the IST-localized expiry datetime from a DDMMMYY expiry code.
@@ -146,6 +193,7 @@ def get_expiry_datetime(
         expiry_date: Expiry in DDMMMYY format (e.g. "28NOV25")
         exchange: Exchange code, used to pick the cut-off time
         custom_expiry_time: Optional override in "HH:MM" format
+        base_symbol: Underlying, for one that settles apart from its exchange
 
     Returns:
         Timezone-aware datetime in IST
@@ -162,7 +210,7 @@ def get_expiry_datetime(
     if month_str not in MONTH_MAP:
         raise ValueError(f"Invalid month in expiry: {expiry_date}")
 
-    expiry_hour, expiry_minute = get_exchange_expiry_time(exchange, custom_expiry_time)
+    expiry_hour, expiry_minute = get_exchange_expiry_time(exchange, custom_expiry_time, base_symbol)
 
     return datetime(
         int("20" + year),
@@ -236,7 +284,9 @@ def parse_option_symbol(
         if month_str not in MONTH_MAP:
             raise ValueError(f"Invalid month in option symbol: {symbol}")
 
-        expiry_hour, expiry_minute = get_exchange_expiry_time(exchange, custom_expiry_time)
+        expiry_hour, expiry_minute = get_exchange_expiry_time(
+            exchange, custom_expiry_time, base_symbol
+        )
         if custom_expiry_time:
             logger.info(f"Using custom expiry time: {custom_expiry_time}")
 
@@ -300,6 +350,53 @@ def get_underlying_exchange(base_symbol: str, options_exchange: str) -> str:
     return "NSE"
 
 
+def option_instrument(base_symbol: str, exchange: str) -> str:
+    """The kind of underlying an option is written on: one of the kinds in OPTION_SETTLEMENT."""
+    exchange = exchange.upper()
+    if exchange in CRYPTO_EXCHANGES:
+        return "crypto"
+    if exchange == "MCX":
+        return "index" if base_symbol in MCX_INDEX_SYMBOLS else "commodity"
+    if exchange in ("CDS", "BCD") or base_symbol in CURRENCY_SYMBOLS:
+        return "currency"
+    if (
+        base_symbol in NSE_INDEX_SYMBOLS
+        or base_symbol in BSE_INDEX_SYMBOLS
+        or base_symbol in INDEX_DERIVATIVE_UNDERLYINGS
+    ):
+        return "index"
+    return "stock"
+
+
+def exercise_delivers_underlying(base_symbol: str, exchange: str) -> bool:
+    """Whether an in-the-money leg ends as a position in its underlying rather than as cash."""
+    kind = (exchange.upper(), option_instrument(base_symbol, exchange))
+    return OPTION_SETTLEMENT.get(kind) == "delivery"
+
+
+def delta_after_cutoff(
+    opt_type: str, underlying_price: float, strike: float, delivers_underlying: bool
+) -> float:
+    """Delta of a leg whose settlement price is fixed.
+
+    In the money and settled by delivery, the leg is a position in its
+    underlying: 1 for a call, -1 for a put. Out of the money it is worth
+    nothing, and a cash-settled leg is a fixed amount of money that no longer
+    moves with the underlying: 0 in both cases.
+
+    Args:
+        opt_type: "CE" or "PE"
+        underlying_price: The price that decides in or out of the money
+        strike: Strike price
+        delivers_underlying: From exercise_delivers_underlying()
+    """
+    if not delivers_underlying:
+        return 0.0
+    if opt_type == "CE":
+        return 1.0 if underlying_price > strike else 0.0
+    return -1.0 if underlying_price < strike else 0.0
+
+
 def _resolve_forward_price(
     base_symbol: str,
     options_exchange: str,
@@ -347,7 +444,8 @@ def calculate_time_to_expiry(expiry: datetime) -> tuple[float, float]:
     Also returns days for display purposes.
 
     Returns:
-        Tuple of (time_in_years, time_in_days)
+        Tuple of (time_in_years, time_in_days): the time left to the expiry
+        cut-off, or (0.0, 0.0) at and after it.
     """
     if expiry.tzinfo is None:
         expiry_for_calc = expiry.replace(tzinfo=INDIA_TZ)
@@ -356,8 +454,8 @@ def calculate_time_to_expiry(expiry: datetime) -> tuple[float, float]:
         expiry_for_calc = expiry
         current_time = datetime.now(expiry.tzinfo)
 
-    if expiry_for_calc < current_time:
-        logger.warning(f"Option has already expired: {expiry_for_calc}")
+    if expiry_for_calc <= current_time:
+        logger.warning(f"Expiry cut-off has passed: {expiry_for_calc}")
         return 0.0, 0.0
 
     # Calculate time to expiry
@@ -365,18 +463,12 @@ def calculate_time_to_expiry(expiry: datetime) -> tuple[float, float]:
     days_to_expiry = time_delta.total_seconds() / (60 * 60 * 24)
     years_to_expiry = days_to_expiry / 365.0
 
-    # Ensure minimum value to avoid numerical issues
-    if years_to_expiry < 0.0001:  # Less than ~1 hour
-        years_to_expiry = 0.0001
-        days_to_expiry = years_to_expiry * 365.0
-        logger.info("Very close to expiry - using minimum 0.0001 years")
-
     logger.info(f"Time to expiry: {days_to_expiry:.4f} days ({years_to_expiry:.6f} years)")
 
     return years_to_expiry, days_to_expiry
 
 
-def _expired_option_greeks_response(
+def _past_cutoff_response(
     option_symbol: str,
     exchange: str,
     base_symbol: str,
@@ -387,11 +479,32 @@ def _expired_option_greeks_response(
     option_price: float,
     interest_rate: float | None,
 ) -> dict[str, Any]:
-    """Return a stable batch response for expired option legs."""
+    """What a leg answers at and after its expiry cut-off.
+
+    Its settlement price is fixed, so no volatility is left to solve for:
+    implied volatility is None, and gamma, theta, vega and rho are 0. Delta is
+    what the leg has become, from delta_after_cutoff(). The exchange's
+    settlement price is not known here, so spot_price stands in for it. The
+    contract may still be trading (a stock option trades to 15:45 on its
+    expiry day), so the answer does not call it expired.
+    """
     if opt_type == "CE":
         intrinsic_value = max(spot_price - strike, 0)
     else:
         intrinsic_value = max(strike - spot_price, 0)
+
+    cutoff = expiry.strftime("%H:%M IST on %d-%b-%Y")
+    delivers = exercise_delivers_underlying(base_symbol, exchange)
+    if delivers:
+        delta_note = (
+            "Delta is 1 (call) or -1 (put) when the leg is in the money, because it is "
+            "exercised into its underlying, and 0 when it is out of the money."
+        )
+    else:
+        delta_note = (
+            "Delta is 0 because this contract settles in cash and no longer moves "
+            "with its underlying."
+        )
 
     return {
         "status": "success",
@@ -407,21 +520,22 @@ def _expired_option_greeks_response(
         "intrinsic_value": round(intrinsic_value, 2),
         "time_value": round(max(option_price - intrinsic_value, 0), 2),
         "interest_rate": round(interest_rate or 0, 2),
-        "implied_volatility": 0,
+        "implied_volatility": None,
         "greeks": {
-            "delta": 0,
+            "delta": delta_after_cutoff(opt_type, spot_price, strike, delivers),
             "gamma": 0,
             "theta": 0,
             "vega": 0,
             "rho": 0,
         },
-        "note": "Option has expired - Greeks are no longer applicable",
+        "note": (
+            f"Settlement price fixed at {cutoff}: no time value is left, so implied "
+            f"volatility is not available. {delta_note} In or out of the money is "
+            "judged against spot_price, the underlying price this answer used, not the "
+            "exchange's settlement price: for a strike close to it, check the "
+            "settlement price."
+        ),
     }
-
-
-def _is_expired_option_response(response: dict[str, Any]) -> bool:
-    message = str(response.get("message", "")).lower()
-    return "option has expired" in message
 
 
 def calculate_chain_greeks(
@@ -624,16 +738,6 @@ def calculate_greeks(
         # Calculate time to expiry (returns years and days)
         time_to_expiry_years, time_to_expiry_days = calculate_time_to_expiry(expiry)
 
-        if time_to_expiry_years <= 0:
-            return (
-                False,
-                {
-                    "status": "error",
-                    "message": f"Option has expired on {expiry.strftime('%d-%b-%Y')}",
-                },
-                400,
-            )
-
         # Use default interest rate if not provided
         if interest_rate is None:
             interest_rate = DEFAULT_INTEREST_RATES.get(exchange, 0)
@@ -652,6 +756,23 @@ def calculate_greeks(
 
         if strike <= 0:
             return False, {"status": "error", "message": "Strike price must be positive"}, 400
+
+        if time_to_expiry_years <= 0:
+            return (
+                True,
+                _past_cutoff_response(
+                    option_symbol=option_symbol,
+                    exchange=exchange,
+                    base_symbol=base_symbol,
+                    expiry=expiry,
+                    strike=strike,
+                    opt_type=opt_type,
+                    spot_price=spot_price,
+                    option_price=option_price,
+                    interest_rate=interest_rate,
+                ),
+                200,
+            )
 
         # Set option flag for opengreeks ('c' for call, 'p' for put)
         flag = "c" if opt_type == "CE" else "p"
@@ -1181,24 +1302,9 @@ def get_multi_option_greeks(
             if calc_success:
                 success_count += 1
             else:
-                if _is_expired_option_response(calc_response):
-                    base_symbol, expiry, strike, opt_type = parsed_symbols[batch_key]
-                    calc_response = _expired_option_greeks_response(
-                        option_symbol=symbol,
-                        exchange=exchange,
-                        base_symbol=base_symbol,
-                        expiry=expiry,
-                        strike=strike,
-                        opt_type=opt_type,
-                        spot_price=spot_price,
-                        option_price=option_price,
-                        interest_rate=interest_rate,
-                    )
-                    success_count += 1
-                else:
-                    failed_count += 1
-                    calc_response.setdefault("symbol", symbol)
-                    calc_response.setdefault("exchange", exchange)
+                failed_count += 1
+                calc_response.setdefault("symbol", symbol)
+                calc_response.setdefault("exchange", exchange)
             results[idx] = calc_response
         except Exception as e:
             logger.exception(f"Error calculating Greeks for {symbol}: {e}")

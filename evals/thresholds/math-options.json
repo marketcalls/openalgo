@@ -130,11 +130,6 @@
   ],
   "known_failures": [
     {
-      "id": "server-greeks-expiry-day",
-      "issue": "#2695; services/option_greeks_service.py calculate_time_to_expiry (line 369) floors time at 0.0001 years",
-      "reason": "In the last 52 minutes before the 15:30 settlement cut-off the server prices with 0.0001 years instead of the time left, so IV reads wrong for a 15 percent option ten minutes out; the option chain page solves with the real time and disagrees."
-    },
-    {
       "id": "server-black76-iv-above-500-percent",
       "issue": "no issue yet: opengreeks implied_volatility_array stops at 5.0 and calculate_chain_greeks keeps it",
       "reason": "An IV above 500 percent comes back as exactly 500 with Greeks priced at 500, instead of being solved or marked unsolvable."

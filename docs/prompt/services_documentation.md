@@ -888,9 +888,13 @@ get_option_exchange(underlying_exchange)
 check_opengreeks_availability()
 parse_option_symbol(symbol, exchange, custom_expiry_time=None)
 get_underlying_exchange(base_symbol, options_exchange)
-get_exchange_expiry_time(exchange, custom_expiry_time=None)
-get_expiry_datetime(expiry_date, exchange, custom_expiry_time=None)
+get_exchange_expiry_time(exchange, custom_expiry_time=None, base_symbol=None)
+get_expiry_datetime(expiry_date, exchange, custom_expiry_time=None,
+                    base_symbol=None)
 calculate_time_to_expiry(expiry)
+option_instrument(base_symbol, exchange)
+exercise_delivers_underlying(base_symbol, exchange)
+delta_after_cutoff(opt_type, underlying_price, strike, delivers_underlying)
 calculate_greeks(option_symbol, exchange, spot_price, option_price,
                  interest_rate=None, expiry_time=None, api_key=None)
 calculate_chain_greeks(strikes, ce_prices, pe_prices, forward_price,
@@ -907,8 +911,18 @@ validate_attachment_path(path)
 the `opengreeks.black76` `*_array` batch functions, rather than calling
 `calculate_greeks` per leg. Use it for anything chain-wide. `get_exchange_expiry_time`
 and `get_expiry_datetime` are the single source of truth for expiry cut-off times
-(NFO and BFO 15:30, CDS 12:30, MCX 23:30) — read them instead of re-deriving the
-policy, so time to expiry stays consistent across services.
+(NFO and BFO 15:30, CDS 12:30, MCX 23:30, CRYPTO 17:30 and its XAUT 21:30). Read
+them instead of re-deriving the policy, so time to expiry stays consistent
+across services. The NFO and BFO
+cut-off is when an expiring contract's settlement price is fixed, not when it
+stops trading: a stock option trades to 15:45 on its expiry day and still has
+no time value after 15:30. `calculate_time_to_expiry` returns the real time
+left, with no minimum, and zero at and after the cut-off, where
+`calculate_greeks` and the option chain answer the leg's intrinsic value, no
+implied volatility, zero gamma, theta, vega and rho, and the delta of
+`delta_after_cutoff`: 1 or -1 for an in-the-money leg that
+`exercise_delivers_underlying` says is settled by delivery, 0 otherwise.
+`OPTION_SETTLEMENT` is the one table of which contracts those are.
 
 The following public-named functions are implementation helpers, not stable
 feature contracts: `import_broker_module`, `import_broker_gtt_module`,

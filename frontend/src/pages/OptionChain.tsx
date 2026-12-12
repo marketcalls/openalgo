@@ -83,9 +83,9 @@ function formatPrice(num: number | undefined | null): string {
 /**
  * Format a Greek, rendering a dash when it is not computable for that leg.
  *
- * A missing Greek is genuinely absent (no quote, expired chain, or an
- * unconvergeable price) and must not be shown as 0.00, which a trader would
- * read as a real value.
+ * A missing Greek is genuinely absent (no quote, an unconvergeable price, or
+ * the implied volatility of a chain past its expiry cut-off) and must not be
+ * shown as 0.00, which a trader would read as a real value.
  */
 function formatGreek(num: number | undefined | null, decimals: number): string {
   if (num === undefined || num === null || !Number.isFinite(num)) return '-'

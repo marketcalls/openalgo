@@ -28,22 +28,19 @@ def test_greeks_expiry_check_treats_naive_expiry_as_ist(monkeypatch):
     assert days_to_expiry == 0.0
 
 
-def test_multi_option_greeks_converts_expired_legs_to_zero_greeks(monkeypatch):
+def test_multi_option_greeks_answers_legs_past_the_cutoff_without_failing_the_basket(monkeypatch):
+    class FixedDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 6, 2, 15, 45, tzinfo=tz)
+
+    monkeypatch.setattr(greeks_service, "datetime", FixedDateTime)
     symbols = [
         {"symbol": "NIFTY02JUN2623500PE", "exchange": "NFO"},
         {"symbol": "NIFTY02JUN2623400PE", "exchange": "NFO"},
     ]
 
-    monkeypatch.setattr(
-        greeks_service,
-        "parse_option_symbol",
-        lambda symbol, exchange, expiry_time=None: (
-            "NIFTY",
-            datetime(2026, 6, 2, 15, 30),
-            23500.0 if "23500" in symbol else 23400.0,
-            "PE",
-        ),
-    )
+    monkeypatch.setattr(greeks_service, "_resolve_forward_price", lambda *a, **k: None)
     monkeypatch.setattr(
         "services.quotes_service.get_quotes",
         lambda symbol, exchange, api_key=None: (
@@ -66,26 +63,22 @@ def test_multi_option_greeks_converts_expired_legs_to_zero_greeks(monkeypatch):
             200,
         ),
     )
-    monkeypatch.setattr(
-        greeks_service,
-        "calculate_greeks",
-        lambda **kwargs: (
-            False,
-            {"status": "error", "message": "Option has expired on 02-Jun-2026"},
-            400,
-        ),
-    )
 
     success, response, status_code = greeks_service.get_multi_option_greeks(symbols)
 
+    cash_settled = {"delta": 0.0, "gamma": 0, "theta": 0, "vega": 0, "rho": 0}
+    legs = response["data"]
     assert success is True
     assert status_code == 200
     assert response["status"] == "success"
     assert response["summary"] == {"total": 2, "success": 2, "failed": 0}
-    assert all(item["status"] == "success" for item in response["data"])
-    assert all(item["implied_volatility"] == 0 for item in response["data"])
-    assert all(item["greeks"] == {"delta": 0, "gamma": 0, "theta": 0, "vega": 0, "rho": 0} for item in response["data"])
-    assert all("expired" in item["note"] for item in response["data"])
+    assert [leg["status"] for leg in legs] == ["success", "success"]
+    assert [leg["intrinsic_value"] for leg in legs] == [16.45, 0]
+    assert [leg["implied_volatility"] for leg in legs] == [None, None]
+    assert [leg["greeks"] for leg in legs] == [cash_settled, cash_settled]
+    assert [leg["note"][:50] for leg in legs] == [
+        "Settlement price fixed at 15:30 IST on 02-Jun-2026"
+    ] * 2
 
 
 def test_multi_option_greeks_keeps_per_exchange_state_for_duplicate_symbols(monkeypatch):
