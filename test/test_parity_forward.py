@@ -48,7 +48,7 @@ def _expiry_in(years: float) -> datetime:
 
 
 def test_the_shared_cases_are_all_read():
-    assert len(VECTORS) == 28
+    assert len(VECTORS) == 39
     assert sorted({vector["source"] for vector in VECTORS}) == [
         "atm_pair",
         "atm_pair_unconfirmed",
@@ -128,20 +128,23 @@ def _lone_pair(forward: float) -> list[dict[str, Any]]:
 @pytest.mark.parametrize(
     ("years", "forward", "source"),
     [
-        # 2% of 20000 is 400 points, and half a year of carry at 10% is 1000 more.
+        # 2% of 20000 is 400 points either side, and half a year of carry at
+        # 10% is 1000 more above the underlying, none below it.
         (0.0, 20390.0, "atm_pair"),
         (0.0, 19610.0, "atm_pair"),
         (0.0, 20410.0, "atm_pair_unconfirmed"),
         (0.0, 19590.0, "atm_pair_unconfirmed"),
         (0.5, 21390.0, "atm_pair"),
         (0.5, 21410.0, "atm_pair_unconfirmed"),
-        (0.5, 18610.0, "atm_pair"),
-        (0.5, 18590.0, "atm_pair_unconfirmed"),
+        (0.5, 19610.0, "atm_pair"),
+        (0.5, 19590.0, "atm_pair_unconfirmed"),
+        (0.5, 18610.0, "atm_pair_unconfirmed"),
         # A time left below zero allows no carry, and takes nothing off the 2%.
         (-1.0, 20390.0, "atm_pair"),
+        (-1.0, 19610.0, "atm_pair"),
     ],
 )
-def test_the_allowance_against_the_underlying_is_2_percent_plus_10_percent_a_year(
+def test_the_underlying_vouches_for_2_percent_either_side_and_for_carry_above_it_only(
     years, forward, source
 ):
     checked = checked_forward(_lone_pair(forward), 20000.0, 20000.0, years)
@@ -192,6 +195,31 @@ def test_strikes_outvote_the_atm_pair_only_when_within_2_percent_of_each_other(
     checked = checked_forward(rows, 20000.0, 20000.0)
 
     assert checked == (forward, source)
+
+
+def _unpriced_atm_between(lower: float, upper: float) -> list[dict[str, Any]]:
+    return [
+        {"strike": 19900.0, "ce": {"ltp": lower - 19900.0 + 300.0}, "pe": {"ltp": 300.0}},
+        {"strike": 20000.0, "ce": {"ltp": 250.0}, "pe": {"ltp": 0}},
+        {"strike": 20100.0, "ce": {"ltp": upper - 20100.0 + 300.0}, "pe": {"ltp": 300.0}},
+    ]
+
+
+def test_strikes_stand_in_for_an_unpriced_atm_pair_only_when_within_2_percent_of_each_other():
+    """The lower strike says 20000, and 2% of that is 400 points."""
+    assert checked_forward(_unpriced_atm_between(20000.0, 20390.0), 20000.0, 20000.0) == (
+        20195.0,
+        "strikes_around_atm",
+    )
+    assert checked_forward(_unpriced_atm_between(20000.0, 20410.0), 20000.0, 20000.0) is None
+
+
+def test_strikes_standing_in_for_an_unpriced_atm_pair_are_not_held_to_the_underlying():
+    """Both strikes say 25320 on an underlying of 20000: the pairs are the evidence, not the spot."""
+    assert checked_forward(_unpriced_atm_between(25320.0, 25320.0), 20000.0, 20000.0) == (
+        25320.0,
+        "strikes_around_atm",
+    )
 
 
 def _norm_cdf(x: float) -> float:

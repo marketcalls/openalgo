@@ -1,5 +1,5 @@
 {
-  "about": "Cases the server (services/parity_forward.py) and the browser (frontend/src/lib/optionGreeks.ts) must answer alike. Each pair is [strike, call price, put price], 0 for an unpriced leg. Every forward is written out by hand from put-call parity at rate 0: forward = strike + call - put. The ATM pair is used when it sits within 2% of the underlying plus 10% a year of carry; otherwise the two strikes either side are asked, and it is replaced only when most of the priced pairs, itself counted, agree with one another within 2% and not with it. forward is null when the ATM pair has no price and the underlying is used.",
+  "about": "Cases the server (services/parity_forward.py) and the browser (frontend/src/lib/optionGreeks.ts) must answer alike. Each pair is [strike, call price, put price], 0 for an unpriced leg. Every forward is written out by hand from put-call parity at rate 0: forward = strike + call - put. The ATM pair is used when it sits no more than 2% below the underlying, or 2% plus 10% a year of carry above it; otherwise the two strikes either side are asked, and it is replaced only when most of the priced pairs, itself counted, agree with one another within 2% and not with it. An ATM pair with no price is stood in for by two or more of the pairs around it that agree with one another and are most of those priced. forward is null when neither gives a forward and the underlying is used.",
   "vectors": [
     {
       "name": "a bad ATM pair is outvoted by the strikes around it",
@@ -123,7 +123,7 @@
     },
     {
       "name": "an MCX month priced against another month's future keeps its own forward",
-      "note": "CRUDEOIL: the underlying is the October future at 9522, the options are on November at 9299, 2.3% under with 29 days left",
+      "note": "CRUDEOIL: the underlying is the October future at 9522, the options are on November at 9299, 2.3% under with 29 days left; carry does not reach below the underlying, and the 9550 pair on 9299 confirms the ATM pair",
       "atm_strike": 9500,
       "underlying_ltp": 9522,
       "years_to_expiry": 0.08,
@@ -266,14 +266,124 @@
       "source": "atm_pair"
     },
     {
-      "name": "an unpriced ATM pair gives no forward",
-      "note": "the ATM call has no price; the strikes around it are not asked",
+      "name": "two strikes that agree stand in for an unpriced ATM pair",
+      "note": "the ATM call has no price; 23950 and 24050 both say 24030",
       "atm_strike": 24000,
       "underlying_ltp": 24000,
       "years_to_expiry": 0.02,
       "pairs": [[23950, 280, 200], [24000, 0, 190], [24050, 182, 202]],
+      "forward": 24030,
+      "source": "strikes_around_atm"
+    },
+    {
+      "name": "the strikes around an unpriced ATM pair give a month's own forward, which the underlying would not",
+      "note": "CRUDEOIL: the October future at 9522, the options on November at 9299; the ATM put has not traded, 9450 and 9550 both say 9299",
+      "atm_strike": 9500,
+      "underlying_ltp": 9522,
+      "years_to_expiry": 0.08,
+      "pairs": [[9450, 300, 451], [9500, 271.5, 0], [9550, 249, 500]],
+      "forward": 9299,
+      "source": "strikes_around_atm"
+    },
+    {
+      "name": "three strikes that agree beside an unpriced ATM pair outvote the fourth, and their median is the forward",
+      "note": "24030, 24040 and 24080 against 24990: three of four priced, and the middle one is 24040 where their mean is 24050",
+      "atm_strike": 24000,
+      "underlying_ltp": 24000,
+      "years_to_expiry": 0.02,
+      "pairs": [[23900, 330, 200], [23950, 290, 200], [24000, 195, 0], [24050, 1142, 202], [24100, 180, 200]],
+      "forward": 24040,
+      "source": "strikes_around_atm"
+    },
+    {
+      "name": "one priced strike beside an unpriced ATM pair is no agreement",
+      "note": "only 24050 is priced, on 24030: one pair has nobody to agree with",
+      "atm_strike": 24000,
+      "underlying_ltp": 24000,
+      "years_to_expiry": 0.02,
+      "pairs": [[23950, 0, 200], [24000, 0, 190], [24050, 182, 202]],
       "forward": null,
       "source": "underlying"
+    },
+    {
+      "name": "strikes that disagree beside an unpriced ATM pair give no forward",
+      "note": "23950 says 24030 and 24050 says 24990",
+      "atm_strike": 24000,
+      "underlying_ltp": 24000,
+      "years_to_expiry": 0.02,
+      "pairs": [[23950, 280, 200], [24000, 0, 190], [24050, 1142, 202]],
+      "forward": null,
+      "source": "underlying"
+    },
+    {
+      "name": "two against two beside an unpriced ATM pair decides nothing",
+      "note": "23900 and 23950 say 24030, 24050 and 24100 say 24990: half is not most",
+      "atm_strike": 24000,
+      "underlying_ltp": 24000,
+      "years_to_expiry": 0.02,
+      "pairs": [[23900, 330, 200], [23950, 280, 200], [24000, 0, 190], [24050, 1142, 202], [24100, 1090, 200]],
+      "forward": null,
+      "source": "underlying"
+    },
+    {
+      "name": "an unpriced ATM pair with nothing around it gives no forward",
+      "note": "the ATM put has no price and no other strike is in hand",
+      "atm_strike": 24000,
+      "underlying_ltp": 24000,
+      "years_to_expiry": 0.02,
+      "pairs": [[24000, 195, 0]],
+      "forward": null,
+      "source": "underlying"
+    },
+    {
+      "name": "carry does not explain an ATM pair under the underlying, 30 days out",
+      "note": "NIFTY at 24000: the ATM pair says 23330, 2.79% under, where 2% plus 30 days at 10% a year is 2.82%; the four strikes around it say 24120",
+      "atm_strike": 24000,
+      "underlying_ltp": 24000,
+      "years_to_expiry": 0.0822,
+      "pairs": [[23900, 520, 300], [23950, 480, 310], [24000, 100, 770], [24050, 420, 350], [24100, 400, 380]],
+      "forward": 24120,
+      "source": "strikes_around_atm"
+    },
+    {
+      "name": "carry does not explain an ATM pair under the underlying, 90 days out",
+      "note": "the ATM pair says 22940, 4.42% under, where 2% plus 90 days at 10% a year is 4.47%; the four strikes around it say 24360",
+      "atm_strike": 24000,
+      "underlying_ltp": 24000,
+      "years_to_expiry": 0.2466,
+      "pairs": [[23900, 760, 300], [23950, 720, 310], [24000, 100, 1160], [24050, 660, 350], [24100, 640, 380]],
+      "forward": 24360,
+      "source": "strikes_around_atm"
+    },
+    {
+      "name": "carry does not explain an ATM pair under the underlying, 180 days out",
+      "note": "the ATM pair says 22350, 6.88% under, where 2% plus 180 days at 10% a year is 6.93%; the four strikes around it say 24710",
+      "atm_strike": 24000,
+      "underlying_ltp": 24000,
+      "years_to_expiry": 0.4932,
+      "pairs": [[23900, 1110, 300], [23950, 1070, 310], [24000, 100, 1750], [24050, 1010, 350], [24100, 990, 380]],
+      "forward": 24710,
+      "source": "strikes_around_atm"
+    },
+    {
+      "name": "a lone ATM pair under the underlying is kept, unconfirmed, however far the expiry",
+      "note": "a year out, 23400 is 2.5% under 24000: carry is not allowed below the underlying, and nothing outvotes the pair",
+      "atm_strike": 24000,
+      "underlying_ltp": 24000,
+      "years_to_expiry": 1,
+      "pairs": [[24000, 400, 1000]],
+      "forward": 23400,
+      "source": "atm_pair_unconfirmed"
+    },
+    {
+      "name": "a backwardated month under the passed underlying is kept when the strikes around it agree",
+      "note": "NATURALGAS: the near future at 300, the options on a later month trading at 285, 5% under; all five strikes say 285",
+      "atm_strike": 300,
+      "underlying_ltp": 300,
+      "years_to_expiry": 0.11,
+      "pairs": [[290, 9.5, 14.5], [295, 7.2, 17.2], [300, 5.3, 20.3], [305, 3.8, 23.8], [310, 2.7, 27.7]],
+      "forward": 285,
+      "source": "atm_pair"
     },
     {
       "name": "a chain without the ATM strike gives no forward",

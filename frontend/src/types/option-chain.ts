@@ -29,8 +29,10 @@ export interface OptionChainResponse {
  * - `atm_pair_unconfirmed`: the ATM call and put, away from the underlying with
  *   too few priced strikes around them to confirm or outvote them
  * - `strikes_around_atm`: most of the strikes around the ATM pair agree with
- *   one another and not with it, and their median is used in its place
- * - `underlying`: the ATM call or put has no price, and the underlying LTP is used
+ *   one another and not with it, or it has no price, and their median is used
+ *   in its place
+ * - `underlying`: the ATM call or put has no price and the strikes around them
+ *   do not agree on a forward, and the underlying LTP is used
  */
 export type ForwardSource =
   | 'atm_pair'

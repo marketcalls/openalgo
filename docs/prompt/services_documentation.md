@@ -379,9 +379,11 @@ Greeks call whenever a whole chain is involved. The response also carries
 `expiry_ts`, `server_ts`, `forward_price` and `forward_source`; the forward comes
 from the ATM call and put via put-call parity, not from spot. The ATM pair is
 checked by `services/parity_forward.py` and replaced only on evidence that it is
-wrong: when it sits further from the underlying LTP than 2% plus 10% a year of
-carry, and most of the priced pairs of the two strikes either side agree with one
-another and not with it, their median is the forward. `forward_source` is
+wrong: when it sits more than 2% under the underlying LTP, or more than 2% plus
+10% a year of carry over it, and most of the priced pairs of the two strikes
+either side agree with one another and not with it, their median is the forward.
+An ATM pair with no price is stood in for by two or more of those pairs that
+agree with one another. `forward_source` is
 `atm_pair`, `atm_pair_unconfirmed`, `strikes_around_atm` or `underlying`.
 `calculate_synthetic_future` applies the same check and reports the same field.
 

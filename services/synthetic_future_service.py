@@ -217,6 +217,17 @@ def calculate_synthetic_future(
         atm_pair = _pair(atm_strike, call_ltp, put_ltp)
         years_to_expiry = _years_to_expiry(expiry_date, call_exchange)
         checked = checked_forward([atm_pair], atm_strike, underlying_ltp, years_to_expiry)
+        if checked is None or checked.source != ATM_PAIR:
+            # Unpriced, or away from the underlying: a far expiry's carry,
+            # another contract month's future or a bad quote. The strikes around
+            # the ATM pair are quoted only now, so a pair that agrees with the
+            # underlying costs no extra broker call.
+            around = _pairs_around_atm(
+                underlying.upper(), expiry_date.upper(), atm_strike, call_exchange, api_key
+            )
+            checked = checked_forward(
+                [atm_pair, *around], atm_strike, underlying_ltp, years_to_expiry
+            )
         if checked is None:
             return (
                 False,
@@ -224,23 +235,13 @@ def calculate_synthetic_future(
                     "status": "error",
                     "message": (
                         f"The ATM call or put of {underlying} {expiry_date} has no traded "
-                        "price, so its synthetic future cannot be worked out. Use the "
-                        "listed future's price for this expiry."
+                        "price and the strikes around it do not agree on a forward, so its "
+                        "synthetic future cannot be worked out. Use the listed future's "
+                        "price for this expiry."
                     ),
+                    "underlying_ltp": underlying_ltp,
                 },
                 404,
-            )
-        if checked.source != ATM_PAIR:
-            # Away from the underlying: a far expiry's carry, another contract
-            # month's future or a bad quote. The strikes around the ATM pair are
-            # quoted only now, so a pair that agrees with the underlying costs
-            # no extra broker call.
-            around = _pairs_around_atm(
-                underlying.upper(), expiry_date.upper(), atm_strike, call_exchange, api_key
-            )
-            checked = (
-                checked_forward([atm_pair, *around], atm_strike, underlying_ltp, years_to_expiry)
-                or checked
             )
         synthetic_future_price = checked.price
 

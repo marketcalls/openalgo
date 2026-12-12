@@ -519,7 +519,7 @@ describe('forwardFromParity', () => {
   })
 
   it('reads every shared case', () => {
-    expect(PARITY_VECTORS).toHaveLength(28)
+    expect(PARITY_VECTORS).toHaveLength(39)
     expect([...new Set(PARITY_VECTORS.map((vector) => vector.source))].sort()).toEqual([
       'atm_pair',
       'atm_pair_unconfirmed',
@@ -543,21 +543,40 @@ describe('forwardFromParity', () => {
   })
 
   it.each([
-    // 2% of 20000 is 400 points, and half a year of carry at 10% is 1000 more.
+    // 2% of 20000 is 400 points either side, and half a year of carry at 10%
+    // is 1000 more above the underlying, none below it.
     [0, 20390, 'atm_pair'],
     [0, 19610, 'atm_pair'],
     [0, 20410, 'atm_pair_unconfirmed'],
     [0, 19590, 'atm_pair_unconfirmed'],
     [0.5, 21390, 'atm_pair'],
     [0.5, 21410, 'atm_pair_unconfirmed'],
-    [0.5, 18610, 'atm_pair'],
-    [0.5, 18590, 'atm_pair_unconfirmed'],
+    [0.5, 19610, 'atm_pair'],
+    [0.5, 19590, 'atm_pair_unconfirmed'],
+    [0.5, 18610, 'atm_pair_unconfirmed'],
     // A time left below zero allows no carry, and takes nothing off the 2%.
     [-1, 20390, 'atm_pair'],
-  ])('allows 2% plus 10% a year against the underlying: %s years, %s', (years, price, source) => {
+    [-1, 19610, 'atm_pair'],
+  ])('lets the underlying vouch for 2% either side and for carry above it only: %s years, %s', (years, price, source) => {
     const legs = [{ strike: 20000, cePrice: price - 20000 + 2000, pePrice: 2000 }]
 
     expect(forwardFromParity(legs, 20000, 20000, years)).toEqual({ price, source })
+  })
+
+  it.each([
+    // The ATM put has no price. The lower strike says 20000, and 2% of that is 400 points.
+    [20000, 20390, { price: 20195, source: 'strikes_around_atm' }],
+    [20000, 20410, { price: 20000, source: 'underlying' }],
+    // The pairs are the evidence, not the underlying: both say 25320 on 20000.
+    [25320, 25320, { price: 25320, source: 'strikes_around_atm' }],
+  ])('lets strikes within 2% of each other stand in for an unpriced ATM pair: %s and %s', (lower, upper, expected) => {
+    const legs = [
+      { strike: 19900, cePrice: lower - 19900 + 300, pePrice: 300 },
+      { strike: 20000, cePrice: 250, pePrice: 0 },
+      { strike: 20100, cePrice: upper - 20100 + 300, pePrice: 300 },
+    ]
+
+    expect(forwardFromParity(legs, 20000, 20000, 0)).toEqual(expected)
   })
 
   it.each([

@@ -1456,7 +1456,8 @@ def get_synthetic_future(underlying: str, exchange: str, expiry_date: str) -> st
         JSON with atm_strike, expiry, status, synthetic_future_price, forward_source,
         underlying, underlying_ltp. forward_source is atm_pair, atm_pair_unconfirmed (the
         ATM pair sits away from the underlying and too few strikes around it are priced
-        to confirm it) or strikes_around_atm (the strikes around the ATM pair outvoted it).
+        to confirm it) or strikes_around_atm (the strikes around the ATM pair outvoted it,
+        or stood in for it when it had no traded price).
     """
     try:
         response = client.syntheticfuture(
