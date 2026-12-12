@@ -238,6 +238,15 @@ def test_strikes_standing_in_for_an_unpriced_atm_pair_are_held_to_the_underlying
     assert checked == ((both_say, "strikes_around_atm") if stands_in else None)
 
 
+def test_the_allowance_is_measured_from_the_underlying_not_from_the_atm_strike():
+    """19750 is 1.25% under the ATM strike of 20000 and 2.7% under an underlying of 20300."""
+    assert checked_forward(_lone_pair(19750.0), 20000.0, 20300.0) == (
+        19750.0,
+        "atm_pair_unconfirmed",
+    )
+    assert checked_forward(_unpriced_atm_between(19750.0, 19750.0), 20000.0, 20300.0) is None
+
+
 def _norm_cdf(x: float) -> float:
     return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
 

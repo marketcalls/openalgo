@@ -604,6 +604,25 @@ describe('forwardFromParity', () => {
     )
   })
 
+  it('measures the allowance from the underlying, not from the ATM strike', () => {
+    // 19750 is 1.25% under the ATM strike of 20000 and 2.7% under an underlying of 20300.
+    const lonePair = [{ strike: 20000, cePrice: 1750, pePrice: 2000 }]
+    const unpricedAtm = [
+      { strike: 19900, cePrice: 850, pePrice: 1000 },
+      { strike: 20000, cePrice: 250, pePrice: 0 },
+      { strike: 20100, cePrice: 650, pePrice: 1000 },
+    ]
+
+    expect(forwardFromParity(lonePair, 20000, 20300, 0)).toEqual({
+      price: 19750,
+      source: 'atm_pair_unconfirmed',
+    })
+    expect(forwardFromParity(unpricedAtm, 20000, 20300, 0)).toEqual({
+      price: 20300,
+      source: 'underlying',
+    })
+  })
+
   it.each([
     // Two strikes vote against an ATM pair on 21000. The lower says 20000, and
     // 2% of that is 400 points: a second within it makes a majority of the
