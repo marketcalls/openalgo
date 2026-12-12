@@ -48,6 +48,9 @@ fix, live in [docs/releases](releases/).
   answered 400, `implied_volatility` is null where the multi-leg route sent
   0, and option chain legs carry `delta`, `gamma`, `theta` and `vega` where
   they carried none.
+- **The agent's Greeks view** now says that implied volatility can be missing
+  after the cut-off, so a view the agent draws leaves that cell empty instead
+  of being told to expect a number.
 - **The cut-off stays 15:30 for NFO and BFO, index and stock.** From 7
   December 2026 a stock option trades to 15:45 on its expiry day, but SEBI
   circular HO/47/11/11(3)2025-MRD-POD2/I/23843/2026 (para 4.9.1) settles
