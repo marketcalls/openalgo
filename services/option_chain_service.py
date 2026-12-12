@@ -257,7 +257,8 @@ def _checked_forward_from_chain(
     Args:
         chain: Assembled chain rows
         atm_strike: ATM strike
-        underlying_ltp: Underlying spot or near-month future price
+        underlying_ltp: Underlying spot, or where no spot is listed the price of
+            the future this expiry's options are written on
         expiry_dt: Expiry instant, for the carry a far expiry honestly holds;
             None allows none
 

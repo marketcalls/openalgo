@@ -107,7 +107,7 @@ that it is wrong, by the same rule as the [option chain](optionchain.md):
   untraded ATM leg marks a thin chain, where the strikes around it may all
   hold an old price. Otherwise the request is refused with a 404 whose body
   carries `underlying_ltp`, the price the ATM strike was found from (spot, or
-  the near-month future on MCX and CDS).
+  on MCX and CDS the future the expiry's options are written on).
 
 ## Understanding Synthetic Futures
 
