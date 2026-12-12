@@ -65,11 +65,12 @@ def has_turns(conversation_id: int) -> bool:
     """Whether a model was asked or answered in ``conversation_id``.
 
     Two messages are written outside any turn there: a routine's report, an
-    answer carrying its notice, and a routine run's opener, a question with the
-    routine's origin. The bot reads a report as information from its run, and
-    a Code routine's run chat holds only its opener, so a chat holding only
-    these has had no turn and takes any model. An AI routine's run answers its
-    opener, and that answer is a turn.
+    answer carrying its notice, and what a Code routine's run printed, the
+    opener of its run chat (``agent_db.CODE_RUN_ORIGIN``). The bot reads a
+    report as information from its run, and no model answers a Code run, so a
+    chat holding only these has had no turn and takes any model. An AI
+    routine's run opens its chat with the question of its own turn, which is a
+    turn from the moment it is stored.
 
     Raises:
         SQLAlchemyError: The table could not be read.
@@ -80,7 +81,7 @@ def has_turns(conversation_id: int) -> bool:
         .filter(
             AgMessage.conversation_id == conversation_id,
             AgMessage.role != "assistant",
-            or_(AgMessage.origin.is_(None), AgMessage.origin != agent_db.ROUTINE_ORIGIN),
+            or_(AgMessage.origin.is_(None), AgMessage.origin != agent_db.CODE_RUN_ORIGIN),
         )
         .first()
     )

@@ -136,17 +136,21 @@ describe('holdsTurns', () => {
   }
   const stored = { id: 'stored-41', runId: null, report: null, origin: null }
   const reported = { ...stored, report }
-  const opener = { ...stored, origin: 'routine' as const }
+  const printed = { ...stored, origin: 'code_run' as const }
   const answer = { ...stored, id: 'stored-42' }
 
-  it('reads a chat of reports and run openers as one with no turn', () => {
+  it("reads a chat of reports and a Code run's output as one with no turn", () => {
     expect(holdsTurns([])).toBe(false)
     expect(holdsTurns([reported, reported])).toBe(false)
-    expect(holdsTurns([opener])).toBe(false)
+    expect(holdsTurns([printed, reported])).toBe(false)
+  })
+
+  it("reads an AI run's question as a turn before its answer is stored", () => {
+    expect(holdsTurns([{ ...stored, origin: 'routine' as const }])).toBe(true)
   })
 
   it('reads an answer, or a message the trader typed, as a turn', () => {
-    expect(holdsTurns([opener, answer])).toBe(true)
+    expect(holdsTurns([printed, answer])).toBe(true)
     expect(holdsTurns([reported, answer])).toBe(true)
     expect(holdsTurns([{ ...stored, origin: 'check_back' as const }])).toBe(true)
   })

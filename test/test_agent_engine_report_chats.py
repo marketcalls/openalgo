@@ -16,6 +16,7 @@ the offline fakes in ``test/fixtures/engines``.
 from __future__ import annotations
 
 import json
+import threading
 from collections import OrderedDict
 from collections.abc import Iterator
 from datetime import timedelta
@@ -37,10 +38,11 @@ from test_agent_engines_chat import ENGINES, USER, ask, parse, pin, send, turn_d
 import blueprints.agent as agent_routes
 from database import agent_db, agent_engines_db
 from limiter import limiter
-from services.agent import report_delivery, reports, routine_jobs, routines
+from services.agent import live_turns, report_delivery, reports, routine_jobs, routines
 from services.agent.engines import bridge_host, codex_stream, discovery
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import run as engine_run
+from services.agent.unattended import TurnStart
 from utils import stream_registry
 
 pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away", "background_starts_not_spaced")
@@ -50,6 +52,7 @@ REPORT = "NHPC closed above 85 on twice the usual volume."
 LATER = "NHPC opened below 84; the breakout failed."
 QUESTION = "Should I add to NHPC?"
 TITLES = {"claude_code": "Claude Code", "codex": "Codex"}
+RUNS_ON_API = "This conversation runs on API models. Start a new conversation to use Claude Code."
 
 
 @pytest.fixture
@@ -138,7 +141,7 @@ def code_run_chat(printed: str) -> int:
     (run,) = agent_db.routine_runs(int(routine["id"]), USER, limit=1) or []
     chat = run["conversation_id"]
     (opener,) = agent_db.list_messages(chat)
-    assert (opener["role"], opener["origin"]) == ("user", routines.ORIGIN)
+    assert (opener["role"], opener["origin"]) == ("user", agent_db.CODE_RUN_ORIGIN)
     assert printed in opener["content"]
     return int(chat)
 
@@ -321,6 +324,116 @@ def test_an_ai_routines_run_chat_answered_on_api_models_still_refuses_an_engine(
     assert json.loads(text)["message"] == (
         "This conversation runs on API models. Start a new conversation to use Claude Code."
     )
+
+
+def test_an_engine_turn_sent_while_an_ai_runs_answer_streams_is_refused(
+    client: Any, engines: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = engine_model(client, "claude_code")
+    api = api_model()
+    assert agent_db.set_default_model(api) == (True, None)
+    streaming, release = threading.Event(), threading.Event()
+
+    def stream_run(*_a: Any, **_k: Any) -> Iterator[str]:
+        yield 'data: {"type": "token", "delta": "Checking."}\n\n'
+        streaming.set()
+        release.wait(30)
+        yield 'data: {"type": "done", "reason": "stop"}\n\n'
+
+    monkeypatch.setattr(agent_routes.builder, "build_agent", lambda *_a, **_k: object())
+    monkeypatch.setattr(agent_routes.agent_stream, "stream_run", stream_run)
+    created, failure = agent_db.create_conversation(USER, title="Desk run", kind="run")
+    assert created is not None, failure
+    chat = int(created["id"])
+    try:
+        with client.application.app_context():
+            started = agent_routes.start_unattended_turn(
+                USER, chat, "[Routine] Desk. Check my positions.", {}, routines.ORIGIN
+            )
+        assert started == TurnStart(started=True)
+        assert streaming.wait(30) and live_turns.busy(chat, USER)
+
+        status, _response, text = send(client, row["id"], message=QUESTION, conversation_id=chat)
+    finally:
+        release.set()
+
+    assert status == 409
+    assert json.loads(text)["message"] == RUNS_ON_API
+    assert wait_until(lambda: not live_turns.busy(chat, USER), 30)
+    assert agent_engines_db.conversation_engine(chat) is None
+    assert turn_dumps(engines.home) == []
+    assert [m["role"] for m in agent_db.list_messages(chat)] == ["user", "assistant"]
+
+
+def test_an_engine_turn_is_refused_while_an_api_answer_runs_in_the_chat(
+    client: Any, engines: Any
+) -> None:
+    row = engine_model(client, "claude_code")
+    chat = report(REPORT)
+    running = live_turns.begin(chat, USER, keep_unwatched=True)
+    try:
+        status, _response, text = send(client, row["id"], message=QUESTION, conversation_id=chat)
+    finally:
+        running.mark_answered()
+        running.finish()
+
+    body = json.loads(text)
+    assert status == 409
+    assert (body["message"], body["kind"]) == (engine_run.BUSY, engine_chat.ERROR_KIND_BUSY)
+    assert agent_engines_db.conversation_engine(chat) is None
+    assert turn_dumps(engines.home) == []
+
+
+def test_a_message_sent_while_the_engine_answer_is_stored_waits_for_it(
+    client: Any, engines: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = engine_model(client, "claude_code")
+    chat = report(REPORT)
+    app = client.application
+    storing, release, claimed = threading.Event(), threading.Event(), threading.Event()
+    persist, claim = agent_routes._persist_turn, engine_run.claim_turn
+
+    def held_persist(*args: Any) -> None:
+        if not release.is_set():
+            storing.set()
+            release.wait(30)
+        persist(*args)
+
+    def noted_claim(request: Any, *args: Any, **kwargs: Any) -> Any:
+        if "And now?" in request.message:
+            claimed.set()
+        return claim(request, *args, **kwargs)
+
+    monkeypatch.setattr(agent_routes, "_persist_turn", held_persist)
+    monkeypatch.setattr(engine_run, "claim_turn", noted_claim)
+    replies: dict[str, tuple[int, Any, str]] = {}
+
+    def ask_in(name: str, message: str) -> threading.Thread:
+        def run() -> None:
+            replies[name] = send(
+                signed_in(app, USER), row["id"], message=message, conversation_id=chat
+            )
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        return thread
+
+    first = ask_in("first", QUESTION)
+    try:
+        assert storing.wait(60)
+        assert live_turns.busy(chat, USER) and engine_run.holds(chat)
+        second = ask_in("second", "And now?")
+        claimed.wait(10)
+    finally:
+        release.set()
+    first.join(60)
+    second.join(60)
+
+    assert claimed.is_set()
+    assert replies["first"][0] == 200 and replies["second"][0] == 200, replies["second"][2]
+    stored = agent_db.list_messages(chat)
+    assert [m["role"] for m in stored] == ["assistant", "user", "assistant", "user", "assistant"]
+    assert [m["content"] for m in stored if m["role"] == "user"] == [QUESTION, "And now?"]
 
 
 def api_answers(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:

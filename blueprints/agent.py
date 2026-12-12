@@ -7578,6 +7578,15 @@ def _signed_out_backup(
     )
 
 
+def _other_turn_runs(conversation_id: int, username: str) -> bool:
+    """Whether a turn no engine runs, an API model's answer, still runs in the chat.
+
+    The chat's own engine turn is the claim's to wait for or refuse, so a
+    message sent as that turn ends still waits for it.
+    """
+    return live_turns.busy(conversation_id, username) and not engine_run.holds(conversation_id)
+
+
 def _engine_chat_turn(
     ticket: stream_registry.StreamTicket,
     username: str,
@@ -7592,8 +7601,8 @@ def _engine_chat_turn(
     Refused before the response opens: the voice surface (400 ``input``), an
     engine that is off, untested, changed since its safety
     Test, missing, outdated or signed out (400 ``config``), a conversation
-    that runs on something else (409), a turn already running in it (409) and
-    full engine slots (429). The turn's bridge is opened here with the chat's
+    that runs on something else (409), a turn already running in it, an API
+    model's answer among them (409), and full engine slots (429). The turn's bridge is opened here with the chat's
     read tools, and the run closes it when the turn ends. The question is
     stored once the claim holds, which waits for the previous turn's answer to
     be stored, so the transcript stays in order.
@@ -7624,6 +7633,8 @@ def _engine_chat_turn(
     except Exception:
         logger.exception("Could not check the engine turn for model %s", row.id)
         return _error("Could not start the engine", 500)
+    if conversation is not None and _other_turn_runs(conversation.id, username):
+        return _error(engine_run.BUSY, 409, {"kind": engine_chat.ERROR_KIND_BUSY})
 
     opened_here = conversation is None
     if conversation is None:

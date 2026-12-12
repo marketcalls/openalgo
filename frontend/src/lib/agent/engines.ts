@@ -54,10 +54,10 @@ export function engineKindOf(model: ModelIdentity | null | undefined): string | 
 
 /**
  * Whether a model was asked or answered in the messages the page holds, as the
- * chat route reads a chat. A routine's report and a routine run's opener are
- * written outside any turn there, so neither is one; an AI routine's run
- * answers its opener. A message the server never stored, the question of a
- * refused send, is none either.
+ * chat route reads a chat. A routine's report and what a Code routine's run
+ * printed are written outside any turn there, so neither is one; an AI
+ * routine's run opens its chat with its own turn's question. A message the
+ * server never stored, the question of a refused send, is none either.
  */
 export function holdsTurns(
   messages: readonly Pick<AgentMessage, 'id' | 'runId' | 'report' | 'origin'>[]
@@ -66,7 +66,7 @@ export function holdsTurns(
     (message) =>
       (storedRow(message.id) > 0 || message.runId !== null) &&
       message.report === null &&
-      message.origin !== 'routine'
+      message.origin !== 'code_run'
   )
 }
 

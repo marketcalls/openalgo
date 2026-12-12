@@ -1103,8 +1103,11 @@ export interface ChatMessage {
   created_at: string
 }
 
-/** Who wrote a user row the trader did not type: a check-back's, a routine's or a watch's opening. */
-export type MessageOrigin = 'check_back' | 'routine' | 'watch'
+/**
+ * Who wrote a user row the trader did not type: a check-back's, an AI routine
+ * run's or a watch's opening, or what a Code routine's run printed (`code_run`).
+ */
+export type MessageOrigin = 'check_back' | 'code_run' | 'routine' | 'watch'
 
 export interface ConversationDetail {
   conversation: Conversation

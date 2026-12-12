@@ -152,10 +152,13 @@ OPENED_ON_TRADING = "trading"
 OPENED_ON = (OPENED_ON_TRADING,)
 
 MESSAGE_ROLES = ("user", "assistant", "system", "tool", "compaction")
-#: The origin of the message a routine's run opens its chat with: the run's task, or a
-#: Code routine's printed output, which no model in the chat wrote.
+#: The origin of the message an AI routine's run opens its chat with: the run's task,
+#: which the run's own turn answers.
 ROUTINE_ORIGIN = "routine"
-MESSAGE_ORIGINS = ("check_back", ROUTINE_ORIGIN, "watch")
+#: The origin of the message a Code routine's run opens its chat with: what its code
+#: printed, which no model wrote and no turn answers.
+CODE_RUN_ORIGIN = "code_run"
+MESSAGE_ORIGINS = ("check_back", CODE_RUN_ORIGIN, ROUTINE_ORIGIN, "watch")
 #: The notice of a routine's report written into a chat as an answer, which no turn there wrote.
 REPORT_NOTICE = "report"
 
