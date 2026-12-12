@@ -552,7 +552,8 @@ describe('forwardFromParity', () => {
     [0.5, 21410, 'atm_pair_unconfirmed'],
     [0.5, 18610, 'atm_pair'],
     [0.5, 18590, 'atm_pair_unconfirmed'],
-    [-1, 20410, 'atm_pair_unconfirmed'],
+    // A time left below zero allows no carry, and takes nothing off the 2%.
+    [-1, 20390, 'atm_pair'],
   ])('allows 2% plus 10% a year against the underlying: %s years, %s', (years, price, source) => {
     const legs = [{ strike: 20000, cePrice: price - 20000 + 2000, pePrice: 2000 }]
 

@@ -137,7 +137,8 @@ def _lone_pair(forward: float) -> list[dict[str, Any]]:
         (0.5, 21410.0, "atm_pair_unconfirmed"),
         (0.5, 18610.0, "atm_pair"),
         (0.5, 18590.0, "atm_pair_unconfirmed"),
-        (-1.0, 20410.0, "atm_pair_unconfirmed"),
+        # A time left below zero allows no carry, and takes nothing off the 2%.
+        (-1.0, 20390.0, "atm_pair"),
     ],
 )
 def test_the_allowance_against_the_underlying_is_2_percent_plus_10_percent_a_year(
