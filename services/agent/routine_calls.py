@@ -477,26 +477,30 @@ def _run_of(waiting: agent_db.WaitingRun) -> routines.Run:
     )
 
 
-def _settled_now(waiting: agent_db.WaitingRun, now: datetime) -> bool:
-    """Whether a waiting run ends now without starting: its routine or bot is gone, it waited
-    too long, or the day it would start on is full. A run whose day cannot be counted, or
-    whose routine's previous run still answers, waits."""
+def _may_start(waiting: agent_db.WaitingRun, now: datetime) -> bool | None:
+    """Whether a waiting run may start now; None when it ends now without starting: its
+    routine or bot is gone, it waited too long, or the day it would start on is full.
+
+    A run whose routine's previous run still answers, or whose day cannot be
+    counted, may not start yet.
+    """
     if not waiting.enabled or not waiting.bot_live:
         if agent_db.take_waiting_run(waiting.id):
             routines.fail_run(_run_of(waiting), TURNED_OFF if not waiting.enabled else BOT_ARCHIVED)
-        return True
+        return None
     if now - waiting.scheduled_for > WAIT_LIMIT:
         _skip_run(waiting, run_queue.WAITED_TOO_LONG)
-        return True
+        return None
     if routines.last_run_answering(waiting.routine_id, waiting.user_id):
-        return True
-    if waiting.kind == "code":
         return False
+    if waiting.kind == "code":
+        return True
     room = routine_limits.room_to_start(_limit_owner(waiting), now)
     if room is routine_limits.Limit.REACHED:
         _skip_run(waiting, routine_limits.reason(waiting.ai_runs_per_day))
         routine_limits.tell_once(_limit_owner(waiting), now, routines.ORIGIN)
-    return room is not routine_limits.Limit.OPEN
+        return None
+    return room is routine_limits.Limit.OPEN
 
 
 def _start(
@@ -511,7 +515,9 @@ def _start(
     return routines.start(_run_of(waiting), start_turn, now, slot, woken).started
 
 
-def _work(waiting: agent_db.WaitingRun, start_turn: TurnStarter, now: datetime) -> run_queue.Work:
+def _work(
+    waiting: agent_db.WaitingRun, start_turn: TurnStarter, now: datetime, *, held: bool
+) -> run_queue.Work:
     work_key = run_queue.key(run_queue.RUN, waiting.id)
     woken = run_queue.carried(work_key, waiting.scheduled_for)
     return run_queue.Work(
@@ -522,17 +528,20 @@ def _work(waiting: agent_db.WaitingRun, start_turn: TurnStarter, now: datetime) 
         start=lambda slot: _start(waiting, start_turn, now, slot, woken),
         skip=lambda _when, reason: _skip_run(waiting, reason),
         routine_id=waiting.routine_id,
+        held=held,
     )
 
 
 def due_work(start_turn: TurnStarter, now_utc: datetime | None = None) -> list[run_queue.Work]:
-    """Each call's and event's run that may start now, as work for the background run queue."""
+    """Each call's and event's run still waiting, as work for the background run queue; held
+    while it may not start yet, so it keeps its place."""
     now = now_utc or routines.utcnow()
     found = []
     for waiting in agent_db.waiting_routine_runs():
         try:
-            if not _settled_now(waiting, now):
-                found.append(_work(waiting, start_turn, now))
+            may_start = _may_start(waiting, now)
+            if may_start is not None:
+                found.append(_work(waiting, start_turn, now, held=not may_start))
         except Exception:
             logger.exception("Could not start run %s", waiting.id)
     return found
@@ -541,4 +550,4 @@ def due_work(start_turn: TurnStarter, now_utc: datetime | None = None) -> list[r
 def start_waiting(start_turn: TurnStarter, now_utc: datetime | None = None) -> int:
     """Start the call's and event's runs waiting that the queue has room for; how many started."""
     now = now_utc or routines.utcnow()
-    return run_queue.start_due(due_work(start_turn, now), now, {run_queue.RUN})
+    return run_queue.offer(lambda: due_work(start_turn, now), now, {run_queue.RUN})

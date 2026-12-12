@@ -235,4 +235,4 @@ def run_due(start_turn: TurnStarter, now_utc: datetime | None = None) -> int:
     :data:`REFUSED_RETRY` for :data:`REFUSED_FOR`.
     """
     now = now_utc or utcnow()
-    return run_queue.start_due(due_work(start_turn, now), now, {run_queue.CHECK_BACK})
+    return run_queue.offer(lambda: due_work(start_turn, now), now, {run_queue.CHECK_BACK})

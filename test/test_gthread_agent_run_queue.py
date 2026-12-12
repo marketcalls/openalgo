@@ -149,7 +149,7 @@ def test_ticks_racing_run_now_never_pass_the_cap_or_start_a_run_twice() -> None:
 
     def tick_or_run_now(n: int) -> Any:
         if n % 2:
-            return run_queue.start_due(due, NOW + run_queue.START_SPACING * n)
+            return run_queue.offer(lambda: due, NOW + run_queue.START_SPACING * n)
         slot = run_queue.claim(Lane.AI, OWNER)
         if slot is None:
             return None
@@ -171,7 +171,8 @@ def test_ticks_racing_run_now_never_pass_the_cap_or_start_a_run_twice() -> None:
 def test_turns_ending_together_free_every_slot() -> None:
     starts = _Starts()
     for n in range(run_queue.MAX_AI_TURNS):
-        assert run_queue.start_due([starts.work(n)], NOW + run_queue.START_SPACING * n) == 1
+        due = [starts.work(n)]
+        assert run_queue.offer(due.copy, NOW + run_queue.START_SPACING * n) == 1
     ending = list(starts.turns.values())
 
     run_together(lambda n: ending[n].finish(), count=len(ending))

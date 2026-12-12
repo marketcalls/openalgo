@@ -109,7 +109,9 @@ class LiveTurn:
             when the turn is abandoned, so a run waiting on the trader does not
             wait for the pump's next heartbeat to find out.
         background: Whether the server started it on its own, as a routine's
-            run or a check-back, rather than for the trader's words.
+            run or a check-back, rather than for the trader's words. The
+            Automations page is told each time one begins or stops waiting
+            on the trader (:attr:`waits_on_trader`).
     """
 
     conversation_id: int
@@ -173,7 +175,9 @@ class LiveTurn:
         """Keep one ``data:`` chunk, unless the tape is full."""
         frame = _frame_of(chunk, (_START, _REQUEST, _REQUEST_RESOLVED, _CONFIRM))
         with self._lock:
+            waited = bool(self._waiting)
             self._note(frame)
+            waits_changed = bool(self._waiting) != waited
             if not self._overflowed:
                 if self._size + len(chunk) > MAX_TAPE_BYTES:
                     self._overflowed = True
@@ -182,8 +186,16 @@ class LiveTurn:
                     self._frames.append(chunk)
                     self._size += len(chunk)
             abandon = self._needs_follower_now()
+        if waits_changed and self.background:
+            events.routines_changed()
         if abandon:
             self.abandon()
+
+    @property
+    def waits_on_trader(self) -> bool:
+        """Whether a request of the running turn waits for the trader to answer it."""
+        with self._lock:
+            return bool(self._waiting) and self._finished_at is None
 
     def _note(self, frame: dict[str, Any] | None) -> None:
         if frame is None:
@@ -214,7 +226,10 @@ class LiveTurn:
     def finish(self) -> None:
         with self._lock:
             self._finished_at = time.monotonic()
+            waited = bool(self._waiting)
         self._tell_ended()
+        if waited and self.background:
+            events.routines_changed()
         _tell_finished(self)
 
     def expired(self, now: float) -> bool:
@@ -390,11 +405,11 @@ _registry_lock = real_threading.Lock()
 #: One per conversation, held while a turn registers there and while what may
 #: only be written between turns is (:func:`while_idle`).
 _claims = KeyedLocks(name="agent-turn-claims")
-_finish_listeners: list[Callable[[int, str], None]] = []
+_finish_listeners: list[Callable[[LiveTurn], None]] = []
 
 
-def on_finish(listener: Callable[[int, str], None]) -> None:
-    """Call ``listener(conversation_id, user_id)`` each time a turn finishes, from its drive."""
+def on_finish(listener: Callable[[LiveTurn], None]) -> None:
+    """Call ``listener(turn)`` each time a turn finishes, from its drive."""
     with _registry_lock:
         if listener not in _finish_listeners:
             _finish_listeners.append(listener)
@@ -405,7 +420,7 @@ def _tell_finished(turn: LiveTurn) -> None:
         listeners = list(_finish_listeners)
     for listener in listeners:
         try:
-            listener(turn.conversation_id, turn.user_id)
+            listener(turn)
         except Exception:
             logger.exception(
                 "A listener failed as the turn in conversation %s finished", turn.conversation_id
@@ -468,16 +483,6 @@ def busy(conversation_id: int, user_id: str) -> bool:
     """
     turn = running(conversation_id, user_id)
     return turn is not None and not turn.stopping
-
-
-def background_running(conversation_id: int, user_id: str) -> bool:
-    """Whether a turn the server started on its own is still running in a conversation.
-
-    A turn that resumes it after approving its own orders begins before it
-    finishes, so the two read as one; a turn the trader asked for does not.
-    """
-    turn = following(conversation_id, user_id)
-    return turn is not None and turn.background and not turn.finished
 
 
 @contextmanager

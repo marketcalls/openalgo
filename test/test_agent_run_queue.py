@@ -9,6 +9,7 @@ bookkeeping, never a timing.
 
 from __future__ import annotations
 
+import json
 import logging
 import random
 import re
@@ -117,7 +118,9 @@ class Turns:
     def __call__(
         self, user: str, chat: int, message: str, _options: dict, _origin: str
     ) -> TurnStart:
-        self.running[chat] = live_turns.begin(chat, user, keep_unwatched=True, background=True)
+        self.running[chat] = live_turns.begin(
+            chat, user, keep_unwatched=True, waits_unwatched=True, background=True
+        )
         found = re.search(r"(Task|Note) \d+", message)
         self.started.append(found.group(0) if found else message)
         self.messages.append(message)
@@ -499,6 +502,29 @@ class TestCodeSlots:
         turns.end_all()
 
 
+def waiting_work(routine_id: int, due: datetime) -> run_queue.Work:
+    """A routine's run that waits for a slot; the test frees none."""
+    return run_queue.Work(
+        run_queue.key(run_queue.ROUTINE, routine_id),
+        due,
+        Lane.AI,
+        run_queue.Owner(USER),
+        start=lambda _slot: True,
+        skip=lambda *_args: None,
+        routine_id=routine_id,
+    )
+
+
+def frame(payload: dict[str, Any]) -> str:
+    return f"data: {json.dumps(payload)}\n\n"
+
+
+def queued_lines(routes: types.SimpleNamespace) -> list[Any]:
+    status, body = bot_tests.call(routes, "get", "/bots/builtin/routines")
+    assert status == 200, body
+    return [routine["queued"] for routine in body["data"]]
+
+
 @pytest.mark.usefixtures("store")
 class TestWhatTheTraderSees:
     def test_a_waiting_routine_s_card_says_how_many_wait_ahead(
@@ -540,7 +566,7 @@ class TestWhatTheTraderSees:
             "events",
             types.SimpleNamespace(routines_changed=lambda: told.append(places())),
         )
-        first, second, third, fourth = routine_ids
+        *_started, third, fourth = routine_ids
         turns = Turns()
 
         now = ticks(turns, NOW, 4)
@@ -549,13 +575,60 @@ class TestWhatTheTraderSees:
         turns.end_oldest()
         tick(turns, now)
 
+        assert told == [{third: 0, fourth: 1}, {fourth: 0}, {}]
+        turns.end_all()
+
+    def test_a_run_waiting_only_for_the_spacing_has_no_place_in_line(self) -> None:
+        made(1)
+        second = made(2)
+        turns = Turns()
+
+        tick(turns, NOW)
+
+        assert turns.started == ["Task 01"]
+        assert run_queue.waiting_line(second) is None
+        turns.end_all()
+
+    def test_a_run_given_back_to_wait_takes_its_real_place_in_line(self) -> None:
+        taken = [run_queue.claim(Lane.AI, run_queue.Owner(USER)) for _ in range(AI_CAP)]
+        run_queue.offer(
+            lambda: [waiting_work(1, NOW), waiting_work(2, NOW + timedelta(minutes=2))],
+            NOW,
+            {run_queue.ROUTINE},
+        )
+
+        with run_queue.handing_back(
+            run_queue.key(run_queue.RUN, 9), NOW + timedelta(minutes=1), Lane.AI, 3, NOW, "found"
+        ):
+            pass
+
+        assert {routine_id: run_queue.waiting_line(routine_id) for routine_id in (1, 3, 2)} == {
+            routine_id: {"ahead": ahead, "line": f"Waiting for a free slot ({ahead} ahead)"}
+            for routine_id, ahead in ((1, 0), (3, 1), (2, 2))
+        }
+        for slot in taken:
+            assert slot is not None
+            slot.release()
+
+    def test_a_routine_whose_run_waits_for_your_approval_says_so_and_not_a_slot(
+        self, routes: types.SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        made(1)
+        turns = Turns()
+        tick(turns, NOW)
+        (turn,) = turns.running.values()
+        told: list[Any] = []
+        monkeypatch.setattr(
+            live_turns.events, "routines_changed", lambda: told.append(queued_lines(routes))
+        )
+
+        turn.append(frame({"type": "engine_request", "request_id": "rq_1"}))
+        turn.append(frame({"type": "engine_request_resolved", "request_id": "rq_1"}))
+
         assert told == [
-            {second: 0, third: 1, fourth: 2},
-            {third: 0, fourth: 1},
-            {fourth: 0},
-            {},
+            [{"ahead": None, "line": routines.APPROVAL_LINE}],
+            [None],
         ]
-        assert first not in told[0]
         turns.end_all()
 
     def test_a_full_queue_is_logged_once_until_it_has_room(
@@ -739,6 +812,128 @@ class TestChecksWaitingForATurn:
         assert run_queue.waiting_line(check) is None
         turns.end_all()
 
+    def test_a_check_that_finds_something_while_a_tick_reads_keeps_it_and_runs_once(
+        self, checks: list[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        made(1)
+        made(2)
+        check = a_check(3)
+        jobs: list[Callable[[], None]] = []
+        monkeypatch.setattr(
+            routine_jobs, "submit", lambda work, *args: jobs.append(lambda: work(*args))
+        )
+        turns = Turns()
+        now = ticks(turns, NOW, 3)
+        assert len(jobs) == 1
+        assert checks == []
+
+        def the_check_ends_after_the_routines_were_read(*_args: Any) -> list[run_queue.Work]:
+            jobs.pop()()
+            return []
+
+        monkeypatch.setattr(
+            clock.engine_retest, "due_work", the_check_ends_after_the_routines_were_read
+        )
+        now = tick(turns, now)
+        monkeypatch.setattr(clock.engine_retest, "due_work", lambda *_a: [])
+        monkeypatch.setattr(routine_jobs, "submit", lambda work, *args: work(*args))
+        now = ticks(turns, now, 3)
+
+        assert len(checks) == 1
+        assert run_queue.waiting_line(check) == {
+            "ahead": 0,
+            "line": "Waiting for a free slot (0 ahead)",
+        }
+        turns.end_oldest()
+        tick(turns, now)
+        assert len(checks) == 1
+        assert FOUND in turns.messages[-1]
+        assert runs(check) == [("started", None)]
+        turns.end_all()
+
+    def test_a_tick_that_reads_as_a_check_gives_its_run_back_finds_what_it_found(
+        self, checks: list[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        made(1)
+        made(2)
+        check = a_check(3)
+        jobs: list[Callable[[], None]] = []
+        monkeypatch.setattr(
+            routine_jobs, "submit", lambda work, *args: jobs.append(lambda: work(*args))
+        )
+        turns = Turns()
+        now = ticks(turns, NOW, 3)
+        release = agent_db.release_routine_run
+
+        def released_as_a_tick_reads(run_id: int) -> None:
+            release(run_id)
+            tick(turns, now)
+
+        monkeypatch.setattr(agent_db, "release_routine_run", released_as_a_tick_reads)
+        monkeypatch.setattr(routine_jobs, "submit", lambda work, *args: work(*args))
+        jobs.pop()()
+        monkeypatch.setattr(agent_db, "release_routine_run", release)
+        now = ticks(turns, now + SPACING, 2)
+
+        assert len(checks) == 1
+        turns.end_oldest()
+        tick(turns, now)
+        assert len(checks) == 1
+        assert FOUND in turns.messages[-1]
+        assert runs(check) == [("started", None)]
+        turns.end_all()
+
+    def test_a_called_check_run_behind_its_routine_s_last_run_keeps_what_it_found(
+        self, checks: list[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        check = a_check(30, LATER_TODAY)
+        run_id = agent_db.claim_routine_run(
+            check, USER, NOW, "waiting", ai=False, source="webhook", opening="[Routine] Task 30"
+        )
+        assert run_id is not None
+        work_key = run_queue.key(run_queue.RUN, run_id)
+        woken = routine_jobs.Woken(FOUND, agent_db.RunReport())
+        with run_queue.handing_back(work_key, NOW, Lane.AI, check, NOW, woken):
+            pass
+        answering = [True]
+        monkeypatch.setattr(routines, "last_run_answering", lambda *_args: answering[0])
+        turns = Turns()
+
+        now = ticks(turns, NOW, 3)
+
+        assert runs(check) == [("waiting", None)]
+        assert run_queue.carried(work_key, NOW) is woken
+        assert run_queue.waiting_line(check) is None
+        answering[0] = False
+        tick(turns, now)
+        assert checks == []
+        assert turns.started == ["Task 30"]
+        assert FOUND in turns.messages[-1]
+        turns.end_all()
+
+    def test_a_check_that_found_something_in_a_tick_tells_the_page_once(
+        self, checks: list[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        made(1)
+        made(2)
+        check = a_check(3)
+        turns = Turns()
+        now = ticks(turns, NOW, 2)
+        told: list[Any] = []
+        monkeypatch.setattr(
+            run_queue,
+            "events",
+            types.SimpleNamespace(
+                routines_changed=lambda: told.append(run_queue.waiting_line(check))
+            ),
+        )
+
+        tick(turns, now)
+
+        assert len(checks) == 1
+        assert told == [{"ahead": 0, "line": "Waiting for a free slot (0 ahead)"}]
+        turns.end_all()
+
     def test_a_check_whose_turn_waits_too_long_is_skipped_and_ran_once(
         self, checks: list[str]
     ) -> None:
@@ -772,3 +967,45 @@ class TestChecksWaitingForATurn:
         assert runs(check) == [("skipped", run_queue.full_sentence(Lane.AI))]
         assert run_queue.waiting_line(check) is None
         turns.end_all()
+
+
+@pytest.mark.usefixtures("store")
+class TestSlotsFollowTheirTurn:
+    @staticmethod
+    def started_in(chat: int, slot: run_queue.Slot) -> live_turns.LiveTurn:
+        def start(user: str, chat: int, *_args: Any) -> TurnStart:
+            live_turns.begin(chat, user, keep_unwatched=True, background=True)
+            return TurnStart(started=True)
+
+        slot.starter(start)(USER, chat, "Task", {}, "routine")
+        slot.done_starting()
+        turn = live_turns.following(chat, USER)
+        assert turn is not None
+        return turn
+
+    def test_a_turn_s_slot_is_freed_when_it_ends_though_another_runs_in_its_chat(self) -> None:
+        first_slot = run_queue.claim(Lane.AI, run_queue.Owner(USER))
+        second_slot = run_queue.claim(Lane.AI, run_queue.Owner(USER))
+        assert first_slot is not None
+        assert second_slot is not None
+        first = self.started_in(7, first_slot)
+        first.mark_answered()
+        second = self.started_in(7, second_slot)
+        assert run_queue.status()["running"]["ai"] == 2
+
+        first.finish()
+        assert run_queue.status()["running"]["ai"] == 1
+        second.finish()
+        assert run_queue.status()["running"]["ai"] == 0
+
+    def test_a_turn_that_resumes_one_in_its_chat_holds_its_slot_until_it_ends(self) -> None:
+        slot = run_queue.claim(Lane.AI, run_queue.Owner(USER))
+        assert slot is not None
+        first = self.started_in(7, slot)
+        first.mark_answered()
+        resumed = live_turns.begin(7, USER, keep_unwatched=True, background=True)
+
+        first.finish()
+        assert run_queue.status()["running"]["ai"] == 1
+        resumed.finish()
+        assert run_queue.status()["running"]["ai"] == 0

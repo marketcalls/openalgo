@@ -64,6 +64,17 @@ def tick(
         watches.check(read_prices, now)
     except Exception:
         logger.exception("The agent clock's watch check failed")
+    try:
+        run_queue.offer(lambda: _due(start_turn, now), now)
+    except Exception:
+        logger.exception("The agent clock could not start the runs that came due")
+    try:
+        reports.flush()
+    except Exception:
+        logger.exception("The agent clock could not write the held reports")
+
+
+def _due(start_turn: TurnStarter, now: datetime) -> list[run_queue.Work]:
     due: list[run_queue.Work] = []
     for source in (routine_calls.due_work, check_backs.due_work, routines.due_work):
         try:
@@ -74,14 +85,7 @@ def tick(
         due.extend(engine_retest.due_work(now))
     except Exception:
         logger.exception("The agent clock's engine check failed")
-    try:
-        run_queue.start_due(due, now)
-    except Exception:
-        logger.exception("The agent clock could not start the runs that came due")
-    try:
-        reports.flush()
-    except Exception:
-        logger.exception("The agent clock could not write the held reports")
+    return due
 
 
 def start(app: Flask, start_turn: TurnStarter, engine_of: run_queue.EngineOf | None = None) -> bool:

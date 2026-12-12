@@ -42,7 +42,7 @@ from __future__ import annotations
 import json
 import threading
 from collections.abc import Callable
-from contextlib import nullcontext
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
@@ -368,8 +368,8 @@ def _wake(run: routines.Run, start_turn: TurnStarter, now: datetime, woken: Woke
             )
             routines.settled(run)
         else:
-            _give_back(run)
-            _wait_with(run, woken, now)
+            with _handing_back(run, woken, now):
+                _give_back(run)
         return TurnStart(busy=True, reason=reason)
     try:
         return start_woken(run, woken, start_turn, now, slot)
@@ -392,17 +392,19 @@ def start_woken(
         + "\n\n"
         + wrap_outside_event("check", woken.found or NOTHING_SAID, routine=run.name)
     )
-    outcome = routines.start_run(replace(run, opening=opening), slot.starter(start_turn), now)
-    if outcome.busy:
-        if run.source != "manual":
-            _wait_with(run, woken, now)
-    elif woken.page is not None:
+    with _handing_back(run, woken, now) as place:
+        outcome = routines.start_run(replace(run, opening=opening), slot.starter(start_turn), now)
+        place.kept = outcome.busy and run.source != "manual"
+    if not outcome.busy and woken.page is not None:
         agent_db.save_check_state(run.routine_id, *woken.page)
     return outcome
 
 
-def _wait_with(run: routines.Run, woken: Woken, now: datetime) -> None:
-    run_queue.held_back(
+def _handing_back(
+    run: routines.Run, woken: Woken, now: datetime
+) -> AbstractContextManager[run_queue.Place]:
+    """The run's place in line, with ``woken``, while it is given back to wait for an AI slot."""
+    return run_queue.handing_back(
         _key(run), run.scheduled_for, run_queue.Lane.AI, run.routine_id, now, carried=woken
     )
 

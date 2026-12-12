@@ -91,8 +91,8 @@ def test_twenty_due_runs_start_no_more_than_the_cap_and_no_thread():
 
         while len(started) < 20:
             for _offer in range(run_queue.MAX_AI_TURNS + 1):
-                run_queue.start_due(
-                    [w for n, w in pending.items() if n not in turns], now
+                run_queue.offer(
+                    lambda: [w for n, w in pending.items() if n not in turns], now
                 )
                 now += run_queue.START_SPACING
             started = list(turns)
@@ -147,9 +147,9 @@ def test_a_turn_ending_on_another_greenlet_frees_its_slot_and_rings_the_clock():
         """
         from services.agent import clock_bell
 
-        run_queue.start_due([work(0)], NOW)
-        run_queue.start_due([work(1)], NOW + run_queue.START_SPACING)
-        run_queue.start_due([work(2)], NOW + 2 * run_queue.START_SPACING)
+        run_queue.offer(lambda: [work(0)], NOW)
+        run_queue.offer(lambda: [work(1)], NOW + run_queue.START_SPACING)
+        run_queue.offer(lambda: [work(2)], NOW + 2 * run_queue.START_SPACING)
         assert run_queue.status()["queued"]["ai"] == 1
         clock_bell.wait(0)
 
@@ -157,7 +157,7 @@ def test_a_turn_ending_on_another_greenlet_frees_its_slot_and_rings_the_clock():
 
         assert clock_bell._bell.is_set()
         assert run_queue.status()["running"]["ai"] == 1
-        run_queue.start_due([work(2)], NOW + 3 * run_queue.START_SPACING)
+        run_queue.offer(lambda: [work(2)], NOW + 3 * run_queue.START_SPACING)
         assert sorted(turns) == [0, 1, 2]
         print("OK")
         """

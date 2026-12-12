@@ -29,6 +29,10 @@ fix, live in [docs/releases](releases/).
   waits 10 minutes, or until its routine's next time, is skipped with "it
   waited too long behind other runs" rather than run late on old prices. Run
   now starts at once when a slot is free and says so when none is.
+- **A run waiting for your approval says so.** An engine run that asks you to
+  approve an order keeps its place while it waits, up to the request's 5
+  minutes, and its card says "Waiting for your approval in the Inbox".
+  Routines on the same engine wait behind it.
 - **Nothing is lost on a restart.** Waiting runs stay due in the database and
   each runs once after OpenAlgo starts again. The admin system report
   (`/admin/api/system`) counts the background runs running and waiting.

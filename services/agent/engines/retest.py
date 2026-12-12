@@ -173,7 +173,7 @@ def check(now_utc: datetime | None = None) -> str | None:
     """
     now = now_utc or _utcnow()
     started: list[str] = []
-    run_queue.start_due(_works(now, started), now, {run_queue.RETEST})
+    run_queue.offer(lambda: _works(now, started), now, {run_queue.RETEST})
     return started[0] if started else None
 
 

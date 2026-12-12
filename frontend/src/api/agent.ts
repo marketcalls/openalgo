@@ -2203,11 +2203,11 @@ export interface RoutineRun {
   created_at: string
 }
 
-/** Where a routine's run stands in the line of background runs waiting for a free slot. */
+/** What a routine's run waits for: a free background slot, or the trader's approval. */
 export interface RoutineQueued {
-  /** How many runs wait ahead of it. */
-  ahead: number
-  /** "Waiting for a free slot (N ahead)". */
+  /** How many runs wait ahead of it for a slot; null while its running turn waits on the trader. */
+  ahead: number | null
+  /** "Waiting for a free slot (N ahead)", or "Waiting for your approval in the Inbox". */
   line: string
 }
 
@@ -2274,7 +2274,7 @@ export interface Routine {
    * webhook or event routine, or one that runs more often than every 15 minutes.
    */
   reports_apart: boolean
-  /** Its run waiting for a free background slot behind other runs; null when none waits. */
+  /** What its run waits for, a free background slot or your approval; null when it waits for neither. */
   queued: RoutineQueued | null
   /** The fields the Automations page's last change replaced, which undo puts back; null for none. */
   undo: string[] | null

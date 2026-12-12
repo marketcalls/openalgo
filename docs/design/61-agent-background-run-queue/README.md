@@ -118,14 +118,19 @@ processes, however many routines come due.
 
 ## How a run starts and holds its slot
 
-- **A pass.** `run_queue.start_due(works, now)` first frees the slots of turns
-  that ended (a safety net for the call below), then takes the due works
-  earliest first. For each: give it up when it has waited `MAX_WAIT`; hold it
-  when the last start was under `START_SPACING` ago; otherwise take a slot of
-  its lane and call its `start`, which claims it in the database and starts
-  it. No free slot: it is held. Works of another lane, or an API turn behind
-  a held engine turn of a busy engine, may still start, so one full lane
-  never stalls the other.
+- **A pass.** `run_queue.offer(read_due, now)` first frees the slots of turns
+  that ended (a safety net for the call below), notes how far it has seen,
+  then reads what is due with `read_due` and takes it earliest first. For
+  each: give it up when it has waited `MAX_WAIT`; leave it when it may not
+  start yet (a call's run whose routine's previous run still answers, or
+  whose day cannot be counted: it keeps its place and what it carries, and
+  waits for no slot); hold it when the last start was under `START_SPACING`
+  ago; otherwise take a slot of its lane and call its `start`, which claims
+  it in the database and starts it. No free slot: it is held. Works of
+  another lane, or an API turn behind a held engine turn of a busy engine,
+  may still start, so one full lane never stalls the other. A run of the
+  offered sources that the read did not find is no longer due and stops
+  waiting, unless it was given back after the read began (below).
 - **Engines are read before the start.** An AI work names its owner (its user
   and bot, or its chat). When the AI lane has room, the queue asks
   `blueprints.agent.background_engine` which engine that owner's turn runs on
@@ -136,19 +141,35 @@ processes, however many routines come due.
   refused as busy and waits.
 - **A turn holds its slot until it ends.** The start calls the turn starter
   through `Slot.starter`, which, when the turn starts, makes the slot follow
-  that chat's background turn. `live_turns` marks a turn begun with an
-  `unattended` origin as background and calls back when a turn finishes; the
-  slot is freed when no background turn is left running in its chat. A
-  routine's run that approved its own order calls resumes as a new turn
-  before the first finishes, so the slot passes to it; the trader's queued
-  question sent after it is a chat turn, and the slot is freed.
+  that very turn; a turn holds one slot at most. `live_turns` marks a turn
+  begun with an `unattended` origin as background and calls back with the
+  turn when it finishes, and its slot is freed then. A routine's run that
+  approved its own order calls resumes as a new background turn in the same
+  chat before the first finishes, holding no slot of its own, so the slot
+  passes to it. Any other turn there holds its own slot, or none, as the
+  trader's queued question sent after it does, so the first turn's slot is
+  freed when the first turn ends.
+- **A turn waiting on the trader keeps its slot.** An engine turn that asks
+  the trader to approve an order or a connector call waits mid-turn: its CLI
+  process is alive and waiting, and the one-per-engine cap exists to bound
+  exactly those processes, so its slot is not freed. It holds the slot until
+  the request is answered or expires (`engines.approvals`
+  `ENGINE_REQUEST_TIMEOUT_S`, 300 seconds), and then until the turn ends.
+  Other routines on that engine wait behind it meanwhile, and one that waits
+  `MAX_WAIT` is skipped as any run is. The routine's card says "Waiting for
+  your approval in the Inbox" rather than a place in line while the request
+  waits.
 - **A code run holds its slot until its job ends.** `routine_jobs.start` keeps
   the slot and its job frees it in a `finally`. The pool has `MAX_CODE_RUNS`
   workers. A check that finds something wakes the bot: that turn takes an AI
   slot of its own. With none free, or that turn refused as busy, the check
-  does not run again: the run gives its time back, and what the check found
-  (`routine_jobs.Woken`) waits with it in the queue (`run_queue.held_back`),
-  in the AI lane. On each tick the run is offered as a turn, not a check, and
+  does not run again: what the check found (`routine_jobs.Woken`) waits with
+  the run in the queue, in the AI lane (`run_queue.handing_back`). The place
+  is taken before the run gives its time back, so a pass that reads the run
+  due finds the findings; it counts as noted only once the run is due again,
+  so a pass whose read began before then keeps it rather than drop it as no
+  longer due, whichever thread the check's job ends on. On each tick the run
+  is offered as a turn, not a check, and
   when a slot frees it starts with the kept findings, its opening saying how
   late it started. Its wait counts from when the check found something; past
   `MAX_WAIT` it is skipped like any run, and a page check's new text is not
@@ -193,12 +214,18 @@ processes, however many routines come due.
 
 - **The Automations page** reads `queued` on each routine in
   `GET /bots/<id or all>/routines`: null, or `{"ahead": N, "line": "Waiting for
-  a free slot (N ahead)"}`, where N counts the runs of the same lane before it.
+  a free slot (N ahead)"}`, where N counts the runs of the same lane waiting
+  for a slot before it, or `{"ahead": null, "line": "Waiting for your approval
+  in the Inbox"}` while its running turn waits on the trader. A run waiting
+  only for the spacing between starts has no place in line, so two routines
+  due in the same minute do not flash "(0 ahead)".
   The line shows on the routine's card and under its row in every list, All
   bots included, in `muted-foreground`, which is readable in light and dark,
-  and it wraps at 400 px. The queue sends `agent_routines` each time a
-  routine's run begins to wait, moves up in line or stops waiting, so the
-  page reads it again then rather than on a timer.
+  and it wraps at 400 px. The queue sends `agent_routines` once per pass, and
+  once per hand-back outside a pass, when a routine's run began to wait,
+  moved up in line or stopped waiting, and `live_turns` sends it when a
+  background turn begins or stops waiting on the trader, so the page reads it
+  again then rather than on a timer.
 - **Diagnostics.** `GET /admin/api/system` (the admin runtime report, beside the
   stream counts) carries `agent_background_runs`: running AI turns, running
   engine turns by engine, running code runs, queued runs by lane, and the
@@ -274,9 +301,16 @@ apply as before.
 - Work that waits too long, or past its routine's next time, is skipped with
   its reason; a webhook run waiting past the bound too.
 - Starts are spaced, and the clock wakes for the next one.
-- The page is told each time a routine's place in line changes, and not on a
-  tick that changed nothing; the card and the All bots rows show the line
-  (`AutomationPanel.test.tsx`, `AutomationsPage.test.tsx`).
+- The page is told each time a routine's place in line changes, once a tick,
+  and not on a tick that changed nothing; a run waiting only for the spacing
+  has no place, and a run given back takes its real place; a routine whose
+  turn waits on the trader says so instead; the card and the All bots rows
+  show the line (`AutomationPanel.test.tsx`, `AutomationsPage.test.tsx`).
+- A check whose job ends after a tick read what is due, or as a tick reads
+  while it gives its run back, keeps its findings and runs once; a call's
+  check run behind its routine's previous run keeps its findings too.
+- A turn's slot is freed when that turn ends, though another background turn
+  runs in its chat; a turn that resumes it there inherits it.
 - The engine caps (one per engine, two in all) and the code cap hold, at the
   queue and at the engine claim.
 - No thread or child process is left after runs end: real threads and child

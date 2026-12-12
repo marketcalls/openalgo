@@ -552,6 +552,23 @@ def start(
     return routine_jobs.start(run, start_turn, now, slot, woken)
 
 
+APPROVAL_LINE = "Waiting for your approval in the Inbox"
+
+
+def waiting_line(routine_id: int, user_id: str) -> dict[str, Any] | None:
+    """What the routine's run waits for, for its card; None when it waits for nothing.
+
+    Its running turn waiting for the trader to answer a request, which keeps
+    that turn's background slot, reads as such (``ahead`` null); otherwise a
+    run waiting for a free slot says how many wait ahead of it.
+    """
+    last_chat = agent_db.routine_last_chat(routine_id)
+    turn = live_turns.running(last_chat, user_id) if last_chat is not None else None
+    if turn is not None and turn.waits_on_trader:
+        return {"ahead": None, "line": APPROVAL_LINE}
+    return run_queue.waiting_line(routine_id)
+
+
 def last_run_answering(routine_id: int, user_id: str) -> bool:
     """Whether the chat of the routine's newest started run, a test's included, is answering."""
     last_chat = agent_db.routine_last_chat(routine_id)
@@ -680,7 +697,7 @@ def due_work(start_turn: TurnStarter, now_utc: datetime | None = None) -> list[r
 def run_due(start_turn: TurnStarter, now_utc: datetime | None = None) -> int:
     """Start the routines whose time has come that the queue has room for; how many started."""
     now = now_utc or utcnow()
-    return run_queue.start_due(due_work(start_turn, now), now, {run_queue.ROUTINE})
+    return run_queue.offer(lambda: due_work(start_turn, now), now, {run_queue.ROUTINE})
 
 
 def run_now(

@@ -473,7 +473,9 @@ def test_every_clock_tick_offers_the_tests_due_with_the_rest_of_its_work(monkeyp
     monkeypatch.setattr(clock.check_backs, "due_work", lambda *_a: [])
     monkeypatch.setattr(clock.routines, "due_work", lambda *_a: [routine_due])
     monkeypatch.setattr(clock.engine_retest, "due_work", lambda *_a: [test_due])
-    monkeypatch.setattr(clock.run_queue, "start_due", lambda due, _now: offered.append(due))
+    monkeypatch.setattr(
+        clock.run_queue, "offer", lambda read_due, _now: offered.append(list(read_due()))
+    )
 
     clock.tick(never_starts)
 

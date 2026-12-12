@@ -4013,8 +4013,9 @@ def _routine_view(routine: dict, username: str) -> dict:
     while it is on. ``done`` marks a one-time routine that is off after its
     time, ``waiting`` one still on after its time whose run has yet to start,
     and ``runs_per_day`` is how often a scheduled one comes due on a day it runs.
-    ``queued`` is its run waiting for a free background slot, with how many
-    wait ahead of it, or null.
+    ``queued`` is what its run waits for: a free background slot, with how
+    many wait ahead of it, or the trader's answer to a request its running
+    turn made (``ahead`` null); null when it waits for neither.
     ``reports_apart`` marks one whose results go to its own results chat
     whatever it chose: a webhook or event routine, or one that runs more often
     than every 15 minutes.
@@ -4036,7 +4037,7 @@ def _routine_view(routine: dict, username: str) -> dict:
         "reports_apart": reports.reports_apart(routine),
         "ai_runs_today": used,
         "last_run": newest[0] if newest else None,
-        "queued": run_queue.waiting_line(routine["id"]),
+        "queued": routines.waiting_line(routine["id"], username),
     }
 
 

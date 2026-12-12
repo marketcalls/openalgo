@@ -158,6 +158,15 @@ describe('AutomationPanel', () => {
     expect(screen.getByText('Waiting for a free slot (2 ahead)')).toBeInTheDocument()
   })
 
+  it('says its run waits for your approval while its turn waits on you, with no place in line', () => {
+    renderPanel(
+      routine(1, { queued: { ahead: null, line: 'Waiting for your approval in the Inbox' } })
+    )
+
+    expect(screen.getByText('Waiting for your approval in the Inbox')).toBeInTheDocument()
+    expect(screen.queryByText(/Waiting for a free slot/)).toBeNull()
+  })
+
   it('names each run its See run button opens', async () => {
     server.runs = [
       routineRun({ id: 1, conversation_id: 40 }),

@@ -44,7 +44,7 @@ export function StatusMark({ state, className }: { state: AutomationState; class
   )
 }
 
-/** "Waiting for a free slot (N ahead)" while its run waits behind other background runs. */
+/** What its run waits for: a free slot behind other background runs, or your approval. */
 export function QueuedLine({ routine, className }: { routine: Routine; className?: string }) {
   if (!routine.queued) return null
   return <p className={cn('text-muted-foreground', className)}>{routine.queued.line}</p>
