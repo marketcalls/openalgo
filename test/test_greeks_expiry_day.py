@@ -742,6 +742,36 @@ def test_the_calendar_is_asked_about_the_expiry_day_itself():
     assert density_expiry == datetime(2026, 11, 8, 15, 30)
 
 
+def test_a_session_that_runs_past_midnight_still_expires_on_its_own_day(calendar):
+    """The 2026 calendar once carried a Muhurat guess that ran MCX to 00:15 the next morning."""
+    evening = _ist(15, 18, 0, month=1, year=2027)
+    after_midnight = _ist(16, 0, 15, month=1, year=2027)
+    calendar._seed_holidays(
+        [
+            {
+                "date": "2027-01-15",
+                "description": "A session that runs past midnight",
+                "holiday_type": "SPECIAL_SESSION",
+                "closed": [],
+                "open": [
+                    {
+                        "exchange": "MCX",
+                        "start_time": int(evening.timestamp() * 1000),
+                        "end_time": int(after_midnight.timestamp() * 1000),
+                    }
+                ],
+            }
+        ],
+        2027,
+    )
+    calendar.clear_market_calendar_cache()
+
+    assert greeks_service.session_close("MCX", date(2027, 1, 15)) == after_midnight
+    assert greeks_service.get_expiry_datetime("15JAN27", "MCX") == _ist(
+        15, 23, 59, month=1, year=2027
+    )
+
+
 def test_session_close_is_the_calendars_for_the_date():
     assert greeks_service.session_close("MCX", date(2026, 12, 17)) == _ist(17, 23, 55)
     assert greeks_service.session_close("NFO", date(2026, 12, 29)) == _ist(29, 15, 45)

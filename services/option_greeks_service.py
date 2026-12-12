@@ -210,7 +210,9 @@ def get_exchange_expiry_time(
         if exchange in SESSION_CLOSE_EXPIRY_EXCHANGES:
             close = session_close(exchange, expiry_date)
             if close is not None:
-                return close.hour, close.minute
+                # The cut-off is a time on the expiry day, so a session that
+                # runs past midnight is cut at the day's last minute.
+                return (close.hour, close.minute) if close.date() == expiry_date else (23, 59)
         return EXCHANGE_EXPIRY_TIMES.get(exchange, DEFAULT_EXPIRY_TIME)
 
     time_parts = custom_expiry_time.split(":")
