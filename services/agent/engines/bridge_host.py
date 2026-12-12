@@ -207,18 +207,13 @@ class _SharedSink(viz_sink.VizSink):
     Each entry is kept with the worker thread that queued it. A worker runs one
     call at a time and every rendering tool queues on the thread it runs on, so
     :meth:`take_own` takes exactly the frames of the call that worker just ran.
-    The session is one turn, so its chart count is the turn's, claimed under
-    the same lock.
+    The session is one turn, so its chart count is the turn's.
     """
 
     def __init__(self) -> None:
         super().__init__()
         self._sink_lock = real_threading.Lock()
         self._owners: list[int] = []
-
-    def claim_chart(self) -> bool:
-        with self._sink_lock:
-            return super().claim_chart()
 
     def append(self, item: Any) -> None:
         with self._sink_lock:

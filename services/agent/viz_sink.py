@@ -54,6 +54,7 @@ from typing import Any
 
 from services.agent.frames import Frame, Viz
 from services.agent.tools import context_value
+from utils import real_threading
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -156,14 +157,16 @@ class VizSink(list[VizEntry]):
     def __init__(self) -> None:
         super().__init__()
         self.charts = 0
+        self._charts_lock = real_threading.Lock()
 
     def claim_chart(self) -> bool:
         """Count one more chart for the turn, or refuse it once the turn drew
         :data:`MAX_TURN_CHARTS`."""
-        if self.charts >= MAX_TURN_CHARTS:
-            return False
-        self.charts += 1
-        return True
+        with self._charts_lock:
+            if self.charts >= MAX_TURN_CHARTS:
+                return False
+            self.charts += 1
+            return True
 
 
 def new_sink() -> list[VizEntry]:
