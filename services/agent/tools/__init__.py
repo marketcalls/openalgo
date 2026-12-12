@@ -76,19 +76,21 @@ SURFACE_VOICE = "voice"
 #: to the conversation page, the chart panel and the spoken surface alike.
 ALL_SURFACES: frozenset[str] = frozenset({SURFACE_CHAT, SURFACE_CHART, SURFACE_VOICE})
 
-#: The conversation page only. A toolkit whose output is a thing to read, edit
-#: and keep - a strategy, a flow - belongs here: reviewing one is a typing job,
-#: and the surface that asked for it by voice cannot do the reviewing. Drawing
-#: is not in that category and reaches voice, because a spoken turn has a
-#: screen.
-CHAT_ONLY: frozenset[str] = frozenset({SURFACE_CHAT})
-
-#: Chat and voice. The seam for a toolkit that suits a spoken conversation but
-#: has no business being driven from the chart panel.
-CHAT_AND_VOICE: frozenset[str] = frozenset({SURFACE_CHAT, SURFACE_VOICE})
+#: The bot's typed chat: the Agent page and the panel beside the chart on
+#: ``/trading``, which is the built-in bot's chat too. A toolkit whose output is
+#: a thing to read, edit and keep - a strategy, a flow - belongs here: reviewing
+#: one is a typing job, and the surface that asked for it by voice cannot do the
+#: reviewing. Drawing is not in that category and reaches voice, because a
+#: spoken turn has a screen.
+CHAT_SURFACES: frozenset[str] = frozenset({SURFACE_CHAT, SURFACE_CHART})
 
 #: The chart panel only.
 CHART_ONLY: frozenset[str] = frozenset({SURFACE_CHART})
+
+#: The toolkits offered on the chat surface that the chart surface goes
+#: without, each with its reason. Empty: a question asked beside the chart gets
+#: the whole agent.
+NOT_ON_CHART: Mapping[str, str] = {}
 
 #: A run capability a toolkit may require. Each names a boolean attribute of
 #: :class:`ToolContext` that the surface sets per run.
@@ -104,15 +106,14 @@ CAPABILITIES: frozenset[str] = frozenset(
 
 __all__ = [
     "ALL_SURFACES",
-    "CHAT_AND_VOICE",
     "CAPABILITIES",
     "CAPABILITY_MCP",
     "CAPABILITY_TRADING",
     "CAPABILITY_WEB_SEARCH",
     "CHART_ONLY",
-    "CHAT_ONLY",
+    "CHAT_SURFACES",
+    "NOT_ON_CHART",
     "SURFACE_VOICE",
-    "CHAT_ONLY",
     "SURFACE_CHART",
     "SURFACE_CHAT",
     "TOOLKITS",
@@ -159,7 +160,7 @@ class ToolContext:
             user, broker and auth token from. Required.
         conversation_id: Primary key of the ``ag_conversation`` row this run
             belongs to, used to tie audit rows to a conversation.
-        surface: ``chat`` or ``chart``. Decides which toolkits are offered.
+        surface: ``chat``, ``chart`` or ``voice``. Decides which toolkits are offered.
         run_id: Agno run id for the current turn, when one is known.
         session_id: Agno session id for the current turn, when one is known.
         user_id: OpenAlgo user the run belongs to.
@@ -543,12 +544,7 @@ TOOLKITS: list[ToolkitSpec] = [
     ),
     ToolkitSpec(
         key="chart",
-        engines=NotForEngines(
-            reason=(
-                "Engine turns run only in the chat (engines/chat.py refuses another surface), "
-                "and these tools read and draw on the chart panel's own chart."
-            )
-        ),
+        engines=True,
         module="services.agent.tools.chart",
         attr="ChartToolkit",
         surfaces=CHART_ONLY,
@@ -564,14 +560,7 @@ TOOLKITS: list[ToolkitSpec] = [
         engines=True,
         module="services.agent.tools.openui",
         attr="OpenUiToolkit",
-        # Reaches voice. It was chat-only at first, on the reasoning that an
-        # interface cannot be spoken - which mistook the surface for the
-        # channel. A spoken turn renders on screen exactly as a typed one does,
-        # and the whole design of the surface is that the ear gets the
-        # conclusion while the screen keeps the detail. Withholding the toolkit
-        # that draws the detail left "show me my order book" answerable by
-        # typing and refused by voice, in the same conversation.
-        surfaces=CHAT_AND_VOICE,
+        surfaces=ALL_SURFACES,
         order=46,
         description=(
             "Render a card of general data: bar, line, area and pie charts, tables, "
@@ -585,7 +574,7 @@ TOOLKITS: list[ToolkitSpec] = [
         engines=True,
         module="services.agent.tools.ask",
         attr="AskToolkit",
-        surfaces=CHAT_ONLY,
+        surfaces=CHAT_SURFACES,
         order=48,
         description=(
             "Ask the trader questions with their likely answers as buttons. The turn ends "
@@ -617,7 +606,7 @@ TOOLKITS: list[ToolkitSpec] = [
         engines=True,
         module="services.agent.tools.strategy_gen",
         attr="StrategyGenToolkit",
-        surfaces=CHAT_ONLY,
+        surfaces=CHAT_SURFACES,
         order=60,
         description="Write a generated Python strategy to strategies/scripts/. Never starts it.",
     ),
@@ -627,7 +616,7 @@ TOOLKITS: list[ToolkitSpec] = [
         module="services.agent.tools.sdk_guide",
         attr="SdkGuideToolkit",
         # Not voice, which speaks no code and is not taught the SDK.
-        surfaces=frozenset({SURFACE_CHAT, SURFACE_CHART}),
+        surfaces=CHAT_SURFACES,
         order=57,
         description="Read the guide to writing Python against OpenAlgo with the SDK.",
     ),
@@ -639,8 +628,8 @@ TOOLKITS: list[ToolkitSpec] = [
         # The surfaces services/agent/skills/registry.py offers a skill on. A
         # test pins the two together, so a skill offered on a new surface fails
         # loudly instead of being listed in a prompt whose tools cannot read it.
-        # Not voice: authoring is a typing job, for the reason CHAT_ONLY gives.
-        surfaces=frozenset({SURFACE_CHAT, SURFACE_CHART}),
+        # Not voice: authoring is a typing job, for the reason CHAT_SURFACES gives.
+        surfaces=CHAT_SURFACES,
         order=58,
         description="Read a skill's authoring instructions and reference pages, live from disk.",
     ),
@@ -649,9 +638,7 @@ TOOLKITS: list[ToolkitSpec] = [
         engines=True,
         module="services.agent.tools.openscript_gen",
         attr="OpenScriptToolkit",
-        # The chart panel too, unlike the other writers: a study is written
-        # beside the chart it plots on, and /trading is where it compiles.
-        surfaces=frozenset({SURFACE_CHAT, SURFACE_CHART}),
+        surfaces=CHAT_SURFACES,
         order=65,
         description=(
             "Save an OpenScript source to strategies/openscript/ for the /trading editor to "
@@ -663,7 +650,7 @@ TOOLKITS: list[ToolkitSpec] = [
         engines=True,
         module="services.agent.tools.flow_gen",
         attr="FlowGenToolkit",
-        surfaces=CHAT_ONLY,
+        surfaces=CHAT_SURFACES,
         order=70,
         description="Validate Flow workflow JSON, and import a valid one as an inactive workflow.",
     ),
@@ -672,7 +659,7 @@ TOOLKITS: list[ToolkitSpec] = [
         engines=True,
         module="services.agent.tools.memory",
         attr="MemoryToolkit",
-        surfaces=CHAT_ONLY,
+        surfaces=CHAT_SURFACES,
         order=75,
         description=(
             "Remember what the trader asks it to keep across chats, forget it on request, "
@@ -684,7 +671,7 @@ TOOLKITS: list[ToolkitSpec] = [
         engines=True,
         module="services.agent.tools.check_back",
         attr="CheckBackToolkit",
-        surfaces=CHAT_ONLY,
+        surfaces=CHAT_SURFACES,
         order=76,
         description="Come back to a chat at a set time to check on something.",
     ),
@@ -693,7 +680,7 @@ TOOLKITS: list[ToolkitSpec] = [
         engines=True,
         module="services.agent.tools.routines",
         attr="RoutinesToolkit",
-        surfaces=CHAT_ONLY,
+        surfaces=CHAT_SURFACES,
         order=77,
         description="Do a task on a schedule, each run in a new chat.",
     ),
@@ -702,7 +689,7 @@ TOOLKITS: list[ToolkitSpec] = [
         engines=True,
         module="services.agent.tools.watch",
         attr="WatchToolkit",
-        surfaces=CHAT_ONLY,
+        surfaces=CHAT_SURFACES,
         order=78,
         description="Watch a price and come back to a chat when it gets there.",
     ),

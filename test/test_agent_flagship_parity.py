@@ -1,5 +1,10 @@
 """Every kind of model reaches OpenAlgo's flagship capabilities, and a call draws its card.
 
+On both surfaces a trader types on: the Agent chat and the agent panel beside the
+chart on /trading, which is the same bot. On the chart surface every kind also
+reads the chart the panel sent and draws on it, and a drawing reaches the turn as
+the same ``chart_command`` frame.
+
 A save and a routine's code wait for the trader on every kind of model, with one
 card drawn by one view (``approval_views``); every kind reads the same skills,
 and every kind asks the trader with the one question card, its turn ending there.
@@ -32,6 +37,7 @@ from typing import Any, NamedTuple
 
 import pytest
 from agent_engines_harness import scratch_agent_db, wait_until
+from test_agent_chart_surface import CHART_CONTEXT, history_rows
 
 from services.agent import (
     approval_views,
@@ -44,7 +50,7 @@ from services.agent import (
     web_sources,
 )
 from services.agent.engines import approvals, bridge_host, bridge_tools
-from services.agent.frames import Question, Ui, Viz
+from services.agent.frames import ChartCommand, Question, Ui, Viz
 from services.agent.tools import ToolContext, agno_available, snapshot_cards, websearch
 
 pytestmark = pytest.mark.skipif(not agno_available(), reason="the agno package is not installed")
@@ -54,6 +60,7 @@ from mcp_stdio_client import StdioMcpClient  # noqa: E402
 
 USER = "parity-trader"
 MODEL_KINDS = ("api", "claude_code", "codex")
+SURFACES = ("chat", "chart")
 MARKUP = 'root = Col([title])\ntitle = Title("Funds", "lg")'
 
 #: Each capability: the tool behind it, a call's arguments, and the card it draws.
@@ -323,6 +330,18 @@ def chat(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[int]:
     for tool, (module, attr) in STUBBED.items():
         cls = getattr(importlib.import_module(module), attr)
         monkeypatch.setattr(cls, tool, _stub(getattr(cls, tool)))
+    from services.agent.tools import chart as chart_module
+
+    monkeypatch.setattr(
+        chart_module,
+        "get_history",
+        lambda **_: (True, {"status": "success", "data": history_rows()}, 200),
+    )
+    monkeypatch.setattr(
+        chart_module,
+        "get_intervals",
+        lambda **_: (True, {"data": {"days": ["D"], "minutes": [], "hours": []}}, 200),
+    )
     created, failure = agent_db.create_conversation(USER, title="t")
     assert created is not None, failure
     bridge_host.stop()
@@ -332,26 +351,36 @@ def chat(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[int]:
     cleanup()
 
 
-def _context(chat: int, sink: list[Any] | None = None, cards: bool = True) -> ToolContext:
+def _context(
+    chat: int, sink: list[Any] | None = None, cards: bool = True, surface: str = "chat"
+) -> ToolContext:
     """A turn's context; ``cards`` False for a turn a chat app started."""
     extras: dict[str, Any] = {web_sources.KEY: web_sources.WebPageLog()}
     if sink is not None:
         extras[viz_sink.SINK_KEY] = sink
     if cards:
         extras[snapshot_cards.KEY] = snapshot_cards.SnapshotCards()
+    if surface == "chart":
+        extras.update(chart_context=CHART_CONTEXT, user_message="mark the levels on this chart")
     return ToolContext(
-        api_key="k", conversation_id=chat, user_id=USER, web_search_enabled=False, extras=extras
+        api_key="k",
+        conversation_id=chat,
+        user_id=USER,
+        web_search_enabled=False,
+        surface=surface,
+        extras=extras,
     )
 
 
 class ApiChat:
-    """An API model's chat turn: the tools as sent, called as agno calls them."""
+    """An API model's turn: the tools as sent, called as agno calls them."""
 
-    def __init__(self, chat: int, cards: bool = True) -> None:
+    def __init__(self, chat: int, cards: bool = True, surface: str = "chat") -> None:
         self.chat = chat
+        self.surface = surface
         self.sink: list[Any] = viz_sink.new_sink()
-        self.context = _context(chat, self.sink, cards)
-        sent = tool_directory.as_sent("chat", builder.run_toolkits(self.context))
+        self.context = _context(chat, self.sink, cards, surface)
+        sent = tool_directory.as_sent(surface, builder.run_toolkits(self.context))
         self.functions = {name: f for kit in sent for name, f in kit.functions.items()}
 
     def found(self, url: str) -> None:
@@ -386,7 +415,9 @@ class ApiChat:
         return stream._requirement_payload("r1", execution, self.chat)["args"]
 
     def skills_taught(self) -> bool:
-        return any(section.key == "skills" for section in builder.skill_prompt_sections("chat"))
+        return any(
+            section.key == "skills" for section in builder.skill_prompt_sections(self.surface)
+        )
 
     def read(self, tool: str, arguments: dict[str, Any]) -> str:
         outcome = bridge_tools.run_function(bridge_tools.prepare(self.functions[tool]), arguments)
@@ -399,10 +430,10 @@ class ApiChat:
 
 
 class EngineChat:
-    """An engine's chat turn through the bridge; Claude Code defers by name, Codex does not."""
+    """An engine's turn through the bridge; Claude Code defers by name, Codex does not."""
 
-    def __init__(self, chat: int, kind: str, cards: bool = True) -> None:
-        self.context = _context(chat, viz_sink.new_sink(), cards)
+    def __init__(self, chat: int, kind: str, cards: bool = True, surface: str = "chat") -> None:
+        self.context = _context(chat, viz_sink.new_sink(), cards, surface)
         self.session = bridge_host.open_session(
             self.context, ask_trader=True, defer_tools=kind == "claude_code"
         )
@@ -463,18 +494,24 @@ class EngineChat:
         self.session.close()
 
 
-def _model_of(kind: str, chat: int, cards: bool) -> Iterator[Any]:
+def _model_of(kind: str, chat: int, cards: bool, surface: str = "chat") -> Iterator[Any]:
     if kind == "api":
-        yield ApiChat(chat, cards)
+        yield ApiChat(chat, cards, surface)
         return
-    engine = EngineChat(chat, kind, cards)
+    engine = EngineChat(chat, kind, cards, surface)
     yield engine
     engine.close()
 
 
-@pytest.fixture(params=MODEL_KINDS)
+@pytest.fixture(params=[(kind, surface) for surface in SURFACES for kind in MODEL_KINDS])
 def model(request: pytest.FixtureRequest, chat: int) -> Iterator[Any]:
-    yield from _model_of(request.param, chat, cards=True)
+    kind, surface = request.param
+    yield from _model_of(kind, chat, cards=True, surface=surface)
+
+
+@pytest.fixture(params=MODEL_KINDS)
+def beside_the_chart(request: pytest.FixtureRequest, chat: int) -> Iterator[Any]:
+    yield from _model_of(request.param, chat, cards=True, surface="chart")
 
 
 @pytest.fixture(params=MODEL_KINDS)
@@ -780,3 +817,38 @@ def test_every_model_computes_an_indicator_on_the_near_month(
     assert frames == []
     assert read and set(read) == {"CRUDEOIL19DEC26FUT"}
     assert CRUDEOIL_LINE in said
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments", "group"),
+    [
+        ("draw_levels", {"count": 3}, "levels"),
+        ("draw_trendline", {"side": "auto"}, "trendline"),
+        ("draw_zone", {"kind": "demand"}, "zone"),
+        ("find_patterns", {}, "patterns"),
+        ("clear_drawings", {}, None),
+    ],
+)
+def test_every_model_draws_on_the_chart_beside_it_with_one_frame(
+    beside_the_chart: Any, tool: str, arguments: dict[str, Any], group: str | None
+) -> None:
+    assert beside_the_chart.reaches(tool), tool
+
+    ran, frames = beside_the_chart.call(tool, arguments)
+
+    assert ran, tool
+    assert [type(frame) for frame in frames] == [ChartCommand], tool
+    (command,) = frames[0].commands
+    assert command["group"] == group
+    assert all(shape["id"].startswith("ai:") for shape in command.get("shapes", ()))
+
+
+def test_every_model_reads_the_chart_it_was_sent_as_a_tool_result(beside_the_chart: Any) -> None:
+    read = beside_the_chart.read("read_chart", {})
+
+    assert read.startswith('<tool_result tool="read_chart"')
+    assert '"symbol":"RELIANCE"' in read
+
+
+def test_every_model_is_offered_the_chart_tools_beside_the_chart_only(model: Any) -> None:
+    assert model.reaches("draw_levels") is (model.context.surface == "chart")

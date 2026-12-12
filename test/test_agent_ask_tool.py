@@ -96,13 +96,13 @@ class TestParse:
 
 
 class TestOffered:
-    def test_only_the_chat_is_offered_the_toolkit(self):
+    def test_the_typed_chats_are_offered_the_toolkit_and_voice_is_not(self):
         def keys(surface: str) -> set[str]:
             return {spec.key for spec in select_specs(ToolContext(api_key="k", surface=surface))}
 
         assert "ask" in keys(SURFACE_CHAT)
+        assert "ask" in keys(SURFACE_CHART)
         assert "ask" not in keys(SURFACE_VOICE)
-        assert "ask" not in keys(SURFACE_CHART)
 
     def test_an_engine_is_sent_it_whole(self):
         assert ASK_TOOL in bridge_tools.ALWAYS_LOADED

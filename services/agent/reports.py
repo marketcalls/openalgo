@@ -130,7 +130,7 @@ def target(run: Mapping[str, Any]) -> int | None:
         return agent_db.special_chat(user_id, bot_id, "results", title, routine_id=routine["id"])
     if isinstance(chosen, int) and not isinstance(chosen, bool):
         row = agent_db.get_conversation(chosen, user_id)
-        if row is not None and row.kind != "run" and row.surface == "chat":
+        if row is not None and row.kind != "run" and agent_db.answered_surface(row) == "chat":
             return chosen
     title = MAIN_TITLE.format(name=_bot_name(bot_id, user_id))
     return agent_db.special_chat(user_id, bot_id, "main", title)

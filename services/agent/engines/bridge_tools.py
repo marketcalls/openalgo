@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Any
 
 from services.agent.engines.approvals import Ask, RequestKind
 from services.agent.switches import SETTING_TOOL
+from services.agent.tools import SURFACE_CHART
 from utils.logging import get_logger
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -51,10 +52,16 @@ DETAILS_KEY = "tool_details_loaded"
 #: ``tools/list`` entry carries this ``_meta`` key set to False (checked on 2.1.337).
 ALWAYS_LOAD_META = "anthropic/alwaysLoad"
 #: Listed whole by every model that reaches the other tools by name: the tools
-#: most trading questions call first, and the bot's own memory tools, which a
-#: request to remember, forget or rename calls at once.
+#: most trading questions call first, the bot's own memory tools, which a
+#: request to remember, forget or rename calls at once, and the chart tools a
+#: question beside the chart calls first (built only on that surface).
 CORE_TOOLS: frozenset[str] = frozenset(
     {
+        "read_chart",
+        "analyse_chart",
+        "find_patterns",
+        "draw_levels",
+        "draw_zone",
         "get_quote",
         "get_quotes",
         "show_instrument",
@@ -90,6 +97,16 @@ OPENING_TOOLS: frozenset[str] = frozenset(
 #: session section names. The rest go by name, and one lookup loads a schema
 #: when needed.
 ALWAYS_LOADED: frozenset[str] = CORE_TOOLS | OPENING_TOOLS | {SETTING_TOOL}
+#: Sent whole beside the chart, where a question calls the chart tools first:
+#: the option and skill tools go by name there.
+LOADED_BESIDE_THE_CHART: frozenset[str] = CORE_TOOLS | {SETTING_TOOL}
+
+
+def always_loaded(surface: str) -> frozenset[str]:
+    """The toolkit tools an engine with a tool lookup is sent whole on ``surface``."""
+    return LOADED_BESIDE_THE_CHART if surface == SURFACE_CHART else ALWAYS_LOADED
+
+
 TOOL_FAILED = "{name} failed inside OpenAlgo. Answer without it, or try it once more."
 
 
@@ -165,14 +182,16 @@ class BridgeTools:
         """Every tool name, toolkit tools first, in the order agno lists them."""
         return (*self._functions, *self._extras)
 
-    def listing(self, *, defer: bool = False) -> list[dict[str, Any]]:
+    def listing(self, *, defer: bool = False, surface: str = "chat") -> list[dict[str, Any]]:
         """The MCP ``tools/list`` entries.
 
         Args:
-            defer: Mark every toolkit tool outside :data:`ALWAYS_LOADED` to be
+            defer: Mark every toolkit tool outside :func:`always_loaded` to be
                 sent by name until the engine's lookup loads it. Extra tools
                 are always sent whole.
+            surface: The turn's surface, which decides what is sent whole.
         """
+        whole = always_loaded(surface)
         listed = []
         for name, function in self._functions.items():
             schema = function.to_dict()
@@ -181,7 +200,7 @@ class BridgeTools:
                 "description": schema.get("description") or "",
                 "inputSchema": schema.get("parameters") or {"type": "object"},
             }
-            if defer and name not in ALWAYS_LOADED:
+            if defer and name not in whole:
                 entry["_meta"] = {ALWAYS_LOAD_META: False}
             listed.append(entry)
         for tool in self._extras.values():

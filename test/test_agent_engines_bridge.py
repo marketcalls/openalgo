@@ -344,6 +344,19 @@ def test_the_tools_an_options_question_calls_first_are_sent_whole(bridge, switch
     assert looked_up <= named
 
 
+def test_beside_the_chart_the_chart_tools_are_sent_whole_and_the_option_tools_by_name(
+    bridge, switches
+):
+    switches["mcp"] = True
+    with bridge.open_session(_context(surface="chart"), defer_tools=True) as session:
+        whole = {tool["name"] for tool in session.listing if "_meta" not in tool}
+        named = {tool["name"] for tool in session.listing if "_meta" in tool}
+
+    assert {"read_chart", "analyse_chart", "find_patterns", "draw_levels", "draw_zone"} <= whole
+    assert {"get_quote", "get_history", "show_setting"} <= whole
+    assert {"get_option_chain", "plot_payoff", "draw_trendline", "clear_drawings"} <= named
+
+
 def test_no_order_tool_is_listed_even_when_the_session_asked_for_trading(bridge, switches):
     from services.agent.tools.orders import MUTATING_TOOLS
 
@@ -528,7 +541,7 @@ ASKING_ROUTINE_TOOLS = {"routine_code", "routine_resume", "routine_delete"}
     [
         ("chat", set(DRAWING_AND_FOLLOW_UP)),
         ("voice", {"option_viz", "live", "openui"}),
-        ("chart", {"option_viz", "live"}),
+        ("chart", set(DRAWING_AND_FOLLOW_UP)),
     ],
 )
 def test_engines_get_the_drawing_live_and_follow_up_toolkits_on_their_declared_surfaces(

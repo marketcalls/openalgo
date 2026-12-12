@@ -146,6 +146,11 @@ REASONING_EFFORTS = ("off", "low", "medium", "high")
 
 SURFACES = ("chat", "chart", "voice")
 
+#: ``ag_conversation.opened_on`` of a chat opened in the agent panel on /trading.
+#: Such a chat is stored as the built-in bot's ``chat``: the panel is that bot.
+OPENED_ON_TRADING = "trading"
+OPENED_ON = (OPENED_ON_TRADING,)
+
 MESSAGE_ROLES = ("user", "assistant", "system", "tool", "compaction")
 MESSAGE_ORIGINS = ("check_back", "routine", "watch")
 
@@ -502,6 +507,9 @@ class AgConversation(Base):
     #: Opened by a pick on a new bot's setup card; its turns are setup until the bot
     #: has instructions.
     setting_up = Column(Boolean, nullable=False, default=False, server_default=false())
+    #: Where the chat was opened when not the Agent page: ``trading`` for the
+    #: agent panel beside the chart (:data:`OPENED_ON_TRADING`), else None.
+    opened_on = Column(String(20), nullable=True)
     #: None for a chat a person works in; ``main``, the bot's chat its routines report
     #: into; ``results``, a routine's own results chat; ``run``, a routine run's chat.
     kind = Column(String(10), nullable=True)
@@ -1383,6 +1391,7 @@ def conversation_to_dict(row: AgConversation, engine_kind: str | None = None) ->
         "bot_id": row.bot_id,
         "model_id": row.model_id,
         "setting_up": bool(row.setting_up),
+        "opened_on": row.opened_on,
         "kind": row.kind,
         "routine_id": row.routine_id,
         "created_at": _iso(row.created_at),
@@ -2559,11 +2568,15 @@ def create_conversation(
 ) -> tuple[dict | None, str | None]:
     """Open a conversation on one surface.
 
+    A conversation opened from the chart surface is the built-in bot's chat,
+    stored as ``chat`` and opened on :data:`OPENED_ON_TRADING`, so it is listed,
+    continued and remembered as every other chat of that bot is.
+
     Args:
         user_id: The session username.
         title: Optional title. The UI derives one from the first message when
             this is None.
-        surface: ``chat`` or ``chart``.
+        surface: ``chat``, ``chart`` or ``voice``.
         agno_session_id: The agno session this conversation is joined to, when
             it is already known.
         bot_id: The bot it belongs to, None for the built-in one.
@@ -2580,15 +2593,21 @@ def create_conversation(
         return None, f"Unknown surface '{surface}'"
     if kind is not None and kind not in CONVERSATION_KINDS:
         raise ValueError(f"Unknown conversation kind {kind!r}")
+    if surface == "chart" and bot_id is not None:
+        return None, "A chat opened beside the chart belongs to the built-in bot"
+    if surface == "chart" and kind is not None:
+        return None, "A routine's chat is never opened beside the chart"
+    trading = surface == "chart"
     try:
         row = AgConversation(
             user_id=user_id,
             title=(title or None),
-            surface=surface,
+            surface="chat" if trading else surface,
             agno_session_id=agno_session_id,
             bot_id=bot_id,
             model_id=model_id,
             setting_up=setting_up,
+            opened_on=OPENED_ON_TRADING if trading else None,
             kind=kind,
             routine_id=routine_id,
         )
@@ -2655,6 +2674,7 @@ def list_conversations(
     surface: str | Sequence[str] | None = None,
     limit: int = 100,
     of_bot: OfBot | None = None,
+    opened_on: str | None = None,
 ) -> list[dict]:
     """A user's conversations, most recently updated first, a routine run's own chats left out.
 
@@ -2668,6 +2688,7 @@ def list_conversations(
             hid every spoken session an operator had ever had.
         limit: Maximum rows to return.
         of_bot: Restrict to one bot's conversations; None lists every bot's.
+        opened_on: Restrict to the chats opened there, one of :data:`OPENED_ON`.
 
     Returns:
         A list of conversation dicts.
@@ -2687,6 +2708,8 @@ def list_conversations(
                 if of_bot.bot_id is None
                 else AgConversation.bot_id == of_bot.bot_id
             )
+        if opened_on is not None:
+            query = query.filter(AgConversation.opened_on == opened_on)
         rows = (
             query.order_by(AgConversation.updated_at.desc(), AgConversation.id.desc())
             .limit(limit)
@@ -4542,8 +4565,22 @@ class NewInboxItem:
     expires_at: datetime | None = None
 
 
+def answered_on(surface: str | None, opened_on: str | None) -> str | None:
+    """Where a conversation is answered: ``chart`` for a chat opened beside the chart."""
+    return "chart" if opened_on == OPENED_ON_TRADING else surface
+
+
+def answered_surface(row: AgConversation) -> str:
+    """Where a stored conversation is answered (:func:`answered_on`), ``chat`` when unset.
+
+    Only ``chat`` is an Agent page chat: a routine reports there, and an Inbox
+    answer resumes a run on the surface given here.
+    """
+    return answered_on(row.surface, row.opened_on) or "chat"
+
+
 def inbox_item_to_dict(row: AgInbox, surface: str | None = None) -> dict:
-    """An item as the API serves it; ``surface`` is its conversation's, where it is answered."""
+    """An item as the API serves it; ``surface`` is where it is answered (:func:`answered_on`)."""
     return {
         "id": row.id,
         "bot_id": row.bot_id,
@@ -4855,13 +4892,16 @@ def inbox_of(user_id: str) -> InboxListing | None:
         )
         rows = (
             open_items.outerjoin(AgConversation, AgConversation.id == AgInbox.conversation_id)
-            .add_columns(AgConversation.surface)
+            .add_columns(AgConversation.surface, AgConversation.opened_on)
             .order_by(AgInbox.id.desc())
             .limit(INBOX_LISTED)
             .all()
         )
         return InboxListing(
-            rows=[inbox_item_to_dict(row, surface) for row, surface in rows],
+            rows=[
+                inbox_item_to_dict(row, answered_on(surface, opened_on))
+                for row, surface, opened_on in rows
+            ],
             count=int(open_items.with_entities(func.count(AgInbox.id)).scalar() or 0),
         )
     except Exception:

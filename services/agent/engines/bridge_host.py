@@ -291,7 +291,7 @@ class BridgeSession:
         self.port = port
         self.call_limit = call_limit
         self.tool_names = tools.names
-        self.listing = tools.listing(defer=defer_tools)
+        self.listing = tools.listing(defer=defer_tools, surface=context.surface)
         self._unsent = _unsent(self.listing, engine_defers=engine_defers)
         self._detailed: set[str] = set()
         self.user_id = str(context.user_id or "")
@@ -690,7 +690,7 @@ def open_session(
         ask_trader: Offer the gated tools, which ask the trader through the
             turn's stream. Only for a turn whose CLI waits long enough
             (:func:`can_ask_trader`), and that calls :meth:`BridgeSession.attach`.
-        defer_tools: Send the tools outside ``bridge_tools.ALWAYS_LOADED`` by
+        defer_tools: Send the tools outside ``bridge_tools.always_loaded`` by
             name, for an engine whose own lookup loads them (``Confinement.lookup_tools``).
         engine_defers: The engine keeps every tool's schema from its model until
             the model looks it up (``Confinement.defers_mcp_tools``).

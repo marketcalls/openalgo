@@ -175,8 +175,9 @@ DEFAULT_MAX_PROMPT_CHARS = 40000
 #: run on IST. This is not configuration, it is what the exchanges do.
 IST = ZoneInfo("Asia/Kolkata")
 
-#: The refusal for an engine model anywhere but a plain Agent chat turn.
-ENGINE_CHAT_ONLY = "Engines answer in the Agent chat, for now."
+#: The refusal for an engine model anywhere but a typed chat turn: the Agent chat
+#: or the agent panel on /trading.
+ENGINE_CHAT_ONLY = "Engines answer in the Agent chat and the trading panel, for now."
 
 
 # ---------------------------------------------------------------------------
@@ -261,7 +262,7 @@ class PdfUnsupported(AgentBuildError):
 
 
 class EngineOnlyInChat(AgentBuildError):
-    """The resolved model runs on an engine, which answers only an Agent chat turn.
+    """The resolved model runs on an engine, which answers only a typed chat turn.
 
     The chat route sends an engine row's turn to the engine before it builds
     anything, so this is reached only from another surface or route.

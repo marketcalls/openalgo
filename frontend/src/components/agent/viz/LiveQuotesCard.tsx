@@ -394,7 +394,7 @@ export function LiveQuotesCard({ spec, title, source, className }: LiveQuotesCar
     <figure
       ref={host}
       className={cn(
-        'my-3 min-w-0 overflow-hidden rounded-lg border border-border bg-card',
+        '@container my-3 min-w-0 overflow-hidden rounded-lg border border-border bg-card',
         className
       )}
       aria-label={label}
@@ -479,7 +479,7 @@ export function LiveQuotesCard({ spec, title, source, className }: LiveQuotesCar
 
               {/* Quote and Depth both carry the session. LTP does not. */}
               {parsed.mode !== 'LTP' && (
-                <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-4">
+                <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2 @md:grid-cols-4">
                   {values.open !== undefined && <Stat label="Open" value={price(values.open)} />}
                   {values.high !== undefined && (
                     <Stat

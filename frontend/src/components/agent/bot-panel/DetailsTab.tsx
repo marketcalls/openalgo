@@ -35,6 +35,7 @@ import { formatRelative } from '@/lib/agent/relativeTime'
 import { useRoutinesOn } from '@/lib/agent/routines'
 import { cn } from '@/lib/utils'
 import { ModelPicker } from '../ModelPicker'
+import { TradingTag } from '../TradingTag'
 import { NavRow, PANEL_ACTION, ROW, RowIcon, SectionLabel, SwitchRow } from './rows'
 
 const SHOWN_CHATS = 5
@@ -289,6 +290,7 @@ function Conversations({ botId, surface, activeId, onSelect, onNewChat }: Conver
                 <span className="min-w-0 flex-1 truncate text-[14px]">
                   {chat.title || 'New chat'}
                 </span>
+                <TradingTag conversation={chat} />
                 <span className="shrink-0 text-[12px] text-muted-foreground">
                   {formatRelative(chat.updated_at)}
                 </span>

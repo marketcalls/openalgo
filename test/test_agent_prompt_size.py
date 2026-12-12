@@ -28,11 +28,13 @@ PROMPT_CEILINGS = {"chat": 18_000, "chart": 19_500, "voice": 18_500}
 #: chat surface, a chat app's turn of a bot with its orders, account tools and
 #: connectors off while the platform's trading and connectors are off too.
 EVERY_SWITCH_OFF_CEILINGS = {"chat": 19_000, "chart": 20_000, "voice": 19_500}
-ENGINE_PROMPT_CEILING = 18_000
+ENGINE_PROMPT_CEILINGS = {"chat": 18_000, "chart": 20_500}
 ENGINE_PROMPT_WITHOUT_TOOLS_CEILING = 14_500
-TOOL_CEILINGS = {"chat": 72_500, "chart": 93_000, "voice": 82_500}
+TOOL_CEILINGS = {"chat": 72_500, "chart": 80_500, "voice": 82_500}
 CLAUDE_CODE_TOOLS_CEILING = 33_798
 CODEX_TOOLS_CEILING = 92_000
+CLAUDE_CODE_TOOLS_CEILINGS = {"chat": CLAUDE_CODE_TOOLS_CEILING, "chart": 29_500}
+CODEX_TOOLS_CEILINGS = {"chat": CODEX_TOOLS_CEILING, "chart": 102_500}
 #: The view guide ``read_ui_guide`` answers, read only before a view is drawn.
 OPENUI_GUIDE_CEILING = 44_000
 
@@ -90,23 +92,24 @@ def test_the_system_prompt_of_each_surface_stays_under_its_ceiling(surface: str)
     )
 
 
-def test_the_engine_prompt_stays_under_its_ceiling() -> None:
+@pytest.mark.parametrize("surface", sorted(ENGINE_PROMPT_CEILINGS))
+def test_the_engine_prompt_stays_under_its_ceiling(surface: str) -> None:
     variants: list[dict[str, Any]] = [{"order_tools": True}, {"order_tools": False}]
     for every in (False, True):
-        told = switches_off("chat", every)
+        told = switches_off(surface, every)
         told.pop("trading_enabled")
         variants.append(told)
     size = max(
         len(
             prompts.build_engine_system_prompt(
-                read_tools=True, analyzer_mode=analyzer, web=web, **variant
+                surface=surface, read_tools=True, analyzer_mode=analyzer, web=web, **variant
             )
         )
         for variant, analyzer, web in itertools.product(variants, (False, True), (False, True))
     )
     without_tools = len(prompts.build_engine_system_prompt())
 
-    assert size <= ENGINE_PROMPT_CEILING, over(size, ENGINE_PROMPT_CEILING)
+    assert size <= ENGINE_PROMPT_CEILINGS[surface], over(size, ENGINE_PROMPT_CEILINGS[surface])
     assert without_tools <= ENGINE_PROMPT_WITHOUT_TOOLS_CEILING, over(
         without_tools, ENGINE_PROMPT_WITHOUT_TOOLS_CEILING
     )
@@ -186,25 +189,28 @@ def test_the_safety_sentences_stay_in_the_tool_descriptions() -> None:
 
 
 @pytest.mark.usefixtures("store")
-def test_the_bridge_tools_an_engine_is_sent_stay_under_their_ceilings() -> None:
+@pytest.mark.parametrize("surface", sorted(CLAUDE_CODE_TOOLS_CEILINGS))
+def test_the_bridge_tools_an_engine_is_sent_stay_under_their_ceilings(surface: str) -> None:
     context = ToolContext(
         api_key="k",
         conversation_id=7,
+        surface=surface,
         trading_enabled=True,
         web_search_enabled=False,
         mcp_enabled=False,
     )
     toolkits = agent_tools.build_toolkits(context, only=agent_tools.engine_keys())
     tools = bridge_tools.tools_of(toolkits, approvals=True)
-    deferred = tools.listing(defer=True)
+    deferred = tools.listing(defer=True, surface=surface)
     claude_code = chars(
         [entry for entry in deferred if "_meta" not in entry]
         + [entry["name"] for entry in deferred if "_meta" in entry]
     )
     codex = chars(tools.listing(defer=False))
 
-    assert claude_code <= CLAUDE_CODE_TOOLS_CEILING, over(claude_code, CLAUDE_CODE_TOOLS_CEILING)
-    assert codex <= CODEX_TOOLS_CEILING, over(codex, CODEX_TOOLS_CEILING)
+    claude_code_ceiling = CLAUDE_CODE_TOOLS_CEILINGS[surface]
+    assert claude_code <= claude_code_ceiling, over(claude_code, claude_code_ceiling)
+    assert codex <= CODEX_TOOLS_CEILINGS[surface], over(codex, CODEX_TOOLS_CEILINGS[surface])
 
 
 def test_the_view_guide_stays_under_its_ceiling_and_out_of_every_prompt() -> None:

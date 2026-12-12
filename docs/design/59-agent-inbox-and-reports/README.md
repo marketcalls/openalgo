@@ -308,18 +308,20 @@ The panel beside the chart (`components/trading/AgentPanel.tsx`, surface
 - Its turns go through the same `_stream_response`, so a paused order, a
   confirmation and a question open the same items, in the same table, through
   the same gate as a chat's.
-- Each listed item carries its conversation's `surface`. The Inbox links a
-  `chart` item to `/trading?agent_chat=<id>`, which opens the panel on that
-  conversation (`storedThread.useOpenStored`); every other item opens in the
-  Agent chat.
+- Each listed item carries the `surface` its conversation is answered on
+  (`agent_db.answered_on`). The Inbox links a `chart` item to
+  `/trading?agent_chat=<id>`, which the Trading page hands the panel as its
+  `openConversation`; every other item opens in the Agent chat.
 - An item answered in the Inbox clears in the panel, and one answered in the
   panel clears in the Inbox: the panel and the Agent chat both watch the
   Inbox's list (`storedThread.useAnsweredElsewhere`), and when an item of the
   conversation on screen settles while its card still waits there, they read
   the conversation again and follow the turn the answer started.
 - Routine results never go to the panel: a report's target is always an Agent
-  chat (`reports.target` passes over a chosen conversation of another
-  surface).
+  chat. A panel chat is stored as the built-in bot's chat opened on trading,
+  so `reports.target` and the "report to" check both ask
+  `agent_db.answered_surface`, and pass over or refuse any chat answered
+  elsewhere.
 - The engine step that ends a turn on `ask_trader` is the bridge's, whatever
   the surface; the panel turns `ask` on once engines answer there.
 - The panel's header has an Inbox button with the open count ("Inbox, 2

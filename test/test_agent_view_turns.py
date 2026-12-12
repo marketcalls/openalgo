@@ -166,8 +166,11 @@ class TestAnApiRunReadsTheGuide:
             guide.functions[prompts.UI_GUIDE_TOOL].entrypoint(topic="live")
         assert prompts.UI_GUIDES["live"] in prompts.build_system_prompt(surface=SURFACE_CHAT)
 
-    def test_the_chart_panel_draws_no_views_and_gets_no_guide(self):
-        assert self._guide(SURFACE_CHART) is None
+    def test_the_chart_panel_draws_views_and_reads_the_guide_like_the_chat(self):
+        guide = self._guide(SURFACE_CHART)
+        assert guide is not None
+        function = guide.functions[prompts.UI_GUIDE_TOOL]
+        assert function.entrypoint(topic="openui") == prompts.UI_GUIDES["openui"]
 
     def test_the_api_prompt_points_at_the_guide(self):
         prompt = prompts.build_system_prompt(surface=SURFACE_CHAT)
@@ -228,7 +231,7 @@ class TestOnlyAPageTurnDrawsDataCards:
         from services.agent.unattended import ChannelResume
 
         bodies: list[dict[str, Any]] = []
-        monkeypatch.setattr(bp, "_with_stream_slot", lambda start: start(None))
+        monkeypatch.setattr(bp, "_with_stream_slot", lambda start, **_kw: start(None))
         monkeypatch.setattr(bp, "_preconditions_for", lambda *_a, **_k: ("key", None))
         monkeypatch.setattr(
             bp, "_start_chat_turn", lambda _t, _u, _k, body, **_kw: bodies.append(body)

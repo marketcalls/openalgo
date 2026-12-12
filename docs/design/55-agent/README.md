@@ -559,22 +559,23 @@ engine. Each reader of the default with an engine row there:
   routine, a check-back or a watch) runs on the engine as a turn on a picked
   engine row does: the same check, approvals, bridge and conversation pin. The
   model last picked applies only while no model is the default.
-- **What an engine turn can do.** Through the bridge it reads the market and
-  the account, draws charts, payoffs and straddle premiums, opens live quote
+- **What an engine turn can do.** Through the bridge, in the Agent chat and in
+  the trading panel beside the chart, it reads the market and the account,
+  reads and draws on the panel's chart, draws charts, payoffs and straddle premiums, opens live quote
   and depth cards, draws OpenUI views on real data (reading the OpenUI and live
   guides with `read_ui_guide`), sets watches and check-backs, and makes, pauses and
   changes routines. A routine's code and its resume wait on a `confirmation`
   card that shows what the API turn's confirm card shows, and orders wait on
-  their own card. It cannot ask questions with answer buttons, read skills or
-  save a strategy, an OpenScript or a flow: those need an API model.
+  their own card. It also asks questions with answer buttons, reads skills and
+  saves a strategy, an OpenScript or a flow, as an API model does.
 - **A failed engine check keeps the default.** The turn is refused with the
   check's sentence (switched off, signed out, changed since its safety Test),
   and passing the Test again lets the default answer with no other click. An
   API model's failed test still drops its default, as before.
 - **Readers that need an API model** never run the engine through LiteLLM:
   `builder.resolve_model(None)` refuses an engine row with `EngineOnlyInChat`.
-  The chart assistant asks for an API model (its panel shows why before a
-  question is sent) and voice is refused like a picked engine. An API turn's
+  The trading panel is the built-in bot and runs on the default as the bot's
+  `/agent` chat does, engines included; voice is refused like a picked engine. An API turn's
   summary and quick model come from the model the turn names, and an engine
   turn's quick model is the engine's own, as on a picked row. Noticing uses the
   default API model, so it skips. Compacting by hand in an API chat with no
@@ -1215,11 +1216,11 @@ surface the tools outside a core are reached by name
 
 - *Listed whole.* `bridge_tools.CORE_TOOLS` (quotes, `show_instrument`,
   `search_symbols`, history, one indicator, positions, holdings, funds, the
-  order book, `place_order`, `read_sdk_guide`, the memory tools),
-  `NAMED_BY_PROMPT` (every tool
-  the chat prompt names: `render_ui`, the indicator, scan, stream and plot
-  tools, the MCP and skill tools, web search, fetch and research,
-  `show_setting`; a test fails when the
+  order book, `place_order`, `read_sdk_guide`, the memory tools, and beside the
+  chart the chart tools a question there calls first), `NAMED_BY_PROMPT` (every
+  tool the chat or chart prompt names: `render_ui`, the indicator, scan, stream
+  and plot tools, the MCP and skill tools, web search, fetch and research,
+  `show_setting`, `draw_trendline` and `clear_drawings`; a test fails when either
   prompt names one that is not listed) and every tool that asks the trader
   before it runs. A gated tool is never behind the directory, so `call_tool`
   never needs an approval. A tool behind the directory costs a model request
@@ -1347,6 +1348,15 @@ tool executes, so an approved call reaches it on resume like any other.
   same rule, 19,000, 20,000 and 19,500; the engine's, 17,930, stays under
   18,000. The never-hand-back rule costs every prompt about 150, and the line
   telling an engine to call OpenAlgo's tools by their listed names about 100.
+  Set again when the trading panel became the built-in bot with every chat
+  toolkit, engines included: the chart prompt 19,379 with orders off and the
+  switch named (the OpenUI pointer joined it, and its own line on orders being
+  off gave way to the switch), 19,454 with every switch it can have off; its
+  tool definitions, now behind the tool directory as the chat's are; the engine
+  prompt on the chart 19,922. In CI's Python 3.12 shape: tool definitions on
+  the chart 74,799; Claude Code on the chart 28,751 (the chart tools a question
+  there calls first are sent whole; `draw_trendline`, `clear_drawings` and the
+  option and skill opening tools by name) and Codex 92,385.
 
 **A long thread is condensed, not cut off** (`services/agent/compaction.py`).
 Agno replays at most `DEFAULT_NUM_HISTORY_RUNS` runs, so without a summary the
@@ -1598,7 +1608,7 @@ a second worker would not see the first's orders.
 
 ### Asking the trader
 
-`ask_trader` (`tools/ask.py`, the chat only) shows the trader up to six
+`ask_trader` (`tools/ask.py`, the Agent chat and the trading panel) shows the trader up to six
 questions as a card, each with its likely answers as buttons and room for their
 own words, and the turn ends with the call: agno stops the run after it
 (`stop_after_tool_call`); an engine is told to end its turn, and the bridge
@@ -2997,8 +3007,9 @@ right-hand panel on the existing `/trading` terminal, hosted by
 `OptionChainPanel` are, with its own rail button, its own remembered width, and
 the same `PANEL_HEADER` horizon so it reads as shipped rather than bolted on.
 
-`components/trading/AgentPanel.tsx` holds: a header with the assistant name and
-a close control, an empty state, a row of suggested-prompt chips derived from
+`components/trading/AgentPanel.tsx` is the built-in bot
+(`docs/design/60-agent-trading-default-agent`). It holds: a header with the
+bot's avatar and name, its recent chats from this page, and a close control, an empty state, a row of suggested-prompt chips derived from
 the current chart context ("Analyse this chart", "Draw demand and supply",
 "Candlestick patterns", "Read my drawings"), the message thread, and a composer.
 
@@ -3041,12 +3052,15 @@ Geometry is computed from real bars server-side, in
 `services/agent/chart_geometry.py`. The model narrates; it does not invent a
 price.
 
-The panel has a `ModelPicker` and shares its choice with `/agent` through
-`lib/agent/useModelChoice.ts`, remembered in this browser under
-`oa-agent-model`. With nothing chosen, or a remembered model that is no longer
-enabled, it sends no model and `resolve_model(None)` falls through to the
-`is_default` row, so changing the default changes which billing path an
-unpinned panel runs on, an API key or a ChatGPT plan.
+The panel's `ModelPicker` is `/agent`'s, engines included, and its model
+follows the same rules: a chat keeps the model it was asked on, and a new one
+runs on the bot's model, which for the built-in bot is the default. A chat
+opened here is stored as the built-in bot's chat (`surface` `chat`,
+`opened_on` `trading`): `/agent` lists it with a Trading tag and continues it
+there without the chart, and the prompt says so in one line. The request still
+says `surface: chart`, which is what offers the chart toolkit, and the chart
+context reaches every model kind as outside text, a `chart_context` tool
+result in the RIGHT NOW block (`prompts.chart_context_lines`).
 
 ### Orders on the panel
 
@@ -3079,9 +3093,10 @@ panel exactly as it reaches the chat page: only through the trading capability.
 `test/test_agent_chart_surface.py` pins that the order toolkit is offered on
 the chart with trading on, withheld with it off, and that every mutating order
 tool is in `requires_confirmation_tools` there. `AgentPanel.test.tsx` pins the
-request, the card and the refusal of an empty call. The panel also gets the
-skills, OpenScript and external data toolkits; it does not get `render_ui`, so
-the prompt tells it to answer general data in a short table or prose.
+request, the card and the refusal of an empty call. The panel gets every
+toolkit the chat gets (`tools.CHAT_SURFACES`), views and live cards included;
+`test/test_agent_trading_panel.py` fails when a chat toolkit is missing on the
+chart without a named reason in `tools.NOT_ON_CHART`.
 
 ## Bots
 

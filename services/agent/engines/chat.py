@@ -1,4 +1,5 @@
-"""Engine model rows, and the Agent chat turns that run on them.
+"""Engine model rows, and the chat turns that run on them: the Agent chat's and the
+trading panel's.
 
 An engine becomes a model through "Add as model" in the Engines section: an
 ``ag_provider_model`` row whose ``provider_kind`` is ``engine`` and whose
@@ -42,7 +43,7 @@ from services.agent.engines.spec import EngineSpec, UnknownEngine, get_spec
 from services.agent.engines.turn import TurnDocument, TurnImage, TurnRequest
 from services.agent.frames import COMPACTED_BY_ENGINE, ErrorKind
 from services.agent.safety import audit
-from services.agent.tools import ToolContext
+from services.agent.tools import CHAT_SURFACES, SURFACE_CHAT, ToolContext
 from utils import real_threading
 from utils.keyed_locks import KeyedLocks
 from utils.logging import get_logger
@@ -632,17 +633,17 @@ def check_turn(
 
     Args:
         row: The engine row the request resolved to.
-        surface: The request's surface.
+        surface: The request's surface: an engine answers ``chat`` and ``chart``.
         conversation_id: The existing conversation, or None for a new one.
         files: The message's accepted attachments.
 
     Raises:
-        EngineRefusal: 400 ``input`` for another surface or an attachment;
+        EngineRefusal: 400 ``input`` for the voice surface or an attachment;
             400 ``config`` for an engine that is off, missing, outdated or
             signed out; 409 for a conversation that runs on something else.
         SQLAlchemyError: A saved switch or pin could not be read.
     """
-    if surface != "chat":
+    if surface not in CHAT_SURFACES:
         raise EngineRefusal(CHAT_ONLY, kind=ErrorKind.INPUT)
     spec, target = _spec_of(row)
     refusal = turn_refusal(spec)
@@ -722,9 +723,10 @@ def system_prompt(*, tools: TurnTools | None = None) -> str:
 
     Args:
         tools: The turn's bridge and the sections that teach its tools; None
-            for a turn with no tools at all.
+            for a turn with no tools at all, which is a chat turn.
     """
     return prompts.build_engine_system_prompt(
+        surface=tools.surface if tools is not None else SURFACE_CHAT,
         override=agent_settings.get_system_prompt_override(),
         max_chars=builder.DEFAULT_MAX_PROMPT_CHARS,
         read_tools=tools is not None,
@@ -754,6 +756,7 @@ class TurnTools:
         toolkits: The toolkits the turn's bot may use, None for every one.
         switches: What the prompt says about the switches that keep an
             ability off.
+        surface: The turn's surface, ``chat`` or ``chart``.
     """
 
     bridge: bridge_host.BridgeSession
@@ -764,6 +767,7 @@ class TurnTools:
     web: bool = False
     toolkits: frozenset[str] | None = None
     switches: builder.SwitchesTold = builder.SwitchesTold(lines=(), orders_named=False)
+    surface: str = SURFACE_CHAT
 
 
 def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -> TurnTools:
@@ -819,6 +823,7 @@ def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -
         web=web,
         toolkits=context.toolkits,
         switches=told,
+        surface=context.surface,
     )
 
 
@@ -915,6 +920,7 @@ def claim(
     tools: TurnTools | None = None,
     model: str | None = None,
     files: Sequence[Attachment] = (),
+    context_lines: Sequence[str] = (),
     background: bool = False,
 ) -> engine_run.EngineRun:
     """Claim the turn, then pin the conversation to its engine under the claim.
@@ -922,6 +928,7 @@ def claim(
     ``model`` runs the turn on another model of the engine than the row's,
     the quick one. ``files`` are the message's accepted attachments: a text
     file's block joins the message and an image goes beside it.
+    ``context_lines`` join the message's RIGHT NOW block, as an API turn's do.
     ``background`` is a turn the server started on its own, which takes a
     background engine slot.
 
@@ -951,6 +958,7 @@ def claim(
             tools,
             model,
             files=files,
+            context_lines=context_lines,
             background=background,
         )
     except BaseException:
@@ -978,6 +986,7 @@ def _claim(
     *,
     compact: bool = False,
     files: Sequence[Attachment] = (),
+    context_lines: Sequence[str] = (),
     background: bool = False,
 ) -> tuple[engine_run.EngineRun, _SessionStore]:
     title = turn.spec.title
@@ -988,7 +997,9 @@ def _claim(
             message=""
             if compact
             else prompts.with_turn_context(
-                with_text_files(message, files), now=datetime.now(builder.IST)
+                with_text_files(message, files),
+                now=datetime.now(builder.IST),
+                extra_lines=context_lines,
             ),
             images=_images(files),
             documents=_documents(files),
@@ -1051,7 +1062,7 @@ def compact_now(
             engine slot is taken.
         SQLAlchemyError: The pin could not be read or written.
     """
-    turn = check_turn(row, surface="chat", conversation_id=conversation_id)
+    turn = check_turn(row, surface=SURFACE_CHAT, conversation_id=conversation_id)
     title = turn.spec.title
     if turn.session_id is None:
         raise EngineRefusal(
