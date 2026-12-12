@@ -57,6 +57,6 @@ Each `symbols` item requires `symbol` and `exchange`. Valid exchanges are `NFO`,
 }
 ```
 
-Individual items can fail while the batch response remains successful; inspect every item and the summary. Expired options are normalized to an expired-option Greeks response instead of failing the entire request.
+Individual items can fail while the batch response remains successful; inspect every item and the summary. A leg at or past its expiry cut-off does not fail the request: it answers as [OptionGreeks](optiongreeks.md) does, with its intrinsic value, `implied_volatility` null, every Greek null and a `note` saying its settlement price is fixed. A null is not a zero: leave such a leg out of a basket total.
 
 **Back to**: [API documentation](../README.md)

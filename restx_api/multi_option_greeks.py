@@ -71,6 +71,10 @@ class MultiOptionGreeks(Resource):
             ],
             "summary": {"total": 3, "success": 2, "failed": 1}
         }
+
+        A leg at or past its expiry cut-off counts as a success: it carries
+        intrinsic_value, its implied_volatility and every Greek are null, and
+        its note says why.
         """
         try:
             # Get request data

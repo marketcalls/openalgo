@@ -8,6 +8,34 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Option Greeks: the last hour before expiry is priced with the time really left
+
+- **IV and Greeks no longer read low near the cut-off.** On an expiry day the
+  server never priced an option with less than 0.0001 years, which is 52.56
+  minutes. Inside the last 52 minutes it kept using that figure, so a 15
+  percent option ten minutes from the cut-off read 6.54, and the option chain
+  page, which already used the real time, disagreed with it. The Greeks API,
+  the Greeks in the option chain API, the IV chart, GEX, IV Smile, Vol
+  Surface, Gamma Density and Strike Profile now use the time left. MCX, CDS
+  and crypto options are priced the same way, each to its own cut-off.
+- **After the cut-off a leg says what it is worth.** At and after 15:30 on
+  expiry day `/api/v1/optiongreeks` used to refuse with "Option has expired",
+  and `/api/v1/multioptiongreeks` returned an IV of 0 and Greeks of 0. Both
+  now answer a success with `intrinsic_value`, `implied_volatility` null,
+  every Greek null and a `note`: "Settlement price fixed at 15:30 IST on
+  29-Dec-2026: no time value is left to price, so implied volatility and
+  Greeks are not available". The agent's Greeks tool and the MCP tool carry
+  the same answer. **If your code adds Greeks across a basket, skip a leg
+  whose Greeks are null**: a null is not a zero.
+- **The cut-off stays 15:30 for NFO and BFO, index and stock.** From 7
+  December 2026 a stock option trades to 15:45 on its expiry day, but SEBI
+  circular HO/47/11/11(3)2025-MRD-POD2/I/23843/2026 (para 4.9.1) settles
+  expiring stock and index contracts alike on the VWAP of the last 30 minutes
+  of continuous cash trading, which ends at 15:30. After that the exercise is
+  decided and the option has no time value. A 15:45 cut-off would read every
+  stock IV low on expiry day, by 18 percent at 15:00 and 37 percent at 15:20.
+  A test now holds the cut-off at 15:30 on the server and in the browser.
+
 ### Agent: the trading panel is the OpenAlgo bot, with Claude Code and Codex
 
 - **One agent.** The agent panel beside the chart on /trading is now the

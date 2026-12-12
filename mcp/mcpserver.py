@@ -1495,6 +1495,8 @@ def get_option_greeks(
 
     Returns:
         JSON with greeks, implied_volatility, spot_price, strike, days_to_expiry.
+        At and after the expiry cut-off implied_volatility and every Greek are
+        null, intrinsic_value is given and note says why.
     """
     try:
         params: dict[str, Any] = {

@@ -761,7 +761,10 @@ class OptionsToolkit(OpenAlgoToolkit):
             ``spot_price`` (the forward the Greeks were priced off, not
             necessarily the spot LTP) and ``greeks`` holding ``delta``,
             ``gamma``, ``theta``, ``vega`` and ``rho``. ``theta`` is per day and
-            ``vega`` is per one point of implied volatility.
+            ``vega`` is per one point of implied volatility. At and after the
+            expiry cut-off ``implied_volatility`` and the Greeks are null,
+            ``intrinsic_value`` is given and ``note`` says why: report them as
+            not available, never as zero.
         """
         symbol = self._symbol_argument(symbol, "symbol")
         exchange = self._exchange_argument(exchange, OPTION_EXCHANGES)

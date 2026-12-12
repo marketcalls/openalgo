@@ -134,7 +134,9 @@ def test_gamma_flip_sits_between_put_and_call_concentrations(monkeypatch):
 
 def test_gamma_flip_reprices_with_the_time_really_left(monkeypatch):
     """Ten minutes from the cut-off the flip search gets ten minutes, the time the chain's IV was solved with."""
-    rows = [{"strike": 20000, "ce": _leg(1_000_000, gamma=0.001), "pe": _leg(1_000_000, gamma=0.001)}]
+    rows = [
+        {"strike": 20000, "ce": _leg(1_000_000, gamma=0.001), "pe": _leg(1_000_000, gamma=0.001)}
+    ]
     seen = []
 
     def record(legs, spot, low, high, points=sps.FLIP_GRID_POINTS):

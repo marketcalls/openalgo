@@ -32,6 +32,7 @@ from services.option_greeks_service import (
     DEFAULT_INTEREST_RATES,
     _resolve_forward_price,
     calculate_time_to_expiry,
+    get_exchange_expiry_time,
     get_underlying_exchange,
 )
 from utils.logging import get_logger
@@ -68,31 +69,22 @@ _MONTH_MAP = {
 }
 
 
-def _expiry_datetime(expiry_date: str, exchange: str) -> datetime:
+def _expiry_datetime(expiry_date: str, exchange: str, underlying: str) -> datetime:
     """
-    Build an expiry datetime from a DDMMMYY string and exchange.
-
-    Uses the same default expiry times as option_greeks_service.parse_option_symbol:
-    NFO/BFO 15:30, CDS 12:30, MCX 23:30.
+    Build an expiry datetime from a DDMMMYY string, exchange and underlying.
 
     Args:
         expiry_date: Expiry in DDMMMYY format (e.g. 30JAN26)
         exchange: Options exchange (NFO, BFO, CDS, MCX, ...)
+        underlying: Underlying symbol
 
     Returns:
-        Naive datetime at the exchange close (interpreted as IST downstream)
+        Naive datetime at the expiry cut-off (interpreted as IST downstream)
     """
     day = int(expiry_date[:2])
     month = _MONTH_MAP[expiry_date[2:5].upper()]
     year = 2000 + int(expiry_date[5:7])
-
-    ex = exchange.upper()
-    if ex == "MCX":
-        hour, minute = 23, 30
-    elif ex == "CDS":
-        hour, minute = 12, 30
-    else:  # NFO, BFO, crypto, equity
-        hour, minute = 15, 30
+    hour, minute = get_exchange_expiry_time(exchange.upper(), base_symbol=underlying.upper())
 
     return datetime(year, month, day, hour, minute)
 
@@ -190,7 +182,7 @@ def calculate_gamma_density(
             )
 
         # 2. Time to expiry
-        expiry_dt = _expiry_datetime(expiry_date, exchange)
+        expiry_dt = _expiry_datetime(expiry_date, exchange, underlying)
         t_years, dte_days = calculate_time_to_expiry(expiry_dt)
         t_intraday = min(t_years, _INTRADAY_T_YEARS) if t_years > 0 else _INTRADAY_T_YEARS
 

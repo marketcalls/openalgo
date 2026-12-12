@@ -85,7 +85,7 @@ API_KEY = "your_api_key_here"        # Replace with your actual API key
 - Test 7: MCX Option with Custom Expiry Time (GOLD at 17:00)
 - Test 8: Equity Option Greeks - RELIANCE (NFO)
 - Test 9: Error - Invalid Symbol Format
-- Test 10: Error - Expired Option
+- Test 10: An option past its expiry cut-off
 - Test 11: Compare Call vs Put Greeks (Same Strike)
 
 ## Expected Output
@@ -134,12 +134,20 @@ API_KEY = "your_api_key_here"        # Replace with your actual API key
 }
 ```
 
-### Error Response (Expired Option)
+### Response past the expiry cut-off
+
+A success, while the broker still quotes the contract. Once it no longer
+does, the request fails on the quote instead.
 
 ```json
 {
-  "status": "error",
-  "message": "Option has expired on 28-Oct-2024"
+  "status": "success",
+  "symbol": "NIFTY28OCT2424000CE",
+  "days_to_expiry": 0,
+  "intrinsic_value": 152.4,
+  "implied_volatility": null,
+  "greeks": {"delta": null, "gamma": null, "theta": null, "vega": null, "rho": null},
+  "note": "Settlement price fixed at 15:30 IST on 28-Oct-2024: no time value is left to price, so implied volatility and Greeks are not available"
 }
 ```
 
@@ -204,18 +212,23 @@ python -c "import mibian; print('mibian installed')"
 - Correct: `NIFTY28NOV2424000CE`
 - Wrong: `NIFTY24000CE`, `NIFTY-28NOV24-24000-CE`
 
-### Option Expired Error
+### No implied volatility or Greeks
 
 ```json
 {
-  "status": "error",
-  "message": "Option has expired on 28-Oct-2024"
+  "status": "success",
+  "symbol": "NIFTY28OCT2424000CE",
+  "days_to_expiry": 0,
+  "intrinsic_value": 152.4,
+  "implied_volatility": null,
+  "greeks": {"delta": null, "gamma": null, "theta": null, "vega": null, "rho": null},
+  "note": "Settlement price fixed at 15:30 IST on 28-Oct-2024: no time value is left to price, so implied volatility and Greeks are not available"
 }
 ```
 
 **Solution**:
+- The contract is at or past its expiry cut-off, so there is nothing to solve
 - Update test file with current or future expiry dates
-- Check contract expiry calendar
 - Use current month or next month contracts
 
 ### Underlying Price Not Available

@@ -908,7 +908,13 @@ the `opengreeks.black76` `*_array` batch functions, rather than calling
 `calculate_greeks` per leg. Use it for anything chain-wide. `get_exchange_expiry_time`
 and `get_expiry_datetime` are the single source of truth for expiry cut-off times
 (NFO and BFO 15:30, CDS 12:30, MCX 23:30) — read them instead of re-deriving the
-policy, so time to expiry stays consistent across services.
+policy, so time to expiry stays consistent across services. The NFO and BFO
+cut-off is when an expiring contract's settlement price is fixed, not when it
+stops trading: a stock option trades to 15:45 on its expiry day and still has
+no time value after 15:30. `calculate_time_to_expiry` returns the real time
+left, with no minimum, and zero at and after the cut-off, where
+`calculate_greeks` answers the leg's intrinsic value with `implied_volatility`
+and every Greek `None`.
 
 The following public-named functions are implementation helpers, not stable
 feature contracts: `import_broker_module`, `import_broker_gtt_module`,

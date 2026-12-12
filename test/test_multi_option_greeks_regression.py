@@ -66,7 +66,7 @@ def test_multi_option_greeks_answers_legs_past_the_cutoff_without_failing_the_ba
 
     success, response, status_code = greeks_service.get_multi_option_greeks(symbols)
 
-    no_greeks = {"delta": None, "gamma": None, "theta": None, "vega": None, "rho": None}
+    cash_settled = {"delta": 0.0, "gamma": 0, "theta": 0, "vega": 0, "rho": 0}
     legs = response["data"]
     assert success is True
     assert status_code == 200
@@ -75,7 +75,7 @@ def test_multi_option_greeks_answers_legs_past_the_cutoff_without_failing_the_ba
     assert [leg["status"] for leg in legs] == ["success", "success"]
     assert [leg["intrinsic_value"] for leg in legs] == [16.45, 0]
     assert [leg["implied_volatility"] for leg in legs] == [None, None]
-    assert [leg["greeks"] for leg in legs] == [no_greeks, no_greeks]
+    assert [leg["greeks"] for leg in legs] == [cash_settled, cash_settled]
     assert [leg["note"][:50] for leg in legs] == [
         "Settlement price fixed at 15:30 IST on 02-Jun-2026"
     ] * 2

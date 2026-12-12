@@ -77,6 +77,11 @@ class OptionGreeks(Resource):
                 "rho": 0.001234
             }
         }
+
+        At and after the expiry cut-off (15:30 for NFO and BFO, when the
+        settlement price is fixed) the response is still a success: it carries
+        intrinsic_value, implied_volatility and every Greek are null, and note
+        says why.
         """
         try:
             # Get request data

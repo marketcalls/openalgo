@@ -1,6 +1,6 @@
-"""On an expiry day the Greeks price with the time really left, to a 15:30 cut-off.
+"""On an expiry day the Greeks price with the time really left, to the settlement cut-off.
 
-Two things are held here.
+Three things are held here.
 
 The time left is the real time. A floor of 0.0001 years (52.56 minutes) once
 stood in for it, so a 15 percent option ten minutes from the cut-off read 6.54.
@@ -9,10 +9,15 @@ The cut-off of an NFO or BFO series is 15:30 for an index and for a stock. SEBI
 circular HO/47/11/11(3)2025-MRD-POD2/I/23843/2026 of 15 October 2026 lets a
 stock contract trade to 15:45 on its expiry day (para 4.2.5) but settles it, as
 it settles an index contract, on the VWAP of the last 30 minutes of continuous
-cash trading, which ends at 15:30 (para 4.9.1). After 15:30 its exercise is
-decided and it has no time value, so the answer is its intrinsic value with no
-implied volatility and no Greeks. A 15:45 cut-off would read every stock IV low
-on expiry day, by 37 percent at 15:20.
+cash trading, which ends at 15:30 (para 4.9.1). A 15:45 cut-off would read
+every stock IV low on expiry day, by 37 percent at 15:20. A crypto option on
+Delta Exchange India settles at 17:30 IST, and an XAUT one at 21:30.
+
+At and after the cut-off a leg has no time value and no implied volatility. A
+stock option is settled by delivery, so in the money it is a position in the
+share with a delta of 1 or -1, which is what a trader holds between 15:30 and
+15:45. An index, currency or crypto option is a fixed amount of cash by then
+and its delta is 0.
 
 Reference prices come from the Black-76 formula written out below with
 math.erfc, never from opengreeks, which is the code under test.
@@ -39,7 +44,7 @@ from services.iv_chart_service import calculate_time_to_expiry_at  # noqa: E402
 IST = ZoneInfo("Asia/Kolkata")
 MINUTES_PER_YEAR = 365 * 24 * 60
 TEN_MINUTES_IN_DAYS = 0.0069
-GREEK_NAMES = ("delta", "gamma", "theta", "vega", "rho")
+NO_SENSITIVITY = {"gamma": 0, "theta": 0, "vega": 0, "rho": 0}
 
 
 def _normal_cdf(x):
@@ -73,6 +78,21 @@ def _at(monkeypatch, moment):
 
 def _ist(day, hour, minute, month=12):
     return datetime(2026, month, day, hour, minute, tzinfo=IST)
+
+
+def _settled(monkeypatch, symbol, exchange, spot, moment):
+    """The single-leg answer for a leg quoted at 10.4, the clock at ``moment``."""
+    _at(monkeypatch, moment)
+    ok, response, status = greeks_service.calculate_greeks(
+        option_symbol=symbol,
+        exchange=exchange,
+        spot_price=spot,
+        option_price=10.4,
+        interest_rate=0.0,
+    )
+    assert ok and status == 200
+    assert response["status"] == "success"
+    return response
 
 
 def test_the_reference_formula_matches_hand_arithmetic():
@@ -136,34 +156,158 @@ def test_time_value_cutoff_is_1530_for_index_and_stock_series(symbol, exchange, 
 
 
 @pytest.mark.parametrize(
-    ("symbol", "forward", "moment"),
+    ("symbol", "exchange", "underlying", "expiry_code", "cutoff"),
     [
-        ("RELIANCE29DEC261300CE", 1310.0, _ist(29, 15, 30)),
-        ("RELIANCE29DEC261300CE", 1310.0, _ist(29, 15, 35)),
-        ("NIFTY29DEC2624000CE", 24010.0, _ist(29, 15, 30)),
+        ("CRUDEOIL17DEC266000CE", "MCX", "CRUDEOIL", "17DEC26", (23, 30)),
+        ("USDINR29DEC2690CE", "CDS", "USDINR", "29DEC26", (12, 30)),
+        ("BTC25DEC26100000CE", "CRYPTO", "BTC", "25DEC26", (17, 30)),
+        ("ETH25DEC264000PE", "CRYPTO", "ETH", "25DEC26", (17, 30)),
+        ("XAUT18DEC263780CE", "CRYPTO", "XAUT", "18DEC26", (21, 30)),
     ],
 )
-def test_at_and_after_the_cutoff_a_leg_answers_intrinsic_value_and_no_greeks(
-    monkeypatch, symbol, forward, moment
-):
-    _at(monkeypatch, moment)
+def test_cutoff_of_the_other_exchanges(symbol, exchange, underlying, expiry_code, cutoff):
+    """The single-leg route and the option chain take one cut-off for a contract."""
+    _, expiry, _, _ = greeks_service.parse_option_symbol(symbol, exchange)
+    assert (expiry.day, expiry.hour, expiry.minute) == (int(expiry_code[:2]), *cutoff)
 
-    ok, response, status = greeks_service.calculate_greeks(
-        option_symbol=symbol,
-        exchange="NFO",
-        spot_price=forward,
-        option_price=10.4,
-        interest_rate=0.0,
+    chain_expiry = greeks_service.get_expiry_datetime(expiry_code, exchange, base_symbol=underlying)
+    assert (chain_expiry.day, chain_expiry.hour, chain_expiry.minute) == (
+        int(expiry_code[:2]),
+        *cutoff,
     )
 
-    assert ok and status == 200
-    assert response["status"] == "success"
+
+@pytest.mark.parametrize(
+    ("symbol", "spot", "moment", "intrinsic", "delta"),
+    [
+        pytest.param("RELIANCE29DEC261300CE", 1310.0, _ist(29, 15, 35), 10.0, 1.0, id="call-in"),
+        pytest.param("RELIANCE29DEC261300PE", 1290.0, _ist(29, 15, 35), 10.0, -1.0, id="put-in"),
+        pytest.param("RELIANCE29DEC261300CE", 1290.0, _ist(29, 15, 35), 0, 0.0, id="call-out"),
+        pytest.param("RELIANCE29DEC261300PE", 1310.0, _ist(29, 15, 35), 0, 0.0, id="put-out"),
+        pytest.param("RELIANCE29DEC261300CE", 1300.0, _ist(29, 15, 35), 0, 0.0, id="call-at"),
+        pytest.param("RELIANCE29DEC261300CE", 1310.0, _ist(29, 15, 30), 10.0, 1.0, id="at-1530"),
+    ],
+)
+def test_a_stock_leg_after_the_cutoff_is_its_delivery(
+    monkeypatch, symbol, spot, moment, intrinsic, delta
+):
+    """Between 15:30 and 15:45 an in-the-money stock leg is the share it will be exercised into."""
+    response = _settled(monkeypatch, symbol, "NFO", spot, moment)
+
     assert response["days_to_expiry"] == 0
+    assert response["intrinsic_value"] == intrinsic
+    assert response["implied_volatility"] is None
+    assert response["greeks"] == {"delta": delta, **NO_SENSITIVITY}
+    assert response["note"].startswith("Settlement price fixed at 15:30 IST on 29-Dec-2026")
+    assert "exercised into its underlying" in response["note"]
+    assert "judged against spot_price" in response["note"]
+    assert "expired" not in response["note"].lower()
+
+
+@pytest.mark.parametrize(
+    ("symbol", "exchange", "spot", "moment"),
+    [
+        pytest.param("NIFTY29DEC2624000CE", "NFO", 24010.0, _ist(29, 15, 35), id="index-call"),
+        pytest.param("NIFTY29DEC2624000PE", "NFO", 23990.0, _ist(29, 15, 35), id="index-put"),
+        pytest.param("SENSEX31DEC2680000CE", "BFO", 80010.0, _ist(31, 15, 35), id="bse-index"),
+        pytest.param("USDINR29DEC2690CE", "CDS", 100.0, _ist(29, 12, 35), id="currency"),
+        pytest.param("BTC25DEC26100000CE", "CRYPTO", 100010.0, _ist(25, 17, 35), id="crypto"),
+        pytest.param("MCXBULLDEX17DEC2620000CE", "MCX", 20010.0, _ist(17, 23, 35), id="mcx-index"),
+    ],
+)
+def test_a_cash_settled_leg_in_the_money_has_no_delta_after_the_cutoff(
+    monkeypatch, symbol, exchange, spot, moment
+):
+    """Its payoff is a fixed amount of cash, so a hedge against it would be a new position."""
+    response = _settled(monkeypatch, symbol, exchange, spot, moment)
+
     assert response["intrinsic_value"] == 10.0
     assert response["implied_volatility"] is None
-    assert [response["greeks"][name] for name in GREEK_NAMES] == [None] * len(GREEK_NAMES)
-    assert response["note"].startswith("Settlement price fixed at 15:30 IST on 29-Dec-2026")
-    assert "expired" not in response["note"].lower()
+    assert response["greeks"] == {"delta": 0.0, **NO_SENSITIVITY}
+    assert "settles in cash" in response["note"]
+
+
+@pytest.mark.parametrize(
+    ("symbol", "exchange", "spot", "moment", "delta"),
+    [
+        pytest.param("RELIANCE31DEC261300PE", "BFO", 1290.0, _ist(31, 15, 35), -1.0, id="bfo"),
+        pytest.param("CRUDEOIL17DEC266000CE", "MCX", 6010.0, _ist(17, 23, 35), 1.0, id="mcx"),
+    ],
+)
+def test_a_delivered_leg_on_another_exchange_has_the_same_delta(
+    monkeypatch, symbol, exchange, spot, moment, delta
+):
+    """A BFO stock option is delivered like an NFO one, and an MCX option becomes its future."""
+    response = _settled(monkeypatch, symbol, exchange, spot, moment)
+
+    assert response["greeks"] == {"delta": delta, **NO_SENSITIVITY}
+
+
+@pytest.mark.parametrize(
+    ("underlying", "exchange", "delivers"),
+    [
+        ("RELIANCE", "NFO", True),
+        ("RELIANCE", "BFO", True),
+        ("CRUDEOIL", "MCX", True),
+        ("NIFTY", "NFO", False),
+        ("NIFTYFPI", "NFO", False),
+        ("SENSEX", "BFO", False),
+        ("MCXBULLDEX", "MCX", False),
+        ("USDINR", "CDS", False),
+        ("USDINR", "BCD", False),
+        ("BTC", "CRYPTO", False),
+        ("RELIANCE", "NCO", False),
+    ],
+)
+def test_only_stock_and_commodity_options_are_settled_by_delivery(underlying, exchange, delivers):
+    assert greeks_service.exercise_delivers_underlying(underlying, exchange) is delivers
+
+
+def test_multi_leg_answer_after_the_cutoff_matches_the_single_leg_one(monkeypatch):
+    """Position delta at 15:35 on a stock expiry day counts the two legs that will be delivered."""
+    _at(monkeypatch, _ist(29, 15, 35))
+    monkeypatch.setattr(greeks_service, "_resolve_forward_price", lambda *a, **k: None)
+    monkeypatch.setattr(
+        "services.quotes_service.get_quotes",
+        lambda symbol, exchange, api_key=None: (
+            True,
+            {"status": "success", "data": {"ltp": 1310.0}},
+            200,
+        ),
+    )
+    monkeypatch.setattr(
+        "services.quotes_service.get_multiquotes",
+        lambda symbols, api_key=None: (
+            True,
+            {
+                "status": "success",
+                "results": [
+                    {"symbol": item["symbol"], "exchange": item["exchange"], "data": {"ltp": 10.4}}
+                    for item in symbols
+                ],
+            },
+            200,
+        ),
+    )
+
+    ok, response, status = greeks_service.get_multi_option_greeks(
+        [
+            {"symbol": "RELIANCE29DEC261300CE", "exchange": "NFO"},
+            {"symbol": "RELIANCE29DEC261320PE", "exchange": "NFO"},
+            {"symbol": "RELIANCE29DEC261320CE", "exchange": "NFO"},
+        ]
+    )
+
+    legs = response["data"]
+    assert ok and status == 200
+    assert response["summary"] == {"total": 3, "success": 3, "failed": 0}
+    assert [leg["intrinsic_value"] for leg in legs] == [10.0, 10.0, 0]
+    assert [leg["implied_volatility"] for leg in legs] == [None, None, None]
+    assert [leg["greeks"] for leg in legs] == [
+        {"delta": 1.0, **NO_SENSITIVITY},
+        {"delta": -1.0, **NO_SENSITIVITY},
+        {"delta": 0.0, **NO_SENSITIVITY},
+    ]
 
 
 def test_one_minute_before_the_cutoff_the_leg_still_has_greeks(monkeypatch):
@@ -231,33 +375,173 @@ def test_other_exchanges_price_with_the_time_left_to_their_own_cutoff(
     assert response["implied_volatility"] is None
 
 
+@pytest.mark.parametrize(
+    ("symbol", "forward", "day", "alive_at", "minutes_left", "days", "settled_at", "cutoff"),
+    [
+        pytest.param(
+            "BTC25DEC26100000CE", 100000.0, 25, (16, 0), 90, 0.0625, (17, 35), "17:30", id="btc"
+        ),
+        pytest.param(
+            "XAUT18DEC263780CE", 3780.0, 18, (18, 0), 210, 0.1458, (21, 35), "21:30", id="xaut"
+        ),
+    ],
+)
+def test_a_crypto_option_keeps_its_time_value_to_its_own_settlement(
+    monkeypatch, symbol, forward, day, alive_at, minutes_left, days, settled_at, cutoff
+):
+    """At 16:00 IST a BTC option has 90 minutes left, where a 15:30 cut-off called it expired."""
+    _at(monkeypatch, _ist(day, *alive_at))
+    ok, response, _ = greeks_service.calculate_greeks(
+        option_symbol=symbol,
+        exchange="CRYPTO",
+        spot_price=forward,
+        option_price=_black76_call(forward, forward, minutes_left, 0.60),
+        interest_rate=0.0,
+    )
+    assert ok
+    assert response["days_to_expiry"] == days
+    assert response["implied_volatility"] == pytest.approx(60.0, abs=0.01)
+    assert response["greeks"]["delta"] == pytest.approx(0.5, abs=0.005)
+
+    response = _settled(monkeypatch, symbol, "CRYPTO", forward + 10.0, _ist(day, *settled_at))
+    assert response["intrinsic_value"] == 10.0
+    assert response["implied_volatility"] is None
+    assert response["greeks"] == {"delta": 0.0, **NO_SENSITIVITY}
+    assert response["note"].startswith(f"Settlement price fixed at {cutoff} IST on {day}-Dec-2026")
+
+
 def test_option_chain_greeks_use_the_same_ten_minutes(monkeypatch):
     _at(monkeypatch, _ist(29, 15, 20))
+    call = {"ltp": _black76_call(24000.0, 24000.0, 10, 0.15)}
+
+    option_chain_service._attach_chain_greeks(
+        [{"strike": 24000.0, "ce": call, "pe": None}],
+        greeks_service.get_expiry_datetime("29DEC26", "NFO"),
+        24000.0,
+        0.0,
+        delivers_underlying=False,
+    )
+
+    assert call["implied_volatility"] == pytest.approx(15.0, abs=0.01)
+    assert call["gamma"] == pytest.approx(0.025406, abs=1e-6)
+
+
+@pytest.mark.parametrize(
+    ("delivers_underlying", "deltas"),
+    [
+        pytest.param(True, [1.0, 0.0, 0.0, -1.0], id="stock"),
+        pytest.param(False, [0.0, 0.0, 0.0, 0.0], id="index"),
+    ],
+)
+def test_option_chain_carries_the_settled_greeks_after_the_cutoff(
+    monkeypatch, delivers_underlying, deltas
+):
+    """The browser shows the chain's Greeks after the cut-off, so the chain gives the same answer."""
+    _at(monkeypatch, _ist(29, 15, 35))
     chain = [
-        {
-            "strike": 24000.0,
-            "ce": {"ltp": _black76_call(24000.0, 24000.0, 10, 0.15)},
-            "pe": None,
-        }
+        {"strike": 1300.0, "ce": {"ltp": 10.4}, "pe": {"ltp": 0.05}},
+        {"strike": 1320.0, "ce": {"ltp": 0.05}, "pe": None},
+        {"strike": 1320.0, "ce": None, "pe": {"ltp": 10.4}},
     ]
 
     option_chain_service._attach_chain_greeks(
-        chain, greeks_service.get_expiry_datetime("29DEC26", "NFO"), 24000.0, 0.0
+        chain,
+        greeks_service.get_expiry_datetime("29DEC26", "NFO"),
+        1310.0,
+        0.0,
+        delivers_underlying=delivers_underlying,
     )
 
-    assert chain[0]["ce"]["implied_volatility"] == pytest.approx(15.0, abs=0.01)
-    assert chain[0]["ce"]["gamma"] == pytest.approx(0.025406, abs=1e-6)
+    legs = [chain[0]["ce"], chain[0]["pe"], chain[1]["ce"], chain[2]["pe"]]
+    assert [leg["delta"] for leg in legs] == deltas
+    for leg in legs:
+        assert (leg["gamma"], leg["theta"], leg["vega"]) == (0, 0, 0)
+        assert "implied_volatility" not in leg
 
 
-def test_option_chain_leaves_greeks_off_after_the_cutoff(monkeypatch):
+def _chain_symbols(base, expiry, strikes_with_labels, exchange):
+    leg = {"exists": True, "label": "ATM", "lotsize": 1, "tick_size": 0.05}
+    return [
+        {
+            "strike": item["strike"],
+            "ce": {**leg, "symbol": f"{base}{expiry}{int(item['strike'])}CE"},
+            "pe": {**leg, "symbol": f"{base}{expiry}{int(item['strike'])}PE"},
+        }
+        for item in strikes_with_labels
+    ]
+
+
+@pytest.mark.parametrize(
+    ("underlying", "exchange", "spot", "strikes", "deltas"),
+    [
+        pytest.param(
+            "RELIANCE",
+            "NSE",
+            1305.0,
+            [1280.0, 1300.0, 1320.0],
+            [(1.0, 0.0), (0.0, -1.0)],
+            id="stock",
+        ),
+        pytest.param(
+            "NIFTY",
+            "NSE_INDEX",
+            24010.0,
+            [23950.0, 24000.0, 24050.0],
+            [(0.0, 0.0), (0.0, 0.0)],
+            id="index",
+        ),
+    ],
+)
+def test_option_chain_api_after_the_cutoff_tells_a_stock_series_from_an_index_one(
+    monkeypatch, underlying, exchange, spot, strikes, deltas
+):
+    """With no option quotes the chain's forward is the underlying price, which decides moneyness."""
     _at(monkeypatch, _ist(29, 15, 35))
-    chain = [{"strike": 1300.0, "ce": {"ltp": 10.4}, "pe": None}]
+    oc = option_chain_service
+    monkeypatch.setattr(oc, "get_quotes", lambda **k: (True, {"data": {"ltp": spot}}, 200))
+    monkeypatch.setattr(oc, "get_available_strikes", lambda *a: strikes)
+    monkeypatch.setattr(oc, "get_option_symbols_for_chain", _chain_symbols)
+    monkeypatch.setattr(oc, "get_auth_token_broker", lambda *a, **k: (None, None, None))
+    monkeypatch.setattr(oc, "get_multiquotes", lambda **k: (True, {"results": []}, 200))
 
-    option_chain_service._attach_chain_greeks(
-        chain, greeks_service.get_expiry_datetime("29DEC26", "NFO"), 1310.0, 0.0
+    ok, body, status = oc.get_option_chain(
+        underlying, exchange, "29DEC26", 1, "key", with_greeks=True
     )
 
-    assert chain[0]["ce"] == {"ltp": 10.4}
+    assert ok and status == 200
+    assert body["expiry_ts"] == int(_ist(29, 15, 30).timestamp())
+    below, above = (row for row in body["chain"] if row["strike"] != strikes[1])
+    assert [(row["ce"]["delta"], row["pe"]["delta"]) for row in (below, above)] == deltas
+    assert "implied_volatility" not in below["ce"]
+
+
+def test_xaut_option_chain_at_1800_still_has_implied_volatility(monkeypatch):
+    """XAUT settles at 21:30 IST, four hours after BTC and ETH, so its chain is alive at 18:00."""
+    _at(monkeypatch, _ist(18, 18, 0))
+    premium = _black76_call(3780.0, 3780.0, 210, 0.60)
+
+    class BrokerData:
+        def __init__(self, auth):
+            pass
+
+        def get_quotes(self, symbol, exchange):
+            return {"ltp": 3780.0 if symbol == "XAUTUSDFUT" else premium}
+
+    oc = option_chain_service
+    monkeypatch.setattr(oc, "fno_search_symbols", lambda **k: [{"symbol": "XAUTUSDFUT"}])
+    monkeypatch.setattr(oc, "get_auth_token_broker", lambda *a, **k: ("token", None, "delta"))
+    monkeypatch.setattr(
+        oc, "import_broker_module", lambda broker: type("Module", (), {"BrokerData": BrokerData})
+    )
+    monkeypatch.setattr(oc, "get_available_strikes", lambda *a: [3760.0, 3780.0, 3800.0])
+    monkeypatch.setattr(oc, "get_option_symbols_for_chain", _chain_symbols)
+
+    ok, body, status = oc.get_option_chain("XAUT", "CRYPTO", "18DEC26", 0, "key", with_greeks=True)
+
+    assert ok and status == 200
+    assert body["expiry_ts"] == int(_ist(18, 21, 30).timestamp())
+    (at_the_money,) = (row for row in body["chain"] if row["strike"] == 3780.0)
+    assert at_the_money["ce"]["implied_volatility"] == pytest.approx(60.0, abs=0.01)
 
 
 def test_iv_chart_candle_ten_minutes_out_has_ten_minutes():
