@@ -42,7 +42,7 @@ import {
 import { reachedLimit, useChatTitle, useRoutineRuns } from '@/lib/agent/routines'
 import { cn } from '@/lib/utils'
 import { CopyButton } from '../config/CopyButton'
-import { DeleteAutomationDialog, GroupHeading, StatusMark } from './parts'
+import { DeleteAutomationDialog, GroupHeading, QueuedLine, StatusMark } from './parts'
 
 const RUNS_SHOWN = 10
 const DEFAULT_TIME_LIMIT = 60
@@ -99,6 +99,7 @@ export function AutomationPanel(props: AutomationPanelProps) {
           <Badge variant="outline">{KIND_WORD[routine.kind]}</Badge>
           {placesOrders(routine) ? <Badge variant="outline">Places orders</Badge> : null}
         </div>
+        <QueuedLine routine={routine} className="text-sm" />
         {routine.delivery_error ? (
           <p className="text-sm text-destructive">
             A result could not be sent on ({routine.delivery_error}). Its run still counts as done;

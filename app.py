@@ -997,6 +997,7 @@ def setup_environment(app):
 
             try:
                 from blueprints.agent import (
+                    background_engine,
                     start_channel_resume,
                     start_channel_turn,
                     start_unattended_turn,
@@ -1004,7 +1005,7 @@ def setup_environment(app):
                 from services.agent import chat_bridge
                 from services.agent import clock as agent_clock
 
-                agent_clock.start(app, start_unattended_turn)
+                agent_clock.start(app, start_unattended_turn, background_engine)
                 chat_bridge.connect(app, start_channel_turn, start_channel_resume)
             except Exception:
                 logger.exception("Could not start the agent clock")

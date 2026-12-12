@@ -252,6 +252,8 @@ jobs:
             test/test_agent_routine_automations.py \
             test/test_agent_routine_kinds.py \
             test/test_agent_routine_keys.py \
+            test/test_agent_run_queue.py \
+            test/test_agent_run_queue_resources.py \
             test/test_apikey_session_identity.py \
             test/test_identity_from_request_guard.py \
             test/test_order_mode_fails_closed.py \
@@ -371,6 +373,7 @@ jobs:
             test/test_sqlite_lock_cooperative.py \
             test/test_agent_stream_eventlet.py \
             test/test_agent_engines_eventlet.py \
+            test/test_agent_run_queue_eventlet.py \
             test/test_telegram_startup.py \
             test/test_telegram_startup_isolation.py \
             test/test_gthread_deploy_eventlet.py \
@@ -605,6 +608,9 @@ jobs:
           test/test_agent_routine_automations.py
           test/test_agent_routine_kinds.py
           test/test_agent_routine_keys.py
+          test/test_agent_run_queue.py
+          test/test_agent_run_queue_resources.py
+          test/test_gthread_agent_run_queue.py
           -o addopts="" --timeout=120 -rs
 
   # Frontend linting
