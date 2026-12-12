@@ -449,7 +449,10 @@ export default function GEXDashboard() {
         tickangle: -45,
       },
       yaxis: {
-        title: { text: 'Net GEX (gamma x OI x lot)', font: { color: themeColors.text, size: 12 } },
+        title: {
+          text: 'Net GEX (gamma x open interest in units)',
+          font: { color: themeColors.text, size: 12 },
+        },
         tickfont: { color: themeColors.text, size: 10 },
         tickformat: ',',
         gridcolor: themeColors.grid,

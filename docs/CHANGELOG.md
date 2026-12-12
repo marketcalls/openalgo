@@ -1352,6 +1352,31 @@ changes in the app.
   it is quoted beside is put to the strikes around it; they confirm it, or
   leave it standing, unless most of them agree on another number.
 
+### GEX Dashboard: open interest is counted once, and gamma is priced off the forward
+
+- **Net GEX on NSE and BSE options was the lot size too large.** GEX is gamma
+  times the open interest in underlying units. NFO and BFO open interest
+  arrives in units already, and it was multiplied by the lot size again, so
+  every bar, row and total of the GEX Dashboard, and of the agent's gamma
+  exposure chart, read 75 times too large on NIFTY and by each contract's own
+  lot size elsewhere. They now read gamma times the open interest, so each
+  figure is smaller by the lot size.
+- **MCX is counted as before.** MCX open interest arrives in lots (a GOLDM
+  chain reads 391 with a lot of 10), so the lot size times the figure is its
+  open interest in units, which is what the page already used.
+- **Gamma is solved off the expiry's forward.** Each strike's IV and gamma
+  were solved with the underlying price as the Black-76 forward. An index
+  future trades above spot, so calls read too high a volatility, puts too low,
+  and the gamma of both was off. The dashboard now uses the forward the
+  chain's own calls and puts imply, checked the way the option chain's is
+  (above), and falls back to the underlying price only when the chain gives
+  none.
+- **The axis reads** `Net GEX (gamma x open interest in units)`.
+- **Not changed:** the open interest, lot size, PCR and OI walls the page
+  shows.
+- **Not checked:** what a CRYPTO open interest figure counts. It is read as
+  before, the lot size times the figure.
+
 ### Tools: Indian number and time formats on the options pages
 
 - **OI Tracker, OI Range, GEX Dashboard, Max Pain, IV Smile, Gamma Density,

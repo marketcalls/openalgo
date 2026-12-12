@@ -542,7 +542,7 @@ def specs() -> list[Spec]:
         ),
         Spec(
             "gex-counts-oi-once",
-            "The GEX Dashboard defines GEX as gamma x OI x lot, gamma times the open position in units; OI arrives in units, so multiplying it by the lot size again overstates every bar by the lot size.",
+            "The GEX Dashboard defines GEX as gamma times the open interest in units; NFO open interest arrives in units, so multiplying it by the lot size again overstates every bar by the lot size.",
             "unit-scale-confusion",
             check_gex_counts_oi_once,
         ),
