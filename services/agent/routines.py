@@ -48,7 +48,7 @@ from utils.logging import get_logger
 logger = get_logger(__name__)
 
 TOOLKIT = "routines"
-ORIGIN = "routine"
+ORIGIN = agent_db.ROUTINE_ORIGIN
 NAME_CHARS = 80
 TASK_CHARS = 2000
 SEARCH_WORDS_CHARS = 4000

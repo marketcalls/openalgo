@@ -537,7 +537,7 @@ def move_refusal(conversation_id: int, model_id: Any) -> EngineRefusal | None:
 
     A conversation that has had an engine turn stays on that engine, and one
     with API-model turns stays on the API models: neither can read the
-    other's session. A routine's report written into it is no turn.
+    other's session. A routine's report or a routine run's opener is no turn.
 
     Raises:
         EngineRefusal: ``model_id`` names an engine OpenAlgo does not know.

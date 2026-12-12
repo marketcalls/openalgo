@@ -7,7 +7,7 @@ import {
   grokSnapshot,
   modelRow,
 } from '@/test/engineFixtures'
-import { type EngineReadiness, turnRefusal } from './engines'
+import { type EngineReadiness, holdsTurns, turnRefusal } from './engines'
 
 const claudeRow = engineModelRow('claude_code', 'Claude Code', { id: 2 })
 
@@ -122,5 +122,31 @@ describe('turnRefusal', () => {
     expect(turnRefusal(stray, readiness([readyClaude()]))).toBe(
       'Retired: its default model does not name an engine OpenAlgo knows. Remove it from the model list and add the engine again from Agent settings.'
     )
+  })
+})
+
+describe('holdsTurns', () => {
+  const report = {
+    routineId: 3,
+    routine: 'Desk',
+    runId: 9,
+    runChat: 68,
+    at: '2026-12-11T03:50:00',
+    question: null,
+  }
+  const reported = { report, origin: null }
+  const opener = { report: null, origin: 'routine' as const }
+  const answer = { report: null, origin: null }
+
+  it('reads a chat of reports and run openers as one with no turn', () => {
+    expect(holdsTurns([])).toBe(false)
+    expect(holdsTurns([reported, reported])).toBe(false)
+    expect(holdsTurns([opener])).toBe(false)
+  })
+
+  it('reads an answer, or a message the trader typed, as a turn', () => {
+    expect(holdsTurns([opener, answer])).toBe(true)
+    expect(holdsTurns([reported, answer])).toBe(true)
+    expect(holdsTurns([{ report: null, origin: 'check_back' as const }])).toBe(true)
   })
 })

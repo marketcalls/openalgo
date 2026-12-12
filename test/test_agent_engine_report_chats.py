@@ -2,7 +2,8 @@
 
 A routine writes its report into the bot's chat outside any turn there, so the
 report decides nothing about what the chat runs on: with engines only and no
-default model, the bot's chat answers on the last pick and pins to it. Every
+default model, the bot's chat answers on the last pick and pins to it. A Code
+routine's run chat, which holds only the run's opener, is the same. Every
 kind of model reads the newest reports as information from the run, never as
 words it said: an API model, an engine's first turn, and an engine's resumed
 turn after a report written since. A chat with a real turn still refuses a
@@ -17,6 +18,7 @@ from __future__ import annotations
 import json
 from collections import OrderedDict
 from collections.abc import Iterator
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -35,7 +37,7 @@ from test_agent_engines_chat import ENGINES, USER, ask, parse, pin, send, turn_d
 import blueprints.agent as agent_routes
 from database import agent_db
 from limiter import limiter
-from services.agent import report_delivery, reports, routines
+from services.agent import report_delivery, reports, routine_jobs, routines
 from services.agent.engines import bridge_host, codex_stream, discovery
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import run as engine_run
@@ -109,6 +111,36 @@ def report(text: str, at: str = "09:20") -> int:
     assert chat is not None
     assert [row["content"] for row in agent_db.list_messages(chat)][-1] == text
     return chat
+
+
+def code_run_chat(printed: str) -> int:
+    """A Code routine of the built-in bot runs and prints ``printed``; its run's chat."""
+    source = f"print({printed!r})\n"
+    values = routines.checked(
+        {
+            "name": "Desk",
+            "task": "Print the close",
+            "kind": "code",
+            "code": source,
+            "confirm_code": source,
+            "schedule": routine_tests.WEEKDAYS_0920,
+        },
+        creating=True,
+        now_utc=routine_tests.NOW - timedelta(days=3),
+    )
+    routine, failure = agent_db.create_routine(USER, None, values)
+    assert routine is not None, failure
+    agent_db.db_session.query(agent_db.AgRoutine).filter_by(id=routine["id"]).update(
+        {"created_at": routine_tests.NOW - timedelta(days=3)}
+    )
+    agent_db.db_session.commit()
+    routines.run_due(routine_tests.Starter(), routine_tests.NOW)
+    (run,) = agent_db.routine_runs(int(routine["id"]), USER, limit=1) or []
+    chat = run["conversation_id"]
+    (opener,) = agent_db.list_messages(chat)
+    assert (opener["role"], opener["origin"]) == ("user", routines.ORIGIN)
+    assert printed in opener["content"]
+    return int(chat)
 
 
 def told_reports(chat: int) -> str:
@@ -202,6 +234,43 @@ def test_a_report_written_after_an_engine_turn_reaches_the_next_one(
     assert told_reports(chat) in system
     assert LATER in system and REPORT in system
     assert LATER not in message
+
+
+@pytest.mark.parametrize("kind", ENGINE_KINDS)
+def test_a_reply_in_a_code_routines_run_chat_answers_on_the_last_pick(
+    client: Any, engines: Any, kind: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(routine_jobs, "submit", lambda work, *args: work(*args))
+    row = engine_model(client, kind)
+    last_pick(row)
+    chat = code_run_chat("NIFTY closed above 24000")
+
+    status, _response, text = send(client, None, message="Why there?", conversation_id=chat)
+
+    assert status == 200, text
+    assert parse(text)[-1]["reason"] == "stop"
+    assert pin(chat).engine_kind == kind
+
+
+def test_an_ai_routines_run_chat_answered_on_api_models_still_refuses_an_engine(
+    client: Any, engines: Any
+) -> None:
+    row = engine_model(client, "claude_code")
+    last_pick(row)
+    created, failure = agent_db.create_conversation(USER, title="Desk run", kind="run")
+    assert created is not None, failure
+    chat = int(created["id"])
+    agent_db.add_message(
+        chat, "user", "[Routine] Desk. Check my positions.", origin=routines.ORIGIN
+    )
+    agent_db.add_message(chat, "assistant", "All flat.")
+
+    status, _response, text = send(client, None, message="And now?", conversation_id=chat)
+
+    assert status == 409
+    assert json.loads(text)["message"] == (
+        "This conversation runs on API models. Start a new conversation to use Claude Code."
+    )
 
 
 def test_an_api_model_answers_a_report_only_chat_and_reads_the_reports(

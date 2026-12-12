@@ -11,9 +11,10 @@ fix, live in [docs/releases](releases/).
 ### Agent: a routine's report never locks a chat out of Claude Code or Codex
 
 - **Reports are not turns.** A chat that holds only routine reports, such as
-  a bot's own chat or a routine's results chat, takes any model. With Claude
-  Code or Codex and no default model, it answers on the model you picked last,
-  and the model picker offers the engines there and names that model.
+  a bot's own chat or a routine's results chat, takes any model, and so does a
+  Code routine's run chat. With Claude Code or Codex and no default model, it
+  answers on the model you picked last, and the model picker offers the
+  engines there and names that model.
 - **Every model reads the reports.** Claude Code and Codex read the newest
   reports in the chat as information from the run, as an API model does,
   including a report written after their last answer.

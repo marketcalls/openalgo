@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
+from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from database import agent_db
@@ -63,9 +64,12 @@ def conversation_engine(conversation_id: int) -> EngineSession | None:
 def has_turns(conversation_id: int) -> bool:
     """Whether a model was asked or answered in ``conversation_id``.
 
-    A routine's report is the one message written outside a turn, as an answer
-    carrying its notice. The bot reads it as information from its run, so a
-    chat holding only reports has had no turn and takes any model.
+    Two messages are written outside any turn there: a routine's report, an
+    answer carrying its notice, and a routine run's opener, a question with the
+    routine's origin. The bot reads a report as information from its run, and
+    a Code routine's run chat holds only its opener, so a chat holding only
+    these has had no turn and takes any model. An AI routine's run answers its
+    opener, and that answer is a turn.
 
     Raises:
         SQLAlchemyError: The table could not be read.
@@ -73,7 +77,11 @@ def has_turns(conversation_id: int) -> bool:
     session = agent_db.db_session
     asked = (
         session.query(AgMessage.id)
-        .filter(AgMessage.conversation_id == conversation_id, AgMessage.role != "assistant")
+        .filter(
+            AgMessage.conversation_id == conversation_id,
+            AgMessage.role != "assistant",
+            or_(AgMessage.origin.is_(None), AgMessage.origin != agent_db.ROUTINE_ORIGIN),
+        )
         .first()
     )
     if asked is not None:

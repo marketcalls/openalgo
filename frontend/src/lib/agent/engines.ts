@@ -9,7 +9,7 @@
 
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
-import { type AgentModel, agentQueryKeys, listModels } from '@/api/agent'
+import { type AgentModel, agentQueryKeys, listModels, type MessageOrigin } from '@/api/agent'
 import {
   type EngineKind,
   type EngineSnapshot,
@@ -52,12 +52,14 @@ export function engineKindOf(model: ModelIdentity | null | undefined): string | 
 }
 
 /**
- * Whether a model was asked or answered in the thread. A routine's report is
- * written into a chat outside any turn there, so it is none, as the chat route
- * reads it.
+ * Whether a model was asked or answered in the thread, as the chat route reads
+ * it. A routine's report and a routine run's opener are written outside any
+ * turn there, so neither is one; an AI routine's run answers its opener.
  */
-export function holdsTurns(messages: readonly { report: AgentReport | null }[]): boolean {
-  return messages.some((message) => message.report === null)
+export function holdsTurns(
+  messages: readonly { report: AgentReport | null; origin: MessageOrigin | null }[]
+): boolean {
+  return messages.some((message) => message.report === null && message.origin !== 'routine')
 }
 
 export function conversationPin(
