@@ -893,7 +893,12 @@ class TestTheToolFactoryKeepsTheTurn:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         handed: list[ToolContext] = []
-        monkeypatch.setattr(builder, "run_toolkits", lambda asked, **_k: handed.append(asked) or [])
+
+        def run_toolkits(asked: ToolContext, **_k: Any) -> list[Any]:
+            handed.append(asked)
+            return []
+
+        monkeypatch.setattr(builder, "run_toolkits", run_toolkits)
         context = ToolContext(
             api_key="k",
             conversation_id=41,
