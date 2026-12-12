@@ -202,6 +202,26 @@
       "source": "atm_pair_unconfirmed"
     },
     {
+      "name": "the forward of an outvoted pair is the median of the strikes that agree",
+      "note": "24030, 24040 and 24300 are within 2% of each other and none is near the ATM pair's 25500: the middle one, not their mean of 24123.33",
+      "atm_strike": 24000,
+      "underlying_ltp": 24000,
+      "years_to_expiry": 0.02,
+      "pairs": [[23900, 330, 200], [23950, 290, 200], [24000, 1640, 140], [24050, 452, 202], [24100, 0, 204]],
+      "forward": 24040,
+      "source": "strikes_around_atm"
+    },
+    {
+      "name": "strikes that agree with the ATM pair confirm it, and its own number stays the forward",
+      "note": "the underlying reads 23000 and the five strikes say 24030, 24031, 24036.5, 24032 and 24033: the ATM pair's 24036.5, not the 24031.5 in the middle of the others",
+      "atm_strike": 24000,
+      "underlying_ltp": 23000,
+      "years_to_expiry": 0.02,
+      "pairs": [[23900, 250, 120], [23950, 231, 150], [24000, 226.5, 190], [24050, 212, 230], [24100, 203, 270]],
+      "forward": 24036.5,
+      "source": "atm_pair"
+    },
+    {
       "name": "the window is two strikes each side, however unevenly the strikes are spaced",
       "note": "the four strikes nearest the ATM strike by distance are all below it and say 24030; the two above it side with the ATM pair on 25320",
       "atm_strike": 24000,

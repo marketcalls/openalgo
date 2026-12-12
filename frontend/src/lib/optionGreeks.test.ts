@@ -519,7 +519,7 @@ describe('forwardFromParity', () => {
   })
 
   it('reads every shared case', () => {
-    expect(PARITY_VECTORS).toHaveLength(26)
+    expect(PARITY_VECTORS).toHaveLength(28)
     expect([...new Set(PARITY_VECTORS.map((vector) => vector.source))].sort()).toEqual([
       'atm_pair',
       'atm_pair_unconfirmed',

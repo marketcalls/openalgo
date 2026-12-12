@@ -48,7 +48,7 @@ def _expiry_in(years: float) -> datetime:
 
 
 def test_the_shared_cases_are_all_read():
-    assert len(VECTORS) == 26
+    assert len(VECTORS) == 28
     assert sorted({vector["source"] for vector in VECTORS}) == [
         "atm_pair",
         "atm_pair_unconfirmed",
@@ -109,6 +109,16 @@ def test_the_forward_alone_is_there_for_callers_with_no_use_for_its_source():
 
     assert _forward_from_chain(_rows(vector), 9250.0, 9237.0) == 9125.0
     assert _forward_from_chain(_rows(vector), 9250.0, 9237.0, _expiry_in(0.05)) == 9125.0
+
+
+def test_the_forward_alone_is_judged_by_the_expiry_it_is_given():
+    """Three stale strikes on 24687 around an ATM pair on 25320: carry a year out, outvoted with no expiry."""
+    vector = BY_NAME["stale strikes do not outvote an ATM pair a year of carry explains"]
+
+    assert (
+        _forward_from_chain(_rows(vector), 24000.0, 24000.0, expiry_dt=_expiry_in(1.0)) == 25320.0
+    )
+    assert _forward_from_chain(_rows(vector), 24000.0, 24000.0) == 24687.0
 
 
 def _lone_pair(forward: float) -> list[dict[str, Any]]:
@@ -216,12 +226,14 @@ def test_every_leg_keeps_its_volatility_when_the_atm_pair_is_bad():
         assert row["pe"]["implied_volatility"] == pytest.approx(15.0, abs=0.05)
 
 
-def _option_chain(monkeypatch: pytest.MonkeyPatch, vector: dict[str, Any], **asked: Any):
+def _option_chain(
+    monkeypatch: pytest.MonkeyPatch, vector: dict[str, Any], expiry: str = "28OCT25", **asked: Any
+):
     """get_option_chain over one shared case, with the symbol master and the broker faked."""
     ltps = {}
     for strike, call, put in vector["pairs"]:
-        ltps[f"NIFTY28OCT25{int(strike)}CE"] = call
-        ltps[f"NIFTY28OCT25{int(strike)}PE"] = put
+        ltps[f"NIFTY{expiry}{int(strike)}CE"] = call
+        ltps[f"NIFTY{expiry}{int(strike)}PE"] = put
 
     def chain_symbols(base, expiry, strikes_with_labels, exchange):
         leg = {"exists": True, "label": "", "lotsize": 75, "tick_size": 0.05}
@@ -252,7 +264,7 @@ def _option_chain(monkeypatch: pytest.MonkeyPatch, vector: dict[str, Any], **ask
         option_chain_service, "get_auth_token_broker", lambda *_, **__: (None, None, None)
     )
     monkeypatch.setattr(option_chain_service, "get_multiquotes", multiquotes)
-    return option_chain_service.get_option_chain("NIFTY", "NSE_INDEX", "28OCT25", 2, "key", **asked)
+    return option_chain_service.get_option_chain("NIFTY", "NSE_INDEX", expiry, 2, "key", **asked)
 
 
 def test_the_option_chain_response_says_which_forward_it_priced_off(monkeypatch):
@@ -264,6 +276,28 @@ def test_the_option_chain_response_says_which_forward_it_priced_off(monkeypatch)
     assert body["atm_strike"] == 24000.0
     assert body["forward_price"] == 24030.0
     assert body["forward_source"] == "strikes_around_atm"
+
+
+def test_the_option_chain_judges_carry_by_its_own_expiry(monkeypatch):
+    """25320 over a spot of 24000 is a year of carry on an expiry a year out, so it is confirmed."""
+    vector = BY_NAME["a year of carry on a lone ATM pair is not an error"]
+    a_year_out = _expiry_in(1.0).strftime("%d%b%y").upper()
+
+    ok, body, _status = _option_chain(monkeypatch, vector, expiry=a_year_out, with_greeks=True)
+
+    assert ok
+    assert body["forward_price"] == 25320.0
+    assert body["forward_source"] == "atm_pair"
+
+
+def test_an_expired_chain_allows_no_carry(monkeypatch):
+    vector = BY_NAME["a year of carry on a lone ATM pair is not an error"]
+
+    ok, body, _status = _option_chain(monkeypatch, vector, with_greeks=True)
+
+    assert ok
+    assert body["forward_price"] == 25320.0
+    assert body["forward_source"] == "atm_pair_unconfirmed"
 
 
 def test_the_option_chain_response_names_no_forward_source_without_greeks(monkeypatch):

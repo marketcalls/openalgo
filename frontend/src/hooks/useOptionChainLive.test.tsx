@@ -487,6 +487,29 @@ describe('mergeOptionChainMarketData', () => {
     expect(merged.forward_source).toBe('strikes_around_atm')
   })
 
+  it('judges carry by the time left to the expiry of the chain', () => {
+    // 24000 + 2044.2 - 724.2 is 25320, 5.5% over spot: a year of carry, or 5.5% unexplained.
+    const chain = [strike(24000, 2044.2, 724.2)]
+    const ticks = new Map([
+      ['CRYPTO:BTCUSD', { symbol: 'BTCUSD', exchange: 'CRYPTO', data: { ltp: 24000 } }],
+    ])
+    const expiring = (days: number) => ({
+      ...optionChainResponse(),
+      underlying_ltp: 24000,
+      atm_strike: 24000,
+      expiry_ts: Math.floor(Date.now() / 1000) + days * 86400,
+      chain,
+    })
+
+    const yearOut = mergeOptionChainMarketData(expiring(365), 'CRYPTO', ticks, 0)
+    const weekOut = mergeOptionChainMarketData(expiring(7), 'CRYPTO', ticks, 0)
+
+    expect(yearOut.forward_price).toBeCloseTo(25320, 8)
+    expect(yearOut.forward_source).toBe('atm_pair')
+    expect(weekOut.forward_price).toBeCloseTo(25320, 8)
+    expect(weekOut.forward_source).toBe('atm_pair_unconfirmed')
+  })
+
   it('keeps the server forward and its source until a tick arrives', () => {
     const polled = {
       ...optionChainResponse(),
