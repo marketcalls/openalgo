@@ -3975,7 +3975,8 @@ def get_conversation(conversation_id: int):
     """One conversation and its messages, oldest first.
 
     ``through`` names an older message to reach back to, as a search result
-    opens the chat on it.
+    opens the chat on it. ``has_turns`` tells whether a model was asked or
+    answered in it at all, past the newest messages sent.
     """
     username, row, error = _resolve_conversation(conversation_id)
     if error:
@@ -3993,7 +3994,11 @@ def get_conversation(conversation_id: int):
     )
     return _ok(
         {
-            "data": {**agent_db.conversation_to_dict(row, engine_kind), "running": running},
+            "data": {
+                **agent_db.conversation_to_dict(row, engine_kind),
+                "running": running,
+                "has_turns": agent_engines_db.has_turns(conversation_id),
+            },
             "messages": messages,
             "open_requests": agent_db.open_items_in(conversation_id, username),
         }
@@ -6835,6 +6840,8 @@ def _start_chat_turn(
     # are local counters, so the row it just created has to travel back in the
     # start frame. Without it an edit has nothing to name and fails silently.
     user_message_id = (stored_user or {}).get("id") or ""
+    if stored_user is not None and not opened_here:
+        _keep_own_model(turn_bot, conversation_id, username)
     if stored_user is not None and origin is None:
         inbox.trader_wrote(username, conversation_id)
 
@@ -6986,8 +6993,9 @@ def _then_notice(
 class _TurnBot:
     """The bot a chat turn runs as, and the model it runs on (None: the default).
 
-    ``own_model`` is the model a new chat keeps as its own: the one its first
-    request named, when that is not its bot's.
+    ``own_model`` is the model the chat keeps as its own: the one its first
+    request named, when that is not its bot's. A new chat opens with it, and a
+    stored chat keeps it once the turn is admitted (:func:`_keep_own_model`).
     """
 
     bot: bots.Bot
@@ -7186,8 +7194,6 @@ def _turn_bot(username: str, body: dict, surface: str):
     if own is not None:
         _remember_pick(own)
     own_model = own if own != bot.model_id else None
-    if conversation is not None and own_model is not None:
-        agent_db.set_conversation_model(int(conversation["id"]), username, own_model)
     return (
         _TurnBot(bot, asked, own_model, username=username, setup=setup, chart_away=away),
         None,
@@ -7195,18 +7201,27 @@ def _turn_bot(username: str, body: dict, surface: str):
 
 
 def _first_turn(conversation: Mapping[str, Any]) -> bool:
-    """Whether a stored chat with no model of its own runs on nothing yet, so the model
-    its next request names becomes its own, as a new chat's first request does."""
+    """Whether a stored chat with no model of its own has had no turn, so the model its
+    next request names becomes its own, as a new chat's first request does."""
     if conversation.get("model_id") is not None:
         return False
     conversation_id = int(conversation["id"])
     try:
-        return agent_engines_db.conversation_engine(
-            conversation_id
-        ) is None and not agent_engines_db.has_turns(conversation_id)
+        return not agent_engines_db.has_turns(conversation_id)
     except Exception:
         logger.exception("Could not read the turns of conversation %s", conversation_id)
         return False
+
+
+def _keep_own_model(turn_bot: _TurnBot, conversation_id: int, username: str) -> None:
+    """Keep the model an admitted first turn of a stored chat named as the chat's own.
+
+    Only once admitted: a refused turn, an engine failing its safety Test, for
+    one, leaves the chat on no model, so a later turn naming none does not
+    fail on it again.
+    """
+    if turn_bot.own_model is not None:
+        agent_db.set_conversation_model(conversation_id, username, turn_bot.own_model)
 
 
 def _setup_of(bot: bots.Bot, conversation: dict | None, asked: bool):
@@ -7699,6 +7714,8 @@ def _engine_chat_turn(
             run.abandon()
             _discard_empty_conversation(opened_here, conversation_id, username)
             return _error("OpenAlgo could not save your message. Try again.", 500)
+        if not opened_here:
+            _keep_own_model(ask.turn_bot, conversation_id, username)
         if ask.origin is None:
             inbox.trader_wrote(username, conversation_id)
         user_message_id = stored_user.get("id") or ""

@@ -184,6 +184,8 @@ export default function AgentChat() {
   const [chatModel, setChatModel] = useState<number | null>(null)
   /** True until a new chat's first turn; an opened chat never follows the last pick. */
   const [followsLastPick, setFollowsLastPick] = useState(true)
+  /** Whether the opened chat had a turn when it was read, counting messages older than those shown. */
+  const [hadTurns, setHadTurns] = useState(false)
   const [panel, setPanel] = useState<({ botId: number | null } & PanelView) | null>(null)
   const [memoryOf, setMemoryOf] = useState<MemoryBot | null>(null)
   const [creatingBot, setCreatingBot] = useState(false)
@@ -409,7 +411,10 @@ export default function AgentChat() {
 
   const totals = useMemo(() => sumUsage(messages.map((message) => message.usage)), [messages])
 
-  const pin = conversationPin(threadEngine, conversationId !== null && holdsTurns(messages))
+  const pin = conversationPin(
+    threadEngine,
+    conversationId !== null && (hadTurns || holdsTurns(messages))
+  )
   const viewHost = useMemo(() => ({ conversationId: conversationId ?? null }), [conversationId])
 
   const reading = useMemo(() => contextReading(messages), [messages])
@@ -596,7 +601,9 @@ export default function AgentChat() {
       setRouteError(null)
       setBotId(conversation.bot_id ?? null)
       setChatModel(conversation.model_id ?? null)
-      setFollowsLastPick(!holdsTurns(loaded))
+      const turned = conversation.has_turns === true || holdsTurns(loaded)
+      setHadTurns(turned)
+      setFollowsLastPick(!turned)
       setConversation(id, loaded)
       if (conversation.running) void followAnswer(id)
     },
@@ -680,6 +687,7 @@ export default function AgentChat() {
       setBotId(nextBot)
       setChatModel(null)
       setFollowsLastPick(true)
+      setHadTurns(false)
       reset()
     },
     [reset, setThreadEngine]

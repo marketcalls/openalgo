@@ -35,7 +35,7 @@ from agent_engines_harness import (
 from test_agent_engines_chat import ENGINES, USER, ask, parse, pin, send, turn_dumps
 
 import blueprints.agent as agent_routes
-from database import agent_db
+from database import agent_db, agent_engines_db
 from limiter import limiter
 from services.agent import report_delivery, reports, routine_jobs, routines
 from services.agent.engines import bridge_host, codex_stream, discovery
@@ -217,6 +217,56 @@ def test_the_reports_reach_the_first_engine_turn_as_information_from_the_run(
 
 
 @pytest.mark.parametrize("kind", ENGINE_KINDS)
+def test_a_refused_first_turn_leaves_a_report_only_chat_on_no_model(
+    client: Any, engines: Any, kind: str
+) -> None:
+    row = engine_model(client, kind)
+    chat = report(REPORT)
+    assert agent_engines_db.switch_off_unconfined(kind, "It failed its safety Test.")
+
+    status, _response, text = send(client, row["id"], message=QUESTION, conversation_id=chat)
+
+    assert status == 400, text
+    assert json.loads(text)["kind"] == "config"
+    kept = agent_db.get_conversation(chat, USER)
+    assert kept is not None and kept.model_id is None
+    assert agent_engines_db.conversation_engine(chat) is None
+    assert turn_dumps(engines.home) == []
+
+
+def test_an_api_model_a_report_only_chats_first_turn_names_becomes_its_own(
+    client: Any, engines: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    api_answers(monkeypatch)
+    api = api_model()
+    chat = report(REPORT)
+
+    status, _response, text = send(client, api, message=QUESTION, conversation_id=chat)
+
+    assert status == 200, text
+    kept = agent_db.get_conversation(chat, USER)
+    assert kept is not None and kept.model_id == api
+
+
+def test_an_api_first_turn_that_cannot_start_leaves_a_report_only_chat_on_no_model(
+    client: Any, engines: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def build_agent(_context: Any, **_kwargs: Any) -> object:
+        raise agent_routes.builder.AgentBuildError("GPT test has no key.")
+
+    monkeypatch.setattr(agent_routes.builder, "build_agent", build_agent)
+    api = api_model()
+    chat = report(REPORT)
+
+    status, _response, text = send(client, api, message=QUESTION, conversation_id=chat)
+
+    assert status == 409, text
+    assert json.loads(text)["message"] == "GPT test has no key."
+    kept = agent_db.get_conversation(chat, USER)
+    assert kept is not None and kept.model_id is None
+
+
+@pytest.mark.parametrize("kind", ENGINE_KINDS)
 def test_a_report_written_after_an_engine_turn_reaches_the_next_one(
     client: Any, engines: Any, kind: str
 ) -> None:
@@ -273,10 +323,8 @@ def test_an_ai_routines_run_chat_answered_on_api_models_still_refuses_an_engine(
     )
 
 
-def test_an_api_model_answers_a_report_only_chat_and_reads_the_reports(
-    client: Any, engines: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    engine_model(client, "claude_code")
+def api_answers(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """API-model turns build and answer with no provider; what each was built with."""
     built: list[dict[str, Any]] = []
 
     def build_agent(_context: Any, **kwargs: Any) -> object:
@@ -289,6 +337,14 @@ def test_an_api_model_answers_a_report_only_chat_and_reads_the_reports(
         "stream_run",
         lambda *_a, **_k: iter(['data: {"type": "done", "reason": "stop"}\n\n']),
     )
+    return built
+
+
+def test_an_api_model_answers_a_report_only_chat_and_reads_the_reports(
+    client: Any, engines: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine_model(client, "claude_code")
+    built = api_answers(monkeypatch)
     api = api_model()
     assert agent_db.set_default_model(api) == (True, None)
     chat = report(REPORT)
@@ -319,6 +375,20 @@ def api_model() -> int:
 def api_turns(chat: int) -> None:
     agent_db.add_message(chat, "user", "Asked GPT")
     agent_db.add_message(chat, "assistant", "GPT answered")
+
+
+def test_a_chats_detail_says_whether_a_model_was_asked_there(client: Any, engines: Any) -> None:
+    chat = report(REPORT)
+    url = f"/agent/api/conversations/{chat}"
+
+    status, body = ask(client, "get", url)
+    assert status == 200, body
+    assert body["data"]["has_turns"] is False
+
+    api_turns(chat)
+    status, body = ask(client, "get", url)
+    assert status == 200, body
+    assert body["data"]["has_turns"] is True
 
 
 @pytest.mark.parametrize("named", [True, False], ids=["picked", "last-pick"])

@@ -732,6 +732,12 @@ export interface Conversation {
    * detail that says so has the question stored and not the answer yet.
    */
   running?: boolean
+  /**
+   * Whether a model was asked or answered in it, counting messages older than
+   * the ones the detail holds. Set by the detail route only. A routine's
+   * report and a routine run's opener are no turn.
+   */
+  has_turns?: boolean
   created_at: string
   updated_at: string
 }

@@ -9,14 +9,15 @@
 
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
-import { type AgentModel, agentQueryKeys, listModels, type MessageOrigin } from '@/api/agent'
+import { type AgentModel, agentQueryKeys, listModels } from '@/api/agent'
 import {
   type EngineKind,
   type EngineSnapshot,
   engineQueryKeys,
   getEngines,
 } from '@/api/agentEngines'
-import type { AgentReport } from './reports'
+import { storedRow } from './nextTurn'
+import type { AgentMessage } from './useAgentStream'
 
 type ModelIdentity = Pick<AgentModel, 'provider_kind' | 'model_name'>
 
@@ -52,14 +53,21 @@ export function engineKindOf(model: ModelIdentity | null | undefined): string | 
 }
 
 /**
- * Whether a model was asked or answered in the thread, as the chat route reads
- * it. A routine's report and a routine run's opener are written outside any
- * turn there, so neither is one; an AI routine's run answers its opener.
+ * Whether a model was asked or answered in the messages the page holds, as the
+ * chat route reads a chat. A routine's report and a routine run's opener are
+ * written outside any turn there, so neither is one; an AI routine's run
+ * answers its opener. A message the server never stored, the question of a
+ * refused send, is none either.
  */
 export function holdsTurns(
-  messages: readonly { report: AgentReport | null; origin: MessageOrigin | null }[]
+  messages: readonly Pick<AgentMessage, 'id' | 'runId' | 'report' | 'origin'>[]
 ): boolean {
-  return messages.some((message) => message.report === null && message.origin !== 'routine')
+  return messages.some(
+    (message) =>
+      (storedRow(message.id) > 0 || message.runId !== null) &&
+      message.report === null &&
+      message.origin !== 'routine'
+  )
 }
 
 export function conversationPin(
