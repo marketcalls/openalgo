@@ -1,0 +1,178 @@
+{
+  "suite": "math-options",
+  "gate": {
+    "hard": false,
+    "reason": "Greeks, IV and the option analytics inform a trade but do not size or price an order, so a miss here is a wrong number on a page, not a wrong order; it still fails the run."
+  },
+  "tolerance": [
+    {
+      "measurement": "reference-matches-published-values.norm_cdf*",
+      "abs": 1e-15,
+      "reason": "The 60-digit reference must reproduce the printed normal table to the last double digit."
+    },
+    {
+      "measurement": "reference-matches-published-values.haug_black76_call",
+      "abs": 5e-05,
+      "reason": "Haug prints the Black-76 example to four decimals (1.7011)."
+    },
+    {
+      "measurement": "reference-matches-published-values.excel_xirr",
+      "abs": 5e-09,
+      "reason": "Excel's help page prints the XIRR example to nine decimals (0.373362535)."
+    },
+    {
+      "measurement": "server-*.iv",
+      "abs": 0.006,
+      "reason": "The server rounds IV to 2 decimals of a percent (0.005) and its solver converges well inside the rest."
+    },
+    {
+      "measurement": "server-*.delta",
+      "abs": 6e-05,
+      "reason": "The server rounds delta to 4 decimals (0.00005)."
+    },
+    {
+      "measurement": "server-*.gamma",
+      "abs": 6e-07,
+      "reason": "The server rounds gamma to 6 decimals (5e-7)."
+    },
+    {
+      "measurement": "server-*.theta",
+      "abs": 6e-05,
+      "rel": 1e-06,
+      "reason": "The server rounds theta to 4 decimals (0.00005); the relative part covers IV solved to 1e-8 on large thetas."
+    },
+    {
+      "measurement": "server-*.vega",
+      "abs": 6e-05,
+      "rel": 1e-06,
+      "reason": "The server rounds vega to 4 decimals (0.00005)."
+    },
+    {
+      "measurement": "server-*.rho",
+      "abs": 6e-07,
+      "reason": "The server rounds rho to 6 decimals (5e-7)."
+    },
+    {
+      "measurement": "server-*.days_to_expiry*",
+      "abs": 6e-05,
+      "reason": "The service rounds days to expiry to 4 decimals, so half a unit of the last place is the most an exact answer can be off; ten minutes of a wrong cut-off is 0.0069 days."
+    },
+    {
+      "measurement": "server-put-call-parity.iv_gap_max",
+      "abs": 0.011,
+      "reason": "Each side's IV is rounded to 2 decimals, so two equal IVs may print 0.01 apart; more is a real gap."
+    },
+    {
+      "measurement": "server-put-call-parity.delta_gap_max",
+      "abs": 0.00011,
+      "reason": "Each delta is rounded to 4 decimals, so their difference may be 0.0001 off the discount."
+    },
+    {
+      "measurement": "server-iv-round-trip.iv_error_max",
+      "abs": 0.006,
+      "reason": "The solved IV is rounded to 2 decimals of a percent."
+    },
+    {
+      "measurement": "max-pain.*",
+      "abs": 0.005,
+      "reason": "Strike and pain are exact sums of whole OI times strike distances; the service rounds pain to 2 decimals."
+    },
+    {
+      "measurement": "pcr.total_*",
+      "abs": 0,
+      "reason": "OI totals are sums of whole numbers."
+    },
+    {
+      "measurement": "pcr.pcr_oi",
+      "abs": 0.005,
+      "reason": "The service rounds PCR to 2 decimals."
+    },
+    {
+      "measurement": "gex-counts-oi-once.ce_gex_over_gamma_oi",
+      "abs": 0.002,
+      "reason": "The ratio is 1 when GEX is gamma times OI; the returned gamma is rounded to 6 decimals, which moves the ratio by under 0.1 percent."
+    },
+    {
+      "measurement": "gex-prices-off-the-forward.ce_gamma_*",
+      "abs": 6e-07,
+      "reason": "GEX rounds gamma to 6 decimals."
+    },
+    {
+      "measurement": "iv-smile-prices-off-the-forward.*",
+      "abs": 0.011,
+      "reason": "Each IV is rounded to 2 decimals and ATM IV and skew combine two of them."
+    },
+    {
+      "measurement": "gamma-density-prices-off-the-forward.iv_*",
+      "abs": 0.006,
+      "reason": "Gamma density rounds its strike IV to 2 decimals of a percent."
+    },
+    {
+      "measurement": "gamma-density-prices-off-the-forward.density_*",
+      "rel": 0.0001,
+      "reason": "Density is gamma times OI from an IV solved to solver precision; one part in ten thousand is far below a visible bar."
+    },
+    {
+      "measurement": "vol-surface.iv_*",
+      "abs": 0.006,
+      "reason": "The surface rounds IV to 2 decimals of a percent."
+    },
+    {
+      "measurement": "synthetic-future.*",
+      "abs": 0.005,
+      "reason": "The synthetic future is rounded to 2 decimals; strike plus call less put is exact otherwise."
+    },
+    {
+      "measurement": "forward-checked-against-underlying.forward_*",
+      "abs": 0.01,
+      "reason": "Every honest pair in these chains implies the same forward to the last decimal, so a right answer is that forward as the function rounds it, to 4 decimals; the nearest wrong answer, the underlying, is 112 points away."
+    }
+  ],
+  "known_failures": [
+    {
+      "id": "server-greeks-expiry-day",
+      "issue": "#2695; services/option_greeks_service.py calculate_time_to_expiry (line 369) floors time at 0.0001 years",
+      "reason": "In the last 52 minutes before the 15:30 settlement cut-off the server prices with 0.0001 years instead of the time left, so IV reads wrong for a 15 percent option ten minutes out; the option chain page solves with the real time and disagrees."
+    },
+    {
+      "id": "server-black76-iv-above-500-percent",
+      "issue": "no issue yet: opengreeks implied_volatility_array stops at 5.0 and calculate_chain_greeks keeps it",
+      "reason": "An IV above 500 percent comes back as exactly 500 with Greeks priced at 500, instead of being solved or marked unsolvable."
+    },
+    {
+      "id": "pcr-without-call-oi",
+      "issue": "no issue yet: services/oi_tracker_service.py:177 and services/gex_service.py:157 return 0 for no call OI",
+      "reason": "PCR is undefined with no call OI and is shown as 0."
+    },
+    {
+      "id": "gex-counts-oi-once",
+      "issue": "no issue yet: services/gex_service.py:101 and :124 multiply gamma by OI and the lot size",
+      "reason": "OI is already in units, so every GEX figure is the lot size (75 for NIFTY) times too large; gamma density counts OI once. The case holds the page to its own definition, the axis label gamma x OI x lot, not to the rupee figure for a 1 percent move that Strike Profile uses: a fix that changes the definition changes the label and reference.dashboard_gex with it."
+    },
+    {
+      "id": "gex-prices-off-the-forward",
+      "issue": "#677, #2230: services/gex_service.py:95 and :118 pass the underlying LTP as the Black-76 forward",
+      "reason": "GEX solves IV and gamma off spot, not the per-expiry forward the option chain uses."
+    },
+    {
+      "id": "iv-smile-prices-off-the-forward",
+      "issue": "#677, #2230: services/iv_smile_service.py:83 and :101 pass the underlying LTP as the Black-76 forward",
+      "reason": "On a flat 15 percent chain in contango the smile shows a skew of -2.37 and call IVs up to 20.7."
+    },
+    {
+      "id": "vol-surface",
+      "issue": "#677: services/vol_surface_service.py:224 passes the underlying LTP as the forward for every expiry",
+      "reason": "Every expiry is priced off spot, so the surface bends between puts and calls and with tenor."
+    },
+    {
+      "id": "forward-checked-against-underlying",
+      "issue": "#2230: services/option_chain_service.py _forward_from_chain (line 266) returns the ATM pair's forward whatever the strikes around it imply",
+      "reason": "A stale ATM pair (8861.5 where fourteen strikes around it agree on 9125) sets the forward of every Greek in the chain. The other four chains pass today and a fix must keep them passing: an honest forward far from the underlying (NIFTY a year out at 25320 on a spot of 24000, an MCX chain at 9299 beside a future at 9522) is kept, down to a lone ATM pair, and is never replaced by the underlying. The case hands the function the expiry instant as expiry_dt when it takes one, so a fix can judge carry by the time left."
+    },
+    {
+      "id": "option-underlying-contract-month",
+      "issue": "#2255: services/option_symbol_service.py:140 and :228 take no option expiry",
+      "reason": "An MCX option is priced against the soonest future, not its own contract month."
+    }
+  ]
+}
