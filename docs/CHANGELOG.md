@@ -1298,6 +1298,62 @@ changes in the app.
 - **"Use {bot}'s model"** stays the first row, and **Manage models** opens the
   model settings.
 
+### Options: an ATM quote the strikes around it contradict no longer sets every Greek
+
+- **The forward is checked before a chain is priced off it.** Every IV and
+  Greek of an expiry is priced off one forward, taken from the ATM call and
+  put (`strike + call - put`). When one of those two prices was stale or
+  wrong, every delta, gamma, theta, vega and IV moved with it: a CRUDEOIL
+  chain came back with a forward 4% under its own underlying price while the
+  strikes around the ATM pair all agreed on another number. The ATM pair is
+  now replaced only on evidence that it is wrong. A forward no more than 2%
+  under the underlying price, or 2% plus 10% a year of carry for the time
+  left over it, is used as before. One further away is put to the priced
+  pairs of the two strikes either side: when most of the priced pairs, the
+  ATM pair counted, agree with one another within 2% and not with it, their
+  median is the forward.
+- **One rule in three places.** The option chain API (`with_greeks`), the
+  option chain page, which reprices the chain in the browser on every tick,
+  and the synthetic future that the single and multi option Greeks, Gamma
+  Density, the agent tools and flows read all apply it, and one set of cases
+  is tested against both the server and the page.
+- **`forward_source` says which forward was used.** The option chain and
+  synthetic future responses carry it: `atm_pair` (the ATM call and put,
+  which agree with the underlying or with most of the strikes around them),
+  `atm_pair_unconfirmed` (the ATM call and put, away from the underlying with
+  too few priced strikes around them to confirm or outvote them),
+  `strikes_around_atm` (the ATM pair was outvoted, or has no price and the
+  strikes around it agree) or `underlying` (option chain only: neither the
+  ATM pair nor the strikes around it give a forward).
+- **An unpriced ATM leg is never read as zero, and the strikes around it
+  stand in.** With an ATM call or put at an LTP of 0 the synthetic future
+  returned `strike - put` or `strike + call`, and the option chain fell back
+  to the underlying price, which is a far expiry's forward only by accident.
+  Now two or more of the pairs around the ATM strike that agree with one
+  another, and are most of those priced, give their median as the forward,
+  in all three places, provided it sits no more than 2% under the underlying
+  price or 2% plus carry over it: an untraded ATM leg marks a thin chain,
+  where the strikes around it may all hold an old price. Otherwise the
+  option chain uses the underlying price as before, and the synthetic future
+  answers with a 404 that carries the underlying price it found the ATM
+  strike from. The single and multi option Greeks price off that price: on
+  MCX and CDS it is the near-month future, since neither lists a spot symbol
+  to quote.
+- **Not changed:** an ATM pair nothing contradicts is still the forward, to
+  the same number as before, from the same quotes. That holds for a lone ATM
+  pair, a tie, a far expiry carrying a year of interest and an MCX month
+  quoted beside another month's future: too little to judge a pair by is
+  never a reason to replace it.
+- **Not caught:** a wrong ATM price that moves the forward by less than the
+  allowance (2% under the underlying, 2% plus carry over it). Two days from
+  expiry that is more than twice an index's ATM straddle, so a stale ATM leg
+  inside it still moves every Greek. The check reads last traded prices on
+  the server, so strikes that all last traded before a large move can outvote
+  a fresh ATM pair the underlying does not vouch for. Carry is allowed only
+  over the underlying, so an honest MCX month more than 2% under the future
+  it is quoted beside is put to the strikes around it; they confirm it, or
+  leave it standing, unless most of them agree on another number.
+
 ### Tools: Indian number and time formats on the options pages
 
 - **OI Tracker, OI Range, GEX Dashboard, Max Pain, IV Smile, Gamma Density,

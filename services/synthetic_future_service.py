@@ -10,15 +10,79 @@ Formula:
 Synthetic Future Price = Strike Price + Call Premium - Put Premium
 
 The basis (difference from spot) indicates the cost of carry.
+
+Every Greek of the expiry is priced off this number, so the ATM pair is checked
+before it is returned, and replaced only when the strikes around it show it is
+wrong: see services/parity_forward.py.
 """
 
 from typing import Any
 
-from services.option_symbol_service import get_option_symbol
+from services.option_greeks_service import calculate_time_to_expiry, get_expiry_datetime
+from services.option_symbol_service import (
+    construct_option_symbol,
+    get_available_strikes,
+    get_option_symbol,
+)
+from services.parity_forward import ATM_PAIR, STRIKES_EACH_SIDE, checked_forward
 from services.quotes_service import get_multiquotes
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
+
+
+def _pair(strike: float, call_ltp: float | None, put_ltp: float | None) -> dict[str, Any]:
+    return {"strike": strike, "ce": {"ltp": call_ltp}, "pe": {"ltp": put_ltp}}
+
+
+def _years_to_expiry(expiry_date: str, options_exchange: str) -> float:
+    try:
+        return calculate_time_to_expiry(get_expiry_datetime(expiry_date, options_exchange))[0]
+    except ValueError:
+        return 0.0
+
+
+def _pairs_around_atm(
+    underlying: str, expiry_date: str, atm_strike: float, options_exchange: str, api_key: str
+) -> list[dict[str, Any]]:
+    """
+    Quote the call and put at the two strikes either side of the ATM strike.
+
+    Returns no pairs when the quotes cannot be had: the ATM pair then stands
+    as it is, since a failed read is no evidence against it.
+    """
+    strikes = get_available_strikes(underlying, expiry_date, "CE", options_exchange)
+    if atm_strike not in strikes:
+        return []
+    at = strikes.index(atm_strike)
+    around = strikes[max(0, at - STRIKES_EACH_SIDE) : at] + strikes[at + 1 :][:STRIKES_EACH_SIDE]
+    if not around:
+        return []
+
+    legs = {
+        (strike, kind): construct_option_symbol(underlying, expiry_date, strike, kind)
+        for strike in around
+        for kind in ("CE", "PE")
+    }
+    success, quotes_response, _ = get_multiquotes(
+        symbols=[{"symbol": symbol, "exchange": options_exchange} for symbol in legs.values()],
+        api_key=api_key,
+    )
+    if not success:
+        logger.warning(
+            f"No quotes for the strikes around {atm_strike}, so the ATM pair of {underlying} "
+            f"{expiry_date} stays unconfirmed: {quotes_response.get('message')}"
+        )
+        return []
+
+    ltps = {
+        result.get("symbol"): (result.get("data") or {}).get("ltp")
+        for result in quotes_response.get("results", [])
+    }
+    return [
+        _pair(strike, ltps.get(legs[strike, "CE"]), ltps.get(legs[strike, "PE"]))
+        for strike in around
+    ]
 
 
 def calculate_synthetic_future(
@@ -42,6 +106,7 @@ def calculate_synthetic_future(
         - expiry: Expiry date
         - atm_strike: ATM strike price
         - synthetic_future_price: Calculated synthetic future price
+        - forward_source: Where that price came from, a source of services/parity_forward.py
     """
     try:
         logger.info(f"Calculating synthetic future for {underlying} expiring {expiry_date}")
@@ -61,9 +126,9 @@ def calculate_synthetic_future(
             logger.error(f"Failed to get ATM Call symbol: {call_response.get('message')}")
             return False, call_response, status_code
 
-        call_symbol = call_response.get("symbol")
-        call_exchange = call_response.get("exchange")
-        underlying_ltp = call_response.get("underlying_ltp")
+        call_symbol = call_response["symbol"]
+        call_exchange = call_response["exchange"]
+        underlying_ltp = call_response["underlying_ltp"]
         atm_strike = None
 
         # Extract ATM strike from the call symbol
@@ -149,7 +214,36 @@ def calculate_synthetic_future(
 
         # Step 5: Calculate Synthetic Future Price
         # Formula: Strike + Call Premium - Put Premium
-        synthetic_future_price = atm_strike + call_ltp - put_ltp
+        atm_pair = _pair(atm_strike, call_ltp, put_ltp)
+        years_to_expiry = _years_to_expiry(expiry_date, call_exchange)
+        checked = checked_forward([atm_pair], atm_strike, underlying_ltp, years_to_expiry)
+        if checked is None or checked.source != ATM_PAIR:
+            # Unpriced, or away from the underlying: a far expiry's carry,
+            # another contract month's future or a bad quote. The strikes around
+            # the ATM pair are quoted only now, so a pair that agrees with the
+            # underlying costs no extra broker call.
+            around = _pairs_around_atm(
+                underlying.upper(), expiry_date.upper(), atm_strike, call_exchange, api_key
+            )
+            checked = checked_forward(
+                [atm_pair, *around], atm_strike, underlying_ltp, years_to_expiry
+            )
+        if checked is None:
+            return (
+                False,
+                {
+                    "status": "error",
+                    "message": (
+                        f"The ATM call or put of {underlying} {expiry_date} has no traded "
+                        "price and the strikes around it give no forward the underlying "
+                        "price supports, so its synthetic future cannot be worked out. Use "
+                        "the listed future's price for this expiry."
+                    ),
+                    "underlying_ltp": underlying_ltp,
+                },
+                404,
+            )
+        synthetic_future_price = checked.price
 
         # Step 6: Calculate Basis (Cost of Carry)
         # Basis = Synthetic Future Price - Spot Price
@@ -171,6 +265,7 @@ def calculate_synthetic_future(
                 "expiry": expiry_date,
                 "atm_strike": atm_strike,
                 "synthetic_future_price": round(synthetic_future_price, 2),
+                "forward_source": checked.source,
             },
             200,
         )
