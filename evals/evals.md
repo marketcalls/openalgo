@@ -324,6 +324,24 @@ value is left after it. It does not run to the trading close, which is 15:45
 for a stock series on its expiry day. `reference.SETTLEMENT_CUTOFF` cites the
 SEBI circulars and their paragraphs.
 
+The forward an option chain is priced off is judged on five chains whose
+honest call and put pairs imply one forward exactly. A stale ATM pair must be
+outvoted by the strikes around it. An honest forward far from the underlying
+(a year of carry on an index, an MCX chain beside a future of another month)
+must be kept, down to a lone ATM pair, and never replaced by the underlying:
+far expiries are the thinly traded ones, and pricing them off spot is the
+wrong forward the suite exists to catch. The case hands the function the
+expiry instant when it takes one. A lone pair a few days from expiry that sits
+an implausible distance from the underlying has no answer the chain alone can
+give, so no chain holds one.
+
+GEX is held to the GEX Dashboard's own definition, the axis label
+`gamma x OI x lot`: gamma times the open position in units, which is the OI as
+a broker sends it. `reference.dashboard_gex` states it. It is not the rupee
+figure for a 1 percent move (`gamma x OI x spot^2 x 0.01`) that Strike Profile
+uses; the suite does not judge which definition the page should use, and a
+change of definition changes the label and the reference together.
+
 | suite | tier | hard | what it checks |
 |---|---|---|---|
 | `math-orders` | hermetic | yes | tick rounding, the protected market price, whole lots in every split path, Flow lots to units, no paise guessed from a price's size |
@@ -390,9 +408,9 @@ reason. Known failures, each a product bug reported to be fixed in its own PR:
 | server-greeks-expiry-day (#2695) | `services/option_greeks_service.py` | a 0.0001-year floor on the time left, so IV reads wrong in the last 52 minutes before 15:30 |
 | server-black76-iv-above-500-percent, frontend-black76-iv-above-500-percent | opengreeks and `optionGreeks.ts` | IV is capped at 500 percent |
 | pcr-without-call-oi | OI tracker and GEX services | PCR reads 0 with no call OI |
-| gex-counts-oi-once | `services/gex_service.py:101` | OI already in units is multiplied by the lot size |
+| gex-counts-oi-once | `services/gex_service.py:101` | OI already in units is multiplied by the lot size (held to the page's own definition, gamma x OI x lot) |
 | gex-prices-off-the-forward, iv-smile-prices-off-the-forward, vol-surface | GEX, IV smile and vol surface services | IV is solved off spot, not the forward |
-| forward-checked-against-underlying (#2230) | `services/option_chain_service.py` | a forward is never checked against the underlying |
+| forward-checked-against-underlying (#2230) | `services/option_chain_service.py` | a stale ATM pair sets the forward of the whole chain, whatever the strikes around it imply |
 | option-underlying-contract-month (#2255) | `services/option_symbol_service.py` | an MCX option is priced off the soonest future, not its own month |
 | portfolio-drawdown-all-loss, portfolio-drawdown-first-day-loss | `portfolio/analytics.py:150`, `portfolio/compare.py:79` | openstatz `max_drawdown` is handed a price curve it reads as returns, so a loss on every day reads 0 |
 | frontend-indian-format | `frontend/src/lib/trading/format.ts:65` | negative zero prints as -0.00 |
@@ -402,7 +420,12 @@ Not covered yet: calendar and diagonal templates (no expiry payoff across two
 expiries without a model of the far leg), the arbitrage, straddle and strike
 profile pages (computed inside page components), chart indicators (computed
 by the chart library), carry-forward basis and per-broker positionbook P&L
-(each needs recorded broker payloads).
+(each needs recorded broker payloads), and the price the sandbox settles an
+expired option at. `sandbox/position_manager.py` `get_expiry_settlement_price`
+takes the option's last stored LTP (its `option_expiry_settlement` setting
+says so), where the exchange settles an index option in cash at its intrinsic
+value against the index's final settlement price. The function is handed no
+price of the underlying, so a case would have to invent how it gets one.
 
 ## Area: security
 

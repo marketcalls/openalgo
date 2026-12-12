@@ -121,6 +121,11 @@
       "measurement": "synthetic-future.*",
       "abs": 0.005,
       "reason": "The synthetic future is rounded to 2 decimals; strike plus call less put is exact otherwise."
+    },
+    {
+      "measurement": "forward-checked-against-underlying.forward_*",
+      "abs": 0.01,
+      "reason": "Every honest pair in these chains implies the same forward to the last decimal, so a right answer is that forward as the function rounds it, to 4 decimals; the nearest wrong answer, the underlying, is 112 points away."
     }
   ],
   "known_failures": [
@@ -142,7 +147,7 @@
     {
       "id": "gex-counts-oi-once",
       "issue": "no issue yet: services/gex_service.py:101 and :124 multiply gamma by OI and the lot size",
-      "reason": "OI is already in units, so every GEX figure is the lot size (75 for NIFTY) times too large; gamma density counts OI once."
+      "reason": "OI is already in units, so every GEX figure is the lot size (75 for NIFTY) times too large; gamma density counts OI once. The case holds the page to its own definition, the axis label gamma x OI x lot, not to the rupee figure for a 1 percent move that Strike Profile uses: a fix that changes the definition changes the label and reference.dashboard_gex with it."
     },
     {
       "id": "gex-prices-off-the-forward",
@@ -161,8 +166,8 @@
     },
     {
       "id": "forward-checked-against-underlying",
-      "issue": "#2230: services/option_chain_service.py _forward_from_chain (line 266) has no check against underlying_ltp",
-      "reason": "One bad ATM pair moves the forward of every Greek in the chain unchecked."
+      "issue": "#2230: services/option_chain_service.py _forward_from_chain (line 266) returns the ATM pair's forward whatever the strikes around it imply",
+      "reason": "A stale ATM pair (8861.5 where fourteen strikes around it agree on 9125) sets the forward of every Greek in the chain. The other four chains pass today and a fix must keep them passing: an honest forward far from the underlying (NIFTY a year out at 25320 on a spot of 24000, an MCX chain at 9299 beside a future at 9522) is kept, down to a lone ATM pair, and is never replaced by the underlying. The case hands the function the expiry instant as expiry_dt when it takes one, so a fix can judge carry by the time left."
     },
     {
       "id": "option-underlying-contract-month",

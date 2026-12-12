@@ -1,5 +1,5 @@
 {
- "about": "A NIFTY-like chain priced by the Black-76 reference at one flat volatility off a forward above spot, with its reference answers. GEX counts each unit of open interest once. Written by python -m evals.math.vectors.",
+ "about": "A NIFTY-like chain priced by the Black-76 reference at one flat volatility off a forward above spot, with its reference answers. GEX is the GEX Dashboard's own definition, gamma times the open interest in units. Written by python -m evals.math.vectors.",
  "spot": 24000.0,
  "sigma_pct": 15.0,
  "now": "2026-12-23T15:30:00+05:30",

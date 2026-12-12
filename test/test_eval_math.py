@@ -6,17 +6,19 @@ import json
 import math
 import subprocess
 import sys
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
+from statistics import median
 
 import pytest
 
 from evals.common import thresholds
 from evals.common.results import CaseResult, Measurement
-from evals.math import reference, vectors
+from evals.math import forward_data, reference, vectors
 from evals.math.cases import Check, Tolerances, load
 from evals.math.expiry_data import STOCK_AFTER_CUTOFF, STOCK_EXPIRY_DAY, STOCK_TRADING_CLOSE
 from evals.math.frontend import FrontendCase, judge
+from evals.math.options import chain_forward, hold_chain_forward
 from evals.math.orders import HISTORIC_GUESS, unit_guesses
 from evals.math.pnl import unguarded_divisions
 
@@ -95,6 +97,79 @@ class TestReference:
         assert STOCK_AFTER_CUTOFF.cutoff < STOCK_AFTER_CUTOFF.at < STOCK_TRADING_CLOSE
         assert STOCK_AFTER_CUTOFF.days == 0.0
         assert STOCK_EXPIRY_DAY.days == pytest.approx(90 / 1440)
+
+
+def _pair_forwards(rows):
+    return [
+        row["strike"] + row["ce"]["ltp"] - row["pe"]["ltp"]
+        for row in rows
+        if row["ce"]["ltp"] > 0 and row["pe"]["ltp"] > 0
+    ]
+
+
+def _atm_pair_alone(rows, atm_strike, underlying):
+    return _pair_forwards([row for row in rows if row["strike"] == atm_strike])[0]
+
+
+def _underlying_for_want_of_pairs(rows, atm_strike, underlying):
+    forwards = _pair_forwards(rows)
+    return median(forwards) if len(forwards) >= 3 else underlying
+
+
+def _underlying_outside_two_percent(rows, atm_strike, underlying):
+    forward = _atm_pair_alone(rows, atm_strike, underlying)
+    return forward if abs(forward - underlying) <= 0.02 * underlying else underlying
+
+
+def _vote_of_the_priced_pairs(rows, atm_strike, underlying):
+    forwards = _pair_forwards(rows)
+    return median(forwards) if len(forwards) >= 3 else _atm_pair_alone(rows, atm_strike, underlying)
+
+
+class TestChainForward:
+    @staticmethod
+    def _missed(read):
+        check = Check("forward-checked-against-underlying", Tolerances.of("math-options"))
+        hold_chain_forward(check, read)
+        return [miss.split()[0] for miss in check.misses]
+
+    @pytest.mark.parametrize("scenario", forward_data.SCENARIOS, ids=lambda scenario: scenario.id)
+    def test_every_honest_pair_implies_the_forward_by_parity(self, scenario):
+        rows = forward_data.rows(scenario)
+        stale = scenario.stale_atm_forward
+        honest = [row for row in rows if stale is None or row["strike"] != scenario.atm_strike]
+        assert _pair_forwards(honest) == pytest.approx(
+            [scenario.forward] * len(scenario.priced or honest), abs=1e-9
+        )
+        if stale is not None:
+            assert _atm_pair_alone(rows, scenario.atm_strike, 0.0) == pytest.approx(stale, abs=1e-9)
+
+    def test_the_atm_pair_alone_fails_only_where_it_is_stale(self):
+        assert self._missed(_atm_pair_alone) == ["forward_stale_atm_pair"]
+
+    def test_the_underlying_for_want_of_pairs_fails_the_thin_far_expiry(self):
+        assert self._missed(_underlying_for_want_of_pairs) == [
+            "forward_far_two_pairs",
+            "forward_far_lone_atm_pair",
+        ]
+
+    def test_a_band_around_the_underlying_fails_every_chain(self):
+        assert len(self._missed(_underlying_outside_two_percent)) == len(forward_data.SCENARIOS)
+
+    def test_a_vote_of_the_priced_pairs_passes(self):
+        assert self._missed(_vote_of_the_priced_pairs) == []
+
+    def test_a_reader_that_asks_for_the_expiry_is_handed_it(self):
+        handed = []
+
+        def read(rows, atm_strike, underlying, expiry_dt=None):
+            handed.append(expiry_dt)
+            return 0.0
+
+        chain_forward(read, forward_data.FAR_FORWARD)
+        left = handed[0] - datetime.now(reference.IST)
+        assert handed[0].utcoffset() == timedelta(hours=5, minutes=30)
+        assert left.total_seconds() == pytest.approx(365 * 86400, abs=60)
 
 
 def test_the_committed_tables_are_what_the_reference_writes():

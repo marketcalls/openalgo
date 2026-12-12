@@ -377,6 +377,20 @@ def max_pain(
     return {"strike": strikes[pains.index(least)], "pains": pains}
 
 
+def dashboard_gex(gamma: float, oi_units: float) -> float:
+    """Gamma exposure as the GEX Dashboard defines it: gamma times the open position in units.
+
+    The page labels its axis "Net GEX (gamma x OI x lot)": gamma per unit, times
+    contracts, times the units in a contract. A broker reports open interest in
+    units already, and the same page divides it by the lot size to show lots, so
+    the open position in units is the OI as it arrives. This is not the rupee
+    figure for a 1 percent move, gamma x OI x spot squared x 0.01, which the
+    Strike Profile page states and uses; a GEX Dashboard that moves to that
+    definition changes this function and its own axis label together.
+    """
+    return gamma * oi_units
+
+
 def put_call_ratio(put_total: float, call_total: float) -> float | None:
     """Put total over call total; undefined, not zero, when there is nothing on the call side."""
     if call_total <= 0:

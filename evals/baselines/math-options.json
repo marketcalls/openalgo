@@ -1,10 +1,10 @@
 {
  "suite": "math-options",
- "recorded": "2026-12-12",
+ "recorded": "2026-12-13",
  "machine": "windows-88a1605f1a",
  "python": "3.14.0",
- "commit": "488b28d52",
- "reason": "The expiry cases are held to the 15:30 settlement cut-off for index and stock series in every period (SEBI circulars of 16 January and 15 October 2026), not to the trading close: three cases that main already satisfies now pass, and the stock expiry day case measures a leg before the cut-off.",
+ "commit": "a2d63110e",
+ "reason": "The forward case measures five chains priced by the reference instead of holding one ATM pair to a 2 percent band around the underlying: a stale ATM pair must be outvoted by the strikes around it, and an honest forward far from the underlying must be kept. Main fails only the stale pair, as before.",
  "cases": {
   "vectors-are-the-reference": true,
   "reference-matches-published-values": true,
@@ -47,6 +47,11 @@
   "server-black76-haug-black76": true
  },
  "measurements": {
+  "forward-checked-against-underlying.forward_far_full_chain": 25320.0,
+  "forward-checked-against-underlying.forward_far_lone_atm_pair": 25320.0,
+  "forward-checked-against-underlying.forward_far_two_pairs": 25320.0,
+  "forward-checked-against-underlying.forward_mcx_off_the_underlying": 9299.0,
+  "forward-checked-against-underlying.forward_stale_atm_pair": 8861.5,
   "gamma-density-prices-off-the-forward.density_23500": 3.422454636438071,
   "gamma-density-prices-off-the-forward.density_23550": 5.0452003494318225,
   "gamma-density-prices-off-the-forward.density_23600": 7.3146636725198775,

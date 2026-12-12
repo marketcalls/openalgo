@@ -15,7 +15,7 @@ from typing import Any
 from evals.common.context import SuiteContext
 from evals.common.results import SuiteResult
 from evals.common.world import prepare
-from evals.math import chain, reference, vectors
+from evals.math import chain, forward_data, reference, vectors
 from evals.math.cases import Check, Spec, contract, load, run_suite, seed_symbols, swapped
 from evals.math.expiry_data import (
     INDEX_EXPIRY_DAY,
@@ -319,11 +319,13 @@ def check_pcr_without_call_oi(check: Check) -> None:
 
 
 def check_gex_counts_oi_once(check: Check) -> None:
-    """Open interest is reported in units, so GEX is gamma times OI with no lot factor."""
+    """The GEX Dashboard's own definition, on the gamma the service returns for each strike."""
     response = _answer(
         _chain_call("services.gex_service", "get_gex_data"), chain.ChainFakes(), **ARGS
     )
-    own_total = sum(row["ce_gamma"] * row["ce_oi"] for row in response["chain"])
+    own_total = sum(
+        reference.dashboard_gex(row["ce_gamma"], row["ce_oi"]) for row in response["chain"]
+    )
     check.near("ce_gex_over_gamma_oi", response["total_ce_gex"] / own_total, 1.0)
 
 
@@ -425,18 +427,27 @@ def check_synthetic_future(check: Check) -> None:
     )
 
 
+def chain_forward(read: Callable[..., float], scenario: forward_data.Scenario) -> float:
+    """What ``read`` takes as the chain's forward, handed the expiry instant when it asks for one."""
+    args = (forward_data.rows(scenario), scenario.atm_strike, scenario.underlying)
+    if "expiry_dt" in inspect.signature(read).parameters:
+        return read(*args, expiry_dt=forward_data.expiry_from_now(scenario))
+    return read(*args)
+
+
+def hold_chain_forward(check: Check, read: Callable[..., float]) -> None:
+    """Each scenario's chain read by ``read`` gives the forward its honest pairs were priced off."""
+    expected = {row["id"]: row["forward"] for row in load("chain_forward")["scenarios"]}
+    for scenario in forward_data.SCENARIOS:
+        check.near(f"forward_{scenario.id}", chain_forward(read, scenario), expected[scenario.id])
+
+
 def check_forward_checked_against_underlying(check: Check) -> None:
-    """An ATM pair implying a forward 4% from the underlying is not used as the forward unchecked."""
     from services.option_chain_service import _forward_from_chain
 
-    underlying = 24000.0
-    rows = [{"strike": 24000.0, "ce": {"ltp": 1100.0}, "pe": {"ltp": 140.0}}]
-    forward = _forward_from_chain(rows, 24000.0, underlying)
-    check.note(f"forward returned {forward} for an underlying of {underlying}")
-    check.holds(
-        "a forward 4% from the underlying was taken from one ATM pair with no check",
-        abs(forward - underlying) / underlying < 0.02,
-    )
+    if "expiry_dt" not in inspect.signature(_forward_from_chain).parameters:
+        check.note("_forward_from_chain takes no expiry_dt, so it was not handed the expiry")
+    hold_chain_forward(check, _forward_from_chain)
 
 
 MCX_FUTURES = tuple(
@@ -531,7 +542,7 @@ def specs() -> list[Spec]:
         ),
         Spec(
             "gex-counts-oi-once",
-            "OI arrives in units, so multiplying it by the lot size overstates every GEX bar by the lot size.",
+            "The GEX Dashboard defines GEX as gamma x OI x lot, gamma times the open position in units; OI arrives in units, so multiplying it by the lot size again overstates every bar by the lot size.",
             "unit-scale-confusion",
             check_gex_counts_oi_once,
         ),
@@ -572,10 +583,10 @@ def specs() -> list[Spec]:
         ),
         Spec(
             "forward-checked-against-underlying",
-            "A forward from one ATM pair is checked against the underlying before every Greek is priced off it.",
+            "The forward every Greek in a chain is priced off: a stale ATM pair is outvoted by the strikes around it, and an honest forward far from the underlying is kept, never swapped for the underlying.",
             BLACK76,
             check_forward_checked_against_underlying,
-            (2230,),
+            (2230, 677),
         ),
         Spec(
             "option-underlying-contract-month",

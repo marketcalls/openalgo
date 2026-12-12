@@ -226,13 +226,13 @@ def table() -> dict[str, Any]:
                 "ce_price": row["ce"]["ltp"],
                 "pe_price": row["pe"]["ltp"],
                 "gamma": strike_gamma,
-                "ce_gex": strike_gamma * call_units,
-                "pe_gex": strike_gamma * put_units,
-                "net_gex": strike_gamma * (call_units - put_units),
+                "ce_gex": reference.dashboard_gex(strike_gamma, call_units),
+                "pe_gex": reference.dashboard_gex(strike_gamma, put_units),
+                "net_gex": reference.dashboard_gex(strike_gamma, call_units - put_units),
             }
         )
     return {
-        "about": "A NIFTY-like chain priced by the Black-76 reference at one flat volatility off a forward above spot, with its reference answers. GEX counts each unit of open interest once. Written by python -m evals.math.vectors.",
+        "about": "A NIFTY-like chain priced by the Black-76 reference at one flat volatility off a forward above spot, with its reference answers. GEX is the GEX Dashboard's own definition, gamma times the open interest in units. Written by python -m evals.math.vectors.",
         "spot": SPOT,
         "sigma_pct": SIGMA * 100,
         "now": NOW.isoformat(),
