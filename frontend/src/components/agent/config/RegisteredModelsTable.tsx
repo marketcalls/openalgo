@@ -706,11 +706,11 @@ export function RegisteredModelsTable() {
       <p className="mt-2 max-w-4xl text-xs leading-relaxed text-muted-foreground">
         The default model answers wherever no model is picked. It has to be enabled and to have
         passed a test, which for an engine is its safety test on the program installed now. An
-        engine as the default answers new chats, chat apps and routines; the chart assistant and
-        voice still need an API model. With no default, new chats, chat apps and routines run on the
-        model last picked in the Agent chat. Reasoning is how hard a model thinks in a chat whose
-        own reasoning is left on Auto. Keys are stored encrypted and are never shown again: the
-        fingerprint is enough to tell two keys apart.
+        engine as the default answers new chats, chat apps, routines and the chart assistant; only
+        voice still needs an API model. With no default, new chats, chat apps and routines run on
+        the model last picked in the Agent chat. Reasoning is how hard a model thinks in a chat
+        whose own reasoning is left on Auto. Keys are stored encrypted and are never shown again:
+        the fingerprint is enough to tell two keys apart.
       </p>
 
       {editing && (

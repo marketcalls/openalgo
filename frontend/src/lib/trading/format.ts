@@ -188,6 +188,40 @@ export function formatDateTimeIst(moment: Date | number): string {
 }
 
 /**
+ * How a chart names a moment on the Indian clock: `clock` 10:15, `day` 07 Dec,
+ * `month` Dec 26, `date` 07 Dec 2026.
+ */
+export type IstLabelStyle = 'clock' | 'day' | 'month' | 'date'
+
+export function formatIstLabel(ms: number, style: IstLabelStyle): string {
+  if (!Number.isFinite(ms)) return ''
+  const ist = new Date(ms + IST_OFFSET_MS)
+  const month = MONTHS[ist.getUTCMonth()]
+  const day = `${pad2(ist.getUTCDate())} ${month}`
+  if (style === 'clock') return `${pad2(ist.getUTCHours())}:${pad2(ist.getUTCMinutes())}`
+  if (style === 'month') return `${month} ${String(ist.getUTCFullYear()).slice(-2)}`
+  if (style === 'date') return `${day} ${ist.getUTCFullYear()}`
+  return day
+}
+
+/** The epoch milliseconds of a wall-clock time on the Indian clock. */
+export function istWallClockMs(
+  year: number,
+  month: number,
+  day: number,
+  hours = 0,
+  minutes = 0,
+  seconds = 0
+): number {
+  return Date.UTC(year, month - 1, day, hours, minutes, seconds) - IST_OFFSET_MS
+}
+
+/** The IST calendar day of a moment, as a whole number of days since 1970. */
+export function istDayNumber(ms: number): number {
+  return Math.floor((ms + IST_OFFSET_MS) / 86_400_000)
+}
+
+/**
  * A calendar date as 7 Dec 2021, or 7 Dec without the year, from the
  * YYYY-MM-DD a backtest reports. A date has no zone, so it is read as written
  * rather than through the device's clock; anything else comes back as sent.

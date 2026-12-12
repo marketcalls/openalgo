@@ -111,7 +111,10 @@ describe('RegisteredModelsTable and engine rows', () => {
     expect(
       await screen.findByText(/which for an engine is its safety test on the program installed now/)
     ).toBeVisible()
-    expect(screen.getByText(/the chart assistant and voice still need an API model/)).toBeVisible()
+    expect(
+      screen.getByText(/routines and the chart assistant; only voice still needs an API model/)
+    ).toBeVisible()
+    expect(screen.queryByText(/the chart assistant and voice still need/)).toBeNull()
     expect(screen.queryByText(/an engine cannot be the default/)).toBeNull()
   })
 

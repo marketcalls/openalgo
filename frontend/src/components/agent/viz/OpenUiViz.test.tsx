@@ -114,17 +114,11 @@ function resolve(value: string, vars: Record<string, string>): string {
   return comma < 0 ? '' : resolve(text.slice(comma + 1, end), vars)
 }
 
-/** The `fill` of the first chart tick label, from the stylesheet react-components wrote. */
+/** The `fill` of the first value tick label of a chart. */
 function tickFill(container: HTMLElement): string {
-  const tick = container.querySelector('[class*="chart-y-tick"]')
-  if (!tick) throw new Error('no chart tick')
-  const sheet = document.getElementById('openui-styles')?.textContent ?? ''
-  for (const item of tick.classList) {
-    const rule = sheet.match(new RegExp(`\\.${item}\\{([^}]*)\\}`))
-    const fill = rule?.[1].match(/fill:\s*([^;]+)/)
-    if (fill) return fill[1]
-  }
-  throw new Error('no fill rule for the tick')
+  const fill = container.querySelector('[data-axis="y"]')?.getAttribute('fill')
+  if (!fill) throw new Error('no chart tick')
+  return fill
 }
 
 /** OpenAlgo's page background in each theme (`src/index.css`). */
@@ -527,7 +521,7 @@ describe('a view on real data', () => {
         'chart = Chart("line", h.candles, "timestamp", ["close"])',
       ].join('\n')
     )
-    await waitFor(() => expect(container.querySelector('.openui-line-chart')).not.toBeNull())
+    await waitFor(() => expect(container.querySelector('[data-chart="line"]')).not.toBeNull())
     expect(reads('history')).toHaveLength(1)
 
     await user.click(screen.getByRole('combobox'))
@@ -539,7 +533,7 @@ describe('a view on real data', () => {
         { symbol: 'NIFTY', exchange: 'NSE_INDEX', interval: '1h' },
       ])
     )
-    expect(container.querySelector('.openui-line-chart')).not.toBeNull()
+    expect(container.querySelector('[data-chart="line"]')).not.toBeNull()
   })
 
   it('switches the chart type through a $variable without a new read', async () => {
@@ -562,12 +556,12 @@ describe('a view on real data', () => {
         'chart = Chart($kind, h.candles, "timestamp", ["close"])',
       ].join('\n')
     )
-    await waitFor(() => expect(container.querySelector('.openui-line-chart')).not.toBeNull())
+    await waitFor(() => expect(container.querySelector('[data-chart="line"]')).not.toBeNull())
 
     await user.click(screen.getByRole('radio', { name: 'bar' }))
 
-    await waitFor(() => expect(container.querySelector('.openui-bar-chart')).not.toBeNull())
-    expect(container.querySelector('.openui-line-chart')).toBeNull()
+    await waitFor(() => expect(container.querySelector('[data-chart="bar"]')).not.toBeNull())
+    expect(container.querySelector('[data-chart="line"]')).toBeNull()
     expect(reads('history')).toHaveLength(1)
   })
 
