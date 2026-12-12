@@ -285,10 +285,10 @@ class NoSpotMarket:
 
 
 # The ATM put has not traded (LTP 0). On each exchange the option month trades
-# under the near-month future the ATM strike is found from: CRUDEOIL at 9299
-# beside 9522, USDINR at 84.6 beside 85.03.
+# under the near-month future the ATM strike is found from, by less than 2%:
+# CRUDEOIL at 9399 beside 9522, USDINR at 84.6 beside 85.03.
 NO_SPOT_CASES = {
-    "MCX": ("CRUDEOIL", 9522.0, 9299.0, [9450.0, 300.0, 451.0], [9500.0, 271.5, 0.0], 9550.0),
+    "MCX": ("CRUDEOIL", 9522.0, 9399.0, [9450.0, 300.0, 351.0], [9500.0, 271.5, 0.0], 9550.0),
     "CDS": ("USDINR", 85.03, 84.6, [84.5, 0.62, 0.52], [85.0, 0.36, 0.0], 85.5),
 }
 
@@ -329,6 +329,23 @@ def test_greeks_with_no_forward_from_the_options_use_the_near_future_not_a_bare_
 
     assert (ok, status) == (True, 200), body
     assert body["spot_price"] == pytest.approx(NO_SPOT_CASES[exchange][1])
+    assert market.spot_quotes_asked == []
+
+
+def test_greeks_do_not_take_strikes_the_near_future_does_not_vouch_for(monkeypatch):
+    """CRUDEOIL strikes that agree on 9299, 2.3% under the future at 9522, may both be old prices."""
+    market = NoSpotMarket(
+        "CRUDEOIL",
+        "MCX",
+        9522.0,
+        [[9450.0, 300.0, 451.0], [9500.0, 271.5, 0.0], [9550.0, 249.0, 500.0]],
+    )
+    market.serve(monkeypatch)
+
+    ok, body, status = get_option_greeks(market.symbol(9500.0, "CE"), "MCX", api_key="key")
+
+    assert (ok, status) == (True, 200), body
+    assert body["spot_price"] == pytest.approx(9522.0)
     assert market.spot_quotes_asked == []
 
 

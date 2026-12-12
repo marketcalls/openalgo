@@ -102,10 +102,12 @@ that it is wrong, by the same rule as the [option chain](optionchain.md):
 - An ATM call or put with no traded price (an LTP of 0) is never read as a
   price of zero. The two strikes either side are quoted, and when two or more
   of them agree with one another within 2% and are most of those priced, their
-  median is returned and `forward_source` is `strikes_around_atm`. Otherwise
-  the request is refused with a 404 whose body carries `underlying_ltp`, the
-  price the ATM strike was found from (spot, or the near-month future on MCX
-  and CDS).
+  median is returned and `forward_source` is `strikes_around_atm`, provided it
+  sits no more than 2% below the underlying LTP or 2% plus carry above it: an
+  untraded ATM leg marks a thin chain, where the strikes around it may all
+  hold an old price. Otherwise the request is refused with a 404 whose body
+  carries `underlying_ltp`, the price the ATM strike was found from (spot, or
+  the near-month future on MCX and CDS).
 
 ## Understanding Synthetic Futures
 

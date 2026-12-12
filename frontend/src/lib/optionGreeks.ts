@@ -374,7 +374,8 @@ function median(ordered: number[]): number {
  * when most of the priced pairs, the ATM pair counted, agree with one another
  * and not with it, their median is the forward. An ATM pair with no price has
  * no forward to check: two or more of the pairs around it that agree with one
- * another, and are most of those priced, give their median instead.
+ * another, and are most of those priced, give their median instead, when the
+ * underlying vouches for it in the same way.
  *
  * @param legs - Strike ladder with the price of each side, as `chainGreeks` takes it
  * @param underlyingLtp - The forward when neither the ATM pair nor the strikes around it give one
@@ -394,7 +395,11 @@ export function forwardFromParity(
   const atmForward = parityForward(atmLeg)
   if (atmForward === null) {
     const agreeing = largestAgreeingGroup(around)
-    return agreeing.length >= 2 && 2 * agreeing.length > around.length
+    const standsIn =
+      agreeing.length >= 2 &&
+      2 * agreeing.length > around.length &&
+      underlyingVouches(median(agreeing), underlyingLtp, yearsToExpiry)
+    return standsIn
       ? { price: median(agreeing), source: 'strikes_around_atm' }
       : { price: underlyingLtp, source: 'underlying' }
   }

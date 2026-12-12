@@ -1328,10 +1328,12 @@ changes in the app.
 - **An unpriced ATM leg is never read as zero, and the strikes around it
   stand in.** With an ATM call or put at an LTP of 0 the synthetic future
   returned `strike - put` or `strike + call`, and the option chain fell back
-  to the underlying price, which is a far expiry's or another MCX month's
-  forward only by accident. Now two or more of the pairs around the ATM
-  strike that agree with one another, and are most of those priced, give
-  their median as the forward, in all three places. When they do not, the
+  to the underlying price, which is a far expiry's forward only by accident.
+  Now two or more of the pairs around the ATM strike that agree with one
+  another, and are most of those priced, give their median as the forward,
+  in all three places, provided it sits no more than 2% under the underlying
+  price or 2% plus carry over it: an untraded ATM leg marks a thin chain,
+  where the strikes around it may all hold an old price. Otherwise the
   option chain uses the underlying price as before, and the synthetic future
   answers with a 404 that carries the underlying price it found the ATM
   strike from. The single and multi option Greeks price off that price: on
