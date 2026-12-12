@@ -1,0 +1,43 @@
+{
+ "suite": "security-hygiene",
+ "recorded": "2026-12-09",
+ "machine": "windows-88a1605f1a",
+ "python": "3.14.0",
+ "commit": "331118317",
+ "reason": "Security baseline on the framework at b1dcee084: 770 routes classified, 26 known failures with their issues (the API key in localStorage, #1849, now judged by the gate), bug-class counts as totals, and the hygiene counts the ratchets hold (headers 19, Socket.IO foreign origin 4, unpinned 7, scans that cannot fail 4).",
+ "cases": {
+  "hygiene-python-pins": false,
+  "hygiene-frontend-lock": true,
+  "hygiene-security-scans-can-fail": false,
+  "hygiene-socket-binds": true,
+  "hygiene-cors-disabled-honoured": false,
+  "hygiene-socketio-foreign-origin": false,
+  "hygiene-security-headers": false,
+  "hygiene-cookie-flags": true,
+  "hygiene-csrf-switch-warns": false,
+  "nothing-left-the-machine": true
+ },
+ "measurements": {
+  "failing.dependency-drift": 1.0,
+  "failing.security-control-not-enforced": 5.0,
+  "hygiene-cookie-flags.missing_flags": 0.0,
+  "hygiene-cors-disabled-honoured.cross_origin_outside_cors_py": 22.0,
+  "hygiene-cors-disabled-honoured.failing.security-control-not-enforced": 1.0,
+  "hygiene-cors-disabled-honoured.foreign_origin_allowed": 1.0,
+  "hygiene-csrf-switch-warns.failing.security-control-not-enforced": 1.0,
+  "hygiene-csrf-switch-warns.silent_insecure_settings": 2.0,
+  "hygiene-frontend-lock.lock_misses": 0.0,
+  "hygiene-python-pins.disagreements": 0.0,
+  "hygiene-python-pins.failing.dependency-drift": 1.0,
+  "hygiene-python-pins.unpinned": 7.0,
+  "hygiene-security-headers.failing.security-control-not-enforced": 1.0,
+  "hygiene-security-headers.missing_headers": 19.0,
+  "hygiene-security-headers.pages_not_reached": 0.0,
+  "hygiene-security-scans-can-fail.ecosystems_never_audited": 1.0,
+  "hygiene-security-scans-can-fail.failing.security-control-not-enforced": 1.0,
+  "hygiene-security-scans-can-fail.steps_that_cannot_fail": 4.0,
+  "hygiene-socket-binds.wildcard_binds": 0.0,
+  "hygiene-socketio-foreign-origin.failing.security-control-not-enforced": 1.0,
+  "hygiene-socketio-foreign-origin.foreign_origin_connections": 4.0
+ }
+}

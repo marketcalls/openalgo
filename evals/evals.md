@@ -319,13 +319,139 @@ Intended targets:
 
 ## Area: security
 
-Intended targets:
+What it proves: every route refuses what its classification says it
+refuses, an account is changed only by its own sign-in, no outbound call
+reaches a private address, no secret leaves the server, no input reaches a
+query, a path, a template or a shell, and the response headers, cookies,
+cross-origin rules and dependencies only move toward the standard.
 
-- Every route classified in a route inventory (public, session, API key,
-  webhook) and checked against its guard.
-- No secret in any response, log line or report.
-- CSRF, rate limits and input refusal on every mutating route.
-- Hard gate: 100 percent.
+| suite | tier | what it checks |
+|---|---|---|
+| `security` | hermetic | the hard gate: the route inventory, identity, open redirects, the client address, SSRF, secrets and injection |
+| `security-hygiene` | hermetic | ratchets: headers, cookie flags, CORS and the Socket.IO origin, dependency pins, secrets kept in the browser, socket binds |
+| `security-deps-live` | live | pip-audit and npm audit against the live advisory databases |
+
+### The route inventory
+
+`evals/security/routes.json` classifies every URL rule the built app serves,
+keyed `"<endpoint> <rule>"`. The suite builds the whole app from `app.py`'s
+own `create_app` in a scratch world (`app_world.py`: every blueprint, hook,
+error handler, CSRF exemption and rate limit, and no thread, socket or broker
+session), reads its URL map, and checks each route against its entry:
+
+- `auth`: `session`, `session_or_device`, `device`, `api_key`, `bearer`,
+  `webhook_secret`, `oauth_client`, `broker_callback`, `import_code`,
+  `public` or `shadowed`; every kind but the first five carries a `why`,
+  written once under `reasons` and named by each entry that shares it;
+- `csrf`: `protected` or `exempt` with a `csrf_why`, for a route with a write
+  method;
+- `limits`: each method's rate limits exactly as the limiter applies them;
+- `sensitive`: a route that takes a secret someone could guess (a password, a
+  one-time code, a token in its address, an API key), which must be rate
+  limited;
+- `refusal`, `probe` and `issues` where a route needs them.
+
+A route the app serves and the inventory lacks fails until it is classified:
+run `python -m evals.security.inventory` to add it with a first guess and an
+empty `why`, then write the reason. Each route then yields a case per check:
+`route:<key>` (classified as served), `route-auth:<key>:<method>` (a request
+without the credential, and for `/api/v1` one with a wrong key in a body that
+passes validation, is refused), `route-csrf:<key>:<method>` (a signed-in
+write with no CSRF token is refused unless exempt) and `route-limit:<key>`.
+`public-shell-routes-serve-only-the-shell` compares every route public as the
+React shell with `frontend/dist/index.html`, byte for byte.
+
+### The other cases
+
+| case | bug class | issues |
+|---|---|---|
+| `socket:<namespace>` | socket-accepts-without-session | |
+| `identity-apikey-acts-on-the-signed-in-account`: `/apikey` and `/apikey/mode` naming another account change only the signed-in one | security-control-not-enforced | 2699 |
+| `identity-no-write-route-acts-on-a-named-account`: every signed-in write route, sent a body naming a second account in every field an account goes by, leaves that account's rows unchanged | security-control-not-enforced | 2699 |
+| `identity-handlers-outside-blueprints-take-no-account-from-the-request`: the REST and MCP handlers read no account from the body, query or headers (`test/test_identity_from_request_guard.py` covers `blueprints/`) | security-control-not-enforced | 2699 |
+| `redirects-every-computed-target-is-listed`: every `redirect()` to a computed address is listed with why it stays on site | security-control-not-enforced | 1852 |
+| `redirects-csrf-failure-stays-on-site`, `redirects-admin-rate-limit-stays-on-site`: the two error handlers that send the user back do not follow a foreign `Referer` | security-control-not-enforced | 1852 |
+| `redirects-no-route-follows-a-foreign-address`: every GET route, signed in and out, given `next`, `redirect_uri` and the other usual names and a foreign `Referer`, stays on site | security-control-not-enforced | 1852 |
+| `client-ip-forwarded-headers-ignored-without-a-proxy`, `client-ip-real-client-behind-a-trusted-proxy`, `client-ip-one-resolver` | client-ip-misresolved | 1682 |
+| `client-ip-ban-refuses-local-and-gateway-addresses`, `client-ip-unban-lifts-at-once` | client-ip-misresolved | 2015 |
+| `ssrf-<guard>-refuses-internal` for the Flow HTTP node, the page reader, the MCP sign-in, the engine egress proxy and the Slack and Discord webhook addresses: 66 notations of loopback, private, link-local, metadata, CGNAT and unique-local addresses (numeric, mapped, NAT64, 6to4, IDN, userinfo and the rest, in `ssrf_addresses.json`) are refused and the public ones allowed | ssrf-guard-bypass | |
+| `ssrf-<guard>-rebinding`: a name that answers a public address and then 127.0.0.1 never reaches loopback | ssrf-guard-bypass | |
+| `ssrf-<guard>-redirects`: a public address that redirects to a private one is not followed | ssrf-guard-bypass | |
+| `ssrf-model-base-url-refuses-metadata`, `ssrf-mcp-connector-url-refuses-metadata`: every notation of a cloud metadata address is refused | ssrf-guard-bypass | |
+| `secrets-broker-credential-names-listed`: every credential name the broker plugins send or receive is in `credential_fields.json` | secret-leak | 668, 1853, 1854 |
+| `secrets-log-redaction-covers-broker-credentials`: each listed name, in JSON, query string, header and form body, is masked by the installed log filter | secret-leak | 668, 1853, 1854 |
+| `secrets-log-redaction-misses-jkey`, `-token-pair`, `-enctoken`, `-broker-names`: the known misses, one case each | secret-leak | 668, 1854, 1853 |
+| `secrets-canaries-stay-out-of-logs-rows-and-responses`: canaries planted through real requests are found in no log file, database row, response or error page | secret-leak | 1851, 1855 |
+| `secrets-env-published-sample-values-replaced`, `secrets-env-older-sample-values-replaced`: start-up refuses every sample secret ever published | config-and-secrets-unvalidated | 1018 |
+| `secrets-browser-storage-holds-no-key`: no zustand store persists an API key, token, password or secret to localStorage | secret-leak | 1849 |
+| `secrets-encrypting-modules-listed`, `secrets-encrypted-columns-hold-no-plaintext`: every Fernet column holds no plain text in the raw database files | secret-leak | |
+| `secrets-key-bearing-responses-listed`, `secrets-key-bearing-responses-no-store`: every answer that carries a key or token sends `Cache-Control: no-store` | secret-leak | 1850 |
+| `injection-sql-built-from-text`, `injection-path-from-request-unchecked`, `injection-template-from-text`, `injection-shell-command`, `injection-code-from-data`: no request value reaches a sink unchecked, each exception listed in `injection_allowed.json` with its reason | injection-sink-unguarded | |
+| `injection-sql-metacharacters-inert`, `injection-sql-metacharacters-no-server-error`: quotes and SQL keywords in every filter return no extra rows, change nothing and cause no server error | api-input-validation-gap | |
+| `injection-path-traversal-refused`: 28 traversal forms through every GET route variable serve no file outside the route's folder | api-input-validation-gap | |
+| `nothing-left-the-machine`: the network guard saw no connection beyond loopback | hermetic | |
+
+The `security-hygiene` cases each report counts that the ratchets hold:
+
+| case | counts | issues |
+|---|---|---|
+| `hygiene-security-headers` | `missing_headers`, `pages_not_reached` | 1014 |
+| `hygiene-cookie-flags` | `missing_flags` | |
+| `hygiene-cors-disabled-honoured` | `foreign_origin_allowed`, `cross_origin_outside_cors_py` | 1848, 1891 |
+| `hygiene-socketio-foreign-origin` | `foreign_origin_connections` | |
+| `hygiene-python-pins` | `unpinned`, `disagreements` | |
+| `hygiene-frontend-lock` | `lock_misses` | |
+| `hygiene-security-scans-can-fail` | `steps_that_cannot_fail`, `ecosystems_never_audited` | |
+| `hygiene-csrf-switch-warns` | `silent_insecure_settings` | 1019 |
+| `hygiene-socket-binds` | `wildcard_binds` | 1378 |
+| `hygiene-pip-audit`, `hygiene-npm-audit` (live) | `vulnerabilities`, `packages_affected`; `critical`, `high`, `moderate`, `low`, `info` | |
+
+The Socket.IO server is built with `cors_allowed_origins="*"`, and
+`hygiene-socketio-foreign-origin` shows what that costs: a page on another
+origin connects with the trader's cookie, receives the order, position and
+session broadcasts on `/` and can subscribe on `/market`. The decision is to
+allow the app's own origin only (`HOST_SERVER`, plus `CORS_ALLOWED_ORIGINS`
+when CORS is on); native clients send no `Origin` and are unaffected.
+
+| threshold | suite | kind | value | reason |
+|---|---|---|---|---|
+| every case passes | security | gate, hard | 100 percent, known failures aside | a route open without its credential, an account changed through another, a private address reached, a leaked secret or an injectable sink puts money or an account at risk |
+| each hygiene count | security-hygiene | ratchet | never above the baseline, target 0 | existing gaps are recorded and may only fall |
+| each audit count | security-deps-live | ratchet | never above the baseline, target 0 | a published vulnerability may only be fixed, never added |
+
+The known failures in `evals/thresholds/security.json` are the open bugs this
+suite found or proved, each with its issue, or "no issue yet" where none is
+filed: the market holidays and timings routes that never check the key, the
+depth route that never refuses a wrong key, the Telegram webhook with no
+secret, the missing rate limits, the open redirects of #1852, the client
+address of #1682 and #2015, four SSRF guard gaps, the log redaction misses of
+#668, #1853 and #1854, the older sample pepper of #1018, the missing no-store
+of #1850, the API key kept in localStorage (#1849) and the server errors on text
+in numeric filters.
+
+### Running
+
+    python -m evals --area security --profile ci
+    python -m evals --suite security --only "route-auth:api_v1.depth_depth /api/v1/depth/:POST"
+    python -m evals --issue 1852
+    python -m evals.security.inventory            add new routes to routes.json
+    python -m evals.security.inventory --check    fail if a route is missing or stale
+    OPENALGO_EVAL_LIVE=1 python -m evals --tier live --suite security-deps-live
+
+The hermetic suites take about 110 s together, under `ci` and `local` alike
+(the route checks about 18 s, the redirect sweep about 28 s). Every failure
+names the file, line and function to change (or the guard, filter or setting
+that decides it) and the case's `why` states the rule. In the scratch app a
+broker call through the shared HTTP client is answered 503 by a stand-in, and
+the WhatsApp client, whose network code is native and out of the guard's
+sight, cannot be imported, so `nothing-left-the-machine` holds.
+
+The eval worker masks every registered secret, and anything shaped like a
+Bearer token, in each log record before a handler sees it. So the redaction
+cases log a canary that is never registered, and the app's own filter is what
+they judge; the hunt counts a canary's mask (`[secret <name>]`) in a log file
+as the canary itself. A plain `Authorization: Bearer <token>` line is masked
+by the worker whatever the app does, so its redaction is not judged here.
 
 ## Area: login
 

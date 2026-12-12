@@ -1,0 +1,139 @@
+{
+  "suite": "security",
+  "gate": {
+    "hard": true,
+    "reason": "A route that answers without its credential, an account changed through another, a request to a private address, a leaked secret or an injectable sink puts a trader's money or account at risk, so every case passes or the platform is not production grade."
+  },
+  "known_failures": [
+    {
+      "id": "route-auth:api_v1.market/holidays_market_holidays /api/v1/market/holidays/:POST",
+      "reason": "restx_api/market_holidays.py requires an apikey field but never checks it, so a wrong key gets the holiday calendar.",
+      "issue": "no issue yet: found by this suite"
+    },
+    {
+      "id": "route-auth:api_v1.market/timings_market_timings /api/v1/market/timings/:POST",
+      "reason": "restx_api/market_timings.py requires an apikey field but never checks it, so a wrong key gets the session timings.",
+      "issue": "no issue yet: found by this suite"
+    },
+    {
+      "id": "route-auth:api_v1.depth_depth /api/v1/depth/:POST",
+      "reason": "services/depth_service.py:153 tests len(auth_info) == 3, which the refusal (None, None, None) also passes, so a wrong key is never refused as one: it reaches the broker import (404) and is not counted toward the invalid-key ban.",
+      "issue": "no issue yet: found by this suite"
+    },
+    {
+      "id": "route-auth:api_v1.telegram_webhook_handler /api/v1/telegram/webhook:POST",
+      "reason": "restx_api/telegram_bot.py checks X-Telegram-Bot-Api-Secret-Token only when a secret or bot token is configured; with neither, any POST is accepted.",
+      "issue": "no issue yet: found by this suite"
+    },
+    {
+      "id": "route-limit:api_v1.telegram_webhook_handler /api/v1/telegram/webhook",
+      "reason": "The unauthenticated Telegram webhook carries no rate limit.",
+      "issue": "no issue yet: found by this suite"
+    },
+    {
+      "id": "route-limit:postback_bp.broker_postback /postback/<broker>",
+      "reason": "The unauthenticated broker postback, whose Zerodha checksum is the only proof of the sender, carries no rate limit.",
+      "issue": "no issue yet: found by this suite"
+    },
+    {
+      "id": "route-limit:auth.change_password /auth/change",
+      "reason": "blueprints/auth.py change_password checks the old password with no rate limit, so a stolen session can guess it.",
+      "issue": "no issue yet: found by this suite and the login suite"
+    },
+    {
+      "id": "route-limit:auth.change_password_api /auth/change-password",
+      "reason": "blueprints/auth.py change_password_api checks the old password with no rate limit, so a stolen session can guess it.",
+      "issue": "no issue yet: found by this suite and the login suite"
+    },
+    {
+      "id": "route-limit:auth.two_factor_configure /auth/2fa/configure",
+      "reason": "blueprints/auth.py two_factor_configure checks an authenticator code with no rate limit.",
+      "issue": "no issue yet: found by this suite"
+    },
+    {
+      "id": "redirects-every-computed-target-is-listed",
+      "reason": "app.py:631 (the CSRF error handler) and blueprints/admin.py:45 (the admin rate-limit handler) redirect to request.referrer.",
+      "issue": "#1852"
+    },
+    {
+      "id": "redirects-csrf-failure-stays-on-site",
+      "reason": "A form POST that fails CSRF is redirected to its raw Referer (app.py:631).",
+      "issue": "#1852"
+    },
+    {
+      "id": "redirects-admin-rate-limit-stays-on-site",
+      "reason": "An admin request over its rate limit is redirected to its raw Referer (blueprints/admin.py:45).",
+      "issue": "#1852"
+    },
+    {
+      "id": "client-ip-one-resolver",
+      "reason": "limiter.py keys every rate limit by the socket peer (get_remote_address), so behind nginx or Docker every client shares one bucket and five bad logins lock everyone out; the MCP rate key and audit lines, chart sync and watchlist device keys, and some log lines read the peer too.",
+      "issue": "#1682"
+    },
+    {
+      "id": "client-ip-ban-refuses-local-and-gateway-addresses",
+      "reason": "blueprints/security.py ban_ip refuses only the literals 127.0.0.1, ::1 and localhost, so the Docker gateway, other loopback spellings, private addresses and the admin's own address can be banned.",
+      "issue": "#2015"
+    },
+    {
+      "id": "ssrf-flow-http-node-rebinding",
+      "reason": "services/flow_executor_service.py checks the addresses a name resolves to, then httpx resolves the name again on connect, so a name that answers public then 127.0.0.1 reaches loopback and its answer comes back in the node's result.",
+      "issue": "no issue yet: found by this suite"
+    },
+    {
+      "id": "ssrf-flow-http-node-refuses-internal",
+      "reason": "The Flow HTTP node refuses a list of address flags (private, loopback, link-local, reserved, multicast, unspecified), which lets 100.64.0.0/10 through, Alibaba Cloud metadata at 100.100.100.200 included.",
+      "issue": "no issue yet: found by this suite"
+    },
+    {
+      "id": "ssrf-model-base-url-refuses-metadata",
+      "reason": "blueprints/agent.py _is_metadata_host only recognises hosts ipaddress parses, so numeric, IDN, NAT64 and 6to4 notations of 169.254.169.254 pass, and its list lacks 169.254.170.2 and 100.100.100.200.",
+      "issue": "no issue yet: found by this suite"
+    },
+    {
+      "id": "ssrf-mcp-connector-url-refuses-metadata",
+      "reason": "The MCP connector address goes through the same notation-blind metadata guard as the model base URL.",
+      "issue": "no issue yet: found by this suite"
+    },
+    {
+      "id": "injection-sql-metacharacters-no-server-error",
+      "reason": "blueprints/search.py float(strike_min) and float(strike_max) and blueprints/log.py int(page) raise on text, so a quote or SQL keyword in those filters answers a server error instead of a 400; nothing is injected.",
+      "issue": "no issue yet: found by this suite"
+    },
+    {
+      "id": "secrets-log-redaction-misses-jkey",
+      "reason": "No pattern in utils/logging.py covers jKey, so a Noren jData=...&jKey= body logs the session token.",
+      "issue": "668"
+    },
+    {
+      "id": "secrets-log-redaction-misses-token-pair",
+      "reason": "Zerodha's Authorization: token api_key:access_token keeps the pair, because the pattern stops at the space after token.",
+      "issue": "1854"
+    },
+    {
+      "id": "secrets-log-redaction-misses-enctoken",
+      "reason": "Authorization: enctoken X masks the word enctoken and logs the token after it.",
+      "issue": "1854"
+    },
+    {
+      "id": "secrets-log-redaction-misses-broker-names",
+      "reason": "utils/logging.py masks a value only after its own listed names followed by : or =, so 33 broker credential names (pwd, pin, mpin, otp, totp, secretKey, session_id, sid, jwt, vendorCode, X-PrivateKey and others) keep their values in every log form.",
+      "issue": "1853, 1854"
+    },
+    {
+      "id": "secrets-env-older-sample-values-replaced",
+      "reason": "utils/env_check.py COMPROMISED_PEPPERS lacks the first published sample pepper, which is 54 characters, so the 32-character floor does not stop it either.",
+      "issue": "1018"
+    },
+    {
+      "id": "secrets-key-bearing-responses-no-store",
+      "reason": "None of the 18 answers that carry a key or token (the MCP OAuth token and client registration answers, /apikey, the session status, profile and flow webhook answers) sends Cache-Control: no-store, which RFC 6749 section 5.1 requires for tokens.",
+      "issue": "1850"
+    },
+    {
+      "id": "secrets-browser-storage-holds-no-key",
+      "reason": "frontend/src/stores/authStore.ts persists the openalgo-auth store whole, with no partialize, so the API key is written to localStorage, where any script on the page can read it and it outlives sign-out.",
+      "issue": "1849"
+    }
+  ]
+}

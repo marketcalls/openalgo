@@ -1,0 +1,70 @@
+{
+  "suite": "security-hygiene",
+  "ratchet": [
+    {
+      "measurement": "hygiene-security-headers.missing_headers",
+      "target": 0,
+      "reason": "Each standard header a page lacks (HSTS on https, nosniff, framing, Referrer-Policy, CSP, Permissions-Policy) or a version it gives away is one more way to attack a signed-in trader's browser; the count may only fall."
+    },
+    {
+      "measurement": "hygiene-security-headers.pages_not_reached",
+      "target": 0,
+      "reason": "A page the header check could not load is a page whose headers are not judged at all."
+    },
+    {
+      "measurement": "hygiene-cookie-flags.missing_flags",
+      "target": 0,
+      "reason": "A session cookie without HttpOnly, SameSite or Secure on https can be read by a script or sent from another site."
+    },
+    {
+      "measurement": "hygiene-cors-disabled-honoured.foreign_origin_allowed",
+      "target": 0,
+      "reason": "With CORS off, a foreign origin allowed to read an answer can read a signed-in trader's data."
+    },
+    {
+      "measurement": "hygiene-cors-disabled-honoured.cross_origin_outside_cors_py",
+      "target": 0,
+      "reason": "Every @cross_origin outside cors.py is a way around the one CORS policy, closed today only because CORS_ENABLED also drives it."
+    },
+    {
+      "measurement": "hygiene-socketio-foreign-origin.foreign_origin_connections",
+      "target": 0,
+      "reason": "A foreign page that opens a Socket.IO connection with the trader's cookie receives order and position events and can subscribe to market data."
+    },
+    {
+      "measurement": "hygiene-python-pins.unpinned",
+      "target": 0,
+      "reason": "An unpinned requirement installs whatever is newest on the day, so two installs of one release can differ and a compromised release lands unreviewed."
+    },
+    {
+      "measurement": "hygiene-python-pins.disagreements",
+      "target": 0,
+      "reason": "A requirement that disagrees with uv.lock means the shipped install is not the tested one."
+    },
+    {
+      "measurement": "hygiene-frontend-lock.lock_misses",
+      "target": 0,
+      "reason": "A frontend dependency missing from the lock installs unreviewed code into the page that holds the session."
+    },
+    {
+      "measurement": "hygiene-security-scans-can-fail.steps_that_cannot_fail",
+      "target": 0,
+      "reason": "A security scan that ends in || true or continue-on-error never stops a vulnerable change."
+    },
+    {
+      "measurement": "hygiene-security-scans-can-fail.ecosystems_never_audited",
+      "target": 0,
+      "reason": "An ecosystem no workflow audits (npm today) ships its advisories unseen."
+    },
+    {
+      "measurement": "hygiene-csrf-switch-warns.silent_insecure_settings",
+      "target": 0,
+      "reason": "An insecure CSRF setting applied without a warning leaves the operator unaware that forms are open to cross-site posts."
+    },
+    {
+      "measurement": "hygiene-socket-binds.wildcard_binds",
+      "target": 0,
+      "reason": "A socket bound to every interface exposes an internal service to the network."
+    }
+  ]
+}
