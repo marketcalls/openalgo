@@ -482,15 +482,23 @@ export function AgentPanel({
   /** The web-search switch as the last sent turn had it, for an answer picked on a card. */
   const lastWebSearch = useRef(true)
 
+  const openToken = useRef(0)
+  /** Take the thread: a chat still being opened lands only if nothing took it since. */
+  const takeThread = useCallback(() => {
+    openToken.current += 1
+    return openToken.current
+  }, [])
+
   const send = useCallback(
     (...turn: Parameters<typeof sendTurn>) => {
+      takeThread()
       if (followsLastPick) {
         setFollowsLastPick(false)
         if (chatModel === null) setChatModel(lastPick)
       }
       return sendTurn(...turn)
     },
-    [chatModel, followsLastPick, lastPick, sendTurn]
+    [chatModel, followsLastPick, lastPick, sendTurn, takeThread]
   )
 
   const handleSend = useCallback(
@@ -507,11 +515,15 @@ export function AgentPanel({
   )
   const handleStop = useCallback(() => void stop(), [stop])
   const handleConfirm = useCallback(
-    (decisions: Record<string, boolean>) => void confirm(decisions),
-    [confirm]
+    (decisions: Record<string, boolean>) => {
+      takeThread()
+      void confirm(decisions)
+    },
+    [confirm, takeThread]
   )
 
   const startChat = useCallback(() => {
+    takeThread()
     conversationIdRef.current = null
     writeOpenChat(null)
     setThreadEngine(null)
@@ -520,7 +532,7 @@ export function AgentPanel({
     setChatModel(null)
     setFollowsLastPick(true)
     reset()
-  }, [reset, setThreadEngine])
+  }, [reset, setThreadEngine, takeThread])
 
   /** Follow the answer an opened chat is still writing, or reload it once that has ended. */
   const followAnswer = useCallback(
@@ -549,11 +561,9 @@ export function AgentPanel({
     [followAnswer, setConversation, setThreadEngine]
   )
 
-  const openToken = useRef(0)
   const openChat = useCallback(
     (id: number, { quiet = false }: { quiet?: boolean } = {}): Promise<void> => {
-      openToken.current += 1
-      const token = openToken.current
+      const token = takeThread()
       return getConversation(id)
         .then((detail) => {
           if (openToken.current !== token) return
@@ -570,7 +580,7 @@ export function AgentPanel({
           if (!quiet) setOpenError(OPEN_FAILED)
         })
     },
-    [showChat]
+    [showChat, takeThread]
   )
 
   const restored = useRef(false)

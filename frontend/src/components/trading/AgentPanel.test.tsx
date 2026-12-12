@@ -16,7 +16,7 @@ import type { ChatMessage, CheckBack, ConversationDetail, InboxItem, InboxView }
 import type { EngineSnapshot } from '@/api/agentEngines'
 import type { ChartContext } from '@/lib/trading/chartContract'
 import { claudeSnapshot, listing } from '@/test/engineFixtures'
-import { render, screen, userEvent, waitFor, within } from '@/test/test-utils'
+import { act, render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import { AgentPanel } from './AgentPanel'
 
 /** Every stream the panel opens, so the request body can be inspected. */
@@ -25,14 +25,23 @@ const streams: { path: string; body: Record<string, unknown> }[] = []
 /** Frames the next turn will deliver, ahead of its done frame. */
 let replies: unknown[] = []
 
+/** Held open until a test settles it: the turn's frames wait on it. */
+let answerHeld: Promise<void> | null = null
+
+/** Whether each stream's signal was aborted when it ended. */
+const aborted: boolean[] = []
+
 vi.mock('@/lib/agent/stream', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/agent/stream')>()),
   streamAgentFrames: async (request: {
     path: string
     body: Record<string, unknown>
+    signal?: AbortSignal
     onFrame: (frame: unknown) => void
   }) => {
     streams.push({ path: request.path, body: request.body })
+    if (answerHeld !== null) await answerHeld
+    aborted.push(request.signal?.aborted ?? false)
     for (const frame of replies) request.onFrame(frame)
     request.onFrame({ type: 'done', reason: 'stop' })
   },
@@ -64,6 +73,8 @@ let stored: ConversationDetail | null = null
 let inboxView: InboxView = { rows: [], count: 0 }
 /** The check-backs every conversation lists; empty unless a test sets them. */
 let checkBacks: CheckBack[] = []
+/** Held open until a test settles it: every conversation read waits on it. */
+let openHeld: Promise<void> | null = null
 
 /** A conversation id the server no longer has. */
 const GONE = 99
@@ -89,6 +100,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     return recentChats
   },
   getConversation: async (id: number) => {
+    if (openHeld !== null) await openHeld
     if (id === GONE) throw new Error('Conversation not found')
     if (stored !== null) {
       if (stored.conversation.id !== id) throw new Error('Conversation not found')
@@ -205,6 +217,9 @@ beforeEach(() => {
   stored = null
   inboxView = { rows: [], count: 0 }
   checkBacks = []
+  openHeld = null
+  answerHeld = null
+  aborted.length = 0
   localStorage.clear()
   sessionStorage.clear()
 })
@@ -595,6 +610,56 @@ describe('AgentPanel recent chats', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Recent chats' }))
 
     expect(await screen.findByText(/No chats yet/)).toBeInTheDocument()
+  })
+
+  it('keeps a question sent while the remembered chat was still loading', async () => {
+    sessionStorage.setItem('oa-trading-agent-chat', '7')
+    let opened = () => {}
+    openHeld = new Promise<void>((resolve) => {
+      opened = resolve
+    })
+    let answered = () => {}
+    answerHeld = new Promise<void>((resolve) => {
+      answered = resolve
+    })
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+
+    await userEvent.type(box(), 'read this chart{Enter}')
+    await waitFor(() => expect(streams).toHaveLength(1))
+    await act(async () => {
+      opened()
+      await openHeld
+    })
+    await act(async () => {
+      answered()
+      await answerHeld
+    })
+
+    await waitFor(() => expect(aborted).toEqual([false]))
+    expect(screen.getByText('read this chart')).toBeInTheDocument()
+    expect(screen.queryByText('Drawn four levels from the last year of candles.')).toBeNull()
+  })
+
+  it('stays on a new chat started while a recent chat was still loading', async () => {
+    recentChats = [chat(7, 'Levels on RELIANCE')]
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+    await userEvent.type(box(), 'read this chart{Enter}')
+    await waitFor(() => expect(streams).toHaveLength(1))
+    let opened = () => {}
+    openHeld = new Promise<void>((resolve) => {
+      opened = resolve
+    })
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Recent chats' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: /Levels on RELIANCE/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Start a new conversation' }))
+    await act(async () => {
+      opened()
+      await openHeld
+    })
+
+    expect(screen.queryByText('Drawn four levels from the last year of candles.')).toBeNull()
+    expect(screen.queryByText('read this chart')).toBeNull()
   })
 
   it('comes back to the chat it had open when the panel opens again', async () => {
