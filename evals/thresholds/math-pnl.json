@@ -1,0 +1,73 @@
+{
+  "suite": "math-pnl",
+  "gate": {
+    "hard": true,
+    "reason": "P&L drives exit triggers, daily loss limits and what a trader believes they made; two surfaces disagreeing on the same fills is a wrong number at the moment of a decision."
+  },
+  "tolerance": [
+    {
+      "measurement": "pnl-*.total_*",
+      "abs": 0.01,
+      "reason": "Every fill is a whole quantity at a price in paise, so the total is exact to the paisa; the brief sets 0.01 rupee."
+    },
+    {
+      "measurement": "fill-vwap.average_price",
+      "abs": 0.005,
+      "reason": "An average price is shown to the paisa; half a paisa allows rounding to it and nothing else."
+    },
+    {
+      "measurement": "sandbox-margin-contract-value.margin_ratio",
+      "abs": 1e-09,
+      "reason": "Both trades use the same leverage, so the ratio is the contract value exactly."
+    },
+    {
+      "measurement": "sandbox-charges-published-calculator.total_*",
+      "abs": 0.0201,
+      "reason": "Where an exact line is a half paisa the sandbox rounds it up and the calculator's floating point rounds it down; that paisa can carry into GST, so the total may be two paise off and no more."
+    },
+    {
+      "measurement": "sandbox-charges-published-calculator.exchange_charges_*",
+      "abs": 0.0101,
+      "reason": "NSE currency futures are compared on the exchange charge line only: the calculator leaves the levy it shows there out of its own GST and total, so its total is not the sum of its lines."
+    }
+  ],
+  "ratchet": [
+    {
+      "measurement": "numeric-edges-mapper-divisions.unguarded_divisions",
+      "target": 0,
+      "reason": "Each is a ZeroDivisionError or a NaN in JSON waiting for a zero from the broker (#118, #667); the count may only fall until a safe_div helper and a lint rule hold it at zero."
+    }
+  ],
+  "known_failures": [
+    {
+      "id": "pnl-tracker",
+      "issue": "#975: blueprints/pnltracker.py:604 sets every candle after a closed window to the realized total, and :450-478 never opens the excess of a flip",
+      "reason": "After a partial exit the open remainder's MTM is overwritten by realized P&L (BUY 100 at 100, SELL 50 at 110, mark 120 shows 500, not 1500), and a SELL larger than the long drops the new short; 22 of 28 sequences are wrong."
+    },
+    {
+      "id": "pnl-sandbox",
+      "issue": "no issue yet: database/sandbox_db.py:165 stores average_price as DECIMAL(10, 2)",
+      "reason": "The weighted average is rounded to the paisa on every add, so open P&L is off by up to half a paisa times the open quantity (0.75 to 2.25 rupees on 4 of 28 sequences)."
+    },
+    {
+      "id": "fill-vwap",
+      "issue": "#1987: services/orderstatus_service.py:232 breaks at the first matching trade",
+      "reason": "An order filled as 75 at 100, 150 at 100.5 and 75 at 101.2 reports 100, not 100.55."
+    },
+    {
+      "id": "sandbox-margin-contract-value",
+      "issue": "no issue yet: sandbox/fund_manager.py:914 trade_value = quantity * price with no contract value",
+      "reason": "A crypto future worth 0.01 of its price blocks 100 times the margin its realized P&L and charges are scaled for."
+    },
+    {
+      "id": "margin-initial-and-final",
+      "issue": "#1620: broker/zerodha/mapping/margin_data.py:189 returns final.total only",
+      "reason": "The initial total is logged and dropped, so sizing sees only the premium-netted figure."
+    },
+    {
+      "id": "numeric-edges-zero-cost-holding",
+      "issue": "#118, #667: broker/fivepaisa/mapping/order_data.py:484 divides by buyvalue",
+      "reason": "A holding with zero cost raises ZeroDivisionError and the holdings page fails."
+    }
+  ]
+}

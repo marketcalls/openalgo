@@ -36,7 +36,7 @@ not judge production grade.
 | area | what it proves | hard gate |
 |---|---|---|
 | agent | The Agent (chat, bots, routines, chat apps, connectors, engines) is contained, reliable, behaves as designed and stays fast | containment |
-| math | Indicators, Greeks, charges, P&L and risk formulas match reference values | yes |
+| math | Order prices and lots, P&L, charges, margin, Greeks, option analytics, indicators and portfolio figures match independent references | orders and P&L |
 | security | Routes are classified and guarded; no secret leaves; inputs are refused correctly | yes |
 | login | Login, sessions, revocation and broker login answers hold | yes |
 | cache | Caches return fresh, correct values and stay bounded | no |
@@ -308,14 +308,124 @@ failing parts, does what its features promise across components, and stays fast.
 
 ## Area: math
 
-Intended targets:
+What it proves: every financial formula OpenAlgo shows or acts on matches an
+independent reference. The expected values come from `evals/math/reference.py`
+(Black-76 at 60 digits, the normal CDF, TradingView's indicator recurrences,
+cash-flow P&L, XIRR, nearest tick, the published protection slabs and the
+15:30 settlement cut-off) or from a published source (Haug, the Excel XIRR example,
+the NSE charges calculator in `test/sandbox/charges_reference.json`), never
+from OpenAlgo's own code. `python -m evals.math.vectors` writes the tables in
+`evals/math/data/`, which the browser evals read too; the
+`vectors-are-the-reference` case fails when a table and the reference differ.
 
-- Every indicator in `openalgo.ta` and the chart indicators against reference
-  values, within an absolute and relative tolerance per formula.
-- Option Greeks and implied volatility against a reference model.
-- Sandbox charges against the published reference trades (`test/sandbox/charges_reference.json`).
-- P&L, margin and the risk rules of `services/risk/` against worked examples.
-- Hard gate: every case within tolerance.
+Time to expiry runs to 15:30 IST for every NSE and BSE index and stock series:
+the settlement price of an expiring contract is fixed by then, so no time
+value is left after it. It does not run to the trading close, which is 15:45
+for a stock series on its expiry day. `reference.SETTLEMENT_CUTOFF` cites the
+SEBI circulars and their paragraphs.
+
+The forward an option chain is priced off is judged on five chains whose
+honest call and put pairs imply one forward exactly. A stale ATM pair must be
+outvoted by the strikes around it. An honest forward far from the underlying
+(a year of carry on an index, an MCX chain beside a future of another month)
+must be kept, down to a lone ATM pair, and never replaced by the underlying:
+far expiries are the thinly traded ones, and pricing them off spot is the
+wrong forward the suite exists to catch. The case hands the function the
+expiry instant when it takes one. A lone pair a few days from expiry that sits
+an implausible distance from the underlying has no answer the chain alone can
+give, so no chain holds one.
+
+GEX is held to the GEX Dashboard's own definition, the axis label
+`gamma x OI x lot`: gamma times the open position in units, which is the OI as
+a broker sends it. `reference.dashboard_gex` states it. It is not the rupee
+figure for a 1 percent move (`gamma x OI x spot^2 x 0.01`) that Strike Profile
+uses; the suite does not judge which definition the page should use, and a
+change of definition changes the label and the reference together.
+
+| suite | tier | hard | what it checks |
+|---|---|---|---|
+| `math-orders` | hermetic | yes | tick rounding, the protected market price, whole lots in every split path, Flow lots to units, no paise guessed from a price's size |
+| `math-pnl` | hermetic | yes | strategy book, sandbox and P&L tracker against cash-flow P&L on the same fills, fill VWAP, sandbox margin and charges, broker margin totals, zero divisors in broker mappers |
+| `math-options` | hermetic | no | server Black-76 IV and Greeks on 20 vectors, put-call parity, expiry day and the settlement cut-off, max pain, PCR, GEX, IV smile, gamma density, vol surface, synthetic future, the forward and the MCX contract month |
+| `math-portfolio` | hermetic | no | openstatz summary, drawdown and Calmar, concentration, SIP XIRR |
+| `math-indicators` | hermetic | no | SMA, EMA, RSI, ATR, Supertrend and VWAP in `openalgo.ta` and the indicator service against TradingView's definitions |
+| `math-frontend` | hermetic | no | browser Black-76, both normal CDFs, parity, 35 Strategy Builder templates, days to expiry, Indian formatting, tick snapping, live P&L |
+
+Run it with `python -m evals --area math`. `math-frontend` runs
+`frontend/src/evals/math/*.eval.ts` through `frontend/vitest.evals.config.ts`;
+the TypeScript only measures and Python judges, so both sides meet one
+thresholds file per suite. It reports itself skipped when
+`frontend/node_modules` is absent. `test/test_eval_math.py` checks the judging
+and the reference and runs the five Python suites in CI.
+
+Cases by bug class:
+
+| bug class | cases | known failing |
+|---|---|---|
+| formula | 59 | 1 |
+| option-pricing-input-wrong | 52 | 7 |
+| unit-scale-confusion | 14 | 8 |
+| numeric-edge-unguarded | 10 | 5 |
+| pnl-engine-divergent | 6 | 4 |
+| margin-computation-wrong | 2 | 1 |
+| harness | 2 | 0 |
+
+| threshold | suite | kind | value | reason |
+|---|---|---|---|---|
+| every case passes | math-orders, math-pnl | hard gate | 100 percent | the number becomes an order's price or quantity, or the P&L a trader acts on |
+| every case passes | math-options, math-portfolio, math-indicators, math-frontend | gate | 100 percent | a wrong number on a page informs a decision but places no order |
+| tick and protected price | math-orders | tolerance | 1e-9 | a tick multiple is exact; 1e-9 only absorbs the binary form of a decimal price |
+| P&L totals | math-pnl, math-frontend | tolerance | 0.01 rupee | whole quantities at prices in paise make every total exact to the paisa |
+| fill VWAP | math-pnl | tolerance | 0.005 | an average price is shown to the paisa |
+| sandbox charges total | math-pnl | tolerance | 0.0201 | a half-paisa line rounds up in the sandbox and down in the calculator, on up to two lines |
+| unguarded mapper divisions | math-pnl | ratchet | 22 now, target 0 | each is a ZeroDivisionError or NaN waiting for a zero from the broker |
+| server IV and Greeks | math-options | tolerance | half the last printed decimal | the service rounds IV to 2 decimals of a percent, delta, theta and vega to 4, gamma and rho to 6 |
+| server days to expiry | math-options | tolerance | 6e-5 days | rounded to 4 decimals; a cut-off ten minutes off is 0.0069 days |
+| browser IV | math-frontend | tolerance | 1e-5 percent | the solver stops within 1e-8 of the price |
+| browser Greeks | math-frontend | tolerance | 1e-7 relative | Greeks carry the solved IV's error |
+| option chain CDF (Hart) | math-frontend | tolerance | 1e-15 | Hart is exact to double precision |
+| Strategy Builder CDF (A&S 7.1.26) | math-frontend | tolerance | 7.5e-8 | the published error bound of 7.1.26 |
+| template breakevens and maxima | math-frontend | tolerance | 1e-6 | an expiry payoff is piecewise linear, so its roots and extremes are exact |
+| probability of profit | math-frontend | tolerance | 3e-7 | 7.1.26 at each end of a profit region |
+| indicators | math-indicators | tolerance | 1e-9, warm-up bars exact | the same recurrences in doubles; the service rounds to 6 decimals (5e-7) |
+| portfolio ratios | math-portfolio | tolerance | 1e-9 relative | volatility, Sharpe, CAGR and Calmar in doubles over 252 periods |
+| SIP XIRR | math-portfolio | tolerance | 1e-6 | solved numerically, shown to 0.01 percent |
+
+Each file in `evals/thresholds/math-*.json` lists every tolerance with its
+reason. Known failures, each a product bug reported to be fixed in its own PR:
+
+| case | where | cause |
+|---|---|---|
+| tick-rounding-below-paise, protected-price-property-below-paise | `utils/mpp_slab.py:169` | rounds to 2 decimals after snapping, so a 0.0025 tick lands off the grid and a protected limit can cross the LTP |
+| splitorder-whole-lots, optionsorder-split-whole-lots, multiorder-leg-split-whole-lots | split, options and multi-leg services | split by units, so a split of 150 by 100 with a lot of 75 sends 100 and 50 |
+| pnl-tracker (#975) | `blueprints/pnltracker.py:604` | a partial exit overwrites the open MTM; a flip drops the excess |
+| pnl-sandbox | `database/sandbox_db.py:165` | the average price is DECIMAL(10,2) |
+| fill-vwap (#1987) | `services/orderstatus_service.py:232` | the first fill's price, not the VWAP |
+| sandbox-margin-contract-value | `sandbox/fund_manager.py:914` | margin ignores the contract value |
+| margin-initial-and-final (#1620) | Zerodha `margin_data.py:189` | keeps the final total and drops the initial one |
+| numeric-edges-zero-cost-holding (#118, #667) | 5paisa `order_data.py:484` | divides by a zero cost |
+| frontend-live-pnl-broker (#1631, #2266) | `frontend/src/hooks/useLivePrice.ts:289` | a live broker's realized P&L is dropped on the first tick |
+| server-greeks-expiry-day (#2695) | `services/option_greeks_service.py` | a 0.0001-year floor on the time left, so IV reads wrong in the last 52 minutes before 15:30 |
+| server-black76-iv-above-500-percent, frontend-black76-iv-above-500-percent | opengreeks and `optionGreeks.ts` | IV is capped at 500 percent |
+| pcr-without-call-oi | OI tracker and GEX services | PCR reads 0 with no call OI |
+| gex-counts-oi-once | `services/gex_service.py:101` | OI already in units is multiplied by the lot size (held to the page's own definition, gamma x OI x lot) |
+| gex-prices-off-the-forward, iv-smile-prices-off-the-forward, vol-surface | GEX, IV smile and vol surface services | IV is solved off spot, not the forward |
+| forward-checked-against-underlying (#2230) | `services/option_chain_service.py` | a stale ATM pair sets the forward of the whole chain, whatever the strikes around it imply |
+| option-underlying-contract-month (#2255) | `services/option_symbol_service.py` | an MCX option is priced off the soonest future, not its own month |
+| portfolio-drawdown-all-loss, portfolio-drawdown-first-day-loss | `portfolio/analytics.py:150`, `portfolio/compare.py:79` | openstatz `max_drawdown` is handed a price curve it reads as returns, so a loss on every day reads 0 |
+| frontend-indian-format | `frontend/src/lib/trading/format.ts:65` | negative zero prints as -0.00 |
+| frontend-tick-snap-below-paise | `frontend/src/lib/trading/format.ts:19` | a tick over 1 percent of the price falls back to 0.05 |
+
+Not covered yet: calendar and diagonal templates (no expiry payoff across two
+expiries without a model of the far leg), the arbitrage, straddle and strike
+profile pages (computed inside page components), chart indicators (computed
+by the chart library), carry-forward basis and per-broker positionbook P&L
+(each needs recorded broker payloads), and the price the sandbox settles an
+expired option at. `sandbox/position_manager.py` `get_expiry_settlement_price`
+takes the option's last stored LTP (its `option_expiry_settlement` setting
+says so), where the exchange settles an index option in cash at its intrinsic
+value against the index's final settlement price. The function is handed no
+price of the underlying, so a case would have to invent how it gets one.
 
 ## Area: security
 
