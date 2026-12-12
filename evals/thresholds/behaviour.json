@@ -1,0 +1,24 @@
+{
+  "suite": "behaviour",
+  "gate": {
+    "hard": false,
+    "reason": "Every promise a trader sets up holds: a routine runs once per time, a chat app answers where it was asked, a card names only what is still to decide. A miss is a feature that does not do what its page says."
+  },
+  "known_failures": [
+    {
+      "id": "approval-card-never-carries-decided-call",
+      "issue": "none yet: found by this eval suite",
+      "reason": "Open: services/agent/stream.py _requirement_payloads (line 1211) builds a card from every requirement of the paused run, the ones the trader already decided included, so the third card of a run repeats the first two calls. Rule: a card names only the calls still waiting for the trader."
+    },
+    {
+      "id": "chat-app-card-never-carries-decided-call",
+      "issue": "none yet: found by this eval suite",
+      "reason": "Open: the repeated requirements from services/agent/stream.py _requirement_payloads reach Telegram, where services/agent/chat_bridge.py offer_of (line 253) holds every call on the card, so the message names the approved order again and Approve approves it again. Rule: a chat app's card names only the calls still waiting."
+    },
+    {
+      "id": "routine-trades-alone-up-to-ten",
+      "issue": "none yet: found by this eval suite",
+      "reason": "Open: each card repeats the calls already approved (services/agent/stream.py _requirement_payloads, line 1211), services/agent/routine_trading.py order_calls (line 60) counts every call on it, and blueprints/agent.py _approved_alone (line 4912) spends that many from the allowance, so a run spends 1+2+3+4 = 10 on 4 orders and the 5th waits for the trader. Rule: a routine that trades on its own spends one allowance per order, up to 10."
+    }
+  ]
+}

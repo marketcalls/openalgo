@@ -167,6 +167,12 @@ jobs:
             test/test_agent_chatgpt_wiring.py \
             test/test_agent_litellm_tokenizers.py \
             test/test_eval_trading.py \
+            test/test_eval_containment.py \
+            test/test_eval_reliability.py \
+            test/test_eval_behaviour.py \
+            test/test_eval_messaging.py \
+            test/test_eval_agent_performance.py \
+            test/test_eval_live_tiers.py \
             test/test_evals_framework.py \
             test/test_chatgpt_sign_in_tool.py \
             test/test_agent_litellm_import_race.py \
@@ -535,6 +541,12 @@ jobs:
           test/test_agent_chatgpt_wiring.py
           test/test_agent_litellm_tokenizers.py
           test/test_eval_trading.py
+          test/test_eval_containment.py
+          test/test_eval_reliability.py
+          test/test_eval_behaviour.py
+          test/test_eval_messaging.py
+          test/test_eval_agent_performance.py
+          test/test_eval_live_tiers.py
           test/test_evals_framework.py
           test/test_chatgpt_sign_in_tool.py
           test/test_migrate_chatgpt_plan_sign_in.py

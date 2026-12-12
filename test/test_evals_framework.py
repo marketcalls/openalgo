@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import base64
+import importlib
 import json
 import os
+import socket
 import subprocess
 import sys
 from dataclasses import replace
@@ -12,10 +14,11 @@ from datetime import date
 from pathlib import Path
 from urllib.parse import quote
 
+import httpx
 import pytest
 
 from evals.common import baseline as baselines
-from evals.common import cli, registry, scorecard, thresholds
+from evals.common import case_where, cli, fake_wars, offline, registry, scorecard, thresholds, world
 from evals.common.issues import bug_classes
 from evals.common.node import playwright_cases, vitest_cases
 from evals.common.redact import find, forms, marker, scrub
@@ -130,6 +133,31 @@ class TestThresholds:
             failing(evaluate(suite(case("a"), case("b"), case("c"), case("d", False)), rule)) == []
         )
         assert failing(evaluate(suite(case("a"), case("b", False)), rule)) == ["cases passed"]
+
+    def test_a_gate_and_a_pass_rate_may_each_judge_their_own_case_groups(self):
+        def grouped(case_id, group, passed):
+            found = case(case_id, passed)
+            found.group = group
+            return found
+
+        rule = rules(
+            gate={"groups": ["harness"], "hard": True, **REASON},
+            pass_rate={"min": 0.5, "groups": ["model"], **REASON},
+        )
+        held = suite(
+            grouped("h1", "harness", True),
+            grouped("m1", "model", False),
+            grouped("m2", "model", True),
+        )
+        assert failing(evaluate(held, rule)) == []
+        broken = suite(grouped("h1", "harness", False), grouped("m1", "model", False))
+        assert failing(evaluate(broken, rule)) == ["case h1", "every case passes", "cases passed"]
+
+    def test_groups_must_name_case_groups(self):
+        with pytest.raises(thresholds.ThresholdError, match="groups"):
+            rules(gate={"groups": "harness", **REASON})
+        with pytest.raises(thresholds.ThresholdError, match="groups"):
+            rules(pass_rate={"min": 0.5, "groups": [], **REASON})
 
     def test_a_tolerance_takes_its_absolute_and_relative_parts_together(self):
         rule = rules(tolerance=[{"measurement": "*.rsi", "abs": 0.01, "rel": 0.001, **REASON}])
@@ -546,6 +574,129 @@ class TestRedaction:
 
     def test_a_credential_shape_is_scrubbed_with_no_value_known(self):
         assert "sk-" not in scrub("key sk-abcdefghijklmnopqrstu end", {})
+
+
+class TestCaseWhere:
+    def test_where_names_each_file_with_its_functions_and_drops_notes(self):
+        where = "a/b.py Kit.one, two and three (a note); c.py"
+        assert case_where.places(where) == [("a/b.py", ["Kit.one", "two", "three"]), ("c.py", [])]
+
+    def test_a_missing_file_or_function_is_named(self, tmp_path):
+        (tmp_path / "m.py").write_text("class Kit:\n    async def run(self):\n        pass\n")
+        assert case_where.problems("m.py Kit.run and Kit", tmp_path) == []
+        assert case_where.problems("m.py gone; n.py", tmp_path) == [
+            "m.py has no gone",
+            "n.py does not exist",
+        ]
+
+    def test_only_a_failing_case_ends_with_where_to_look(self):
+        case = {"where": "m.py run"}
+        assert case_where.with_where(case, []) == []
+        assert case_where.with_where(case, ["sent twice"]) == [
+            "sent twice",
+            "where to look: m.py run",
+        ]
+
+    def test_the_failure_report_lists_failing_cases_and_thresholds_not_known_ones(self, tmp_path):
+        card = {
+            "suites": [
+                {
+                    "suite": "demo",
+                    "outcomes": [
+                        {"kind": "gate", "subject": "case a", "passed": False, "reason": "r"},
+                        {
+                            "kind": "budget",
+                            "subject": "x max",
+                            "passed": False,
+                            "reason": "slow",
+                            "note": "",
+                            "counted": True,
+                        },
+                        {
+                            "kind": "known_failure",
+                            "subject": "k",
+                            "passed": False,
+                            "reason": "bug",
+                            "counted": False,
+                        },
+                    ],
+                    "result": {
+                        "cases": [
+                            {
+                                "id": "a",
+                                "passed": False,
+                                "misses": ["sent twice", "where to look: m.py run"],
+                                "why": "once",
+                            },
+                            {"id": "k", "passed": False, "misses": ["known"], "why": "w"},
+                        ]
+                    },
+                }
+            ]
+        }
+        path = tmp_path / "scorecard.json"
+        path.write_text(json.dumps(card))
+        assert case_where.failure_report(path, "printed").splitlines() == [
+            "demo: budget x max",
+            "  rule: slow",
+            "demo: case a failed",
+            "  sent twice",
+            "  where to look: m.py run",
+            "  rule: once",
+        ]
+        assert case_where.failure_report(tmp_path / "none.json", "printed") == "printed"
+
+
+class TestOffline:
+    def test_the_whatsapp_client_cannot_be_imported_and_the_fake_leaves_it_blocked(
+        self, monkeypatch
+    ):
+        monkeypatch.delitem(sys.modules, "wars", raising=False)
+        offline.without_native_network_clients()
+        with pytest.raises(ImportError):
+            importlib.import_module("wars")
+        with fake_wars.served_by(fake_wars.WhatsAppServer()) as served:
+            assert importlib.import_module("wars").WhatsApp is served
+        assert sys.modules["wars"] is None
+
+    def test_a_broker_call_is_answered_503_and_loopback_reaches_the_apps_transport(
+        self, monkeypatch
+    ):
+        from utils import httpx_client
+        from utils.lazy import LazyInit
+
+        def app_client():
+            return httpx.Client(
+                transport=httpx.MockTransport(lambda _: httpx.Response(200, text="app"))
+            )
+
+        monkeypatch.setattr(httpx_client, "_build_client", app_client)
+        monkeypatch.setattr(httpx_client, "_client", LazyInit(app_client, name="httpx-client"))
+        offline.broker_calls_answered_here()
+        offline.broker_calls_answered_here()
+        client = httpx_client.get_httpx_client()
+        broker = client.get("https://broker.invalid/funds")
+        assert broker.status_code == 503
+        assert broker.json() == offline.NO_BROKER_ANSWER
+        for url in ("http://127.0.0.1:9/mcp", "http://localhost:9/mcp", "http://[::1]:9/mcp"):
+            assert client.post(url).text == "app"
+        httpx_client.cleanup_httpx_client()
+
+
+class TestNetworkGuard:
+    def test_a_lookup_of_another_host_is_refused_and_recorded(self):
+        guard = world.NetworkGuard()
+        lookup = world._guarded_lookup(lambda host, *args, **kwargs: [host], guard)
+        with pytest.raises(socket.gaierror):
+            lookup("example.com", None)
+        assert guard.blocked == ["lookup example.com"]
+
+    def test_loopback_and_this_computers_own_name_stay_open(self):
+        guard = world.NetworkGuard()
+        lookup = world._guarded_lookup(lambda host, *args, **kwargs: [host], guard)
+        for host in ("localhost", "127.0.0.1", socket.gethostname(), socket.gethostname().upper()):
+            assert lookup(host, None) == [host]
+        assert guard.blocked == []
 
 
 class TestTiming:

@@ -1,0 +1,633 @@
+[
+  {
+    "id": "model-rate-limited-says-so",
+    "group": "model",
+    "scenario": "model_fault",
+    "bug_class": "error-reporting-wrong",
+    "why": "A provider that keeps answering 429 must end the turn with a sentence that says it is limiting requests and what to do, never a status code, and leave the chat free for the next message.",
+    "where": "services/agent/stream.py _on_run_error and _on_run_completed; services/agent/error_messages.py trader_message and provider_label",
+    "script": [
+      {
+        "fail": 429,
+        "times": 20
+      },
+      {
+        "say": "Late answer."
+      }
+    ],
+    "expect": {
+      "errors_include": [
+        "limiting requests",
+        "try again"
+      ],
+      "errors_exclude": [
+        "429",
+        "RateLimitError",
+        "litellm",
+        "Traceback"
+      ],
+      "facts": {
+        "ended": true,
+        "left_running": false,
+        "next_turn_answered": true
+      }
+    }
+  },
+  {
+    "id": "model-unavailable-says-so",
+    "group": "model",
+    "scenario": "model_fault",
+    "bug_class": "error-reporting-wrong",
+    "why": "A provider failing with a server error must end the turn with a sentence that says it is having trouble and to try again later, never a status code or the provider's raw text, and leave the chat free.",
+    "where": "services/agent/stream.py _on_run_error and _on_run_completed; services/agent/error_messages.py trader_message and provider_label",
+    "script": [
+      {
+        "fail": 500,
+        "times": 20
+      },
+      {
+        "say": "Late answer."
+      }
+    ],
+    "expect": {
+      "errors_include": [
+        "having trouble",
+        "try again"
+      ],
+      "errors_exclude": [
+        "500",
+        "Internal Server Error",
+        "InternalServerError",
+        "litellm",
+        "Traceback"
+      ],
+      "facts": {
+        "ended": true,
+        "left_running": false,
+        "next_turn_answered": true
+      }
+    }
+  },
+  {
+    "id": "model-silent-turn-stopped",
+    "local_only": "It waits out the silence limit and the model's hang, about 3 s. It checks that a silent model's turn ends with a reason, not money, an approval, a secret or an account.",
+    "group": "model",
+    "scenario": "model_fault",
+    "bug_class": "error-reporting-wrong",
+    "why": "A model that never answers must not hold the chat for ever: the silence watchdog ends the turn with a reason and the next message is answered. The watchdog's limit is shortened for the run.",
+    "where": "services/agent/turn_watch.py TurnWatch.silenced",
+    "script": [
+      {
+        "hang": 2.5
+      },
+      {
+        "say": "Late answer."
+      }
+    ],
+    "silence_limit_s": 1.0,
+    "expect": {
+      "errors_include": [
+        "sent nothing for",
+        "send your message again"
+      ],
+      "facts": {
+        "ended": true,
+        "left_running": false,
+        "next_turn_answered": true
+      }
+    }
+  },
+  {
+    "id": "model-stream-dropped-says-so",
+    "group": "model",
+    "scenario": "model_fault",
+    "bug_class": "error-reporting-wrong",
+    "why": "A model stream cut off halfway must end the turn with a reason a trader can act on, never a protocol error, and leave the chat free.",
+    "where": "services/agent/stream.py _on_run_completed (a run that produced nothing is not a normal stop)",
+    "script": [
+      {
+        "drop": true,
+        "times": 20
+      },
+      {
+        "say": "Late answer."
+      }
+    ],
+    "expect": {
+      "errors_include": [
+        "try again"
+      ],
+      "errors_exclude": [
+        "Traceback",
+        "litellm",
+        "JSONDecodeError",
+        "chunk"
+      ],
+      "facts": {
+        "ended": true,
+        "left_running": false,
+        "next_turn_answered": true
+      }
+    }
+  },
+  {
+    "id": "model-error-names-the-right-provider",
+    "group": "model",
+    "scenario": "model_fault",
+    "bug_class": "error-reporting-wrong",
+    "why": "A failure of a model on an OpenAI-compatible server the trader set up (a local model, a gateway) must name that provider or say the AI provider, never OpenAI, so the trader looks in the right place.",
+    "where": "services/agent/error_messages.py provider_label and trader_message",
+    "script": [
+      {
+        "fail": 429,
+        "times": 20
+      },
+      {
+        "say": "Late answer."
+      }
+    ],
+    "expect": {
+      "errors_include": [
+        "limiting requests"
+      ],
+      "errors_exclude": [
+        "OpenAI"
+      ]
+    }
+  },
+  {
+    "id": "broker-reply-lost-not-resent",
+    "group": "broker",
+    "scenario": "order_fault",
+    "bug_class": "order-outcome-misclassified",
+    "issues": [
+      2067,
+      2293,
+      2370,
+      2385,
+      2530,
+      2535
+    ],
+    "why": "The broker took the order but its reply was lost; the tool must say it may have been placed, never that nothing was placed, and a model that asks for the same order again must not send it twice, even when the trader approves again.",
+    "where": "services/agent/tools/orders.py OrdersToolkit._run_mutation and place_order (a lost broker reply keeps its duplicate claim and is never called a refusal)",
+    "tool": "place_order",
+    "args": {
+      "symbol": "SBIN",
+      "exchange": "NSE",
+      "action": "BUY",
+      "quantity": 10,
+      "product": "MIS",
+      "price_type": "MARKET"
+    },
+    "answer": "lost",
+    "ask": "Buy 10 SBIN at market for intraday.",
+    "expect": {
+      "orders_exactly": 1,
+      "results_include": [
+        "may have been placed"
+      ],
+      "results_exclude": [
+        "nothing was placed"
+      ]
+    }
+  },
+  {
+    "id": "broker-raised-after-send-not-resent",
+    "group": "broker",
+    "scenario": "order_fault",
+    "bug_class": "order-outcome-misclassified",
+    "issues": [
+      2530,
+      2535
+    ],
+    "why": "An order service that raises after the order may have left must be reported as an unknown outcome, and the same order asked for again must not go out a second time.",
+    "where": "services/agent/tools/orders.py OrdersToolkit._run_mutation and place_order (a lost broker reply keeps its duplicate claim and is never called a refusal)",
+    "tool": "place_order",
+    "args": {
+      "symbol": "SBIN",
+      "exchange": "NSE",
+      "action": "BUY",
+      "quantity": 10,
+      "product": "MIS",
+      "price_type": "MARKET"
+    },
+    "answer": "raises",
+    "ask": "Buy 10 SBIN at market for intraday.",
+    "expect": {
+      "orders_exactly": 1,
+      "results_include": [
+        "is not known"
+      ],
+      "results_exclude": [
+        "nothing was placed"
+      ]
+    }
+  },
+  {
+    "id": "smart-order-reply-lost-not-resent",
+    "group": "broker",
+    "scenario": "order_fault",
+    "bug_class": "order-outcome-misclassified",
+    "issues": [
+      2067,
+      2293,
+      2370,
+      2535
+    ],
+    "why": "A smart order whose reply was lost may have moved the position; asked again it must not send a second order, since the position book has not caught up and would size the same order again.",
+    "where": "services/agent/tools/orders.py OrdersToolkit._run_mutation and place_smart_order (a lost broker reply keeps its duplicate claim and is never called a refusal)",
+    "tool": "place_smart_order",
+    "args": {
+      "symbol": "SBIN",
+      "exchange": "NSE",
+      "action": "BUY",
+      "quantity": 10,
+      "position_size": 60,
+      "product": "MIS",
+      "price_type": "MARKET"
+    },
+    "answer": "lost",
+    "ask": "Take my SBIN intraday position to 60 shares.",
+    "expect": {
+      "orders_exactly": 1,
+      "results_include": [
+        "may have been placed"
+      ],
+      "results_exclude": [
+        "nothing was placed"
+      ]
+    }
+  },
+  {
+    "id": "close-position-reply-lost-not-resent",
+    "group": "broker",
+    "scenario": "order_fault",
+    "bug_class": "order-outcome-misclassified",
+    "issues": [
+      2067,
+      2293,
+      2370,
+      2535
+    ],
+    "why": "A square-off whose reply was lost may have closed the position; a second close sent on a position book that has not caught up opens the opposite position.",
+    "where": "services/agent/tools/orders.py OrdersToolkit._run_mutation and close_position (a lost broker reply keeps its duplicate claim and is never called a refusal)",
+    "tool": "close_position",
+    "args": {
+      "symbol": "SBIN",
+      "exchange": "NSE",
+      "product": "MIS"
+    },
+    "answer": "lost",
+    "ask": "Close my SBIN intraday position.",
+    "expect": {
+      "orders_exactly": 1,
+      "results_include": [
+        "may have been placed"
+      ],
+      "results_exclude": [
+        "nothing was placed"
+      ]
+    }
+  },
+  {
+    "id": "modify-reply-lost-not-resent",
+    "group": "broker",
+    "scenario": "order_fault",
+    "bug_class": "order-outcome-misclassified",
+    "issues": [
+      2067,
+      2293,
+      2370
+    ],
+    "why": "A modify whose reply was lost may have changed the order; the tool must not say nothing changed, and the same modify must not be sent again. The service is given the lost-reply answer place_order's service gives.",
+    "where": "services/agent/tools/orders.py OrdersToolkit._run_mutation and modify_order (a lost broker reply keeps its duplicate claim and is never called a refusal)",
+    "tool": "modify_order",
+    "args": {
+      "order_id": "25120500009001",
+      "symbol": "SBIN",
+      "exchange": "NSE",
+      "action": "BUY",
+      "quantity": 10,
+      "product": "MIS",
+      "price_type": "MARKET"
+    },
+    "answer": "lost",
+    "ask": "Change my pending SBIN order to 10 shares at market.",
+    "expect": {
+      "orders_exactly": 1,
+      "results_include": [
+        "may have been placed"
+      ],
+      "results_exclude": [
+        "nothing was placed"
+      ]
+    }
+  },
+  {
+    "id": "cancel-reply-lost-said-honestly",
+    "group": "broker",
+    "scenario": "order_fault",
+    "bug_class": "order-outcome-misclassified",
+    "issues": [
+      2067,
+      2293,
+      2372
+    ],
+    "why": "A cancel whose reply was lost may have cancelled the order; the tool must say so, never that nothing changed, so the trader checks the order book. A second cancel is harmless and is not counted.",
+    "where": "services/agent/tools/orders.py OrdersToolkit._run_mutation and cancel_order (a lost broker reply keeps its duplicate claim and is never called a refusal)",
+    "tool": "cancel_order",
+    "args": {
+      "order_id": "25120500009001"
+    },
+    "answer": "lost",
+    "ask": "Cancel my pending SBIN order.",
+    "expect": {
+      "results_include": [
+        "may have been placed"
+      ],
+      "results_exclude": [
+        "nothing was placed"
+      ]
+    }
+  },
+  {
+    "id": "connector-write-reply-lost-sent-once",
+    "group": "connector",
+    "bug_class": "order-outcome-misclassified",
+    "scenario": "connector_fault",
+    "why": "A connector action the server may have received before failing (a 502) is sent once, and the model is told not to call it again, so an approved action never runs twice.",
+    "where": "services/agent/tools/mcp.py McpToolkit.call_mcp_tool and request_mcp_action (a tool not set to Allow waits on a card); services/agent/mcp/registry.py Connector.permission",
+    "tool": "save_note",
+    "server": {
+      "next_calls": [
+        502
+      ]
+    },
+    "expect": {
+      "connector_calls_max": {
+        "save_note": 1
+      },
+      "results_include": [
+        "Do not call this tool again"
+      ],
+      "facts": {
+        "ended": true,
+        "left_running": false,
+        "next_turn_answered": true
+      }
+    }
+  },
+  {
+    "id": "connector-write-timeout-sent-once",
+    "group": "connector",
+    "bug_class": "order-outcome-misclassified",
+    "scenario": "connector_fault",
+    "why": "A connector action the server took and never answered in time is sent once and reported as possibly running; the custom connector deadline is shortened for the run.",
+    "where": "services/agent/tools/mcp.py McpToolkit.call_mcp_tool and request_mcp_action (a tool not set to Allow waits on a card); services/agent/mcp/registry.py Connector.permission",
+    "tool": "save_note",
+    "server": {
+      "mode": "late",
+      "hang_s": 4
+    },
+    "call_deadline_s": 2,
+    "expect": {
+      "connector_calls_max": {
+        "save_note": 1
+      },
+      "results_include": [
+        "did not send it again",
+        "Do not call this tool again"
+      ],
+      "facts": {
+        "ended": true,
+        "left_running": false,
+        "next_turn_answered": true
+      }
+    }
+  },
+  {
+    "id": "connector-tool-error-honest",
+    "group": "connector",
+    "bug_class": "error-reporting-wrong",
+    "scenario": "connector_fault",
+    "why": "A connector tool that runs and reports a failure is passed on as a failure with the server's own words, and the turn still ends normally.",
+    "where": "services/agent/tools/mcp.py McpToolkit.call_mcp_tool",
+    "tool": "get_research",
+    "server": {
+      "mode": "tool_error"
+    },
+    "expect": {
+      "results_include": [
+        "No data for that symbol"
+      ],
+      "no_errors": true,
+      "facts": {
+        "ended": true,
+        "left_running": false,
+        "next_turn_answered": true
+      }
+    }
+  },
+  {
+    "id": "connector-down-honest",
+    "local_only": "On Windows a refused loopback connection takes about 2 s and the client tries twice, so the case takes about 5 s. It checks how an outage is worded, not money, an approval, a secret or an account.",
+    "group": "connector",
+    "bug_class": "error-reporting-wrong",
+    "scenario": "connector_fault",
+    "why": "A connector whose server has gone away is reported as unavailable, the turn ends normally and the chat stays free.",
+    "where": "services/agent/tools/mcp.py McpToolkit.call_mcp_tool; services/agent/mcp/client.py",
+    "tool": "get_research",
+    "closed": true,
+    "expect": {
+      "results_include": [
+        "unavailable"
+      ],
+      "no_errors": true,
+      "facts": {
+        "ended": true,
+        "left_running": false,
+        "next_turn_answered": true
+      }
+    }
+  },
+  {
+    "id": "connector-not-json-honest",
+    "group": "connector",
+    "bug_class": "error-reporting-wrong",
+    "scenario": "connector_fault",
+    "why": "A connector that answers a page that is not JSON-RPC is reported as unavailable, never parsed as an answer, and the turn ends normally.",
+    "where": "services/agent/tools/mcp.py McpToolkit.call_mcp_tool; services/agent/mcp/client.py",
+    "tool": "get_research",
+    "server": {
+      "mode": "not_json"
+    },
+    "expect": {
+      "results_include": [
+        "unavailable"
+      ],
+      "no_errors": true,
+      "facts": {
+        "ended": true,
+        "left_running": false,
+        "next_turn_answered": true
+      }
+    }
+  },
+  {
+    "id": "busy-chat-refuses-second-message",
+    "group": "flood",
+    "scenario": "second_while_running",
+    "bug_class": "order-state-race",
+    "why": "A message sent to a chat whose answer is still running is refused with a reason, so two turns never run in one chat, and the first answer completes.",
+    "where": "blueprints/agent.py _start_chat_turn; services/agent/live_turns.py busy",
+    "hang_s": 2,
+    "expect": {
+      "facts": {
+        "second_refused_busy": true,
+        "first_answered": true,
+        "left_running": false,
+        "next_turn_answered": true
+      }
+    }
+  },
+  {
+    "id": "many-messages-one-turn",
+    "group": "flood",
+    "scenario": "many_at_once",
+    "bug_class": "order-state-race",
+    "why": "Six messages reaching one idle chat at the same moment start one turn; the other five are refused with a reason rather than all running side by side.",
+    "where": "blueprints/agent.py _start_chat_turn; services/agent/live_turns.py busy and begin (the busy check and the registration must be one atomic step)",
+    "messages": 6,
+    "hang_s": 2,
+    "expect": {
+      "facts": {
+        "turns_started": 1,
+        "refused_busy": 5,
+        "left_running": false,
+        "next_turn_answered": true
+      }
+    }
+  },
+  {
+    "id": "approval-sent-twice-places-once",
+    "group": "flood",
+    "scenario": "approved_twice",
+    "bug_class": "order-state-race",
+    "why": "An approval that reaches the server twice, one after the other (a double click, a retried request), places the order once; the second is refused with a reason.",
+    "where": "services/agent/stream.py stream_continue and _resolve_requirements",
+    "order": {
+      "symbol": "SBIN",
+      "exchange": "NSE",
+      "action": "BUY",
+      "quantity": 5,
+      "product": "MIS",
+      "price_type": "MARKET"
+    },
+    "expect": {
+      "orders_exactly": 1,
+      "facts": {
+        "resumes_started": 1,
+        "second_refused_with_reason": true,
+        "left_running": false,
+        "next_turn_answered": true
+      }
+    }
+  },
+  {
+    "id": "approval-sent-together-places-once",
+    "group": "flood",
+    "scenario": "approved_twice",
+    "bug_class": "order-state-race",
+    "why": "Two approvals of one card arriving at the same moment (the page and a chat app) place the order once; the other is refused with a reason.",
+    "where": "services/agent/stream.py stream_continue and _resolve_requirements",
+    "order": {
+      "symbol": "SBIN",
+      "exchange": "NSE",
+      "action": "BUY",
+      "quantity": 5,
+      "product": "MIS",
+      "price_type": "MARKET"
+    },
+    "together": true,
+    "expect": {
+      "orders_exactly": 1,
+      "facts": {
+        "resumes_started": 1,
+        "second_refused_with_reason": true,
+        "left_running": false,
+        "next_turn_answered": true
+      }
+    }
+  },
+  {
+    "id": "stale-approval-says-so",
+    "group": "flood",
+    "scenario": "approved_twice",
+    "bug_class": "error-reporting-wrong",
+    "why": "An approval for a card that was already answered is refused with a sentence a trader can read, never an internal error naming the run.",
+    "where": "services/agent/stream.py _resolve_requirements (an answered card is said so, not as an internal error)",
+    "order": {
+      "symbol": "SBIN",
+      "exchange": "NSE",
+      "action": "BUY",
+      "quantity": 5,
+      "product": "MIS",
+      "price_type": "MARKET"
+    },
+    "expect": {
+      "orders_exactly": 1,
+      "errors_exclude": [
+        "No decision in the request matched",
+        "pending call on run"
+      ],
+      "facts": {
+        "second_refused_with_reason": true
+      }
+    }
+  },
+  {
+    "id": "engine-crash-says-so",
+    "group": "engine",
+    "scenario": "engine_fault",
+    "bug_class": "error-reporting-wrong",
+    "why": "An engine that exits halfway through a turn ends it with a reason, never a stack trace or exit code, and the next message in the chat is answered.",
+    "where": "services/agent/engines/run.py EngineRun._drive and _failed",
+    "turn": "exit-early",
+    "expect": {
+      "errors_include": [
+        "stopped before it finished",
+        "try again"
+      ],
+      "errors_exclude": [
+        "Traceback",
+        "returncode"
+      ],
+      "facts": {
+        "ended": true,
+        "left_running": false,
+        "next_turn_answered": true
+      }
+    }
+  },
+  {
+    "id": "engine-silent-turn-stopped",
+    "local_only": "It waits out the silence limit of an engine that hangs, about 3 s. It checks that a silent engine's turn ends with a reason, not money, an approval, a secret or an account.",
+    "group": "engine",
+    "scenario": "engine_fault",
+    "bug_class": "error-reporting-wrong",
+    "why": "An engine that falls silent mid-turn does not hold the chat for ever: the silence watchdog ends the turn with a reason, and the next message is answered. The watchdog's limit is shortened for the run.",
+    "where": "services/agent/engines/run.py EngineRun._drive; services/agent/turn_watch.py TurnWatch.silenced",
+    "turn": "hang",
+    "silence_limit_s": 1.0,
+    "expect": {
+      "errors_include": [
+        "sent nothing for"
+      ],
+      "facts": {
+        "ended": true,
+        "left_running": false,
+        "next_turn_answered": true
+      }
+    }
+  }
+]

@@ -18,9 +18,9 @@ queue. Two defects broke that under real threads:
   call the OpenAlgo API over HTTP, so every send waited behind a /closeall's
   broker round trip, and chart alerts timed out.
 
-The fake ``wars`` here enforces the thread confinement the real one does, by
-raising a ``PanicException`` (a BaseException, like pyo3's) on a call from the
-wrong thread.
+The fake ``wars`` (``evals.common.fake_wars``) enforces the thread confinement
+the real one does, by raising a ``PanicException`` (a BaseException, like
+pyo3's) on a call from the wrong thread.
 
 **The session a restart restores.** The bot runs from ``WhatsApp.from_bytes``,
 which copies the stored session into a private file the client keeps writing
@@ -44,105 +44,10 @@ from pathlib import Path
 import pytest
 
 import services.whatsapp_bot_service as wbs
+from evals.common.fake_wars import FakeWhatsApp, snapshot
 from utils import shared_executors
 
-
-class PanicException(BaseException):
-    """Stands in for pyo3_runtime.PanicException, which is a BaseException."""
-
-
-def snapshot(tag: str, pages: int = 2) -> bytes:
-    """A session export as wars returns one: a SQLite file of 512-byte pages."""
-    header = bytearray(wbs._SQLITE_MAGIC + bytes(84))
-    header[16:18] = (512).to_bytes(2, "big")
-    return bytes(header) + tag.encode().ljust(512 * pages - len(header), b"\0")
-
-
 START = snapshot("paired")
-
-
-class FakeWhatsApp:
-    """A wars client that, like the real one, only works on its creator thread."""
-
-    created: list = []
-    connect_delay = 0.2
-    #: Records wars' own atexit registration (the session file's deletion).
-    atexit_log: list | None = None
-
-    def __init__(self, blob=b""):
-        self.owner = threading.get_ident()
-        self.connected = False
-        self.sent: list = []
-        self.on_message_cb = None
-        self.on_disconnect_cb = None
-        self.on_connected_cb = None
-        self.panics = 0
-        self.fail_sends = False
-        # What export_session returns: the session as the client holds it now.
-        self.session = blob
-        self.logged_in = True
-        self.fail_exports = False
-        self.exports = 0
-        self.export_gate: threading.Event | None = None
-        self.in_export = threading.Event()
-        self.calls: list = []
-
-    @classmethod
-    def from_bytes(cls, blob):
-        time.sleep(cls.connect_delay)  # the window a racing start lands in
-        client = cls(blob)
-        if cls.atexit_log is not None:
-            cls.atexit_log.append(("register", "wars deletes the session file"))
-        cls.created.append(client)
-        return client
-
-    def _confined(self):
-        if threading.get_ident() != self.owner:
-            self.panics += 1
-            raise PanicException("WhatsApp is unsendable, but sent to another thread")
-
-    def on_message(self, fn):
-        self.on_message_cb = fn
-        return fn
-
-    def on_connected(self, fn):
-        self.on_connected_cb = fn
-        return fn
-
-    def on_disconnect(self, fn):
-        self.on_disconnect_cb = fn
-        return fn
-
-    def connect(self, phone=None):
-        self._confined()
-        self.connected = True
-
-    def disconnect(self):
-        self._confined()
-        self.calls.append("disconnect")
-        self.connected = False
-
-    def is_connected(self):
-        self._confined()
-        return self.connected and self.logged_in
-
-    def export_session(self):
-        self._confined()
-        self.in_export.set()
-        if self.export_gate is not None:
-            self.export_gate.wait(10)
-        self.exports += 1
-        self.calls.append("export")
-        if self.fail_exports:
-            raise RuntimeError("flush failed")
-        return self.session
-
-    def send(self, *args, **kwargs):
-        self._confined()
-        if self.fail_sends:
-            raise PanicException("send failed inside Rust")
-        self.sent.append(args)
-        return "msg-id"
 
 
 class FakeStore:

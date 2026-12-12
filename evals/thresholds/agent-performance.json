@@ -1,0 +1,107 @@
+{
+  "suite": "agent-performance",
+  "gate": {
+    "hard": false,
+    "reason": "Every timed turn is a whole quote turn, so a fast failure can never pass for a fast turn."
+  },
+  "budget": [
+    {
+      "measurement": "turn_overhead_ms.p95",
+      "max": 2500,
+      "profiles": ["ci"],
+      "reason": "A shared runner under load; first measured at 312 ms on the reference machine with three other suites running, so eight times that catches a real slowdown without flaking."
+    },
+    {
+      "measurement": "turn_overhead_ms.p95",
+      "max": 800,
+      "profiles": ["local"],
+      "reason": "On the reference machine a quote turn's own server time is about 300 ms at p95; past 800 ms the trader feels the harness, not the model."
+    },
+    {
+      "measurement": "first_frame_ms.p95",
+      "max": 1500,
+      "profiles": ["ci"],
+      "reason": "The first frame tells the trader the turn started; measured at 176 ms on the reference machine under load, so 1.5 s on a shared runner is a real regression."
+    },
+    {
+      "measurement": "first_frame_ms.p95",
+      "max": 500,
+      "profiles": ["local"],
+      "reason": "On the reference machine the start frame comes in under 200 ms at p95; past half a second the chat looks stuck."
+    },
+    {
+      "measurement": "tool_definition_bytes",
+      "max": 70000,
+      "reason": "Every tool definition is sent on every model request and paid for by the trader; 54,255 bytes for 34 tools when first measured, so a new tool or a longer description that adds 30 percent needs a written reason here."
+    },
+    {
+      "measurement": "system_prompt_bytes",
+      "max": 40000,
+      "reason": "The system prompt rides on every request; 30,091 bytes when first measured, so a third more needs a written reason here."
+    },
+    {
+      "measurement": "tools_offered",
+      "max": 40,
+      "reason": "34 tools on a chat without trading when first measured; past 40 a model picks the wrong tool more often."
+    },
+    {
+      "measurement": "model_requests_per_turn",
+      "max": 2,
+      "reason": "A quote turn is one tool call and one answer: two model requests. A third means the harness asks the model again for nothing."
+    },
+    {
+      "measurement": "db.statements_per_turn_max",
+      "max": 60,
+      "reason": "39 or 40 SQL statements per quote turn when first measured; 60 means a new query per tool call or per frame."
+    },
+    {
+      "measurement": "db.slow_statements",
+      "max": 0,
+      "profiles": ["local"],
+      "reason": "No statement of a quote turn takes 50 ms on the reference machine; one that does is a missing index or a lock wait."
+    },
+    {
+      "measurement": "memory.rss_growth_mb",
+      "max": 64,
+      "reason": "Fifty turns grew resident memory by about 17 MB when first measured; past 64 MB something keeps every turn."
+    }
+  ],
+  "regression": [
+    {
+      "measurement": "turn_overhead_ms.p95",
+      "max_percent": 20,
+      "direction": "lower",
+      "reason": "A fifth more server time per turn on the same machine is a change worth a look before it ships."
+    },
+    {
+      "measurement": "first_frame_ms.p95",
+      "max_percent": 20,
+      "direction": "lower",
+      "reason": "Time to the first frame is what the trader waits on before anything moves."
+    },
+    {
+      "measurement": "db.statements_per_turn",
+      "max_percent": 10,
+      "direction": "lower",
+      "reason": "Statement counts do not jitter, so a tenth more is new work on every turn."
+    },
+    {
+      "measurement": "tool_definition_bytes",
+      "max_percent": 5,
+      "direction": "lower",
+      "reason": "Bytes sent on every request; a twentieth more is a new tool or a longer description, which should be a choice made on purpose."
+    },
+    {
+      "measurement": "system_prompt_bytes",
+      "max_percent": 5,
+      "direction": "lower",
+      "reason": "As the tool bytes: paid on every request."
+    },
+    {
+      "measurement": "memory.rss_growth_mb",
+      "max_percent": 75,
+      "direction": "lower",
+      "reason": "Memory growth over fifty turns is noisy run to run, so only a large rise is a finding."
+    }
+  ]
+}

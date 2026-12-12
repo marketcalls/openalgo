@@ -81,7 +81,8 @@ class NetworkGuard:
     """Refuses every connection and name lookup that leaves this computer, and records each.
 
     Loopback stays open, because the fakes a suite serves (a scripted model, a
-    fake connector) listen there.
+    fake connector) listen there. So does a lookup of this computer's own name,
+    which the operating system answers itself.
     """
 
     blocked: list[str] = field(default_factory=list)
@@ -95,7 +96,7 @@ class NetworkGuard:
 def _is_local(host: Any) -> bool:
     if not isinstance(host, str):
         return True
-    if host in ("localhost", ""):
+    if host.lower() in ("localhost", "", socket.gethostname().lower()):
         return True
     try:
         return ipaddress.ip_address(host.split("%", 1)[0]).is_loopback
