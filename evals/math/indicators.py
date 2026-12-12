@@ -56,7 +56,6 @@ def _inputs() -> dict[str, Any]:
 
 
 def _ta(name: str) -> Sequence[float]:
-    import numpy as np
     from openalgo import ta
 
     table, bars = _table(), _inputs()
@@ -73,7 +72,7 @@ def _ta(name: str) -> Sequence[float]:
         )[1],
         "vwap": lambda: ta.vwap(high, low, close, volume, timestamps=bars["index"]),
     }
-    return list(np.asarray(computed[name](), dtype="float64"))
+    return [float(value) for value in computed[name]()]
 
 
 def ta_case(name: str) -> Callable[[Check], None]:
