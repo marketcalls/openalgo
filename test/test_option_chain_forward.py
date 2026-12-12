@@ -7,6 +7,7 @@ strike) and from a Black-76 price written out here, never from the service.
 
 import math
 from datetime import datetime, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -129,7 +130,7 @@ def _black76(forward: float, strike: float, years: float, sigma: float) -> tuple
 def test_every_leg_keeps_its_volatility_when_the_atm_pair_is_bad():
     """A flat 15% chain a week out: one bad ATM pair must not bend the IV of the other strikes."""
     forward, sigma, days = 24030.0, 0.15, 7
-    chain = []
+    chain: list[dict[str, Any]] = []
     for strike in (23800.0, 23900.0, 24000.0, 24100.0, 24200.0):
         call, put = _black76(forward, strike, days / 365.0, sigma)
         chain.append({"strike": strike, "ce": {"ltp": call}, "pe": {"ltp": put}})
