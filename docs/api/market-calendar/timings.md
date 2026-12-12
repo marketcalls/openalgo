@@ -103,8 +103,8 @@ curl -X POST http://127.0.0.1:5000/api/v1/market/timings \
 |----------|------|-------|
 | NSE | 09:15 | 15:30 |
 | BSE | 09:15 | 15:30 |
-| NFO | 09:15 | 15:30 |
-| BFO | 09:15 | 15:30 |
+| NFO | 09:15 | 15:45 |
+| BFO | 09:15 | 15:45 |
 | CDS | 09:00 | 17:00 |
 | BCD | 09:00 | 17:00 |
 | MCX | 09:00 | 23:30 |
@@ -116,6 +116,7 @@ curl -X POST http://127.0.0.1:5000/api/v1/market/timings \
 - Returns **empty array** for weekends and full holidays
 - For **special sessions** (e.g., Muhurat trading), returns only the special session timings
 - MCX has extended trading hours into the night
+- NFO and BFO close at 15:45 from 7 December 2026 (15:40 before). An index future or option stops at 15:30 on its own expiry day; this endpoint states the exchange close, not that contract cutoff
 
 ## Converting Epoch to Readable Time
 

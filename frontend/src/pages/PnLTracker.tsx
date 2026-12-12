@@ -12,6 +12,8 @@
  * is its default zone.
  */
 
+// Use html2canvas-pro which has native oklch color support
+import html2canvas from 'html2canvas-pro'
 import { AlertTriangle, Camera, RefreshCw, TrendingDown, TrendingUp } from 'lucide-react'
 import {
   type Chart,
@@ -22,6 +24,7 @@ import {
   withAlpha,
 } from 'openalgo-charts'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { fetchCSRFToken } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { buildChartTheme } from '@/lib/trading/chartTheme'
@@ -29,17 +32,6 @@ import { makeFormatCurrency } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { type AppMode, type ThemeMode, useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
-
-async function fetchCSRFToken(): Promise<string> {
-  const response = await fetch('/auth/csrf-token', {
-    credentials: 'include',
-  })
-  const data = await response.json()
-  return data.csrf_token
-}
-
-// Use html2canvas-pro which has native oklch color support
-import html2canvas from 'html2canvas-pro'
 
 // PnL and drawdown are plotted in separate panes rather than sharing one price
 // scale. Drawdown is always <= 0 and usually an order of magnitude smaller than
@@ -222,6 +214,7 @@ export default function PnLTracker() {
       drawdownSeriesRef.current = null
       drawdownLineRef.current = null
     }
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- the theme only seeds the first colours; the re-theme effect below applies mode and appMode in place, so rebuilding the chart for them would drop its data
   }, [])
 
   // Re-theme the chart in place. No rebuild and no refetch: the data is the

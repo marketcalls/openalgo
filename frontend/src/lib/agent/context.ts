@@ -1,0 +1,46 @@
+/**
+ * How full the model's context is, read off the newest answer.
+ *
+ * Every turn, an API model's or an engine's, records what its last model call
+ * read and wrote, which is what the conversation fills of the model's window. A summary written
+ * after that answer makes the reading stale, so none is offered until the next
+ * answer measures again.
+ */
+
+import type { AgentMessage } from './useAgentStream'
+
+/** From this share of a known window the chat shows the reading and Compact now. */
+export const CONTEXT_SHOW_PERCENT = 50
+/** From this share the reading is a warning: the server condenses at this point too. */
+export const CONTEXT_WARNING_PERCENT = 80
+
+export interface ContextReading {
+  tokens: number
+  window: number
+  percent: number
+}
+
+/**
+ * The newest answer's context reading, or null when there is none to show.
+ *
+ * An answer that measured nothing (one still streaming, one that failed) is
+ * passed over for the one before it.
+ */
+export function contextReading(messages: readonly AgentMessage[]): ContextReading | null {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]
+    if (message.role === 'compaction') return null
+    if (message.role !== 'assistant') continue
+    const tokens = message.usage?.context_tokens
+    if (typeof tokens !== 'number' || !(tokens > 0)) continue
+    const window = message.usage?.context_window
+    if (typeof window !== 'number' || !(window > 0)) return null
+    return { tokens, window, percent: Math.min(999, Math.round((tokens / window) * 100)) }
+  }
+  return null
+}
+
+/** Whether the reading is worth the operator's attention yet. */
+export function showsContext(reading: ContextReading | null): reading is ContextReading {
+  return reading !== null && reading.percent >= CONTEXT_SHOW_PERCENT
+}

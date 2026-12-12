@@ -376,8 +376,16 @@ update_chart_preferences(api_key, data)
 already fetched. It costs no extra broker requests and is not bound by the
 50-symbol cap that `get_multi_option_greeks` enforces, so prefer it over a second
 Greeks call whenever a whole chain is involved. The response also carries
-`expiry_ts`, `server_ts` and `forward_price`; the forward comes from the ATM call
-and put via put-call parity, not from spot.
+`expiry_ts`, `server_ts`, `forward_price` and `forward_source`; the forward comes
+from the ATM call and put via put-call parity, not from spot. The ATM pair is
+checked by `services/parity_forward.py` and replaced only on evidence that it is
+wrong: when it sits more than 2% under the underlying LTP, or more than 2% plus
+10% a year of carry over it, and most of the priced pairs of the two strikes
+either side agree with one another and not with it, their median is the forward.
+An ATM pair with no price is stood in for by two or more of those pairs that
+agree with one another. `forward_source` is
+`atm_pair`, `atm_pair_unconfirmed`, `strikes_around_atm` or `underlying`.
+`calculate_synthetic_future` applies the same check and reports the same field.
 
 ## Payload rules
 
@@ -412,7 +420,7 @@ or risk monitor when an accessor already owns the process-wide instance.
 
 | Files | Responsibility |
 |---|---|
-| `order_router_service.py` | Decides whether an eligible API-key order queues in semi-auto mode. |
+| `order_router_service.py` | Reads the order mode for every API-key order path: queues an eligible order in semi-auto mode, refuses the blocked actions there, and refuses everything when the mode cannot be read. |
 | `action_center_service.py` | Parses pending orders and calculates Action Center views/statistics. |
 | `pending_order_execution_service.py` | Dispatches approved pending orders. |
 | `sandbox_service.py` | Simulated orders, books, funds, P&L symbols, and square-off controls. |
@@ -426,7 +434,9 @@ parse_pending_order(pending_order)
 calculate_action_center_stats(orders_list)
 get_action_center_data(user_id, status_filter=None)
 
-should_route_to_pending(api_key, api_type=None)
+hold_for_approval(api_key, order_data, api_type)
+refuse_unless_auto(api_key, api_type, semi_auto_message, publish_refusal, unreadable_message=...)
+order_mode_for_api_key(api_key)
 queue_order(api_key, order_data, api_type)
 execute_approved_order(pending_order_id)
 
@@ -467,6 +477,13 @@ Feature code normally calls the public order facade and lets it select the
 sandbox or Action Center path. Direct sandbox calls are appropriate for sandbox
 administration and analyzer-only features, not as a replacement for the normal
 order facade.
+
+A new API-key order path reads the order mode through `hold_for_approval` (an
+order the Action Center can execute after approval) or `refuse_unless_auto` (an
+action Semi-Auto mode blocks), never through `database.auth_db.get_order_mode`
+directly. `get_order_mode` returns an `OrderMode`, and `UNKNOWN` when the read
+failed or the stored value is neither mode; both helpers refuse `UNKNOWN` with
+503 and send nothing, and a test fails if another module reads the mode.
 
 ### Flow automation
 

@@ -614,9 +614,11 @@ export default function OptionChain() {
     { enabled: !!selectedExpiry, oiRefreshInterval: 30000, pauseWhenHidden: true }
   )
 
-  // Fetch underlyings when exchange changes
+  // Fetch underlyings when exchange changes. Keyed on this exchange's own
+  // default list, so a list that arrives later refills the picker.
+  const exchangeDefaults = defaultUnderlyings[selectedExchange]
   useEffect(() => {
-    const defaults = defaultUnderlyings[selectedExchange] || []
+    const defaults = exchangeDefaults || []
     setUnderlyings(defaults)
     setSelectedUnderlying(defaults[0] || '')
     setExpiries([])
@@ -641,7 +643,7 @@ export default function OptionChain() {
     return () => {
       cancelled = true
     }
-  }, [selectedExchange, defaultUnderlyings[selectedExchange], setSelectedUnderlying])
+  }, [selectedExchange, exchangeDefaults, setSelectedUnderlying])
 
   // Fetch expiries when underlying changes
   useEffect(() => {

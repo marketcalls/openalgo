@@ -40,6 +40,20 @@ logger = get_logger(__name__)
 #: a cancel and a modify can never all act on the same resting order.
 _PENDING_STATUSES = ("open", "trigger pending")
 
+
+def api_order_status(status):
+    """The order_status the order book and order status endpoints report.
+
+    An SL or SL-M order waiting for its trigger is held as "trigger pending":
+    the execution engine needs the distinction, and the order-update stream
+    reports it (docs/prompt/websockets-format.md). The REST endpoints report
+    it as "open", as they did before 2.0.1.6 and as Zerodha's order book
+    does, because strategies built on the API treat "open" as the working
+    state and test in analyzer mode before going live.
+    """
+    return "open" if status == "trigger pending" else status
+
+
 # The last order id this process issued, as its IST day and eight-digit
 # sequence. Process-wide, not per OrderManager: every request builds its own
 # manager, and the id has to be unique across all of them. The lock covers
@@ -1294,7 +1308,7 @@ class OrderManager:
                         "trigger_price": float(order.trigger_price) if order.trigger_price else 0.0,
                         "pricetype": order.price_type,  # Match broker API format
                         "product": order.product,
-                        "order_status": order.order_status,  # Match broker API format
+                        "order_status": api_order_status(order.order_status),
                         "average_price": float(order.average_price) if order.average_price else 0.0,
                         "filled_quantity": order.filled_quantity,
                         "pending_quantity": order.pending_quantity,
@@ -1356,7 +1370,7 @@ class OrderManager:
                         "trigger_price": float(order.trigger_price) if order.trigger_price else 0.0,
                         "price_type": order.price_type,
                         "product": order.product,
-                        "order_status": order.order_status,
+                        "order_status": api_order_status(order.order_status),
                         "average_price": float(order.average_price) if order.average_price else 0.0,
                         "filled_quantity": order.filled_quantity,
                         "pending_quantity": order.pending_quantity,
@@ -1504,11 +1518,12 @@ class OrderManager:
         total_buy_orders = sum(1 for o in orders if o.action == "BUY")
         total_sell_orders = sum(1 for o in orders if o.action == "SELL")
 
-        # Count orders by status
-        total_completed_orders = sum(1 for o in orders if o.order_status == "complete")
-        total_open_orders = sum(1 for o in orders if o.order_status == "open")
-        total_rejected_orders = sum(1 for o in orders if o.order_status == "rejected")
-        total_trigger_pending_orders = sum(1 for o in orders if o.order_status == "trigger pending")
+        # Count orders by the status the order book reports, so an SL or SL-M
+        # order waiting for its trigger counts as open, as it reads in the book.
+        statuses = [api_order_status(o.order_status) for o in orders]
+        total_completed_orders = statuses.count("complete")
+        total_open_orders = statuses.count("open")
+        total_rejected_orders = statuses.count("rejected")
 
         return {
             "total_buy_orders": total_buy_orders,
@@ -1516,5 +1531,4 @@ class OrderManager:
             "total_completed_orders": total_completed_orders,
             "total_open_orders": total_open_orders,
             "total_rejected_orders": total_rejected_orders,
-            "total_trigger_pending_orders": total_trigger_pending_orders,
         }

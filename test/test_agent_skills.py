@@ -13,7 +13,6 @@ from __future__ import annotations
 import json
 import os
 import re
-from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -23,7 +22,7 @@ pytest.importorskip("agno.tools", reason="the agent module needs agno")
 from agno.exceptions import RetryAgentRun  # noqa: E402
 
 from services.agent import prompts  # noqa: E402
-from services.agent.builder import DEFAULT_MAX_PROMPT_CHARS, IST  # noqa: E402
+from services.agent.builder import DEFAULT_MAX_PROMPT_CHARS  # noqa: E402
 from services.agent.skills import loader, registry  # noqa: E402
 from services.agent.skills.prompt import skills_section  # noqa: E402
 from services.agent.skills.registry import SkillSpec  # noqa: E402
@@ -403,7 +402,6 @@ class TestPromptSection:
             "surface": surface,
             "trading_enabled": trading,
             "analyzer_mode": analyzer,
-            "now": datetime(2026, 10, 9, 10, 15, tzinfo=IST),
             "extra_sections": [section] if section else [],
         }
         whole = prompts.build_system_prompt(**kwargs)
@@ -440,8 +438,9 @@ class TestRealSkills:
         assert skill is not None and skill.description
         assert skill.references == ("reference/nodes.md",)
 
-    def test_flow_builder_is_not_offered_where_the_flow_tools_are_not(self):
-        assert registry.find_skill("flow-builder", SURFACE_CHART) is None
+    def test_a_skill_is_offered_where_its_tools_are_and_nowhere_else(self):
+        assert registry.find_skill("flow-builder", SURFACE_CHART) is not None
+        assert registry.find_skill("flow-builder", SURFACE_VOICE) is None
         assert registry.find_skill("openscript", SURFACE_VOICE) is None
 
     def test_the_largest_shipped_page_reads_to_the_end_through_the_tool(self):

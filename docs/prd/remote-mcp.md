@@ -47,7 +47,7 @@ Authorization-code grants require a registered redirect URI and PKCE verificatio
 
 The dispatcher must reject a tool call when the token lacks the tool's registered scope. `write:orders` is controlled by `MCP_OAUTH_WRITE_SCOPE_ENABLED`; client approval is controlled by `MCP_OAUTH_REQUIRE_APPROVAL`.
 
-Current sample defaults are significant: Remote MCP itself is off, but if enabled the sample has write scope enabled and approval disabled. Operators requiring a stricter posture must set `MCP_OAUTH_WRITE_SCOPE_ENABLED=False` and `MCP_OAUTH_REQUIRE_APPROVAL=True` before exposure.
+Both settings default to the safe posture, in `.sample.env` and in code when a key is missing or holds anything but `True` or `False`: approval required and write scope off. Only an explicit `MCP_OAUTH_REQUIRE_APPROVAL=False` turns approval off, and only an explicit `MCP_OAUTH_WRITE_SCOPE_ENABLED=True` turns order placement on. While write scope is off, access tokens are issued without `write:orders` and the dispatcher refuses write tools even for a token that carries it; refresh tokens keep the consented scope, so turning write scope back on restores it at the next refresh. A registration with the same client name and redirect URIs as an approved, unrevoked client is approved with it, because hosted clients register again on every connection.
 
 ## Token And Request Controls
 
@@ -72,6 +72,15 @@ The current kill switch revokes all refresh tokens. Stateless access JWTs are no
 - Secrets, bearer tokens, authorization codes, refresh tokens, and full tool arguments must not enter normal logs or audit output.
 - Remote MCP must never start with Flask debug enabled.
 - Public deployment requires HTTPS and deliberate review of write scope, client approval, CORS, reverse proxy, and network access controls.
+
+## Device Sign-in Shares The Signing Key
+
+Device sign-in for the OpenAlgo mobile and TV apps ([device-auth.md](device-auth.md)) reuses this transport's key pair and changes nothing else on it:
+
+- **One signing key.** The active row of `oauth_signing_keys` (its private file under `MCP_OAUTH_KEYS_DIR`, default `keys/`) signs device access tokens too. Device sign-in is independent of `MCP_HTTP_ENABLED` and off until an admin turns it on in Admin, Device sign-in. With Remote MCP off, the `oauth_signing_keys` table is still created at startup and by `migrate_device_auth.py`, and the key itself is made when device sign-in is turned on (at startup while it is on, or when the admin saves it on); an install that already ran Remote MCP keeps its key. Device code never changes `utils/oauth_*.py`, `database/oauth_db.py` or `blueprints/mcp_*.py`.
+- **Device tokens have their own audience.** They carry `typ` `at+jwt`, `iss` `urn:openalgo:device-auth` and `aud` `urn:openalgo:api`. `/mcp` requires `aud` `MCP_PUBLIC_URL/mcp` and refuses them; `/api/v1` and the WebSocket proxy require the device values and refuse MCP tokens. Tests prove both directions. Device refresh tokens live in their own table (`device_refresh_tokens`), so the kill switch above signs no device out, and signing devices out touches no MCP client.
+- **The emergency key replacement ends MCP access tokens too.** "Sign out all devices" with "Also replace the signing key" on the Connected devices page generates a new key pair and dates every previous key past the overlap window, so neither verifier lists them and every outstanding access token, device and MCP alike, stops verifying at once. MCP refresh tokens are not affected by the key change, so hosted clients refresh and continue on their own. This is the one device action that reaches Remote MCP.
+- **Unchanged:** MCP's routes, its startup gate, its tables, scopes, rate limits, kill switch, client approval and the write-scope TOTP rule. Device endpoints live under `/oauth/device/` and `/.well-known/openalgo-device`, so they never collide with `/oauth/token`, `/oauth/revoke`, `/oauth/authorize`, `/oauth/register` or `/oauth/jwks.json`.
 
 ## Ownership And Coverage
 

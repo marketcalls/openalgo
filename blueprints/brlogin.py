@@ -806,7 +806,13 @@ def _broker_callback(broker, para=None):
                     "BROKER_API_KEY not configured in environment",
                     forward_url="broker.html",
                 )
-            client_id = full_api_key.split(":::")[1]  # OAuth client_id
+            parts = full_api_key.split(":::")
+            if len(parts) < 2 or not parts[1]:
+                return handle_auth_failure(
+                    "BROKER_API_KEY must be in format userid:::client_id",
+                    forward_url="broker.html",
+                )
+            client_id = parts[1]  # OAuth client_id
             zebu_login_url = f"https://go.mynt.in/OAuthlogin/authorize/oauth?client_id={client_id}"
             return redirect(zebu_login_url)
 
@@ -935,14 +941,14 @@ def _broker_callback(broker, para=None):
             or request.args.get("request_token")
             or request.args.get("request-token")
         )
-        # Manual fallback: paste a pre-minted access_token directly (bypasses
-        # GenAcsTok). Use when the OAuth redirect is unavailable — navigate to
-        #   /tradesmart/callback?access_token=<TOKEN>&uid=<CLIENT_ID>
-        manual_token = request.args.get("access_token") or request.form.get("access_token")
+        # Manual fallback: a pre-minted access_token (bypasses GenAcsTok), POSTed
+        # as form fields access_token and uid. Never read from the query string:
+        # a token in the address lands in browser history, proxy and access logs.
+        manual_token = request.form.get("access_token") if request.method == "POST" else None
         if manual_token:
             from broker.tradesmart.api.baseurl import resolve_uid
 
-            manual_uid = request.args.get("uid") or request.form.get("uid") or resolve_uid()
+            manual_uid = request.form.get("uid") or resolve_uid()
             auth_token = f"{manual_uid}:::{manual_token}" if manual_uid else manual_token
             error_message = None
             logger.info("TradeSmart broker - manual access_token accepted")

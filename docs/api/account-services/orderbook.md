@@ -124,8 +124,8 @@ curl -X POST http://127.0.0.1:5000/api/v1/orderbook \
 | Status | Description |
 |--------|-------------|
 | complete | Order fully executed |
-| open | Order pending execution |
-| pending | Trigger order waiting |
+| open | Order working at the exchange, not yet filled. An SL or SL-M order waiting for its trigger price is reported as `open` in analyzer mode and by brokers such as Zerodha, Upstox and Kotak |
+| trigger pending | An SL or SL-M order waiting for its trigger price, as some brokers report it. Treat it as working, the same as `open` |
 | rejected | Order rejected |
 | cancelled | Order cancelled |
 

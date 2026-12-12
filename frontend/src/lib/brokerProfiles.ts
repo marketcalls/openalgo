@@ -10,6 +10,7 @@
  */
 
 import { brokerConfigApi, csrfToken } from '@/api/broker-config'
+import { readJsonReply } from '@/lib/jsonReply'
 
 /** The Broker Configuration page. */
 export const BROKER_SETUP_PATH = '/broker/config'
@@ -22,9 +23,11 @@ export function brokerConfigPath(broker?: string): string {
 /**
  * Pages a trader signed in to OpenAlgo can open before connecting a broker.
  * Select Broker and Broker Configuration are full pages of their own; Profile
- * shows the brokers and links to both.
+ * shows the brokers and links to both. Connected devices lists the phones and
+ * TVs signed in with a code, which belong to the OpenAlgo account rather than
+ * to the day's broker session.
  */
-export const PRE_BROKER_PATHS = ['/profile'] as const
+export const PRE_BROKER_PATHS = ['/profile', '/devices'] as const
 
 export function isPreBrokerPath(pathname: string): boolean {
   const p = pathname.replace(/\/+$/, '') || '/'
@@ -66,7 +69,7 @@ async function postJson(url: string, payload: unknown) {
       headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf },
       body: JSON.stringify(payload),
     })
-    const body = await res.json().catch(() => null)
+    const body = await readJsonReply(res).catch(() => null)
     return { ok: res.ok && body?.status === 'success', body }
   } catch {
     return { ok: false as const, body: { message: 'Could not reach OpenAlgo. Try again.' } }
@@ -83,10 +86,17 @@ export type BrokerLoginStart =
  * used now, records the login for this browser and answers with the address
  * that begins it (the broker's site, OpenAlgo's form or a one-click sign-in),
  * so no broker key reaches the page.
+ *
+ * `relogin` asks for a new sign-in to the broker this browser's session is
+ * on, after the server refused to reopen that session: the server then never
+ * answers with the dashboard instead.
  */
-export async function startBrokerLogin(broker: string): Promise<BrokerLoginStart> {
+export async function startBrokerLogin(broker: string, relogin = false): Promise<BrokerLoginStart> {
   const failed = 'The broker login could not be started. Try again.'
-  const { ok, body } = await postJson('/auth/broker/login', { broker })
+  const { ok, body } = await postJson(
+    '/auth/broker/login',
+    relogin ? { broker, relogin: true } : { broker }
+  )
   if (ok && typeof body?.url === 'string' && body.url) return { url: body.url }
   return { error: (typeof body?.message === 'string' && body.message) || failed }
 }

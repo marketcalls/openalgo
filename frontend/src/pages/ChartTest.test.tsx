@@ -105,6 +105,8 @@ function stubFetch() {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => ({
+      ok: true,
+      status: 200,
       json: async () => {
         if (url.startsWith('/search/api/search')) return { results: SEARCH }
         historyCalls.push(url)

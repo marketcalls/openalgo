@@ -6,7 +6,10 @@ the tools cannot drift from what /python actually does:
 * the resource limit bootstrap and its limits (blueprints/python_strategy.py)
 * how long a strategy gets after Stop before it is killed (same file)
 * the exchanges a strategy can be scheduled on (database/market_calendar_db.py)
-* the API key, decrypted from the database exactly as the host injects it
+* the exchange, product, price type and action values the REST schemas accept
+  (utils/constants.py)
+* the API key the host injects: the strategy owner's key from the database
+* the environment, with .env over the inherited one, as the app loads it
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ SKILL = Path(__file__).resolve().parent
 REPO = SKILL.parents[2]
 BLUEPRINT = REPO / "blueprints" / "python_strategy.py"
 CALENDAR = REPO / "database" / "market_calendar_db.py"
+CONSTANTS = REPO / "utils" / "constants.py"
 KIT = SKILL / "kit.py"
 WORKSPACE = REPO / "workspace" / "execution"
 
@@ -40,8 +44,12 @@ def _module_constants(path: Path) -> dict[str, object]:
     return found
 
 
-def host_facts() -> dict[str, object]:
-    """The host's limits, bootstrap and stop timing, from its source."""
+def host_facts(env: dict[str, str] | None = None) -> dict[str, object]:
+    """The host's limits, bootstrap and stop timing, from its source.
+
+    `env` is the app's environment (strategy_env()); STRATEGY_MEMORY_LIMIT_MB
+    is read from it, so a value set in .env counts as it does in the host."""
+    env = strategy_env() if env is None else env
     consts = _module_constants(BLUEPRINT)
     source = BLUEPRINT.read_text(encoding="utf-8")
     # stop_strategy_process calls terminate_popen_safely(..., terminate_timeout=N, ...)
@@ -57,7 +65,7 @@ def host_facts() -> dict[str, object]:
                     grace = float(kw.value.value)
     return {
         "bootstrap": consts["_RLIMIT_BOOTSTRAP"],
-        "memory_mb": int(os.environ.get("STRATEGY_MEMORY_LIMIT_MB", "1024")),
+        "memory_mb": int(env.get("STRATEGY_MEMORY_LIMIT_MB") or "1024"),
         "cpu_seconds": consts.get("STRATEGY_CPU_TIME_LIMIT_SEC", 3600),
         "nofile": consts.get("STRATEGY_NOFILE_LIMIT", 256),
         "nproc": consts.get("STRATEGY_NPROC_LIMIT", 256),
@@ -70,6 +78,22 @@ def host_exchanges() -> list[str]:
     return list(_module_constants(CALENDAR)["SUPPORTED_EXCHANGES"])
 
 
+def order_constants() -> dict[str, set[str]]:
+    """The values the REST schemas validate against, from utils/constants.py.
+
+    The file has no imports, so it is loaded on its own, without the utils
+    package or the app's environment."""
+    spec = importlib.util.spec_from_file_location("_openalgo_order_constants", CONSTANTS)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return {
+        "exchanges": set(module.VALID_EXCHANGES),
+        "products": set(module.VALID_PRODUCT_TYPES),
+        "price_types": set(module.VALID_PRICE_TYPES),
+        "actions": set(module.VALID_ACTIONS),
+    }
+
+
 def dotenv_values() -> dict[str, str]:
     from dotenv import dotenv_values as read
 
@@ -78,10 +102,15 @@ def dotenv_values() -> dict[str, str]:
 
 
 def api_key(env: dict[str, str]) -> str | None:
-    """The key /python would inject: OPENALGO_API_KEY if set, else the
-    decrypted key from the database, as start_strategy_process does."""
-    if env.get("OPENALGO_API_KEY"):
-        return env["OPENALGO_API_KEY"]
+    """The key /python would inject.
+
+    start_strategy_process sets OPENALGO_API_KEY to
+    get_api_key_for_tradingview(<the user who uploaded the strategy>), over any
+    value inherited from the environment, and keeps the inherited one only when
+    that user has no key. It does not depend on a broker session. A deployment
+    has one user, so the uploader is the one user with a key; with none, or
+    several, the inherited OPENALGO_API_KEY is used."""
+    inherited = env.get("OPENALGO_API_KEY") or None
     cwd = os.getcwd()
     saved = {k: os.environ.get(k) for k in env}
     try:
@@ -93,13 +122,16 @@ def api_key(env: dict[str, str]) -> str | None:
 
         logging.disable(logging.CRITICAL)
         try:
-            from database.auth_db import get_first_available_api_key
+            from database.auth_db import ApiKeys, get_api_key_for_tradingview
 
-            return get_first_available_api_key()
+            owners = {row.user_id for row in ApiKeys.query.all() if row.api_key_encrypted}
+            if len(owners) != 1:
+                return inherited
+            return get_api_key_for_tradingview(owners.pop()) or inherited
         finally:
             logging.disable(logging.NOTSET)
     except Exception:
-        return None
+        return inherited
     finally:
         os.chdir(cwd)
         for k, v in saved.items():
@@ -111,9 +143,10 @@ def api_key(env: dict[str, str]) -> str | None:
 
 def strategy_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     """The environment a /python strategy starts with: the app's own
-    environment (os.environ plus .env, which the app loads) and the injected
-    variables. `extra` overrides last."""
-    env = {**dotenv_values(), **os.environ}
+    environment and the injected variables. The app loads .env with
+    override=True (utils/env_check.py), so .env wins over the inherited
+    environment here too. `extra` overrides last."""
+    env = {**os.environ, **dotenv_values()}
     key = api_key(env)
     if key:
         env["OPENALGO_API_KEY"] = key

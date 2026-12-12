@@ -491,6 +491,7 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
   // biome-ignore lint/correctness/useExhaustiveDependencies: symbolKey IS the identity of items; depending on the array itself resubscribes every render
   const priceable = useMemo<PriceableItem[]>(
     () => items.map((i) => ({ symbol: i.symbol, exchange: i.exchange })),
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- keyed on symbolKey, the content of items, so a new items array with the same symbols does not resubscribe the live prices
     [symbolKey]
   )
 

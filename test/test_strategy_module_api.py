@@ -36,6 +36,8 @@ from database import strategy_module_db as store  # noqa: E402
 from database.engine_factory import create_db_engine  # noqa: E402
 from limiter import limiter  # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
+
 USER = "tester"
 OTHER = "somebody-else"
 
@@ -247,7 +249,7 @@ REFUSALS = [
     ("an options leg with no option_type", {"legs": [leg(option_type=None)]}, "option_type"),
     ("an unknown option_type", {"legs": [leg(option_type="CALL")]}, "option_type"),
     ("an unknown strike_mode", {"legs": [leg(strike_mode="delta")]}, "strike_mode"),
-    ("an unknown atm_offset", {"legs": [leg(atm_offset="OTM6")]}, "atm_offset"),
+    ("an unknown atm_offset", {"legs": [leg(atm_offset="OTM51")]}, "atm_offset"),
     ("an atm_offset that is not one of ours", {"legs": [leg(atm_offset="ATM+1")]}, "atm_offset"),
     ("a missing expiry", {"legs": [leg(expiry=None)]}, "expiry"),
     ("an unknown expiry", {"legs": [leg(expiry="quarterly")]}, "expiry"),

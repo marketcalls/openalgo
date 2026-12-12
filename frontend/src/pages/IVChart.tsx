@@ -41,6 +41,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import { serverSentence } from '@/lib/serverSentence'
 import { buildChartTheme } from '@/lib/trading/chartTheme'
+import { formatIndian, formatPercent, formatStrike } from '@/lib/trading/format'
 import { type AppMode, type ThemeMode, useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 
@@ -57,31 +58,31 @@ const METRIC_CONFIG: Record<
     label: 'IV',
     ceTitle: 'CE IV',
     peTitle: 'PE IV',
-    formatter: (v) => `${v.toFixed(2)}%`,
+    formatter: (v) => formatPercent(v, 2),
   },
   delta: {
     label: 'Delta',
     ceTitle: 'CE Delta',
     peTitle: 'PE Delta',
-    formatter: (v) => v.toFixed(4),
+    formatter: (v) => formatIndian(v, 4),
   },
   theta: {
     label: 'Theta',
     ceTitle: 'CE Theta',
     peTitle: 'PE Theta',
-    formatter: (v) => v.toFixed(4),
+    formatter: (v) => formatIndian(v, 4),
   },
   vega: {
     label: 'Vega',
     ceTitle: 'CE Vega',
     peTitle: 'PE Vega',
-    formatter: (v) => v.toFixed(4),
+    formatter: (v) => formatIndian(v, 4),
   },
   gamma: {
     label: 'Gamma',
     ceTitle: 'CE Gamma',
     peTitle: 'PE Gamma',
-    formatter: (v) => v.toFixed(6),
+    formatter: (v) => formatIndian(v, 6),
   },
 }
 
@@ -243,6 +244,7 @@ export default function IVChart() {
       // second canvas on the first.
       for (const host of hosts) host.innerHTML = ''
     }
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- the theme is read for the first paint only; the re-theme effect below restyles the built charts in place, where rebuilding them would drop their data
   }, [updateAllCharts])
 
   // ── Theme ───────────────────────────────────────────────────────
@@ -258,7 +260,9 @@ export default function IVChart() {
 
   // ── Data fetching ───────────────────────────────────────────────
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: run-once on mount to load the available interval list; selectedInterval is read only to seed a default and must not re-trigger this fetch on user interval changes
+  // Run once on mount to load the available interval list. The selection is
+  // checked against it as it stands when the list arrives, not as it was at
+  // mount, so a choice the trader made meanwhile is kept if the list offers it.
   useEffect(() => {
     const fetchIntervals = async () => {
       try {
@@ -270,8 +274,10 @@ export default function IVChart() {
             ...(res.data.hours || []),
           ]
           setIntervals(all.length > 0 ? all : ['1m', '3m', '5m', '10m', '15m', '30m', '1h'])
-          if (all.length > 0 && !all.includes(selectedInterval)) {
-            setSelectedInterval(all.includes('5m') ? '5m' : all[0])
+          if (all.length > 0) {
+            setSelectedInterval((current) =>
+              all.includes(current) ? current : all.includes('5m') ? '5m' : all[0]
+            )
           }
         }
       } catch {
@@ -519,11 +525,11 @@ export default function IVChart() {
             <div className="flex flex-wrap items-center gap-x-6 gap-y-1 mb-4 text-sm">
               <div>
                 <span className="text-muted-foreground">ATM Strike: </span>
-                <span className="font-medium">{chartData.atm_strike}</span>
+                <span className="font-medium">{formatStrike(chartData.atm_strike)}</span>
               </div>
               <div>
                 <span className="text-muted-foreground">LTP: </span>
-                <span className="font-medium">{chartData.underlying_ltp?.toFixed(2)}</span>
+                <span className="font-medium">{formatIndian(chartData.underlying_ltp, 2)}</span>
               </div>
               <div className="flex items-center gap-1.5">
                 <span className="inline-block h-2.5 w-2.5 rounded-full bg-green-500" />

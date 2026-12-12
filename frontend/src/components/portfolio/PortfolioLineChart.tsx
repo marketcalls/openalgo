@@ -10,6 +10,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createChart } from 'openalgo-charts'
 import { buildChartTheme } from '@/lib/trading/chartTheme'
+import { formatDate, formatIndian } from '@/lib/trading/format'
 import { useThemeStore } from '@/stores/themeStore'
 
 export interface SeriesSpec {
@@ -70,10 +71,10 @@ export function PortfolioLineChart({ series, height = 320, format }: Props) {
         return
       }
       setReadout({
-        label: longest.data[i]?.date ?? '',
+        label: formatDate(longest.data[i]?.date),
         values: series.map((s) => {
           const v = s.data[i]?.value
-          return v === undefined ? '-' : format ? format(v) : v.toFixed(2)
+          return v === undefined ? '-' : format ? format(v) : formatIndian(v, 2)
         }),
       })
     })

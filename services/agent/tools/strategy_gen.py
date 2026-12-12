@@ -63,7 +63,7 @@ from zoneinfo import ZoneInfo
 from werkzeug.utils import secure_filename
 
 from services.agent.prompts import wrap_tool_result
-from services.agent.tools.base import OpenAlgoToolkit
+from services.agent.tools.base import OpenAlgoToolkit, refuse_reordering
 from utils.logging import get_logger
 
 try:
@@ -104,6 +104,7 @@ REQUIRED_ENV_VARS: tuple[str, ...] = ("OPENALGO_API_KEY", "HOST_SERVER", "WEBSOC
 #: never opens a socket, and refusing it for not reading the socket's address
 #: made the model add a read it then never used.
 WEBSOCKET_ENV_VAR = "WEBSOCKET_URL"
+SAVE_TOOL = "save_python_strategy"
 
 #: Modules whose import means the strategy opens a socket of its own.
 _WEBSOCKET_MODULES = frozenset({"websocket", "websockets", "socketio"})
@@ -395,7 +396,7 @@ class StrategyGenToolkit(OpenAlgoToolkit):
             context,
             name="strategy_gen",
             tools=[self.list_python_strategies, self.save_python_strategy],
-            requires_confirmation_tools=["save_python_strategy"],
+            requires_confirmation_tools=[SAVE_TOOL],
         )
 
     # -- tools ---------------------------------------------------------------
@@ -589,7 +590,8 @@ class StrategyGenToolkit(OpenAlgoToolkit):
             The source unchanged.
 
         Raises:
-            RetryAgentRun: When it is empty, not a string, or too large.
+            RetryAgentRun: When it is empty, not a string, too large, or holds a
+                character that reorders how it reads.
         """
         if not isinstance(source, str):
             self.invalid_argument(
@@ -609,6 +611,7 @@ class StrategyGenToolkit(OpenAlgoToolkit):
                 f"it is {len(source)} characters, over the {MAX_SOURCE_CHARS} limit.",
                 "Split the strategy up or shorten it, then call the tool again.",
             )
+        refuse_reordering("source", source)
         return source
 
     def _require_parses(self, source: str) -> ast.Module:

@@ -1,0 +1,987 @@
+# Partly ported from OpenMausBot (server/procs.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
+"""Every child process OpenAlgo starts for engines, and the folders they run in.
+
+Public surface, used by discovery, the status probes, the device login and
+(later) the engine runners:
+
+- :func:`child_env` builds the environment of **every** child from one
+  allowlist. Nothing is copied by stripping: OpenAlgo loads ``.env`` into
+  ``os.environ`` with ``override=True``, so a default ``Popen`` would hand broker
+  keys, ``APP_KEY`` and ``API_KEY_PEPPER`` to a vendor CLI or a shell rc file.
+- :func:`scratch_root`, :func:`probe_dirs`, :func:`login_dirs`,
+  :func:`conversation_dir`, :func:`run_dir`: private 0700 folders under an
+  explicitly chosen root, never ``tempfile.gettempdir()``.
+- :func:`spawn` (argv list, never a shell, own process group), :func:`run_probe`
+  (bounded wait and output), :func:`kill_tree`, :func:`kill_leftover_group`,
+  :func:`wait_exit`,
+  :func:`close_pipes` and the reap list (:func:`defer_reap`).
+- :class:`PipeReader` (a child's pipe read without blocking) and
+  :class:`BoundedBuffer`, the in-memory buffer a login keeps its output in.
+  Never logged, never written to a file.
+- :data:`probe_worker`, the module-level ``engine-probe`` real thread.
+
+Everything that waits here (:func:`run_probe`, :func:`wait_exit`) blocks its
+OS thread, so it runs only on a real thread from ``utils.real_threading``,
+never on the eventlet hub.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import shutil
+import signal
+import stat
+import sys
+import time
+from collections import deque
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from services.agent.engines.spec import PURPOSES
+from utils import real_threading, runtime
+from utils.logging import get_logger
+
+if TYPE_CHECKING:
+    from services.agent.engines.spec import EngineSpec
+
+logger = get_logger(__name__)
+
+_subprocess = runtime.original("subprocess")
+_os = runtime.original("os")
+
+PIPE = _subprocess.PIPE
+DEVNULL = _subprocess.DEVNULL
+STDOUT = _subprocess.STDOUT
+TimeoutExpired = _subprocess.TimeoutExpired
+
+IS_WINDOWS = os.name == "nt"
+
+#: Longest argv OpenAlgo starts, counted in characters (Windows caps a command
+#: line at 32,767).
+ARGV_MAX_CHARS = 30_000
+#: Bytes kept from a version or status command, per stream.
+PROBE_OUTPUT_CAP = 64 * 1024
+#: Bytes kept from the login-shell PATH probe.
+PATH_PROBE_OUTPUT_CAP = 1024 * 1024
+#: Bytes a device login or sign-out keeps in memory.
+LOGIN_OUTPUT_CAP = 64 * 1024
+REAP_POLL_S = 0.05
+REAP_GRACE_S = 5.0
+#: How often a probe looks at its pipes while they are quiet.
+PROBE_POLL_S = 0.02
+#: How long a probe keeps reading after its child has exited, for a pipe a
+#: grandchild still holds open.
+EXIT_DRAIN_S = 1.0
+READ_CHUNK = 4096
+
+#: Variables a child may inherit, by exact name. Proxy variables and ``LC_*``
+#: are added below. ``PATH`` and the temporary-folder variables are never
+#: copied: :func:`child_env` sets them.
+BASE_ENV_NAMES: tuple[str, ...] = (
+    "HOME",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "SYSTEMROOT",
+    "COMSPEC",
+    "PATHEXT",
+    "SYSTEMDRIVE",
+    "LANG",
+    "TERM",
+    "USER",
+    "LOGNAME",
+    "USERNAME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_CACHE_HOME",
+)
+PROXY_ENV_NAMES: tuple[str, ...] = (
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "ALL_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+    "all_proxy",
+)
+#: Known open risk: a CLI whose sign-in lives in the desktop keyring cannot
+#: reach it without these. They join the allowlist per OS only once a
+#: keyring-backed sign-in has been checked on Linux and macOS.
+PENDING_KEYRING_ENV_NAMES: tuple[str, ...] = (
+    "DBUS_SESSION_BUS_ADDRESS",
+    "XDG_RUNTIME_DIR",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "NODE_EXTRA_CA_CERTS",
+)
+TMP_ENV_NAMES: tuple[str, ...] = ("TMPDIR", "TEMP", "TMP")
+
+#: Child purposes beyond the spec's own: stopping a tree on Windows.
+_PURPOSES = (*PURPOSES, "kill")
+
+#: Folders under the scratch root. Tests point SCRATCH_BASE at a folder of
+#: their own; production leaves it None.
+SCRATCH_BASE: Path | None = None
+SCRATCH_REFUSED = "OpenAlgo cannot prepare a private folder for engines."
+_RUN_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+class ScratchRootError(Exception):
+    """The scratch root or one of its folders is not safe to use.
+
+    ``sentence`` is what a trader reads. The exception text adds the path for
+    the log.
+    """
+
+    def __init__(self, detail: str, *, sentence: str = SCRATCH_REFUSED) -> None:
+        super().__init__(detail)
+        self.sentence = sentence
+
+
+class ArgvRefused(ValueError):
+    """An argv that is empty, not all strings, holds a NUL or is too long."""
+
+
+def child_env(
+    spec: EngineSpec | None,
+    purpose: str,
+    *,
+    search_path: str,
+    tmp_dir: Path | None,
+    source: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """The environment for one child, built from the allowlist.
+
+    Args:
+        spec: The engine the child belongs to, or None for the login-shell
+            PATH probe and a tree kill.
+        purpose: One of :data:`services.agent.engines.spec.PURPOSES`, or
+            ``"kill"``.
+        search_path: The ``PATH`` the child gets (discovery's search path).
+        tmp_dir: The child's own temporary folder, set as ``TMPDIR``, ``TEMP``
+            and ``TMP``; None leaves all three unset.
+        source: Where allowed values are read from; ``os.environ`` by default.
+
+    Returns:
+        A new dict. It holds no name from ``.env`` and none of the spec's
+        ``keep_out_env``.
+    """
+    if purpose not in _PURPOSES:
+        raise ValueError(f"unknown child purpose {purpose!r}")
+    if spec is None and purpose not in ("path_probe", "kill"):
+        raise ValueError(f"a {purpose} child needs an engine spec")
+    source = os.environ if source is None else source
+    names = list(BASE_ENV_NAMES) + list(PROXY_ENV_NAMES)
+    if spec is not None and spec.home_env:
+        names.append(spec.home_env)
+
+    if IS_WINDOWS:
+        by_upper = {key.upper(): (key, value) for key, value in source.items()}
+        picked = {}
+        for name in names:
+            hit = by_upper.get(name.upper())
+            if hit is not None:
+                picked[name.upper()] = hit[1]
+        locale = {key: value for key, value in source.items() if key.upper().startswith("LC_")}
+    else:
+        picked = {name: source[name] for name in names if name in source}
+        locale = {key: value for key, value in source.items() if key.startswith("LC_")}
+
+    env = {**locale, **picked}
+    env["PATH"] = search_path
+    if tmp_dir is not None:
+        for name in TMP_ENV_NAMES:
+            env[name] = str(tmp_dir)
+    if spec is not None and purpose != "kill":
+        env.update(spec.env_switches_for(purpose))
+        for name in spec.keep_out_env:
+            env.pop(name, None)
+    return {key: str(value) for key, value in env.items() if value is not None}
+
+
+def _default_scratch_root(source: Mapping[str, str]) -> Path:
+    if IS_WINDOWS:
+        base = SCRATCH_BASE
+        if base is None:
+            local = source.get("LOCALAPPDATA")
+            if not local:
+                profile = source.get("USERPROFILE") or str(Path.home())
+                local = str(Path(profile) / "AppData" / "Local")
+            base = Path(local) / "OpenAlgo"
+        return Path(base) / "engines"
+    base = SCRATCH_BASE if SCRATCH_BASE is not None else Path("/tmp")
+    return Path(base) / f"openalgo-engines-{_posix_uid()}"
+
+
+def _posix_uid() -> int:
+    """This process's user id, for the POSIX scratch root."""
+    if sys.platform == "win32":
+        raise ScratchRootError("a POSIX user id was asked for on Windows")
+    return os.getuid()
+
+
+def scratch_root_path(source: Mapping[str, str] | None = None) -> Path:
+    """Where the scratch root is, without creating or checking it."""
+    return _default_scratch_root(os.environ if source is None else source)
+
+
+def _ensure_private_dir(path: Path, *, parents: bool = False) -> Path:
+    """Create ``path`` 0700, or accept it only if it is ours and private."""
+    if IS_WINDOWS:
+        try:
+            path.mkdir(parents=parents, exist_ok=True)
+        except OSError as exc:
+            raise ScratchRootError(f"cannot create {path}: {exc.strerror}") from None
+        if path.is_symlink() or path.is_junction() or not path.is_dir():
+            raise ScratchRootError(f"{path} is a link or not a folder")
+        return path
+
+    if parents:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise ScratchRootError(f"cannot create {path.parent}: {exc.strerror}") from None
+    try:
+        os.mkdir(path, 0o700)
+        os.chmod(path, 0o700)
+    except FileExistsError:
+        pass
+    except OSError as exc:
+        raise ScratchRootError(f"cannot create {path}: {exc.strerror}") from None
+    try:
+        info = os.lstat(path)
+    except OSError as exc:
+        raise ScratchRootError(f"cannot inspect {path}: {exc.strerror}") from None
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+        raise ScratchRootError(f"{path} is a link or not a folder")
+    if info.st_uid != _posix_uid():
+        raise ScratchRootError(f"{path} belongs to another user")
+    if stat.S_IMODE(info.st_mode) != 0o700:
+        raise ScratchRootError(f"{path} is open to other users")
+    return path
+
+
+def _ancestor_dirs(folder: Path) -> Iterator[Path]:
+    """``folder`` and every folder above it, up to the filesystem root."""
+    yield folder
+    yield from folder.parents
+
+
+def _norm(path: Path) -> str:
+    return os.path.normcase(os.path.normpath(str(path)))
+
+
+def marker_above(root: Path, specs: Iterable[EngineSpec], *, home: Path) -> Path | None:
+    """The first project marker in ``root`` or a folder above it, or None.
+
+    A CLI walks upward from its working folder for instruction and project
+    files, so a ``CLAUDE.md`` or ``.mcp.json`` above the scratch root would
+    reach every turn. The CLIs' own config homes under ``home`` (``~/.claude``,
+    ``~/.codex``) are the user's configuration, loaded wherever a CLI runs, so
+    they are exempt and are never looked at.
+    """
+    specs = tuple(specs)
+    markers = sorted({name for spec in specs for name in spec.project_markers})
+    exempt = {_norm(home / name) for spec in specs for name in spec.user_config_dirs}
+    for folder in _ancestor_dirs(root):
+        for name in markers:
+            candidate = folder / name
+            if _norm(candidate) in exempt:
+                continue
+            if os.path.lexists(candidate):
+                return candidate
+    return None
+
+
+def scratch_root(
+    *,
+    check_markers: bool = True,
+    specs: Iterable[EngineSpec] | None = None,
+    home: Path | None = None,
+    source: Mapping[str, str] | None = None,
+) -> Path:
+    """Create or check the scratch root and return it.
+
+    POSIX: ``/tmp/openalgo-engines-<uid>``, 0700, a real folder owned by this
+    uid. Windows: ``%LOCALAPPDATA%\\OpenAlgo\\engines``, whose profile ACL
+    already admits only this user and administrators.
+
+    With ``check_markers`` (every working folder), no folder from the root up
+    may hold a spec's project marker; probes and logins, which do not run in
+    a working folder, skip that check.
+
+    Raises:
+        ScratchRootError: with a ``sentence`` for the trader.
+    """
+    source = os.environ if source is None else source
+    root = _default_scratch_root(source)
+    _ensure_private_dir(root, parents=True)
+    if check_markers:
+        from services.agent.engines.spec import all_specs
+
+        found = marker_above(
+            root,
+            all_specs() if specs is None else specs,
+            home=home if home is not None else user_home(source),
+        )
+        if found is not None:
+            raise ScratchRootError(
+                f"project marker {found} above {root}",
+                sentence=(
+                    f"OpenAlgo cannot run engines in {root}, because {found} sits in a "
+                    "folder above it and the engine would read it. Move that file or "
+                    "folder, then check again."
+                ),
+            )
+    return root
+
+
+def user_home(source: Mapping[str, str] | None = None) -> Path:
+    """The home a child gets: ``USERPROFILE`` on Windows, ``HOME`` elsewhere."""
+    source = os.environ if source is None else source
+    if IS_WINDOWS:
+        value = source.get("USERPROFILE") or source.get("HOME")
+    else:
+        value = source.get("HOME") or source.get("USERPROFILE")
+    return Path(value) if value else Path.home()
+
+
+def _private_child(name: str, *, check_markers: bool) -> Path:
+    root = scratch_root(check_markers=check_markers)
+    return _ensure_private_dir(root / name)
+
+
+def probe_dirs() -> tuple[Path, Path]:
+    """``(cwd, tmp)`` for version, status and PATH probes."""
+    cwd = _private_child("probe", check_markers=False)
+    return cwd, _ensure_private_dir(cwd / "tmp")
+
+
+def login_dirs(kind: str) -> tuple[Path, Path]:
+    """``(cwd, tmp)`` for one engine's device login or sign-out."""
+    if not re.fullmatch(r"[a-z][a-z0-9_]{1,31}", kind):
+        raise ValueError(f"bad engine kind {kind!r}")
+    cwd = _private_child(f"login-{kind}", check_markers=False)
+    return cwd, _ensure_private_dir(cwd / "tmp")
+
+
+def conversation_dir(conversation_id: object) -> Path:
+    """A conversation's working folder, ``<root>/c-<sha256(id)[:16]>``."""
+    digest = hashlib.sha256(str(conversation_id).encode("utf-8")).hexdigest()[:16]
+    return _private_child(f"c-{digest}", check_markers=True)
+
+
+def run_dir(run_id: str) -> Path:
+    """One run's folder, ``<root>/r-<run_id>``, for its launch files and ``tmp/``."""
+    if not _RUN_ID.fullmatch(run_id or ""):
+        raise ValueError("bad run id")
+    return _private_child(f"r-{run_id}", check_markers=True)
+
+
+_LEFT_BEHIND = re.compile(r"(?:r|canary)-[A-Za-z0-9_-]{1,64}")
+
+
+def remove_left_behind(root: Path, *, older_than_s: float, now: float | None = None) -> None:
+    """Remove the run and canary folders in ``root`` that a stopped process never cleaned up.
+
+    A process stopped by a signal, a crash or a power cut cannot remove its
+    run folder, and the folder still holds that turn's launch files. Only a
+    folder older than ``older_than_s`` goes, which is longer than any turn or
+    safety test lasts, so a folder in use by another OpenAlgo on this machine
+    is never touched. A conversation's working folder is never removed.
+    """
+    horizon = (time.time() if now is None else now) - older_than_s
+    try:
+        entries = list(os.scandir(root))
+    except OSError:
+        return
+    for entry in entries:
+        if not _LEFT_BEHIND.fullmatch(entry.name):
+            continue
+        try:
+            if not entry.is_dir(follow_symlinks=False):
+                continue
+            if entry.stat(follow_symlinks=False).st_mtime > horizon:
+                continue
+            shutil.rmtree(entry.path)
+        except OSError:
+            logger.warning(f"Could not remove the left-behind folder {entry.path}")
+
+
+def private_dir(name: str) -> Path:
+    """A private folder ``<root>/<name>`` for something other than a turn, such as a canary."""
+    if not _RUN_ID.fullmatch(name or ""):
+        raise ValueError("bad folder name")
+    return _private_child(name, check_markers=False)
+
+
+def write_private(path: Path, text: str) -> None:
+    """Create ``path`` 0600 with ``text``; an existing file or link is refused."""
+    flags = (
+        _os.O_WRONLY
+        | _os.O_CREAT
+        | _os.O_EXCL
+        | getattr(_os, "O_NOFOLLOW", 0)
+        | getattr(_os, "O_BINARY", 0)
+    )
+    fd = _os.open(path, flags, 0o600)
+    with open(fd, "wb") as handle:
+        handle.write(text.encode("utf-8"))
+
+
+def check_argv(argv: Iterable[object]) -> list[str]:
+    """The argv as a list of strings, or :class:`ArgvRefused`."""
+    items = list(argv)
+    words = [item for item in items if isinstance(item, str)]
+    if not items or len(words) != len(items):
+        raise ArgvRefused("argv must be a non-empty list of strings")
+    if any("\0" in word for word in words):
+        raise ArgvRefused("argv holds a NUL")
+    if sum(len(word) + 1 for word in words) > ARGV_MAX_CHARS:
+        raise ArgvRefused(f"argv is longer than {ARGV_MAX_CHARS} characters")
+    return words
+
+
+@dataclass(frozen=True)
+class Stdio:
+    """Where a child's standard streams go: :data:`PIPE` or :data:`DEVNULL`, and
+    :data:`STDOUT` for ``stderr`` to merge it into stdout."""
+
+    stdin: int = DEVNULL
+    stdout: int = PIPE
+    stderr: int = PIPE
+
+
+_OUTPUT_PIPED = Stdio()
+
+
+def spawn(
+    argv: Iterable[str],
+    *,
+    env: Mapping[str, str],
+    cwd: Path,
+    purpose: str,
+    stdio: Stdio = _OUTPUT_PIPED,
+) -> Any:
+    """Start a child in its own process group, from a real thread.
+
+    The unpatched ``subprocess``: a green pipe read from a real thread is
+    eventlet's cross-thread failure. POSIX children get a new session;
+    Windows children a new process group and no console window. argv is
+    logged and holds no secret by construction.
+    """
+    args = check_argv(argv)
+    options: dict[str, Any] = {
+        "env": dict(env),
+        "cwd": str(cwd),
+        "stdin": stdio.stdin,
+        "stdout": stdio.stdout,
+        "stderr": stdio.stderr,
+        "close_fds": True,
+    }
+    if IS_WINDOWS:
+        options["creationflags"] = (
+            _subprocess.CREATE_NEW_PROCESS_GROUP | _subprocess.CREATE_NO_WINDOW
+        )
+    else:
+        options["start_new_session"] = True
+    logger.debug(f"Starting engine {purpose} child: {args}")
+    return _subprocess.Popen(args, **options)
+
+
+@dataclass(frozen=True)
+class ProbeOutput:
+    """What one bounded probe saw. ``error`` is ``not_found``, ``permission``,
+    ``failed`` or ``argv`` when the child never started. The text is never
+    logged: a status answer can carry a masked key or an email."""
+
+    returncode: int | None
+    stdout: str
+    stderr: str
+    timed_out: bool = False
+    error: str | None = None
+    truncated: bool = False
+
+    @property
+    def text(self) -> str:
+        return f"{self.stdout}\n{self.stderr}"
+
+    def __repr__(self) -> str:
+        return (
+            f"ProbeOutput(returncode={self.returncode}, timed_out={self.timed_out}, "
+            f"error={self.error}, stdout={len(self.stdout)} chars, "
+            f"stderr={len(self.stderr)} chars)"
+        )
+
+
+class PipeReader:
+    """One of a child's output pipes, read without blocking.
+
+    Windows pipes take ``os.set_blocking`` from Python 3.12, which this
+    project requires. The unpatched ``os`` is used: eventlet's ``os.read``
+    would wait on the hub from a real thread.
+    """
+
+    def __init__(self, stream: Any) -> None:
+        self._fd = stream.fileno()
+        _os.set_blocking(self._fd, False)
+        self.eof = False
+
+    def read(self, limit: int = READ_CHUNK) -> bytes:
+        if self.eof or limit <= 0:
+            return b""
+        try:
+            data = _os.read(self._fd, limit)
+        except BlockingIOError:
+            return b""
+        except OSError:
+            self.eof = True
+            return b""
+        if not data:
+            self.eof = True
+        return data
+
+
+class _CappedPipe:
+    """A probe's pipe and the bytes kept from it, never more than ``cap``."""
+
+    def __init__(self, stream: Any, cap: int) -> None:
+        self.reader = PipeReader(stream)
+        self.cap = cap
+        self.kept = bytearray()
+        self.overflowed = False
+
+    @property
+    def done(self) -> bool:
+        return self.reader.eof or self.overflowed
+
+    def pull(self) -> bool:
+        """Read what is waiting; True when anything arrived."""
+        if self.done:
+            return False
+        data = self.reader.read(min(READ_CHUNK, self.cap + 1 - len(self.kept)))
+        if not data:
+            return False
+        self.kept += data
+        if len(self.kept) > self.cap:
+            del self.kept[self.cap :]
+            self.overflowed = True
+        return True
+
+    def text(self) -> str:
+        return bytes(self.kept).decode("utf-8", errors="replace")
+
+
+def _collect(proc: Any, pipes: list[_CappedPipe], deadline: float) -> str:
+    """Read the probe's pipes until it has exited and they are drained.
+
+    Returns ``exited``, ``deadline`` or ``overflow`` (a pipe passed its cap).
+    Memory stays within the caps however much the child writes.
+    """
+    exited_at: float | None = None
+    while True:
+        arrived = False
+        for pipe in pipes:
+            arrived = pipe.pull() or arrived
+            if pipe.overflowed:
+                return "overflow"
+        now = time.monotonic()
+        if proc.poll() is not None:
+            if all(pipe.done for pipe in pipes):
+                return "exited"
+            exited_at = now if exited_at is None else exited_at
+            if now - exited_at >= EXIT_DRAIN_S:
+                return "exited"
+        if now >= deadline:
+            return "deadline"
+        if not arrived:
+            real_threading.sleep(PROBE_POLL_S)
+
+
+@dataclass(frozen=True)
+class ProbeCapture:
+    """What a probe keeps: at most ``cap`` bytes per pipe, and stderr only
+    when ``stderr`` is True (otherwise it goes to :data:`DEVNULL`)."""
+
+    cap: int = PROBE_OUTPUT_CAP
+    stderr: bool = True
+
+
+_BOTH_STREAMS_CAPPED = ProbeCapture()
+
+
+def run_probe(
+    argv: Iterable[str],
+    *,
+    env: Mapping[str, str],
+    cwd: Path,
+    timeout: float,
+    purpose: str,
+    capture: ProbeCapture = _BOTH_STREAMS_CAPPED,
+) -> ProbeOutput:
+    """Run a short command to completion, bounded in time and in memory.
+
+    Each pipe keeps at most ``capture.cap`` bytes; a child that writes more
+    has its tree killed at once and comes back ``truncated``. A command still
+    running at ``timeout`` has its tree killed and comes back with
+    ``timed_out``: unknown, never "not installed". Call from a real thread.
+    """
+    try:
+        proc = spawn(
+            argv,
+            env=env,
+            cwd=cwd,
+            purpose=purpose,
+            stdio=Stdio(stderr=PIPE if capture.stderr else DEVNULL),
+        )
+    except ArgvRefused:
+        logger.exception(f"Refused an engine {purpose} command line")
+        return ProbeOutput(None, "", "", error="argv")
+    except FileNotFoundError:
+        return ProbeOutput(None, "", "", error="not_found")
+    except PermissionError:
+        return ProbeOutput(None, "", "", error="permission")
+    except OSError:
+        logger.exception(f"Could not start an engine {purpose} command")
+        return ProbeOutput(None, "", "", error="failed")
+
+    outcome = "failed"
+    out: _CappedPipe | None = None
+    err: _CappedPipe | None = None
+    try:
+        out = _CappedPipe(proc.stdout, capture.cap)
+        err = _CappedPipe(proc.stderr, capture.cap) if capture.stderr else None
+        outcome = _collect(proc, [pipe for pipe in (out, err) if pipe], time.monotonic() + timeout)
+        if outcome != "exited":
+            kill_tree(proc)
+    finally:
+        close_pipes(proc)
+        if proc.poll() is None:
+            kill_tree(proc)
+    return ProbeOutput(
+        returncode=proc.returncode,
+        stdout=out.text() if out else "",
+        stderr=err.text() if err else "",
+        timed_out=outcome == "deadline",
+        truncated=bool((out and out.overflowed) or (err and err.overflowed)),
+    )
+
+
+def close_pipes(proc: Any) -> None:
+    """Close whichever of the child's pipes are open."""
+    for stream in (proc.stdin, proc.stdout, proc.stderr):
+        if stream is not None:
+            try:
+                stream.close()
+            except OSError:
+                pass
+
+
+def wait_exit(proc: Any, timeout: float) -> bool:
+    """Poll every 50 ms until the child has exited or ``timeout`` passes."""
+    deadline = time.monotonic() + timeout
+    while proc.poll() is None:
+        if time.monotonic() >= deadline:
+            return False
+        real_threading.sleep(REAP_POLL_S)
+    return True
+
+
+def _signal_group(pid: int, *, force: bool) -> None:
+    """``SIGTERM``, or ``SIGKILL`` with ``force``, to the child's process group."""
+    if sys.platform == "win32":
+        raise OSError("process groups are signalled on POSIX only")
+    try:
+        os.killpg(pid, signal.SIGKILL if force else signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def _kill_tree_posix(proc: Any, grace: float) -> bool:
+    # Signalled only while this child is unreaped: until then its pid, and so
+    # its group id, cannot belong to another process. Linux keeps a group id
+    # out of reuse while any member lives, which covers the SIGKILL that
+    # follows the reap.
+    if proc.returncode is not None:
+        return True
+    _signal_group(proc.pid, force=False)
+    if not wait_exit(proc, grace):
+        _signal_group(proc.pid, force=True)
+        if not wait_exit(proc, grace):
+            defer_reap(proc)
+            return False
+    _signal_group(proc.pid, force=True)
+    return True
+
+
+def _taskkill_path() -> str:
+    root = os.environ.get("SYSTEMROOT") or os.environ.get("WINDIR") or r"C:\Windows"
+    return str(Path(root) / "System32" / "taskkill.exe")
+
+
+def _kill_tree_windows(proc: Any, grace: float) -> bool:
+    if proc.poll() is not None:
+        return True
+    taskkill = _taskkill_path()
+    try:
+        killer = spawn(
+            [taskkill, "/PID", str(proc.pid), "/T", "/F"],
+            env=child_env(None, "kill", search_path=str(Path(taskkill).parent), tmp_dir=None),
+            cwd=Path(taskkill).parent,
+            purpose="kill",
+            stdio=Stdio(stdout=DEVNULL, stderr=DEVNULL),
+        )
+    except OSError:
+        logger.exception("Could not start taskkill to stop an engine process tree")
+        killer = None
+    if killer is not None:
+        if not wait_exit(killer, grace):
+            killer.kill()
+            wait_exit(killer, REAP_GRACE_S)
+    if wait_exit(proc, grace):
+        return True
+    try:
+        proc.kill()
+    except OSError:
+        pass
+    if wait_exit(proc, grace):
+        return True
+    defer_reap(proc)
+    return False
+
+
+def kill_tree(proc: Any, *, grace: float = REAP_GRACE_S) -> bool:
+    """Stop a child and everything it started; True once it is reaped.
+
+    POSIX: ``SIGTERM`` to the process group, a bounded poll, then ``SIGKILL``.
+    Windows: ``taskkill /PID <pid> /T /F``, polled rather than waited on, since
+    taskkill returns before the tree is gone. A child still running after
+    both polls goes on the reap list. Call from a real thread.
+    """
+    if IS_WINDOWS:
+        return _kill_tree_windows(proc, grace)
+    return _kill_tree_posix(proc, grace)
+
+
+def kill_leftover_group(proc: Any) -> None:
+    """``SIGKILL`` whatever is left in the process group of a child that has exited.
+
+    Call at once after the reap. A descendant that outlived the child keeps the
+    group id out of reuse while it lives, so the signal reaches that group
+    only; an empty group answers nothing. Windows has no group to signal once
+    the child is gone, so this does nothing there.
+    """
+    if IS_WINDOWS or proc.returncode is None:
+        return
+    _signal_group(proc.pid, force=True)
+
+
+_reap_lock = real_threading.Lock()
+_reap_list: list[Any] = []
+
+
+def defer_reap(proc: Any) -> None:
+    """Hand a child that would not exit to the ``engine-probe`` thread."""
+    with _reap_lock:
+        _reap_list.append(proc)
+    probe_worker.wake()
+
+
+def reap_pending() -> int:
+    """Poll every deferred child once; return how many are still running."""
+    with _reap_lock:
+        pending = list(_reap_list)
+    exited = [proc for proc in pending if proc.poll() is not None]
+    with _reap_lock:
+        for proc in exited:
+            if proc in _reap_list:
+                _reap_list.remove(proc)
+        return len(_reap_list)
+
+
+def _reap_waiting() -> bool:
+    with _reap_lock:
+        return bool(_reap_list)
+
+
+class BoundedBuffer:
+    """Bytes from a child's output, kept in memory and bounded.
+
+    The first half of ``cap`` and the most recent half are kept; anything in
+    between is counted in ``dropped``. A sign-in link and code arrive early and
+    the outcome late, so both ends matter. ``repr`` never shows content.
+    """
+
+    def __init__(self, cap: int = LOGIN_OUTPUT_CAP) -> None:
+        self._lock = real_threading.Lock()
+        self._half = max(1, cap // 2)
+        self._head = bytearray()
+        self._tail = bytearray()
+        self.dropped = 0
+
+    def append(self, data: bytes) -> None:
+        if not data:
+            return
+        with self._lock:
+            room = self._half - len(self._head)
+            if room > 0:
+                self._head += data[:room]
+                data = data[room:]
+            if data:
+                self._tail += data
+                excess = len(self._tail) - self._half
+                if excess > 0:
+                    del self._tail[:excess]
+                    self.dropped += excess
+
+    def text(self) -> str:
+        with self._lock:
+            joined = bytes(self._head) + (b"\n" if self.dropped else b"") + bytes(self._tail)
+        return joined.decode("utf-8", errors="replace")
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._head) + len(self._tail)
+
+    def __repr__(self) -> str:
+        return f"<BoundedBuffer {len(self)} bytes, {self.dropped} dropped>"
+
+
+class ProbeWorker:
+    """The ``engine-probe`` thread: discovery refreshes, status probes and the reap list.
+
+    One real thread for the life of the process, started on first use. Jobs
+    run in order; ``urgent`` jobs (a path check a route is waiting on) run
+    before queued ones, and a long job calls :meth:`run_urgent` between its
+    steps so they never wait behind a whole refresh.
+    """
+
+    NAME = "engine-probe"
+
+    def __init__(self) -> None:
+        self._cond = real_threading.Condition(real_threading.Lock())
+        self._jobs: deque[Callable[[], None]] = deque()
+        self._urgent: deque[Callable[[], None]] = deque()
+        self._thread: Any = None
+        self._ident: int | None = None
+        self._stopping = False
+
+    def _ensure_started_locked(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stopping = False
+        thread = real_threading.Thread(target=self._loop, name=self.NAME, daemon=True)
+        self._thread = thread
+        thread.start()
+
+    def submit(self, job: Callable[[], None], *, urgent: bool = False) -> None:
+        """Queue ``job``. Returns at once; safe from a greenlet."""
+        with self._cond:
+            (self._urgent if urgent else self._jobs).append(job)
+            self._ensure_started_locked()
+            self._cond.notify()
+
+    def wake(self) -> None:
+        with self._cond:
+            self._ensure_started_locked()
+            self._cond.notify()
+
+    def on_worker_thread(self) -> bool:
+        return self._ident is not None and real_threading.get_ident() == self._ident
+
+    def call(self, fn: Callable[[], Any], *, timeout: float) -> Any:
+        """Run ``fn`` on this thread ahead of queued work and return its result.
+
+        The caller waits with ``real_threading.wait_for``, which yields under
+        eventlet. Raises TimeoutError when ``fn`` did not finish in time.
+        """
+        if self.on_worker_thread():
+            return fn()
+        done = real_threading.Event()
+        box: dict[str, Any] = {}
+
+        def job() -> None:
+            try:
+                box["value"] = fn()
+            except BaseException as exc:  # noqa: BLE001 (handed to the calling thread, which re-raises it)
+                box["error"] = exc
+            finally:
+                done.set()
+
+        self.submit(job, urgent=True)
+        if not real_threading.wait_for(done, timeout):
+            raise TimeoutError(f"the engine check did not finish within {timeout}s")
+        if "error" in box:
+            raise box["error"]
+        return box.get("value")
+
+    def run_urgent(self) -> None:
+        """Run any urgent jobs now, when called from a job on this thread."""
+        if not self.on_worker_thread():
+            return
+        while True:
+            with self._cond:
+                if not self._urgent:
+                    return
+                job = self._urgent.popleft()
+            self._run(job)
+
+    def _run(self, job: Callable[[], None]) -> None:
+        try:
+            job()
+        except Exception:
+            logger.exception("An engine check failed on the engine-probe thread")
+
+    def _loop(self) -> None:
+        self._ident = real_threading.get_ident()
+        while True:
+            with self._cond:
+                while not self._urgent and not self._jobs and not self._stopping:
+                    if _reap_waiting():
+                        self._cond.wait(REAP_POLL_S)
+                        break
+                    self._cond.wait()
+                if self._stopping:
+                    return
+                if self._urgent:
+                    job = self._urgent.popleft()
+                elif self._jobs:
+                    job = self._jobs.popleft()
+                else:
+                    job = None
+            reap_pending()
+            if job is not None:
+                self._run(job)
+
+    def stop(self, timeout: float = REAP_GRACE_S) -> None:
+        """Stop after the current job and kill anything left on the reap list."""
+        with self._cond:
+            self._stopping = True
+            self._cond.notify_all()
+            thread = self._thread
+        with _reap_lock:
+            leftover = list(_reap_list)
+        for proc in leftover:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        if thread is not None:
+            real_threading.join(thread, timeout)
+
+
+probe_worker = ProbeWorker()
+
+
+def _register_shutdown() -> None:
+    from utils.shutdown import register_shutdown_hook
+
+    register_shutdown_hook(probe_worker.stop, name=ProbeWorker.NAME, budget_s=REAP_GRACE_S + 1)
+
+
+_register_shutdown()

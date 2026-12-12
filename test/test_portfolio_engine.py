@@ -989,6 +989,19 @@ class TestLiveHoldings:
         ]
         assert [h.symbol for h in parse_holdings(rows)] == ["D"]
 
+    def test_a_row_with_an_average_but_no_price_and_no_pnl_is_dropped(self):
+        # Recovering a price needs the P&L: without it the row would be
+        # valued at cost, a number the broker never reported.
+        rows = [
+            {"symbol": "NOPNL", "quantity": 5, "average_price": 10},
+            {"symbol": "BLANKPNL", "quantity": 5, "average_price": 10, "pnl": ""},
+            {"symbol": "DASHPNL", "quantity": 5, "average_price": 10, "pnl": "-"},
+            {"symbol": "ZEROPNL", "quantity": 5, "average_price": 10, "pnl": "0"},
+        ]
+        h = parse_holdings(rows)
+        assert [one.symbol for one in h] == ["ZEROPNL"]
+        assert h[0].last_price == pytest.approx(10.0)
+
     def test_drops_blank_symbols_and_non_finite_numerics(self):
         rows = [
             {"symbol": "", "quantity": 1, "last_price": 100},

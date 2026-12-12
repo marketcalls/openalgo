@@ -13,9 +13,14 @@
 services/broker_keepalive_service.py::_keepalive_loop  # benign: the keepalive thread's own loop
 services/market_data_service.py::MarketDataService._cleanup_loop  # benign: a background cleanup every 5 minutes
 services/whatsapp_bot_service.py::WhatsAppBotService._run_pair  # benign: its own thread during pairing, bounded at 300 s
+services/agent/engines/device_login.py::_watch  # benign: only on an engine-login-<kind> real thread (at most 2), polling the CLI's pipe every 50 ms until it exits, is cancelled or reaches its deadline (15 minutes for a sign-in, 30 s for a sign-out); a request only polls the flow's Event
+services/agent/engines/procs.py::_collect  # benign: only on the engine-probe and engine-login real threads (a route's path check waits on engine-probe through wait_for), polling a probe's pipes every 20 ms until it exits, passes its cap or reaches its timeout
+services/agent/engines/jsonrpc.py::Channel._next_message  # benign: only on the engine-probe real thread, where Codex lists its models; polls the child's stdout every 20 ms until the answer arrives, the child exits, its output passes the cap or the request's deadline passes (15 s for a model listing)
+services/agent/engines/run.py::EngineRun._watch  # benign: only on an engine-<kind>-out real thread (at most 2, one per running engine turn), polling the CLI's stdout and stderr every 20 ms while both are quiet until the CLI exits, Stop is pressed, its output passes 64 MiB or the turn passes MAX_ENGINE_TURN_SECONDS (900 s); the stream greenlet only drains the pump's real queue
 
 # --- Streams that hold a request thread while they are open ---------------
 services/agent/stream.py::_pump  # benign: under gthread at most 6 agent streams are admitted and a turn ends after 15 minutes; every runtime ends the stream when shutdown begins
+services/agent/live_turns.py::LiveTurn.frames_from  # benign: a page following a turn's tape; under gthread at most 6 are admitted for the pages that asked and 6 for pages that came back, it sleeps holding no lock (20 ms while the turn is quiet), and it ends with the turn (at most 15 minutes) or when a heartbeat finds its page gone
 
 # --- Short bounded waits on a request thread -------------------------------
 services/openscript_commands.py::_across_processes  # benign: polls a non-blocking lock on the OpenScript command file every 10 ms for at most 2 s, holding no other lock; a change holds it for milliseconds, so a Stop waits only behind another process's change

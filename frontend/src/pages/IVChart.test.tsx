@@ -12,7 +12,7 @@
  * formatter) would label every reading five and a half hours late.
  */
 
-import { act, render, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { CANDLE_PAIRS } from '@/lib/trading/chartTheme'
 import { useThemeStore } from '@/stores/themeStore'
@@ -178,6 +178,18 @@ describe('IVChart', () => {
         .formatter
     expect(format('CE IV chart')(12.3456)).toBe('12.35%')
     expect(format('PE Gamma chart')(0.0012347)).toBe('0.001235')
+  })
+
+  it('writes the ATM strike, the LTP and a large Greek with Indian grouping', async () => {
+    render(<IVChart />)
+    expect(await screen.findByText('25,000.00')).toBeInTheDocument()
+    expect(screen.getByText('25,000')).toBeInTheDocument()
+    const theta = (
+      chartFor('CE Theta chart').series[0].options.priceFormat as {
+        formatter: (v: number) => string
+      }
+    ).formatter
+    expect(theta(-1234.56789)).toBe('-1,234.5679')
   })
 
   it('hands the engine real UTC seconds, sorted, with the gaps left out', async () => {

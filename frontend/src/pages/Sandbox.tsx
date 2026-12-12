@@ -1,6 +1,7 @@
 import { BarChart3, Calculator, ReceiptText, RotateCcw, Save, Settings } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
+import { fetchCSRFToken } from '@/api/client'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -21,15 +22,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { readJsonReply } from '@/lib/jsonReply'
 import { showToast } from '@/utils/toast'
-
-async function fetchCSRFToken(): Promise<string> {
-  const response = await fetch('/auth/csrf-token', {
-    credentials: 'include',
-  })
-  const data = await response.json()
-  return data.csrf_token
-}
 
 interface ConfigItem {
   value: string
@@ -86,7 +80,7 @@ export default function Sandbox() {
   const [showResetDialog, setShowResetDialog] = useState(false)
 
   // Fetch configs on mount
-  // biome-ignore lint/correctness/useExhaustiveDependencies: one-time config load on mount; fetchConfigs has no reactive inputs
+  // biome-ignore lint/correctness/useExhaustiveDependencies: one-time config load on mount; fetchConfigs has no reactive inputs // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- runs once on mount with no dependencies, so no stale reply can land; fetchConfigs checks response.ok
   useEffect(() => {
     fetchConfigs()
   }, [])
@@ -110,19 +104,23 @@ export default function Sandbox() {
   }
 
   const updateConfig = (configKey: string, value: string) => {
-    // Update local state
+    // Update local state. Copied down to the changed entry: the previous state
+    // is never written to, since React may run this updater twice.
     setConfigs((prev) => {
-      const updated = { ...prev }
-      for (const categoryKey in updated) {
-        if (updated[categoryKey].configs[configKey]) {
-          updated[categoryKey].configs[configKey] = {
-            ...updated[categoryKey].configs[configKey],
-            value,
+      for (const categoryKey in prev) {
+        const category = prev[categoryKey]
+        const entry = category.configs[configKey]
+        if (entry) {
+          return {
+            ...prev,
+            [categoryKey]: {
+              ...category,
+              configs: { ...category.configs, [configKey]: { ...entry, value } },
+            },
           }
-          break
         }
       }
-      return updated
+      return prev
     })
     setModifiedConfigs((prev) => new Set(prev).add(configKey))
   }
@@ -153,7 +151,7 @@ export default function Sandbox() {
         }),
       })
 
-      const data = await response.json()
+      const data = await readJsonReply(response)
 
       if (data.status === 'success') {
         showToast.success(data.message, 'analyzer')
@@ -184,7 +182,7 @@ export default function Sandbox() {
         credentials: 'include',
       })
 
-      const data = await response.json()
+      const data = await readJsonReply(response)
 
       if (data.status === 'success') {
         showToast.success(data.message, 'analyzer')

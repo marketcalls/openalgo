@@ -40,7 +40,7 @@ Supported scopes are:
 | `read:account` | Orders, trades, positions, holdings, funds; the alert tools (`send_telegram_alert`, `send_slack_alert`, `send_discord_alert`), which deliver only to destinations the owner set up |
 | `write:orders` | Place, modify, cancel, and close trading actions |
 
-`write:orders` is advertised only when `MCP_OAUTH_WRITE_SCOPE_ENABLED=True`. Consent can require a fresh TOTP verification. Dynamic clients can require admin approval through `MCP_OAUTH_REQUIRE_APPROVAL`.
+`write:orders` is advertised only when `MCP_OAUTH_WRITE_SCOPE_ENABLED=True`. Consent can require a fresh TOTP verification. Dynamic clients wait for admin approval unless `MCP_OAUTH_REQUIRE_APPROVAL=False`; a registration with the same name and redirect URIs as an approved client is approved with it. A missing or unreadable value of either key means approval on and write scope off (`utils/mcp_oauth_policy.py`). While write scope is off, the dispatcher refuses write tools even for a token that carries `write:orders`.
 
 ## Remote Request Flow
 

@@ -36,8 +36,9 @@ Example Usage (OLD METHOD - Legacy):
 import importlib
 import math
 import re
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Optional
+from zoneinfo import ZoneInfo
 
 from database.auth_db import get_auth_token_broker
 from database.symbol import SymToken, db_session
@@ -126,13 +127,45 @@ def clear_strikes_cache():
 #: returns nothing and the whole chain comes back empty.
 NO_SPOT_EXCHANGES = frozenset({"MCX", "CDS", "BCD", "NCDEX", "NCO"})
 
+#: The Indian exchanges' clock. An expiry is a trading date in India, so a
+#: machine set to another zone must not decide which day it is.
+IST = ZoneInfo("Asia/Kolkata")
+
+
+def ist_now() -> datetime:
+    """The time now on the Indian exchanges' clock, whatever the machine's zone."""
+    return datetime.now(IST)
+
 
 def find_near_month_futures(base_symbol: str, exchange: str) -> dict[str, Any] | None:
     """Nearest non-expired FUT contract for a base symbol on an exchange.
 
     The ATM-pricing source for option chains on exchanges with no spot: the
     caller asks for ``CRUDEOIL`` and gets ``CRUDEOIL19AUG26FUT``, whichever
-    expiry is soonest and has not rolled off.
+    expiry is soonest and has not rolled off. A contract expiring today, by
+    the date in India, is still the nearest.
+
+    Args:
+        base_symbol: Product base, e.g. "CRUDEOIL", "GOLD".
+        exchange: Exchange to search, e.g. "MCX".
+
+    Returns:
+        ``{"symbol", "exchange", "expiry"}`` for the nearest contract, or None
+        when the product has no unexpired future or the lookup failed.
+    """
+    try:
+        upcoming = upcoming_futures(base_symbol, exchange, ist_now().date())
+    except Exception:
+        logger.exception(f"Error looking up near-month futures for {base_symbol} on {exchange}")
+        return None
+    if not upcoming:
+        return None
+    nearest = upcoming[0]
+    return {key: nearest[key] for key in ("symbol", "exchange", "expiry")}
+
+
+def upcoming_futures(base_symbol: str, exchange: str, today: date) -> list[dict[str, Any]]:
+    """Every FUT contract of a base symbol on an exchange expiring on or after ``today``.
 
     The base must match exactly. MCX lists several products that share a
     prefix but are entirely different contracts - GOLD, GOLDM, GOLDGUINEA,
@@ -146,34 +179,29 @@ def find_near_month_futures(base_symbol: str, exchange: str) -> dict[str, Any] |
     Args:
         base_symbol: Product base, e.g. "CRUDEOIL", "GOLD".
         exchange: Exchange to search, e.g. "MCX".
+        today: The trading date in India.
 
     Returns:
-        ``{"symbol", "exchange", "expiry"}`` for the nearest contract, or None
-        when the product has no unexpired future.
+        ``{"symbol", "exchange", "expiry", "expiry_date"}`` per contract,
+        nearest first: ``expiry`` as the master spells it, ``expiry_date`` read.
+
+    Raises:
+        Exception: Whatever the symbol table raises when it cannot be read.
     """
     base = (base_symbol or "").upper()
     exch = (exchange or "").upper()
     if not base or not exch:
-        return None
+        return []
 
-    try:
-        rows = SymToken.query.filter(
-            SymToken.symbol.like(f"{base}%FUT"),
-            SymToken.exchange == exch,
-            SymToken.instrumenttype == "FUT",
-            SymToken.expiry.isnot(None),
-            SymToken.expiry != "",
-        ).all()
-    except Exception:
-        logger.exception(f"Error looking up near-month futures for {base} on {exch}")
-        return None
-
-    if not rows:
-        return None
+    rows = SymToken.query.filter(
+        SymToken.symbol.like(f"{base}%FUT"),
+        SymToken.exchange == exch,
+        SymToken.instrumenttype == "FUT",
+        SymToken.expiry.isnot(None),
+        SymToken.expiry != "",
+    ).all()
 
     exact = re.compile(rf"^{re.escape(base)}\d{{2}}[A-Z]{{3}}\d{{2}}FUT$")
-    today = datetime.now().date()
-
     candidates = []
     for row in rows:
         if not exact.match(row.symbol or ""):
@@ -185,12 +213,16 @@ def find_near_month_futures(base_symbol: str, exchange: str) -> dict[str, Any] |
         if expiry >= today:
             candidates.append((expiry, row))
 
-    if not candidates:
-        return None
-
     candidates.sort(key=lambda pair: pair[0])
-    expiry, row = candidates[0]
-    return {"symbol": row.symbol, "exchange": row.exchange, "expiry": row.expiry}
+    return [
+        {
+            "symbol": row.symbol,
+            "exchange": row.exchange,
+            "expiry": row.expiry,
+            "expiry_date": expiry,
+        }
+        for expiry, row in candidates
+    ]
 
 
 def resolve_underlying_quote(base_symbol: str, exchange: str) -> tuple[str, str] | None:

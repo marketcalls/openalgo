@@ -9,7 +9,7 @@
  * books and Escape can find the dock by where focus is.
  */
 
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useInsertionEffect, useRef, useState } from 'react'
 import { ChromeIcon } from '@/lib/trading/glyphs'
 import { cn } from '@/lib/utils'
 import { RAIL_BTN } from '../railStyles'
@@ -47,7 +47,11 @@ export function DockShell({ tab, onTabChange, counts, header, children }: Props)
   const [height, setHeight] = useState(() => readDockHeight(viewportHeight()))
   const [dragging, setDragging] = useState(false)
   const heightRef = useRef(height)
-  heightRef.current = height
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    heightRef.current = height
+  })
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({})
 
   // Detaches whatever the current drag attached to the window, for a dock

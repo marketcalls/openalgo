@@ -16,6 +16,7 @@ import {
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import { showToast } from '@/utils/toast'
+import { readJsonReply } from '@/lib/jsonReply'
 
 interface SearchResult {
   symbol: string
@@ -71,10 +72,14 @@ export default function TradingView() {
   const inputWrapperRef = useRef<HTMLDivElement>(null)
 
   // Fetch host configuration and API key on mount
+  // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- runs once on mount with no inputs, so no reply can be superseded, and a reply after unmount only sets state React ignores
   useEffect(() => {
     const fetchHostConfig = async () => {
       try {
         const response = await fetch('/api/config/host', { credentials: 'include' })
+        // A refused reply has no host in it: the fallback below shows this
+        // page's own address rather than a webhook URL built from the error.
+        if (!response.ok) throw new Error('host configuration unavailable')
         const data = await response.json()
         setHostConfig(data)
       } catch (_error) {
@@ -124,8 +129,10 @@ export default function TradingView() {
         const response = await fetch(`/search/api/search?${params}`, {
           credentials: 'include',
         })
-        const data = await response.json()
-        setSearchResults((data.results || []).slice(0, 10))
+        const data = await readJsonReply(response)
+        // A refused search shows no suggestions rather than a list built from
+        // the error body.
+        setSearchResults(data.status === 'error' ? [] : (data.results || []).slice(0, 10))
         setShowResults(true)
       } catch (_error) {
         setSearchResults([])
@@ -144,6 +151,7 @@ export default function TradingView() {
       }
     }, 300)
     return () => clearTimeout(timer)
+    // react-doctor-disable-next-line react-doctor/prefer-use-effect-event -- performSearch changes only with the exchange, and a new exchange is meant to run the search again for the typed symbol
   }, [symbol, performSearch])
 
   // Click-outside handler
@@ -305,9 +313,9 @@ export default function TradingView() {
                   {/* Autocomplete Results */}
                   {showResults && searchResults.length > 0 && (
                     <div className="absolute z-50 w-full mt-1 bg-background border rounded-lg shadow-lg max-h-64 overflow-y-auto">
-                      {searchResults.map((result, index) => (
+                      {searchResults.map((result) => (
                         <div
-                          key={index}
+                          key={`${result.exchange}:${result.symbol}:${result.token}`}
                           className="p-3 border-b last:border-b-0 hover:bg-muted cursor-pointer"
                           onClick={() => handleResultClick(result)}
                         >

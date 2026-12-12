@@ -5,6 +5,7 @@ import http.client
 import io
 import json
 import os
+import re
 import shutil
 import time
 
@@ -180,8 +181,9 @@ def download_csv_indmoney_data(output_path):
         logger.error("No authentication token available for Indmoney broker")
         return
 
-    # Indmoney API endpoints for different segments
-    segments = ["equity", "fno", "index"]
+    # Indmoney instrument files (docs 05-instruments): equity, fno, index and
+    # mcx (MCX commodity futures and options).
+    segments = SEGMENTS
     headers = {"Authorization": auth_token}
 
     # Download CSV files for each segment
@@ -221,6 +223,126 @@ def download_csv_indmoney_data(output_path):
             logger.error(f"Error downloading {segment} instruments: {e}")
 
 
+# Instrument files downloaded and processed, in this order. A token is kept once
+# (first file wins), so the order only matters for a duplicate across files.
+SEGMENTS = ["equity", "fno", "index", "mcx"]
+
+# INDstocks index display names that do not fold to the OpenAlgo symbol
+# (docs/prompt/symbol-format.md). Every other index name is folded by
+# canonical_index_symbol(): "Nifty Auto" -> NIFTYAUTO, "S&P BSE 500" -> BSE500.
+INDEX_RENAMES = {
+    # NSE_INDEX
+    "NIFTY 50": "NIFTY",
+    "Nifty Next 50": "NIFTYNXT50",
+    "Nifty Financial": "FINNIFTY",
+    "BANK NIFTY": "BANKNIFTY",
+    "Nifty Midcap Sel": "MIDCPNIFTY",
+    "India VIX": "INDIAVIX",
+    "Nifty 100 Liquid 15": "NIFTY100LIQ15",
+    "Nifty Consumer Durables": "NIFTYCONSRDURBL",
+    "Nifty India Consumption": "NIFTYCONSUMPTION",
+    "Nifty LargeMidcap 250": "NIFTYLARGEMID250",
+    "Nifty MidSmallcap 400": "NIFTYMIDSML400",
+    "Nifty Midcap Liquid 15": "NIFTYMIDLIQ15",
+    "Nifty Private Bank": "NIFTYPVTBANK",
+    "Nifty Services Sector": "NIFTYSERVSECTOR",
+    "Nifty Small 100": "NIFTYSMLCAP100",
+    "Nifty Smallcap 250": "NIFTYSMLCAP250",
+    "Nifty Smallcap 50": "NIFTYSMLCAP50",
+    "Nifty100 Eq Weig": "NIFTY100EQLWGT",
+    "Nifty100 Low Volatility 30": "NIFTY100LOWVOL30",
+    "Nifty100 Quality": "NIFTY100QUALTY30",
+    # BSE_INDEX
+    "S&P BSE SENSEX 50": "SENSEX50",
+    "S&P BSE SEN. N50": "BSESENSEXNEXT50",
+    "S&P BSE 100 LargeCap TMC": "BSE100LARGECAPTMCINDEX",
+    "S&P BSE 150 MidCap": "BSE150MIDCAPINDEX",
+    "S&P BSE 250 LargeMidCap": "BSE250LARGEMIDCAPINDEX",
+    "S&P BSE 250 SmallCap": "BSE250SMALLCAPINDEX",
+    "S&P BSE 400 MidSmallCap": "BSE400MIDSMALLCAPINDEX",
+    "S&P BSE Bharat 22": "BSEBHARAT22INDEX",
+    "S&P BSE MidCap Select": "BSEMIDCAPSELECTINDEX",
+    "S&P BSE SmallCap Select": "BSESMALLCAPSELECTINDEX",
+    "S&P BSE Fin. Ser": "BSEFINANCIALSERVICES",
+    "S&P BSE Indus.": "BSEINDUSTRIALS",
+    "S&P BSE Infra.": "BSEINDIAINFRASTRUCTUREINDEX",
+    "BSE FMCG Sector": "BSEFASTMOVINGCONSUMERGOODS",
+    "BSE IT Sector": "BSEINFORMATIONTECHNOLOGY",
+    "BSE MFG": "BSEINDIAMANUFACTURING",
+    "BSE Tech": "BSETECK",
+    "DFRGRI Indices": "BSEDIVERSIFIEDFINANCIALSREVENUEGROWTHINDEX",
+}
+
+
+def canonical_index_symbol(display_name):
+    """OpenAlgo symbol for an INDstocks index display name.
+
+    A name in INDEX_RENAMES takes its entry; any other is folded the way
+    OpenAlgo spells indices: no "S&P " prefix, upper case, only letters,
+    digits and "&" ("Nifty Auto" -> NIFTYAUTO, "S&P BSE OIL & GAS" ->
+    BSEOIL&GAS).
+    """
+    name = str(display_name or "").strip()
+    if name in INDEX_RENAMES:
+        return INDEX_RENAMES[name]
+    if name.upper().startswith("S&P "):
+        name = name[4:]
+    return re.sub(r"[^A-Z0-9&]", "", name.upper())
+
+
+# NSE series in which a company's own shares (or a trust's units) trade. See
+# .claude/skills/broker-integration/references/master-contract.md, "series
+# suffixes".
+NSE_EQUITY_SERIES = ("EQ", "BE", "BZ", "RR", "IV", "SM", "ST")
+
+
+def suffix_shared_nse_series(df):
+    """Keep NSE cash symbols unique where a share and a debt row share a name.
+
+    INDstocks lists a company's debentures and warrants under the share's own
+    TRADING_SYMBOL, with only SERIES telling them apart: MOTHERSON is the share
+    (EQ, token 4204) and a debenture (D1, token 25510); ELECTCAST the share and
+    a warrant (W1); IMC1 three strips (N1, N2, N3). Left as they were, the
+    symbol resolved to whichever row the lookup met first - MOTHERSON quoted
+    and ordered the debenture.
+
+    Where a symbol is shared, the row in an equity series keeps it and every
+    other row becomes SYMBOL-SERIES (MOTHERSON-D1). brsymbol and token are
+    unchanged, and the books map back by token, so only the OpenAlgo symbol
+    changes. A symbol no other row shares is left alone, whatever its series.
+
+    Returns the number of rows renamed.
+    """
+    cash = (df["exchange"] == "NSE") & (df["instrumenttype"] == "EQ")
+    # One instrument listed twice (same token) is not a clash.
+    distinct = df[cash].drop_duplicates(subset=["token"])
+    tokens_per_symbol = distinct.groupby("symbol")["token"].nunique()
+    shared = tokens_per_symbol[tokens_per_symbol > 1].index
+
+    series = df["SERIES"].fillna("").astype(str).str.strip().str.upper()
+    rename = cash & df["symbol"].isin(shared) & (series != "") & ~series.isin(NSE_EQUITY_SERIES)
+    df.loc[rename, "symbol"] = df.loc[rename, "symbol"] + "-" + series[rename]
+    return int(rename.sum())
+
+
+def base_symbol(row):
+    """
+    The underlying root of a derivative row, e.g. "NIFTY" or "CRUDEOIL".
+
+    The fno file hyphenates TRADING_SYMBOL ("NIFTY-Dec2026-FUT"), so the root
+    is the part before the first hyphen. The mcx file spaces it instead
+    ("CRUDEOIL 15 Jan 11850 PE", "CRUDEOIL 18 Dec Fut") and fills SYMBOL_NAME
+    with the root, so MCX reads SYMBOL_NAME, else the first word.
+    """
+    trading_symbol = str(row.get("TRADING_SYMBOL", "") or "").strip()
+    if str(row.get("EXCH", "") or "").strip().upper() == "MCX":
+        symbol_name = row.get("SYMBOL_NAME")
+        if pd.notna(symbol_name) and str(symbol_name).strip():
+            return str(symbol_name).strip().upper()
+        return trading_symbol.split()[0].upper() if trading_symbol else ""
+    return trading_symbol.split("-")[0].strip() if "-" in trading_symbol else trading_symbol
+
+
 def reformat_symbol(row, file_segment=None):
     """
     Reformat symbols according to OpenAlgo standards based on Indmoney data structure
@@ -255,19 +377,15 @@ def reformat_symbol(row, file_segment=None):
             return trading_symbol
         else:
             return row.get("name", "")
-    elif instrument_name in ["FUTSTK", "FUTIDX"] or (
+    elif instrument_name in ["FUTSTK", "FUTIDX", "FUTCOM"] or (
         instrument_name.startswith("FUT") and not option_type
     ):
         # Futures - Format: [Base Symbol][Expiration Date]FUT
-        # Examples: POONAWALLA28AUG25FUT, MANAPPURAM31JUL25FUT
-        # Extract base symbol from trading_symbol (everything before first hyphen)
-        base_symbol = trading_symbol.split("-")[0] if "-" in trading_symbol else trading_symbol
-        return f"{base_symbol}{expiry_formatted}FUT"
-    elif instrument_name in ["OPTSTK", "OPTIDX"] or option_type in ["CE", "PE"]:
+        # Examples: POONAWALLA28AUG25FUT, CRUDEOIL18DEC26FUT
+        return f"{base_symbol(row)}{expiry_formatted}FUT"
+    elif instrument_name in ["OPTSTK", "OPTIDX", "OPTFUT"] or option_type in ["CE", "PE"]:
         # Options - Format: [Base Symbol][Expiration Date][Strike Price][Option Type]
-        # Examples: NIFTY28MAR2420800CE, VEDL25APR24292.5CE, USDINR19APR2482CE
-        # Extract base symbol from trading_symbol (everything before first hyphen)
-        base_symbol = trading_symbol.split("-")[0] if "-" in trading_symbol else trading_symbol
+        # Examples: NIFTY28MAR2420800CE, VEDL25APR24292.5CE, CRUDEOIL15JAN2711850PE
 
         # Format strike price properly - preserve decimals if needed
         if pd.notna(strike_price) and strike_price > 0:
@@ -281,7 +399,7 @@ def reformat_symbol(row, file_segment=None):
             strike = ""
 
         opt_type = option_type if option_type else ""
-        return f"{base_symbol}{expiry_formatted}{strike}{opt_type}"
+        return f"{base_symbol(row)}{expiry_formatted}{strike}{opt_type}"
     else:
         # Default to trading symbol
         return trading_symbol
@@ -306,8 +424,7 @@ def derive_name(row):
     """
     instrumenttype = str(row.get("instrumenttype", "") or "")
     if instrumenttype in ("CE", "PE", "FUT"):
-        trading_symbol = str(row.get("TRADING_SYMBOL", "") or "")
-        base = trading_symbol.split("-")[0].strip()
+        base = base_symbol(row)
         if base:
             return base
     return str(row.get("symbol", "") or "")
@@ -327,12 +444,14 @@ def assign_values(row, file_segment=None):
         option_type = "FUT"
 
     # Handle Indices first (prioritize over segment-based identification)
-    # Check for INDEX instrument name or if processing index.csv file
+    # Check for INDEX instrument name or if processing index.csv file.
+    # OpenAlgo has no INDEX instrument type: an index is EQ on NSE_INDEX /
+    # BSE_INDEX (docs/prompt/symbol-format.md), like every other broker.
     if exch == "NSE" and (instrument_name == "INDEX" or file_segment == "index"):
-        return "NSE_INDEX", "NSE", "INDEX"
+        return "NSE_INDEX", "NSE", "EQ"
 
     elif exch == "BSE" and (instrument_name == "INDEX" or file_segment == "index"):
-        return "BSE_INDEX", "BSE", "INDEX"
+        return "BSE_INDEX", "BSE", "EQ"
 
     # Handle NSE Equity
     elif exch == "NSE" and segment == "E":
@@ -358,6 +477,12 @@ def assign_values(row, file_segment=None):
     elif exch == "BSE" and segment == "FNO":
         return "BFO", "BSE", option_type if option_type else "FUT"
 
+    # MCX commodity futures and options (the mcx instrument file). Every row
+    # there is an MCX contract, so the file is enough when the SEGMENT code is
+    # one this mapping has not seen.
+    elif exch == "MCX" or file_segment == "mcx":
+        return "MCX", "MCX", option_type if option_type else "FUT"
+
     # Default case
     else:
         return "Unknown", "Unknown", "Unknown"
@@ -373,7 +498,7 @@ def process_indmoney_csv(path):
 
     # List to hold all dataframes
     all_dfs = []
-    segments = ["equity", "fno", "index"]
+    segments = SEGMENTS
 
     # Process each segment CSV file
     for segment in segments:
@@ -446,7 +571,12 @@ def process_indmoney_csv(path):
         df["expiry"] = df["EXPIRY_DATE"].str.upper()
         df["strike"] = pd.to_numeric(df["STRIKE_PRICE"], errors="coerce").fillna(0.0)
         df["lotsize"] = pd.to_numeric(df["LOT_UNITS"], errors="coerce").fillna(1).astype(int)
-        df["tick_size"] = pd.to_numeric(df["TICK_SIZE"], errors="coerce").fillna(0.05)
+        # TICK_SIZE is in paise in every file: SBIN 5, NIFTY futures 10,
+        # CRUDEOIL 100 (docs 16-glossary: CRUDEOIL ticks in Rs 1). OpenAlgo
+        # stores rupees, the unit order prices are sent in.
+        df["tick_size"] = (
+            pd.to_numeric(df["TICK_SIZE"], errors="coerce") / 100.0
+        ).fillna(0.05)
         # Set brsymbol - use SEGMENT for index records, TRADING_SYMBOL for others
         if segment == "index":
             df["brsymbol"] = df["SEGMENT"].fillna("")
@@ -461,22 +591,19 @@ def process_indmoney_csv(path):
         # Generate OpenAlgo formatted symbol
         df["symbol"] = df.apply(lambda row: reformat_symbol(row, segment), axis=1)
 
-        # Handle special cases
-        df["symbol"] = df["symbol"].replace(
-            {
-                "NIFTY 50": "NIFTY",
-                "Nifty Next 50": "NIFTYNXT50",
-                "Nifty Financial": "FINNIFTY",
-                "BANK NIFTY": "BANKNIFTY",
-                "Nifty Midcap Sel": "MIDCPNIFTY",
-                "India VIX": "INDIAVIX",
-                "S&P BSE SENSEX 50": "SENSEX50",
-            }
-        )
+        # Index rows: INDstocks' display name -> the OpenAlgo index symbol.
+        # brsymbol keeps the display name.
+        is_index = df["exchange"].isin(["NSE_INDEX", "BSE_INDEX"])
+        df.loc[is_index, "symbol"] = df.loc[is_index, "symbol"].map(canonical_index_symbol)
 
         # Derive `name` last: it needs the final symbol (after the index
         # special-cases above) and instrumenttype. See derive_name().
         df["name"] = df.apply(derive_name, axis=1)
+
+        # After derive_name, so `name` keeps the bare company symbol.
+        renamed = suffix_shared_nse_series(df)
+        if renamed:
+            logger.info(f"NSE series suffix added to {renamed} rows sharing a share's symbol")
 
         # Keep only required columns for the database
         db_columns = [

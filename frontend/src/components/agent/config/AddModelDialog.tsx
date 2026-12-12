@@ -24,17 +24,17 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useId, useState } from 'react'
+import { useId, useState } from 'react'
 import {
   type AgentModel,
   type ApiKeyScope,
+  type ApiProviderKind,
   agentErrorMessage,
   agentQueryKeys,
   type CreateModelPayload,
   createModel,
   listModels,
   type ModelTestResult,
-  type ProviderKind,
   testModel,
 } from '@/api/agent'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -72,7 +72,7 @@ import { cn } from '@/lib/utils'
  * schema change, not a silent addition.
  */
 interface ProviderKindSpec {
-  value: ProviderKind
+  value: ApiProviderKind
   label: string
   needsKey: boolean
   needsBaseUrl: boolean
@@ -86,7 +86,7 @@ const PROVIDER_KIND_SPECS: ProviderKindSpec[] = [
     label: 'OpenAI',
     needsKey: true,
     needsBaseUrl: false,
-    modelHint: 'The model name on its own, for example gpt-6.1-sol.',
+    modelHint: 'The model name on its own, for example gpt-6.2-sol.',
   },
   {
     value: 'anthropic',
@@ -135,7 +135,7 @@ const BLOCKED_BASE_URL_HOSTS = new Set([
  *   catalog serves it as one.
  * @returns The matching kind, or OpenAI when nothing was suggested.
  */
-function resolveKind(value: string | undefined): ProviderKind {
+function resolveKind(value: string | undefined): ApiProviderKind {
   const spec = KIND_BY_VALUE.get((value ?? '').trim())
   return spec ? spec.value : 'openai'
 }
@@ -225,7 +225,7 @@ export function AddModelDialog({
   // own field rather than to whichever instance rendered first.
   const fieldId = useId()
 
-  const [kind, setKind] = useState<ProviderKind>(() => resolveKind(providerKind))
+  const [kind, setKind] = useState<ApiProviderKind>(() => resolveKind(providerKind))
   const [modelId, setModelId] = useState(modelName ?? '')
   const [displayName, setDisplayName] = useState(() => suggestDisplayName(modelName ?? ''))
   const [baseUrl, setBaseUrl] = useState('')
@@ -238,18 +238,30 @@ export function AddModelDialog({
   // Every open starts clean, whoever opened it and whatever it was opened on
   // last time. A key must never survive a close, and a model name left over
   // from the previous provider would be registered against this one.
-  useEffect(() => {
-    if (!open) return
-    setKind(resolveKind(providerKind))
-    setModelId(modelName ?? '')
-    setDisplayName(suggestDisplayName(modelName ?? ''))
-    setBaseUrl('')
-    setApiKey('')
-    setScope('provider')
-    setFormError(null)
-    setCreated(null)
-    setTestResult(null)
-  }, [open, providerKind, modelName])
+  //
+  // Reset while rendering, when `open` or what it was opened on differs from
+  // the last render, rather than in an effect: an effect would paint the
+  // previous form for a frame first. The first render already holds these
+  // values, so it needs no reset.
+  const [openedFor, setOpenedFor] = useState({ open, providerKind, modelName })
+  if (
+    openedFor.open !== open ||
+    openedFor.providerKind !== providerKind ||
+    openedFor.modelName !== modelName
+  ) {
+    setOpenedFor({ open, providerKind, modelName })
+    if (open) {
+      setKind(resolveKind(providerKind))
+      setModelId(modelName ?? '')
+      setDisplayName(suggestDisplayName(modelName ?? ''))
+      setBaseUrl('')
+      setApiKey('')
+      setScope('provider')
+      setFormError(null)
+      setCreated(null)
+      setTestResult(null)
+    }
+  }
 
   // The registry answers one question this form needs: whether a shared key is
   // already stored for this provider kind, which is what makes leaving the key
@@ -442,7 +454,7 @@ export function AddModelDialog({
               <Select
                 value={kind}
                 onValueChange={(next) => {
-                  setKind(next as ProviderKind)
+                  setKind(next as ApiProviderKind)
                   setFormError(null)
                 }}
               >
@@ -575,9 +587,9 @@ export function AddModelDialog({
               // takes no key but every token still reaches OpenAI, so saying
               // "nothing leaves this machine" here would be false.
               <p className="text-xs text-muted-foreground">
-                This model runs on your ChatGPT Plus or Pro plan, so it takes no API key. Connect
-                the plan in the ChatGPT subscription panel on this page; turns on it are covered by
-                the plan rather than billed against API credits.
+                This model runs on your ChatGPT plan, so it takes no API key. Sign in to the plan in
+                the ChatGPT plan section on this page; turns on it are covered by the plan rather
+                than billed against API credits.
               </p>
             ) : (
               <p className="text-xs text-muted-foreground">

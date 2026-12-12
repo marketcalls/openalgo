@@ -45,6 +45,8 @@ const targets = new Set<Target>()
  */
 const ordering = new Set<Target>()
 const watchers = new Set<() => void>()
+/** Text for the next composer to mount, from a page that has none, such as Agent settings. */
+let waiting: string | null = null
 
 function announce() {
   for (const watcher of watchers) watcher()
@@ -65,6 +67,11 @@ export function subscribeComposerPrefill(target: Target, canOrder = true): () =>
   targets.add(target)
   if (canOrder) ordering.add(target)
   announce()
+  if (waiting !== null) {
+    const text = waiting
+    waiting = null
+    target(text)
+  }
   return () => {
     targets.delete(target)
     ordering.delete(target)
@@ -87,6 +94,18 @@ export function prefillComposer(text: string): boolean {
   if (!target) return false
   target(text)
   return true
+}
+
+/**
+ * Write a request into the composer, now or as soon as one mounts.
+ *
+ * For a control on a page without a composer that then opens the chat, such
+ * as a connector's Try in chat. Like {@link prefillComposer}, nothing is sent.
+ *
+ * @param text - The plain-language request.
+ */
+export function prefillComposerWhenOpen(text: string): void {
+  if (!prefillComposer(text)) waiting = text
 }
 
 function subscribeWatcher(watcher: () => void): () => void {

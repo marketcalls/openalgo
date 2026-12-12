@@ -44,7 +44,7 @@ constant such as `BROKER_API_KEY = os.getenv("BROKER_API_KEY")`, or a
 `.split(":::")` at module level, keeps the value from whichever broker was in
 place when the module was first imported, and a composite split at import
 crashes the import itself for any other broker. 5paisa did both until the
-multi-broker keys release (`broker/fivepaisa/api/_fivepaisa_keys`). Read at call
+multi-broker keys release (now `_fivepaisa_keys()` in `broker/fivepaisa/api/data.py`). Read at call
 time, and parse the composite where you use it.
 
 Two more rules follow from the staging:
@@ -110,29 +110,33 @@ failed". Two rules:
 
 ### NUANCE — `BROKER_API_KEY` is frequently a `:::`-joined composite
 
-Eight brokers pack multiple credentials into the single `BROKER_API_KEY` env
+Several brokers pack multiple credentials into the single `BROKER_API_KEY` env
 var, and **the field order differs per broker**. Getting this backwards yields
 confusing auth failures rather than a clear error:
 
 | Broker | Format |
 | --- | --- |
 | dhan, dhan_sandbox | `client_id:::api_key` |
-| shoonya, tradesmart, zebu | `userid:::client_id` |
-| definedge | `api_key:::user_id:::client_id` (three parts) |
-| flattrade | `<something>:::api_key` — index `[1]` is the key |
-| kotak | `<something>:::client_id` — index `[1]` is the OAuth client id |
-| fivepaisa | composite, see `broker/fivepaisa/api/auth_api.py` |
+| shoonya, zebu | `userid:::client_id` |
+| tradesmart | `userid:::app_key`, or a bare key (`broker/tradesmart/api/baseurl.py`) |
+| flattrade | `client_id:::api_key` (index `[1]` is the key) |
+| fivepaisa | `User_Key:::User_ID:::client_id` (three parts) |
+
+A `:::` elsewhere in a plugin is usually the stored auth token, not the key:
+definedge and kotak read `BROKER_API_KEY` as a plain value and split only their
+own token.
 
 Always guard with `if ":::" in BROKER_API_KEY:` and emit an explicit error
-message naming the expected format (see `broker/tradesmart`:
-`"BROKER_API_KEY must be in format userid:::client_id"`).
+message naming the expected format (see `broker/shoonya/api/auth_api.py`:
+`"BROKER_API_KEY must be in format userid:::client_id"`). A layout that can be
+checked on save belongs in `_KEY_FORMATS` in `utils/broker_keys.py`.
 
 XTS-family brokers additionally use `BROKER_API_KEY_MARKET` /
 `BROKER_API_SECRET_MARKET` for the separate market-data session.
 
 ## Wiring the callback in `blueprints/brlogin.py`
 
-`brlogin.py` is a ~1167-line dispatcher with a branch for roughly every broker.
+`brlogin.py` is a long dispatcher with a branch for roughly every broker.
 The generic fallback is only:
 
 ```python
@@ -218,9 +222,12 @@ elif broker == "paytm":   # feed_token but no user_id
 ```
 
 If your broker has a separate market-data credential, also declare
-`BrokerData.__init__(self, auth_token, feed_token)` — `quotes_service`
-introspects the constructor's `co_argcount` and passes the feed token only when
-the signature accepts it.
+`BrokerData.__init__(self, auth_token, feed_token=None)`: the data services
+introspect the constructor's `co_argcount` and pass the feed token only when
+the signature accepts it. `depth_service` also passes `user_id` to a
+constructor that takes a third argument (the XTS plugins declare
+`feed_token=None, user_id=None`); quotes and history never do, so give it a
+default.
 
 Note the OAuth-with-no-session case handled for `compositedge`, `rmoney`, and
 `iiflcapital`: the broker posts back from its own site, which never carries the
@@ -359,8 +366,8 @@ if broker == "flattrade":   # composite key must be split first
   to it. Today: fyers, pocketful, compositedge, rmoney, iiflcapital, zerodha,
   upstox, paytm. Send it the way OpenAlgo Desktop does
   (`src-tauri/src/brokers/catalog.rs`) when that broker is there.
-- The broker posts its answer to the callback from its own site (XTS
-  compositedge and rmoney): add it to `BROKER_SITE_POST_BROKERS`, and to
+- The broker posts its answer to the callback from its own site (compositedge
+  and rmoney on XTS, and iiflcapital): add it to `BROKER_SITE_POST_BROKERS`, and to
   `STATE_BROKERS`, because a cross-site POST never carries the cookie. Every
   other POST to a callback is treated as OpenAlgo's own form and must carry the
   page's `csrf_token`.
@@ -405,7 +412,7 @@ Configuration shows the Redirect URL controls only for `redirect`.
 `test/test_broker_keys.py` starts every listed broker's login and follows it,
 so a wrong kind fails the suite.
 
-**The exception:** `SamcoAuth.tsx` (~720 lines) at `/broker/samco/auth` is a
+**The exception:** `SamcoAuth.tsx` at `/broker/samco/auth` is a
 bespoke page for one broker. Do not start here — exhaust `brokerFields` first.
 A new broker needing its own page is a strong signal you have misread its auth
 flow.
@@ -434,9 +441,10 @@ installer.
 ### `start.sh` — not an installer, and the one with real consequences
 
 `start.sh` sits at the repo **root**, not in `install/`, and it is the Docker
-container `CMD` (`Dockerfile:99`) — the runtime entrypoint, not a setup script.
+container `CMD` (`CMD ["/app/start.sh"]` in the `Dockerfile`): the runtime
+entrypoint, not a setup script.
 
-Around line 51 it carries a broker list inside a shell default:
+It carries a broker list inside a shell default (grep for `${VALID_BROKERS:-`):
 
 ```sh
 VALID_BROKERS = '${VALID_BROKERS:-fivepaisa,fivepaisaxts,aliceblue,angel,arrow,...}'
@@ -448,8 +456,8 @@ generates one, and this string becomes `VALID_BROKERS` unless the platform
 supplies its own.
 
 **This is the one broker list whose omission is functional, not cosmetic.** Miss
-a name in an installer display block and the user sees an incomplete menu. Miss
-it here and the broker is genuinely unavailable on every cloud Docker deploy
+a name in one of the documentation lists below and a reader sees an incomplete
+list. Miss it here and the broker is genuinely unavailable on every cloud Docker deploy
 that relies on the default — the login dropdown filters against `VALID_BROKERS`,
 so it simply will not appear, while every bare-metal install works fine. That
 asymmetry makes it hard to reproduce locally.
@@ -466,20 +474,21 @@ rather than a clear configuration error.
 
 | File | Format |
 | --- | --- |
-| `install/README.md` | comma-separated block (~L42) |
+| `install/README.md` | comma-separated block under "Supported brokers" |
 | `README.md` | "Supported Brokers" list |
 | `install/Docker-install-readme.md` | **markdown table**, one row per broker: `\| Display Name \| \`code\` \| XTS API \|` — easy to miss because it is not a comma list |
 
 ### Verify, don't trust
 
-These copies **do** drift — as of this writing three display lists and the
-Docker readme table are missing `arrow`, the most recently added broker, while
-every validation list has it. After adding a broker, check every place at once:
+These copies **do** drift: the documentation lists and the Docker readme table
+have missed a broker that every validation list had. After adding a broker,
+check every place at once:
 
 ```bash
 grep -rn "<newbroker>" install/ start.sh .sample.env README.md \
-  frontend/src/pages/BrokerSelect.tsx utils/broker_login.py utils/broker_keys.py \
-  websocket_proxy/__init__.py
+  frontend/src/pages/BrokerTOTP.tsx utils/broker_login.py utils/broker_keys.py \
+  utils/broker_setup_guide.py websocket_proxy/__init__.py \
+  services/order_update_service.py
 ```
 
 Count the hits against the tables above. A missing hit is a place you skipped.
@@ -520,9 +529,11 @@ Flask serves the pre-built `frontend/dist/`, and CI rebuilds it **only on
 `main`**. Select Broker's card list comes from the server (`/api/broker/list`),
 so a new broker appears there without a rebuild; but a `BrokerTOTP.tsx` field
 set or a new refusal sentence in `BrokerSelect.tsx` does not reach the page
-until you run `cd frontend && npm install && npm run build` locally (the
-output is gitignored — don't commit it; CI produces the canonical dist after
-merge), then hard-refresh the browser.
+until you run `cd frontend && npm install && npm run build` locally, then
+hard-refresh the browser. `frontend/dist/` is tracked on `main`, so that build
+rewrites tracked files: never stage them (`git add -A -- . ':!frontend/dist'`)
+and restore them with `git checkout -- frontend/dist` before you push. CI
+builds the canonical dist after merge.
 
 ## Env keys and saved keys
 

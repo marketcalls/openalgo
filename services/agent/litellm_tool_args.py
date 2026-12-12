@@ -26,12 +26,17 @@ the same tool-call index the bridge assigned. agno concatenates argument
 fragments by index, so the call is whole by the time it runs. An item that did
 stream its deltas is left untouched, so nothing is ever delivered twice.
 
+**LiteLLM 1.112** emits the ``done`` arguments itself for every call it saw
+announced, so the repair steps back for those (:func:`litellm_recovers`) and
+covers only a call whose ``output_item.added`` never arrived, which LiteLLM
+still drops.
+
 Installed from ``builder._register_chatgpt_models`` next to the other LiteLLM
 adjustments, never from a request path that must stay free of LiteLLM imports.
 Idempotent, and silent on a LiteLLM whose bridge has a different shape: the
 patch is a repair, and a LiteLLM it does not recognise costs the repair, not the
-agent. Delete this module when LiteLLM emits the ``done`` arguments itself;
-``test/test_agent_litellm_tool_args.py`` fails on duplicated arguments the day
+agent. Delete this module when LiteLLM also recovers an unannounced call;
+``test/test_agent_litellm_tool_args.py`` fails on a duplicated call the day
 that happens.
 """
 
@@ -144,6 +149,16 @@ def recovered_arguments(iterator: Any, chunk: Any) -> tuple[int, str, dict[str, 
     return index, arguments, missed
 
 
+def litellm_recovers(iterator: Any, index_map: Mapping[int, int], output_index: int) -> bool:
+    """Whether LiteLLM itself sends this call's arguments from its ``done`` events.
+
+    From LiteLLM 1.112 the bridge does, for every call whose announcement it
+    saw (its ``_tool_arguments_streamed_outputs``); a call it never saw
+    announced it still drops.
+    """
+    return hasattr(iterator, "_tool_arguments_streamed_outputs") and output_index in index_map
+
+
 def _patched_chunk_parser(original: Any, iterator_cls: Any) -> Any:
     """Wrap the bridge's ``chunk_parser`` with the argument recovery."""
 
@@ -151,7 +166,11 @@ def _patched_chunk_parser(original: Any, iterator_cls: Any) -> Any:
         try:
             recovery = recovered_arguments(self, chunk)
             index_map = getattr(self, "_tool_call_index_map", None)
-            if recovery is not None and isinstance(index_map, dict):
+            if (
+                recovery is not None
+                and isinstance(index_map, dict)
+                and not litellm_recovers(self, index_map, recovery[0])
+            ):
                 return _emit(self, iterator_cls, index_map, *recovery)
         except Exception:
             logger.exception(

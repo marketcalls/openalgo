@@ -202,7 +202,7 @@ export function Navbar({ fluid = false }: NavbarProps = {}) {
             back to bare icons below xl, which nobody could tell apart. Instead
             each item names the breakpoint it needs (`collapseBelow` in
             config/navigation.ts) and below that it moves under More: three
-            items from md, five from lg, all nine from xl, where More goes away.
+            items from md, six from lg, all ten from xl, where More goes away.
 
             Inside Layout the bar shares the page `container`, which Tailwind
             caps at 1280px for every viewport from 1280px to 1535px, so xl is

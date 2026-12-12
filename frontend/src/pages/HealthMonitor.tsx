@@ -375,7 +375,7 @@ export default function HealthMonitor() {
   }
 
   const handleExport = () => {
-    window.open(exportMetricsCSV(24), '_blank')
+    window.open(exportMetricsCSV(24), '_blank', 'noopener,noreferrer')
     showToast.success('Exporting metrics to CSV', 'monitoring')
   }
 
@@ -823,6 +823,7 @@ export default function HealthMonitor() {
                 .slice(-20)
                 .reverse()
                 .map((metric, idx) => (
+                  // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- no field is unique (sample times are stored to the second and the row id is not sent), and the row holds no state, so a shifted position only redraws text
                   <TableRow key={idx}>
                     <TableCell className="font-mono text-xs">
                       {formatIstTime(metric.timestamp)}

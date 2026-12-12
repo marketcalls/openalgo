@@ -2,16 +2,31 @@
 """
 Migration: Agent module (/agent)
 
-Adds the six tables backing the LLM agent, all prefixed ``ag_``:
+Adds the tables backing the LLM agent, all prefixed ``ag_``:
 
 - ag_provider_model   one row per model the operator has enabled
 - ag_secret           Fernet ciphertext for a provider or per-model API key
 - ag_setting          key/value agent settings, so a new setting needs no migration
+- ag_bot              one row per bot: its instructions, model and tool scope
 - ag_conversation     what the chat and chart surfaces list
 - ag_message          what those surfaces render
+- ag_queued_message   a question typed while its chat answered, sent next
+- ag_check_back       a time a bot set to come back to a chat, and what to check
+- ag_watch            a price or an order a bot watches in a chat
+- ag_inbox            one line per unattended turn that ended or could not start
+- ag_channel          a chat app the trader talks to their bots from, once paired
+- ag_routine          a task a bot does on a schedule
+- ag_routine_run      one row a scheduled time of a routine, and how it went
 - ag_audit            append-only record of every mutating tool call
+- ag_usage            append-only record of what each answer and summary cost
+- ag_engine           per engine CLI: the program path override and its switches
+                      (also created by migrate_agent_engines.py; either finds it
+                      present once the other has run)
+- ag_mcp_server       per MCP connector: its switch, test state and tool trust
+                      (also created, and its rows added, by
+                      migrate_agent_mcp_connectors.py)
 
-All six are new, so there is nothing to backfill and no existing value to
+All of them are new, so there is nothing to backfill and no existing value to
 preserve. This script adds tables and touches nothing else: no other feature's
 table is read, altered or dropped by it.
 
@@ -107,9 +122,26 @@ TABLES = (
     "ag_provider_model",
     "ag_secret",
     "ag_setting",
+    "ag_bot",
+    "ag_bot_change",
+    "ag_memory",
+    "ag_memory_change",
+    "ag_skill",
+    "ag_skill_change",
     "ag_conversation",
     "ag_message",
+    "ag_queued_message",
+    "ag_check_back",
+    "ag_watch",
+    "ag_inbox",
+    "ag_channel",
+    "ag_routine",
+    "ag_routine_run",
     "ag_audit",
+    "ag_usage",
+    "ag_engine",
+    "ag_engine_session",
+    "ag_mcp_server",
 )
 
 
@@ -287,7 +319,7 @@ def column_add_clause(engine, column):
     return f"{spec} DEFAULT {literal}"
 
 
-def schema_drift(engine):
+def schema_drift(engine, tables=None):
     """What the models expect that the database does not have, table by table.
 
     Only tables that already exist are compared. One that is absent is created
@@ -295,6 +327,7 @@ def schema_drift(engine):
 
     Args:
         engine: An engine bound to the target database.
+        tables: The table names to compare; :data:`TABLES` when None.
 
     Returns:
         ``(columns, indexes, rebuilds)``. ``columns`` is a list of
@@ -311,7 +344,7 @@ def schema_drift(engine):
     indexes = []
     rebuilds = []
 
-    for name in TABLES:
+    for name in TABLES if tables is None else tables:
         if name not in present:
             continue
         table = metadata.tables[name]
@@ -386,6 +419,46 @@ def apply_drift(engine, columns, indexes):
             return False
         print(f"  [OK] Created index {name} on {table}")
 
+    return True
+
+
+OWNER_BACKFILLS = (
+    (
+        "ag_audit",
+        "UPDATE ag_audit SET"
+        " user_id = (SELECT c.user_id FROM ag_conversation c WHERE c.id = ag_audit.conversation_id),"
+        " bot_id = (SELECT c.bot_id FROM ag_conversation c WHERE c.id = ag_audit.conversation_id)"
+        " WHERE user_id IS NULL AND conversation_id IN (SELECT id FROM ag_conversation)",
+    ),
+    (
+        "ag_usage",
+        "UPDATE ag_usage SET"
+        " user_id = (SELECT c.user_id FROM ag_conversation c WHERE c.id = ag_usage.conversation_id),"
+        " bot_id = (SELECT c.bot_id FROM ag_conversation c WHERE c.id = ag_usage.conversation_id)"
+        " WHERE user_id IS NULL AND conversation_id IN (SELECT id FROM ag_conversation)",
+    ),
+)
+
+
+def own_earlier_rows(engine):
+    """Give each audit and usage row written before rows kept their owner the user and bot of
+    its chat, when the chat is still there. A row whose chat is gone stays unowned.
+
+    Args:
+        engine: An engine bound to the target database.
+
+    Returns:
+        True when every row that could be given its owner has it.
+    """
+    for table, statement in OWNER_BACKFILLS:
+        try:
+            with engine.begin() as connection:
+                stamped = connection.exec_driver_sql(statement).rowcount
+        except Exception as exc:
+            print(f"  [FAIL] Could not give the earlier {table} rows their bot: {exc}")
+            return False
+        if stamped:
+            print(f"  [OK] Gave {stamped} earlier {table} rows their bot")
     return True
 
 
@@ -521,9 +594,10 @@ def apply(engine):
 
     if not absent and not columns and not indexes:
         print("  All agent tables already present and current. Nothing to do.")
-        return True
+    elif not apply_drift(engine, columns, indexes):
+        return False
 
-    return apply_drift(engine, columns, indexes)
+    return own_earlier_rows(engine)
 
 
 def main():

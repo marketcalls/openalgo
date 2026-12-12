@@ -56,10 +56,12 @@ class ZerodhaWebSocketAdapter(BaseBrokerWebSocketAdapter):
         self.max_reconnect_attempts = 5
         self.reconnect_delay = 5
 
-        # Mode mapping
+        # Mode mapping. Quote streams Kite's full packet: the 44-byte quote
+        # packet carries no last trade time and no open interest (#2143), and
+        # _handle_ticks strips the depth before publishing the quote.
         self.mode_map = {
             1: ZerodhaWebSocket.MODE_LTP,  # LTP
-            2: ZerodhaWebSocket.MODE_QUOTE,  # Quote
+            2: ZerodhaWebSocket.MODE_FULL,  # Quote
             3: ZerodhaWebSocket.MODE_FULL,  # Full/Depth
         }
 
@@ -490,12 +492,16 @@ class ZerodhaWebSocketAdapter(BaseBrokerWebSocketAdapter):
 
                     # If we have a 'full' mode tick, create and publish separate messages for each subscribed mode
                     if original_tick_mode == "full":
-                        # Always publish the full depth data first
-                        depth_tick = transformed_tick.copy()
-                        depth_tick["mode"] = "full"
-                        depth_topic = self._generate_topic(symbol, subscription_exchange, "DEPTH")
-                        self.logger.debug(f"Publishing DEPTH data to topic: {depth_topic}")
-                        self.publish_market_data(depth_topic, depth_tick)
+                        # Quote subscriptions stream the full packet too, so
+                        # publish depth only when somebody subscribed it.
+                        if 3 in subscribed_modes:
+                            depth_tick = transformed_tick.copy()
+                            depth_tick["mode"] = "full"
+                            depth_topic = self._generate_topic(
+                                symbol, subscription_exchange, "DEPTH"
+                            )
+                            self.logger.debug(f"Publishing DEPTH data to topic: {depth_topic}")
+                            self.publish_market_data(depth_topic, depth_tick)
 
                         # If subscribed to Quote (mode 2), publish quote data
                         if 2 in subscribed_modes:
@@ -512,15 +518,9 @@ class ZerodhaWebSocketAdapter(BaseBrokerWebSocketAdapter):
 
                         # If subscribed to LTP (mode 1), publish LTP data
                         if 1 in subscribed_modes:
-                            ltp_tick = {
-                                "symbol": symbol,
-                                "exchange": data_exchange,
-                                "mode": "ltp",
-                                "ltp": transformed_tick.get("ltp", 0),
-                                "timestamp": transformed_tick.get(
-                                    "timestamp", int(time.time() * 1000)
-                                ),
-                            }
+                            ltp_tick = self._ltp_fanout_tick(
+                                transformed_tick, symbol, data_exchange
+                            )
                             ltp_topic = self._generate_topic(symbol, subscription_exchange, "LTP")
                             self.logger.debug(f"Publishing LTP data to topic: {ltp_topic}")
                             self.publish_market_data(ltp_topic, ltp_tick)
@@ -546,20 +546,53 @@ class ZerodhaWebSocketAdapter(BaseBrokerWebSocketAdapter):
                         # otherwise the mode-1 subscriber starves exactly like
                         # the depth case above (issue #1664).
                         if original_tick_mode == "quote" and 1 in subscribed_modes:
-                            ltp_tick = {
-                                "symbol": symbol,
-                                "exchange": data_exchange,
-                                "mode": "ltp",
-                                "ltp": transformed_tick.get("ltp", 0),
-                                "timestamp": transformed_tick.get(
-                                    "timestamp", int(time.time() * 1000)
-                                ),
-                            }
+                            ltp_tick = self._ltp_fanout_tick(
+                                transformed_tick, symbol, data_exchange
+                            )
                             ltp_topic = self._generate_topic(symbol, subscription_exchange, "LTP")
                             self.publish_market_data(ltp_topic, ltp_tick)
 
         except Exception as e:
             self.logger.error(f"Error handling ticks: {e}")
+
+    @staticmethod
+    def _epoch_ms(value) -> int | None:
+        """Kite packet times are epoch seconds; OpenAlgo publishes epoch ms.
+
+        A zero or missing value means the packet carried no time, so it stays
+        out of the tick rather than reading as 1970.
+        """
+        return int(value) * 1000 if value else None
+
+    def _time_fields(self, tick: dict, is_index: bool) -> dict:
+        """ltt and exchange_timestamp from the packet, never the local clock.
+
+        ltt is the last trade time (full packet bytes 44-48). An index has no
+        trades, so its ltt is the exchange time of the index value (bytes
+        28-32 of the 32-byte index packet). LTP packets carry no time at all,
+        and then both fields are left out (#2143).
+        """
+        fields = {}
+        exchange_ts = self._epoch_ms(tick.get("exchange_timestamp"))
+        ltt = exchange_ts if is_index else self._epoch_ms(tick.get("last_trade_time"))
+        if ltt is not None:
+            fields["ltt"] = ltt
+        if exchange_ts is not None:
+            fields["exchange_timestamp"] = exchange_ts
+        return fields
+
+    def _ltp_fanout_tick(self, transformed_tick: dict, symbol: str, data_exchange: str) -> dict:
+        """The LTP message published from a quote or full tick."""
+        ltp_tick = {
+            "symbol": symbol,
+            "exchange": data_exchange,
+            "mode": "ltp",
+            "ltp": transformed_tick.get("ltp", 0),
+            "timestamp": transformed_tick.get("timestamp", int(time.time() * 1000)),
+        }
+        if "ltt" in transformed_tick:
+            ltp_tick["ltt"] = transformed_tick["ltt"]
+        return ltp_tick
 
     def _transform_tick(self, tick: dict) -> dict | None:
         """Transform Zerodha tick to OpenAlgo format with index support"""
@@ -604,9 +637,6 @@ class ZerodhaWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 "exchange": exchange,  # Preserve index exchange (NSE_INDEX/BSE_INDEX/MCX_INDEX/GLOBAL_INDEX)
                 "mode": mode,
                 "ltp": tick.get("last_traded_price", tick.get("last_price", 0)),
-                "ltt": tick.get(
-                    "exchange_timestamp", tick.get("timestamp", int(time.time() * 1000))
-                ),
                 "timestamp": tick.get("timestamp", int(time.time() * 1000)),
             }
 
@@ -617,9 +647,6 @@ class ZerodhaWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 "exchange": exchange,  # Keep original exchange
                 "mode": mode,
                 "ltp": tick.get("last_traded_price", tick.get("last_price", 0)),
-                "ltt": tick.get(
-                    "exchange_timestamp", tick.get("timestamp", int(time.time() * 1000))
-                ),
                 "timestamp": tick.get("timestamp", int(time.time() * 1000)),
                 "volume": tick.get("volume_traded", tick.get("volume", 0)),  # Even if 0 for index
                 "price_change": tick.get("price_change", 0),
@@ -648,10 +675,6 @@ class ZerodhaWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 if "close_price" in tick:
                     transformed["close"] = tick["close_price"]
 
-            # Add exchange timestamp if available
-            if "exchange_timestamp" in tick:
-                transformed["exchange_timestamp"] = tick["exchange_timestamp"]
-
         else:
             # Fallback for index - minimal like Angel
             transformed = {
@@ -659,9 +682,9 @@ class ZerodhaWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 "exchange": exchange,  # Keep original exchange
                 "mode": mode,
                 "ltp": tick.get("last_traded_price", tick.get("last_price", 0)),
-                "ltt": tick.get("timestamp", int(time.time() * 1000)),
             }
 
+        transformed.update(self._time_fields(tick, is_index=True))
         return transformed
 
     def _transform_regular_tick(self, tick: dict, symbol: str, exchange: str, mode: str) -> dict:
@@ -674,9 +697,6 @@ class ZerodhaWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 "exchange": exchange,
                 "mode": mode,
                 "ltp": tick.get("last_traded_price", tick.get("last_price", 0)),
-                "ltt": tick.get(
-                    "exchange_timestamp", tick.get("timestamp", int(time.time() * 1000))
-                ),
                 "timestamp": tick.get("timestamp", int(time.time() * 1000)),
             }
 
@@ -687,9 +707,6 @@ class ZerodhaWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 "exchange": exchange,
                 "mode": mode,
                 "ltp": tick.get("last_traded_price", tick.get("last_price", 0)),
-                "ltt": tick.get(
-                    "exchange_timestamp", tick.get("timestamp", int(time.time() * 1000))
-                ),
                 "timestamp": tick.get("timestamp", int(time.time() * 1000)),
                 "volume": tick.get("volume_traded", tick.get("volume", 0)),
                 "last_quantity": tick.get("last_traded_quantity", 0),
@@ -754,9 +771,9 @@ class ZerodhaWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 "exchange": exchange,
                 "mode": mode,
                 "ltp": tick.get("last_traded_price", tick.get("last_price", 0)),
-                "ltt": tick.get("timestamp", int(time.time() * 1000)),
             }
 
+        transformed.update(self._time_fields(tick, is_index=False))
         return transformed
 
     def _on_connect(self):

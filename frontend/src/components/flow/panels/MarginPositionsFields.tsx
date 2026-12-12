@@ -247,6 +247,7 @@ export function MarginPositionsFields({ value, onChange }: MarginPositionsFields
               <LegRow
                 // Legs have no stable id and can be reordered only by delete,
                 // so the index is the identity here.
+                // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- every input is controlled from its leg, and the row's only state (the quantity draft) is cleared on blur, which comes before any Remove click
                 key={index}
                 leg={leg}
                 index={index}

@@ -47,6 +47,16 @@ from test.test_openscript_runner_facts import (
 
 
 @pytest.fixture(autouse=True)
+def clock_before_every_stand_in_bar(monkeypatch):
+    """The stand-in bars are years old, and a bar the clock has passed is closed.
+
+    These tests are about the newest bar still forming, so the clock is put
+    before every stand-in bar.
+    """
+    monkeypatch.setattr(runner, "wall_clock_ms", lambda: 0)
+
+
+@pytest.fixture(autouse=True)
 def _engine_calendar_put_back():
     """Each test ends with the engine's own calendar, whatever reader a run put in.
 

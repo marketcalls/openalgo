@@ -119,6 +119,7 @@ export default function ConfigureChartinkSymbols() {
       searchSymbols(symbolSearch)
     }, 300)
     return () => clearTimeout(timer)
+    // react-doctor-disable-next-line react-doctor/prefer-use-effect-event -- searchSymbols changes only with the exchange, and a new exchange (including one set by picking a result) is meant to search again
   }, [symbolSearch, searchSymbols])
 
   const handleSymbolSelect = (result: SymbolSearchResult) => {

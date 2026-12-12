@@ -30,6 +30,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { authApi } from '@/api/auth'
+import { fetchCSRFToken } from '@/api/client'
 import { LogoutConfirmDialog } from '@/components/auth/LogoutConfirmDialog'
 import { useSocketContext } from '@/components/socket/SocketProvider'
 import {
@@ -84,6 +85,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { useProfileMenuItems } from '@/hooks/useProfileMenuItems'
+import { readJsonReply } from '@/lib/jsonReply'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { useThemeStore } from '@/stores/themeStore'
@@ -242,13 +244,6 @@ interface ScheduleExecution {
   symbols_failed: number
   records_downloaded: number
   error_message?: string
-}
-
-// Helper functions
-async function fetchCSRFToken(): Promise<string> {
-  const response = await fetch('/auth/csrf-token', { credentials: 'include' })
-  const data = await response.json()
-  return data.csrf_token
 }
 
 // Date range presets
@@ -493,7 +488,7 @@ export default function Historify() {
   // }, [catalog, catalogFilter])
 
   // Load data on mount
-  // biome-ignore lint/correctness/useExhaustiveDependencies: intentional one-time initial data load on mount; the loaders are recreated every render, so adding them would re-run all fetches on every render.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: intentional one-time initial data load on mount; the loaders are recreated every render, so adding them would re-run all fetches on every render. // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- runs once on mount with no dependencies, so no stale reply can overwrite a newer one, and a reply after unmount only sets state that is gone
   useEffect(() => {
     loadWatchlist()
     loadCatalog()
@@ -506,7 +501,7 @@ export default function Historify() {
   }, [])
 
   // Socket.IO event handlers
-  // biome-ignore lint/correctness/useExhaustiveDependencies: loaders are invoked inside socket event callbacks at event-fire time (not at bind time); since they are recreated every render, including them would re-register all socket listeners on every render. Re-binding is intentionally limited to socket/expandedSchedule changes.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: loaders are invoked inside socket event callbacks at event-fire time (not at bind time); since they are recreated every render, including them would re-register all socket listeners on every render. Re-binding is intentionally limited to socket/expandedSchedule changes. // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- the effect only attaches socket listeners; the loaders fetch when an event fires, not when the effect runs
   useEffect(() => {
     if (!socket) return
 
@@ -636,25 +631,31 @@ export default function Historify() {
     return () => document.removeEventListener('mousedown', handleClickOutside)
   }, [])
 
-  // Symbol search
-  // biome-ignore lint/correctness/useExhaustiveDependencies: performSearch is recreated every render; the debounce must reset only when the search query (newSymbol) changes, not on every render, so it is intentionally excluded.
+  // Symbol search. A reply for a query the box has moved on from is dropped,
+  // so a slow answer for "REL" can never replace the one for "RELI".
+  // biome-ignore lint/correctness/useExhaustiveDependencies: performSearch is recreated every render; the debounce must reset only when the search query (newSymbol) changes, not on every render, so it is intentionally excluded. // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- a reply for a superseded query is dropped through the cancelled flag the cleanup sets
   useEffect(() => {
+    let cancelled = false
     const timer = setTimeout(() => {
       if (newSymbol.length >= 2) {
-        performSearch(newSymbol)
+        performSearch(newSymbol, () => !cancelled)
       } else {
         setSearchResults([])
         setShowSearchResults(false)
       }
     }, 300)
-    return () => clearTimeout(timer)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- performSearch is recreated every render and reads the exchange at call time; the debounce resets only when the query changes
   }, [newSymbol])
 
   // API Functions
   const loadWatchlist = async () => {
     try {
       const response = await fetch('/historify/api/watchlist', { credentials: 'include' })
-      const data = await response.json()
+      const data = await readJsonReply(response)
       if (data.status === 'success') setWatchlist(data.data || [])
     } catch (_error) {}
   }
@@ -662,7 +663,7 @@ export default function Historify() {
   const loadCatalog = async () => {
     try {
       const response = await fetch('/historify/api/catalog', { credentials: 'include' })
-      const data = await response.json()
+      const data = await readJsonReply(response)
       if (data.status === 'success') setCatalog(data.data || [])
     } catch (_error) {}
   }
@@ -670,7 +671,7 @@ export default function Historify() {
   const loadIntervals = async () => {
     try {
       const response = await fetch('/historify/api/intervals', { credentials: 'include' })
-      const data = await response.json()
+      const data = await readJsonReply(response)
       if (data.status === 'success') setIntervals(data.data)
     } catch (_error) {}
   }
@@ -678,7 +679,7 @@ export default function Historify() {
   const loadHistorifyIntervals = async () => {
     try {
       const response = await fetch('/historify/api/historify-intervals', { credentials: 'include' })
-      const data = await response.json()
+      const data = await readJsonReply(response)
       if (data.status === 'success') {
         setHistorifyIntervals({
           storage_intervals: data.storage_intervals,
@@ -692,7 +693,7 @@ export default function Historify() {
   const loadStats = async () => {
     try {
       const response = await fetch('/historify/api/stats', { credentials: 'include' })
-      const data = await response.json()
+      const data = await readJsonReply(response)
       if (data.status === 'success') setStats(data.data)
     } catch (_error) {}
   }
@@ -700,7 +701,7 @@ export default function Historify() {
   const loadExchanges = async () => {
     try {
       const response = await fetch('/historify/api/exchanges', { credentials: 'include' })
-      const data = await response.json()
+      const data = await readJsonReply(response)
       if (data.status === 'success' && data.data?.length > 0) setExchanges(data.data)
     } catch (_error) {}
   }
@@ -709,7 +710,7 @@ export default function Historify() {
     setJobsLoading(true)
     try {
       const response = await fetch('/historify/api/jobs?limit=50', { credentials: 'include' })
-      const data = await response.json()
+      const data = await readJsonReply(response)
       if (data.status === 'success') setJobs(data.data || [])
     } catch (_error) {
     } finally {
@@ -722,7 +723,7 @@ export default function Historify() {
     setSchedulesLoading(true)
     try {
       const response = await fetch('/historify/api/schedules', { credentials: 'include' })
-      const data = await response.json()
+      const data = await readJsonReply(response)
       if (data.status === 'success') setSchedules(data.data || [])
     } catch (_error) {
     } finally {
@@ -735,7 +736,7 @@ export default function Historify() {
       const response = await fetch(`/historify/api/schedules/${scheduleId}/executions?limit=10`, {
         credentials: 'include',
       })
-      const data = await response.json()
+      const data = await readJsonReply(response)
       if (data.status === 'success') {
         setScheduleExecutions((prev) => ({ ...prev, [scheduleId]: data.data || [] }))
       }
@@ -806,7 +807,7 @@ export default function Historify() {
         credentials: 'include',
         body: JSON.stringify(payload),
       })
-      const data = await response.json()
+      const data = await readJsonReply(response)
 
       if (data.status === 'success') {
         showToast.success(editingSchedule ? 'Schedule updated' : 'Schedule created', 'historify')
@@ -831,7 +832,7 @@ export default function Historify() {
         headers: { 'X-CSRFToken': csrfToken },
         credentials: 'include',
       })
-      const data = await response.json()
+      const data = await readJsonReply(response)
       if (data.status === 'success') {
         showToast.success('Schedule deleted', 'historify')
         loadSchedules()
@@ -852,7 +853,7 @@ export default function Historify() {
         headers: { 'X-CSRFToken': csrfToken },
         credentials: 'include',
       })
-      const data = await response.json()
+      const data = await readJsonReply(response)
       if (data.status === 'success') {
         showToast.success(`Schedule ${schedule.is_enabled ? 'disabled' : 'enabled'}`, 'historify')
         loadSchedules()
@@ -873,7 +874,7 @@ export default function Historify() {
         headers: { 'X-CSRFToken': csrfToken },
         credentials: 'include',
       })
-      const data = await response.json()
+      const data = await readJsonReply(response)
       if (data.status === 'success') {
         showToast.success(`Schedule ${schedule.is_paused ? 'resumed' : 'paused'}`, 'historify')
         loadSchedules()
@@ -893,7 +894,7 @@ export default function Historify() {
         headers: { 'X-CSRFToken': csrfToken },
         credentials: 'include',
       })
-      const data = await response.json()
+      const data = await readJsonReply(response)
       if (data.status === 'success') {
         showToast.success('Schedule triggered', 'historify')
         loadSchedules()
@@ -942,17 +943,19 @@ export default function Historify() {
     return `Daily at ${hour12}:${m.toString().padStart(2, '0')} ${ampm} IST`
   }
 
-  const performSearch = async (query: string) => {
+  /** `isCurrent` says whether the box still holds this query when the reply lands. */
+  const performSearch = async (query: string, isCurrent: () => boolean = () => true) => {
     if (query.length < 2) return
     try {
       const params = new URLSearchParams({ q: query })
       if (newExchange) params.append('exchange', newExchange)
       const response = await fetch(`/search/api/search?${params}`, { credentials: 'include' })
-      const data = await response.json()
+      const data = await readJsonReply(response)
+      if (!isCurrent()) return
       setSearchResults((data.results || []).slice(0, 10))
       setShowSearchResults(true)
     } catch (_error) {
-      setSearchResults([])
+      if (isCurrent()) setSearchResults([])
     }
   }
 
@@ -970,7 +973,7 @@ export default function Historify() {
         credentials: 'include',
         body: JSON.stringify({ symbol: newSymbol.trim().toUpperCase(), exchange: newExchange }),
       })
-      const data = await response.json()
+      const data = await readJsonReply(response)
       if (data.status === 'success') {
         showToast.success(data.message, 'historify')
         setNewSymbol('')
@@ -993,7 +996,7 @@ export default function Historify() {
         credentials: 'include',
         body: JSON.stringify({ symbol, exchange }),
       })
-      const data = await response.json()
+      const data = await readJsonReply(response)
       if (data.status === 'success') {
         showToast.success(data.message, 'historify')
         loadWatchlist()
@@ -1030,7 +1033,7 @@ export default function Historify() {
         credentials: 'include',
         body: JSON.stringify({ symbols }),
       })
-      const data = await response.json()
+      const data = await readJsonReply(response)
       if (data.status === 'success') {
         const failed: BulkAddFailure[] = data.failed ?? []
         const renamed: BulkAddRename[] = data.renamed ?? []
@@ -1154,7 +1157,7 @@ export default function Historify() {
           incremental: incrementalDownload,
         }),
       })
-      const data = await response.json()
+      const data = await readJsonReply(response)
       if (data.status === 'success') {
         showToast.success(`Job started: ${data.total_symbols} symbols`, 'historify')
         loadJobs()
@@ -1184,7 +1187,7 @@ export default function Historify() {
         headers: { 'X-CSRFToken': csrfToken },
         credentials: 'include',
       })
-      const data = await response.json()
+      const data = await readJsonReply(response)
       if (data.status === 'success') {
         showToast.success('Job paused', 'historify')
         loadJobs()
@@ -1204,7 +1207,7 @@ export default function Historify() {
         headers: { 'X-CSRFToken': csrfToken },
         credentials: 'include',
       })
-      const data = await response.json()
+      const data = await readJsonReply(response)
       if (data.status === 'success') {
         showToast.success('Job resumed', 'historify')
         loadJobs()
@@ -1224,7 +1227,7 @@ export default function Historify() {
         headers: { 'X-CSRFToken': csrfToken },
         credentials: 'include',
       })
-      const data = await response.json()
+      const data = await readJsonReply(response)
       if (data.status === 'success') {
         showToast.success('Job cancellation requested', 'historify')
         loadJobs()
@@ -1244,7 +1247,7 @@ export default function Historify() {
         headers: { 'X-CSRFToken': csrfToken },
         credentials: 'include',
       })
-      const data = await response.json()
+      const data = await readJsonReply(response)
       if (data.status === 'success') {
         showToast.success(`Retrying ${data.retry_count} failed items`, 'historify')
         loadJobs()
@@ -1264,7 +1267,7 @@ export default function Historify() {
         headers: { 'X-CSRFToken': csrfToken },
         credentials: 'include',
       })
-      const data = await response.json()
+      const data = await readJsonReply(response)
       if (data.status === 'success') {
         showToast.success('Job deleted', 'historify')
         loadJobs()
@@ -1290,7 +1293,7 @@ export default function Historify() {
         credentials: 'include',
         body: JSON.stringify(deleteTarget),
       })
-      const data = await response.json()
+      const data = await readJsonReply(response)
       if (data.status === 'success') {
         showToast.success(data.message, 'historify')
         loadCatalog()
@@ -1322,7 +1325,7 @@ export default function Historify() {
         credentials: 'include',
         body: JSON.stringify({ symbols }),
       })
-      const data = await response.json()
+      const data = await readJsonReply(response)
       if (data.status === 'success') {
         showToast.success(data.message, 'historify')
         setCatalogSelectedSymbols(new Set())
@@ -1355,7 +1358,7 @@ export default function Historify() {
         credentials: 'include',
         body: JSON.stringify({ symbols }),
       })
-      const data = await response.json()
+      const data = await readJsonReply(response)
       if (data.status === 'success') {
         showToast.success(data.message, 'historify')
         setWatchlistSelectedSymbols(new Set())
@@ -1408,7 +1411,7 @@ export default function Historify() {
         credentials: 'include',
         body: formData,
       })
-      const data = await response.json()
+      const data = await readJsonReply(response)
       if (data.status === 'success') {
         showToast.success(`${data.message}`, 'historify')
         setUploadDialogOpen(false)
@@ -1454,7 +1457,7 @@ export default function Historify() {
           compression: 'zstd',
         }),
       })
-      const data = await response.json()
+      const data = await readJsonReply(response)
       if (data.status === 'success') {
         showToast.success(`${data.message}`, 'historify')
         window.location.href = '/historify/api/export/bulk/download'

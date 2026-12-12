@@ -84,7 +84,7 @@ def map_segment(exchange):
     Maps OpenAlgo exchange to IndMoney segment.
 
     OpenAlgo: NSE, BSE, NFO, BFO, CDS, BCD, MCX
-    IndMoney: DERIVATIVE, EQUITY
+    IndMoney: DERIVATIVE, EQUITY, COMMODITY (MCX only, docs 11-margin-calculator)
     """
     segment_mapping = {
         "NSE": "EQUITY",
@@ -93,7 +93,7 @@ def map_segment(exchange):
         "BFO": "DERIVATIVE",
         "CDS": "DERIVATIVE",
         "BCD": "DERIVATIVE",
-        "MCX": "DERIVATIVE",
+        "MCX": "COMMODITY",
     }
     return segment_mapping.get(exchange, "EQUITY")
 
@@ -103,7 +103,7 @@ def map_exchange_type(exchange):
     Maps OpenAlgo exchange to IndMoney exchange format.
 
     OpenAlgo: NSE, BSE, NFO, BFO, CDS, BCD, MCX
-    IndMoney: NSE, BSE
+    IndMoney: NSE, BSE, MCX
     """
     exchange_mapping = {
         "NSE": "NSE",

@@ -82,6 +82,7 @@ os.environ.setdefault("RUST_LOG", _RUST_LOG_DEFAULT)
 
 import atexit
 import collections
+import hashlib
 import math
 import queue
 import re
@@ -393,6 +394,64 @@ def jid_to_phone(jid: str) -> str:
     return jid.split("@", 1)[0]
 
 
+def is_self_chat(chat: str, author: str, is_group: bool) -> bool:
+    """Whether a message the linked account sent is in its chat with itself.
+
+    ``author`` is the message's own sender, never the chat in its place: a
+    chat with someone else is the other person's JID, and a JID's device
+    suffix (``:12``) does not change whose it is.
+    """
+    if is_group or not chat or not author:
+        return False
+    chat_user, _, chat_server = chat.partition("@")
+    author_user, _, author_server = author.partition("@")
+    chat_user = chat_user.split(":", 1)[0]
+    return (
+        bool(chat_user)
+        and chat_server == author_server
+        and chat_user == author_user.split(":", 1)[0]
+    )
+
+
+class SentTexts:
+    """The texts this device sent lately, so a copy coming back is not read as the owner's.
+
+    A message the device sends to its own account lands in the same chat,
+    from the same account, as one the owner types there. Only digests are
+    kept, for ten minutes, and a copy is recognised once.
+    """
+
+    SECONDS = 600.0
+    LIMIT = 256
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._sent: collections.deque[tuple[float, str]] = collections.deque(maxlen=self.LIMIT)
+
+    @staticmethod
+    def _digest(text: str) -> str:
+        return hashlib.sha256(text.strip().encode("utf-8")).hexdigest()
+
+    def add(self, text: str | None) -> None:
+        if text and text.strip():
+            with self._lock:
+                self._sent.append((self._clock(), self._digest(text)))
+
+    def came_back(self, text: str) -> bool:
+        """Whether ``text`` is a copy of one sent lately; each sent text matches once."""
+        digest = self._digest(text)
+        oldest = self._clock() - self.SECONDS
+        with self._lock:
+            while self._sent and self._sent[0][0] < oldest:
+                self._sent.popleft()
+            for index, (_when, sent) in enumerate(self._sent):
+                if sent == digest:
+                    del self._sent[index]
+                    return True
+        return False
+
+
 # Sentinel exception raised when wars isn't installed. Callers catch this and
 # surface a friendly install message instead of a stack trace.
 class WarsNotInstalled(RuntimeError):
@@ -449,6 +508,7 @@ class WhatsAppBotService:
         self._logged_out = False
         self._first_save_seconds = float(first_save_seconds)
         self._save_interval_seconds = float(save_interval_seconds)
+        self._sent = SentTexts()
 
         # Worker thread + cross-thread command channel. One generation at a
         # time: a start refuses while the current generation's thread is
@@ -1398,6 +1458,8 @@ class WhatsAppBotService:
                 else:
                     ret = self._wa.send(jid, text or "")
                 logger.info("WhatsApp send to %s -> %r", jid, ret)
+                self._sent.add(text)
+                self._sent.add(caption)
                 report["sent"].append(jid)
             except Exception as e:
                 logger.exception("WhatsApp send to %s failed", jid)
@@ -1426,6 +1488,8 @@ class WhatsAppBotService:
                         (getattr(msg, "sender", "") or getattr(msg, "chat", "") or ""),
                         getattr(msg, "chat", "") or "",
                         getattr(msg, "text", None) or "",
+                        getattr(msg, "sender", "") or "",
+                        bool(getattr(msg, "is_group", False)),
                     )
                 )
             except Exception:
@@ -1529,14 +1593,22 @@ class WhatsAppBotService:
                 return
 
             # kind == "message"
-            _, is_from_me, sender, chat, text = evt
+            _, is_from_me, sender, chat, text, author, is_group = evt
 
             # Lazy own-JID capture from the first is_from_me message we observe.
             if is_from_me:
                 self._maybe_capture_own_jid(sender)
 
             text = (text or "").strip()
-            if not text or not text.startswith("/"):
+            if not text:
+                return
+            # SECURITY: a copy of what this device sent is never read as the
+            # owner's, so a bot's or an alert's words cannot run a command.
+            if is_from_me and self._sent.came_back(text):
+                return
+            if is_from_me and is_self_chat(chat, author, is_group) and self._to_agent(text):
+                return
+            if not text.startswith("/"):
                 return
             # Single-user OpenAlgo: only the operator's own device (is_from_me)
             # may drive the bot; messages from any other contact are ignored so
@@ -1547,6 +1619,22 @@ class WhatsAppBotService:
             self._submit_command(chat, sender, text)
         except Exception:
             logger.exception("WhatsApp inbound handler crashed")
+
+    def _to_agent(self, text: str) -> bool:
+        """Hand a message from the owner's chat with themselves to the agent: whether it took it.
+
+        A slash command the agent does not know stays with this bot. With no
+        owner recorded for the device there is nobody to hand it to, and the
+        message is dropped.
+        """
+        from services.agent import whatsapp_chat
+
+        if text.startswith("/") and not whatsapp_chat.is_command(text):
+            return False
+        owner = get_bot_config().get("owner_username")
+        if owner:
+            whatsapp_chat.on_self_chat(str(owner), text)
+        return True
 
     def _submit_command(self, chat: str, sender_jid: str, text: str) -> None:
         """Queue a slash command on the command pool, one at a time, in order."""
@@ -1638,7 +1726,10 @@ class WhatsAppBotService:
             "/pnl - net P&L\n"
             "/quote <symbol> [exchange] - last traded price\n"
             "/closeall - square off all positions\n"
-            "/mode - live or analyze mode",
+            "/mode - live or analyze mode\n"
+            "/bots, /bot N - pick the bot you talk to here\n"
+            "/new - a new chat with your bot\n"
+            "/stop - stop your bot's answer",
         )
 
     def _cmd_status(self, wa, msg, chat, sender_jid, args) -> None:

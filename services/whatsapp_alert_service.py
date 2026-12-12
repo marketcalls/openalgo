@@ -36,6 +36,20 @@ logger = get_logger(__name__)
 alert_executor = ThreadPoolExecutor(max_workers=5, thread_name_prefix="whatsapp_alert")
 
 
+def _username_of(api_key: str) -> str | None:
+    username = get_username_by_apikey(api_key)
+    if username:
+        return username
+    try:
+        from flask import has_request_context, session
+
+        if has_request_context() and session.get("user"):
+            return session.get("user")
+    except Exception:
+        pass
+    return None
+
+
 class WhatsAppAlertService:
     """Format order events and dispatch them to linked WhatsApp users."""
 
@@ -115,6 +129,7 @@ class WhatsAppAlertService:
         order_data: dict[str, Any],
         response: dict[str, Any],
         api_key: str | None = None,
+        username: str | None = None,
     ) -> None:
         """Format the order/position/batch event and dispatch a self-send
         WhatsApp alert to the paired device's owner.
@@ -135,20 +150,12 @@ class WhatsAppAlertService:
             if not self.enabled:
                 return
 
-            api_key_used = api_key or order_data.get("apikey")
-            if not api_key_used:
-                logger.debug("WhatsApp alert: no api_key in event, skipping")
-                return
-
-            username = get_username_by_apikey(api_key_used)
             if not username:
-                try:
-                    from flask import has_request_context, session
-
-                    if has_request_context() and session.get("user"):
-                        username = session.get("user")
-                except Exception:
-                    pass
+                api_key_used = api_key or order_data.get("apikey")
+                if not api_key_used:
+                    logger.debug("WhatsApp alert: no api_key in event, skipping")
+                    return
+                username = _username_of(api_key_used)
 
             if not username:
                 logger.debug("WhatsApp alert: api_key did not resolve to any user")

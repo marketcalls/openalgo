@@ -1,4 +1,5 @@
 import { Navigate, Outlet, useLocation } from 'react-router'
+import { AgentEvents } from '@/components/agent/AgentEvents'
 import { SocketProvider } from '@/components/socket/SocketProvider'
 import { isPreBrokerPath } from '@/lib/brokerProfiles'
 import { useAuthStore } from '@/stores/authStore'
@@ -28,6 +29,7 @@ export function Layout() {
 
   return (
     <SocketProvider>
+      <AgentEvents />
       <div className="min-h-screen bg-background flex flex-col">
         <Navbar />
         <main className="container mx-auto px-4 py-6 pb-24 md:pb-6 flex-1">

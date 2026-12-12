@@ -28,6 +28,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useMarketData } from '@/hooks/useMarketData'
+import { readJsonReply } from '@/lib/jsonReply'
 import { buildChartTheme, resolveCssColor } from '@/lib/trading/chartTheme'
 import { type AppMode, type ThemeMode, useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
@@ -104,9 +105,11 @@ export default function ChartTest() {
         `/search/api/search?q=${encodeURIComponent(q)}&exchange=${encodeURIComponent(exchange)}`,
         { credentials: 'include', headers: { Accept: 'application/json' } }
       )
-        .then((r) => r.json())
+        .then(readJsonReply)
         .then((d) => {
-          setResults((d.results || []).slice(0, 12))
+          // A refused search reads as no matches rather than a list built from
+          // the error body.
+          setResults(d.status === 'error' ? [] : (d.results || []).slice(0, 12))
           setShowResults(true)
         })
         .catch(() => setResults([]))
@@ -312,11 +315,13 @@ function LiveChart({
       chartRef.current = null
       seriesRef.current = null
     }
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- the theme only seeds the first colours; a separate effect applies theme changes with setTheme, so rebuilding the chart for one would drop its data
   }, [symbol, exchange])
 
   // Load history for the selected interval and run the reconcile loop. Re-runs
   // when the timeframe changes -> instant flip across all charts; the chart
   // instance is reused (only the data is swapped).
+  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup, react-doctor/no-fetch-in-effect -- the timer handle is cleared by the returned cleanup, and every reply is dropped once disposed is set, so neither a timer nor a superseded interval's history outlives this run
   useEffect(() => {
     const chart = chartRef.current
     const series = seriesRef.current
@@ -366,7 +371,7 @@ function LiveChart({
           `&exchange=${encodeURIComponent(exchange)}&interval=${encodeURIComponent(interval)}` +
           `${date ? `&date=${encodeURIComponent(date)}` : ''}`
         const res = await fetch(url, { credentials: 'include', headers: { Accept: 'application/json' } })
-        const d = await res.json()
+        const d = await readJsonReply(res)
         if (disposed || d.status !== 'success') return
         const fetched: Candle[] = d.candles || []
         if (!fetched.length) return
@@ -409,7 +414,7 @@ function LiveChart({
       `/chart/test/api/history?symbol=${encodeURIComponent(symbol)}&exchange=${encodeURIComponent(exchange)}&interval=${encodeURIComponent(interval)}`,
       { credentials: 'include', headers: { Accept: 'application/json' } }
     )
-      .then((r) => r.json())
+      .then(readJsonReply)
       .then((d) => {
         if (disposed) return
         if (d.status !== 'success') {

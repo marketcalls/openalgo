@@ -5,18 +5,19 @@ Generated from `services/flow_workflow_validator.py` and
 regenerate it instead, so the table cannot drift from the contract.
 
 **63 node types.** `Required` is what strict validation
-demands at import and activation. `Also read` is every other `data` key the
-executor looks at, so it is the complete set of what a node responds to.
+always demands at import and activation; some nodes need more in some cases,
+listed under **Conditionally required**. `Also read` is every other `data` key
+the executor looks at, so it is the complete set of what a node responds to.
 
 ## Every node
 
 | Type | Kind | Required | Also read |
 |---|---|---|---|
-| `andGate` | gate | none | - |
+| `andGate` | gate | none | `inputCount` |
 | `barOffset` | action | `symbol`, `exchange` | `interval`, `offsetBars`, `outputVariable`, `source` |
-| `basketOrder` | order | `orders` | `basketName`, `outputVariable` |
+| `basketOrder` | order | `orders` | `basketName`, `outputVariable`, `price`, `priceType`, `product`, `triggerPrice` |
 | `calendar` | action | none | `date`, `outputVariable` |
-| `cancelAllOrders` | order | none | `outputVariable` |
+| `cancelAllOrders` | action | none | `outputVariable` |
 | `cancelOrder` | order | `orderId` | - |
 | `closePositions` | order | none | `exchange`, `outputVariable`, `product`, `strategyTag`, `symbol` |
 | `delay` | action | none | `delayMs`, `delayUnit`, `delayValue` |
@@ -35,17 +36,17 @@ executor looks at, so it is the complete set of what a node responds to.
 | `indicator` | action | `indicatorName` | `exchange`, `interval`, `lookbackBars`, `offsetBars`, `outputVariable`, `params`, `source`, `sourceField`, `sourceSeries`, `symbol`, `tailBars` |
 | `intervals` | action | none | `outputVariable` |
 | `log` | action | none | `level`, `message` |
-| `margin` | action | none | `action`, `exchange`, `outputVariable`, `price`, `priceType`, `pricetype`, `product`, `quantity`, `symbol`, `trigger_price` |
+| `margin` | action | none | `action`, `exchange`, `outputVariable`, `price`, `priceType`, `pricetype`, `product`, `quantity`, `symbol`, `triggerPrice`, `trigger_price` |
 | `mathExpression` | action | `expression` | `outputVariable` |
-| `modifyOrder` | order | `orderId` | `action`, `exchange`, `newPrice`, `newQuantity`, `newTriggerPrice`, `outputVariable`, `priceType`, `product`, `symbol` |
+| `modifyOrder` | order | `orderId` | `action`, `exchange`, `newPrice`, `newQuantity`, `newTriggerPrice`, `outputVariable`, `price`, `priceType`, `pricetype`, `product`, `quantity`, `symbol`, `triggerPrice` |
 | `multiQuotes` | action | `symbols` | `exchange`, `outputVariable` |
-| `notGate` | action | none | - |
+| `notGate` | gate | none | `inputCount` |
 | `openPosition` | action | `symbol`, `exchange` | `outputVariable`, `product` |
 | `optionChain` | action | `underlying` | `exchange`, `expiryDate`, `outputVariable`, `strikeCount` |
 | `optionSymbol` | action | `underlying`, `optionType` | `exchange`, `expiryDate`, `offset`, `outputVariable` |
-| `optionsMultiOrder` | order | `underlying`, `quantity` | `action`, `exchange`, `expiryType`, `offset`, `optionType`, `outputVariable`, `price`, `priceType`, `product`, `splitSize`, `strangleWidth`, `strategy`, `strategyTag`, `strike`, `strikeMode`, `triggerPrice` |
-| `optionsOrder` | order | `underlying`, `action`, `quantity` | `exchange`, `expiryType`, `offset`, `optionType`, `outputVariable`, `price`, `priceType`, `product`, `splitSize`, `strategyTag`, `triggerPrice` |
-| `orGate` | gate | none | - |
+| `optionsMultiOrder` | order | `underlying`, `quantity` | `action`, `exchange`, `expiryDate`, `expiryType`, `legs`, `orderLegs`, `outputVariable`, `price`, `priceType`, `product`, `strangleWidth`, `strategy`, `strategyTag`, `strategyType`, `triggerPrice` |
+| `optionsOrder` | order | `underlying`, `action`, `quantity` | `exchange`, `expiryDate`, `expiryType`, `offset`, `optionType`, `outputVariable`, `price`, `priceType`, `product`, `splitSize`, `strategyTag`, `triggerPrice` |
+| `orGate` | gate | none | `inputCount` |
 | `orderBook` | action | none | `outputVariable` |
 | `orderUpdateTrigger` | trigger | none | - |
 | `placeOrder` | order | `symbol`, `exchange`, `action`, `quantity` | `outputVariable`, `price`, `priceType`, `product`, `strategyTag`, `triggerPrice` |
@@ -91,19 +92,52 @@ Matching is case-insensitive: a payload sending `buy` is accepted for `BUY`.
 | leg `strikeMode` | `OFFSET`, `STRIKE` |
 | `offset` | `ATM`, `ITM1`-`ITM50`, `OTM1`-`OTM50` |
 
+## Leg keys
+
+Each entry of an `optionsMultiOrder` `legs` list is read for
+`action`, `expiry`, `expiryType`, `offset`, `optionType`, `price`, `priceType`, `pricetype`, `product`, `quantity`, `splitSize`, `splitsize`, `strike`, `strikeMode`, `triggerPrice`, `trigger_price`. A leg's `expiry` and `expiryType`
+override the node's.
+
+## Conditionally required
+
+- `fundCheck`: one of `minAvailable`, `threshold`.
+- `priceAlert`: `price` when `condition` is `greater_than`, `less_than`, `crossing`, `crossing_up`, `crossing_down`.
+- `priceAlert`: `priceLower`, `priceUpper` when `condition` is `entering_channel`, `inside_channel`, `exiting_channel`, `outside_channel`.
+- `priceAlert`: `percentage` when `condition` is `moving_up_percent`, `moving_down_percent`.
+
+These rules live in code rather than in a table, so `validate.py` is the check:
+
+- `indicator`: `symbol` and `exchange`, unless `sourceSeries` is set.
+- `optionSymbol`, `optionChain`: `expiryDate`, unless `underlying` names an
+  expiry or is a `{{reference}}`.
+- `syntheticFuture`: `expiryDate`.
+- `variable`: `sourceVariable` for `get` and `stringify`; `value` for `add`,
+  `subtract`, `multiply`, `divide` and `parse_json`.
+- `orderUpdateTrigger`: `orderId` (a literal, not a reference) or `symbol`.
+- `optionsMultiOrder`: a non-empty `legs` when `strategy` is `custom`. Set
+  `strategy` explicitly: the importer reads a missing one as `straddle`, the
+  executor as `custom`.
+
 ## Kinds
 
 - **trigger** (`orderUpdateTrigger`, `priceAlert`, `start`, `webhookTrigger`) - a workflow needs
-  exactly one, and it is the single execution root.
-- **condition** - fans out into TRUE and FALSE branches; edges leaving one must
-  set `sourceHandle`.
-- **gate** - waits for every wired input before firing once.
-- **order** - reaches a broker. Every field is guarded, so an unresolved
-  `{{reference}}` fails the node instead of becoming a default.
+  exactly one, and it is the single execution root. Of these,
+  `priceAlert`
+  also branches like a condition.
+- **condition** - fans out into TRUE and FALSE branches. An edge leaving one
+  sets `sourceHandle` to `true` or `false` (`yes` and `no` also work); an edge
+  without one runs whatever the result.
+- **gate** - waits for every wired input, and for `inputCount` inputs, before
+  firing once, then branches like a condition. Edges into `andGate` and
+  `orGate` may name a slot as `targetHandle` `input-0`, `input-1` and so on.
+- **order** - reaches a broker. An unresolved `{{reference}}` in an
+  order-defining field (`action`, `exchange`, `expiryDate`, `legs`, `newPrice`, `newQuantity`, `newTriggerPrice`, `optionType`, `orderId`, `orders`, `positionSize`, `price`, `priceType`, `pricetype`, `product`, `quantity`, `splitSize`, `strike`, `symbol`, `triggerPrice`, `underlying`)
+  fails the node instead of becoming a default. Label fields such as
+  `strategyTag` and `outputVariable` are not checked.
 - **action** - everything else: data, utility, streaming.
 
 ## Nodes with no executor branch
 
-`group`, `notGate`
+`group`
 
 These are handled inline or by the graph walk rather than by a node method.

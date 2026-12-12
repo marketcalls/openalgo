@@ -197,10 +197,14 @@ LEG_OPTION_TYPES = ("CE", "PE")
 LEG_STRIKE_MODES = ("atm", "strike")
 LEG_EXPIRIES = ("weekly", "next_week", "monthly", "next_month", "current", "next")
 
-#: A strike named relative to the money. Five steps either side is what the
-#: wizard offers; a leg further out names its strike absolutely instead.
+#: A strike named relative to the money. Fifty steps either side, the same
+#: range the options order API accepts; a leg further out names its strike
+#: absolutely instead.
+MAX_ATM_OFFSET = 50
 ATM_OFFSETS = (
-    ("ATM",) + tuple(f"ITM{n}" for n in range(1, 6)) + tuple(f"OTM{n}" for n in range(1, 6))
+    ("ATM",)
+    + tuple(f"ITM{n}" for n in range(1, MAX_ATM_OFFSET + 1))
+    + tuple(f"OTM{n}" for n in range(1, MAX_ATM_OFFSET + 1))
 )
 
 LOCK_PROFIT_MODES = ("lock", "lock_and_trail")

@@ -1,12 +1,12 @@
 # Alerts
 
-OpenAlgo can tell you what your orders did on Telegram, WhatsApp, Slack and
-Discord. The **Alerts** page (`/alerts`, in the profile menu) shows every
+OpenAlgo can tell you what your orders and your agent bots did on Telegram,
+WhatsApp, Slack and Discord. The **Alerts** page (`/alerts`, in the profile menu) shows every
 channel in one place:
 
 - a card per channel with how it stands, an on/off switch, a test button and a
   link to the channel's own setup page;
-- a grid choosing which orders each channel hears about.
+- a grid choosing which events each channel hears about.
 
 ## Event groups
 
@@ -18,6 +18,7 @@ channel in one place:
 | Positions closed | One position, or every open position |
 | Basket, split and options orders | Orders sent together, with how many went through |
 | GTT orders | GTT orders placed, modified, cancelled, triggered or expired |
+| Needs you | What waits on you in the Agent's Inbox: an order or call to approve, a bot's question, a sign-in a run waits on, a routine that could not run, and an engine its safety test switched off |
 
 An order that fails on its own is never sent as an alert, on any channel: a
 script retrying a bad order would otherwise fill every chat with rejections.
@@ -30,6 +31,21 @@ title and the time; WhatsApp, Slack and Discord show the details.)
 
 Alerts in analyze (sandbox) mode are sent too, marked
 `ANALYZE MODE - No Real Order`.
+
+A Needs you alert is the same item the Agent's Inbox opens, sent once when
+it opens: the bot's name, whether it came from a routine, a watch, a
+check-back or an engine, what it is about, and what it asks or why it could
+not run, ending with "Open the Inbox in OpenAlgo." A routine that cannot run
+sends one alert for each streak of failures, not one per run. Secrets such as
+API keys and tokens are masked before it leaves OpenAlgo. It has no mode
+banner, as it is not an order. Telegram sends it to the trader's own linked
+account, and WhatsApp to the paired device when the trader is its owner. A
+channel that had Bot reports ticked has Needs you ticked in its place.
+
+What a routine found is not an alert: it reports into the bot's chat, and to
+the channels the routine chose under "Also send to" on the Automations page.
+When the global Bot reports group was ticked, the upgrade gave every routine
+the channels it reached.
 
 ## Channels
 

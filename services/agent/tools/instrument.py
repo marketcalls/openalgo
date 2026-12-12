@@ -103,13 +103,16 @@ from services.agent.tools.market import (
     candle_columns,
     chart_bars,
     daily_interval,
+    normalise_contract,
     normalise_interval,
-    normalise_pair,
+    read_contract,
     summarise_candles,
 )
 from services.agent.tools.options import normalise_int
+from services.agent.tools.price_reference import DailyReader, reference_close
 from services.agent.tools.symbols import DERIVATIVE_EXCHANGES, INDEX_EXCHANGES
-from services.agent.viz_sink import emit, no_sink_message, sink_of
+from services.agent.tools.trading_sessions import last_sessions
+from services.agent.viz_sink import emit, not_drawn, sink_of
 from services.intervals_service import get_intervals
 from services.positionbook_service import get_positionbook
 from utils.logging import get_logger
@@ -165,8 +168,6 @@ MAX_DEPTH_LEVELS = 5
 MAX_REASON_CHARS = 300
 
 _TIMEZONE = "Asia/Kolkata"
-
-_NO_SINK = no_sink_message("instrument card")
 
 
 # ---------------------------------------------------------------------------
@@ -419,8 +420,8 @@ class InstrumentToolkit(OpenAlgoToolkit):
         Reach for this whenever the operator asks for a price, a quote, a last
         traded price, or how something is doing, trading or moving. It is the
         right answer to "what is RELIANCE at", "how is NIFTY doing today" and
-        "give me a quote on SBIN". Prefer it over ``get_quote``, which is for
-        when you need the number to reason with rather than to show.
+        "give me a quote on SBIN". Prefer it over ``get_quote``, whose card is
+        the bare quote.
 
         The card carries the last traded price and the move against the previous
         close, the day's open, high, low and volume, an intraday price and
@@ -441,10 +442,10 @@ class InstrumentToolkit(OpenAlgoToolkit):
                 future is ``[base][expiry]FUT`` (``BANKNIFTY24APR24FUT``). An
                 option is ``[base][expiry][strike][CE or PE]``
                 (``NIFTY28MAR2420800CE``). An index is its plain name
-                (``NIFTY``, ``SENSEX``).
-            exchange: Exchange code the symbol is listed on: NSE, BSE (equity),
-                NFO, BFO (futures and options), CDS, BCD (currency), MCX, NCDEX,
-                NCO (commodity), CRYPTO, or the quote-only index codes
+                (``NIFTY``, ``SENSEX``). A bare MCX, NFO, BFO or CDS underlying
+                reads its near-month future.
+            exchange: Exchange code the symbol is listed on: NSE, BSE, NFO, BFO,
+                CDS, BCD, MCX, NCDEX, NCO, CRYPTO, or the quote-only index codes
                 NSE_INDEX, BSE_INDEX, MCX_INDEX and GLOBAL_INDEX. An index such
                 as NIFTY or SENSEX is quoted on an index code, never on NSE or
                 BSE.
@@ -464,7 +465,8 @@ class InstrumentToolkit(OpenAlgoToolkit):
             this answer, so describe what the card shows rather than repeating
             its numbers.
         """
-        symbol, exchange, notices = normalise_pair(symbol, exchange)
+        contract = normalise_contract(symbol, exchange)
+        symbol, exchange, notices = contract.symbol, contract.exchange, list(contract.notices)
         sessions = normalise_int(days, "days", 1, MAX_SESSIONS, DEFAULT_SESSIONS)
         interval, interval_notice = normalise_interval(interval, "api", self._intervals.accepted())
         if interval_notice:
@@ -473,7 +475,9 @@ class InstrumentToolkit(OpenAlgoToolkit):
         # The quote is the one hard requirement. A failure here raises out of
         # service_call with a message the model can act on, which is the plain
         # way of saying there is no card.
-        response = self.service_call(quotes_service.get_quotes, symbol=symbol, exchange=exchange)
+        response = read_contract(
+            self, contract, quotes_service.get_quotes, symbol=symbol, exchange=exchange
+        )
         raw_quote = response.get("data") if isinstance(response, Mapping) else response
         quote = normalise_quote(raw_quote)
 
@@ -497,6 +501,7 @@ class InstrumentToolkit(OpenAlgoToolkit):
             "is_derivative": exchange in DERIVATIVE_EXCHANGES,
             "is_index": exchange in INDEX_EXCHANGES,
             "quote": quote,
+            "resolved": [near.wire() for near in contract.resolved],
         }
         spec.update(quote_move(quote, notices))
 
@@ -514,7 +519,7 @@ class InstrumentToolkit(OpenAlgoToolkit):
                 spec,
                 unavailable,
                 "intraday",
-                lambda: self._intraday(symbol, exchange, interval, sessions),
+                lambda: self._intraday(symbol, exchange, interval, sessions, notices),
             ),
             "week_52": self._section(
                 spec, unavailable, "week_52", lambda: self._week_52(symbol, exchange, ltp)
@@ -546,13 +551,18 @@ class InstrumentToolkit(OpenAlgoToolkit):
             tool="show_instrument",
             kind=INSTRUMENT_VIZ,
             spec=json_safe(spec),
-            title=f"{symbol} {exchange}",
+            title=f"{contract.near.title if contract.near else symbol} {exchange}",
             source=", ".join(sources),
         )
         if not drawn:
-            return self._answer(_NO_SINK, symbol=symbol, exchange=exchange)
+            return self._answer(
+                not_drawn(self._sink, "instrument card", symbol), symbol=symbol, exchange=exchange
+            )
 
-        return self._answer(self._confirmation(spec, unavailable), symbol=symbol, exchange=exchange)
+        confirmation = self._confirmation(spec, unavailable)
+        return self._answer(
+            " ".join((*contract.notices, confirmation)), symbol=symbol, exchange=exchange
+        )
 
     # -- optional sections ---------------------------------------------------
 
@@ -638,20 +648,24 @@ class InstrumentToolkit(OpenAlgoToolkit):
         return (section or None), "the instrument master row carried no usable detail"
 
     def _intraday(
-        self, symbol: str, exchange: str, interval: str, sessions: int
+        self, symbol: str, exchange: str, interval: str, sessions: int, notices: list[str]
     ) -> tuple[dict[str, Any] | None, str | None]:
         """Fetch the intraday price and volume series for the card's chart.
 
         A fixed window of calendar days is asked for and the most recent trading
         sessions are taken out of what came back, rather than asking for today
         and getting nothing on a weekend, a holiday, or before the first bar of
-        the session has printed.
+        the session has printed. The strip carries the price it is coloured
+        against, by the rule every chart shares
+        (:func:`services.agent.tools.price_reference.reference_close`).
 
         Args:
             symbol: The OpenAlgo symbol.
             exchange: The exchange it is listed on.
             interval: The candle size, already checked against the broker.
             sessions: How many recent trading sessions to keep.
+            notices: The card's notices, appended to when the previous
+                session's close cannot be read.
 
         Returns:
             The series and the sessions it spans, or None and a reason.
@@ -679,9 +693,7 @@ class InstrumentToolkit(OpenAlgoToolkit):
                 f"{today.isoformat()}"
             )
 
-        ordered = _sessions_of(bars)
-        kept = set(ordered[-sessions:])
-        selected = [bar for bar in bars if _session_date(bar["time"]) in kept] if kept else bars
+        selected = last_sessions(bars, sessions, lambda bar: bar.get("time")) or bars
 
         omitted = max(0, len(selected) - MAX_INSTRUMENT_BARS)
         if omitted:
@@ -706,6 +718,12 @@ class InstrumentToolkit(OpenAlgoToolkit):
         }
         if omitted:
             section["bars_omitted"] = omitted
+        reader = DailyReader(
+            self.service_call, symbol, exchange, "api", daily_interval(self._intervals.accepted())
+        )
+        section["reference_close"], section["reference_source"] = reference_close(
+            reader, interval, selected, notices
+        )
         return section, None
 
     def _week_52(

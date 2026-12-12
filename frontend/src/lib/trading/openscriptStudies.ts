@@ -594,8 +594,10 @@ export async function loadOpenScriptStudies(): Promise<OpenScriptLoad> {
   const fresh = stored.filter((one) => !compiled.has(`${one.file}@${one.mtime}`))
   if (fresh.length === 0) return result
 
-  const charts = await import('openalgo-charts')
-  const { descriptorFor } = await import('openalgo-script/adapters/charts')
+  const [charts, { descriptorFor }] = await Promise.all([
+    import('openalgo-charts'),
+    import('openalgo-script/adapters/charts'),
+  ])
   const resolveTime = wallClockReader(charts)
 
   for (const script of fresh) {

@@ -48,10 +48,11 @@ _s.commit()
 _s.close()
 
 ticks = []
+committed = []
 
 def _beat():
     while True:
-        ticks.append(1)
+        ticks.append(time.monotonic())
         eventlet.sleep(0.02)
 
 def connect():
@@ -66,18 +67,26 @@ def hold_then_commit(seconds):
     c.execute("INSERT INTO t (v) VALUES ('holder')")
     eventlet.sleep(seconds)
     c.commit()
+    committed.append(time.monotonic())
     c.close()
 
 def write_while_locked(hold_s):
-    """Returns (outcome, seconds, hub_ticks) for a write made while locked."""
-    del ticks[:]
+    """Returns (outcome, seconds, pickup, longest_freeze) for a write made while locked.
+
+    pickup is how long after the holder's commit the waiter had the lock (None
+    if it never did); longest_freeze is the longest the hub went without a tick
+    while the waiter waited.
+    """
+    del ticks[:], committed[:]
     beat = eventlet.spawn(_beat)
     holder = eventlet.spawn(hold_then_commit, hold_s)
     eventlet.sleep(0.1)
-    before, t0 = len(ticks), time.monotonic()
+    t0 = time.monotonic()
+    acquired = None
     c = connect()
     try:
         c.execute("BEGIN IMMEDIATE")
+        acquired = time.monotonic()
         c.execute("INSERT INTO t (v) VALUES ('waiter')")
         c.commit()
         outcome = "ok"
@@ -85,10 +94,13 @@ def write_while_locked(hold_s):
         outcome = str(exc)
     finally:
         c.close()
-    took, during = time.monotonic() - t0, len(ticks) - before
+    end = time.monotonic()
+    beats = [t0, *(t for t in ticks if t0 < t < end), end]
+    longest_freeze = max(b - a for a, b in zip(beats, beats[1:]))
     holder.wait()
     beat.kill()
-    return outcome, took, during
+    pickup = acquired - committed[0] if acquired is not None and committed else None
+    return outcome, end - t0, pickup, longest_freeze
 '''
 
 
@@ -124,16 +136,16 @@ def test_a_write_blocked_by_a_yielding_holder_succeeds_and_keeps_the_hub_alive()
     result = run(
         """
         HOLD = 0.5
-        outcome, took, ticks_during = write_while_locked(HOLD)
+        outcome, took, pickup, longest_freeze = write_while_locked(HOLD)
 
         assert outcome == "ok", f"blocked write failed: {outcome}"
-        assert took < HOLD + 0.5, (
-            f"took {took:.2f}s for a lock held {HOLD}s; it is not picking the "
-            f"lock up promptly after the holder commits"
+        assert pickup < 0.5, (
+            f"had the lock {pickup:.2f}s after the holder committed; it is not "
+            f"picking the lock up promptly"
         )
-        assert ticks_during > 5, (
-            f"only {ticks_during} hub ticks while waiting: the worker was "
-            f"frozen, which is the defect this guards"
+        assert longest_freeze < 0.5, (
+            f"the hub went {longest_freeze:.2f}s without a tick during a "
+            f"{took:.2f}s wait: the worker was frozen, which is the defect this guards"
         )
         print("OK")
         """
@@ -149,7 +161,7 @@ def test_a_blocked_write_still_gives_up_eventually():
         import database
 
         database.LOCK_RETRY_BUDGET_S = 0.5
-        outcome, took, _ = write_while_locked(30.0)
+        outcome, took, _, _ = write_while_locked(30.0)
 
         assert "locked" in outcome.lower(), f"expected a lock error, got {outcome}"
         assert took < 5, f"gave up only after {took:.2f}s"

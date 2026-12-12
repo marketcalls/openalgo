@@ -283,7 +283,7 @@ const CASES = [
     right: [...STUDY, 'trendLine = sma(close, 20)', 'plot(trendLine, "c", aqua)'],
   },
   {
-    page: 'log is the natural logarithm, and there is no logging call',
+    page: 'log is the natural logarithm; print is the logging call',
     code: 'OS3011',
     wrong: [...STUDY, 'log("entered long")', 'plot(close, "c", aqua)'],
     right: [...STUDY, 'plot(log(close), "c", aqua)'],

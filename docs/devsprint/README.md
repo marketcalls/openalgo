@@ -162,7 +162,7 @@ mode does everything you need for development.
 Fork https://github.com/marketcalls/openalgo on GitHub, then:
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/openalgo.git
+git clone --filter=blob:none https://github.com/YOUR_USERNAME/openalgo.git
 cd openalgo
 git remote add upstream https://github.com/marketcalls/openalgo.git
 git remote -v
@@ -261,7 +261,7 @@ and Node on your machine. It needs Docker Engine and Docker Compose, and roughly
 10 GB of free disk.
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/openalgo.git
+git clone --filter=blob:none https://github.com/YOUR_USERNAME/openalgo.git
 cd openalgo
 cp .sample.env .env
 ```

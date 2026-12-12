@@ -49,11 +49,15 @@ export default function SchedulePythonStrategy() {
       : brokerExchanges
 
   useEffect(() => {
+    // Set when another strategy is opened or the page goes, so a late reply
+    // cannot prefill this form with a different strategy's schedule.
+    let cancelled = false
     const fetchStrategy = async () => {
       if (!strategyId) return
       try {
         setLoading(true)
         const data = await pythonStrategyApi.getStrategy(strategyId)
+        if (cancelled) return
         setStrategy(data)
         // Pre-fill with existing schedule (schedule is always enabled)
         if (data.exchange) setExchange(data.exchange)
@@ -63,13 +67,18 @@ export default function SchedulePythonStrategy() {
         // A crypto strategy saved with no stop time is one that runs 24/7.
         setRunAllDay(data.exchange === CRYPTO_EXCHANGE_VALUE && !data.schedule_stop_time)
       } catch (_error) {
+        if (cancelled) return
         showToast.error('Failed to load strategy', 'pythonStrategy')
         navigate('/python')
       } finally {
-        setLoading(false)
+        // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally -- this is the finally; a cancelled run leaves the flag to the run that replaced it, whose own finally lowers it
+        if (!cancelled) setLoading(false)
       }
     }
     fetchStrategy()
+    return () => {
+      cancelled = true
+    }
   }, [strategyId, navigate])
 
   const handleDayToggle = (day: string) => {

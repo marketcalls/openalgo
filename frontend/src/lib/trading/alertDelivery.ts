@@ -190,6 +190,7 @@ const CHANNEL_NAME: Record<OutwardChannel, string> = {
 async function post(path: string, body: Record<string, unknown>): Promise<SendFailure> {
   // A relative URL, because this application is served from a port, a domain, a
   // subdomain and a container, and an absolute one works for whoever wrote it.
+  // react-doctor-disable-next-line react-doctor/no-fetch-response-used-without-status-check -- the body is read only for its message: a failed status returns a refusal at the !res.ok check below before anything counts as delivered
   const res = await fetch(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

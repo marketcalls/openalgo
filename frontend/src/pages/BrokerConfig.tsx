@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, ArrowLeft, Loader2, RotateCcw, Save, Trash2 } from 'lucide-react'
-import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react'
+import { type FormEvent, useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import {
   BrokerConfigError,
@@ -94,7 +94,11 @@ export default function BrokerConfig() {
   const [searchParams, setSearchParams] = useSearchParams()
   const [selected, setSelected] = useState(() => searchParams.get('broker') ?? '')
   const selectedRef = useRef(selected)
-  selectedRef.current = selected
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    selectedRef.current = selected
+  })
   const [drafts, setDrafts] = useState<Drafts>({})
   // The redirect URL input, prefilled with the URL in use.
   const [redirectDraft, setRedirectDraft] = useState('')
@@ -104,6 +108,7 @@ export default function BrokerConfig() {
   const [confirmForget, setConfirmForget] = useState(false)
   const [confirmNewKeys, setConfirmNewKeys] = useState(false)
   const [forgetting, setForgetting] = useState(false)
+  const [planSaving, setPlanSaving] = useState(false)
 
   const list = useQuery({
     queryKey: ['broker-list'],
@@ -132,20 +137,43 @@ export default function BrokerConfig() {
   }, [list.data, selected])
 
   // A different broker starts with empty drafts: nothing typed for one
-  // broker is ever saved under another.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset only when the broker changes.
-  useEffect(() => {
+  // broker is ever saved under another. Done while rendering, so one broker's
+  // drafts are never drawn under another's name for a frame.
+  const [draftsFor, setDraftsFor] = useState(selected)
+  if (draftsFor !== selected) {
+    setDraftsFor(selected)
     setDrafts({})
     setMessage(null)
     setError(null)
-  }, [selected])
+  }
 
   // The redirect URL input shows the URL in use for this broker, again
-  // after a save changes it.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: follow the broker and its saved URL.
-  useEffect(() => {
-    setRedirectDraft(broker?.redirect_url ?? '')
-  }, [selected, broker?.redirect_url])
+  // after a save changes it. Null until the first render has filled it.
+  const savedRedirect = broker?.redirect_url ?? ''
+  const [redirectFor, setRedirectFor] = useState<{ selected: string; url: string } | null>(null)
+  if (redirectFor?.selected !== selected || redirectFor.url !== savedRedirect) {
+    setRedirectFor({ selected, url: savedRedirect })
+    setRedirectDraft(savedRedirect)
+  }
+
+  // As in OpenAlgo Desktop: the broker's API plan (Fyers Standard or Prime) is
+  // saved on its own, at once; it changes how requests are paced, not the session.
+  const choosePlan = async (id: string, plan: string) => {
+    setPlanSaving(true)
+    setMessage(null)
+    setError(null)
+    try {
+      const text = await brokerConfigApi.setRatePlan(id, plan)
+      if (selectedRef.current === id) setMessage(text)
+      await queryClient.invalidateQueries({ queryKey: ['broker-list'] })
+    } catch (e) {
+      if (selectedRef.current === id) {
+        setError(e instanceof Error ? e.message : 'The API plan was not changed. Try again.')
+      }
+    } finally {
+      setPlanSaving(false)
+    }
+  }
 
   const chooseBroker = (id: string) => {
     setSelected(id)
@@ -378,6 +406,34 @@ export default function BrokerConfig() {
                           </Button>
                         )}
                       </div>
+                    </div>
+                  )}
+
+                  {(broker.rate_plans?.length ?? 0) > 0 && (
+                    <div className="space-y-2">
+                      <Label htmlFor="broker-rate-plan">API plan</Label>
+                      <select
+                        id="broker-rate-plan"
+                        value={broker.rate_plan ?? broker.rate_plans?.[0]?.id ?? ''}
+                        disabled={planSaving}
+                        onChange={(e) => choosePlan(broker.id, e.target.value)}
+                        className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs focus-visible:border-ring focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30"
+                      >
+                        {broker.rate_plans?.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.label}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="text-xs text-muted-foreground" data-testid="rate-plan-hint">
+                        {
+                          broker.rate_plans?.find(
+                            (p) => p.id === (broker.rate_plan ?? broker.rate_plans?.[0]?.id)
+                          )?.hint
+                        }{' '}
+                        OpenAlgo paces {broker.name} requests to stay within these limits. It
+                        applies at once and does not sign you out.
+                      </p>
                     </div>
                   )}
 

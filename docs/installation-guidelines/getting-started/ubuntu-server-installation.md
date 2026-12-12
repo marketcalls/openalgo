@@ -90,6 +90,7 @@ The script will interactively prompt you for:
 
 * Your domain name (root domains and subdomains both supported)
 * **Enable Remote MCP?** (y/N) — opt-in to expose `/mcp` and `/oauth/*` for hosted AI clients (Claude.ai, ChatGPT) at the same domain. You can also enable this later from the admin UI
+* **Allow AI clients connected through Remote MCP to place, modify and cancel live orders?** (y/N), asked only when you enable Remote MCP. Defaults to No, which keeps Remote MCP read-only. You can turn order placement on later under Admin > Remote MCP
 
 The installer no longer asks for a broker or broker credentials. A new install leaves broker values empty in `.env`; Broker Configuration supplies the fields and callback address for each enabled broker after app sign-in. An existing `.env` is preserved, including any broker configured there. That broker continues to use its `.env` keys first. See [Broker And System Configuration](../../design/51-broker-system-config/README.md).
 
@@ -167,6 +168,8 @@ You can enable Remote MCP two ways:
 
 1. **At install time** — answer `y` when `install.sh` prompts. The installer sets `MCP_HTTP_ENABLED='True'` and `MCP_PUBLIC_URL='https://yourdomain.com'` in `.env` for you.
 
+   It then asks whether AI clients connected through Remote MCP may place, modify and cancel live orders. The answer defaults to No; only a yes sets `MCP_OAUTH_WRITE_SCOPE_ENABLED='True'`. New connectors wait for your approval either way.
+
 2. **From the admin UI** — visit `https://yourdomain.com/admin/remote-mcp`. The settings card at the top of the page lets you flip Remote MCP on or off, edit the public HTTPS origin, and adjust the OAuth posture toggles. Saving writes the new values to `.env`; a yellow banner then prompts you to restart the service:
 
    ```bash
@@ -180,8 +183,10 @@ You can enable Remote MCP two ways:
 | Toggle | `.env` key | Default |
 |---|---|---|
 | Remote MCP enabled | `MCP_HTTP_ENABLED` | `False` |
-| Auto-approve hosted clients | `MCP_OAUTH_REQUIRE_APPROVAL` | `False` (auto-approve ON) |
-| Allow order placement | `MCP_OAUTH_WRITE_SCOPE_ENABLED` | `True` |
+| Auto-approve hosted clients | `MCP_OAUTH_REQUIRE_APPROVAL` | `True` (auto-approve OFF) |
+| Allow order placement | `MCP_OAUTH_WRITE_SCOPE_ENABLED` | `False` |
+
+A `.env` without these keys behaves as these defaults. Keep auto-approve off: without approval, anyone can register a connector under any name that sends the sign-in to their own site, and one click on **Approve** in a link they send you gives them your account. The admin page shows where each pending connector sends the sign-in, and warns when that is not Claude, ChatGPT, OpenAI or your own computer.
 
 The MCP URL to give your AI client is the same as your dashboard URL with `/mcp` appended — e.g. `https://yourdomain.com/mcp`. The admin page displays it with a copy button when MCP is configured.
 

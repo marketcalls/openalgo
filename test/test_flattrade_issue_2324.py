@@ -213,6 +213,99 @@ class TestEveryFailedAttemptSchedulesTheNext:
         assert _pending(adapter) is None
 
 
+class _CallbackClient(_Client):
+    """Connects, and keeps its error and close callbacks as FlattradeWebSocket does."""
+
+    def __init__(self, on_error=None, on_close=None, **_callbacks):
+        super().__init__(connects=True)
+        self.on_error = on_error
+        self.on_close = on_close
+
+
+class TestAReplacedClientLeavesTheNewFeedAlone:
+    def test_an_attempt_a_newer_one_replaced_schedules_nothing(self, adapter, module, monkeypatch):
+        """The retry timer fires while this attempt's connect is still waiting:
+        the newer attempt stops this client and connects. The older attempt
+        must not leave a timer that later tears that connection down."""
+        built = []
+
+        class _ReplacedWhileWaiting(_Client):
+            def connect(self):
+                adapter._attempt_reconnection()
+                return False
+
+        def make_client(**_kw):
+            client = _Client(connects=True) if built else _ReplacedWhileWaiting()
+            built.append(client)
+            return client
+
+        monkeypatch.setattr(module, "get_auth_token", lambda *a, **k: "fresh")
+        monkeypatch.setattr(module, "FlattradeWebSocket", make_client)
+
+        adapter._attempt_reconnection()
+
+        assert adapter.ws_client is built[1]
+        assert adapter.connected
+        assert _pending(adapter) is None, "the replaced attempt left a reconnect pending"
+
+    def test_callbacks_from_a_replaced_client_schedule_nothing(self, adapter, module, monkeypatch):
+        built = []
+
+        def make_client(**callbacks):
+            built.append(_CallbackClient(**callbacks))
+            return built[-1]
+
+        monkeypatch.setattr(module, "get_auth_token", lambda *a, **k: "fresh")
+        monkeypatch.setattr(module, "FlattradeWebSocket", make_client)
+        adapter._attempt_reconnection()
+        adapter._attempt_reconnection()
+        replaced, current = built
+
+        replaced.on_error(None, ConnectionResetError("connection reset"))
+        replaced.on_close(None, 1000, "goodbye")
+
+        assert adapter.ws_client is current
+        assert adapter.connected
+        assert _pending(adapter) is None, "a replaced client's close scheduled a reconnect"
+
+    def test_replacing_a_live_client_marks_the_feed_disconnected(
+        self, adapter, module, monkeypatch
+    ):
+        """The replaced client's close is ignored, so the reconnect itself must
+        stop reporting the feed connected while the new client is not up."""
+
+        built = []
+
+        def make_client(**callbacks):
+            built.append(_Client(connects=False) if built else _CallbackClient(**callbacks))
+            return built[-1]
+
+        monkeypatch.setattr(module, "get_auth_token", lambda *a, **k: "fresh")
+        monkeypatch.setattr(module, "FlattradeWebSocket", make_client)
+        adapter._attempt_reconnection()
+        assert adapter.connected
+
+        adapter._attempt_reconnection()
+
+        assert not adapter.connected
+
+    def test_the_current_clients_close_still_reconnects(self, adapter, module, monkeypatch):
+        built = []
+
+        def make_client(**callbacks):
+            built.append(_CallbackClient(**callbacks))
+            return built[-1]
+
+        monkeypatch.setattr(module, "get_auth_token", lambda *a, **k: "fresh")
+        monkeypatch.setattr(module, "FlattradeWebSocket", make_client)
+        adapter._attempt_reconnection()
+
+        built[0].on_close(None, 1006, "connection dropped")
+
+        assert not adapter.connected
+        assert _pending(adapter) is not None
+
+
 class TestAuthFailuresStillGiveUp:
     def test_a_rejected_token_stops_after_its_budget(self, adapter):
         """A dead token must not be retried against the broker all day."""

@@ -11,7 +11,7 @@ import {
   ScrollText,
   Square,
 } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { pythonStrategyApi } from '@/api/python-strategy'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -51,30 +51,39 @@ export default function EditPythonStrategy() {
     codeRef.current = code
   }, [code])
 
-  const fetchData = async () => {
-    if (!strategyId) return
-    try {
-      setLoading(true)
-      const [strategyData, contentData] = await Promise.all([
-        pythonStrategyApi.getStrategy(strategyId),
-        pythonStrategyApi.getStrategyContent(strategyId),
-      ])
-      setStrategy(strategyData)
-      setContent(contentData)
-      setCode(contentData.content || '')
-      setOriginalCode(contentData.content || '')
-    } catch (_error) {
-      showToast.error('Failed to load strategy', 'pythonStrategy')
-      navigate('/python')
-    } finally {
-      setLoading(false)
-    }
-  }
+  const loadFailed = useEffectEvent(() => {
+    showToast.error('Failed to load strategy', 'pythonStrategy')
+    navigate('/python')
+  })
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: one-time fetch on mount; fetchData should not re-run on every render
+  // Load the strategy this page is for, again if the address moves to another
+  // one. A reply for a strategy no longer shown is dropped: it would otherwise
+  // put one strategy's code in the editor whose Save writes to another.
   useEffect(() => {
-    fetchData()
-  }, [])
+    if (!strategyId) return
+    let cancelled = false
+    setLoading(true)
+    Promise.all([
+      pythonStrategyApi.getStrategy(strategyId),
+      pythonStrategyApi.getStrategyContent(strategyId),
+    ])
+      .then(([strategyData, contentData]) => {
+        if (cancelled) return
+        setStrategy(strategyData)
+        setContent(contentData)
+        setCode(contentData.content || '')
+        setOriginalCode(contentData.content || '')
+      })
+      .catch(() => {
+        if (!cancelled) loadFailed()
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [strategyId])
 
   const handleSave = useCallback(async () => {
     // Use ref to get the latest code value (important for keyboard shortcuts)
@@ -100,26 +109,27 @@ export default function EditPythonStrategy() {
     }
   }, [strategyId, originalCode, isRunning])
 
-  // Keyboard shortcuts
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 's') {
-        e.preventDefault()
-        // handleSave uses codeRef internally to get the latest code
-        handleSave()
-      }
-      if (e.key === 'F11') {
-        e.preventDefault()
-        setIsFullscreen((prev) => !prev)
-      }
-      if (e.key === 'Escape' && isFullscreen) {
-        setIsFullscreen(false)
-      }
+  // Keyboard shortcuts. Read the latest save and fullscreen state when a key
+  // is pressed, so the listener is attached once rather than on every change.
+  const handleKeyDown = useEffectEvent((e: KeyboardEvent) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+      e.preventDefault()
+      // handleSave uses codeRef internally to get the latest code
+      handleSave()
     }
-
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [handleSave, isFullscreen])
+    if (e.key === 'F11') {
+      e.preventDefault()
+      setIsFullscreen((prev) => !prev)
+    }
+    if (e.key === 'Escape' && isFullscreen) {
+      setIsFullscreen(false)
+    }
+  })
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => handleKeyDown(e)
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
 
   const handleReset = () => {
     setCode(originalCode)

@@ -40,16 +40,16 @@ The shared HTTP transport retries a broken read once for eligible network/protoc
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │  Step 1: Order Routing Check                                         │    │
 │  │                                                                      │    │
-│  │  should_route_to_pending(api_key, 'placeorder')                     │    │
+│  │  hold_for_approval(api_key, order_data, 'placeorder')                │    │
 │  │         │                                                            │    │
-│  │    ┌────┴────┐                                                       │    │
-│  │    │         │                                                       │    │
-│  │  semi_auto  auto                                                     │    │
-│  │    │         │                                                       │    │
-│  │    ▼         ▼                                                       │    │
-│  │  Queue to  Continue                                                  │    │
-│  │  Action    with flow                                                 │    │
-│  │  Center                                                              │    │
+│  │    ┌────┴─────────────┬──────────────┐                               │    │
+│  │    │                  │              │                               │    │
+│  │  semi_auto          auto          unknown                            │    │
+│  │    │                  │              │                               │    │
+│  │    ▼                  ▼              ▼                               │    │
+│  │  Queue to           Continue      Refuse (503),                      │    │
+│  │  Action             with flow     nothing sent                       │    │
+│  │  Center                           or queued                          │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
 │                                                                              │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
@@ -261,6 +261,23 @@ Request → Validate → Queue to Action Center → Await Approval
 
 Orders require manual approval before execution.
 
+### Order Mode Unknown
+
+```
+Request → Read order mode fails → Refuse (503) → nothing sent, nothing queued
+```
+
+The mode is unknown when the database read fails, when the account has no API
+key row, or when the row holds neither `auto` nor `semi_auto`. The trader may
+have asked to approve every order, so the request is refused with "OpenAlgo
+could not read whether this account needs your approval for orders, so nothing
+was sent. Try again in a moment." An unknown mode is never cached: the next
+request reads it again. `hold_for_approval` also serves smart, basket, split,
+options, multi-leg options and GTT placement; modify, cancel, cancel all, close
+position, modify GTT, cancel GTT and the analyzer toggle use
+`refuse_unless_auto`, which refuses them in Semi-Auto mode (403) and when the
+mode is unknown (503). See the [Action Center design](../42-action-center/README.md).
+
 ## Analyzer Mode (Sandbox)
 
 When `analyze_mode = True`:
@@ -317,6 +334,7 @@ def place_order_api(data, auth):
 | Missing field | 400 | `{"status": "error", "message": "Missing mandatory field(s): symbol"}` |
 | Invalid exchange | 400 | `{"status": "error", "message": "Invalid exchange"}` |
 | Invalid API key | 403 | `{"status": "error", "message": "Invalid openalgo apikey"}` |
+| Order mode unknown | 503 | `{"status": "error", "message": "OpenAlgo could not read whether this account needs your approval for orders, so nothing was sent. Try again in a moment."}` |
 | Broker not found | 404 | `{"status": "error", "message": "Broker module not found"}` |
 | Broker API error | 500 | `{"status": "error", "message": "Failed to place order"}` |
 | Rate limit | 429 | Rate limiter response |
@@ -398,7 +416,7 @@ See [53-event-bus](../53-event-bus/README.md) for full architecture details.
 |------|---------|
 | `restx_api/place_order.py` | REST endpoint |
 | `services/place_order_service.py` | Core logic |
-| `services/order_router_service.py` | Semi-auto routing |
+| `services/order_router_service.py` | Order mode: queue in Semi-Auto, refuse when unknown, send in Auto |
 | `services/sandbox_service.py` | Analyzer mode |
 | `database/auth_db.py` | Authentication |
 | `broker/{name}/api/order_api.py` | Broker implementation |

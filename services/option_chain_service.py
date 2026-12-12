@@ -67,6 +67,7 @@ from services.option_symbol_service import (
     parse_underlying_symbol,
     resolve_underlying_quote,
 )
+from services.parity_forward import UNDERLYING, checked_forward
 from services.quotes_service import get_multiquotes, get_quotes, import_broker_module
 from utils.constants import CRYPTO_EXCHANGES, INSTRUMENT_PERPFUT
 from utils.logging import get_logger
@@ -234,9 +235,12 @@ def get_option_symbols_for_chain(
     return chain_symbols
 
 
-def _forward_from_chain(
-    chain: list[dict[str, Any]], atm_strike: float, underlying_ltp: float
-) -> float:
+def _checked_forward_from_chain(
+    chain: list[dict[str, Any]],
+    atm_strike: float,
+    underlying_ltp: float,
+    expiry_dt: datetime | None = None,
+) -> tuple[float, str]:
     """
     Derive the forward price from the chain's own ATM legs via put-call parity.
 
@@ -245,29 +249,41 @@ def _forward_from_chain(
     delta. The ATM call and put are already in hand, so F = K + (C - P) costs
     nothing extra.
 
-    Falls back to the underlying LTP when the ATM legs have no usable quotes.
+    Every Greek in the chain is priced off this one number, so the ATM pair is
+    checked before it is used, and replaced only when the strikes around it
+    show it is wrong: see checked_forward.
 
     Args:
         chain: Assembled chain rows
         atm_strike: ATM strike
         underlying_ltp: Underlying spot or near-month future price
+        expiry_dt: Expiry instant, for the carry a far expiry honestly holds;
+            None allows none
 
     Returns:
-        Forward price to use for the whole chain
+        (forward price for the whole chain, where it came from). The source is
+        "underlying" when the ATM legs have no usable quotes and the strikes
+        around them give no forward the underlying vouches for.
     """
-    for row in chain:
-        if row.get("strike") != atm_strike:
-            continue
-        ce = row.get("ce") or {}
-        pe = row.get("pe") or {}
-        ce_ltp = ce.get("ltp") or 0
-        pe_ltp = pe.get("ltp") or 0
-        if ce_ltp > 0 and pe_ltp > 0:
-            return round(atm_strike + ce_ltp - pe_ltp, 4)
-        break
+    years_to_expiry = calculate_time_to_expiry(expiry_dt)[0] if expiry_dt is not None else 0.0
+    checked = checked_forward(chain, atm_strike, underlying_ltp, years_to_expiry)
+    if checked is None:
+        logger.info(
+            "ATM legs unpriced and no forward from the strikes around them; "
+            "falling back to underlying LTP as the forward"
+        )
+        return underlying_ltp, UNDERLYING
+    return round(checked.price, 4), checked.source
 
-    logger.info("ATM legs unpriced; falling back to underlying LTP as the forward")
-    return underlying_ltp
+
+def _forward_from_chain(
+    chain: list[dict[str, Any]],
+    atm_strike: float,
+    underlying_ltp: float,
+    expiry_dt: datetime | None = None,
+) -> float:
+    """The forward price of _checked_forward_from_chain, for callers with no use for its source."""
+    return _checked_forward_from_chain(chain, atm_strike, underlying_ltp, expiry_dt)[0]
 
 
 def _attach_chain_greeks(
@@ -713,6 +729,7 @@ def get_option_chain(
         expiry_dt = None
         expiry_ts = None
         forward_price = None
+        forward_source = None
         try:
             expiry_dt = get_expiry_datetime(final_expiry, options_exchange)
             expiry_ts = int(expiry_dt.timestamp())
@@ -720,7 +737,9 @@ def get_option_chain(
             logger.warning(f"Could not derive expiry timestamp from {final_expiry}")
 
         if with_quotes and with_greeks:
-            forward_price = _forward_from_chain(chain, atm_strike, underlying_ltp)
+            forward_price, forward_source = _checked_forward_from_chain(
+                chain, atm_strike, underlying_ltp, expiry_dt
+            )
             _attach_chain_greeks(chain, expiry_dt, forward_price, interest_rate)
 
         return (
@@ -740,6 +759,7 @@ def get_option_chain(
                 "quotes_included": with_quotes,
                 "greeks_included": bool(with_quotes and with_greeks),
                 "forward_price": forward_price,
+                "forward_source": forward_source,
                 "chain": chain,
             },
             200,

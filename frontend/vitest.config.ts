@@ -32,6 +32,11 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
+      '@openuidev/devtools': path.resolve(__dirname, './src/lib/agent/openuiDevtoolsStub.ts'),
+      'lucide-react/dynamicIconImports.mjs': path.resolve(
+        __dirname,
+        './src/lib/agent/viewIcons.ts'
+      ),
     },
   },
 })

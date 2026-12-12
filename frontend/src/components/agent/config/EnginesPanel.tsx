@@ -1,0 +1,431 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useId, useState } from 'react'
+import {
+  type EngineCommandShell,
+  type EngineModelList,
+  type EngineRunAs,
+  type EngineSnapshot,
+  engineErrorMessage,
+  engineQueryKeys,
+  getEngines,
+  refreshEngines,
+} from '@/api/agentEngines'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
+import { CopyButton } from './CopyButton'
+import { EngineChats } from './EngineChats'
+import { EngineDeviceSignIn } from './EngineDeviceSignIn'
+import { EnginePathOverride } from './EnginePathOverride'
+import { type EngineRowState, engineRowState } from './engineRowState'
+import { SettingsFold, SettingsItem } from './SettingsList'
+import { engineStatus } from './settingsStatus'
+
+function signedInText(engine: EngineSnapshot): string {
+  if (engine.signed_in === true) {
+    const how = engine.sign_in_method === 'api_key' ? 'Yes, with an API key' : 'Yes'
+    return engine.account ? `${how}, as ${engine.account}` : how
+  }
+  if (engine.signed_in === false) return 'No'
+  return 'Unknown'
+}
+
+function onApiKey(engine: EngineSnapshot): boolean {
+  return engine.signed_in === true && engine.sign_in_method === 'api_key'
+}
+
+function ApiKeyNote({ engine }: { engine: EngineSnapshot }) {
+  if (!onApiKey(engine)) return null
+  const next =
+    engine.sign_in_kind === 'device'
+      ? ' Choose Sign in again to replace it with a subscription sign-in.'
+      : ' Run the sign-in command below to replace it with a subscription sign-in.'
+  return (
+    <p className="text-sm text-muted-foreground">
+      {engine.title} is signed in with an API key, so whatever it runs is billed to that API
+      account, not to a subscription.{next}
+    </p>
+  )
+}
+
+function httpsUrl(value: string | null): string | null {
+  if (!value) return null
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' && !url.username && !url.password ? url.href : null
+  } catch {
+    return null
+  }
+}
+
+function CommandLine({ command }: { command: string }) {
+  return (
+    <div className="flex flex-wrap items-start gap-2">
+      <code className="block min-w-0 flex-1 rounded-md border border-border bg-muted px-3 py-2 font-mono text-xs break-all">
+        {command}
+      </code>
+      <CopyButton text={command} label="Copy command" />
+    </div>
+  )
+}
+
+interface RescanProps {
+  onRescan: () => void
+  rescanBusy: boolean
+  commandShell: EngineCommandShell
+}
+
+type RescanButtonProps = Pick<RescanProps, 'onRescan' | 'rescanBusy'>
+
+function whereToRun(shell: EngineCommandShell): string {
+  return shell === 'powershell' ? 'in PowerShell' : 'in a terminal'
+}
+
+function CheckAgain({ onRescan, rescanBusy }: RescanButtonProps) {
+  return (
+    <Button type="button" size="sm" variant="outline" disabled={rescanBusy} onClick={onRescan}>
+      {rescanBusy ? 'Checking' : 'Check again'}
+    </Button>
+  )
+}
+
+function InstallHelp({ engine }: { engine: EngineSnapshot }) {
+  const docs = httpsUrl(engine.docs_url)
+  return (
+    <>
+      {engine.install_command ? <CommandLine command={engine.install_command} /> : null}
+      {docs ? (
+        <p className="text-xs">
+          <a
+            href={docs}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline underline-offset-4"
+          >
+            {engine.title} install instructions
+          </a>
+        </p>
+      ) : null}
+    </>
+  )
+}
+
+function Facts({ engine }: { engine: EngineSnapshot }) {
+  return (
+    <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-3">
+      <div className="min-w-0">
+        <dt className="text-xs text-muted-foreground">Version</dt>
+        <dd className="text-xs">{engine.version ?? 'Unknown'}</dd>
+      </div>
+      <div className="min-w-0">
+        <dt className="text-xs text-muted-foreground">
+          {engine.cli_path ? 'Program (your setting)' : 'Program'}
+        </dt>
+        <dd className="font-mono text-xs break-all">{engine.path ?? 'Unknown'}</dd>
+      </div>
+      <div className="min-w-0">
+        <dt className="text-xs text-muted-foreground">Signed in</dt>
+        <dd className="text-xs break-all">{signedInText(engine)}</dd>
+      </div>
+    </dl>
+  )
+}
+
+function modelSourceText(engine: EngineSnapshot, models: EngineModelList): string {
+  if (models.source === 'cli') {
+    return `As ${engine.title} listed them for the account it is signed in to.`
+  }
+  return `OpenAlgo's list: ${engine.title} has no command that lists its models, so your account may not offer every one.`
+}
+
+function EngineModels({ engine }: { engine: EngineSnapshot }) {
+  const labelId = useId()
+  const models = engine.models
+  if (!models && !engine.models_note) return null
+  return (
+    <div className="space-y-1.5">
+      <p id={labelId} className="text-xs text-muted-foreground">
+        Models
+      </p>
+      {models ? (
+        <>
+          <ul aria-labelledby={labelId} className="flex flex-wrap gap-1.5">
+            {models.options.map((model) => (
+              <li key={model.id}>
+                <Badge variant="outline" title={model.id}>
+                  {model.id === models.default ? `${model.label} (default)` : model.label}
+                </Badge>
+              </li>
+            ))}
+          </ul>
+          <p className="text-xs text-muted-foreground">{modelSourceText(engine, models)}</p>
+        </>
+      ) : (
+        <p className="text-sm text-muted-foreground">{engine.models_note}</p>
+      )}
+    </div>
+  )
+}
+
+function TerminalSignIn({
+  engine,
+  onRescan,
+  rescanBusy,
+  commandShell,
+}: { engine: EngineSnapshot } & RescanProps) {
+  if ((engine.signed_in === true && !onApiKey(engine)) || !engine.sign_in_command) return null
+  return (
+    <div className="space-y-2">
+      <p className="text-sm text-muted-foreground">
+        Sign in to {engine.title} yourself, {whereToRun(commandShell)} on the machine running
+        OpenAlgo, then check again. OpenAlgo never signs in to {engine.title} for you.
+      </p>
+      <CommandLine command={engine.sign_in_command} />
+      <CheckAgain onRescan={onRescan} rescanBusy={rescanBusy} />
+    </div>
+  )
+}
+
+function Reason({ text }: { text: string | undefined }) {
+  return text ? <p className="text-sm text-muted-foreground">{text}</p> : null
+}
+
+function NotInstalled({
+  engine,
+  onRescan,
+  rescanBusy,
+  commandShell,
+}: { engine: EngineSnapshot } & RescanProps) {
+  return (
+    <div className="space-y-2">
+      <p className="text-sm text-muted-foreground">
+        {engine.title} is not installed on the machine running OpenAlgo, and OpenAlgo never installs
+        it for you. Run the vendor's command {whereToRun(commandShell)} on that machine, then check
+        again.
+      </p>
+      <InstallHelp engine={engine} />
+      <CheckAgain onRescan={onRescan} rescanBusy={rescanBusy} />
+    </div>
+  )
+}
+
+function NeedsAttention({
+  engine,
+  onRescan,
+  rescanBusy,
+}: { engine: EngineSnapshot } & RescanButtonProps) {
+  const fallback = engine.needs_update
+    ? `Update ${engine.title} on the machine running OpenAlgo.`
+    : `${engine.title} was found but did not answer when asked for its version.`
+  return (
+    <div className="space-y-2">
+      <p className="text-sm text-destructive">{engine.reason?.trim() || fallback}</p>
+      {engine.needs_update ? <InstallHelp engine={engine} /> : null}
+      <CheckAgain onRescan={onRescan} rescanBusy={rescanBusy} />
+    </div>
+  )
+}
+
+interface RowProps extends RescanProps {
+  engine: EngineSnapshot
+}
+
+function RowBody({
+  state,
+  engine,
+  onRescan,
+  rescanBusy,
+  commandShell,
+}: { state: EngineRowState } & RowProps) {
+  switch (state) {
+    case 'loading':
+      return (
+        <>
+          <p className="text-sm text-muted-foreground">
+            Checking whether {engine.title} is installed on the machine running OpenAlgo.
+          </p>
+          <EngineChats engine={engine} state={state} />
+        </>
+      )
+    case 'unavailable':
+      return (
+        <>
+          <p className="text-sm text-muted-foreground">
+            {engine.unavailable_reason?.trim() ||
+              `${engine.title} is not available on this server.`}
+          </p>
+          <EngineChats engine={engine} state={state} />
+        </>
+      )
+    case 'not_installed':
+      return (
+        <>
+          <NotInstalled
+            engine={engine}
+            onRescan={onRescan}
+            rescanBusy={rescanBusy}
+            commandShell={commandShell}
+          />
+          <Reason text={engine.reason?.trim()} />
+          <EngineChats engine={engine} state={state} />
+          <EnginePathOverride engine={engine} />
+        </>
+      )
+    case 'error':
+      return (
+        <>
+          <Facts engine={engine} />
+          <EngineModels engine={engine} />
+          <NeedsAttention engine={engine} onRescan={onRescan} rescanBusy={rescanBusy} />
+          <EngineChats engine={engine} state={state} />
+          <EnginePathOverride engine={engine} />
+        </>
+      )
+    default:
+      return (
+        <>
+          <Facts engine={engine} />
+          <EngineModels engine={engine} />
+          <Reason text={engine.reason?.trim()} />
+          <ApiKeyNote engine={engine} />
+          {engine.sign_in_kind === 'device' ? (
+            <EngineDeviceSignIn engine={engine} />
+          ) : (
+            <TerminalSignIn
+              engine={engine}
+              onRescan={onRescan}
+              rescanBusy={rescanBusy}
+              commandShell={commandShell}
+            />
+          )}
+          <EngineChats engine={engine} state={state} />
+          <EnginePathOverride engine={engine} />
+        </>
+      )
+  }
+}
+
+function RunAsNote({ runAs }: { runAs: EngineRunAs }) {
+  return (
+    <p className="text-sm text-muted-foreground">
+      OpenAlgo runs as the user <span className="font-mono">{runAs.user}</span> on this machine,
+      with its home folder at <span className="font-mono break-all">{runAs.home}</span>. Run the
+      commands below exactly as shown, so they install and sign in the program for that user.
+    </p>
+  )
+}
+
+function EngineRow({
+  engine,
+  runAs,
+  ...rescan
+}: RowProps & { runAs: EngineRunAs | null | undefined }) {
+  const [open, setOpen] = useState(false)
+  const state = engineRowState(engine)
+  const { status, action } = engineStatus(engine)
+  const commands = state === 'not_installed' || state === 'signed_out'
+  return (
+    <SettingsItem
+      heading
+      title={engine.title}
+      status={status}
+      action={action}
+      open={open}
+      onToggle={() => setOpen(!open)}
+    >
+      {runAs && commands ? <RunAsNote runAs={runAs} /> : null}
+      <RowBody state={state} engine={engine} {...rescan} />
+    </SettingsItem>
+  )
+}
+
+/**
+ * The engines as rows of the AI settings: the programs found on this machine,
+ * then the rest folded under More providers.
+ */
+export function EngineRows() {
+  const queryClient = useQueryClient()
+  const [rescanError, setRescanError] = useState<string | null>(null)
+  const [moreOpen, setMoreOpen] = useState(false)
+
+  const listing = useQuery({
+    queryKey: engineQueryKeys.list(),
+    queryFn: getEngines,
+    retry: false,
+  })
+
+  const rescan = useMutation({
+    mutationFn: refreshEngines,
+    onMutate: () => setRescanError(null),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: engineQueryKeys.list() })
+    },
+    onError: (cause) =>
+      setRescanError(engineErrorMessage(cause, 'OpenAlgo could not start a new check.')),
+  })
+
+  const data = listing.data
+  const refreshing = data?.refreshing === true
+  const engines = data?.engines ?? []
+  const featured = engines.filter((engine) => engineStatus(engine).featured)
+  const more = engines.filter((engine) => !engineStatus(engine).featured)
+  const rowFor = (engine: EngineSnapshot) => (
+    <EngineRow
+      key={engine.kind}
+      engine={engine}
+      runAs={data?.run_as}
+      onRescan={() => rescan.mutate()}
+      rescanBusy={rescan.isPending || refreshing}
+      commandShell={data?.command_shell ?? 'sh'}
+    />
+  )
+
+  return (
+    <>
+      {listing.isLoading || (engines.length === 0 && refreshing) ? (
+        <div className="space-y-2 px-4 py-3" aria-busy="true">
+          <span className="sr-only">Looking for engines on the machine running OpenAlgo</span>
+          <Skeleton className="h-4 w-40" />
+          <Skeleton className="h-4 w-28" />
+        </div>
+      ) : null}
+
+      {listing.isError ? (
+        <div role="alert" className="flex flex-wrap items-center gap-3 px-4 py-3">
+          <p className="min-w-0 flex-1 text-sm text-destructive">
+            {engineErrorMessage(listing.error, 'OpenAlgo could not list the engines.')}
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              void listing.refetch()
+            }}
+          >
+            Try again
+          </Button>
+        </div>
+      ) : null}
+
+      {featured.map(rowFor)}
+
+      {more.length > 0 ? (
+        <SettingsFold
+          title="More providers"
+          value={String(more.length)}
+          open={moreOpen}
+          onToggle={() => setMoreOpen(!moreOpen)}
+        >
+          {more.map(rowFor)}
+        </SettingsFold>
+      ) : null}
+
+      {rescanError ? (
+        <p role="alert" className="px-4 py-3 text-sm text-destructive">
+          {rescanError}
+        </p>
+      ) : null}
+    </>
+  )
+}

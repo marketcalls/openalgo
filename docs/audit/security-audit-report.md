@@ -212,22 +212,22 @@ Multiple API keys were found hardcoded in example files, test files, and API col
 
 **Affected Files and Keys:**
 
-| File | Line | API Key (SHA256 hash format) |
+| File | Line | API key (first 6 characters) |
 |------|------|------------------------------|
-| `test_2340_symbols.py` | 18 | `7653f710c940cdf1d757b5a7d808a60f43bc7e9c0239065435861da2869ec0fc` |
-| `depth_example.py` | 11 | `7653f710c940cdf1d757b5a7d808a60f43bc7e9c0239065435861da2869ec0fc` |
-| `depth_20_example.py` | 18 | `7653f710c940cdf1d757b5a7d808a60f43bc7e9c0239065435861da2869ec0fc` |
-| `depth_50_example.py` | 18 | `7653f710c940cdf1d757b5a7d808a60f43bc7e9c0239065435861da2869ec0fc` |
-| `ltp_example.py` | 11 | `7653f710c940cdf1d757b5a7d808a60f43bc7e9c0239065435861da2869ec0fc` |
-| `quote_example.py` | 11 | `7653f710c940cdf1d757b5a7d808a60f43bc7e9c0239065435861da2869ec0fc` |
-| `expiry_dates.py` | 18 | `7371cc58b9d30204e5fee1d143dc8cd926bcad90c24218201ad81735384d2752` |
-| `heatmap.py` | 9 | `7371cc58b9d30204e5fee1d143dc8cd926bcad90c24218201ad81735384d2752` |
-| `multiquotes_example.py` | 5 | `c32eb9dee6673190bb9dfab5f18ef0a96b0d76ba484cd36bc5ca5f7ebc8745bf` |
-| `flask_optionchain.py` | 8 | `83ad96143dd5081d033abcfd20e9108daee5708fbea404121a762bed1e498dd0` |
-| `optionchain_example.py` | 5 | `83ad96143dd5081d033abcfd20e9108daee5708fbea404121a762bed1e498dd0` |
-| `placing ATM order.py` | 9 | `83ad96143dd5081d033abcfd20e9108daee5708fbea404121a762bed1e498dd0` |
-| `straddle_scheduler.py` | 13 | `83ad96143dd5081d033abcfd20e9108daee5708fbea404121a762bed1e498dd0` |
-| `straddle_with_stops.py` | 13 | `83ad96143dd5081d033abcfd20e9108daee5708fbea404121a762bed1e498dd0` |
+| `test_2340_symbols.py` | 18 | `7653f7...` |
+| `depth_example.py` | 11 | `7653f7...` |
+| `depth_20_example.py` | 18 | `7653f7...` |
+| `depth_50_example.py` | 18 | `7653f7...` |
+| `ltp_example.py` | 11 | `7653f7...` |
+| `quote_example.py` | 11 | `7653f7...` |
+| `expiry_dates.py` | 18 | `7371cc...` |
+| `heatmap.py` | 9 | `7371cc...` |
+| `multiquotes_example.py` | 5 | `c32eb9...` |
+| `flask_optionchain.py` | 8 | `83ad96...` |
+| `optionchain_example.py` | 5 | `83ad96...` |
+| `placing ATM order.py` | 9 | `83ad96...` |
+| `straddle_scheduler.py` | 13 | `83ad96...` |
+| `straddle_with_stops.py` | 13 | `83ad96...` |
 
 ---
 
@@ -237,11 +237,11 @@ Multiple API keys were found hardcoded in example files, test files, and API col
 **Location:** `/openalgo/test/`
 **CVSS Score:** 7.5
 
-| File | Line | API Key |
-|------|------|---------|
-| `test_history_format.py` | 14 | `56c3dc6ba7d9c9df478e4f19ffc5d3e15e1dd91b5aa11e91c910f202c91eff9d` |
-| `ltp_test_report.py` | 259 | `be51d361903e0898eafeee5824b2997430acb34116c5677240e1b97fc9c4d068` |
-| `ltp_example_test_1800 symbols.py` | 120 | `be51d361903e0898eafeee5824b2997430acb34116c5677240e1b97fc9c4d068` |
+| File | Line | API key (first 6 characters) |
+|------|------|------------------------------|
+| `test_history_format.py` | 14 | `56c3dc...` |
+| `ltp_test_report.py` | 259 | `be51d3...` |
+| `ltp_example_test_1800 symbols.py` | 120 | `be51d3...` |
 
 ---
 
@@ -252,8 +252,8 @@ Multiple API keys were found hardcoded in example files, test files, and API col
 **CVSS Score:** 7.5
 
 Multiple API keys embedded in API collection requests:
-- Primary: `a85992a13ab7db424c239c50826116366e9f4fd8c591345a2d23aad01ffa4d00` (18+ locations)
-- Secondary: `38f99d7d226cc0c3baa19dcacf0b1f049d2f68371da1dda2c97b1b63a3a9ca2e`
+- Primary: `a85992...` (18+ locations)
+- Secondary: `38f99d...`
 
 ---
 
@@ -271,7 +271,7 @@ Multiple API keys embedded in API collection requests:
 **Code Changes:**
 ```python
 # Before (VULNERABLE)
-API_KEY = "7653f710c940cdf1d757b5a7d808a60f43bc7e9c0239065435861da2869ec0fc"
+API_KEY = "7653f7..."
 
 # After (SECURE)
 import os

@@ -109,17 +109,22 @@ class TestTheBytesDecideWhatAFileIs:
         parsed = attachments.parse_attachments([attach(TEXT, name="positions.csv")])
         assert (parsed[0].kind, parsed[0].mime) == ("text", attachments.MIME_TEXT)
 
-    def test_a_pdf_is_refused_on_its_signature_and_told_what_it_is(self):
-        # A PDF header is plain ASCII, so the text sniff alone would accept a
-        # short one and hand the model a version string as though it were the
-        # document. The signature check comes first and the message is useful.
-        message = refusal([attach(PDF, name="statement.pdf", mime="application/pdf")])
-        assert "is a PDF, which is not supported" in message
+    def test_a_pdf_is_known_by_its_signature_and_never_read_as_text(self):
+        parsed = attachments.parse_attachments(
+            [attach(PDF, name="statement.pdf", mime="application/pdf")]
+        )
+
+        assert (parsed[0].kind, parsed[0].mime, parsed[0].text) == (
+            "pdf",
+            attachments.MIME_PDF,
+            "",
+        )
+        assert parsed[0].data == PDF
 
     @pytest.mark.parametrize(
         ("data", "described"),
         [
-            (b"PK\x03\x04" + b"0" * 40, "a zip or Office document"),
+            (b"Rar!\x1a\x07" + b"0" * 40, "a RAR archive"),
             (b"\x1f\x8b" + b"0" * 40, "a gzip archive"),
             (b"MZ" + b"0" * 40, "an executable"),
         ],
@@ -583,11 +588,19 @@ class TestTheSwitchSurvivesAPausedRun:
 
     def test_it_is_recovered_by_the_resume_route(self):
         row = {"notices": agent_bp._run_options_notice("high", ["NIFTY D"], False)}
-        assert agent_bp._run_options_of(row) == ("high", ["NIFTY D"], False)
+        assert agent_bp._run_options_of(row) == agent_bp._RunOptions("high", ("NIFTY D",), False)
 
     def test_a_row_written_before_the_switch_existed_still_means_on(self):
-        assert agent_bp._run_options_of({}) == (None, [], True)
-        assert agent_bp._run_options_of({"notices": [{"type": "run_options"}]}) == (None, [], True)
+        assert agent_bp._run_options_of({}) == agent_bp._RunOptions()
+        assert agent_bp._run_options_of({"notices": [{"type": "run_options"}]}) == (
+            agent_bp._RunOptions()
+        )
+
+    def test_a_paper_turn_is_recovered_as_paper_and_a_live_one_is_not_stored(self):
+        paper = agent_bp._run_options_notice(None, [], True, paper=True)
+        assert paper == [{"type": agent_bp.RUN_OPTIONS_NOTICE, "paper": True}]
+        assert agent_bp._run_options_of({"notices": paper}).paper is True
+        assert agent_bp._run_options_notice(None, [], True, paper=False) is None
 
     def test_approving_an_order_cannot_hand_back_a_tool_the_question_withheld(self):
         # The resume route takes the narrower of the stored switch and the

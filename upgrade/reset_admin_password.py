@@ -29,9 +29,19 @@ Fernet-encrypted under the same pepper and cannot be recovered by re-hashing.
 The script detects that case, says so plainly, and tells you what to redo. It
 never silently papers over it.
 
+It also signs out every device
+------------------------------
+Every device signed in to OpenAlgo (the mobile and TV apps) is signed out, as a
+password change or reset on the web does, and must sign in again. This is
+written straight to the database: the script runs outside OpenAlgo, so it can
+reach neither its cache nor its WebSocket proxy (docs/prd/device-auth.md,
+"Revocation", M-6). A failure there is reported and does not undo the reset.
+
 Stop OpenAlgo before running this -- a live process caches the user row for 30
 seconds (``username_cache`` in database/user_db.py) and will keep accepting the
-old password until that expires.
+old password until that expires. It caches signed-in devices for 30 seconds
+too, so a running OpenAlgo goes on answering a device for up to 30 seconds
+after this signs it out.
 """
 
 import argparse
@@ -39,6 +49,7 @@ import getpass
 import os
 import sqlite3
 import sys
+from datetime import UTC, datetime
 
 from dotenv import load_dotenv
 
@@ -47,15 +58,25 @@ ENV_PATH = os.path.join(PROJECT_ROOT, ".env")
 
 sys.path.insert(0, PROJECT_ROOT)
 
-if not os.path.exists(ENV_PATH):
-    print(f"ERROR: no .env found at {ENV_PATH}")
-    sys.exit(1)
 
-load_dotenv(ENV_PATH, override=True)
+def load_environment() -> bool:
+    """Load ``.env`` and work from the project root, as app.py does.
 
-# Relative DATABASE_URL must resolve against the project root, exactly as it
-# does when app.py is started correctly.
-os.chdir(PROJECT_ROOT)
+    Done when the script is run, not when it is imported (the tests import it).
+
+    Returns:
+        False when there is no ``.env``.
+    """
+    if not os.path.exists(ENV_PATH):
+        print(f"ERROR: no .env found at {ENV_PATH}")
+        return False
+
+    load_dotenv(ENV_PATH, override=True)
+
+    # Relative DATABASE_URL must resolve against the project root, exactly as it
+    # does when app.py is started correctly.
+    os.chdir(PROJECT_ROOT)
+    return True
 
 
 def resolve_main_db() -> str | None:
@@ -101,6 +122,62 @@ def check_credential_health(db_path: str, username: str) -> bool:
         return True
     except (InvalidToken, AttributeError, ValueError):
         return False
+
+
+def sign_out_every_device() -> int:
+    """Sign every device out, written straight to the database.
+
+    Every device grant and every refresh token not already revoked is revoked,
+    the grants with ``password_changed`` (what the web's password change
+    writes, and what Connected devices shows). Every sign-in request not
+    collected yet, approved or still waiting, is refused too, first, so none
+    becomes a device after the reset: an approval landing meanwhile finds its
+    request gone. No cache is cleared and no WebSocket proxy is told: this
+    runs outside OpenAlgo.
+
+    Returns:
+        How many devices were signed out; 0 on an install without the device
+        tables.
+    """
+    from sqlalchemy import func, inspect
+
+    from database import device_auth_db as devices
+
+    if not inspect(devices.engine).has_table(devices.DeviceGrant.__tablename__):
+        return 0
+    now = datetime.now(UTC).replace(tzinfo=None)  # naive UTC, as the tables store it
+    grant, token = devices.DeviceGrant, devices.DeviceRefreshToken
+    request = devices.DeviceAuthorization
+    session = devices.db_session
+    try:
+        session.query(request).filter(
+            request.status.in_((devices.STATUS_PENDING, devices.STATUS_APPROVED))
+        ).update(
+            {
+                "status": devices.STATUS_DENIED,
+                "deny_reason": "password_changed",
+                "decided_at": func.coalesce(request.decided_at, now),
+            },
+            synchronize_session=False,
+        )
+        signed_out = (
+            session.query(grant)
+            .filter(grant.revoked_at.is_(None))
+            .update(
+                {"revoked_at": now, "revoke_reason": "password_changed"},
+                synchronize_session=False,
+            )
+        )
+        session.query(token).filter(token.revoked_at.is_(None)).update(
+            {"revoked_at": now, "revoke_reason": "grant_revoked"}, synchronize_session=False
+        )
+        session.commit()
+        return signed_out
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.remove()
 
 
 def main() -> int:
@@ -221,8 +298,24 @@ def main() -> int:
         user.set_password(password)
         db_session.commit()
 
+        # After the password is stored, and never undoing it.
+        device_error = None
+        try:
+            signed_out = sign_out_every_device()
+        except Exception as e:
+            signed_out, device_error = 0, e
+
         print()
         print("  Password updated.")
+        if signed_out:
+            plural = "" if signed_out == 1 else "s"
+            print(f"  Signed out {signed_out} device{plural} (the OpenAlgo mobile and TV apps).")
+            print("  Sign each one in again from its app.")
+        if device_error is not None:
+            print()
+            print("  WARNING: the devices signed in to OpenAlgo (the mobile and TV apps)")
+            print(f"  could not be signed out: {device_error}")
+            print("  After you log in, open Connected devices and sign them out there.")
         print()
         print("  Next steps:")
         print(f"    1. Restart OpenAlgo, then log in as '{user.username}'.")
@@ -247,4 +340,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    if not load_environment():
+        sys.exit(1)
     sys.exit(main())

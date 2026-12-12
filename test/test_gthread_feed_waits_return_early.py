@@ -405,12 +405,42 @@ def _nubra(monkeypatch, socket):
     return broker
 
 
+class _NubraBookOnReads(_NubraSocket):
+    """Each read of the book answers with the next of ``books``, the last for good:
+    the book advances with the reads, not on a timer."""
+
+    def __init__(self, books):
+        super().__init__()
+        self.books = list(books)
+
+    def get_market_depth(self, ref_id):
+        return self.books.pop(0) if len(self.books) > 1 else self.books[0]
+
+
+def _record_waits(monkeypatch):
+    ended = []
+    wait = nubra._wait_for_feed
+
+    def recorded(ready, seconds):
+        ended.append(wait(ready, seconds))
+        return ended[-1]
+
+    monkeypatch.setattr(nubra, "_wait_for_feed", recorded)
+    return ended
+
+
 def test_nubra_depth_answers_once_the_book_and_open_interest_are_in(monkeypatch):
-    socket = _NubraSocket(delay=0.05)
-    socket.depth_packets[2885] = [_nubra_book(), {"oi": 4500}]
+    """The complete book is the third read, two polls into the first step. The
+    step's half second is lifted to five, so only a runner that takes that long
+    for two 50 ms polls could end the wait on its deadline."""
+    socket = _NubraBookOnReads([None, _nubra_book(), {**_nubra_book(), "oi": 4500}])
     broker = _nubra(monkeypatch, socket)
-    depth, elapsed = timed(lambda: broker._get_depth_via_websocket("NIFTY26SEP25000CE", "NFO"))
-    assert elapsed < 0.4, f"waited {elapsed:.2f}s"
+    monkeypatch.setattr(nubra, "_DEPTH_STEP_SECONDS", 5.0)
+    ended = _record_waits(monkeypatch)
+
+    depth = broker._get_depth_via_websocket("NIFTY26SEP25000CE", "NFO")
+
+    assert ended == [True], "the wait ran out instead of ending on the complete book"
     assert depth["oi"] == 4500 and depth["bids"][4]["price"] == 496.25
 
 

@@ -12,6 +12,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AgentModel } from '@/api/agent'
+import type { EngineSnapshot } from '@/api/agentEngines'
+import { claudeSnapshot, engineModelRow, listing } from '@/test/engineFixtures'
 import { render, screen } from '@/test/test-utils'
 import AgentIndex from './AgentIndex'
 
@@ -19,6 +22,11 @@ import AgentIndex from './AgentIndex'
 let configured = false
 /** Whether the status route answers at all. */
 let reachable = true
+/** Whether the server removed a sign-in made before Sign in with ChatGPT. */
+let oldSignInRemoved = false
+/** The model rows and engines the instance lists. */
+let models: AgentModel[] = []
+let engines: EngineSnapshot[] = []
 
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
@@ -26,8 +34,25 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     if (!reachable) throw new Error('network')
     return { configured, default_model_id: configured ? 1 : null, model_count: configured ? 1 : 0 }
   },
-  listModels: async () => [],
+  listModels: async () => models,
   listConversations: async () => [],
+  listBots: async () => ({ bots: [], builtin: { id: null, name: 'OpenAlgo' }, toolkits: [] }),
+  getChatGptStatus: async () => ({
+    authorised: false,
+    email: null,
+    fingerprint: '',
+    plan_usage_allowed: false,
+    transferred: false,
+    account_saved: false,
+    direct_sign_in: false,
+    old_sign_in_removed: oldSignInRemoved,
+    login: { state: 'idle', flow_id: null, expires_at: null, message: '' },
+  }),
+}))
+
+vi.mock('@/api/agentEngines', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/agentEngines')>()),
+  getEngines: async () => listing(engines),
 }))
 
 // The page renders the app navbar, which is not what any of this is about.
@@ -43,6 +68,9 @@ function wrap(node: ReactElement) {
 beforeEach(() => {
   configured = false
   reachable = true
+  oldSignInRemoved = false
+  models = []
+  engines = []
 })
 
 describe('AgentIndex setup gate', () => {
@@ -58,6 +86,19 @@ describe('AgentIndex setup gate', () => {
     expect(screen.queryByLabelText('Message the agent')).not.toBeInTheDocument()
   })
 
+  it('gives the next step of the engine when its only models are engine rows', async () => {
+    models = [engineModelRow('claude_code', 'Claude Code')]
+    engines = [claudeSnapshot({ enabled: true, changed_since_test: true })]
+    wrap(<AgentIndex />)
+
+    expect(
+      await screen.findByText(
+        'Claude Code changed since its safety test. Run Test again in Agent settings.'
+      )
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/add its API key/)).not.toBeInTheDocument()
+  })
+
   it('reads an unreachable status as unconfigured, never as a working agent', async () => {
     reachable = false
     wrap(<AgentIndex />)
@@ -71,5 +112,21 @@ describe('AgentIndex setup gate', () => {
 
     expect(await screen.findByLabelText('Message the agent')).toBeInTheDocument()
     expect(screen.queryByText('Set up your agent')).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('region', { name: 'Sign in to ChatGPT again' })
+    ).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['configured', true],
+    ['not configured', false],
+  ])('asks for a new ChatGPT sign-in above the page when %s', async (_name, isConfigured) => {
+    configured = isConfigured
+    oldSignInRemoved = true
+    wrap(<AgentIndex />)
+
+    expect(
+      await screen.findByRole('region', { name: 'Sign in to ChatGPT again' })
+    ).toBeInTheDocument()
   })
 })

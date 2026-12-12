@@ -101,15 +101,14 @@ export const OPTION_TYPES = [
  * and offering an offset further out than the strike picker will show you is
  * offering a contract this panel cannot then confirm exists.
  *
- * Deliberately narrower than the executor's own limit, which is ITM1-ITM50 and
- * OTM1-OTM50 (OPTION_OFFSET_PATTERN in services/flow_node_contracts.py,
- * mirrored by OFFSET_PATTERN in ./customLegs.ts). A leg already storing
- * something beyond this window is still valid and still runs; strikeOffsetOptions
- * keeps it selectable rather than blanking the control. The dropdowns used to
- * stop at ITM5 and OTM10 with no such fallback, which is how an imported OTM12
- * leg rendered empty and lost its strike to the next value picked.
+ * Equal to the executor's own limit, ITM1-ITM50 and OTM1-OTM50
+ * (OPTION_OFFSET_PATTERN in services/flow_node_contracts.py, mirrored by
+ * OFFSET_PATTERN in ./customLegs.ts). A leg storing a value outside it (a
+ * hand-written or malformed offset) is kept selectable by strikeOffsetOptions
+ * rather than blanking the control, which is how an imported leg once
+ * rendered empty and lost its strike to the next value picked.
  */
-export const MAX_STRIKE_OFFSET = 25
+export const MAX_STRIKE_OFFSET = 50
 
 const strikeOffset = (kind: 'ITM' | 'OTM', n: number) => ({
   value: `${kind}${n}`,

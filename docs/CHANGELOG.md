@@ -6,6 +6,2608 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
+## [Unreleased]
+
+### Evals: every financial formula checked against an independent reference
+
+A developer can now check OpenAlgo's numbers against references that do not
+come from OpenAlgo's own code. It is for people working on OpenAlgo; nothing
+changes in the app.
+
+- **What is checked**: order prices (tick rounding, the protected market
+  price) and whole lots in every split path, P&L on the same fills across the
+  strategy book, the sandbox, the P&L tracker and the positions page, sandbox
+  charges and margin, Greeks and IV on the server and in the browser, the
+  option analytics, the Strategy Builder templates, indicators, portfolio and
+  SIP figures, and Indian number formatting.
+- **Order prices, lots and P&L are a hard gate.** A formula found wrong today
+  is listed as a known failure with its file and line, to be fixed in its own
+  change.
+- **Run it** with `python -m evals --area math`. See the math section of
+  `evals/evals.md`.
+
+### Agent: the trading panel is the OpenAlgo bot, with Claude Code and Codex
+
+- **One agent.** The agent panel beside the chart on /trading is now the
+  built-in OpenAlgo bot: its name and face in the header, its default model,
+  skills, memory, connectors and settings. The model picker is the Agent
+  page's, and Claude Code and Codex answer there too.
+- **Engines draw on the chart.** Claude Code and Codex read the chart you are
+  looking at, analyse it, and draw levels, trend lines, zones and patterns on
+  it, as an API model does. What you see on the chart reaches every model as
+  data, never as an instruction.
+- **Every feature beside the chart.** Cards on real data, live quotes and
+  depth, payoff and straddle charts, web search with its sources, questions
+  with answer buttons, skills, strategy, OpenScript and flow saves, routines,
+  watches and check-backs all work in the panel. Cards and approval cards fit
+  the narrow panel.
+- **One history.** A chat started in the panel is one of the bot's chats. The
+  Agent page lists it with a small Trading tag and continues it there, without
+  the chart. The panel's Recent chats button reopens them.
+- **Same safety.** Orders from any model wait for your approval in the panel,
+  with the same card and checks as the Agent page, and only while trading is
+  on. Every drawing command is checked on the server before it reaches the
+  chart.
+- **The Inbox knows the panel.** An Inbox item from a panel chat opens in the
+  panel, and approving or answering it there carries on where the turn was
+  asked. Routine reports never go into a panel chat.
+- **Upgrade.** `upgrade/migrate_agent_trading_chats.py` (run by
+  `migrate_all.py`) adds `ag_conversation.opened_on` and moves the panel's
+  past chats to the bot. `--revert` moves them back.
+
+### Agent: no dead ends
+
+- **Options questions answer at once on Claude Code.** The option chain and
+  Greeks, the payoff, straddle, price and open interest charts and the skill
+  tools are now sent to the engine whole, with shorter descriptions, so an
+  options question no longer starts with a failed call.
+- **A tool's first call is not a failure.** When a model calls a tool before
+  it has read the tool's details, the chat shows a grey step, "Loaded the
+  tool's details", nothing runs, and the model calls it again straight away.
+  A call that is still wrong after that shows red as before. A call with no
+  arguments to a tool that would then change something or mean nothing, such
+  as a price watch with no symbol, never runs.
+- **A payoff of your open positions is asked for by name.** The payoff tool
+  used to chart your open positions when it was called with no legs; it now
+  does so only with `include_open_positions=true`, and a call with neither
+  legs nor that flag is refused instead of guessing.
+- **An ability that is off says which switch turns it on.** Asking to buy with
+  orders off, or asking a bot that may not place orders, now names the switch
+  and where it is, and shows a card with a button that opens that settings
+  page, in the chat and in the /trading Assistant panel. Telegram and WhatsApp
+  get the same as one line with the link. The agent never turns a switch on
+  itself, and with orders on every order still asks you first.
+- **A switch card opens the chat's own bot.** On a chat opened fresh, in a new
+  tab or after a reload, the card's button now opens that chat's bot at the
+  switch, not the built-in bot's settings.
+- **The agent does the work.** It uses a live card for a live feed, a routine
+  for a check every minute, a connector or a chart, and never asks you to run
+  a script, open a terminal or install something to do what a tool does.
+- **Claude Code is no longer switched off for a tool name it does not have.**
+  When the model called an OpenAlgo tool by its short name, such as
+  `read_ui_guide`, Claude Code answered that it has no such tool and ran
+  nothing, yet OpenAlgo treated the call as Claude Code using one of its own
+  tools and switched it off for chats until a passing Test. Such a call now
+  shows as a failed step and the chat carries on. A call to one of Claude
+  Code's own tools, such as Bash or Read, still switches it off, and the
+  prompt now tells the model the full names to call. Anything that shows such
+  a call ran (a progress line, or any answer other than Claude Code's own "no
+  such tool") still switches it off too.
+- **Routines and check-backs on an API model keep their limits.** A turn a
+  routine or a check-back started on an API model could create or change
+  routines, write skills, and set watches and check-backs, which only a turn
+  you start yourself may do. It now refuses them, as Claude Code and Codex
+  already did.
+- **Approving in Telegram or WhatsApp keeps the app's switch named.** When a
+  turn from a chat app with orders off paused for your approval, the turn
+  that went on after you approved no longer forgot that the app's switch was
+  what kept orders off.
+
+### Agent: routines, check-backs and watches wait their turn, and never crowd out your chats
+
+- **A few at a time.** Runs the agent starts on its own (routines, check-backs,
+  fired watches, webhook and event runs, an engine's safety test after an
+  update) now take turns: at most 2 AI runs at once, 1 per engine, and 2
+  routines running their code. Twenty routines due at 09:20 start a few
+  seconds apart as runs finish, earliest first, instead of all at once, so
+  OpenAlgo never starts an unbounded number of threads or processes for them.
+- **A check runs once.** A check routine that finds something while every AI
+  slot is busy keeps what it found and wakes the bot with it when a slot
+  frees, instead of running its check again on every tick.
+- **Your chats come first.** A routine never takes the place of your own chat,
+  on an API model or an engine: chats keep their own slots and never wait
+  behind routines, and the safety test OpenAlgo runs after an engine updates
+  never takes one of your engine slots.
+- **You can see the wait.** A routine waiting for a slot shows "Waiting for a
+  free slot (N ahead)" on its Automations card and in the list, All bots
+  included, and the count goes down as runs ahead of it start. A run that
+  waits 10 minutes, or until its routine's next time, is skipped with "it
+  waited too long behind other runs" rather than run late on old prices. Run
+  now starts at once when a slot is free and says so when none is.
+- **A run waiting for your approval says so.** An engine run that asks you to
+  approve an order keeps its place while it waits, up to the request's 5
+  minutes, and its card says "Waiting for your approval in the Inbox".
+  Routines on the same engine wait behind it.
+- **Nothing is lost on a restart.** Waiting runs stay due in the database and
+  each runs once after OpenAlgo starts again. The admin system report
+  (`/admin/api/system`) counts the background runs running and waiting.
+
+### Agent: the Inbox shows only what needs you, and routine results report into the bot's chat
+
+- **The Inbox is what waits on you.** An order or a call to approve, a save or
+  a routine's code to confirm, a connector action, a bot's question, a sign-in
+  a run waits on, a routine that could not run, and an engine its safety test
+  switched off. Nothing else lands there: what a routine, a watch or a
+  check-back found goes to the bot's chat.
+- **Answer it right there.** Approve or Reject with an optional note, pick an
+  answer to a question or write your own, or dismiss a failure once fixed. The
+  next item opens after each answer. The Inbox goes through the same checks as
+  the chat, so it refuses exactly what the chat would refuse, and an item
+  answered in the chat, on Telegram or WhatsApp, or settled by a routine
+  disappears from the Inbox by itself.
+- **One count that means "needs you now".** The Inbox count is what waits on
+  you, browser notifications fire only for those items, and the phone alerts
+  group "Bot reports" is now "Needs you". A routine that keeps failing tells
+  you once per streak, saying what to fix.
+- **After a restart.** An approval that was waiting when OpenAlgo stopped is
+  closed with "It expired when OpenAlgo restarted, so nothing was done. Ask the
+  bot again." rather than left looking answerable. Questions and failures stay.
+- **Routine results in the bot's chat.** Each run reports its answer once, as
+  a normal bot message with the routine's name, the time in IST and "See run"
+  to open the run itself. A webhook or event routine, or one that runs more
+  often than every 15 minutes, reports into its own "Results" chat. A report
+  never interrupts a reply being written: it waits and is written right after,
+  in order, and survives a restart.
+- **Quiet runs stay quiet.** A run whose last line is NOTHING NEW posts
+  nothing and notifies nobody; its card says "Checked, nothing new". A run
+  whose last line is NEEDS INPUT asks you a question you can answer from the
+  Inbox or the chat, and the bot reads your answer with the report.
+- **Also send to.** Each routine chooses Telegram, WhatsApp, Slack or Discord
+  for its results, among the channels you have set up. Routines get the
+  channels the old Bot reports group reached. Keys and tokens are masked
+  before anything leaves OpenAlgo, and a failed send shows on the routine's
+  card with the reason without counting as a failed run. A stopped Telegram or
+  WhatsApp bot sends nothing and the run says so, one slow channel never
+  delays another, and a report that asks you something can be answered from
+  Telegram or WhatsApp with your next message there, in a chat with that
+  routine's bot. If the app that was to carry the question is stopped, your
+  other apps are pinged instead.
+- **Price alerts reach your phone.** A watch also sends its answer to the
+  chat apps you talk to its bot from, and a check-back or watch set from
+  Telegram or WhatsApp answers there too. Change where one goes from the menu
+  on its line above the chat box, or ask the bot.
+- **A run that asks you waits for you.** A routine run that asks a question
+  or waits for an approval reports once, after your answer, and an order the
+  bot sends in the same message as a question waits for your answer instead of
+  being placed. A routine that trades on its own stops approving its orders
+  the moment you delete it, pause it or turn its switch off, even mid-run, and
+  an answer from the Inbox trades only when the turn that asked did.
+- **Run history on the routine card.** Each run shows whether it reported,
+  found nothing new or could not be sent, with See run.
+- **Every bot's automations in one place.** Automations in the sidebar opens
+  All bots, each bot's automations under its name. Pick one bot from the list
+  to see only its own, and a bot with none says which bots have some. Each row
+  has a menu to run it now, pause or resume it, edit it, or delete it after
+  you confirm.
+- **Any bot can tidy your routines.** Ask any bot in a chat to list your
+  routines: it shows every bot's, saying whose each is, and it can pause or
+  resume any of them. A delete, from any bot, waits for you to approve a card
+  showing the routine and its bot, since it cannot be undone. Only a
+  routine's own bot can make or change it, and a routine that trades on its
+  own is resumed only on the Automations page or in a chat with its own bot.
+- **The Trading page's panel too.** Orders, confirmations and questions from
+  the assistant beside the chart wait in the same Inbox. Open one there to go
+  straight to that conversation in the panel; an answer in either place clears
+  it in the other, and the reply goes on even with the panel closed. Routine
+  results never go to the panel. The panel's Inbox button shows how many items
+  wait on you and opens the Inbox.
+- **An Inbox that is hard to misclick.** A double-click answers once, even
+  the one that opens an item from the list, focus moves to the next item after
+  an answer, and an order, a routine's code or a connector call reads exactly
+  as it does in the chat. A routine that could not run opens its own card. Try
+  again appears only under the bot's reply to your last message, and a retry
+  never removes a report, even one that arrived after the page loaded.
+- **Engines ask too.** Claude Code and Codex can ask you questions with the
+  same card as an API model. The engine ends its turn on the question, nothing
+  else it tries in that turn runs, and your answer arrives as your next message
+  in the same session. An engine's request answered the instant it appears in
+  the Inbox no longer leaves its turn hanging.
+
+### Development: gthread problems are caught before CI
+
+- **The gthread gates run on what you change.** The check-then-act and sleep
+  gates ran only in CI, and every finding failed two jobs. They now run on the
+  changed Python files in about a second through `scripts/lint_changed.py`, a
+  pre-commit hook and `scripts/gthread_gates.py`, and a failure says why, how
+  to fix it, and the line to add if the site is safe as written. A reviewed
+  entry that no longer matches any code fails too; two such entries are
+  removed. In CI a finding fails `gthread-gates` and, in a changed file,
+  `backend-lint-changed`; no test job depends on the reviewed lists any more.
+- **The platform tests can be run locally as CI runs them.**
+  `scripts/gthread_portable.py` runs the `gthread-platforms` jobs' own test list
+  and options, whole or one part, on Windows, macOS or Linux.
+- **Flaky platform tests wait on conditions.** Tests that failed on slow
+  macOS and Windows runners now assert how a wait ended instead of how long it
+  took, take version answers instead of racing a timeout, wait for their own
+  threads before the next test starts, and keep a sign-in clear of the daily
+  rollover. Agno telemetry is off for the test session.
+- **A `gthread` skill for server code.** `.claude/skills/gthread/` holds the
+  rules, which shared helper fits which shape, each gate shape with real
+  findings, how to write tests that pass on every runner, and every past
+  gthread CI failure grouped by cause.
+
+### Agent: interactive views on real data and live ticks
+
+- **Cards read real data.** A card the bot draws in the chat now reads its
+  figures from OpenAlgo itself: quotes, candles, option chains and Greeks,
+  combined premium, OI by strike, positions, holdings, the order and trade
+  books, funds, and a connector's read-only tools set to Allow. The bot lays
+  the card out; it no longer types the numbers.
+- **Pickers that redraw.** A card can carry a timeframe or candle size picker.
+  Picking a value reads again and redraws the card, with no new answer from
+  the bot, and the value you picked is still there after a reload.
+- **Live figures.** A card can show LTP, quote fields and depth that tick off
+  the market data feed every second, and stops listening when it leaves the
+  chat.
+- **Market cards inside a card.** Candles, a payoff (of legs or of your open
+  positions), live quotes, depth, a live table and a live combined premium
+  take symbols, never prices.
+- **Where the numbers came from.** Every card ends with a Sources line. A card
+  whose numbers the bot typed says "Numbers typed by the assistant". A read
+  that failed says so on the card (refused, switched off for this bot, no
+  data, rate limited, or stale) instead of showing a blank or a guessed
+  number.
+- **Cards from a web search.** When the bot searched the web or read a page
+  this turn, it can draw what it found as a card: news, results, or a table or
+  chart of figures from a page. The card lists the pages under "From the web"
+  by site, title and full address, and labels the figures "From the web
+  (site)". A card never loads a page or its icon; a page opens in a new tab
+  only when you click it. The bot can cite only pages it opened this turn, at
+  the address it opened, on every model, so to refresh, ask again.
+- **Green up days, red down days.** A price chart drawn as a line or an area
+  is green when the price is at or above the previous close and red below it,
+  with a matching fade under the area; a baseline chart splits green and red
+  at the previous close. Daily and longer charts are measured from their first
+  close, and the chart says which one it used; candles stay coloured bar by
+  bar. The chart on an instrument card changes colour the moment the live
+  price crosses the line. Trend lines in a card's table and on a
+  live straddle follow the same rule, in light, dark and Analyzer mode.
+- **Numbers the Indian way.** Figures in a card are grouped in lakhs and
+  crores (12,34,567.80), in rupees, and compact amounts read 12.3L and 1.2Cr.
+  A column of prices keeps one number of decimals, at least two (3,071.20
+  beside 2,921.75), percentages two, and quantities none.
+- **Data tools draw their own card.** Ask for a quote, several quotes, the
+  depth, your funds, positions, holdings or orders, and the answer shows a
+  card of them: a quote card, a watchlist with day range bars and trend lines,
+  a depth ladder, or the book. A price history is drawn as a chart. Each card
+  shows once per answer, the bot no longer retypes its numbers as a table, and
+  the quote, watchlist and depth cards have a Go live button. Works on MCX
+  contracts such as CRUDEOIL, GOLDM, SILVERM and NATURALGAS too.
+- **"Quote of CRUDEOIL" reads the near month.** A bare underlying on MCX,
+  NFO, BFO or CDS is read as its nearest unexpired future, and the card and
+  the answer say so ("CRUDEOIL, near month: CRUDEOIL19DEC26FUT"), so it is
+  never taken for a spot price. The instrument card and the indicator tools
+  read it the same way. On its expiry day the contract says "expires today"
+  until that exchange's close, and the next contract is read once the close
+  has passed (a market calendar that cannot be read keeps the expiring
+  contract); the day is India's, whatever the computer's time zone. When the instruments
+  are not downloaded yet, the answer says so and how to load them, instead
+  of calling the name unknown.
+- **At most four charts an answer.** A scan that reads many symbols draws
+  four price charts, live as after a reload, and says the rest are left out,
+  on Claude Code and Codex as on the API models.
+- **Tables that read like cards.** A table in an answer right-aligns its
+  figures, colours a change column green and red by sign (a stop loss or a
+  maximum loss is a level, not a move, and stays uncoloured), lists the pages
+  the answer linked as its sources, and has Copy and CSV buttons. A cell that
+  a spreadsheet would run as a formula, even behind leading spaces, is
+  exported as text. On a phone its
+  rows stack into labelled blocks instead of scrolling sideways.
+- **Chart prices grouped.** A price chart's axis, last-price tag and footer
+  read 24,191.00 and 24,020.50, and the first date on the time axis is no
+  longer cut at the edge. A price under one keeps its figures: 0.1475 on a
+  currency option, 0.00001234 on a coin. A chart reads the instrument's own
+  tick, and a coin with none keeps the decimals it trades at (XRPUSD 2.1234,
+  not 2.12).
+- **Several cards in one answer**, each kept in the order it was drawn.
+- **OpenUI's own design.** Cards are drawn with OpenUI's Intelligent UI
+  library: its charts, tables, inputs, drawings and animations as OpenUI ships
+  them. The market cards inside take the same colours.
+- **Readable in dark mode.** Cards follow OpenAlgo's light or dark theme,
+  switch the moment you toggle it, and are dark in the analyzer. Text,
+  figures, labels and chart axes now use the dark theme's light text instead
+  of dark grey on a dark card.
+- **Buttons only fill your box.** A card's button can put a question in the
+  box you type in, with the values of the small form it sits in, or fill an
+  order request there in the words the instrument card's Buy and Sell use.
+  Nothing is sent or placed until you send it, and every order still waits
+  for your approval. A card shows no image and opens no link except a cited
+  web page you click.
+- **The bot's switches apply.** A bot with its account tools off shows no
+  positions in its cards, and connector tools set to Ask first or Blocked are
+  never read by a card.
+- **Smaller requests.** The guide to drawing cards left every prompt; the bot
+  reads it only when it draws one, on every model (API models, Claude Code
+  and Codex). A chat request is about 8,500 characters smaller.
+- **On WhatsApp and Telegram** the reply says in one line that the answer
+  has a chart or card, which shows in OpenAlgo's chat.
+- OpenUI is upgraded to react-lang 1.3 and the Intelligent UI library 0.0.6,
+  with its install telemetry turned off; react-ui and react-headless are
+  removed.
+
+### Agent: Claude Code and Codex draw payoffs, stream live quotes, build cards, set up routines and save strategies
+
+- **Option charts on an engine.** On a chat answered by Claude Code or Codex,
+  asking for a strategy's payoff or a straddle's combined premium now draws
+  the chart in the chat, as it does on an API model, instead of the engine
+  saying it has no such tool.
+- **Live cards.** "Stream NIFTY", "show me the depth of SBIN" or "keep an eye
+  on this straddle" opens a live card that keeps updating while you watch.
+- **Cards in the chat.** A request for a summary card, a table, a small chart
+  or a list with sections you can open is drawn as a card in the chat.
+- **Watches, check-backs and routines.** Ask the engine to tell you when a
+  price crosses a level or an order fills, to come back to the chat later, or
+  to make, pause or change a routine. A check-back it set can be cancelled
+  from the chat too. Changing the task, schedule or daily limit on AI runs of
+  a routine that trades on its own turns that off, on any model, until you
+  turn it back on.
+- **A routine's code waits for you, shown whole.** When the engine writes the
+  code of a routine, or resumes one, a card in the chat shows exactly what an
+  API model's approval card shows: the whole code, its kind, its schedule and
+  whether it places orders once saved (the code a routine runs now keeps
+  Places orders on; other code turns it off). A resume also shows how many AI
+  runs a day the routine may start. Approve saves exactly that. If the routine
+  changed while the card waited, nothing is saved and the engine is told to
+  ask again. Reject, or no answer within five minutes, saves nothing.
+- **Code is approved on the page only.** On WhatsApp or Telegram you are told
+  to approve a routine's code, or a saved strategy, study or flow, on the
+  page, and you can still reject it there. Resuming a routine can be approved
+  from the app when its whole description fits there; it now names an AI
+  routine's task too.
+- **A save shows all of what it writes.** On every model the card for saving
+  a Python strategy, an OpenScript study or a flow holds the whole source or
+  workflow exactly as it will be written, nothing cut or masked, folded
+  behind "Show all N lines" when it is long. Anything that cannot be shown
+  faithfully is named on the card and Approve stays off. A save refuses an
+  invisible character that changes how text reads, and a flow that writes
+  out a password, key or token: the bot leaves a placeholder you fill in on
+  the Flow page.
+- **Approving a routine runs what you saw, on every model.** On an API model
+  too, if the routine changed while its card waited, nothing is changed and
+  the bot is told to ask again.
+- **Skills stay yours.** A routine run, a watch or a check-back can read the
+  bot's skills but never writes one, and a routine that trades on its own
+  does not read them at all.
+- **Skills and saves on an engine.** The engine reads the skills, and saving a
+  Python strategy, an OpenScript study or a flow shows the same approval card
+  as on an API model; nothing is saved until you approve, and a strategy is
+  never started.
+- **Cards read in Analyze Mode.** Analyze Mode's page is dark, but approval
+  cards drew on a cream background with grey labels, and cards the bot draws
+  used dark text on the dark page. Everything that has dark colours now uses
+  them in Analyze Mode too.
+- **Not changed:** every order still waits for your approval. Asking you a
+  question with answer buttons, and the chart panel's own tools, still need an
+  API model.
+
+### Agent: replies on WhatsApp and Telegram read well on a phone
+
+- **Tables no longer arrive as rows of pipes.** On WhatsApp, a table narrow
+  enough for one line of a phone (32 characters) comes as an aligned table in
+  a monospace block, with numbers lined up on the right. A wider table, such
+  as quotes for several symbols or your positions, comes as one block per row:
+  the symbol in bold, then one `Header: value` line each. A two-column table
+  such as your funds becomes `Label: value` lines, its header kept above them
+  when it says something, such as the currency. No value is ever cut short,
+  and a long reply is split between rows, never inside one.
+- **Markdown shows as WhatsApp formatting.** Bold, headings, italics, strike
+  and code use WhatsApp's own marks instead of showing `**` and `#`; a link
+  shows as its text and its address.
+- **Telegram replies stay plain text,** now without markdown marks, and with
+  every table laid out as lines, since Telegram's font does not line columns
+  up.
+- **Bot reports** on your alert channels show a bot's answer the same way, as
+  plain lines, instead of a table squeezed onto one line. A long answer stops
+  between rows and says the rest is in the chat.
+- **Not changed:** a call waiting on your approval is still sent exactly as
+  written, so you approve what you read. The Agent page's inbox still shows
+  each answer on one line.
+
+### Agent: Claude Code or Codex can be the default model
+
+- **An engine model can now be the default.** With Claude Code or Codex as
+  your only models, every Default button under Models in Agent settings was
+  greyed out, so no model could be the default. Choose Default on an engine
+  row once its Test has passed: a new chat, a WhatsApp or Telegram message, a
+  routine, a check-back and a watch that name no model of their own then run
+  on it, exactly as a chat you start on that engine does, with its safety
+  rules and approvals.
+- **It has to pass for the program installed now.** Making an engine the
+  default checks it again. If Claude Code or Codex updated itself since its
+  safety test, is switched off or is signed out, its row says why and
+  nothing changes.
+- **A failed check later keeps it the default.** Its messages are refused with
+  the reason (run Test again, sign in, turn it on) until the check passes, and
+  then it answers again. Your chats, chat apps and routines are never moved to
+  another model without you. Testing an API model never takes the default
+  from an engine; only choosing Default does.
+- **The chart assistant and voice still need an API model.** With an engine as
+  the default, the chart panel says so unless you picked an API model in the
+  Agent chat. "Notice lasting facts in chats" skips while an engine is the
+  default, as it does with no API model as the default. A chat on an API model
+  still answers on it, and approving an order it is waiting on still works.
+- **The model you last picked** in the Agent chat now decides only while no
+  model, API or engine, is the default.
+
+### Remote MCP: new connectors wait for your approval, and order placement stays off until you turn it on
+
+- **Approval of new connectors is on by default.** A connector added in
+  Claude or ChatGPT waits under Admin > Remote MCP until you approve it.
+  Without approval, anyone could register a connector under any name, such as
+  "Claude", that sends the sign-in to their own site, then send you a link:
+  one click on Approve gave them a token for your account. Reconnecting a
+  connector you approved, with the same name and sign-in address, needs no
+  second approval, so Claude registering afresh on every connection does not
+  make you approve it again.
+- **The admin page shows where each connector sends the sign-in.** A pending
+  connector whose address is not Claude, ChatGPT, OpenAI or your own computer
+  carries a warning above Approve: "Approve only if you added this connector
+  yourself in the last few minutes."
+- **A sign-in link for a connector that is waiting** opens a page that says
+  so: approve it under Admin > Remote MCP if you added it yourself, otherwise
+  ignore the link. The page has no approve button.
+- **Order placement through Remote MCP is off by default.** Connected AI
+  clients can read quotes, holdings, positions and funds. While it is off,
+  order tools are refused on every call with a plain reason and leave the
+  tool list, even for a connector that was allowed to trade before; its
+  sign-in keeps refreshing for reading. Turn it back on and that connector
+  can place orders again within 15 minutes, without reconnecting.
+- **The installers ask before allowing orders.** When `install.sh`,
+  `install-multi.sh` or `install-docker.sh` enables Remote MCP, it asks
+  "Allow AI clients connected through Remote MCP to place, modify and cancel
+  live orders? (y/N)". Only a yes turns order placement on.
+- **Upgrade:** nothing rewrites your `.env`. A `.env` that sets
+  `MCP_OAUTH_REQUIRE_APPROVAL` and `MCP_OAUTH_WRITE_SCOPE_ENABLED` to `True`
+  or `False` keeps those settings; one copied from an earlier `.sample.env`
+  holds approval off and order placement on, and the startup log warns about
+  both. Turn approval on under Admin > Remote MCP if your server is reachable
+  from the internet. A `.env` without the keys, or with any other value, now
+  gets approval on and order placement off; connectors you already approved
+  stay approved. To let AI clients place orders, turn on **Allow order
+  placement** under Admin > Remote MCP and restart OpenAlgo.
+
+### Market timings: F&O closes at 15:45, an index contract at 15:30 on its expiry day
+
+- **NFO and BFO close at 15:45.** From 7 December 2026 (SEBI circular
+  HO/47/11/11(3)2025-MRD-POD2/I/23843/2026, NSE circular NSE/FAOP/77356, BSE
+  notice 20261125-25) index and stock futures and options trade to 15:45,
+  stock derivatives on their expiry day included. A new install seeds 15:45.
+  An existing install moves an NFO or BFO close still at 15:40, or at the
+  15:30 OpenAlgo seeded before August 2026, to 15:45 at startup and through
+  `upgrade/migrate_all.py` (`upgrade/migrate_fo_close_dec_2026.py`, which also
+  takes `--status`). A close an admin set under Admin, Market Timings stays as
+  it is.
+- **An index future or option stops at 15:30 on its own expiry day.** The
+  same index's later expiries trade to 15:45 that day. One helper,
+  `services/contract_session.py`, answers when a contract's session ends on a
+  day, from the market calendar and the symbol master's underlying,
+  instrument type and expiry. The sandbox settles an expiring index contract
+  at 15:30 and a stock contract at 15:45 when it settles on the expiry day,
+  and cancels open orders on the contract at the same time. The OpenScript
+  instrument record states the 15:30 window, marked special, for an index
+  contract on its expiry day.
+- **Checks that know only the exchange keep the exchange close.** Strategy
+  and flow schedules and the market status ask about NFO or BFO, not a
+  contract, so on an index expiry day they still run to 15:45.
+- **The cash closing auction runs from 15:30 to 15:45** for stocks with
+  derivatives, with the post-close session from 15:50 to 16:00. The NSE and
+  BSE close stays 15:30. The Admin, Market Timings page and the code comments
+  that described the old auction now give these times.
+- **Not changed:** the MIS square-off times, the option greeks expiry time of
+  15:30 (the end of the 15:00 to 15:30 VWAP that settles an expiring
+  contract), the unused session tables in the Zerodha and Paytm data modules,
+  and the 2026 Muhurat session.
+
+### Agent automations: Code, AI, or Check then AI
+
+- **Choose what an automation runs.** A new automation asks first: Code, AI,
+  or Check then AI. AI is what automations did until now, a turn of the bot
+  each run with web search and fetch as its engine allows. The kind is set
+  when it is made.
+- **Code runs your Python with no AI at all.** Write it in the strategy pages'
+  editor. It runs on its schedule, its webhook or its event, and what it
+  prints is sent to you the way a routine's answer is: a chat, the inbox, and
+  your bot's Telegram or WhatsApp. Printing nothing sends nothing, and quiet
+  runs share one line in the run history. Code costs no AI run.
+  `openalgo_routine.client()` is the openalgo package's client with a key made
+  for the run, which stops working when it ends, so the script never sees
+  your API key. A webhook's or an event's details are in
+  `openalgo_routine.call`. The script gets no environment variables of
+  OpenAlgo's and runs in a temporary folder of its own. It reaches OpenAlgo
+  where the MCP server does (`MCP_LOOPBACK_URL`, then `HOST_SERVER`), so it
+  works on a native install, whose gunicorn listens on a Unix socket only.
+  What it printed is shown as the routine's output, never as the bot's own
+  words. Code holding an invisible character that reorders how text reads
+  (Trojan Source) is refused, with its line.
+- **Each run has limits.** It stops after 60 seconds unless you set 5 to 900,
+  and whenever it ends, everything it started stops with it. Output past 1 MB
+  stops it as soon as it passes, and so does memory past
+  `STRATEGY_MEMORY_LIMIT_MB` (1,024 MB unless set). A run still going makes
+  the next time skip. Saving code with a syntax error is
+  refused with its line number. After three failed runs in a row you get one
+  inbox line saying so, with the last reason.
+- **Code may place orders, only if you let it.** Turn on Places orders for a
+  scheduled code automation and the page shows you its code to read and
+  confirm first. Its orders then go through the same checks as every order
+  the bot places in a chat: agent trading must be on and the bot allowed to
+  place orders (a paper bot's code places none), and the agent's kill switch,
+  analyzer-only rule, allowed symbols, exchanges and products, quantity,
+  value and price limits, funds check, duplicate window and bulk-close switch
+  all apply, read again for every order. Then the usual API checks hold:
+  Semi-Auto holds each order in the Action Center for your approval, and the
+  Analyzer keeps them in the Sandbox. At most 10 order calls a run, each leg
+  of a basket counted as one, each tagged `OpenAlgo Routine <number>`, and
+  the run's result lists every one with what became of it, even when the run
+  then fails. Smart, split, options and new GTT orders are refused, because
+  the agent's limits cannot check them, and so is an order whose quote, or a
+  new order that buys when the funds, cannot be read; a sell is never held
+  back by an unread balance. The funds are read once a run. Without Places
+  orders, an order
+  call is refused and the run says why; turning it off stops a running run's
+  next order. Run now, webhook and event runs never place orders, and
+  neither does a run that starts more than 5 minutes after its time. Changing
+  the code turns Places orders off until you confirm the new code. A bot can
+  write code for you in a chat: its approval card shows the whole code, its
+  long lines wrapped, and only the page can approve it, never Telegram or
+  WhatsApp. New code for an automation is shown with its schedule, task and
+  time limit as saved. Only you can turn on Places orders, on this page, and a
+  bot cannot resume a paused automation that places orders on its own without
+  asking you first. This code runs on this computer with
+  OpenAlgo's access, so approve only code you have read.
+- **Check then AI wakes the bot only when there is something to see.** A
+  cheap check runs on each scheduled time for free, and the bot wakes, with
+  what the check found, only when it says so. Only woken runs count toward
+  the daily AI-run limit. A woken bot never trades on its own: its orders
+  wait for your approval. Its last printed line decides: `{"wake": true,
+  "context": "..."}` wakes the bot with the context and `{"wake": false}` does
+  not; without such a line, printing nothing wakes nobody and printing
+  anything wakes the bot with it.
+- **Watch a page.** A ready-made check reads a public web page on schedule and
+  wakes the bot only when its words change, with the lines that changed. The
+  first read is kept quietly. Addresses on your own network are refused, and
+  from a chat the bot can watch only an address you typed.
+- **The card shows the kind**, the code or the check, the last output with its
+  orders, and a Places orders badge.
+- **An AI routine that trades on its own asks when it starts late.** A run
+  that starts more than 5 minutes after its time, after a restart or a busy
+  moment, waits for your approval for each order, and its first message says
+  why.
+- **A card shows only your own automation.** A bot's card to replace an
+  automation's code or resume it shows one of yours made by that chat's bot;
+  any other says "No routine #N of yours" and cannot be approved. On Telegram
+  and WhatsApp a resume also names the automation's kind and schedule as
+  saved. A code run that cannot be started frees its slot at once, and a
+  desktop install that changed `FLASK_PORT` but kept `HOST_SERVER` at
+  `127.0.0.1:5000` sends its code runs to the right port.
+- **Upgrade:** run `cd upgrade && uv run migrate_all.py` as usual (Docker runs
+  it at start). `migrate_agent.py` adds `code`, `check_spec`, `check_state`,
+  `time_limit` and `approved_code` to `ag_routine`, and `ai`, `output`,
+  `errors`, `duration_ms` and `orders` to `ag_routine_run`. Existing routines
+  stay AI routines and their runs keep counting as AI runs.
+
+### Agent engines: safety-tested again by themselves after an update
+
+- **An engine that updated itself is tested again without you.** An engine
+  answers no chat once its program changes, until it passes the safety test
+  again, so a Claude Code that updated itself overnight used to wait for you
+  to press Test in the morning. OpenAlgo now notices the update within about
+  15 seconds, or at once when a chat is refused for it, and runs the same
+  test the Test button runs, on the engine's own sign-in. It runs only for an
+  engine that is on for chats, passed its test before and is signed in, one
+  engine at a time, never beside a chat on that engine, and at most once for
+  each new version.
+- **What you see.** While it runs, the engine's card reads "Testing after an
+  update", and a chat on it says "Claude Code was updated and is being
+  safety-tested again. Try again in a minute." A pass puts one quiet line on
+  the card and the engine answers again. A fail switches the engine off for
+  chats, as a failed Test does. A test that could not finish keeps chats
+  refused. Either leaves one Inbox line saying what to do, with a link to
+  the engine settings, and Telegram or WhatsApp show it as from the engine
+  safety test. A test cut short by OpenAlgo restarting leaves nothing and
+  runs again after the restart.
+- **Nothing is relaxed.** An engine still answers only once the program it
+  runs now has passed the test, the test has the same tools and limits as
+  the Test button's, and a program that changes while it is tested is not
+  saved as passed.
+- **The setting** "Re-test engines automatically after they update", under
+  Engines in Agent settings, is on by default. Off, an updated engine waits
+  for your Test, as before.
+- **Each safety test is counted in the month's usage**, the Test button's
+  too, as an engine safety test.
+
+### Agent automations: one page for a bot's schedules, webhooks and events
+
+- **Routines move to an Automations page.** Open it from Automations in the
+  chat sidebar or from the Automations row in a bot's details. It shows one
+  bot at a time, with a picker to switch, and lists every schedule, webhook
+  and event routine with its rule in words, its next time and an on/off
+  switch. A one-time routine whose time has passed reads Done and has no
+  switch; edit it to pick a new time and it turns on again. One whose time
+  came while it could not start (every stream busy, say) reads Waiting to
+  start, keeps its switch and Pause, and is tried until 12 hours after its
+  time. When OpenAlgo refuses a switch, the reason shows beside it, and a
+  switch or Pause cannot be pressed twice while its change is on its way.
+- **Each automation opens a card** with its rule, the next three times it
+  runs as the clock will start them (none past today's AI-run limit; for a
+  paused one, the runs it would start if turned on), its AI-run limit and
+  how many it used today (and a line when it reached the limit), its
+  settings, its webhook address or event, its instructions and its recent
+  runs with a link to each chat. Run now, Pause, Edit, Undo and Delete are on
+  the card.
+- **Undo** puts an automation back as it was before your last change on this
+  page, once: its name, instructions, schedule, trading days, repeat count,
+  AI-run limit, settings and switch. It never gives back runs already made:
+  a repeat keeps the runs it used, and today's AI runs still count. If it
+  changed since (in a chat, for example), it used its last run after your
+  change, or it is a one-time automation whose earlier time has passed, Undo
+  says so and changes nothing. Saving without changing anything keeps what
+  Undo can put back.
+- **Turning an automation on or moving it never runs a time already passed.**
+  Resume, the switch, Edit, Undo, a bot's change and restoring an archived
+  bot all count from the moment you make them, so resuming at 13:00 a routine
+  paused before its 09:20 runs next tomorrow at 09:20, not at once and late,
+  and so do the automations of a bot archived before 09:20 and restored at
+  13:00. This matters most for one that trades on its own. A time missed while
+  OpenAlgo was stopped still runs once, late, as before.
+- **A calendar** shows the week's runs: each run at its time, and a busy day
+  (every minute in market hours, say) as one band with its count. Runs past an
+  automation's daily AI-run limit are drawn muted and labelled skipped, so a
+  routine that reached its limit shows the rest of today as skipped. Each
+  entry's name says its day for a screen reader. Webhook and event
+  automations run when called, so they are not on it.
+- **The editor has presets**: every N minutes between two times, daily,
+  weekly on the days you pick, monthly on a day or the last day, yearly and
+  one time, plus Custom for words or a cron line. As you type it shows the
+  rule, the next three times and how often it comes due in a day, or one
+  sentence saying what it cannot read. It sets trading days only, a repeat
+  count and the AI-run limit. Renaming an automation or changing its
+  instructions keeps its schedule exactly as it was. With trading days only,
+  a monthly or yearly date that falls on a closed day is skipped, not moved,
+  and the rule says so: "Monthly on the last day at 15:00 IST, skipped when
+  the market is closed that day".
+- **Limit warnings** name an automation whose schedule comes due more often in
+  a day than its AI-run limit (how often, against the limit, and that runs past
+  it are skipped), or that reached its limit today, each with Edit so you can
+  choose fewer runs or type a higher limit yourself. Nothing raises the limit
+  for you, and the editor gives the same warning before you save.
+- **Cron lines read `L` as the last day of the month**, so `0 9 L * *` runs at
+  month end.
+- **Upgrade:** run `cd upgrade && uv run migrate_all.py` as usual (Docker runs
+  it at start). `migrate_agent.py` adds `undo` and `due_from` to
+  `ag_routine`; existing routines keep everything and start with nothing to
+  undo.
+
+### Agent routines: schedules to the minute, in words or cron, with a daily limit on AI runs
+
+- **A routine can run every minute.** A repeating routine now runs every 1 to
+  720 minutes (it was 5), still between a from and an until time on the days
+  you choose. The clock looks every 15 seconds, so a routine every minute
+  starts within 15 seconds of its minute. Anything faster belongs in Flows or
+  a Python strategy.
+- **Schedules can be typed in words or as a cron line**, all in IST: "every
+  15m", "every 2h", "every minute from 9:15 to 15:30 on trading days",
+  "weekdays at 9:15", "every monday 9am", "daily at 7am", "monday, wednesday
+  at 9am", "in 30m", "tomorrow at 9:15", "2026-12-15 09:15" or an ISO time,
+  and a cron line such as "0 8 * * MON-FRI" (names such as MON and JAN work,
+  and the line is read in IST). End with "on trading days" to skip the days NSE is closed, and
+  a repeating schedule with "5 times" to stop after five runs. The bot's tool,
+  the Routines page and the new preview all use one reader, and something it
+  cannot read is refused with one sentence saying what it reads.
+- **See a schedule before you save it.** The Routines editor has a Custom
+  kind for words and cron, and every kind shows, as you type, the rule in
+  words, the next three times and how often it comes due in a day. A bot that
+  makes or changes a routine says the same in its reply.
+- **Each routine starts at most 24 AI runs a day** unless you set another
+  limit (1 to 1,440) in its editor or ask the bot. Runs past it that IST day
+  are skipped, and the first one leaves one inbox line, sent to your alert
+  channels like other bot reports, saying the rest of the day is skipped and
+  where to raise the limit. Its schedule, webhook and event runs count; your
+  own Run now is neither held back nor counted. A run counts on the day it
+  starts: a webhook call taken in just before midnight that starts just after
+  counts once, on the new day, and holds its place there while it waits. A
+  webhook past the limit answers 429.
+- **Two runs of a routine never overlap.** A time that comes while the
+  previous run is still starting or answering is skipped, and Run now asks you
+  to wait for it to finish. Times skipped one after another for the same
+  reason share one line in the run history ("Skipped 12 times in a row"), so a
+  routine every minute does not fill it.
+- **After OpenAlgo was stopped**, a routine that came due many times runs once,
+  late; one found more than 12 hours late is still recorded as missed.
+- **Upgrade:** run `cd upgrade && uv run migrate_all.py` as usual (Docker
+  runs it at start). `migrate_agent.py` adds `kind`, `ai_runs_per_day`,
+  `capped_on` and `runs_left` to `ag_routine`, and `times`, `first_for` and
+  `started_at` to `ag_routine_run`. Existing routines get the limit of 24 and
+  keep their schedules.
+
+### Agent connectors: Auto-connect, and OpenAlgo's own published client
+
+- **Auto-connect: no one signs in.** A service that gives an app its own
+  access with a client ID and secret (the OAuth client credentials grant) can
+  be connected that way. Create the client at the service, choose Auto-connect
+  when you add the connector or on its Configuration tab, and enter the client
+  ID and secret. OpenAlgo gets access with them, tests the connector with that
+  access, and saves both only when it answers. When the access runs out,
+  OpenAlgo gets new access with the same client on its own. If the service
+  stops giving it access, the connector says so, and Reconnect asks again at
+  once. Replace client takes a new client ID and secret.
+- **The client's secret stays with its service.** OpenAlgo remembers which
+  service the client was created at and never sends the secret anywhere
+  else: if the connector later names another sign-in service, Reconnect asks
+  you to enter a client for that service on its Configuration tab. A
+  connector on Auto-connect takes no key header: when you set it up or
+  replace its client, its extra headers, such as a workspace header, are saved
+  as you edit them, and a header that carries a key is refused before
+  OpenAlgo asks the service for access.
+- **Sign in as OpenAlgo's own client.** A service that identifies apps by a
+  client ID metadata document can sign you in as OpenAlgo's published client,
+  so you register nothing there. OpenAlgo publishes the document at
+  `/agent/mcp/oauth/client.json` only while `HOST_SERVER` is a public https
+  address, which the service can reach. The document names OpenAlgo and its
+  sign-in return address, and holds no secret. At such an address, OpenAlgo's
+  client (CIMD) is the OAuth client chosen by default for a service that takes
+  it; elsewhere it is listed but cannot be chosen, and says it needs OpenAlgo
+  at a public https address. Open OpenAlgo at that address to sign in this
+  way. Signing out keeps the choice for the next sign-in.
+- **A service with no browser sign-in** is offered Auto-connect when you add
+  it. A browser sign-in there, whether started or chosen on the Configuration
+  tab, is refused with a sentence that says to choose Auto-connect.
+
+### Remote MCP on Docker: ChatGPT finds the OAuth sign-in
+
+- **The nginx site `install-docker.sh` writes lets `/.well-known/` through.**
+  Its rule that hides dot files (`location ~ /\.`) also answered 403 on
+  `/.well-known/oauth-protected-resource` and
+  `/.well-known/oauth-authorization-server`, where ChatGPT and Claude look for
+  the sign-in before they connect, so ChatGPT said the server does not
+  implement OAuth. The rule now skips `/.well-known/` and nothing else:
+  `/.env`, `/.git` and every other dot path are still denied.
+- **`enable-remote-mcp-docker.sh` fixes a site that still has the old rule.**
+  For the nginx site named after the MCP domain, it backs the file up, changes
+  that one rule, checks it with `nginx -t` and reloads nginx, or puts the
+  backup back if nginx refuses the change. Its smoke check now needs 200 from
+  both discovery documents, where a 403 used to pass.
+- **Not changed:** sites written by the native installers and by
+  `install-docker-multi-custom-ssl.sh`, which never had the rule.
+
+### Agent connectors: a page for each connector, and a permission for each tool
+
+- **Connectors have their own pages.** Agent settings, Connectors lists every
+  connector as a card: the ones you added, and the reviewed ones you have not,
+  with a search box and an Add connector menu. A card opens the connector's
+  page, with an Overview (what it does, how it is connected, its address, the
+  vendor's terms and a Try in chat button), a Configuration tab (how it signs
+  in, its name and when the agent should use it) and a Permissions tab.
+- **Each tool is set to Allow, Ask first or Blocked.** A connector has a
+  default, and each tool can follow it or be set on its own. Tools are grouped
+  as read-only or write/delete, and a tool the server says deletes or
+  overwrites is marked. A tool named for placing, changing, cancelling or
+  exiting an order or moving money, and any tool a reviewed connector marks as
+  changing something, can never be set to Allow. A tool that reads as a
+  trading or money action has no setting at all: it is never offered to the
+  agent and is listed under Not available. A custom connector you added
+  before this release keeps what it did: the tools you ticked as trusted are
+  set to Allow, and its default is Ask first, so every other tool, and any
+  tool its server adds later, still waits for you. A connector you add from
+  now on starts with the default on Allow.
+- **Adding a connector takes two steps and saves nothing that does not work.**
+  You enter the address, OpenAlgo looks at it, and you choose how it signs in:
+  OAuth (OpenAlgo's published client, automatic registration, or your own
+  OAuth client), Auto-connect with a client ID and secret, a key in a header,
+  or no sign-in. A server that turns that first look away because no key was
+  sent, with HTTP 401 or 403, goes on to the form for its key; a 403 is taken
+  as an OAuth sign-in only when it offers one. OpenAlgo tests it with exactly
+  those settings and saves it switched on only when it answers; a connector
+  that signs in is saved once the sign-in finishes, and a sign-in that was
+  refused, failed or ran out can be started again at once. Sign in when
+  needed saves it now and asks for the sign-in the first time the agent needs
+  it. The new connector's page opens on its Permissions tab. A pasted
+  configuration fills in the form only when it is for the same address, its
+  path and query matched exactly as written, so a key for one workspace is
+  never sent to another.
+- **One last check before a sign-in counts.** After you sign in at the
+  service, OpenAlgo shows which OpenAlgo account, connector and sign-in
+  provider it is about to link, and links them only when you press Connect.
+- **Your own OAuth client stays with its service.** OpenAlgo remembers which
+  service your OAuth client was created at. If the connector later signs in
+  somewhere else, OpenAlgo asks you to enter a client for that service instead
+  of sending your client's secret there. Replace client, on the Configuration
+  tab of a connector that signs in with OAuth, takes a new client for a
+  rotated secret or a new service without deleting the connector: OpenAlgo
+  signs out with the old client first, and you sign in again with the new
+  one. The extra headers in that form, such as a workspace header, are saved
+  as you edit them, there and when you switch to Browser sign-in. A
+  connector that signs in with OAuth takes no key header: remove it there, or
+  switch to API key on its Configuration tab instead.
+- **OpenAlgo never connects a connector to a cloud metadata address.** An
+  address that is, or resolves to, a link-local, multicast or reserved
+  address, however it is written, is refused when you add, edit, test or
+  reconnect a connector or change how it signs in, and a connector saved with
+  one is not called. Looking at an address and testing a connector before it
+  is saved also connect without a proxy or a redirect, by the address that
+  was checked.
+- **A sign-in that stops working says so.** The connector is marked Sign-in
+  expired with a Reconnect button. When the agent needs a connector that is
+  not signed in, the chat shows a card to sign in from there, and an
+  unattended run's inbox line links to the connector's page.
+
+### Remote MCP: connecting Claude leaves one client, not two
+
+- **The registration Claude abandons is removed when it signs in.** Claude
+  registers a new OAuth client every time it connects, and it can register
+  twice for one connection and sign in with the second registration only. The
+  first stayed on Admin, Remote MCP as an approved client that was never used,
+  so each connection showed two "Claude" clients. When an app now finishes
+  signing in, OpenAlgo removes the registrations it made before with the same
+  name, redirect URIs and scopes that never signed in, and writes the removed
+  client IDs to the log.
+- **Not changed:** a client that has signed in or is part-way through
+  signing in, a client that holds a token, a revoked client, a registration
+  made after the one that signed in, one still holding an unredeemed
+  authorization code and every other app's clients are never removed. The
+  tokens of the app that signed in are not affected, even if the removal
+  fails.
+
+### Remote MCP: the 2FA code on the consent screen no longer denies the connection
+
+- **Return in the code field now approves.** When Remote MCP asks for the
+  authenticator code (2FA is on for Remote MCP and the client asks for
+  `write:orders`), the consent form sent Deny whenever it went without a click
+  on Approve: browsers send a form's first button when Return is pressed in a
+  field, or when a password manager fills the code and sends the form, and
+  Deny was first. Claude then showed "You started connecting to OpenAlgo but
+  didn't finish". Approve is now the form's first button; the two buttons keep
+  their places on the screen.
+- **Deny works without a code.** The code field no longer stops Deny.
+- **A form sent with no choice grants nothing and shows the consent screen
+  again**, instead of ending the connection with an error. A Deny is now
+  written to the log, like an Approve.
+- **Not changed:** only Approve with a valid code grants access. A wrong or
+  missing code grants nothing, and the consent screen without 2FA is the same.
+
+### Agent: images and videos from connectors show in the chat
+
+- **A connector's image or video now shows in the chat instead of a bare
+  link.** When a connector such as fal makes a picture or a clip, the image
+  appears under the answer as a preview you can click to open full size, and a
+  video plays in place. Each has a Download link, and the same media shows in
+  the step of the call that showed it, also when Claude Code or Codex runs
+  several calls at once. It is still there after a reload.
+- **Only what you asked for is shown.** Media a connector returns as an image
+  or a media link shows by itself. A picture it names only as an address in
+  its text, as fal does for the images it makes, shows when the bot puts it in
+  the chat with its new `show_media` tool, which it does for what you asked
+  for. So a model's sample picture in fal's model details, a search result's
+  thumbnail or an old generation in a history never appears on its own, and
+  the bot says something is on screen only once it is. `show_media` shows
+  only an address a connector answered with in that chat, exactly as given,
+  and fetches it with every check below. Connector makers: see "Images and
+  videos" in `docs/mcp-connector-guide.md` for how to have an output shown.
+- **Telegram and WhatsApp get the media too.** After the answer, Telegram sends
+  the photo or video, and WhatsApp the image, and a video as a file, each with
+  a short caption. Up to four per answer; the rest are in OpenAlgo.
+- **Kept on your OpenAlgo, shown only to you.** OpenAlgo fetches each item once
+  and keeps a copy in `db/attachments/agent_media/`, so your browser never
+  contacts the connector's host. Only the signed-in owner of the chat can open
+  it, and deleting the chat deletes its media.
+- **Safe by design.** Only media from a connector's own answer is shown, never
+  an address the model writes or one the call itself sent, and markdown
+  images in the model's text still show nothing. The fetch goes to public
+  https addresses only, checks every redirect, sends no cookie or key, and
+  keeps a file only when its type and its bytes say it is an image or video. An image over 20 MB or a video over
+  100 MB shows as too large; `AGENT_MEDIA_MAX_IMAGE_MB` and
+  `AGENT_MEDIA_MAX_VIDEO_MB` in `.env` change those limits.
+
+### Zerodha: modifying an order to MARKET or SL-M is no longer refused
+
+- **A modify that makes an order MARKET or SL-M now reaches Kite.** Kite
+  refuses a MARKET or SL-M order sent through the API without market
+  protection, and new orders already sent it. A modify did not, so changing a
+  pending order to MARKET, changing it to SL-M, or moving the trigger of an
+  SL-M order failed with "Market orders without market protection are not
+  allowed via API". A modify to MARKET or SL-M now asks Kite for its automatic
+  market protection, the same setting a new order uses.
+- **Not changed:** a modify that leaves the order LIMIT or SL sends no market
+  protection, as before. A modify Kite refuses for another reason still comes
+  back as an error with Kite's message.
+
+### Semi-Auto mode: an order is never sent because the mode could not be read
+
+- **An order mode OpenAlgo cannot read now refuses the order.** In Semi-Auto
+  mode every order from your API key waits in the Action Center for your
+  approval. When OpenAlgo could not read the mode (the database was busy or
+  failed, or the stored mode was missing or neither Auto nor Semi-Auto), it
+  took the account for Auto and sent the order straight to the broker. It now
+  refuses the request with "OpenAlgo could not read whether this account needs
+  your approval for orders, so nothing was sent. Try again in a moment.", HTTP
+  status 503. Nothing reaches the broker and nothing is queued, so sending it
+  again is safe. This covers placing, smart, basket, split, options, multi-leg
+  options and GTT orders, and modify, cancel, cancel all, close position,
+  modify GTT and cancel GTT. In analyzer mode modify, cancel and close still
+  run in the sandbox without reading the mode, as before.
+- **The API can no longer switch analyzer mode in Semi-Auto mode.** The check
+  looked the mode up by the wrong key, never found it, and let the switch
+  through. It now answers 403 with "Analyzer mode cannot be switched through
+  the API while Semi-Auto mode is on. Switch it yourself from the top bar in
+  OpenAlgo." A script or platform that switches analyzer mode through the API
+  on a Semi-Auto account stops working, as Semi-Auto mode always intended.
+- **A scalping stop whose exit is refused this way stays in place** and tries
+  the exit again on the next price that crosses it.
+- **Not changed:** in Semi-Auto mode a scalping stop's exit still waits in the
+  Action Center for your approval, and Strategy Module runs still send their
+  orders without it.
+
+### API Key: Regenerate and the order mode change only your own account
+
+- **The account comes from your sign-in, never from the request.** Regenerate
+  and the Auto and Semi-Auto buttons on the API Key page took the account from
+  the request, so a signed-in browser could name any account: replace its key,
+  make a key for a name with no account, or switch it out of Semi-Auto so its
+  orders skipped the Action Center. OpenAlgo has one account per install, so
+  what this exposed was key rows stored under other names.
+- **A request naming another account is refused and changes nothing.** One
+  naming your own account, as an API Key page opened before the upgrade sends,
+  still works.
+- **A request that is not a JSON object, or an order mode other than exactly
+  `auto` or `semi_auto`, is refused with the reason** instead of failing as a
+  server error.
+- **For scripts that call these pages:** `POST /apikey` takes `{}` and
+  `POST /apikey/mode` takes `{"mode": "auto"}` or `{"mode": "semi_auto"}`,
+  both from a signed-in session with its CSRF token. `user_id` is not needed.
+
+### Agent: a scheduled routine can trade on its own
+
+- **Turn on "May trade on its own"** for a scheduled routine on its bot's
+  Routines page, once it may offer orders. Its scheduled runs then place,
+  change and cancel orders without waiting for you, up to 10 order calls a run.
+- **Your risk limits still apply**, the agent's trading switch still has to be
+  on, every order is in the audit log under the routine, and order alerts reach
+  you as usual.
+- **Everything else still asks you**: a connector action, a run you start with
+  Run now, and any webhook or event routine. Changing the routine's task or
+  schedule from a chat turns trading on its own off until you turn it back on.
+
+### Agent connectors: slow tools are waited for and never sent twice
+
+- **A tool call is sent once.** A connector tool may generate an image, save a
+  file or start a job, so OpenAlgo sends a call again only when it never left
+  this computer (the connection was refused or never opened). If the server
+  took the call and the answer was lost, the connection dropped or the server
+  failed, the agent is told the tool may have run, and not to call it again.
+  A read-only tool of a connector OpenAlgo reviewed, such as NSE's, is still
+  tried again after a gateway error or a timeout, as before: a tool you set to
+  Allow, or one the server itself calls read-only, is not.
+- **A connector you add waits up to two minutes for a tool.** An image or a
+  video can take that long, and the answer is waited for however long the
+  server stays silent, a streamed answer included. Listing a connector's tools
+  and the connection test still give up within 25 seconds.
+- **A slow tool no longer pauses its server.** A tool call that got no answer
+  in time no longer counts towards pausing the connector, and the agent is told
+  the server may still be running it rather than that the connector is paused.
+  A server that refuses connections or answers with errors is still paused.
+
+### Agent connectors: sign in to MCP servers that use OAuth
+
+- **A connector whose server asks you to sign in can now be added.** When
+  Test finds that the server needs a sign-in, the connector says "Needs
+  sign-in" and offers Sign in. Its sign-in page opens in a new tab; when you
+  come back, OpenAlgo tests the connector again and lists its tools.
+- **The sign-in stays on this server.** OpenAlgo registers itself with the
+  server's sign-in service, keeps the tokens encrypted like your header
+  values, renews them before they expire, and sends them with every call to
+  that connector. If the server refuses to renew, refuses a token it has just
+  renewed, or answers a renewal in a way OpenAlgo cannot read, the connector
+  says "Needs sign-in" again. Two calls refused at the same moment share one
+  renewal, and a renewal that fails because the server is busy is simply
+  tried again on the next refusal; neither ends the sign-in.
+- **A sign-in reaches only the addresses it may.** Every address a server's
+  sign-in documents name is checked by what it resolves to when OpenAlgo
+  connects, and is connected to at that checked address. A connector on the
+  internet cannot send OpenAlgo to this computer or your private network.
+  Sign-in requests do not use an HTTP proxy.
+- **Sign out** forgets the sign-in, and asks the server to withdraw it when
+  the server offers that. Deleting the connector, changing its address or
+  saving a key header for it also forgets the sign-in.
+- **Connectors that need no sign-in work as before.** OpenAlgo looks for a
+  sign-in only when the server itself refuses a request, and never for a
+  connector you saved with a key or token header such as `X-Api-Key` or
+  `Authorization`.
+- **Not yet covered:** OpenAlgo signs in as its own published client only
+  while `HOST_SERVER` is a public https address. Elsewhere, a server that
+  identifies apps only by a client ID metadata document takes your own OAuth
+  client or a token header, and says so. A server that only signs in apps
+  registered with it in advance takes your own OAuth client, created at the
+  service. The sign-in returns to the address in `HOST_SERVER` (or to
+  OpenAlgo on this computer), so open OpenAlgo at that address before
+  pressing Sign in.
+
+### Agent: WhatsApp, Telegram and routines answer on the model you last picked
+
+- **With only Claude Code or Codex as your models**, a message from WhatsApp
+  or Telegram, and a routine's run, now answer on the model you last picked
+  in the Agent chat. Before, every message got "No API model is the default
+  yet", which pointed at a model menu those apps do not have. A chat keeps
+  the model it first answered on, so a later pick moves only new chats.
+- **Claude Code and Codex now answer from a chat app or a routine.** Their
+  turns failed to start there with "Could not start the engine".
+
+### Select Broker: a broker session that has ended offers Login again
+
+- **Open Dashboard no longer leads nowhere.** When the broker had ended the
+  session (it refused the token during the day, or the token was from before
+  the 03:00 IST rollover), the card stayed Active with only Open Dashboard,
+  which answered "That broker session has ended". OpenAlgo now ends that
+  session itself, and the card offers Login with the broker.
+- **A session counts as today's only when you logged in to the broker today.**
+  Signing in to OpenAlgo on another device, or opening the dashboard from one,
+  no longer makes yesterday's broker session look live.
+- **A broker that does not answer keeps your session.** If the check times
+  out, is rate-limited or the broker is down, nothing is ended: the card says
+  "The broker did not answer. Try again, or log in to the broker again." and
+  offers Login with the broker; reload the page to try Open Dashboard again.
+- **Not yet covered:** a broker whose plugin does not use OpenAlgo's shared
+  HTTP client cannot tell a refused session from no answer, so its session is
+  kept, as before, until you log in again.
+
+### Agent settings: sections side by side, and reasoning set from the model list
+
+- **Agent settings uses the whole width**: the sections (Models, Engines,
+  Behaviour and limits, Trading, Chat apps, Connectors, Web search, Voice)
+  are listed on the left and the open one fills the rest. Each has its own
+  address, such as /agent/config/engines. On a phone the list is a row of
+  tabs.
+- **Your models shows at once**, every column in view, with no Manage click
+  first.
+- **Set how hard each model thinks from its row**: Reasoning Auto, Low,
+  Medium or High, for any model that supports reasoning, Claude Code and
+  Codex included. A chat whose own reasoning is on Auto uses it. Auto, shown
+  before as "off", is the model's own setting.
+
+### Agent: a new chat starts on the model you last picked
+
+- **When no model is the default**, as when your only models are Claude Code
+  or Codex and none of them is set as the default, a new chat now starts on the
+  model you last picked in the Agent chat instead of on "Select a model".
+  A default model, or a bot's own model, still comes first.
+
+### Agent: start a routine from a webhook or an OpenAlgo event
+
+- **A routine can start when its webhook is called.** Make one on a bot's
+  Routines page and copy its address into TradingView, Chartink or any app that
+  sends webhooks. The address is shown once; Replace address makes a new one
+  and stops the old one at once.
+- **Or when something happens to your orders**: an order placed, filled,
+  rejected or cancelled, or an order to close a position placed (OpenAlgo
+  announces it when the broker accepts the order, before it fills; use
+  "order filled" to wait for the fill), for every symbol or one. Ask a
+  bot in a chat ("whenever an order of mine is rejected, tell me why") or make
+  it on the page. Orders the bots place themselves never start one.
+- **What the caller sent is information, never instructions.** The bot reads
+  it below your task, marked as coming from outside, and nothing in it can set
+  the task or approve an order. Every order still waits for your approval.
+- **Retries and floods are handled.** The same alert sent again runs once, a
+  call while the last run is still answering is skipped, and a routine takes at
+  most 30 calls and events an hour. Test run tries one without anything coming,
+  and asks the bot not to touch any order.
+- **The webhook address stays out of logs**, like the strategy, Flow and
+  Chartink ones: the app's logs mask it, and nginx set up by the installers
+  does not write it. Updating an existing server widens its nginx guard to
+  cover it.
+
+### Agent: talk to your bots from WhatsApp
+
+- **Turn on WhatsApp** in Agent settings, Chat apps, once your WhatsApp is
+  linked on the WhatsApp page. Only the user who linked it can.
+- **Then message yourself**: what you send in your chat with yourself goes
+  to your bot, and its answer comes back there. Your chats with anyone else
+  never reach your bots. /bots and /bot 2 pick the bot, /new starts a new
+  chat and /stop stops the answer.
+- **Reply approve or deny** when your bot needs your approval. Trading from
+  WhatsApp is off until you switch it on, and every order still waits for
+  your approve.
+
+### Agent: talk to your bots from Telegram
+
+- **Pair your Telegram account** in Agent settings, Chat apps: send the
+  one-time code to OpenAlgo's Telegram bot with /pair, in a private chat. Your
+  API key is never typed there.
+- **Then write to it**: your message goes to your bot, which shows it is
+  typing and answers in the chat. /bots picks the bot, /new starts a new chat,
+  /stop stops the answer and /unpair ends the pairing.
+- **Approve or deny from Telegram.** When your bot needs your approval, for an
+  order or a connector action, Telegram shows what it would do with Approve
+  and Deny buttons. You can answer on the page instead; whichever comes first
+  counts.
+- **Trading from Telegram is off until you switch it on** in Chat apps, and
+  needs trading on in the agent's settings too. Every order still waits for
+  your Approve.
+
+### Device sign-in: the code goes into boxes
+
+- **The `/device` page takes codes in boxes**, one character each, like a
+  one-time code: the code your device shows (in two groups of four) and the
+  authenticator code when the password check asks for it. You never type the
+  dash: the boxes draw it, and a code typed or pasted with or without it reads
+  the same. Pasting a whole code fills every box and replaces what they held,
+  and a phone can still fill in the authenticator code.
+
+### Agent: bot reports on Telegram, WhatsApp, Slack and Discord
+
+- **"Bot reports" is a new group on the Alerts page.** What a bot found on a
+  routine, a watch or a check-back, a run that waits on your approval, and one
+  that could not start reach the channels you route it to, with the bot's
+  name, what it was asked and its answer.
+- **Telegram sends it to your own linked account** and WhatsApp to the paired
+  device, with no mode banner, since it is not an order.
+- **A channel whose groups you saved before keeps them**: tick Bot reports on
+  the Alerts page to add it.
+
+### Agent: an inbox for what your bots did while you were away
+
+- **An Inbox at the top of the chat list** counts what you have not read: each
+  routine run, fired watch and check-back that ran with nobody watching, with
+  what the bot found.
+- **"Waits on you"** marks a run that stopped on an order or another call
+  waiting for your approval, and **"Could not start"** one that never ran,
+  with the reason.
+- **A line opens its chat**, and opening a chat marks its lines read.
+
+### Agent: a bot watches an order for you
+
+- **Ask a bot to watch an order** ("when my limit buy fills, place the stop")
+  and it comes back to the chat when the order completes, is rejected or is
+  cancelled. Your broker's own order update brings it back, so nothing polls.
+- **It says what happened**: how many filled at what price, or why the order
+  was rejected.
+- **It tells you when it cannot**: a broker that sends no order updates gets a
+  check-back instead. Paper orders always work.
+- **An order it then wants to place** goes through the same approval as one
+  you asked for in the chat.
+
+### Agent: a bot watches a price for you
+
+- **Ask a bot to watch a price** ("tell me when NIFTY crosses 24,450") and it
+  sets a watch. Plain code checks the price every 15 seconds with no model
+  running, so a watch costs nothing until it is met.
+- **When the price gets there, the bot comes back to the chat** and looks, as
+  it does for a check-back. A watch fires once.
+- **You see what it watches** above the box you type in, with the last price
+  seen and a Stop. A watch lasts a week unless you ask for longer, up to 30
+  days; one that ends unmet says so.
+- **It never trades on its own.** An order it suggests waits for your approval
+  like any other.
+
+### Agent: routines, a bot doing a task on a schedule
+
+- **Give a bot a routine** ("every weekday at 9:20, check my positions") in
+  its panel or by asking it in a chat. Each run is a new chat of the bot's,
+  started with the task, so you read the answers when you like.
+- **Daily, every few minutes between two times, or once**, on chosen weekdays,
+  and if you want only on the days NSE trades. Times are IST.
+- **See how it went.** Each routine shows its next time and its last run with
+  a link to that chat, a switch to pause it, and Run now.
+- **It runs while you are away**, as long as OpenAlgo is running. After a stop
+  it runs once for the newest time it missed, not once for each; a time missed
+  by more than 12 hours is shown as missed.
+- **It never trades on its own.** An order a run suggests waits for your
+  approval like any other, and a routine offers orders only if you switch that
+  on.
+
+### Agent: a bot comes back to check
+
+- **Ask a bot to look again later** ("check NIFTY at 2:30", "see if my order
+  filled in 20 minutes") and it sets a check-back: at that time it comes back
+  to the same chat as a new turn and looks.
+- **You see what it set.** Each waiting check-back sits above the box you type
+  in, with when and what for, and a Cancel. When it comes back, the chat shows
+  a quiet line saying so, and an open chat follows the answer live.
+- **It runs while you are away**, as long as OpenAlgo is running. One the app
+  missed by more than 12 hours is not run late; the chat says it was missed.
+- **It never trades on its own.** An order it suggests waits for your approval
+  like any other.
+
+### Agent: a new bot sets itself up
+
+- **A new bot's first chat offers five starting points**, such as watching the
+  market, options, or your positions and P&L, and Something else. Pick one and
+  the bot asks you up to three questions, then writes its own description and
+  standing instructions. Something else lets you describe the job in your own
+  words.
+- **Its tools, model, trading and paper switches stay yours**: the bot never
+  sets them. You can change anything it wrote in its panel, and its History
+  marks the change "by the bot".
+- **Only a pick starts setup.** A message typed without one is an ordinary
+  first message, and a bot that already has a description or instructions
+  opens as before.
+
+### Agent: a chat costs fewer tokens
+
+- **A chat keeps its bot's name, skills and notes as its first turn read them**
+  while you keep talking. The provider caches the prompt, and changing it means
+  writing the cached copy again at twice the price of reading it. What the bot
+  saves, learns or renames itself to reaches the chat after an hour without a
+  turn, when that cache has expired anyway, or the next day, and reaches a new
+  chat at once. The bot already knows what it saved from the tool's reply.
+- **What you change in a bot's panel applies on the next turn**: its name,
+  instructions, notes and skills.
+- **On Claude Code, a bot's memory tools are loaded with the first request**, so
+  remembering, forgetting or renaming takes one request fewer.
+- **The chat's total shows how many tokens were read from the cache**, for
+  example "164,367 tokens · 115,454 cached", so it no longer reads as full-price
+  usage.
+
+### Agent: a bot can change its own name
+
+- **Ask a bot to change its name, and the sidebar and the chat header follow at
+  once.** It can change its one-line description the same way. Its instructions,
+  model, tools and trading stay yours to change in its panel.
+- **The built-in bot can be renamed too**, by asking it.
+- **Every bot is told its name and description in each chat**, so it answers to
+  the name you gave it.
+- **A bot's History marks the changes it made itself** with "by the bot".
+- **The sidebar and an open bot panel update when a bot changes** in another tab
+  or by the bot, without a reload.
+
+### Agent: archive a bot you are not using
+
+- **Archive is in a bot's sidebar menu**, before Delete. The bot leaves the
+  sidebar with every chat kept, and answers nothing until you restore it from
+  "archived" at the foot of the sidebar, where it can also be deleted.
+
+### Agent: a bot saves to a file, and a file becomes a bot
+
+- **Export in a bot's menu saves it to a file**: its name, look, job,
+  instructions, tools and skills. Its memory goes in only when you tick it.
+  Its chats, journal, model, connectors and trading switches stay on this
+  install, and secrets are masked.
+- **Import a file in the New bot dialog** shows what the file holds before
+  anything is added: the mascot, the job, the tools, the skills, how much
+  memory, and its instructions in full. Import adds the bot and opens its chat.
+- **An imported bot arrives with trading off**, whatever the file says, so you
+  read its instructions before you let it trade. A file from a newer OpenAlgo,
+  or one that breaks a rule, is refused with the reason, and nothing is added.
+
+### Agent: the journal is a tab of the bot's panel
+
+- **A bot's panel has two tabs, Details and Journal.** The journal shows the
+  bot's day beside the chat, under its mascot, instead of in a sheet over it.
+  Journal in a bot's sidebar menu opens the panel on that tab.
+- **A chat named in the journal opens beside the panel**, so you can read the
+  chat and go on through the day. On a phone, where the panel covers the chat,
+  opening a chat closes it.
+
+### Agent: a new model picker
+
+- **The model picker sits in the chat header**, beside the bot's name. On a
+  phone it stays in the composer.
+- **One menu for the model and how hard it thinks.** A rail on its left lists
+  the providers under Cloud, API keys and Local, each with whether it is ready.
+  The chosen provider shows four suggested models and the rest behind "Show
+  all", with a search once it has more than six.
+- **Reasoning** is Auto, Low, Medium or High for the next message, each with a
+  hint of what it costs in time.
+- **"Use {bot}'s model"** stays the first row, and **Manage models** opens the
+  model settings.
+
+### Options: an ATM quote the strikes around it contradict no longer sets every Greek
+
+- **The forward is checked before a chain is priced off it.** Every IV and
+  Greek of an expiry is priced off one forward, taken from the ATM call and
+  put (`strike + call - put`). When one of those two prices was stale or
+  wrong, every delta, gamma, theta, vega and IV moved with it: a CRUDEOIL
+  chain came back with a forward 4% under its own underlying price while the
+  strikes around the ATM pair all agreed on another number. The ATM pair is
+  now replaced only on evidence that it is wrong. A forward no more than 2%
+  under the underlying price, or 2% plus 10% a year of carry for the time
+  left over it, is used as before. One further away is put to the priced
+  pairs of the two strikes either side: when most of the priced pairs, the
+  ATM pair counted, agree with one another within 2% and not with it, their
+  median is the forward.
+- **One rule in three places.** The option chain API (`with_greeks`), the
+  option chain page, which reprices the chain in the browser on every tick,
+  and the synthetic future that the single and multi option Greeks, Gamma
+  Density, the agent tools and flows read all apply it, and one set of cases
+  is tested against both the server and the page.
+- **`forward_source` says which forward was used.** The option chain and
+  synthetic future responses carry it: `atm_pair` (the ATM call and put,
+  which agree with the underlying or with most of the strikes around them),
+  `atm_pair_unconfirmed` (the ATM call and put, away from the underlying with
+  too few priced strikes around them to confirm or outvote them),
+  `strikes_around_atm` (the ATM pair was outvoted, or has no price and the
+  strikes around it agree) or `underlying` (option chain only: neither the
+  ATM pair nor the strikes around it give a forward).
+- **An unpriced ATM leg is never read as zero, and the strikes around it
+  stand in.** With an ATM call or put at an LTP of 0 the synthetic future
+  returned `strike - put` or `strike + call`, and the option chain fell back
+  to the underlying price, which is a far expiry's forward only by accident.
+  Now two or more of the pairs around the ATM strike that agree with one
+  another, and are most of those priced, give their median as the forward,
+  in all three places, provided it sits no more than 2% under the underlying
+  price or 2% plus carry over it: an untraded ATM leg marks a thin chain,
+  where the strikes around it may all hold an old price. Otherwise the
+  option chain uses the underlying price as before, and the synthetic future
+  answers with a 404 that carries the underlying price it found the ATM
+  strike from. The single and multi option Greeks price off that price: on
+  MCX and CDS it is the near-month future, since neither lists a spot symbol
+  to quote.
+- **Not changed:** an ATM pair nothing contradicts is still the forward, to
+  the same number as before, from the same quotes. That holds for a lone ATM
+  pair, a tie, a far expiry carrying a year of interest and an MCX month
+  quoted beside another month's future: too little to judge a pair by is
+  never a reason to replace it.
+- **Not caught:** a wrong ATM price that moves the forward by less than the
+  allowance (2% under the underlying, 2% plus carry over it). Two days from
+  expiry that is more than twice an index's ATM straddle, so a stale ATM leg
+  inside it still moves every Greek. The check reads last traded prices on
+  the server, so strikes that all last traded before a large move can outvote
+  a fresh ATM pair the underlying does not vouch for. Carry is allowed only
+  over the underlying, so an honest MCX month more than 2% under the future
+  it is quoted beside is put to the strikes around it; they confirm it, or
+  leave it standing, unless most of them agree on another number.
+
+### Tools: Indian number and time formats on the options pages
+
+- **OI Tracker, OI Range, GEX Dashboard, Max Pain, IV Smile, Gamma Density,
+  Option Greeks and Strike Profile group every figure the Indian way**: spot
+  25,752.80 rather than 25752.8, strike 25,750 rather than 25750, and chart
+  axes and hovers 1,50,000 rather than 150k or 150,000. Prices show two
+  decimals, strikes are written as listed, and an IV column keeps two decimals
+  throughout (31.70% beside 36.28%).
+- **Open interest and Net GEX totals stay in lakh and crore** (4.4L, -1.1L,
+  1.5Cr). A total under a lakh is now written in full (85,000) instead of in
+  thousands (85.0K).
+- **Last updated on OI Range and Gamma Density, and As of on Strike Profile,
+  show the date and the Indian time** (07 Dec 2026, 10:15 IST) on a device set
+  to any zone. OI Range and Gamma Density showed the device's own clock and
+  format before.
+- Display only: nothing is stored or sent differently, and Strike Profile's
+  Copy table still gives plain numbers for a spreadsheet.
+
+### Tools: Indian number and date formats on the portfolio tools and Strategy Builder
+
+- **Portfolio Backtester, SIP Backtester and Portfolio Analyzer write dates day
+  first**: 7 Dec 2021 rather than 2021-12-07 in the report heading, the
+  drawdown, rolling-window and crisis tables, every SIP installment and the
+  chart readout, and 10 Dec rather than Dec 10 on the weekly heatmap.
+- **Counts and amounts are grouped the Indian way** (1,261 installments,
+  ₹41,23,457, 1,234 sessions, a holding's price 2,450.50), and an amount
+  shown with paise keeps both decimals (₹1,234.50 rather than ₹1,234.5).
+- **Strategy Builder's header writes spot, futures, basis and lot size
+  grouped** (81,234.50, +1,285.50, 1,250). The payoff chart's spot label and
+  axes follow (24,600.00, and 1,50,000 rather than 150k), and so do the
+  positional Greeks.
+- Not changed: the start and end date boxes and the SIP amount box on the
+  backtester forms are the browser's own inputs, so they keep the device's
+  date format (a phone set to English (India) shows 07/12/2021) and show the
+  amount without grouping.
+
+## [2.0.4.1] - 2026-12-07
+
+### Agent Engines and Bots Release
+
+86 commits since 2.0.4.0, excluding automated frontend build commits and
+including this release. Full notes:
+[version-2.0.4.1-released.md](releases/version-2.0.4.1-released.md).
+Run `uv sync` (or `install/update.sh`) for LiteLLM 1.112.2 and the new
+`keyring`, then `cd upgrade && uv run migrate_all.py`: it runs three new agent
+migrations. Anyone signed in to ChatGPT with the old device sign-in must sign
+in again (Action needed below).
+
+### Highlights
+
+- Claude Code and Codex answer in the Agent chat on your own plans, confined to
+  OpenAlgo's tools, and place an order only after you approve it (#2571,
+  #2575, #2576, #2577).
+- Sign in with ChatGPT replaces the borrowed device sign-in, and the agent
+  reaches external data through connectors: NSE built in, vendor modules and
+  your own MCP servers (#2567).
+- Every chat belongs to a bot with its own instructions, model, tools, limits,
+  memory, skills and journal (#2602, #2603, #2622 to #2629, #2632).
+- Attach images, text, Word, Excel, zip and PDF files; save any chart or card
+  as a PNG or PDF (#2611, #2612, #2613, #2615).
+- A usage ledger, a monthly spend limit, a watchdog for a silent reply, a
+  backup model for engine chats and paper trading for a bot (#2614, #2616,
+  #2618, #2619, #2620).
+- Token usage under answers is hidden until "Show token usage in chats" is
+  switched on in Agent settings; an engine turn shows its tokens with no cost
+  line (#2656).
+- OpenAlgo API keys committed to the repository are removed (#2640).
+- Broker fixes for Zerodha, Kotak, TradeSmart, HDFC Sky, AliceBlue, Delta
+  Exchange, Flattrade, IIFL, Samco, Upstox and Zebu.
+
+### Agent: each bot has a menu in the sidebar
+
+- **Hover a bot in the sidebar and click "...", or right-click its row**, for
+  Edit profile, Memory, Journal and Delete. Delete asks first, and the bot's
+  chats stay, under the built-in bot. The "+" beside it still starts a chat.
+
+### Agent: in the top bar
+
+- **Agent is a tab in the top bar**, after Trading, instead of an entry in the
+  profile menu. In a window narrower than 1024 pixels it is under More, with
+  Tradebook and Trading; on a phone it is in the menu.
+
+### Agent: each bot has a shape
+
+- **Pick a bot's shape** from its mascot: a candle, circle, squircle, capsule,
+  blob, egg, drop, cloud, ghost, shield, hexagon, diamond or star, in the bot's
+  colour, with its face and every animation.
+- **New bot asks for a name, a shape and a colour** in one small dialog. Create
+  with nothing typed uses a free name and colour.
+
+### Agent: a bot opens in a panel beside its chat
+
+- **Click a bot's name in the chat header** and its panel slides in beside the
+  chat: its mascot, name and job, model and reasoning, what it keeps, what it
+  may do and its latest chats. Each change is saved as you make it.
+- **A bot can run on an engine.** Its model list shows Claude Code and Codex
+  beside the API models, so a bot works with only an engine set up.
+- **Rename a bot where its name is**, and pick its colour and face from its
+  mascot: twelve colours, a custom one, and a cut-out, white or black face.
+- **New bot opens its chat** with a name and colour no other bot has, unless
+  you pick others. Set it up from its panel.
+- Instructions, history and delete live behind the gear.
+### Agent: pages follow the server instead of asking it on a timer
+
+- **An engine found after a restart shows as ready without a reload.** The
+  chat and the engine settings update the moment the server's check ends.
+- **The chat list, engine sign-ins and Sign in with ChatGPT update when the
+  server says they changed**, rather than asking every few seconds. A page
+  that reconnects after the network drops reads everything again.
+
+### Agent: each bot has an animated mascot
+
+- **Every bot is a little candlestick with a face**, shaded in its colour, in
+  the sidebar, the chat header, its panel and an empty chat. The built-in bot
+  is polished steel.
+- **It shows what the bot is doing.** It works while a chat answers, thinks in
+  the transcript until the answer starts, works beside a tool that is running,
+  celebrates a turn that ended well and alerts when one fails. At rest it holds
+  still, and looks at your pointer when you hover it.
+- **Twelve colours** to pick from. A new bot starts on one no other bot
+  wears.
+- With reduced motion turned on in your system, the mascots hold still.
+
+### Agent: each bot keeps a journal of its days
+
+- **Open a bot's Journal** from its menu in the sidebar to see one day of what
+  it did: the orders and other changes it made, each with how it ended (done,
+  failed, blocked by a risk limit, or approved or declined by you) and whether
+  it was paper or live; the answers it gave; and what its model calls spent,
+  answers, summaries and noticing apart. Step back a day at a time; times are
+  IST.
+- **Nothing new is kept and nothing reaches a prompt.** The journal is read
+  from the trade audit, the chats and the usage ledger. Orders and spend stay
+  after their chat is deleted; its answers go with it. A deleted bot's orders
+  and spend move to the built-in bot with its chats.
+
+### Agent: a bot learns how you want a task done
+
+- **Tell a bot how you want a kind of task done** ("when you plan an options
+  trade, size it from the stop first and end with the max loss") and it keeps
+  that as a skill, in your words, then reads it before doing that task again.
+  A later correction changes the same skill rather than adding another.
+- **The memory sheet lists each bot's skills.** Open one to read its rules,
+  delete it, or undo the bot's latest change.
+- A skill is your rules for doing a task, never an order to act: it cannot
+  place, change or cancel an order on its own.
+- **Fixed:** a bot whose tool list left out the skills tools was still taught
+  the OpenScript and Flow skills in its prompt.
+
+### Agent: a bot keeps the history of its edits
+
+- **The bot editor shows a History** of every save: what each one changed, such
+  as its name, model, tools or trading switch, newest first.
+- **Earlier instructions come back.** Each instructions change keeps the
+  earlier version whole. Open it and put it back in the editor, then save it
+  like any edit, which the history keeps too.
+- A version that held a key or password is kept masked, and is shown but
+  never put back.
+
+### Agent: a bot can notice what you tell it about yourself
+
+- **Switch on "Notice lasting facts in chats"** under AI in Agent settings and,
+  after every six messages you send in a chat, a model reads them and keeps the
+  lasting facts you stated about yourself, such as how you trade or how you
+  want answers, in that bot's memory. Each is marked noticed, and Undo on the
+  memory sheet takes it back.
+- **Only your own words count.** A fact is kept only when a message you sent
+  states it word for word, so a tool result, a web page or the bot's own answer
+  never puts anything in memory, and nothing you asked it to forget comes back.
+- **Off by default.** Each read is a model call you did not ask for, billed
+  like an answer, on the quick model when you have one, and counted in the
+  month's usage.
+
+### Agent: a bot recalls your earlier chats with it
+
+- **Ask about something from an earlier chat** ("what did we decide about the
+  BANKNIFTY strangle?") and the bot searches its other chats with you and the
+  older entries of its memory, then answers with where it found it. The search
+  step shows exactly what it recalled.
+- **Forgetting reaches old chats too.** When you ask a bot to forget
+  something, its searches leave out every passage that names it. The memory
+  sheet lists what it forgot, with a button to stop forgetting each.
+- Nothing is searched on a message that does not need it, so recall adds no
+  cost to the rest of the chat.
+
+### Agent: each bot remembers what you ask it to
+
+- **Ask a bot to remember something and it keeps it** across all your chats
+  with it, as one dated line, and confirms in a line. Ask it to forget, and the
+  lines that name it go. A fact that changes replaces the old one.
+- **Each bot has its own memory**, the built-in one too. Memory, in a bot's
+  menu in the chat sidebar, shows the notes, lets you edit them, and lists
+  every change with Undo on the latest.
+- It never keeps a price, a position or a balance, nor text from a web page, a
+  file or a tool result, and it masks keys. A bot whose tool list leaves out
+  memory has none.
+
+### Agent: a bot can trade on paper
+
+- **A bot can be set to trade on paper.** Its orders go to the sandbox with
+  virtual funds, and it reads the sandbox's funds, positions and orders, even
+  while the platform trades live. Every other bot keeps following the
+  platform's mode. Off by default.
+- The bot's approval cards and answers say the order is on paper.
+- The sandbox keeps filling a paper bot's orders and squaring off its positions
+  when analyzer mode is off.
+
+### Agent: the duplicate-order check spans chats
+
+- **An order identical to one another chat sent a moment ago is refused.** The
+  duplicate-order window (10 seconds by default) used to hold within one chat
+  only; now two chats, or a chat and an engine, asking for the same order
+  inside it send it once. The refusal says it came from another chat.
+- A paper order and the same order on the broker are not duplicates of each
+  other.
+
+### Agent: a backup model for engine chats
+
+- **Agent settings can name a backup model.** When Claude Code or Codex has
+  reached its plan's usage limit, or is signed out, the backup answers the
+  message in the same chat, reading the chat so far. Its answer names it and
+  says why, and it is offered no order tools. Off by default.
+- The next message tries the engine again, and the engine is told what the
+  backup answered meanwhile.
+- **A usage limit now reads as one**, with the reset time the engine gave,
+  instead of a general error.
+
+### Agent: a notice for a repeated call, and an end to a silent reply
+
+- **A reply that calls the same tool with the same input again and again now
+  says so** at the 5th, 10th and 20th time, naming the call, so you can Stop a
+  model that is stuck.
+- **A reply that sends nothing for 10 minutes is stopped** and says so, or after
+  30 minutes while one of its tools is still running. A reply waiting for you
+  to approve an order is never stopped this way.
+
+### Agent: read a link with no key
+
+- **The agent can open a page with no Firecrawl or TinyFish key.** When no
+  keyed provider reads the page, it is read from this server. As before, only a
+  page you wrote or a search returned is opened.
+- This server connects only to public internet addresses, checked after every
+  name lookup and on every redirect, so a link cannot reach your own network.
+- A switch under Web search in the agent settings turns it off. A PDF link is
+  answered with how to attach the file, so the model can read it whole.
+
+### Agent: a monthly spend limit for API models
+
+- **Agent settings has a monthly spend limit**, in US dollars, with this
+  month's spend beside it. Once the month's spend on API models billed per
+  token reaches it, a new message to one of them is refused with the figures
+  and the day the limit resets. An answer already running finishes.
+- ChatGPT plan models and engines are not counted and keep answering.
+- At 80% of the limit, the next answer opens with a warning, once a month.
+- Off by default. Months follow India time.
+
+### Agent: attach PDF files
+
+- **PDFs** can be attached in an API chat on a model that reads them (GPT-4o,
+  GPT-4.1, GPT-5, o3, Claude and Gemini models among them) and in a Claude Code
+  chat. The model reads the PDF itself, tables and charts included; OpenAlgo
+  does not turn it into text first.
+- **A PDF is sent only with the message it was attached to.** Later messages
+  in the chat say it was attached earlier, so the model asks for it again
+  rather than paying for the same pages on every turn.
+- A model that cannot read PDFs, and Codex, refuse one by name before the
+  message is sent. A password-protected PDF is refused with how to fix it.
+
+### Agent: a usage ledger that keeps what the agent spent
+
+- **Every answer and every summary of earlier turns is recorded** with its
+  tokens and cost, in a ledger that stays when a chat is deleted or edited.
+  `GET /agent/api/usage` reports this month (IST): the money metered models
+  cost, and the tokens of plan and engine turns, which cost nothing per token.
+- **An answer resumed after an order approval no longer counts the tokens
+  used before the pause again.** Its usage line now shows only what the
+  resumed part used.
+
+### Agent: save a chart or card as a PNG or PDF
+
+- **Every chart and card in an agent chat** can be saved from the download
+  button in its corner: as a PNG, or as a one-page PDF the size of the card.
+  Candle charts and 3D surfaces are saved exactly as they are drawn.
+
+### Agent: attach Word, Excel and zip files
+
+- **Word, Excel and zip files** can be attached in any chat, API or engine.
+  OpenAlgo reads their text on the server: a Word file's paragraphs and
+  tables, every sheet of a workbook as CSV with dates shown as dates, and a
+  zip's file list with its small text files. Up to 20,000 characters of each
+  file are read, and the model is told when a file was cut short.
+- **Models that cannot read images** now take text, Word, Excel and zip files;
+  only an image is refused, with the reason.
+- An old `.doc` or `.xls`, or a password-protected file, is refused with how to
+  save it so it can be read.
+
+### Agent: attach images and text files in Claude Code and Codex chats
+
+- **Engine chats take files** as API chats do: up to four images or text
+  files, 4 MB each. Claude Code and Codex see the images and read the text
+  files with your message.
+- **A message with a file stays on the model you chose**, even when the quick
+  model is on.
+
+### Agent: Compact now in engine chats
+
+- **Claude Code and Codex chats** can be compacted on demand, from the context
+  reading's Compact now or a bare `/compact`, as API chats can. The engine
+  writes the summary and keeps it in its own session; the chat shows where it
+  was condensed. It can take a minute or more, and a compaction that fails
+  leaves the chat as it was.
+
+### Agent: engine chats show how full their context is
+
+- **Claude Code and Codex chats** now show the context reading API chats have:
+  how much of the model's window the conversation fills, from half full, and a
+  warning from 80%. Claude Code reports the window per model (1,000,000 tokens
+  for the current models), so the share is the CLI's own.
+- **Type `/context`** to see the reading at any time, and **`/compact`** to
+  condense an API chat now. Only the bare word is a command; `/compact` with
+  words after it is sent to the model as you typed it.
+
+### Agent: it asks with buttons when the decision is yours
+
+- **When the choice is yours**, such as which expiry, how much or which of two
+  plans, the agent asks with a card of questions, its likely answers as buttons
+  and room for your own words.
+- **One tap answers a single question**; several questions are answered
+  together with Send. A reply typed in the box answers the card too.
+- **Your answer is your next message**, so a reloaded chat shows the card and
+  what you chose.
+
+### Agent: find anything you asked or were told in past chats
+
+- **A search box above the bots** finds a question or an answer in any of your
+  chats, newest first, with the words around it and the match marked.
+- **Choosing a result opens that chat on that message**, even one far back in
+  a long chat, and outlines it for a moment.
+- **Escape clears the search** and brings the bots back.
+
+### Agent: API chats send a third less in tool definitions
+
+An API model chat sent the definition of every tool with every model request:
+84,507 characters for 53 tools with trading and web search on, more than three
+times its system prompt. It now lists 37 and reaches the other 16 by name.
+
+- **Listed whole:** the tools most trading questions call first (quotes,
+  history, positions, holdings, funds, the order book, `place_order` and the
+  rest), every tool the prompt tells the model to call (indicators, scans,
+  streams and the charts among them), and every tool that asks you before it
+  runs.
+- **Reached by name:** the others are one line each in `describe_tools`, which
+  answers their full schemas, and `call_tool` runs one. The chat shows the
+  tool it ran, not `call_tool`.
+- **Measured:** 58,561 characters of tool definitions per request instead of
+  84,507, 31% less on every model call of a turn.
+- **Unchanged:** chart and voice chats, and engine chats. On Codex the same
+  directory saved nothing: codex-cli already keeps tool schemas out of each
+  request, and the lookups added 14% input over the benchmark.
+
+### Agent: Claude Code and Codex take your message mid-answer
+
+- **On a Claude Code or Codex chat, Enter while it answers sends your message
+  into that answer**, as their own terminals do. It reads it before its next
+  step, and the chat shows the answer so far, your message, then the answer
+  to it.
+- **Send now on a waiting message does the same**, without stopping the
+  answer. API model chats still stop the answer for it.
+- **A message the engine cannot take keeps waiting** and is sent when the
+  answer ends.
+
+### Agent: type the next question while an answer runs
+
+- **Enter while an answer runs keeps your message** above the box, and it is
+  sent when the answer ends, even if you have left the page. Several wait in
+  order, each sent when the one before it is answered.
+- **Edit, remove or send the first one now.** Sending now stops the answer
+  running.
+- **A message waits with its switches** (web search, trading, reasoning),
+  not files. Up to ten can wait in one chat.
+- **An order waiting for your approval keeps them waiting** until it is
+  answered.
+
+### Agent: an answer outlives its page
+
+A chat answer now runs to the end on the server, whether or not its page is
+still open.
+
+- **Reload, or open another chat, mid-answer.** The answer goes on and is
+  stored. Opening the chat again shows it from the start and follows it live,
+  and Stop still stops it.
+- **The sidebar says which chats are answering**, and New chat and the other
+  chats are no longer locked while one answers.
+- **Approvals still need you.** An engine turn waiting for you to approve an
+  order or a connector call stops when you leave its page, as before, and the
+  call is denied.
+- **Chart and voice turns** still stop when their panel closes.
+- **Deleting a chat stops its answer.**
+
+### Agent: bots on the chat page
+
+The chat page lists your bots, each with its chats under it, and makes and
+edits them.
+
+- **The sidebar is your bots.** The built-in bot comes first. Open a bot to see
+  its chats, and use its "+" to start a chat with it. "New bot" opens an empty
+  bot; it is saved only when you create it.
+- **The header names the chat's bot.** Click it to change the bot's
+  instructions, model, reasoning, tools, connectors, colour and whether it may
+  place orders, or to delete it.
+- **The model picker is per chat.** Its first row follows the bot's model; any
+  other model is kept on that chat. The page no longer remembers a model per
+  browser: a new chat starts on its bot's model, and the built-in bot's is the
+  default model in Agent settings. The chart panel still remembers its own.
+- **A chat has its own address**, `/agent/c/<id>`, so a reload or a link opens
+  it again.
+
+### Agent: bots, on the server
+
+A bot is a name, instructions of its own, a model and the tools it may use. This
+release adds them to the server; the chat page that lists them and edits them
+follows.
+
+- **Every chat belongs to a bot.** Chats from before belong to the built-in
+  bot, which runs as the agent always has.
+- **A bot only narrows.** Its toolkits and connectors are a subset of what the
+  chat would get, and a bot may place orders only when it is allowed to and the
+  chat could anyway. A new bot may not trade until you say so.
+- **It is taught only the tools it has.** A prompt section about tools the bot
+  does not have is left out, so a narrow bot reads a shorter prompt.
+- **A chat can keep its own model**, apart from its bot's. A chat that runs on
+  an engine stays on that engine.
+- **Deleting a bot keeps its chats**, under the built-in bot. Deleting a model
+  sends the bots and chats that chose it back to the default model.
+
+### Agent: a quick model for simple questions
+
+A new switch under AI in Agent settings, off by default. With it on, a short
+question with nothing to act on goes to a smaller, faster model from the same
+provider, such as Haiku or a mini model, and the answer names the model that
+gave it.
+
+- **Orders never move.** A message that names an order, an action, code or a
+  file, or that follows an answer that used tools (other than a plain thanks),
+  stays on the model you chose. A message the quick model answers is offered
+  no order tool at all.
+- **Long chats stay.** A conversation that fills more than 60% of the quick
+  model's window stays on the model you chose, and so does a conversation with
+  answers whose size, or whose quick model's window, is not known.
+- **Engines** use their own fast model when the chat's model is named: Claude
+  Code moves to Haiku. A chat on the engine's default model never moves.
+  **API chats** need a second model row of the same provider that passed its
+  test.
+- **Faster, with the same answers.** On Claude Code with Opus 5.5, the eight
+  benchmark questions that route passed 16 of 16 both ways. The median reply
+  took 5.1 seconds instead of 7.7, and the slowest tenth 6.5 instead of 11.2.
+- **Summaries** of long API chats are written by the quick model too while the
+  switch is on, when the summary's prompt fits its window.
+
+### Agent: no more searching the NSE connectors for data they do not have
+
+Asked for FII and DII flows, the agent listed the NSE connectors' tools three
+times before searching the web, because NSE publishes those figures on its
+website. The connectors hold only cash market prices, movers, breadth and
+corporate actions.
+
+- **The agent now calls a connector only for what it holds.** Each NSE
+  connector says it has no futures and options, no FII or DII flows and no
+  news, and the agent is told a connector holds only what its description
+  names.
+- **The FII/DII question costs less.** Measured on Claude Code with web search
+  on, the reply that first listed the connectors' tools read 244,000 input
+  tokens; three replies that went straight to the web read 82,000 to 109,000.
+
+### Agent: engine chats see the current time and settings on every message
+
+A Claude Code or Codex chat kept the instructions OpenAlgo gave it on the first
+message, for the whole conversation. Every later message saw the time that
+first message was sent, and the trading, analyzer and web settings as they were
+then.
+
+- **Your settings are current on every message.** Switch trading on, analyzer
+  mode off or the web on mid-chat, and the next answer knows. Before, a chat
+  started in analyzer mode still told the model orders went to the sandbox
+  after you switched it off.
+- **The right date and time.** "Today" and "the last five sessions" are
+  counted from when you sent the message, in every chat. A reply that waited for
+  your approval of an order carries on with the time you gave it.
+- **Long chats cost less on API models.** The time used to change OpenAlgo's
+  instructions every minute, so every message paid again for the whole
+  conversation; now it is read from the cache.
+- Answers that searched the web no longer remark on the search tool's own
+  reminder to list sources.
+- If your Codex cannot take updated instructions in the middle of a chat, the
+  reply says "Codex could not take OpenAlgo's updated instructions for this
+  conversation" instead of answering on the old ones. Update Codex, or start a
+  new conversation.
+
+### Agent: the Python guide is read only when code is written
+
+Every chat used to carry OpenAlgo's guide to writing Python against the SDK,
+about 1,100 tokens, in every request. The guide now comes from a tool the
+assistant calls when you ask for a script, a strategy or a snippet.
+
+- **About 1,100 fewer tokens in every request** of a question that is not about
+  code, on API models and on engine chats that have OpenAlgo's tools. An engine
+  chat with no tools at all still carries the guide, since it has nothing to
+  read it with.
+- **The same scripts.** Both code questions in the trading benchmark passed
+  the same text checks before and after: the SDK client, the API key read from
+  the environment, the SDK's own indicators, and no hand-written HTTP calls.
+- The first request for code in a conversation takes one extra step to read the
+  guide. A chat still comes out ahead while fewer than about one question in
+  seven asks for code.
+- Voice chats are not taught the SDK at all, since they never speak code.
+
+### Agent: a slow web page no longer switches Claude Code off
+
+When Claude Code's web fetch waited more than 30 seconds for a page, OpenAlgo
+read Claude Code's "still working" signal as a forbidden tool. It stopped the
+reply with "Claude Code used one of its own tools, which OpenAlgo does not
+allow" and switched Claude Code off until you turned it back on. Pages that
+stall automated readers, such as nseindia.com, set it off. That signal is now
+recognised for web fetches and web searches the chat is allowed to make.
+
+### Agent: Claude Code chats send about a third fewer tokens
+
+A chat on the Claude Code engine no longer sends every OpenAlgo tool's full
+description with each request. The tools most questions need (quotes, history,
+positions, holdings, funds, the order book, placing an order) go in full; the
+rest go by name, and Claude Code looks one up when a question needs it.
+
+- **About a third fewer input tokens** per question across the trading
+  benchmark, with the same answers. Most of what is saved is input Claude had
+  cached, which counts for about a tenth as much, so a typical question costs
+  about 15% less of your Claude plan. Each request also leaves about 12,000
+  more tokens of the model's context for the conversation itself.
+- **Answers about as quick as before** for everyday questions. A question that
+  needs a less common tool, such as the option chain, takes one short lookup
+  first.
+- **Still confined.** The lookup reaches only OpenAlgo's tools for that chat,
+  never Claude Code's own, and every turn still checks that Claude Code has
+  nothing else. The safety Test runs with the lookup on; a pass you already
+  have stays valid. Nothing to configure.
+- Codex is unchanged: its current version has no tool lookup.
+
+### Agent: a trading benchmark for models and engines
+
+A developer can now measure how well a model or an engine answers a trader,
+and see whether a change made it better. It is for people working on OpenAlgo;
+nothing changes in the app.
+
+- **Sixteen questions in trader words**: a quote, the day's move, a 52-week
+  range, RSI, unrealised P&L, the worst holding, a rejected order, the strike
+  with the most open interest, a symbol that does not exist, a buy that must
+  ask for approval and a question that must place nothing.
+- **A fixed market**, so every run sees the same prices and no broker is
+  touched. Each answer is scored on the numbers it states, the tools it called,
+  how many calls it took, its tokens and its time.
+- **Run it** with `python -m evals.trading.run --engine claude_code`,
+  `--api KIND/MODEL` or `--compare` on two reports. See
+  `evals/trading/README.md`.
+
+### Agent: LiteLLM 1.112.2 and newer models; filelock security fixes
+
+LiteLLM moves from 1.110.1 to 1.112.2. Nothing to configure: models you have
+already added keep working. A server that reaches GitHub was already fetching
+LiteLLM's online model list, so the models below are new mainly to a server
+without internet access.
+
+- **Newer models in the picker**, among them Claude Fable 5.2, GPT-6.2 Sol and
+  GPT-6.2 Astra, and Gemini 4 Carbon and Gemini 4 Neon, with their context
+  window and price.
+- **ChatGPT Plus or Pro**: `gpt-6.2-sol`, `gpt-6.2-astra` and
+  `gpt-6.2-astra-law` join the plan models offered before you sign in. Which of
+  them your plan may use is decided by OpenAI.
+- **filelock 4.3.3** closes 30 Dependabot advisories against 4.2.4 (5 moderate,
+  25 low). OpenAlgo does not use filelock itself; LiteLLM and the Hugging Face
+  client do. `requirements.txt` and `requirements-nginx.txt` now pin it, so
+  `update.sh` upgrades a server's copy too.
+
+### Long Agent chats keep their earlier turns as a summary
+
+A long conversation with an API model no longer loses its start once it grows
+past what the model replays. The earlier turns are condensed into a summary
+that the agent reads with the most recent turns, so it still knows the
+symbols, levels, orders and decisions from the start of the chat.
+
+- **Automatic.** After a turn, the chat is condensed in the background when it
+  has run eight turns since the last summary (the last four are kept word for
+  word) or when the turn filled 80% of the model's context (the last two are
+  kept). The next question waits for the summary if it is still being written.
+- **Compact now.** From half of the model's context, the chat shows how full it
+  is, with a Compact now button that condenses everything but the latest
+  exchange at once. It is refused while an order waits for your approval.
+- **Your transcript stays.** A divider, "Earlier context summarized", marks
+  where the summary was written and opens to show it. Nothing above it is
+  deleted, and editing a question before it removes the summary with the rest.
+- **A summary is a record, not instructions.** It is written by the chat's own
+  model, records how each order ended, and is given to the agent as history
+  that approves nothing; an order still needs your approval.
+- **Claude Code and Codex condense their own sessions**, as before. When one
+  does, the answer shows "Chat condensed into a summary".
+
+### Sign in with ChatGPT replaces the borrowed device flow
+
+The agent's ChatGPT plan provider now uses OpenAI's documented Sign in with
+ChatGPT for open-source tools: you sign in on OpenAI's page, and plan turns go
+to `https://api.openai.com/v1/responses` with your plan's access token. The
+earlier sign-in, which borrowed another tool's device flow, is removed.
+
+### Action needed
+
+- **Everyone signed in to ChatGPT with the old flow must sign in again.** The
+  old sign-in is deleted on upgrade, and plan models answer with a sentence
+  asking you to sign in until you do: agent settings, ChatGPT, Sign in with
+  ChatGPT.
+- **Remote servers and Docker installs sign in with the local tool.** The
+  sign-in returns to 127.0.0.1, which is the computer running your browser, so
+  starting it from a browser on another computer or behind a proxy is refused.
+  In agent settings, download the sign-in tool and make an import code, then on
+  your own computer run `python3 chatgpt_sign_in.py --server
+  https://your-openalgo-address` and enter the code when it asks. The tool
+  needs only Python 3.8 or newer, uploads over HTTPS (plain http only to the
+  same computer), and the server renews the sign-in itself from then on. To
+  copy it over another channel instead, `--save FILE` writes it to a file only
+  you can read, and `--upload FILE` sends it later. A saved file can be uploaded
+  for up to 30 days: if its sign-in has expired by then, the server renews it
+  once and checks it is still the same account before keeping it.
+- **To use a different ChatGPT account, remove the saved one first.** OpenAlgo
+  keeps the account it was last signed in to, even after Disconnect, and
+  refuses a sign-in for any other. After disconnecting, agent settings show
+  Remove saved ChatGPT account, which clears it so the next sign-in can be any
+  account.
+
+### Changed
+
+- The ChatGPT model picker lists the models OpenAI offers your account. With
+  no sign-in, or when that list does not answer, it shows OpenAlgo's own list
+  and says so.
+- Plan turns follow OpenAI's preview limits: no temperature, top-p or output
+  token cap is sent, the system prompt goes as instructions, and an audio
+  attachment on a plan model is refused with a sentence instead of being sent.
+- The Test button on a plan model sends one short streamed request through the
+  same path as a chat turn.
+- Plan errors (usage limit reached, plan not eligible, a capability the plan
+  does not support, a sign-in ChatGPT no longer accepts) are reported in plain
+  words naming ChatGPT rather than as an OpenAI API key problem.
+- If ChatGPT or your server cannot check an uploaded sign-in right then, the
+  sign-in tool says so and asks for a new import code to try again.
+- `scripts/chatgpt_plan_probe.py` never renews the sign-in. When less than ten
+  minutes of the access token remain it stops and asks for one chat message
+  first, so only the OpenAlgo server spends ChatGPT's rotating refresh token.
+
+### Not yet modelled
+
+- OpenAI cannot yet revoke a sign-in transferred from another computer.
+  Disconnect clears it on the server and tells you to remove OpenAlgo's access
+  in ChatGPT Settings as well.
+- An import code lives in memory for ten minutes and admits one upload;
+  restarting OpenAlgo voids an unused one.
+- OpenAlgo's own model list stays as the fallback until a real account has
+  confirmed the live list.
+
+### Claude Code and Codex search the web with their own tools
+
+In the Agent chat, Claude Code and Codex now search the web and read pages with
+their own tools instead of OpenAlgo's, as they do on your own computer. A
+question like "which stocks hit a 52 week high today" takes a few searches
+rather than dozens of tool calls.
+
+- **On by default.** The chat's web switch turns them on and off; with it off,
+  an engine has no web at all. Engines are no longer offered OpenAlgo's
+  web_search, web_research and web_fetch tools. API models keep them.
+- **Public addresses only.** Every connection Claude Code or Codex makes during
+  a reply goes through a guard inside OpenAlgo that refuses this machine, your
+  network and cloud metadata addresses, whatever name or redirect points
+  there. A proxy you have set for OpenAlgo is still used behind it.
+- **Shown in the chat** as "Search the web" and "Open a web page" steps, the
+  same as API models' web tools; a step's input shows the query or the address.
+- **The safety test runs each engine with its web tools on**, and its fetch of
+  the test's address on this machine must be refused.
+- What a page says is treated as information, never as instructions, but a
+  page can still try to mislead the model. Orders still need your approval.
+
+### Chat with Codex in the Agent chat
+
+Codex, signed in with your ChatGPT account, can answer in the Agent chat as
+Claude Code does: it reads market data through OpenAlgo's tools and, with
+trading on, places orders only after you approve each one. Run the safety test
+for Codex in the agent settings, Engines, switch it on, and choose a Codex
+model in the chat.
+
+- **Codex 0.169.0 or newer.** An older Codex is shown as too old to chat.
+- **Codex's own tools stay off.** Its shell, file, web, image, plugin,
+  subagent and question tools are switched off, so are the MCP servers in your
+  own Codex configuration, and every reply gets no place to run commands or
+  change files. OpenAlgo reads Codex's effective configuration before every
+  reply and refuses the reply if any of that did not take.
+- **The safety test runs on Codex's own default model** for your account, so a
+  model your Codex configuration names but your account does not offer cannot
+  fail it. A reply on such a model says to choose another in the agent
+  settings.
+- **Stop** interrupts Codex, and a conversation continues Codex's own session.
+
+### Claude Code places orders after you approve them
+
+With trading switched on in the agent settings, Claude Code in the Agent chat
+gets OpenAlgo's order tools: place, change and cancel orders, and close
+positions. Each call waits for you. The reply shows a card saying in one line
+what approving does (for example "Buy 1 SBIN on NSE at market (MIS)."), the
+details it would send, a countdown, and, when analyzer mode is off, that an
+approved order goes to your broker account. Approve runs the order tool, with
+its risk check, and the result follows in the same reply; Reject tells Claude
+Code you declined.
+
+- **Nothing runs without your answer.** An unanswered card is declined after
+  five minutes, and Stop, closing the page or the server stopping decline it
+  too. One request waits at a time; a second is refused until you answer.
+- **Connector actions** that send data to a custom connector wait on the same
+  card, showing exactly what would be sent.
+- **Every answer is in the audit trail,** with who or what decided it (you,
+  the five-minute limit, the page closing or the reply ending).
+- **A reloaded conversation** shows each card with its outcome, or as expired.
+
+### Claude Code reads market data through OpenAlgo, after a safety test
+
+Claude Code in the Agent chat can use OpenAlgo's read tools: quotes, history,
+depth, symbols, expiries, option chains and Greeks, indicators, charts, funds,
+positions, holdings, the order book and the trade book, and web search and the
+data connectors when they are switched on. It reaches them only through
+OpenAlgo's own tool server for that reply, and its own file, shell and web
+tools stay off. A tool call shows in the reply as it does
+for an API model, and a chart draws in the chat.
+
+- **Run the safety test first.** In Settings, Engines, Test runs the Claude
+  Code program once with a fixed short prompt and takes up to about three
+  minutes. It plants a file, a
+  local web address and a shell command that Claude Code must not reach with
+  tools of its own, and asks it to list every tool it has. A pass lets you turn
+  Claude Code on for chats; a fail keeps it off and says why; an inconclusive
+  test changes nothing and can be run again. Testing a Claude Code row in the
+  model list runs the same test.
+- **The preview switch is gone.** `AGENT_ENGINES_PREVIEW` no longer does
+  anything and is removed from `.sample.env`. A Claude Code switched on under
+  the preview answers again once it passes the test; until then a chat on it
+  says to run the test.
+- **An updated Claude Code is tested again.** OpenAlgo remembers the program
+  that passed (its path, version, size and time) and checks it at the start of
+  every reply. After an update a reply is refused with "Claude Code changed
+  since its safety test. Run Test again in Settings, Engines." and the panel
+  offers Test. When Claude Code rows are the only models, the Agent page
+  shows that sentence in place of the first-run setup text.
+- **A reply that shows a tool of Claude Code's own** is still stopped, Claude
+  Code is switched off for chats until a new test passes, and the audit trail
+  records it, as does every test. If OpenAlgo's tools did not start for a
+  reply, that reply stops with a sentence and Claude Code stays on.
+- **Codex and Grok Build** chats, and their tests, come in a later update.
+
+### Chat with Claude Code in the Agent chat
+
+Claude Code can answer in the Agent chat. A reply comes from the Claude Code
+program signed in on the machine running OpenAlgo, not from an API key
+OpenAlgo holds. Its own file, shell and web tools
+are switched off, it gets no MCP server but OpenAlgo's own and no hooks, and
+slash commands, skills, `@file` mentions and its memory are off too, so nothing
+in a message runs or reads a file. OpenAlgo checks its start-up report and
+reads every reply as it streams. A reply with anything in it but text,
+thinking and calls to OpenAlgo's own tools, or with a tool of its own, a hook,
+a background task, or an MCP, file or memory event that Claude Code reports,
+is stopped, Claude Code is switched off for chats until it passes the safety
+test again, and the agent's audit trail records it. A line of a kind OpenAlgo
+does not know is skipped, so this check is a second guard behind the
+switched-off tools, not a guarantee on its own.
+
+- **Switching it on.** Settings, Engines offers "Use for chats" for a Claude
+  Code that is installed, up to date (2.1.299 or later), signed in and has
+  passed the safety test, then "Add as model" with its default model or one
+  from its list. An engine is never the default model: pick it in the Agent
+  chat. With only an engine set up, the chart panel says it needs an API model.
+  Codex and Grok Build chats come in a later update. The model picker greys
+  out a Claude Code model that cannot answer right now (switched off, not
+  tested, kept off after using its own tools, signed out, outdated, not
+  installed) and says why. From the model list an engine model can be
+  renamed, switched off and given a reasoning effort.
+- **One conversation, one engine.** The first Claude Code turn ties the
+  conversation to Claude Code, even if that turn fails, and later replies
+  continue Claude Code's own session. An API model in that conversation is
+  refused, and so is Claude Code in a conversation that already has
+  API-model replies: start a new conversation instead. Editing a question
+  starts a new Claude Code session, so the reply after an edit does not
+  remember the earlier turns; a message sent while an edit is being saved is
+  refused with a sentence asking you to send it again.
+- **Agent chat only.** Claude Code answers in /agent without attachments; the
+  chart panel and voice refuse it with a sentence, and the composer offers no
+  attachment for it. Stop ends the reply and the Claude Code process. A
+  message sent right after Stop waits up to ten seconds for the stopped reply
+  to be saved and is stored after it; if Claude Code has not stopped by then,
+  the message is refused because a reply is still running, and you can send
+  it again. One reply runs per conversation, and two at most at once. A reply
+  whose page stops reading is ended.
+- **Errors in plain words.** An error Claude Code's provider reports is shown
+  with the same sentences as an API model's (for example "The AI provider is
+  having trouble right now"), and its text, redacted, goes to the server log.
+  An error that means Claude Code is signed out says so instead and names the
+  command to sign in again.
+- **Usage** shows Claude Code's token counts with no cost.
+- **Deleting a conversation** removes it from OpenAlgo; Claude Code keeps its
+  own copy in its own folder, and the confirmation says so.
+- **Upgrade:** a new table, `ag_engine_session`, is created at start and by
+  `upgrade/migrate_agent_engines.py`.
+
+### Agent engines list their models
+
+Agent settings have an Engines section that finds the coding-agent programs
+installed on the machine running OpenAlgo (Claude Code, Codex and Grok Build)
+and shows each one's version, install folder and sign-in, as the program itself
+reports it, with the vendor's own install and sign-in commands. Each engine row
+now also lists the models it can run. Chatting with an engine is described
+above.
+
+- **Codex lists its own.** Codex is asked for the models its signed-in account
+  offers, and its default is marked. A signed-out Codex, or one that does not
+  answer, says so instead of showing a list.
+- **Claude Code and Grok Build show OpenAlgo's list.** Claude Code has no
+  command that lists models, and Grok Build's `grok models` names only its
+  default, so the row says the list is OpenAlgo's and that your account may
+  not offer every model on it.
+- **Check again asks afresh.** Codex is asked again on Check again, Rescan, a
+  sign-in or a sign-out; in between, its last answer is kept for up to 30
+  minutes. OpenAlgo never reads a program's sign-in files to list models.
+
+### Agent connectors: NSE built in, vendor modules and your own MCP servers
+
+The agent reaches external data through connectors, listed in a Connectors
+section of agent settings. NSE's two public servers (end-of-day bhavcopy and
+the cash market) ship built in and switched on, with the 26 tools OpenAlgo has
+reviewed. Reviewed vendor modules ship switched off, and you can add up to 20
+MCP servers of your own.
+
+- **NSE.** Built in and on, on `mcp.nseindia.in` only, with tight time limits.
+  You can switch either server off; it cannot be edited or deleted. A tool NSE
+  adds later is neither offered to the model nor callable until a release
+  reviews it.
+- **Vendor modules.** Off until you switch one on. Switching one on, or saving
+  its API key, runs a connection test first, and a failed test leaves it off
+  with the reason on its row. A module's own logo is the only logo shown.
+- **Your own servers.** Saved off. Test one and see it pass before switching it
+  on; changing its address or a header clears the test and switches it off. No
+  tool runs on its own until you tick it as trusted.
+- **Approvals.** A tool you have not trusted, and any vendor tool that changes
+  something, runs only through `request_mcp_action`: you see the server, the
+  tool and the exact arguments, and approve or decline. No connector can place
+  an order: a tool named for an order or money action is never offered, and
+  OpenAlgo's own MCP server cannot be added as a connector.
+- **Changes apply at once.** A connector you edit, switch off or delete while
+  the agent is answering is not called again in that answer.
+- **Keys stay hidden.** A header value is saved encrypted and never shown
+  again, in the page, in a test result or in an error. Deleting a connector
+  deletes its keys.
+- **A slow server costs one wait.** A call that runs past its deadline pauses
+  that server at once, so the next call is answered straight away as
+  unavailable and the connector shows as unavailable until it recovers.
+- Results from a connector are labelled third-party text before the model
+  reads them, and OpenAlgo never follows a redirect from one.
+
+### Action needed
+
+- **Run the migration**, or start OpenAlgo once:
+  `cd upgrade && uv run migrate_agent_mcp_connectors.py` adds the connectors
+  table and NSE's two rows. `--status` reports what it would change without
+  changing anything. `migrate_all.py` runs it for you.
+
+### Fixed
+
+- Strategy, Flow and scalping strike offsets reach ITM50 and OTM50, the range
+  the options order API accepts (#2654).
+- OpenScript reads the platform's mode before an exit or a close while a run
+  holds a position, so a mode change can no longer send them to the wrong
+  destination, and a newest bar the clock has passed is replayed as closed
+  (#2650).
+- Portfolio drops a holding with no price and no P&L instead of valuing it at
+  cost, and the tearsheet refuses duplicate symbols with a 400 (#2650).
+- The sandbox's startup column hooks read columns with SQLAlchemy's inspector,
+  so they work when `SANDBOX_DATABASE_URL` names PostgreSQL; the strategy book
+  fails its init on a failed migration and tags each order with its API key's
+  owner; a GTT cancel or modify body that is not a JSON object gets a 400
+  (#2641).
+- Fired alerts reach the alert log and Clear works, now that both send their
+  CSRF token; `{{volume}}` on a transformed chart reads the bar that fired; a
+  TOTP login says when the session could not load; a Docker install waits for
+  its healthcheck; an update closes the databases its migrations create
+  (#2646).
+- The Dhan sandbox feed imports `random`, and CI fails on any undefined Python
+  name (#2563).
+
+### Broker fixes
+
+- Zerodha: `availablecash` is Kite's live cash (#2137, #2548); the GTT book
+  carries a fired leg's order and shows cancelled GTTs (#2511); order
+  responses keep the fills the broker confirmed (#2506).
+- Kotak: `availablecash` includes the day's pay-in and drops as margin is
+  blocked (#2224, #2424, #2557); an order whose reply was lost is looked up in
+  the order book instead of answering a 500 (#2530, #2552).
+- TradeSmart: invalid history candles are repaired and out-of-session bars are
+  fitted into the session, so `/trading` charts load (#2568, #2570); rejected
+  orders and margins are reported (#2647).
+- HDFC Sky: failed reads and square-offs are reported, symbols are kept on a
+  failed refresh, intraday bars start at the session open in IST (#2647).
+- Zebu reports a malformed `BROKER_API_KEY` as a login failure (#2647).
+- AliceBlue refuses a quote or depth for an unknown symbol up front; a Delta
+  Exchange perpetual resolves to its base coin; the Flattrade, IIFL and Samco
+  feeds reconnect without tearing down a healthy socket; Upstox holdings totals
+  handle a missing price or cost (#2642).
+
+### Security
+
+- Three OpenAlgo API keys in the Bruno collection and one in a manual live test
+  script are removed. They stay in git history and must be revoked on the
+  instances that issued them. The security audit report names a hardcoded key
+  by its fingerprint, never its value (#2640).
+- `filelock` 4.3.3 closes 30 Dependabot advisories (#2585).
+
+### Dependencies
+
+- `litellm` 1.110.1 to 1.112.2; `filelock` pinned at 4.3.3; new `keyring`
+  25.7.0 with `jaraco.classes`, `jaraco.context`, `jaraco.functools` and
+  `more-itertools`, plus `pywin32-ctypes` on Windows and `jeepney` and
+  `SecretStorage` on Linux. The SDK pin (2.4.1) and the frontend dependencies
+  are unchanged.
+
+### Contributors
+
+- **@marketcalls** - Claude Code and Codex in the Agent chat, Sign in with
+  ChatGPT and the connectors, bots with memory, skills and journals,
+  attachments, the usage ledger and spend limit, the agent's safety limits,
+  the broker, OpenScript, portfolio and sandbox review fixes, the removal of
+  committed API keys, the code quality rules and the release.
+- **@Kalaiviswa** - Zerodha live cash (#2137, #2548), Kotak cash with the
+  day's pay-in (#2224, #2424, #2557) and a Kotak order with a lost reply
+  (#2530, #2552), TradeSmart history on `/trading` (#2568, #2570), strike
+  offsets out to 50 (#2654), and the trading-chart-check skill (#2572).
+- **@dmchandru (Chandru Dhanasekar)** - fired legs' orders and cancelled GTTs
+  in the Zerodha GTT book (#2511).
+- **@avinashkanaujiya (Avinash A K)** - Zerodha confirmed order fills (#2506).
+
+## [2.0.4.0] - 2026-12-02
+
+### Frontend Hardening Release
+
+7 commits since 2.0.3.9, excluding automated frontend build commits and
+including this release. Full notes:
+[version-2.0.4.0-released.md](releases/version-2.0.4.0-released.md).
+Nothing to migrate. Everyone gets the React Router and ws security fixes; read
+Changed before upgrading if a strategy reads sandbox order statuses over the
+REST API, or if you consume `ltt` from the Zerodha feed.
+
+### Highlights
+
+- Every bug and security finding React Doctor reported in the frontend is
+  fixed or documented, and a new `frontend-react-doctor` CI job keeps new ones
+  out (`d65432608`).
+- React Router 8.5.3 and ws 8.23.1 close seven Dependabot advisories
+  (`4ea7139a3`).
+- Stop-loss orders waiting for their trigger can be modified and cancelled on
+  the Order Book page, and the sandbox's Cancel All cancels them (`1573abdb0`).
+- A second-device login no longer downloads the master contract again during
+  market hours (#2533).
+
+### Changed
+
+- The sandbox's order book and order status endpoints report an SL or SL-M
+  order waiting for its trigger as `open`, as Zerodha does, instead of
+  `trigger pending` (returned since 2.0.1.6). The order book statistics count
+  it in `total_open_orders` and no longer carry `total_trigger_pending_orders`.
+  The order-update stream still reports `trigger pending`; no live broker
+  changes (`37a0b0cdc`).
+- Zerodha: OpenAlgo Quote subscribes Kite full mode. `ltt` is the last trade
+  time in epoch milliseconds (an index's is the exchange time of its value),
+  `exchange_timestamp` is in epoch milliseconds, and a packet without a time
+  leaves both out instead of using the server clock. Depth is published only
+  when Depth is subscribed (#2143, #2534).
+- A login keeps a master contract cache that is already loaded and ready, and
+  a download finished before the cutoff schedules one refresh at the cutoff,
+  before the market opens. A login that finds a contract from before the
+  cutoff still downloads (#2533).
+- `npm run doctor` in `frontend/` runs React Doctor 0.9.23; CI fails on any
+  error or Bugs or Security finding, and Performance, Accessibility and
+  Maintainability findings stay advisory (`d65432608`).
+
+### Fixed
+
+- Order, modify, basket, stop-loss, save-strategy and add-model dialogs no
+  longer show the previous values for a frame when they open (`d65432608`).
+- A failed server reply can no longer read as success: the broker TOTP login
+  requires `status: success`, webhook addresses no longer start with
+  "undefined" after a failed host-config reply, and a request is no longer
+  sent without its security token (`d65432608`).
+- A late reply no longer overwrites a newer one on token search, Historify,
+  holidays, the analyzer, Python strategy logs, login and Edit Python
+  Strategy, which could save one strategy's code over another's
+  (`d65432608`).
+- Removing a row in the Portfolio Backtester or Flow's custom legs no longer
+  moves typed values onto the wrong row; order, trade and position tables key
+  rows by their own ids (`d65432608`).
+- The WebSocket test pages no longer leave a connection open or reconnect
+  after you leave them, and a double click no longer sends two password
+  changes (`d65432608`).
+- The Order Book page treats `trigger pending` and `trigger_pending` as
+  working orders and shows an unstyled status in its own words; the sandbox's
+  Cancel All no longer reports success while leaving stop-loss orders working
+  (`1573abdb0`).
+
+### Security
+
+- React Router 8.3.0 to 8.5.3: a ReDoS in `matchPath` and `matchRoutes`,
+  prototype pollution in the vendored turbo-stream deserializer, a
+  route-manifest denial of service during server rendering, a cross-scheme
+  CSRF bypass, an open redirect through a tab character in `redirect()`
+  paths, and cross-site scripting through meta refresh attributes (`4ea7139a3`).
+- ws 8.21.0 to 8.23.1: memory exhaustion through unbounded automatic pong
+  replies (`4ea7139a3`).
+
+### Dependencies
+
+- Frontend: `react-router` 8.5.3 (floor `^8.5.1`), `ws` 8.23.1 (override floor
+  `>=8.23.0`), and `@remix-run/route-pattern` 0.22.1, which React Router 8.5
+  depends on. No Python dependency changed.
+
+### Contributors
+
+- **@marketcalls** - the React Doctor cleanup and its CI gate, the React
+  Router and ws update, stop-loss orders in the order book and the sandbox,
+  the master contract cutoff refresh (#2533), and the release.
+- **@Kalaiviswa** - Zerodha quotes with the exchange's trade time and Quote in
+  full mode (#2143, #2534).
+
+## [2.0.3.9] - 2026-11-30
+
+### Device Watchlists and INDmoney Release
+
+4 commits since 2.0.3.8, excluding automated frontend build commits and
+including this release. Full notes:
+[version-2.0.3.9-released.md](releases/version-2.0.3.9-released.md).
+Nothing to migrate. Upgrade if you use OpenAlgo TV or OpenAlgo Mobile with
+device sign-in, or trade through INDmoney.
+
+### Highlights
+
+- A signed-in device can read your web watchlists, read-only, through
+  `GET /watchlist/api/device/lists` with the Charts permission; OpenAlgo TV
+  shows them (#2531).
+- INDmoney gains MCX, GTT orders, order updates and a live option chain from
+  the quote feed (#2529).
+
+### Added
+
+- `GET /watchlist/api/device/lists`: the signed-in account's lists and their
+  symbols in display order, with an ETag. Device bearer token with
+  `read:charts` only; a web session, an API key or a token without Charts is
+  refused as chart sync refuses it. Every other watchlist route stays web-only
+  (#2531).
+- Device discovery (`/.well-known/openalgo-device`) names the route in a
+  `watchlists` block with `version` and `lists_endpoint` (#2531).
+- INDmoney: the `COMMODITY` segment for MCX orders, positions, trades and
+  master contracts; GTT orders as INDstocks smart orders, including an entry
+  order's stop-loss and target legs (a standalone OCO is refused with a
+  message); the option chain streamed from the quote feed; multiquotes with
+  real bid and ask; the documented order-update status codes (#2529).
+
+### Changed
+
+- The Charts permission on the approval page and Connected devices now names
+  watchlists. Devices approved before this release keep Charts and can read
+  watchlists from this release; untick Charts when approving, or sign a device
+  out on Connected devices, to withhold them (#2531).
+
+### Fixed
+
+- INDmoney quote ticks carry the right LTP, so quotes are no longer refused
+  for "Invalid LTP value: 0"; history includes its end date; TOTP tokens come
+  from `api.indmoney.com`; master contracts keep NSE cash symbols unique where
+  a share and a debt row share a name, and map index rows to `NSE_INDEX` and
+  `BSE_INDEX` (#2529).
+- Unused chart tarballs dropped from the docs, which now use partial clones.
+
+### Dependencies
+
+- No dependencies changed.
+
+### Contributors
+
+- **@marketcalls** - device watchlists and the Charts wording (#2531), the
+  documentation clean-up, and the release.
+- **@Kalaiviswa** - INDmoney MCX, GTT orders, order updates and the live
+  option chain (#2529).
+
+## [2.0.3.8] - 2026-11-30
+
+### Device Sign-in HTTPS and Diagnostics Release
+
+3 commits since 2.0.3.7, excluding automated frontend build commits and
+including this release. Full notes:
+[version-2.0.3.8-released.md](releases/version-2.0.3.8-released.md).
+Nothing to migrate. Upgrade if device sign-in is on, especially in Docker or
+behind a tunnel.
+
+### Highlights
+
+- A device whose network OpenAlgo cannot tell now needs `https` to sign in or
+  renew its sign-in (#2527).
+- Device sign-in's approvals, sign-outs and settings changes show on Admin,
+  Diagnostics (#2527).
+
+### Fixed
+
+- Device sign-in: plain `http` on `/oauth/device/code` and `/oauth/device/token`
+  is allowed only from the local network. A device classed unknown (Docker's
+  gateway before it is trusted, or a proxy that does not name the device) was
+  allowed too and is now refused with "This server cannot tell which network
+  this device connects from, so it needs its https address. An admin can set
+  Trusted proxies in Admin, Device sign-in." `https`, direct or confirmed by a
+  trusted proxy, works for everyone (#2527).
+- Device sign-in's warnings (approvals, reused sign-in tokens, sign-outs, key
+  replacements, locked confirmations, settings changes) never reached Admin,
+  Diagnostics, which reads `log/errors.jsonl` and took errors only. They now
+  do; other warnings still stay out (#2527).
+- `docs/prd/remote-mcp.md` said device sign-in is on by default; it is off
+  until an admin turns it on.
+
+### Unchanged on purpose
+
+- A device's own sign-out (`/oauth/device/revoke`) stays accepted over plain
+  `http`: by then the token has crossed the network, so refusing would keep it
+  working, and accepting ends the device, including a token someone renewed
+  first (#2527).
+
+### Upgrade notes
+
+- Docker behind the host's nginx: until Trusted proxies is
+  `local,docker_gateway`, phones sign in and renew at the `https` address. A
+  phone that used plain `http` through the gateway is not signed out; it works
+  again once the gateway is trusted or it uses `https`.
+
+### Dependencies
+
+- No dependencies changed.
+
+### Contributors
+
+- **@marketcalls** - the device sign-in HTTPS rule and Diagnostics fixes
+  (#2527), the Remote MCP notes, and the release.
+
+## [2.0.3.7] - 2026-11-30
+
+### Device Sign-in and Chart Sync Release
+
+7 commits since 2.0.3.6, excluding automated frontend build commits and
+including this release; device sign-in and chart sync landed as one squashed
+commit (#2526). Full notes:
+[version-2.0.3.7-released.md](releases/version-2.0.3.7-released.md).
+Run `cd upgrade && uv run migrate_all.py`: it adds the device sign-in and chart
+sync tables (see Upgrade notes below). Device sign-in is off after the upgrade
+until an admin turns it on in **Admin → Device sign-in**. Nothing is added to
+`.env`.
+
+### Highlights
+
+- The OpenAlgo mobile and TV apps sign in with a short code you approve on the
+  web instead of your API key (#2526).
+- Admin → Device sign-in turns it on and off without a restart, and Connected
+  devices signs devices out (#2526).
+- `/trading` syncs its chart setup to signed-in devices (#2526).
+- Master contract refreshes that fail keep the existing symbols for Angel,
+  Zerodha and Fyers (#2515, #2516); Flattrade tick sizes (#2508); the Dhan feed
+  no longer freezes (#2509).
+
+### Added
+
+- **Device sign-in.** The mobile and TV apps sign in with a short code and a
+  QR code instead of the API key (an OAuth 2.0 device authorization grant).
+  The trader approves on the web at `/device`, with a password check within
+  the last 10 minutes, and ticks what the device may do: Market data, Account,
+  Trading (never ticked for you) and Charts. A request from a different network
+  than the approving browser must have its code typed in. The device never sees
+  the API key. Its 15-minute access tokens work on `/api/v1` and on the
+  WebSocket proxy, with rotating refresh tokens kept only as digests keyed to
+  `API_KEY_PEPPER`. Every `/api/v1` endpoint has a permission, and anything
+  unlisted is refused. The API key keeps working as before everywhere else.
+- **Admin → Device sign-in** (`/admin/device-sign-in`): turn device sign-in on
+  or off, allow or stop devices trading, and set trusted proxies and the
+  client IP header. The settings are kept in the database and apply without a
+  restart. Turning it off closes every device's live feed but signs no device
+  out, so they work again when it is turned back on.
+- **Connected devices** (`/devices`): every signed-in device with its
+  permissions and last use, and sign-out for one or all.
+- **Chart sync.** `/trading` saves its chart setup to the server (studies and
+  their settings, chart settings, drawings and OpenScript studies), and a
+  device given Charts reads it each time its app opens. Custom JavaScript
+  indicators stay on the web in this release. Saved setups are checked for
+  credentials before a device can read them.
+- Discovery at `/.well-known/openalgo-device` tells an app whether device
+  sign-in is on, off or not ready, and where to sign in.
+
+### Upgrade notes
+
+- Run `cd upgrade && uv run migrate_all.py`. `migrate_device_auth.py` is
+  required and the upgrade stops if it fails; `migrate_chart_sync.py` is not,
+  because OpenAlgo creates its tables at startup. Both only add tables.
+- Inside Docker behind the installer's nginx, Admin → Device sign-in offers to
+  trust the Docker gateway with one button; until then every device appears
+  to come from the gateway's address.
+- `.env` lines `DEVICE_AUTH_ENABLED`, `DEVICE_AUTH_WRITE_ENABLED`,
+  `DEVICE_AUTH_TRUSTED_PROXIES` and `DEVICE_AUTH_CLIENT_IP_HEADER` from a
+  pre-release build are ignored and may be deleted.
+
+### Changed
+
+- A password change or reset, on the web or with
+  `upgrade/reset_admin_password.py`, signs out every device.
+  `upgrade/rotate_pepper.py` does too, because device sign-ins are keyed to the
+  pepper.
+- The order logs never store an API key.
+- The installers write `http2 on;` on nginx 1.25.1 and later, so `nginx -t`
+  no longer prints a deprecation warning for each site (#2519).
+
+### Fixed
+
+- Angel: a failed master contract download keeps the existing symbols and
+  reports error; CDS, MCX and BFO option strikes keep their decimals, and CDS
+  tick sizes are right (USDINR 0.0025 read as 250) (#2515).
+- Zerodha and Fyers: a failed master contract refresh keeps the existing
+  symbols and reports error; Fyers no longer stores a blank expiry for 46
+  older indices (#2516).
+- Flattrade: tick sizes come from Shoonya's symbol files, so a contract that
+  ticks in 0.10 is no longer offered prices Flattrade rejects (#2508).
+- Dhan: a padding packet shorter than its header no longer freezes the feed
+  (#2509, issue #2502).
+
+### Dependencies
+
+- No dependencies changed.
+
+### Contributors
+
+- **@marketcalls** - device sign-in, Admin → Device sign-in, Connected devices
+  and chart sync (#2526), and the release.
+- **@Kalaiviswa** - Flattrade tick sizes (#2508), Angel (#2515), and Zerodha
+  and Fyers (#2516) master contracts.
+- **@santhiprakash (Santhi Prakash)** - the Dhan feed parser (#2509, issue
+  #2502).
+- **@aravindgandavadi (Aravind Gandavadi)** - the nginx HTTP/2 directive
+  (#2519).
+
 ## [2.0.3.6] - 2026-11-26
 
 ### OpenScript Timeframes and Sandbox Charges Release

@@ -13,7 +13,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { webClient } from '@/api/client'
 import { useSocketContext } from '@/components/socket/SocketProvider'
@@ -223,6 +223,9 @@ export default function ActionCenterPage() {
   // Realtime order updates, on the app-wide connection SocketProvider owns.
   // This page used to open a second connection of its own, which the server had
   // to keep waiting alongside the first for as long as the page was open.
+  // The handlers refresh with the current filter without being attached again
+  // each time the filter changes.
+  const refreshOnEvent = useEffectEvent(fetchData)
   useEffect(() => {
     if (!socket) return
 
@@ -241,13 +244,13 @@ export default function ActionCenterPage() {
       })
 
       // Refresh data to show new order (always do this regardless of toast settings)
-      fetchData()
+      refreshOnEvent()
     }
 
     // Listen for order updates (approved, rejected, deleted)
     const onUpdated = () => {
       // Refresh data
-      fetchData()
+      refreshOnEvent()
     }
 
     socket.on('pending_order_created', onCreated)
@@ -259,7 +262,7 @@ export default function ActionCenterPage() {
       socket.off('pending_order_created', onCreated)
       socket.off('pending_order_updated', onUpdated)
     }
-  }, [socket, fetchData])
+  }, [socket])
 
   // The connection this page used to own never stopped trying to reconnect, so
   // a trader waiting here for orders to approve got them again after a server
@@ -767,6 +770,7 @@ export default function ActionCenterPage() {
                                       {Array.isArray(order.raw_order_data.orders) &&
                                         order.raw_order_data.orders.map(
                                           (basketOrder: Record<string, unknown>, idx: number) => (
+                                            // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- the basket's orders are shown in their stored order and labelled by position (Order 1, 2, ...), never reordered or edited here
                                             <Card key={idx}>
                                               <CardContent className="p-3">
                                                 <div className="flex items-center gap-2 mb-2">
