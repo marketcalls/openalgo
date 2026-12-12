@@ -87,6 +87,7 @@ BROKER_NAMES = {
     "hdfcsecurities": "HDFC Securities",
     "hdfcsky": "HDFC Sky",
     "ibulls": "Ibulls",
+    "icicidirect": "ICICI Direct",
     "iifl": "IIFL",
     "iiflcapital": "IIFL Capital",
     "jainamxts": "JainamXts",
