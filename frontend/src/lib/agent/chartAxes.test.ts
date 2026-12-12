@@ -29,12 +29,25 @@ describe('readMoments', () => {
 
   it('reads numbers as moments only in a field named for a time or a date', () => {
     const open = Date.UTC(2026, 11, 11, 3, 45)
-    for (const field of ['time', 'timestamp', 'ts', 'date', 'datetime', 'open_time', 'tradeDate']) {
+    for (const field of [
+      't',
+      'dt',
+      'time',
+      'timestamp',
+      'ts',
+      'date',
+      'datetime',
+      'open_time',
+      'tradeDate',
+    ]) {
       expect(readMoments([open / 1000], field)).toEqual([open])
+      expect(readMoments([open], field)).toEqual([open])
     }
     expect(readMoments([1.2e12, 9.8e12], 'market_cap')).toBeNull()
     expect(readMoments([2.5e9, 8e9], 'turnover')).toBeNull()
-    expect(readMoments([open / 1000], 't')).toBeNull()
+    for (const field of ['amt', 'net_amount', 'units', 'qty']) {
+      expect(readMoments([open / 1000], field)).toBeNull()
+    }
   })
 })
 
@@ -89,6 +102,8 @@ describe('valueScale', () => {
       [[272.5], false],
       [[], false],
       [[Number.NaN], true],
+      [[0, 5e-324], true],
+      [[0, 5e-324], false],
     ] as const) {
       const scale = valueScale(values, 4, fromZero)
       expect(scale.high - scale.low).toBeGreaterThan(0)

@@ -19,11 +19,12 @@ const DAY_MS = 86_400_000
 const EPOCH_SECONDS: readonly [number, number] = [1e9, 1e10]
 const EPOCH_MILLIS: readonly [number, number] = [1e12, 1e13]
 /**
- * The words of a field that make its numbers moments. A number is read as a
- * moment only in a field so named: market caps and turnover in rupees fall in
- * the same range as epoch seconds and milliseconds.
+ * The words of a field that make its numbers moments, each a whole word of
+ * the field: `t` and `open_time` name moments, `amt` does not. A number is
+ * read as a moment only in a field so named: market caps and turnover in
+ * rupees fall in the same range as epoch seconds and milliseconds.
  */
-const MOMENT_WORDS = new Set(['time', 'timestamp', 'date', 'datetime', 'ts', 'epoch'])
+const MOMENT_WORDS = new Set(['t', 'dt', 'time', 'timestamp', 'date', 'datetime', 'ts', 'epoch'])
 const ISO_MOMENT =
   /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/
 
@@ -218,10 +219,16 @@ const FIT_PADDING = 0.08
 /** Values this close, relative to their size, are one flat value: the gap between them is float noise. */
 const FLAT = 1e-9
 
+/** Whether `low` and `high` are one value: their gap is float noise, or too small to draw. */
+function flatBetween(low: number, high: number): boolean {
+  return high - low <= Math.max(Number.EPSILON, Math.max(Math.abs(low), Math.abs(high)) * FLAT)
+}
+
 /**
  * The value axis for `values`, with about `count` ticks, always some span
  * wide: no values, or only zeros, give 0 to 1, and one flat value a little
- * room either side. Values past {@link plottable} are left out.
+ * room either side. Values too close to tell apart are one flat value, and
+ * values past {@link plottable} are left out.
  *
  * `fromZero` keeps 0 on the axis and ends it on round values, for bars and
  * stacked areas, which are read from their baseline. Otherwise the axis fits
@@ -236,15 +243,17 @@ export function valueScale(
   const [min, max] = drawn.length > 0 ? extent(drawn) : [0, 0]
   if (fromZero) {
     const low = Math.min(0, min)
-    const high = Math.max(0, max) === low ? low + 1 : Math.max(0, max)
+    const top = Math.max(0, max)
+    const high = flatBetween(low, top) ? low + 1 : top
     const step = niceStep(high - low, count)
     const niceLow = Math.floor(low / step + 1e-9) * step || 0
     const niceHigh = Math.ceil(high / step - 1e-9) * step
     return { low: niceLow, high: niceHigh, step, ticks: multiplesOf(step, niceLow, niceHigh) }
   }
-  const flat = max - min <= Math.max(Math.abs(min), Math.abs(max)) * FLAT
-  const pad = flat ? Math.abs(max) * 0.02 || 1 : (max - min) * FIT_PADDING
-  let low = (flat ? max : min) - pad
+  const room = Math.max(Math.abs(min), Math.abs(max)) * 0.02
+  const flatPad = room > Number.EPSILON ? room : 1
+  const pad = flatBetween(min, max) ? flatPad : (max - min) * FIT_PADDING
+  let low = min - pad
   let high = max + pad
   if (min >= 0 && low < 0) low = 0
   if (max <= 0 && high > 0) high = 0

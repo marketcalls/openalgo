@@ -133,6 +133,26 @@ describe('the x axis of a view chart', () => {
     expect(chartOf(container).textContent).not.toMatch(/…|2026-/)
   })
 
+  it('names typed epoch seconds and milliseconds in fields t and dt on the Indian clock', () => {
+    for (const [field, unit] of [
+      ['t', 1],
+      ['dt', 1],
+      ['t', 1000],
+      ['dt', 1000],
+    ] as const) {
+      const rows = Array.from({ length: 4 }, (_, index) => ({
+        [field]: (OPEN + index * 300) * unit,
+        v: 270 + index,
+      }))
+      const { container, unmount } = draw(
+        `root = Col([c])\nc = Chart("line", ${rowsLiteral(rows)}, "${field}", ["v"])`
+      )
+      expect(xLabels(container)[0]).toBe('09:15')
+      for (const label of xLabels(container)) expect(label).toMatch(/^\d{2}:\d{2}$/)
+      unmount()
+    }
+  })
+
   it('keeps market caps and turnover in rupees as numbers, not dates', () => {
     const caps = rowsLiteral([
       { market_cap: 1.2e12, pe: 18 },
@@ -371,6 +391,23 @@ describe('a view chart of degenerate data', () => {
       )
       expect(yLabels(container).length).toBeGreaterThan(1)
     }
+  })
+
+  it('draws bars of values too small to tell from 0 on a 0 to 1 axis', async () => {
+    const { container } = draw(
+      'root = Col([c])\nq = Query("rows", {}, {})\nc = Chart("bar", q.rows, "d", ["v"])',
+      {
+        rows: async () => ({
+          rows: [
+            { d: 'Mon', v: 0 },
+            { d: 'Tue', v: 5e-324 },
+          ],
+        }),
+      }
+    )
+    await waitFor(() => expect(xLabels(container)).toEqual(['Mon', 'Tue']))
+    expect(container.innerHTML).not.toMatch(/NaN|Infinity/)
+    expect(yLabels(container)[0]).toBe('0')
   })
 
   it('leaves out a value too large to draw', async () => {
