@@ -271,6 +271,14 @@ interface SeriesMarks {
   line: string
   area: string
   bars: Array<{ index: number; d: string }>
+  /** Points with no neighbour to draw a line to, so they would not show. */
+  dots: Array<{ index: number; x: number; y: number }>
+}
+
+function lonePoints(points: Array<[number, number] | null>): SeriesMarks['dots'] {
+  return points.flatMap((point, index) =>
+    point && !points[index - 1] && !points[index + 1] ? [{ index, x: point[0], y: point[1] }] : []
+  )
 }
 
 function seriesMarks(
@@ -305,7 +313,7 @@ function seriesMarks(
         const rounded = !stacks || outermost(series, index, value)
         return [{ index, d: barPath(x, barWidth, from, to, rounded) }]
       })
-      return { points, line: '', area: '', bars }
+      return { points, line: '', area: '', bars, dots: [] }
     }
     const bases = row.map((_, index): [number, number] => [
       centre(index),
@@ -316,6 +324,7 @@ function seriesMarks(
       line: linePath(points),
       area: kind === 'area' ? areaPath(points, bases) : '',
       bars: [],
+      dots: lonePoints(points),
     }
   })
 }
@@ -351,7 +360,6 @@ function CartesianChart({
       Math.max(2, Math.round(plotHeight / 50)),
       kind === 'bar' || stacked
     )
-    if (!scale) return null
     const format = axisNumber(scale)
     const yTicks = scale.ticks.map((tick) => ({ tick, text: format(tick) }))
     const left = Math.ceil(Math.max(24, ...yTicks.map(({ text }) => labelWidth(text))) + 10)
@@ -376,7 +384,6 @@ function CartesianChart({
       xTicks: shownTicks(axis.ticks, centre, width),
     }
   }, [axis, values, stacked, plotHeight, width, kind, count])
-  if (!layout) return null
   const { yTicks, left, right, plotWidth, band, centre, marks, xTicks } = layout
 
   const indexAt = (event: ReactPointerEvent<SVGSVGElement>) => {
@@ -473,6 +480,15 @@ function CartesianChart({
                   strokeLinecap="round"
                 />
               ) : null}
+              {mark.dots.map((dot) => (
+                <circle
+                  key={dot.index}
+                  cx={round(dot.x)}
+                  cy={round(dot.y)}
+                  r={3}
+                  fill={colourOf(series)}
+                />
+              ))}
               {mark.bars.map((bar) => (
                 <path
                   key={bar.index}
@@ -677,6 +693,15 @@ function PieChart({
   )
 }
 
+const HOUR_MS = 3_600_000
+
+/** Moments that all fall at one instant are spread an hour either side, rather than by a share of the epoch. */
+function momentSpan(values: number[], moments: boolean): number[] {
+  if (!moments || values.length === 0) return values
+  const first = values[0]
+  return values.every((value) => value === first) ? [first - HOUR_MS, first + HOUR_MS] : values
+}
+
 function ScatterChart({
   xs,
   names,
@@ -701,18 +726,19 @@ function ScatterChart({
       Math.max(2, Math.round(plotHeight / 50)),
       false
     )
-    if (!ys) return null
     const yFormat = axisNumber(ys)
     const yTicks = ys.ticks.map((tick) => ({ tick, text: yFormat(tick) }))
     const left = Math.ceil(Math.max(24, ...yTicks.map(({ text }) => labelWidth(text))) + 10)
     const right = width - RIGHT
     const plotWidth = Math.max(1, right - left)
     const xScale = valueScale(
-      xValues.filter((value): value is number => value !== null),
+      momentSpan(
+        xValues.filter((value): value is number => value !== null),
+        moments !== null
+      ),
       Math.max(2, Math.floor(plotWidth / 100)),
       false
     )
-    if (!xScale) return null
     const style = moments ? momentStyle(moments) : null
     const xFormat = style ? (ms: number) => formatIstLabel(ms, style) : axisNumber(xScale)
     const px = (value: number) =>
@@ -745,7 +771,6 @@ function ScatterChart({
       })),
     }
   }, [xs, values, plotHeight, width])
-  if (!layout) return null
   const { yTicks, left, right, py, points, xName, xTicks } = layout
 
   const nearest = (event: ReactPointerEvent<SVGSVGElement>) => {

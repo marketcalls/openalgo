@@ -277,6 +277,49 @@ describe('the marks and the legend of a view chart', () => {
   })
 })
 
+describe('a view chart of degenerate data', () => {
+  const drawn = (chart: string) => {
+    const { container } = draw(`root = Col([c])\nc = ${chart}`)
+    expect(container.querySelector('[data-chart] svg')).not.toBeNull()
+    expect(container.innerHTML).not.toMatch(/NaN|Infinity/)
+    return container
+  }
+
+  it('draws an all-zero line and area on a 0 to 1 axis', () => {
+    for (const type of ['line', 'area']) {
+      const container = drawn(`Chart("${type}", [{t: "Mon", v: 0}, {t: "Tue", v: 0}], "t", ["v"])`)
+      expect(yLabels(container)[0]).toBe('0')
+      expect(yLabels(container).at(-1)).toBe('1.0')
+      expect(container.querySelector('[data-series] path')?.getAttribute('d')).toMatch(/^M/)
+    }
+  })
+
+  it('draws a scatter whose x or y column is all zero, or all one moment', () => {
+    const flatX = drawn('Chart("scatter", [{x: 0, y: 1}, {x: 0, y: 2}], "x", ["y"])')
+    expect(flatX.querySelectorAll('circle')).toHaveLength(2)
+    const flatY = drawn('Chart("scatter", [{x: 1, y: 0}, {x: 2, y: 0}], "x", ["y"])')
+    expect(flatY.querySelectorAll('circle')).toHaveLength(2)
+    const instant = drawn(`Chart("scatter", [{t: ${OPEN}, v: 1}, {t: ${OPEN}, v: 2}], "t", ["v"])`)
+    expect(instant.querySelectorAll('circle')).toHaveLength(2)
+    for (const label of xLabels(instant)) expect(label).toMatch(/^(08|09|10):\d{2}$/)
+  })
+
+  it('draws a single-row time series as a dot at its time', () => {
+    for (const type of ['line', 'area']) {
+      const container = drawn(`Chart("${type}", [{time: ${OPEN}, value: 300}], "time", ["value"])`)
+      expect(xLabels(container)).toEqual(['09:15'])
+      expect(container.querySelectorAll('[data-series] circle')).toHaveLength(1)
+    }
+  })
+
+  it('draws an empty frame for a column with no numbers', () => {
+    const container = drawn(
+      'Chart("line", [{t: "Mon", v: "n/a"}, {t: "Tue", v: "n/a"}], "t", ["v"])'
+    )
+    expect(xLabels(container)).toEqual(['Mon', 'Tue'])
+  })
+})
+
 describe('a view chart while its Query reads again', () => {
   it('keeps its frame, dimmed, until the new rows arrive', async () => {
     let release: (value: unknown) => void = () => {}

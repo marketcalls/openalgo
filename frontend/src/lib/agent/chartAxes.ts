@@ -156,6 +156,7 @@ export interface ValueScale {
 
 function niceStep(span: number, count: number): number {
   const raw = span / Math.max(1, count)
+  if (!(raw > 0) || !Number.isFinite(raw)) return 1
   const power = 10 ** Math.floor(Math.log10(raw))
   const error = raw / power
   if (error >= Math.sqrt(50)) return 10 * power
@@ -169,6 +170,7 @@ function multiplesOf(step: number, low: number, high: number): number[] {
   const at = (k: number) => (inverse ? k / inverse : k * step)
   const first = Math.ceil(low / step - 1e-9)
   const last = Math.floor(high / step + 1e-9)
+  if (!(last - first < 100)) return []
   const ticks: number[] = []
   for (let k = first; k <= last; k += 1) ticks.push(at(k) || 0)
   return ticks
@@ -178,7 +180,9 @@ function multiplesOf(step: number, low: number, high: number): number[] {
 const FIT_PADDING = 0.08
 
 /**
- * The value axis for `values`, with about `count` ticks.
+ * The value axis for `values`, with about `count` ticks, always some span
+ * wide: no values, or only zeros, give 0 to 1, and one flat value a little
+ * room either side.
  *
  * `fromZero` keeps 0 on the axis and ends it on round values, for bars and
  * stacked areas, which are read from their baseline. Otherwise the axis fits
@@ -188,10 +192,9 @@ export function valueScale(
   values: readonly number[],
   count: number,
   fromZero: boolean
-): ValueScale | null {
+): ValueScale {
   const finite = values.filter(Number.isFinite)
-  if (finite.length === 0) return null
-  const [min, max] = extent(finite)
+  const [min, max] = finite.length > 0 ? extent(finite) : [0, 0]
   if (fromZero) {
     const low = Math.min(0, min)
     const high = Math.max(0, max) === low ? low + 1 : Math.max(0, max)
@@ -205,6 +208,7 @@ export function valueScale(
   let high = max + pad
   if (min >= 0 && low < 0) low = 0
   if (max <= 0 && high > 0) high = 0
+  if (!(high > low && Number.isFinite(high - low))) [low, high] = [0, 1]
   const step = niceStep(high - low, count)
   return { low, high, step, ticks: multiplesOf(step, low, high) }
 }

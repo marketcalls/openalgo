@@ -42,6 +42,30 @@ describe('valueScale', () => {
     expect(flat?.high).toBeGreaterThan(25000)
   })
 
+  it('gives a column of zeros, one flat value, one point or no values a drawable span', () => {
+    for (const [values, fromZero] of [
+      [[0, 0], false],
+      [[0, 0], true],
+      [[100, 100], false],
+      [[-5], false],
+      [[272.5], false],
+      [[], false],
+      [[Number.NaN], true],
+    ] as const) {
+      const scale = valueScale(values, 4, fromZero)
+      expect(scale.high - scale.low).toBeGreaterThan(0)
+      expect(Number.isFinite(scale.high - scale.low)).toBe(true)
+      expect(scale.step).toBeGreaterThan(0)
+      expect(scale.ticks.length).toBeGreaterThan(0)
+      for (const tick of scale.ticks) expect(Number.isFinite(tick)).toBe(true)
+      for (const value of values.filter(Number.isFinite)) {
+        expect(value).toBeGreaterThanOrEqual(scale.low)
+        expect(value).toBeLessThanOrEqual(scale.high)
+      }
+    }
+    expect(valueScale([0, 0], 4, false)).toMatchObject({ low: 0, high: 1 })
+  })
+
   it('starts bars at 0 and ends them on a round value', () => {
     expect(valueScale([270, 400], 4, true)).toMatchObject({ low: 0, high: 400 })
     expect(valueScale([-30, 70], 4, true)).toMatchObject({ low: -40, high: 80 })
