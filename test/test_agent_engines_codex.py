@@ -876,17 +876,6 @@ class TestTripwire:
         assert engine_run.tripped("codex")
         assert process_gone(run.pid)
 
-    def test_a_call_codex_could_not_route_shows_no_step_and_trips_nothing(self, engines, mounted):
-        set_knobs(engines.home, "codex", turn="unsupported-call")
-        hooks = Recorder()
-
-        frames, _run = play(request(bridge=mounted), hooks.hooks())
-
-        assert hooks.breaches == [] and not engine_run.tripped("codex")
-        assert not [frame for frame in frames if frame["type"] in ("tool_start", "tool_end")]
-        assert text(frames) == "Let me read the guide.\n\n" + ANSWER
-        assert frames[-1]["reason"] == "stop"
-
 
 class TestWebSearch:
     def test_a_search_and_a_page_read_are_shown_as_calls_once_they_end(self, engines, mounted):

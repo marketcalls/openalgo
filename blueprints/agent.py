@@ -7352,7 +7352,11 @@ def _signed_out_backup(
                 ask.message,
                 origin=ask.origin,
                 notices=_run_options_notice(
-                    ask.effort, [], ask.web_search, agent_attachments.stored_metadata(ask.files)
+                    ask.effort,
+                    [],
+                    ask.web_search,
+                    agent_attachments.stored_metadata(ask.files),
+                    switches_off=ask.switches_off,
                 ),
             ),
         )
@@ -7514,7 +7518,11 @@ def _engine_chat_turn(
             ask.message,
             origin=ask.origin,
             notices=_run_options_notice(
-                ask.effort, [], True, agent_attachments.stored_metadata(ask.files)
+                ask.effort,
+                [],
+                True,
+                agent_attachments.stored_metadata(ask.files),
+                switches_off=ask.switches_off,
             ),
         )
         if stored_user is None:

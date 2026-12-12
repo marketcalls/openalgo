@@ -125,9 +125,13 @@ SPEC = EngineSpec(
             # an MCP tool is mcp__<server>__<tool>, so neither has this shape.
             shape=re.compile(r"(?!mcp__)[a-z][a-z0-9_]{0,127}"),
             # Claude Code 2.1.346's tool_result, is_error true, for a name it
-            # has no tool for.
-            refused_head="<tool_use_error>Error: No such tool available: ",
-            refused_tail="</tool_use_error>",
+            # has no tool for; the second is the form its own code matches for
+            # a tool still listed for the conversation.
+            refusals=(
+                "<tool_use_error>Error: No such tool available: {name}</tool_use_error>",
+                "<tool_use_error>Error: No such tool available: {name}. {name} is still listed "
+                "for this conversation</tool_use_error>",
+            ),
             # The client tools of Anthropic's tool schema (bash, computer use,
             # the text editor, memory), which a client may run under these names.
             never=frozenset(

@@ -485,6 +485,22 @@ def _result_text(content: object) -> str:
     )
 
 
+def _sole_text(content: object) -> str | None:
+    """A ``tool_result``'s text when it is a string or exactly one text block; else None."""
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list) or len(content) != 1:
+        return None
+    (block,) = content
+    if (
+        isinstance(block, dict)
+        and block.get("type") == "text"
+        and isinstance(block.get("text"), str)
+    ):
+        return block["text"]
+    return None
+
+
 def _names_of(items: Sequence[object]) -> list[str]:
     """Every name in a list of names or ``{"name": ...}`` objects; anything else reads as ``""``."""
     names: list[str] = []
@@ -543,6 +559,8 @@ class ClaudeStream:
         self._not_offered: set[str] = set()
         #: Calls by a name the CLI does not have (``CallClass.UNKNOWN``): id to that name.
         self._unknown: dict[str, str] = {}
+        #: Those of them the CLI has answered with its own refusal.
+        self._unknown_refused: set[str] = set()
         #: The tool each started call named, by ``tool_use`` id.
         self._call_names: dict[str, object] = {}
         #: Every tool the CLI's ``init`` reported, once the launch check passed.
@@ -720,7 +738,7 @@ class ClaudeStream:
 
     def _tool_line(self, kind: str, message: Mapping[str, Any]) -> Step:
         """A tool's progress or summary line: allowed only about bridge, web and lookup
-        calls. One about a call by a name the CLI does not have says it ran: a breach."""
+        calls, and a summary about a call the CLI has refused as a name it does not have."""
         ids: object = None
         if kind == "tool_progress":
             ids = [message.get("tool_use_id")]
@@ -729,15 +747,18 @@ class ClaudeStream:
         if (
             isinstance(ids, list)
             and ids
-            and all(
-                isinstance(item, str)
-                and item not in self._unknown
-                and (item in self._call_ids or item in self._lookup_ids)
-                for item in ids
-            )
+            and all(isinstance(item, str) and self._may_mention(kind, item) for item in ids)
         ):
             return Step()
         return Step(violation=Violation(kind, tool_names([message.get("tool_name")])))
+
+    def _may_mention(self, kind: str, call_id: str) -> bool:
+        """Whether a ``kind`` line may be about ``call_id``: a progress line about a call by
+        a name the CLI does not have says it is running, and so does a summary before its
+        refusal."""
+        if call_id in self._unknown:
+            return kind == "tool_use_summary" and call_id in self._unknown_refused
+        return call_id in self._call_ids or call_id in self._lookup_ids
 
     def _system(self, message: dict[str, Any]) -> Step:
         subtype = message.get("subtype")
@@ -1016,8 +1037,10 @@ class ClaudeStream:
             if call is None or not isinstance(call_id, str):
                 return Step(violation=Violation("tool_result"))
             name, started = call
-            if call_id in self._unknown and not self._refused_as_missing(call_id, block):
-                return Step(violation=Violation("tool_use", tool_names([name])))
+            if call_id in self._unknown:
+                if not self._refused_as_missing(call_id, block):
+                    return Step(violation=Violation("tool_use", tool_names([name])))
+                self._unknown_refused.add(call_id)
             ok = block.get("is_error") is not True and call_id not in self._not_offered
             text = _result_text(block.get("content"))
             frames.append(
@@ -1040,11 +1063,13 @@ class ClaudeStream:
         return Step(frames)
 
     def _refused_as_missing(self, call_id: str, block: Mapping[str, Any]) -> bool:
-        """Whether a result is the CLI's own refusal of a name it has no tool for."""
+        """Whether a result is the CLI's own refusal of a name it has no tool for, whole."""
+        text = _sole_text(block.get("content"))
         return (
             block.get("is_error") is True
+            and text is not None
             and self._missing is not None
-            and self._missing.refused(_result_text(block.get("content")), self._unknown[call_id])
+            and self._missing.refused(text, self._unknown[call_id])
         )
 
     def _loaded_by(self, content: object) -> set[str]:

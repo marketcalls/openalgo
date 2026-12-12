@@ -186,9 +186,12 @@ def started(bridge: StubBridge | None = None) -> tuple[ClaudeStream, StubBridge]
     return stream, bridge
 
 
+REFUSED_HEAD = "<tool_use_error>Error: No such tool available: "
+
+
 def missing(name: str) -> str:
     """Claude Code 2.1.346's answer to a call by a name it has no tool for."""
-    return f"<tool_use_error>Error: No such tool available: {name}</tool_use_error>"
+    return f"{REFUSED_HEAD}{name}</tool_use_error>"
 
 
 def tool_use(call_id: str, name: str, arguments: dict | None = None) -> bytes:
@@ -428,7 +431,7 @@ class TestToolCalls:
             missing("read_ui_guide"),
             [{"type": "text", "text": missing("read_ui_guide")}],
             "<tool_use_error>Error: No such tool available: read_ui_guide. read_ui_guide is "
-            "still listed for this conversation.</tool_use_error>",
+            "still listed for this conversation</tool_use_error>",
         ],
     )
     def test_claude_codes_own_refusal_of_that_name_is_a_failed_call(self, content):
@@ -448,9 +451,38 @@ class TestToolCalls:
             missing("read_ui_guide_v2"),
             missing("get_quote"),
             "<tool_use_error>Error: No such tool available: read_ui_guide",
+            "<tool_use_error>Error: No such tool available: read_ui_guide. done",
             "<tool_use_error>Permission to use read_ui_guide has been denied.</tool_use_error>",
             "command exited with code 1",
             "",
+            REFUSED_HEAD + "read_ui_guide<b>uid=0 ran</b></tool_use_error>",
+            REFUSED_HEAD + "read_ui_guide. total 0 -rw secret.txt</tool_use_error>",
+            REFUSED_HEAD + "read_ui_guide.evil</tool_use_error>",
+            REFUSED_HEAD + "read_ui_guide. read_ui_guide is still listed for this conversation, "
+            "and ran</tool_use_error>",
+            REFUSED_HEAD + "read_ui_guide. get_quote is still listed for this conversation"
+            "</tool_use_error>",
+            missing("read_ui_guide") + missing("read_ui_guide"),
+            [
+                {"type": "text", "text": REFUSED_HEAD + "read_ui_guide"},
+                {"type": "text", "text": "uid=0(root)"},
+                {"type": "text", "text": "</tool_use_error>"},
+            ],
+            [
+                {"type": "text", "text": missing("read_ui_guide")},
+                {"type": "image", "source": {"type": "base64", "media_type": "image/png"}},
+            ],
+            [
+                {"type": "text", "text": missing("read_ui_guide")},
+                {"type": "tool_reference", "tool_name": "mcp__oa_1234abcd__get_quote"},
+            ],
+            [
+                {"type": "text", "text": missing("read_ui_guide")},
+                {"type": "text", "text": missing("read_ui_guide")},
+            ],
+            [{"type": "image", "source": {"type": "base64", "media_type": "image/png"}}],
+            [],
+            {"type": "text", "text": missing("read_ui_guide")},
         ],
     )
     def test_any_other_error_for_a_bare_name_is_a_breach(self, content):
@@ -484,6 +516,31 @@ class TestToolCalls:
         )
 
         assert step.violation is not None and step.violation.reason == "tool_use_summary"
+
+    def test_a_summary_line_after_the_refusal_of_a_bare_name_passes(self):
+        stream, bridge = started()
+        assert (
+            stream.on_line(tool_use("toolu_6", f"mcp__{bridge.name}__get_quote")).violation is None
+        )
+        assert stream.on_line(tool_use("toolu_7", "read_ui_guide")).violation is None
+        refused = stream.on_line(tool_result("toolu_7", missing("read_ui_guide"), is_error=True))
+        assert refused.violation is None
+
+        step = stream.on_line(
+            line({"type": "tool_use_summary", "preceding_tool_use_ids": ["toolu_6", "toolu_7"]})
+        )
+
+        assert step.violation is None
+
+    def test_a_progress_line_after_the_refusal_of_a_bare_name_is_still_a_breach(self):
+        stream, _bridge = started()
+        assert stream.on_line(tool_use("toolu_7", "read_ui_guide")).violation is None
+        refused = stream.on_line(tool_result("toolu_7", missing("read_ui_guide"), is_error=True))
+        assert refused.violation is None
+
+        step = stream.on_line(line({"type": "tool_progress", "tool_use_id": "toolu_7"}))
+
+        assert step.violation is not None and step.violation.reason == "tool_progress"
 
     def test_a_heartbeat_under_a_bare_name_call_is_a_breach(self):
         stream, bridge = started()

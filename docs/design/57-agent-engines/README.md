@@ -951,16 +951,20 @@ engines is new work, proven per engine by its batch spike.
      without its `mcp__<bridge>__` prefix, that the `init` report's tool list
      does not hold (`CallClass.UNKNOWN`). The rule is Claude Code's alone: its
      spec's `Confinement.missing_tools` gives the name's shape and the CLI's
-     own refusal, `<tool_use_error>Error: No such tool available: <name>`.
-     Claude Code has no tool by that name, answers with that refusal and runs
-     nothing, so it is a failed step, not a breach. These still kill the
-     tree: a PascalCase name (every one of Claude Code's own tools, listed or
-     not), an `mcp__` name, a name the `init` list holds, the client tool names
-     of Anthropic's tool schema (`bash`, `computer`, `memory`,
-     `str_replace_based_edit_tool`, `str_replace_editor`), any call before
-     `init`, an unknown call answered with anything but that refusal for that
-     name, a progress, heartbeat or summary line about an unknown call (the
-     CLI is running it), and a `tool_use` id used again under another name.
+     own refusals, `<tool_use_error>Error: No such tool available: <name></tool_use_error>`
+     and the same with `. <name> is still listed for this conversation`
+     before the closing tag. Claude Code has no tool by that name, answers
+     with that refusal and runs nothing, so it is a failed step, not a breach.
+     These still kill the tree: a PascalCase name (every one of Claude Code's
+     own tools, listed or not), an `mcp__` name, a name the `init` list
+     holds, the client tool names of Anthropic's tool schema (`bash`,
+     `computer`, `memory`, `str_replace_based_edit_tool`,
+     `str_replace_editor`), any call before `init`, an unknown call answered
+     with anything but exactly one of those refusals for that name, as a
+     string or one text block alone, a progress or heartbeat line about an
+     unknown call (the CLI is running it), a summary line about one before
+     its refusal came (one after it is written after the fact), and a
+     `tool_use` id used again under another name.
    - Codex: a command, file change, image view, or MCP call on another server
      that ran (not one that was declined), or a web search on a turn without
      the web, kills the tree. A call by a name Codex cannot route never

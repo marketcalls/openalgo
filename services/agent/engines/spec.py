@@ -231,14 +231,13 @@ class MissingTools:
     Security invariant: such a call runs nothing. A name of the form ``shape``,
     not in ``never``, that the CLI's own tool list for the turn does not hold
     is read as a failed call (``bridge_calls.CallClass.UNKNOWN``) only while
-    its one answer is the CLI's own refusal of that name: ``refused_head``,
-    the name, then ``refused_tail`` or a sentence ending in it. Any other
-    answer, or any progress line for the call, is a breach.
+    its one answer is exactly one of ``refusals`` for that name, each with
+    ``{name}`` where the name goes. Any other answer, or any progress line
+    for the call, is a breach.
     """
 
     shape: re.Pattern[str]
-    refused_head: str
-    refused_tail: str
+    refusals: tuple[str, ...]
     never: frozenset[str] = frozenset()
 
     def holds(self, name: str) -> bool:
@@ -246,15 +245,8 @@ class MissingTools:
         return name not in self.never and self.shape.fullmatch(name) is not None
 
     def refused(self, text: str, name: str) -> bool:
-        """Whether ``text`` is the CLI's own answer that it has no tool ``name``."""
-        text = text.strip()
-        head = self.refused_head + name
-        after = text[len(head) : len(head) + 1]
-        return (
-            text.startswith(head)
-            and text.endswith(self.refused_tail)
-            and after in (".", self.refused_tail[:1])
-        )
+        """Whether ``text`` is, whole, the CLI's own answer that it has no tool ``name``."""
+        return text.strip() in {refusal.format(name=name) for refusal in self.refusals}
 
 
 @dataclass(frozen=True)
