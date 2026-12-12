@@ -28,6 +28,7 @@ import os
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 os.environ.setdefault("API_KEY_PEPPER", "test-pepper-value-at-least-32-chars")
@@ -38,7 +39,7 @@ import pandas as pd  # noqa: E402
 import pytest  # noqa: E402
 
 import services.option_greeks_service as greeks_service  # noqa: E402
-from services import option_chain_service  # noqa: E402
+from services import gamma_density_service, option_chain_service  # noqa: E402
 from services.iv_chart_service import calculate_time_to_expiry_at  # noqa: E402
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -166,15 +167,14 @@ def test_time_value_cutoff_is_1530_for_index_and_stock_series(symbol, exchange, 
     ],
 )
 def test_cutoff_of_the_other_exchanges(symbol, exchange, underlying, expiry_code, cutoff):
-    """The single-leg route and the option chain take one cut-off for a contract."""
+    """The single-leg route, the option chain and Gamma Density take one cut-off for a contract."""
     _, expiry, _, _ = greeks_service.parse_option_symbol(symbol, exchange)
     assert (expiry.day, expiry.hour, expiry.minute) == (int(expiry_code[:2]), *cutoff)
 
     chain_expiry = greeks_service.get_expiry_datetime(expiry_code, exchange, base_symbol=underlying)
-    assert (chain_expiry.day, chain_expiry.hour, chain_expiry.minute) == (
-        int(expiry_code[:2]),
-        *cutoff,
-    )
+    density_expiry = gamma_density_service._expiry_datetime(expiry_code, exchange, underlying)
+    for other in (chain_expiry, density_expiry):
+        assert (other.day, other.hour, other.minute) == (int(expiry_code[:2]), *cutoff)
 
 
 @pytest.mark.parametrize(
@@ -438,7 +438,7 @@ def test_option_chain_carries_the_settled_greeks_after_the_cutoff(
 ):
     """The browser shows the chain's Greeks after the cut-off, so the chain gives the same answer."""
     _at(monkeypatch, _ist(29, 15, 35))
-    chain = [
+    chain: list[dict[str, Any]] = [
         {"strike": 1300.0, "ce": {"ltp": 10.4}, "pe": {"ltp": 0.05}},
         {"strike": 1320.0, "ce": {"ltp": 0.05}, "pe": None},
         {"strike": 1320.0, "ce": None, "pe": {"ltp": 10.4}},
