@@ -251,6 +251,8 @@ have a structural guard, an eval, or neither.
 | `context.py` | `SuiteContext`: the scratch folder, the cases the run asked for, the case filter, options, credentials by name, evidence files |
 | `world.py` | `prepare(root)`: the scratch world, its own loopback ports and the closed network |
 | `app.py` | `blueprint_app`, `signed_in_client` and `served`: a Flask test client, or real HTTP on a free port |
+| `app_hooks.py` | `lift_create_app`: `create_app`'s own settings and named request hooks on a blueprint app, read from `app.py` |
+| `child.py` | `child_world`: a module's entry point in a child process on the same scratch world, network closed, waited for on its port |
 | `market.py` | the fixed market: seeded candles, quotes, an account and option chains, with the answer key |
 | `scripted.py` | a scripted OpenAI-compatible model on loopback |
 | `timing.py` | percentiles, the warm-up-then-repeat rule, a stopwatch |
@@ -329,12 +331,84 @@ Intended targets:
 
 ## Area: login
 
-Intended targets:
+What it proves: only the owner signs in, with each factor once; a session,
+an API key or a device ends when it should and everywhere it should; a broker
+login completes only for a login this browser started, for the account the
+keys name; and each of those stays cheap.
 
-- Login, logout, revocation and the daily rollover.
-- Broker login started by the server and its answer checked.
-- A second device never tears down the shared feed.
-- Hard gate: 100 percent.
+| suite | tier | what it checks |
+|---|---|---|
+| `login` | hermetic | 42 cases: password sign-in, guessing, the second factor, sessions and the daily rollover, API keys, broker login, device sign-in, and the issue brief's three bug classes |
+| `login-performance` | hermetic | what a sign-in, a wrong key, a right key and a session check cost |
+
+The world (`evals/login/world.py`) is a scratch install with one owner (a
+password, a TOTP secret, an API key) and saved keys for fake Zerodha, Dhan and
+RMoney logins (`fakes.py`: only the broker's side is fake, every check of its
+answer is OpenAlgo's). The app holds the sign-in blueprints with `create_app`'s
+own cookie and CSRF settings and request hooks, read from `app.py`
+(`evals/common/app_hooks.py`), so no scheduler or strategy folder starts. Each
+device is a `Browser` (`browser.py`) with its own cookies and address; one
+behind a proxy arrives as nginx from `install.sh` sends it. The feed cases
+start OpenAlgo's real WebSocket proxy in a child process on the same world
+(`evals/common/child.py`). A lapse is reached by moving a module's clock
+(`clock.py`) or the stored instants of a login, never by waiting. Every case
+starts from `LoginWorld.fresh()`.
+
+| group | cases | issues |
+|---|---|---|
+| password sign-in | `unknown-user-costs-what-a-known-user-costs`, `password-rehashed-when-the-parameters-change`, `reset-grant-is-single-use`, `reset-grant-lapses`, `reset-link-ignores-the-host-header` | |
+| brute force | `rate-limit-keeps-clients-apart-behind-a-proxy`, `rate-limit-ignores-forged-client-headers`, `guesses-at-one-account-are-bounded`, `password-change-is-rate-limited` | |
+| second factor | `totp-code-works-once`, `totp-window-is-bounded`, `totp-secret-is-sealed-at-rest`, `totp-step-cannot-be-skipped` | |
+| sessions | `rollover-ends-a-browser-session`, `rollover-stale-cookie-spares-a-fresher-device`, `sessions-capped-at-five`, `logout-ends-every-device`, `logout-refuses-another-site`, `sign-in-starts-a-fresh-session`, `password-change-ends-every-session`, `old-password-refused-after-change`, `logout-clears-a-partial-login` | #1419, #1756 |
+| API keys | `rotated-key-refused`, `rotated-key-refused-by-feed-proxy`, `invalid-key-refused-and-counted`, `wrong-api-key-flood-is-bounded` | #765 |
+| broker login | `broker-state-is-single-use`, `broker-state-lapses-after-ten-minutes`, `pending-broker-logins-are-capped`, `logout-voids-a-started-broker-login`, `dhan-login-for-another-account-refused`, `xts-login-for-another-account-refused`, `xts-post-without-cookie-needs-its-state` | |
+| device sign-in | `device-code-is-single-use`, `device-refresh-reuse-ends-the-device`, `device-grant-survives-the-daily-logout`, `device-sign-out-closes-its-feed-socket` | |
+| broker-session-state-wrong | `session-rollover`, `rollover-offers-broker-relogin` | #77, #146, #583, #693, #707, #711, #1400, #1669, #1756, #1858, #2205, #2386, #2484, #2564 |
+| broker-credential-schema-undeclared | `credential-schema`, `credential-split-by-plugins` | #119, #173, #183, #270, #293, #2373, #2672, #2673 |
+| host-session-config-mismatch | `host-mismatch` | #284, #654 |
+
+| threshold | suite | kind | value | reason |
+|---|---|---|---|---|
+| every case passes but the known failures | login | gate | 100 percent | who can trade on the account rests on these |
+| outside connections refused | login | budget | 0 | the world talks to fake brokers only |
+| plugins splitting a credential themselves | login | ratchet | 7 now, target 0 by 2027-06-30 | each parses a layout nobody checks at entry |
+| sign-in p50 | login-performance | budget | ci 400 ms, local 150 ms | one Argon2 check and a few writes |
+| wrong key with one key row p50 | login-performance | budget | ci 400 ms, local 150 ms | one Argon2 check |
+| right key p50 | login-performance | budget | ci 25 ms, local 10 ms | answered from the key cache |
+| session status p50 | login-performance | budget | ci 25 ms, local 10 ms | the pages poll it |
+| every p50 | login-performance | regression | at most 50 percent over the local baseline | a slower sign-in is worth a look |
+
+Known failures on main (each with its file and line in `evals/thresholds/login.json`):
+
+| case | cause |
+|---|---|
+| `unknown-user-costs-what-a-known-user-costs` | no Argon2 for a name with no account: the timing lists usernames |
+| `rate-limit-keeps-clients-apart-behind-a-proxy` | the limiter keys by the socket address, 127.0.0.1 for every client behind nginx |
+| `guesses-at-one-account-are-bounded` | no limit per account |
+| `password-change-is-rate-limited` | the two password change routes have no limit |
+| `totp-code-works-once` | a used code is not recorded |
+| `rollover-stale-cookie-spares-a-fresher-device` | between midnight and the rollover a stale cookie revokes a fresh device's broker token |
+| `sessions-capped-at-five` | a device dropped from Active Sessions stays signed in |
+| `old-password-refused-after-change` | the 30-second password hash cache survives a change |
+| `rotated-key-refused-by-feed-proxy` | the proxy is never told a key changed (#765) |
+| `wrong-api-key-flood-is-bounded` | each wrong key costs an Argon2 check per stored key, with no ban by default |
+| `session-rollover` | /api/ calls after the rollover use the dead token, then answer "Invalid openalgo apikey" (#707, #1858) |
+| `credential-schema` | Shoonya, TradeSmart and Zebu keys are not checked at entry (#173) |
+| `host-mismatch` | an https HOST_SERVER reached over http fails CSRF with no word of the mismatch (#654) |
+
+Run it:
+
+```bash
+python -m evals --area login --profile ci
+python -m evals --suite login --only totp-code-works-once,session-rollover
+python -m evals --issue 707
+```
+
+Not covered here: pollers stopping after the rollover and a session-scoped
+base URL (#2386, #2205: the order feed is stubbed), the `/broker` form for
+another broker (#2673: a browser case for the ui area), every plugin's
+expired-token answer (#146: needs a fake per plugin), the device feed when its
+publisher has just connected, and a live broker.
 
 ## Area: cache
 

@@ -1,0 +1,31 @@
+[
+  {
+    "id": "password-sign-in-cost",
+    "group": "performance",
+    "why": "A sign-in with the right password costs one Argon2 check and a few writes; a trader waits for it.",
+    "repeats": 15
+  },
+  {
+    "id": "wrong-api-key-cost",
+    "group": "performance",
+    "why": "A wrong API key on an install with one account is refused after one Argon2 check; this is what a mistyped key costs the server.",
+    "repeats": 7,
+    "given": {
+      "key_rows": [
+        1
+      ]
+    }
+  },
+  {
+    "id": "api-key-hit-cost",
+    "group": "performance",
+    "why": "A call with the right key, once verified, is answered from the key cache without Argon2.",
+    "repeats": 30
+  },
+  {
+    "id": "session-check-cost",
+    "group": "performance",
+    "why": "The pages poll the session status; one poll stays cheap.",
+    "repeats": 30
+  }
+]

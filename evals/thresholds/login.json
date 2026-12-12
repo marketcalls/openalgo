@@ -1,0 +1,89 @@
+{
+  "suite": "login",
+  "gate": {
+    "hard": true,
+    "reason": "Sign-in, the second factor, sessions, API keys, broker login and device sign-in decide who can trade on the account: any case that fails outside the known failures is a hole in that."
+  },
+  "budget": [
+    {
+      "measurement": "outside_connections_refused",
+      "max": 0,
+      "reason": "The login world talks to fake brokers only; a refused outside connection means a code path reached for a real broker."
+    }
+  ],
+  "ratchet": [
+    {
+      "measurement": "credential-split-by-plugins.plugins_splitting_credentials",
+      "target": 0,
+      "by": "2027-06-30",
+      "reason": "Each plugin that splits a broker credential on ':::' itself parses a layout nobody checks at entry; the guard parses every declared layout in one place."
+    }
+  ],
+  "known_failures": [
+    {
+      "id": "unknown-user-costs-what-a-known-user-costs",
+      "reason": "authenticate_user (database/user_db.py:367-389) runs Argon2 only when the name exists, so a name with no account is answered about 5 times faster than a wrong password: the timing lists the usernames.",
+      "issue": "none filed: login eval finding"
+    },
+    {
+      "id": "rate-limit-keeps-clients-apart-behind-a-proxy",
+      "reason": "limiter.py:7 keys every limit by get_remote_address; behind nginx as install.sh sets it up that is 127.0.0.1 for every client, so one client's 5 wrong passwords lock everyone out of /auth/login for the minute.",
+      "issue": "none filed: login eval finding"
+    },
+    {
+      "id": "guesses-at-one-account-are-bounded",
+      "reason": "No limit counts guesses per account: 20 addresses get 100 checked guesses at the owner in a minute, 25 an hour each, so a botnet's guesses grow with its addresses.",
+      "issue": "none filed: login eval finding"
+    },
+    {
+      "id": "password-change-is-rate-limited",
+      "reason": "/auth/change (blueprints/auth.py:1084) and /auth/change-password (blueprints/auth.py:1794) check the current password with no rate limit, so a stolen cookie can guess the password there without bound.",
+      "issue": "none filed: login eval finding"
+    },
+    {
+      "id": "totp-code-works-once",
+      "reason": "User.verify_totp (database/user_db.py:145-148) records no used step: a code that signed in signs in a second browser and approves a password reset within its 30 seconds.",
+      "issue": "none filed: login eval finding"
+    },
+    {
+      "id": "rollover-stale-cookie-spares-a-fresher-device",
+      "reason": "_has_fresher_session (utils/session.py:284) compares against today's rollover, which is still ahead between midnight and the rollover, so a stale cookie arriving then revokes the broker token a device logged in after yesterday's rollover holds.",
+      "issue": "none filed: login eval finding"
+    },
+    {
+      "id": "sessions-capped-at-five",
+      "reason": "register_session (database/auth_db.py:479-496) drops the oldest row past five, but is_session_valid never reads the rows: the dropped device stays signed in and no longer shows in Active Sessions.",
+      "issue": "none filed: login eval finding"
+    },
+    {
+      "id": "old-password-refused-after-change",
+      "reason": "The password changes do not clear username_cache (database/user_db.py:60, 30 s): right after a change the old password signs in and the new one is refused once.",
+      "issue": "none filed: login eval finding"
+    },
+    {
+      "id": "rotated-key-refused-by-feed-proxy",
+      "reason": "upsert_api_key (database/auth_db.py:1367-1390) clears only this process's caches and publishes nothing; the proxy keeps a verified key 10 hours (database/auth_db.py:170) and clears it only on CACHE_INVALIDATE_ALL.",
+      "issue": "#765"
+    },
+    {
+      "id": "wrong-api-key-flood-is-bounded",
+      "reason": "verify_api_key (database/auth_db.py:1483) runs Argon2 against every stored key for each new wrong key, at up to API_RATE_LIMIT (100 a second) per client, and auto-ban is off by default: one client demands about 7 cores with one key row.",
+      "issue": "none filed: login eval finding"
+    },
+    {
+      "id": "session-rollover",
+      "reason": "After the rollover /api/ calls are not checked (app.py check_session_expiry skips /api/): the previous day's token answers pong until a browser opens a page, then services answer 'Invalid openalgo apikey' (services/ping_service.py:51) instead of BROKER_SESSION_EXPIRED.",
+      "issue": "#707, #1858"
+    },
+    {
+      "id": "credential-schema",
+      "reason": "utils/broker_keys._KEY_FORMATS (utils/broker_keys.py:345) declares only dhan, flattrade and fivepaisa; Shoonya, TradeSmart and Zebu keys the setup guide asks as userid:::... are saved in any shape and fail at login.",
+      "issue": "#173, #183, #293"
+    },
+    {
+      "id": "host-mismatch",
+      "reason": "With HOST_SERVER on https and the page on http the cookie is Secure, so the browser keeps no session; the sign-in fails CSRF and csrf_error (app.py:606) redirects back to the login page without naming HOST_SERVER or the scheme.",
+      "issue": "#654, #284"
+    }
+  ]
+}

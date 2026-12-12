@@ -929,3 +929,124 @@ def test_the_runner_runs_the_trading_suite_and_writes_a_passing_scorecard(tmp_pa
     assert card["production_grade"] is None
     assert (tmp_path / "scorecard.md").read_text(encoding="utf-8").startswith("# Evals scorecard")
     assert (tmp_path / "evidence" / "trading" / "report.json").exists()
+
+
+class TestScratchWorldFolders:
+    def test_the_oauth_signing_keys_are_kept_in_the_world(self, tmp_path):
+        world = tmp_path / "world"
+        code = (
+            "import os, sys; from pathlib import Path; "
+            "from evals.common.world import scratch_environment; "
+            "scratch_environment(Path(sys.argv[1])); "
+            "from utils import oauth_keys; print(Path(oauth_keys.KEYS_DIR).resolve())"
+        )
+        finished = subprocess.run(
+            [sys.executable, "-c", code, str(world)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=True,
+        )
+        assert Path(finished.stdout.strip().splitlines()[-1]) == (world / "oauth-keys").resolve()
+
+
+def _world_facts(out: str, port: str) -> None:
+    """A child's target: what it sees of the world, then a port held until it is stopped."""
+    import os
+    import socket
+    import time
+
+    try:
+        socket.create_connection(("203.0.113.9", 80), timeout=1).close()
+        outside = "open"
+    except OSError as exc:
+        outside = str(exc)
+    import dotenv
+
+    facts = {
+        "database": os.environ.get("DATABASE_URL"),
+        "pepper": os.environ.get("API_KEY_PEPPER"),
+        "outside": outside,
+        "dotenv_loads": bool(dotenv.load_dotenv()),
+    }
+    Path(out).write_text(json.dumps(facts), encoding="utf-8")
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", int(port)))
+    listener.listen()
+    while True:
+        time.sleep(0.2)
+
+
+def _free_port() -> int:
+    import socket
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+
+
+class TestChildWorld:
+    def test_a_child_shares_the_world_and_has_no_network_or_dotenv(self, tmp_path, monkeypatch):
+        from evals.common.child import child_world
+
+        monkeypatch.setenv("DATABASE_URL", f"sqlite:///{(tmp_path / 'shared.db').as_posix()}")
+        monkeypatch.setenv("API_KEY_PEPPER", "p" * 64)
+        out, port = tmp_path / "facts.json", _free_port()
+        target = "test.test_evals_framework:_world_facts"
+        with child_world(
+            target, tmp_path, name="facts", args=(str(out), str(port)), port=port
+        ) as child:
+            assert child.running()
+            facts = json.loads(out.read_text(encoding="utf-8"))
+        assert not child.running()
+        assert facts["database"].endswith("shared.db") and facts["pepper"] == "p" * 64
+        assert "the network is closed" in facts["outside"]
+        assert facts["dotenv_loads"] is False
+
+    def test_a_child_that_exits_before_its_port_opens_is_a_failure_with_its_output(self, tmp_path):
+        from evals.common.child import ChildFailed, child_world
+
+        with pytest.raises(ChildFailed, match="No module named"):
+            with child_world(
+                "evals.no_such_module:run", tmp_path, name="broken", port=_free_port()
+            ):
+                pass
+
+
+class TestLiftedCreateApp:
+    def test_the_named_hooks_run_in_app_py_order_with_its_cookie_and_secret_settings(
+        self, monkeypatch
+    ):
+        from flask import Flask
+
+        from evals.common.app_hooks import lift_create_app
+
+        monkeypatch.setenv("APP_KEY", "k" * 64)
+        monkeypatch.setenv("HOST_SERVER", "https://openalgo.example")
+        app = Flask("lifted")
+        names = lift_create_app(app, hook_names=["check_session_expiry", "drop_ended_sessions"])
+        assert names == ["drop_ended_sessions", "check_session_expiry"]
+        assert [hook.__name__ for hook in app.before_request_funcs[None]] == names
+        assert app.secret_key == "k" * 64
+        assert app.config["SESSION_COOKIE_SECURE"] is True
+        assert app.config["SESSION_COOKIE_NAME"] == "__Secure-session"
+        assert app.config["SESSION_COOKIE_SAMESITE"] == "Lax"
+
+    def test_create_apps_own_refusal_of_a_short_app_key_is_kept(self, monkeypatch):
+        from flask import Flask
+
+        from evals.common.app_hooks import lift_create_app
+
+        monkeypatch.setenv("APP_KEY", "short")
+        with pytest.raises(RuntimeError, match="APP_KEY must be at least 32 characters"):
+            lift_create_app(Flask("short-key"))
+
+    def test_a_hook_app_py_does_not_have_is_refused(self, monkeypatch):
+        from flask import Flask
+
+        from evals.common.app_hooks import LiftError, lift_create_app
+
+        monkeypatch.setenv("APP_KEY", "k" * 64)
+        with pytest.raises(LiftError, match="no_such_hook"):
+            lift_create_app(Flask("missing"), hook_names=["no_such_hook"])
