@@ -1372,6 +1372,27 @@ changes in the app.
 - Display only: nothing is stored or sent differently, and Strike Profile's
   Copy table still gives plain numbers for a spreadsheet.
 
+### Option Greeks chart: each candle is priced off its own forward
+
+- **The call read too high an IV and the put too low, at every candle.** The
+  Option Greeks charts (`/ivchart`) solved each candle with the underlying's
+  close as the Black-76 forward. A future trading over spot then lifted the
+  call's IV and lowered the put's: on a flat 15% market with the forward 60
+  points over an index at 24,000, a week from expiry, the call read 16.4% to
+  17.8% and the put 10.1% to 13.2% through a session. Both now read 15% at
+  every candle, and delta, gamma, theta and vega are priced off the same
+  forward.
+- **Where the forward comes from.** A candle in which the call and the put
+  both traded gives its own by put-call parity (`strike + call - put`), when
+  the underlying's close supports it by the option chain's allowance (above).
+  A candle in which either leg did not trade (no volume, or no candle at
+  all), or whose pair the underlying does not support, takes the underlying's
+  close at the forward-to-underlying ratio of the last candle that gave one.
+- **Not changed:** the three history requests a chart makes, the strike it
+  charts, and the option and underlying prices in each point. A chart in
+  which no candle gives a forward (a leg with no history, candles that report
+  no volume) reads exactly as before.
+
 ### Tools: Indian number and date formats on the portfolio tools and Strategy Builder
 
 - **Portfolio Backtester, SIP Backtester and Portfolio Analyzer write dates day

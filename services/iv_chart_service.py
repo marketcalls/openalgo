@@ -3,7 +3,8 @@ IV Chart Service
 Calculates intraday Implied Volatility time series for option symbols.
 
 Uses historical OHLCV candle data and Black-76 model to compute IV at each
-candle's close price. Returns IV time series suitable for charting.
+candle's close price, off the forward that candle's own call and put imply.
+Returns IV time series suitable for charting.
 """
 
 from datetime import datetime, timedelta
@@ -26,6 +27,7 @@ from services.option_symbol_service import (
     get_option_exchange,
     resolve_underlying_quote,
 )
+from services.parity_forward import ATM_PAIR, checked_forward
 from services.quotes_service import get_quotes
 from services.strategy_chart_service import (
     _cap_last_n_trading_dates,
@@ -307,43 +309,27 @@ def get_iv_chart_data(
 
         series_results = []
 
-        # Step 8: Calculate IV for CE
-        if not df_ce.empty:
-            df_ce = _convert_timestamp_to_ist(df_ce)
-            if df_ce is not None:
-                ce_iv_data = _calculate_iv_series(
-                    df_option=df_ce,
+        # Step 8: Calculate IV for CE and PE
+        df_ce = None if df_ce.empty else _convert_timestamp_to_ist(df_ce)
+        df_pe = None if df_pe.empty else _convert_timestamp_to_ist(df_pe)
+        forwards = _forwards_by_candle(df_ce, df_pe, df_underlying, strike, expiry_dt)
+        for option_type, symbol, df_option in (("CE", ce_symbol, df_ce), ("PE", pe_symbol, df_pe)):
+            if df_option is None:
+                continue
+            series_results.append({
+                "symbol": symbol,
+                "option_type": option_type,
+                "strike": strike,
+                "iv_data": _calculate_iv_series(
+                    df_option=df_option,
                     df_underlying=df_underlying,
                     strike=strike,
                     expiry_dt=expiry_dt,
-                    flag="c",
+                    flag="c" if option_type == "CE" else "p",
                     interest_rate=interest_rate_decimal,
-                )
-                series_results.append({
-                    "symbol": ce_symbol,
-                    "option_type": "CE",
-                    "strike": strike,
-                    "iv_data": ce_iv_data,
-                })
-
-        # Step 9: Calculate IV for PE
-        if not df_pe.empty:
-            df_pe = _convert_timestamp_to_ist(df_pe)
-            if df_pe is not None:
-                pe_iv_data = _calculate_iv_series(
-                    df_option=df_pe,
-                    df_underlying=df_underlying,
-                    strike=strike,
-                    expiry_dt=expiry_dt,
-                    flag="p",
-                    interest_rate=interest_rate_decimal,
-                )
-                series_results.append({
-                    "symbol": pe_symbol,
-                    "option_type": "PE",
-                    "strike": strike,
-                    "iv_data": pe_iv_data,
-                })
+                    forwards=forwards,
+                ),
+            })
 
         if not series_results:
             return (
@@ -382,7 +368,64 @@ def get_iv_chart_data(
         return False, {"status": "error", "message": str(e)}, 500
 
 
-def _calculate_iv_series(df_option, df_underlying, strike, expiry_dt, flag, interest_rate):
+def _traded(candle: pd.Series) -> bool:
+    """
+    Whether an option's candle holds a trade.
+
+    A broker that sends a candle for an interval without one repeats the last
+    price with no volume.
+    """
+    return float(candle["close"]) > 0 and float(candle.get("volume") or 0) > 0
+
+
+def _forwards_by_candle(
+    df_ce: pd.DataFrame | None,
+    df_pe: pd.DataFrame | None,
+    df_underlying: pd.DataFrame,
+    strike: float,
+    expiry_dt: datetime,
+) -> pd.Series:
+    """
+    The Black-76 forward of every underlying candle.
+
+    A candle in which the call and the put both traded gives its own by
+    put-call parity, strike + call - put, when the underlying's close vouches
+    for it by the option chain's allowance. Every other candle takes the
+    underlying's close at the forward-to-underlying ratio of the last candle
+    that gave one, or of the next when none came before. With no such candle
+    the forward is the underlying's close.
+
+    Args:
+        df_ce: DataFrame with the call's OHLCV (datetime index in IST), or None
+        df_pe: DataFrame with the put's OHLCV (datetime index in IST), or None
+        df_underlying: DataFrame with underlying OHLCV (datetime index in IST)
+        strike: Strike price of both legs
+        expiry_dt: Expiry datetime (naive, IST)
+
+    Returns:
+        Series of forward prices on the underlying's index
+    """
+    closes = df_underlying["close"].astype(float)
+    ratios: dict[pd.Timestamp, float] = {}
+    if df_ce is not None and df_pe is not None:
+        for ts in df_ce.index.intersection(df_pe.index).intersection(closes.index):
+            ce_candle, pe_candle = df_ce.loc[ts], df_pe.loc[ts]
+            if not (_traded(ce_candle) and _traded(pe_candle)):
+                continue
+            years_to_expiry, _ = calculate_time_to_expiry_at(ts.replace(tzinfo=None), expiry_dt)
+            pair = {
+                "strike": strike,
+                "ce": {"ltp": float(ce_candle["close"])},
+                "pe": {"ltp": float(pe_candle["close"])},
+            }
+            checked = checked_forward([pair], strike, closes[ts], years_to_expiry)
+            if checked is not None and checked.source == ATM_PAIR:
+                ratios[ts] = checked.price / closes[ts]
+    ratio = pd.Series(ratios, dtype=float).reindex(closes.index).ffill().bfill().fillna(1.0)
+    return closes * ratio
+
+
+def _calculate_iv_series(df_option, df_underlying, strike, expiry_dt, flag, interest_rate, forwards):
     """
     Calculate IV at each candle timestamp by aligning option and underlying data.
 
@@ -393,6 +436,7 @@ def _calculate_iv_series(df_option, df_underlying, strike, expiry_dt, flag, inte
         expiry_dt: Expiry datetime (naive, IST)
         flag: "c" for call, "p" for put
         interest_rate: Decimal interest rate (e.g., 0.0 for 0%)
+        forwards: Series of the Black-76 forward of each underlying candle
 
     Returns:
         List of dicts with time (unix seconds), iv, option_price, underlying_price
@@ -432,12 +476,13 @@ def _calculate_iv_series(df_option, df_underlying, strike, expiry_dt, flag, inte
         gamma_value = None
         theta_value = None
         vega_value = None
+        forward = float(forwards[ts])
 
         if years_to_expiry > 0 and option_close > 0 and underlying_close > 0:
             try:
                 iv_decimal = black_iv(
                     option_close,
-                    underlying_close,
+                    forward,
                     strike,
                     interest_rate,
                     years_to_expiry,
@@ -448,10 +493,10 @@ def _calculate_iv_series(df_option, df_underlying, strike, expiry_dt, flag, inte
                 # Calculate Greeks using the computed IV
                 if iv_decimal > 0:
                     try:
-                        delta_value = round(black_delta(flag, underlying_close, strike, years_to_expiry, interest_rate, iv_decimal), 4)
-                        gamma_value = round(black_gamma(flag, underlying_close, strike, years_to_expiry, interest_rate, iv_decimal), 6)
-                        theta_value = round(black_theta(flag, underlying_close, strike, years_to_expiry, interest_rate, iv_decimal), 4)
-                        vega_value = round(black_vega(flag, underlying_close, strike, years_to_expiry, interest_rate, iv_decimal), 4)
+                        delta_value = round(black_delta(flag, forward, strike, years_to_expiry, interest_rate, iv_decimal), 4)
+                        gamma_value = round(black_gamma(flag, forward, strike, years_to_expiry, interest_rate, iv_decimal), 6)
+                        theta_value = round(black_theta(flag, forward, strike, years_to_expiry, interest_rate, iv_decimal), 4)
+                        vega_value = round(black_vega(flag, forward, strike, years_to_expiry, interest_rate, iv_decimal), 4)
                     except Exception:
                         pass
             except Exception:

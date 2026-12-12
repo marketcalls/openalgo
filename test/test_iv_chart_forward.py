@@ -53,7 +53,7 @@ def _implied_percent(kind: str, price: float, forward: float, strike: float, yea
 
 
 class ChartMarket:
-    """One session of candles for an underlying and one strike's call and put at a flat volatility."""
+    """Candles of an underlying and one strike's call and put, priced at one flat volatility."""
 
     def __init__(
         self,
@@ -108,15 +108,18 @@ class ChartMarket:
     def candle(self, kind: str, step: int) -> dict[str, Any]:
         return self.history[self.symbol(kind)][step]
 
-    def off_the_underlying(self, kind: str, step: int) -> float:
-        """What a candle reads when the underlying's close stands in for its forward."""
+    def goes_quiet(self, kind: str, step: int, repeating: int) -> None:
+        """No trade in this candle: the broker repeats an earlier candle's close with no volume."""
+        self.candle(kind, step).update(close=self.candle(kind, repeating)["close"], volume=UNTRADED)
+
+    def read_off(self, forward: float, kind: str, step: int) -> float:
+        """What a candle's close reads when priced off this forward."""
         return _implied_percent(
-            kind,
-            self.candle(kind, step)["close"],
-            self.underlying[step],
-            self.strike,
-            self.years(step),
+            kind, self.candle(kind, step)["close"], forward, self.strike, self.years(step)
         )
+
+    def off_the_underlying(self, kind: str, step: int) -> float:
+        return self.read_off(self.underlying[step], kind, step)
 
     def _history(self, symbol: str, **_: Any) -> tuple[bool, dict[str, Any], int]:
         self.asked.append(symbol)
@@ -150,10 +153,14 @@ SESSION_OPENS = datetime(2026, 12, 23, 9, 15, tzinfo=IST)
 A_WEEK_OUT = datetime(2026, 12, 30, 15, 30, tzinfo=IST)
 A_YEAR_OUT = datetime(2027, 12, 23, 15, 30, tzinfo=IST)
 INDEX = [24000.0 + 30.0 * step - 2.0 * step * step for step in range(24)]
+FUTURE_OVER_INDEX = 1.0025
 
 
-def _nifty(premium: float = 60.0, expiry: str = "30DEC26", expires: datetime = A_WEEK_OUT):
-    """NIFTY moving through a session with its forward a fixed premium over it."""
+def _nifty(
+    over: list[float] | None = None, expiry: str = "30DEC26", expires: datetime = A_WEEK_OUT
+) -> ChartMarket:
+    """NIFTY through a session, its forward a ratio over it at each candle (60 points by default)."""
+    over = over or [FUTURE_OVER_INDEX] * len(INDEX)
     return ChartMarket(
         "NIFTY",
         expiry,
@@ -161,20 +168,25 @@ def _nifty(premium: float = 60.0, expiry: str = "30DEC26", expires: datetime = A
         strike=24000.0,
         volatility=0.15,
         opens=SESSION_OPENS,
-        closes=[(index, index + premium) for index in INDEX],
+        closes=[(index, index * ratio) for index, ratio in zip(INDEX, over, strict=True)],
     )
 
 
+def _assert_flat(points: list[dict[str, Any]], percent: float = 15.0) -> None:
+    for step, point in enumerate(points):
+        assert point["iv"] == pytest.approx(percent, abs=IV_IS_REPORTED_TO), step
+
+
 def test_a_flat_market_with_the_future_over_the_index_reads_flat_on_both_legs(monkeypatch):
-    """Off the index the call reads about 17.3% and the put 12.7% all session."""
+    """Off the index the call reads 16.4% to 17.8% and the put 10.1% to 13.2% through the session."""
     market = _nifty()
 
     series = market.chart(monkeypatch)
 
     for kind in ("CE", "PE"):
         assert len(series[kind]) == len(INDEX)
+        _assert_flat(series[kind])
         for step, point in enumerate(series[kind]):
-            assert point["iv"] == pytest.approx(15.0, abs=IV_IS_REPORTED_TO), (kind, step)
             assert point["underlying_price"] == INDEX[step]
             assert point["option_price"] == market.candle(kind, step)["close"]
 
@@ -195,112 +207,97 @@ def test_the_greeks_of_a_candle_are_priced_off_the_same_forward(monkeypatch):
             assert point["gamma"] == pytest.approx(
                 density / (forward * 0.15 * sqrt(years)), abs=0.0000006
             )
-            assert point["vega"] == pytest.approx(forward * density * sqrt(years) / 100, abs=0.00006)
+            assert point["vega"] == pytest.approx(
+                forward * density * sqrt(years) / 100, abs=0.00006
+            )
             assert point["theta"] == pytest.approx(
                 -forward * density * 0.15 / (2 * sqrt(years)) / 365, abs=0.00006
             )
 
 
-def test_a_candle_whose_put_did_not_trade_is_read_off_the_underlying_as_before(monkeypatch):
-    """A candle with no volume carries an earlier close, so it says nothing about this one's forward."""
+@pytest.mark.parametrize(("quiet", "traded"), [("PE", "CE"), ("CE", "PE")])
+def test_a_candle_one_leg_did_not_trade_in_gives_no_forward_of_its_own(monkeypatch, quiet, traded):
+    """The index rose 80 points since the repeated close, so that pair's forward is 40 out.
+
+    The leg that did trade is read off the index at the ratio of the candle before.
+    """
     market = _nifty()
-    quiet = 10
-    market.candle("PE", quiet).update(
-        close=market.candle("PE", quiet - 4)["close"], volume=UNTRADED
-    )
+    market.goes_quiet(quiet, step=6, repeating=1)
 
     series = market.chart(monkeypatch)
 
-    for kind in ("CE", "PE"):
-        assert series[kind][quiet]["iv"] == pytest.approx(
-            market.off_the_underlying(kind, quiet), abs=IV_IS_REPORTED_TO
-        )
-        assert series[kind][quiet - 1]["iv"] == pytest.approx(15.0, abs=IV_IS_REPORTED_TO)
-        assert series[kind][quiet + 1]["iv"] == pytest.approx(15.0, abs=IV_IS_REPORTED_TO)
-    assert series["CE"][quiet]["iv"] > 16.5
-
-
-def test_a_candle_whose_call_did_not_trade_is_read_off_the_underlying_too(monkeypatch):
-    market = _nifty()
-    quiet = 5
-    market.candle("CE", quiet).update(
-        close=market.candle("CE", quiet - 3)["close"], volume=UNTRADED
+    _assert_flat(series[traded])
+    assert series[quiet][6]["iv"] == pytest.approx(
+        market.read_off(market.forwards[6], quiet, 6), abs=IV_IS_REPORTED_TO
     )
 
-    series = market.chart(monkeypatch)
 
-    assert series["PE"][quiet]["iv"] == pytest.approx(
-        market.off_the_underlying("PE", quiet), abs=IV_IS_REPORTED_TO
-    )
-    assert series["PE"][quiet]["iv"] < 13.5
-
-
-def test_a_candle_the_other_leg_has_none_for_is_read_off_the_underlying(monkeypatch):
-    """Some brokers send no candle for an interval without a trade."""
+def test_a_candle_the_other_leg_has_none_for_takes_the_last_ratio_too(monkeypatch):
+    """Some brokers send no candle at all for an interval without a trade."""
     market = _nifty()
-    gap = 7
-    lone_call = market.off_the_underlying("CE", gap)
-    del market.history[market.symbol("PE")][gap]
+    del market.history[market.symbol("PE")][7]
 
     series = market.chart(monkeypatch)
 
     assert len(series["CE"]) == len(INDEX)
     assert len(series["PE"]) == len(INDEX) - 1
-    assert series["CE"][gap]["iv"] == pytest.approx(lone_call, abs=IV_IS_REPORTED_TO)
-    assert series["CE"][gap + 1]["iv"] == pytest.approx(15.0, abs=IV_IS_REPORTED_TO)
-    assert series["PE"][gap]["iv"] == pytest.approx(15.0, abs=IV_IS_REPORTED_TO)
+    _assert_flat(series["CE"])
+    _assert_flat(series["PE"])
 
 
-def test_a_pair_the_underlying_does_not_vouch_for_is_not_taken_as_the_forward(monkeypatch):
-    """One freak put print would otherwise move the call's IV with it."""
-    market = _nifty()
-    freak = 12
-    market.candle("PE", freak)["close"] += 800.0
+def test_the_ratio_carried_is_the_last_one_seen_not_the_next(monkeypatch):
+    """The future is 60 over the index until midday and 24 over it after."""
+    market = _nifty(over=[1.0025] * 12 + [1.001] * 12)
+    market.goes_quiet("PE", step=11, repeating=3)
 
     series = market.chart(monkeypatch)
 
-    assert series["CE"][freak]["iv"] == pytest.approx(
-        market.off_the_underlying("CE", freak), abs=IV_IS_REPORTED_TO
+    _assert_flat(series["CE"])
+
+
+def test_a_session_that_opens_quiet_takes_the_first_ratio_it_sees(monkeypatch):
+    market = _nifty()
+    market.goes_quiet("CE", step=0, repeating=5)
+    market.goes_quiet("CE", step=1, repeating=5)
+
+    series = market.chart(monkeypatch)
+
+    _assert_flat(series["PE"])
+
+
+def test_a_pair_the_underlying_does_not_vouch_for_is_not_taken_as_the_forward(monkeypatch):
+    """One freak put print 800 over puts the pair's forward 3.3% under the index."""
+    market = _nifty()
+    market.candle("PE", 12)["close"] += 800.0
+
+    series = market.chart(monkeypatch)
+
+    _assert_flat(series["CE"])
+    assert series["PE"][12]["iv"] == pytest.approx(
+        market.read_off(market.forwards[12], "PE", 12), abs=IV_IS_REPORTED_TO
     )
-    assert series["CE"][freak + 1]["iv"] == pytest.approx(15.0, abs=IV_IS_REPORTED_TO)
 
 
 def test_a_year_out_the_carry_in_the_forward_is_kept(monkeypatch):
     """5.5% over the index is a year of honest carry, inside what the chain's rule allows."""
-    market = ChartMarket(
-        "NIFTY",
-        "23DEC27",
-        A_YEAR_OUT,
-        strike=24000.0,
-        volatility=0.15,
-        opens=SESSION_OPENS,
-        closes=[(index, index * 1.055) for index in INDEX],
-    )
+    market = _nifty(over=[1.055] * len(INDEX), expiry="23DEC27", expires=A_YEAR_OUT)
 
     series = market.chart(monkeypatch)
 
-    for kind in ("CE", "PE"):
-        for point in series[kind]:
-            assert point["iv"] == pytest.approx(15.0, abs=IV_IS_REPORTED_TO)
+    _assert_flat(series["CE"])
+    _assert_flat(series["PE"])
 
 
-def test_a_week_out_the_same_premium_is_not_taken_as_the_forward(monkeypatch):
-    market = ChartMarket(
-        "NIFTY",
-        "30DEC26",
-        A_WEEK_OUT,
-        strike=24000.0,
-        volatility=0.15,
-        opens=SESSION_OPENS,
-        closes=[(index, index * 1.055) for index in INDEX],
-    )
+def test_a_week_out_the_same_ratio_is_not_taken_and_the_chart_reads_as_before(monkeypatch):
+    market = _nifty(over=[1.055] * len(INDEX))
 
     series = market.chart(monkeypatch)
 
-    for step, point in enumerate(series["PE"]):
+    for step, point in enumerate(series["CE"]):
         assert point["iv"] == pytest.approx(
-            market.off_the_underlying("PE", step), abs=IV_IS_REPORTED_TO
+            market.off_the_underlying("CE", step), abs=IV_IS_REPORTED_TO
         )
+    assert series["CE"][0]["iv"] > 90
 
 
 def test_an_mcx_month_under_the_future_it_is_charted_beside_reads_flat(monkeypatch):
@@ -318,9 +315,23 @@ def test_an_mcx_month_under_the_future_it_is_charted_beside_reads_flat(monkeypat
 
     series = market.chart(monkeypatch, exchange="MCX")
 
+    _assert_flat(series["CE"], 35.0)
+    _assert_flat(series["PE"], 35.0)
+
+
+def test_candles_that_report_no_volume_leave_the_chart_as_it_was(monkeypatch):
+    """Without a volume figure a traded candle cannot be told from a repeated one."""
+    market = _nifty()
+    for row in market.history[market.symbol("PE")]:
+        del row["volume"]
+
+    series = market.chart(monkeypatch)
+
     for kind in ("CE", "PE"):
-        for point in series[kind]:
-            assert point["iv"] == pytest.approx(35.0, abs=IV_IS_REPORTED_TO)
+        for step, point in enumerate(series[kind]):
+            assert point["iv"] == pytest.approx(
+                market.off_the_underlying(kind, step), abs=IV_IS_REPORTED_TO
+            )
 
 
 @pytest.mark.parametrize(("lost", "kept"), [("PE", "CE"), ("CE", "PE")])
