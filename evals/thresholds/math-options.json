@@ -165,11 +165,6 @@
       "reason": "Every expiry is priced off spot, so the surface bends between puts and calls and with tenor."
     },
     {
-      "id": "forward-checked-against-underlying",
-      "issue": "#2230: services/option_chain_service.py _forward_from_chain (line 266) returns the ATM pair's forward whatever the strikes around it imply",
-      "reason": "A stale ATM pair (8861.5 where fourteen strikes around it agree on 9125) sets the forward of every Greek in the chain. The other four chains pass today and a fix must keep them passing: an honest forward far from the underlying (NIFTY a year out at 25320 on a spot of 24000, an MCX chain at 9299 beside a future at 9522) is kept, down to a lone ATM pair, and is never replaced by the underlying. The case hands the function the expiry instant as expiry_dt when it takes one, so a fix can judge carry by the time left."
-    },
-    {
       "id": "option-underlying-contract-month",
       "issue": "#2255: services/option_symbol_service.py:140 and :228 take no option expiry",
       "reason": "An MCX option is priced against the soonest future, not its own contract month."

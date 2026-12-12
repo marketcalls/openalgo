@@ -311,8 +311,11 @@ def _resolve_forward_price(
     """
     Black-76 forward for an option's Greeks: the per-expiry SYNTHETIC FUTURE
     (ATM_strike + ATM_CE - ATM_PE, put-call parity) for every F&O underlying and
-    expiry — index, stocks, MCX, CDS. Returns None to mean "fall back to spot"
-    (e.g. the synthetic cannot be computed because ATM CE/PE quotes are missing).
+    expiry: index, stocks, MCX, CDS. When neither the ATM pair nor the strikes
+    around it give one, the underlying the ATM strike was found from stands in:
+    spot, or the near-month future on MCX and CDS, which list no spot to quote.
+    Returns None to mean "fall back to spot" (the synthetic future failed for
+    another reason, e.g. the option quotes could not be had).
 
     Single source of truth for the forward rule. Cached per
     (underlying, underlying_exchange, expiry) via synth_cache.
@@ -331,8 +334,7 @@ def _resolve_forward_price(
         ok, resp, _ = calculate_synthetic_future(
             base_symbol, underlying_exchange, expiry_code, api_key
         )
-        if ok:
-            price = resp.get("synthetic_future_price")
+        price = resp.get("synthetic_future_price") if ok else resp.get("underlying_ltp")
     except Exception as e:
         logger.warning(f"Synthetic future calc failed for {base_symbol} {expiry_code}: {e}")
     synth_cache[key] = price
