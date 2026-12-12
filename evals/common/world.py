@@ -146,6 +146,18 @@ def close_network() -> NetworkGuard:
     return _GUARD
 
 
+def enter_child_world(root: Path, *, network: bool = False) -> NetworkGuard | None:
+    """In a child process a suite started: the parent's world, ``.env`` unread, no network.
+
+    The child inherits the parent's databases, ports, pepper and keys through
+    its environment, so it must not pick new ones as :func:`prepare` would.
+    Call it first, before any OpenAlgo import.
+    """
+    _no_dotenv()
+    _no_broker_env_file(root)
+    return None if network else close_network()
+
+
 def prepare(root: Path, *, network: bool = False) -> NetworkGuard | None:
     """A scratch world in ``root``: its environment, no ``.env``, no broker keys file, no network.
 

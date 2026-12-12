@@ -1,0 +1,40 @@
+{
+  "suites": [
+    {
+      "name": "cache-freshness",
+      "area": "cache",
+      "tier": "hermetic",
+      "entry": "evals.cache.runner:run",
+      "timeout_s": 600,
+      "cases": "cases_freshness.json",
+      "why": "No cache serves a value its owner has replaced: no stale fill, every change invalidated in every process, no broker token past its session."
+    },
+    {
+      "name": "cache-inventory",
+      "area": "cache",
+      "tier": "hermetic",
+      "entry": "evals.cache.runner:run",
+      "timeout_s": 300,
+      "cases": "cases_inventory.json",
+      "why": "Every cache in the code is classified with its owner, TTL, bound, lock and invalidation, and the classification is true to the source."
+    },
+    {
+      "name": "cache-correctness",
+      "area": "cache",
+      "tier": "hermetic",
+      "entry": "evals.cache.runner:run",
+      "timeout_s": 600,
+      "cases": "cases_correctness.json",
+      "why": "Caches are keyed by the whole identity of what they hold, and quote caches answer fresh, bounded values."
+    },
+    {
+      "name": "cache-performance",
+      "area": "cache",
+      "tier": "hermetic",
+      "entry": "evals.cache.runner:run",
+      "timeout_s": 600,
+      "cases": "cases_performance.json",
+      "why": "Cache hits and misses stay fast, hit ratios stay high, and the symbol cache stays within its memory budget."
+    }
+  ]
+}

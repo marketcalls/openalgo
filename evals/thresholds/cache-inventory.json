@@ -1,0 +1,48 @@
+{
+  "suite": "cache-inventory",
+  "gate": {
+    "hard": false,
+    "reason": "The inventory is a static reading of the source: it names what each cache holds, how it is bounded, locked and invalidated, and finds a missing invalidation before a test does, but it runs no order path. The hard gates for stale auth, mode and permission are in cache-freshness, which reads this inventory."
+  },
+  "ratchet": [
+    {
+      "measurement": "unbounded-and-unlocked.unbounded_caches",
+      "target": 0,
+      "by": "2027-03-31",
+      "reason": "Caches with no size bound and no stated key space; each needs a maxsize or a stated reason its keys are few, a one-line change per broker plugin, so a quarter is enough. The count may not grow meanwhile."
+    },
+    {
+      "measurement": "unbounded-and-unlocked.unlocked_caches",
+      "target": 0,
+      "by": "2027-03-31",
+      "reason": "Mutable caches used from request threads with no lock; each needs a lock or a self-locking cache, a small change per plugin, so a quarter is enough. The count may not grow meanwhile."
+    },
+    {
+      "measurement": "*.problems",
+      "target": 0,
+      "reason": "Problems each inventory check finds; a known failure's count may not grow while its fix is pending, and every other check's is zero."
+    }
+  ],
+  "known_failures": [
+    {
+      "id": "fyers-funds-invalidated-by-orders",
+      "issue": "#2275 (open)",
+      "reason": "broker/fyers/api/funds.py keeps funds in _cache for CACHE_TTL = 60 s and no order path of the Fyers plugin clears it, so funds read right after a fill are the funds from before it."
+    },
+    {
+      "id": "api-key-rotation-reaches-the-proxy",
+      "issue": "#765 class stale-cache-after-change; no issue for API key rotation yet",
+      "reason": "database/auth_db.py upsert_api_key clears this process's caches through invalidate_user_cache but never calls publish_all_cache_invalidation, so the websocket proxy keeps the old key in its verified_api_key_cache for up to 36000 s and still accepts it."
+    },
+    {
+      "id": "password-change-clears-login-cache",
+      "issue": "no issue yet; reported with the cache suite",
+      "reason": "blueprints/auth.py change_password and change_password_api set the new password and commit without dropping user_db.username_cache, so for up to 30 s the old password still signs in and the new one is refused once."
+    },
+    {
+      "id": "auth-cache-ttl-docs-match",
+      "issue": "no issue yet; reported with the cache suite",
+      "reason": "database/auth_db.py says broker_cache keeps 5 minutes (TTL 3000 s) and verified_api_key_cache 24 hours (TTL 36000 s), and the verify_api_key docstring says valid keys are cached for 1 hr."
+    }
+  ]
+}
