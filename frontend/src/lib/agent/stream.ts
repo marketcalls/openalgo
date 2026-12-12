@@ -120,6 +120,8 @@ export interface ToolEndFrame {
   duration: number | null
   /** True when the call only loaded the tool's schema (`ToolCall.loaded`). */
   loaded?: boolean
+  /** True when the engine's CLI had no tool by the name called (`ToolCall.misnamed`). */
+  misnamed?: boolean
 }
 
 /** One chunk of the model's reasoning trace, appended like a token. */

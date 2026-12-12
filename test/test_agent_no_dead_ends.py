@@ -615,6 +615,24 @@ class TestFirstCall:
         assert f"the one ending in __{prompts.UI_GUIDE_TOOL}" in with_tools
         assert "__" + prompts.UI_GUIDE_TOOL not in prompts.build_engine_system_prompt()
 
+    def test_claude_code_is_told_each_tool_to_call_by_the_name_in_its_tool_list(
+        self, chat: int
+    ) -> None:
+        from services.agent.engines import chat as engine_chat
+
+        tools = engine_chat.open_tools(_context(chat), CLAUDE_SPEC)
+        try:
+            prompt = engine_chat.system_prompt(tools=tools)
+            listed, bare = set(tools.bridge.allowed_tools), set(tools.bridge.tool_names)
+        finally:
+            tools.bridge.close()
+        called = [name for name in re.findall(r"`(\w+)`", prompt) if name in listed | bare]
+
+        assert tools.tool_prefix == f"mcp__{tools.bridge.name}__"
+        assert f"{tools.tool_prefix}{prompts.UI_GUIDE_TOOL}" in called
+        assert set(called) <= listed, f"named bare: {sorted(set(called) - listed)}"
+        assert f"by their full names, {tools.tool_prefix}<name>." in prompt
+
     def test_the_schema_answer_teaches_the_call_and_runs_nothing(self, chat: int) -> None:
         engine = ClaudeChat(chat)
         try:

@@ -738,6 +738,7 @@ def system_prompt(*, tools: TurnTools | None = None) -> str:
         toolkits=tools.toolkits if tools is not None else None,
         switch_lines=tools.switches.lines if tools is not None else (),
         orders_named=tools is not None and tools.switches.orders_named,
+        tool_prefix=tools.tool_prefix if tools is not None else "",
     )
 
 
@@ -757,6 +758,8 @@ class TurnTools:
         switches: What the prompt says about the switches that keep an
             ability off.
         surface: The turn's surface, ``chat`` or ``chart``.
+        tool_prefix: What the engine's tool list puts before each bridge
+            tool's name (``MissingTools.prefix``), empty when its spec does not say.
     """
 
     bridge: bridge_host.BridgeSession
@@ -768,6 +771,7 @@ class TurnTools:
     toolkits: frozenset[str] | None = None
     switches: builder.SwitchesTold = builder.SwitchesTold(lines=(), orders_named=False)
     surface: str = SURFACE_CHAT
+    tool_prefix: str = ""
 
 
 def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -> TurnTools:
@@ -790,6 +794,7 @@ def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -
         EngineRefusal: 500 when the bridge could not be opened.
     """
     ask_trader = bridge_host.can_ask_trader(spec.mcp_call_timeout)
+    missing = spec.confinement.missing_tools
     own_web = bool(spec.confinement.web_tools)
     web = own_web and bool(context.web_search_enabled)
     if own_web:
@@ -824,6 +829,7 @@ def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -
         toolkits=context.toolkits,
         switches=told,
         surface=context.surface,
+        tool_prefix=missing.prefix.format(server=bridge.name) if missing is not None else "",
     )
 
 

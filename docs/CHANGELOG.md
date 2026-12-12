@@ -8,6 +8,20 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: Claude Code calls OpenAlgo's tools by their full names
+
+- **No red step for a tool name Claude Code does not have.** When Claude Code
+  calls one of OpenAlgo's tools by its short name, such as `read_ui_guide`,
+  it refuses the call and nothing runs. The chat now shows that as a grey
+  "Looked up the tool's name" step, on /agent and in the /trading panel,
+  instead of a red "Failed" step with Claude Code's raw error, and it stays
+  grey after a reload. Any other answer to such a call still switches Claude
+  Code off, as before.
+- **Fewer of those calls.** Claude Code's prompt now names the guide tools it
+  is told to call first by the full names in its tool list.
+- **A grey step stays grey after a reload.** A "Loaded the tool's details"
+  step came back red when the chat was opened again; it now stays grey.
+
 ### Agent: the trading panel is the OpenAlgo bot, with Claude Code and Codex
 
 - **One agent.** The agent panel beside the chart on /trading is now the

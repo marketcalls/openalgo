@@ -214,6 +214,24 @@ describe('hydrateMessages', () => {
     expect(message.streaming).toBe(false)
   })
 
+  it('keeps a stored step that ran nothing grey after a reload', () => {
+    const [message] = hydrateMessages([
+      storedMessage({
+        tools: [
+          { id: 'a', name: 'read_ui_guide', ok: false, misnamed: true, result: 'Nothing ran.' },
+          { id: 'b', name: 'get_depth', ok: false, loaded: true, result: '{}' },
+          { id: 'c', name: 'get_quote', ok: false, result: 'Refused.' },
+        ],
+      }),
+    ])
+
+    expect(message.tools.map((tool) => [tool.misnamed, tool.loaded])).toEqual([
+      [true, undefined],
+      [undefined, true],
+      [undefined, undefined],
+    ])
+  })
+
   it('restores each stored view in the order it was drawn, with the values picked in it', () => {
     const [message] = hydrateMessages([
       storedMessage({

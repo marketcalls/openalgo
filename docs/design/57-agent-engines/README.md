@@ -955,6 +955,13 @@ engines is new work, proven per engine by its batch spike.
      and the same with `. <name> is still listed for this conversation`
      before the closing tag. Claude Code has no tool by that name, answers
      with that refusal and runs nothing, so it is a failed step, not a breach.
+     The chat shows it grey, "Looked up the tool's name", never red: its
+     `tool_end` carries `misnamed` and a result saying nothing ran (and the
+     full name, for an OpenAlgo tool) in place of the refusal. To keep the
+     slip rare, the spec's `MissingTools.prefix` (`mcp__{server}__`) goes into
+     the prompt: it names the tools it tells the model to call
+     (`read_ui_guide`, `read_sdk_guide`) in full and gives the prefix in
+     place of the generic tool-names line.
      These still kill the tree: a PascalCase name (every one of Claude Code's
      own tools, listed or not), an `mcp__` name, a name the `init` list
      holds, the client tool names of Anthropic's tool schema (`bash`,

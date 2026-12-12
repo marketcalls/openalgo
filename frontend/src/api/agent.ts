@@ -845,6 +845,12 @@ export interface ToolCall {
    * the result is that schema. `ok` is false; the step is neutral, not failed.
    */
   loaded?: boolean
+  /**
+   * The engine's CLI refused the call with exactly its own answer for a tool it
+   * does not have, such as an OpenAlgo tool called without its prefix: nothing
+   * ran. `ok` is false; the step is neutral, not failed.
+   */
+  misnamed?: boolean
   /** JSON safe and length capped by the server. */
   result?: unknown
   /** Wall clock seconds, or null when the call was not measured. */
