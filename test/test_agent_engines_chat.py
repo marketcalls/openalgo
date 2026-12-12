@@ -58,7 +58,7 @@ ENV_NAMES = frozenset(sample_env_names()) | set(PROVIDER_KEYS)
 SECRET_NAMES = frozenset(
     {name for name in ENV_NAMES if re.search(r"KEY|SECRET|PEPPER|TOKEN|PASSWORD", name)}
 )
-CHAT_ONLY = "Engines answer in the Agent chat, for now."
+CHAT_ONLY = "Engines answer in the Agent chat and the trading panel, for now."
 
 
 @pytest.fixture
@@ -735,12 +735,8 @@ def test_deleting_a_conversation_removes_its_engine_session(client, engines, rea
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "fields",
-    [{"surface": "chart"}, {"surface": "voice"}],
-)
-def test_other_surfaces_are_refused(client, engines, ready, fields):
-    status, _response, text = send(client, ready["id"], **fields)
+def test_the_voice_surface_is_refused(client, engines, ready):
+    status, _response, text = send(client, ready["id"], surface="voice")
 
     assert status == 400
     assert json.loads(text) == {"status": "error", "message": CHAT_ONLY, "kind": "input"}
@@ -861,6 +857,7 @@ def _untested(client, engines):
 
 
 def _changed(client, engines):
+    agent_settings.update({agent_settings.KEY_ENGINE_RETEST: False})
     set_knobs(engines.home, "claude", version="2.1.301")
     refresh()
 
@@ -966,6 +963,7 @@ def test_the_listing_reads_a_changed_program_as_untested(client, engines, ready)
 
 
 def test_the_listing_says_the_program_changed_until_a_turn_sets_it_untested(client, engines, ready):
+    agent_settings.update({agent_settings.KEY_ENGINE_RETEST: False})
     set_knobs(engines.home, "claude", version="2.1.301")
     refresh()
 
@@ -980,6 +978,7 @@ def test_the_listing_says_the_program_changed_until_a_turn_sets_it_untested(clie
 
 
 def test_a_turn_that_finds_the_program_changed_records_it_on_the_model_row(client, engines, ready):
+    agent_settings.update({agent_settings.KEY_ENGINE_RETEST: False})
     set_knobs(engines.home, "claude", version="2.1.301")
     refresh()
 
@@ -1381,12 +1380,11 @@ def test_a_refused_claim_stores_no_question(app, client, engines, ready):
 # ---------------------------------------------------------------------------
 
 
-def test_an_engine_row_never_becomes_the_default(client, engines, ready):
+def test_an_engine_row_becomes_the_default_only_when_the_trader_makes_it_one(
+    client, engines, ready
+):
     set_knobs(engines.home, "claude", turn="test-report")
     assert agent_db.get_default_model() is None
-
-    status, body = ask(client, "post", f"{API}/models/{ready['id']}/default")
-    assert status == 409 and body["message"] == agent_db.ENGINE_NOT_DEFAULT
 
     status, body = ask(client, "post", f"{API}/models/{ready['id']}/test")
     assert status == 200 and body["ok"] is True
@@ -1403,15 +1401,16 @@ def test_with_only_an_engine_the_chat_opens_and_other_surfaces_say_why(client, e
     status, body = ask(client, "get", f"{API}/status")
     assert status == 200 and body["configured"] is True and body["default_model_id"] is None
 
-    status, _response, text = send(client, None, surface="chart")
+    status, _response, text = send(client, None, surface="voice")
     assert status == 409
     assert json.loads(text)["message"] == (
-        "Engines answer only in the Agent chat. To ask here, add an API model and make it "
-        "the default."
+        "Engines answer in the Agent chat and the trading panel. To ask here, add an API "
+        "model and make it the default."
     )
-    status, _response, text = send(client, None)
-    assert status == 409
-    assert json.loads(text)["message"].startswith("No model is picked yet.")
+    for surface in ("chat", "chart"):
+        status, _response, text = send(client, None, surface=surface)
+        assert status == 409
+        assert json.loads(text)["message"].startswith("No model is picked yet.")
     assert agent_db.list_conversations(USER) == []
     assert turn_dumps(engines.home) == []
 

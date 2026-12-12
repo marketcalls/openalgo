@@ -42,6 +42,7 @@ from services.agent.tools.base import (
     OpenAlgoToolkit,
     _HubTimeout,
     call_service,
+    refuse_reordering,
     strip_code_fence,
 )
 from utils import real_threading
@@ -59,6 +60,20 @@ MAX_LISTED_FILES = 200
 
 #: The extension every stored script carries.
 EXTENSION = ".oscript"
+SAVE_TOOL = "save_openscript"
+
+
+def written_source(source: str) -> str:
+    """The text a save writes for ``source``: a fence wrapped around all of it removed,
+    since that is the model's markdown habit, not the script."""
+    return strip_code_fence(source) if source.lstrip().startswith("```") else source
+
+
+def script_name(filename: str) -> str:
+    """The file name a save writes for ``filename``, before the name rule is checked."""
+    name = filename.strip()
+    return name if name.lower().endswith(EXTENSION) else name + EXTENSION
+
 
 #: What the trader does next, stated in every successful save.
 NEXT_STEP = (
@@ -108,7 +123,7 @@ class OpenScriptToolkit(OpenAlgoToolkit):
             context,
             name="openscript_gen",
             tools=[self.list_openscripts, self.save_openscript],
-            requires_confirmation_tools=["save_openscript"],
+            requires_confirmation_tools=[SAVE_TOOL],
         )
 
     # -- tools ---------------------------------------------------------------
@@ -281,9 +296,7 @@ class OpenScriptToolkit(OpenAlgoToolkit):
             self.invalid_argument(
                 "filename", "it is empty.", "Pass a short name such as 'ema_cross'."
             )
-        name = filename.strip()
-        if not name.lower().endswith(EXTENSION):
-            name += EXTENSION
+        name = script_name(filename)
         if not openscript_store.SAFE_NAME.match(name):
             self.invalid_argument(
                 "filename",
@@ -334,7 +347,8 @@ class OpenScriptToolkit(OpenAlgoToolkit):
             The text to write.
 
         Raises:
-            RetryAgentRun: When it is not a string, is empty, or is too large.
+            RetryAgentRun: When it is not a string, is empty, is too large, or
+                holds a character that reorders how it reads.
         """
         if not isinstance(source, str):
             self.invalid_argument(
@@ -342,7 +356,7 @@ class OpenScriptToolkit(OpenAlgoToolkit):
                 f"it is a {type(source).__name__}, not a string.",
                 "Pass the complete OpenScript source as one string.",
             )
-        text = strip_code_fence(source) if source.lstrip().startswith("```") else source
+        text = written_source(source)
         if not text.strip():
             self.invalid_argument("source", "it is empty.", "Pass the complete OpenScript source.")
         size = len(text.encode("utf-8"))
@@ -352,6 +366,7 @@ class OpenScriptToolkit(OpenAlgoToolkit):
                 f"it is {size} bytes and the limit is {openscript_store.MAX_SOURCE_BYTES}.",
                 "Write a shorter script.",
             )
+        refuse_reordering("source", text)
         return text
 
     # -- helpers -------------------------------------------------------------

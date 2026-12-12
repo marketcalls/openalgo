@@ -31,11 +31,7 @@ export interface AgentStatusGate {
   configured: boolean
   /** True while the answer is unknown. Render nothing rather than guessing. */
   loading: boolean
-  /**
-   * The model a request that names none resolves to. Null when only an engine
-   * is set up, because an engine is never the default: it answers only in the
-   * Agent chat.
-   */
+  /** The model a request that names none resolves to, or null when none is the default. */
   defaultModelId: number | null
 }
 
@@ -53,7 +49,12 @@ export function useAgentConfigured(): AgentStatusGate {
         return await getStatus()
       } catch {
         // See the module docstring: unanswerable is treated as unconfigured.
-        return { configured: false, default_model_id: null, model_count: 0 }
+        return {
+          configured: false,
+          default_model_id: null,
+          default_is_engine: false,
+          model_count: 0,
+        }
       }
     },
     staleTime: 30_000,

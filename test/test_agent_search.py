@@ -124,9 +124,18 @@ class TestSearch:
 
     def test_a_surface_narrows_the_chats_searched(self, store):
         chat("Typed", ("user", "NIFTY?"), surface="chat")
-        chat("Chart", ("user", "NIFTY?"), surface="chart")
+        chat("Spoken", ("user", "NIFTY?"), surface="voice")
 
-        assert found("nifty", surface=["chat", "voice"]) == [("Typed", "NIFTY?")]
+        assert found("nifty", surface=["chat"]) == [("Typed", "NIFTY?")]
+
+    def test_a_trading_panel_chat_is_searched_with_the_typed_chats(self, store):
+        chat("Typed", ("user", "NIFTY?"), surface="chat")
+        chat("Trading", ("user", "NIFTY?"), surface="chart")
+
+        assert sorted(found("nifty", surface=["chat"])) == [
+            ("Trading", "NIFTY?"),
+            ("Typed", "NIFTY?"),
+        ]
 
     def test_at_most_the_limit_comes_back(self, store):
         chat("Many", *[("user", f"NIFTY {index}") for index in range(5)])

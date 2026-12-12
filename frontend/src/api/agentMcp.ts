@@ -110,8 +110,12 @@ export interface McpServerInfo {
   has_icon: boolean
 }
 
-/** How a custom connector proves who it is. */
-export type McpAuthMethod = 'oauth' | 'header' | 'none'
+/**
+ * How a custom connector proves who it is. `auto` is Auto-connect: OpenAlgo
+ * gets its own access with a client ID and secret the trader created at the
+ * service (OAuth client credentials), and no one signs in.
+ */
+export type McpAuthMethod = 'oauth' | 'auto' | 'header' | 'none'
 
 /** One header a connector sends. Never carries the value. */
 export interface McpSavedHeader {
@@ -248,12 +252,20 @@ export interface McpConnectorsListing {
 export interface McpProbe {
   url: string
   host: string
-  /** `oauth` when it asked for a sign-in it describes, `header` when it refused without one. */
+  /**
+   * `oauth` when it asked for a browser sign-in it describes, `auto` when it
+   * only gives apps their own access with a client ID and secret, `header`
+   * when it refused without either.
+   */
   detected: McpAuthMethod
   /** OpenAlgo can register itself with its sign-in server. */
   registration: boolean
   /** Its sign-in server takes a client ID metadata document. */
   client_id_metadata_document: boolean
+  /** Its sign-in server gives apps their own access with a client ID and secret. */
+  client_credentials: boolean
+  /** OpenAlgo is at a public https address, where a sign-in server can read its client document. */
+  client_document_ready: boolean
   /** The server's own name, else its host. */
   name: string
   server_info: McpServerInfo
@@ -276,8 +288,13 @@ export interface McpConnectorAdd {
   auth_method: McpAuthMethod
   /** `oauth` only: save it now and sign in when the agent first needs it. */
   sign_in_later?: boolean
-  /** `oauth` only: the trader's own client in place of OpenAlgo registering itself. */
+  /**
+   * `oauth`: the trader's own client in place of OpenAlgo registering itself.
+   * `auto`: the client ID and secret OpenAlgo gets its access with.
+   */
   client?: McpOwnClient
+  /** `oauth` only: sign in as OpenAlgo's published client (its client ID metadata document). */
+  client_id_metadata_document?: boolean
 }
 
 /** A new way for a custom connector to sign in, kept only once it works. */
@@ -286,6 +303,8 @@ export interface McpSignInChange {
   /** `header`: header name to a new value, or `true` to keep the saved one. */
   headers?: Record<string, string | true>
   client?: McpOwnClient
+  /** `oauth` only: sign in as OpenAlgo's published client. */
+  client_id_metadata_document?: boolean
 }
 
 /** A new custom connector. It is saved off and untested. */
@@ -488,7 +507,9 @@ function normalizeServerInfo(value: unknown): McpServerInfo | null {
 }
 
 function normalizeAuthMethod(value: unknown): McpAuthMethod | null {
-  return value === 'oauth' || value === 'header' || value === 'none' ? value : null
+  return value === 'oauth' || value === 'auto' || value === 'header' || value === 'none'
+    ? value
+    : null
 }
 
 function normalizeTools(value: unknown): McpConnectorTool[] {
@@ -664,6 +685,8 @@ function normalizeProbe(value: unknown): McpProbe {
     detected: normalizeAuthMethod(raw.detected) ?? 'none',
     registration: raw.registration === true,
     client_id_metadata_document: raw.client_id_metadata_document === true,
+    client_credentials: raw.client_credentials === true,
+    client_document_ready: raw.client_document_ready === true,
     name: text(raw.name) || text(raw.host),
     server_info: normalizeServerInfo(raw.server_info) ?? NO_SERVER_INFO,
   }

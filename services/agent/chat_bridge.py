@@ -23,10 +23,13 @@ from flask import Flask
 
 from database import agent_db
 from database.agent_db import ChannelAccount
-from services.agent import bots, channel_approvals, live_turns, media_store
+from services.agent import bots, channel_approvals, inbox, live_turns, media_store, switches
 from services.agent.channel_approvals import Waiting
 from services.agent.engines import approvals as engine_approvals
-from services.agent.tools.mcp import MCP_ACTION_TOOL
+from services.agent.tools import flow_gen, openscript_gen, strategy_gen
+from services.agent.tools.mcp import CONNECTOR_CARD, MCP_ACTION_TOOL
+from services.agent.tools.orders import MUTATING_TOOLS
+from services.agent.tools.routines import CODE_TOOL, DELETE_TOOL, RESUME_TOOL
 from services.agent.unattended import (
     ChannelResume,
     ChannelResumeStarter,
@@ -46,8 +49,13 @@ ARGS_CHARS = 1500
 MAX_MEDIA_SENT = 4
 
 BUSY = "Your bot is still answering. Wait for its answer, or send /stop to stop it."
+QUESTION_NOT_OPEN = (
+    "That report is still waiting for its chat in OpenAlgo to finish a reply, so its question "
+    "is not open yet. Send your answer again in a minute."
+)
 NOT_CONNECTED = "OpenAlgo is still starting. Send it again in a moment."
 NO_ANSWER = "The bot ended without an answer."
+DRAWN = "This answer also has a chart or view, which shows in OpenAlgo's chat."
 FAILED = "OpenAlgo could not answer this message. Try again in a moment."
 ASKS = "Your bot asks to:\n{what}\n\nApprove it?"
 LACKS = (
@@ -58,6 +66,15 @@ TOO_LONG = (
     "Your bot asks to:\n{what}\n\nIt is too long to show here in full, so it cannot be "
     "approved here. Deny it, or answer it in the chat in OpenAlgo."
 )
+READ_CODE = (
+    "Your bot asks to:\n{what}\n\nOpen OpenAlgo to read all of it and approve it there. "
+    "You can deny it here."
+)
+SAVES_CODE = "Save Python code for a routine"
+DELETE_GOES = "It stops running, and its run history goes with it."
+#: Calls that save what the trader reads whole before approving: approved in OpenAlgo only.
+SAVE_TOOLS = frozenset({strategy_gen.SAVE_TOOL, openscript_gen.SAVE_TOOL, flow_gen.SAVE_TOOL})
+KIND_WORDS = {"code": "Code", "ai": "AI", "check": "Check then AI"}
 MORE_MEDIA = "More images or videos from this answer are in the chat in OpenAlgo."
 MEDIA_NOT_SENT = (
     "Some images or videos from this answer could not be sent here. "
@@ -103,9 +120,11 @@ class Reading:
 
     text: list[str] = field(default_factory=list)
     questions: list[str] = field(default_factory=list)
+    settings: list[str] = field(default_factory=list)
     media: list[str] = field(default_factory=list)
     error: str | None = None
     told: bool = False
+    drawn: bool = False
 
     def flush(self, messenger: Messenger) -> None:
         """Send the words so far, so what comes next reads after them."""
@@ -117,7 +136,9 @@ class Reading:
 
     def answer(self) -> str | None:
         """What is left to send at the turn's end: None when it was all sent already."""
-        parts = ["".join(self.text).strip(), *self.questions]
+        parts = ["".join(self.text).strip(), *self.questions, *dict.fromkeys(self.settings)]
+        if self.drawn:
+            parts.append(DRAWN)
         if self.error:
             parts.append(self.error)
         said = "\n\n".join(part for part in parts if part)
@@ -154,20 +175,6 @@ def frames_of(chunks: Iterable[str]) -> Iterator[dict[str, Any]]:
             yield frame
 
 
-def pieces(text: str, limit: int) -> list[str]:
-    """``text`` cut into messages of at most ``limit`` characters, at line breaks where it can."""
-    rest = text.strip()
-    out: list[str] = []
-    while len(rest) > limit:
-        cut = rest.rfind("\n", 0, limit)
-        cut = cut if cut > limit // 2 else limit
-        out.append(rest[:cut].rstrip())
-        rest = rest[cut:].lstrip("\n")
-    if rest:
-        out.append(rest)
-    return out
-
-
 def question_lines(frame: dict[str, Any]) -> str:
     """The questions the bot asked, with their options numbered, to answer in a reply."""
     lines: list[str] = []
@@ -180,10 +187,15 @@ def question_lines(frame: dict[str, Any]) -> str:
 
 @dataclass(frozen=True)
 class Shown:
-    """What a waiting call says to the trader, and whether that is all of it."""
+    """What a waiting call says to the trader, and whether that is all of it.
+
+    Attributes:
+        code: It saves a routine's code, which is approved in OpenAlgo only.
+    """
 
     text: str
     whole: bool = True
+    code: bool = False
 
 
 def _shown_args(args: Any) -> Shown:
@@ -194,10 +206,70 @@ def _shown_args(args: Any) -> Shown:
 
 
 def _call_line(tool: str, args: dict[str, Any]) -> Shown:
+    """A waiting call as the app shows it, from its card.
+
+    SECURITY: whole only for a tool whose line here says everything its card
+    in OpenAlgo does; any other call is approved there.
+    """
     if tool == MCP_ACTION_TOOL:
         shown = _shown_args(args)
         return Shown(f"Send this to a connector: {shown.text}", shown.whole)
-    return Shown(engine_approvals.order_summary(tool, args))
+    if tool in MUTATING_TOOLS:
+        return Shown(engine_approvals.order_summary(tool, args))
+    if tool == RESUME_TOOL:
+        line = _resume_line(args)
+        return Shown(line, whole=len(line) <= ARGS_CHARS)
+    if tool == DELETE_TOOL:
+        line = _delete_line(args)
+        return Shown(line, whole=len(line) <= ARGS_CHARS)
+    if tool == CODE_TOOL:
+        name = str(args.get("name") or "").strip()
+        number = args.get("routine")
+        about = f" #{number}" if number else f": {name}" if name else ""
+        orders = str(args.get("orders") or "").strip()
+        text = f"{SAVES_CODE}{about}." + (f"\n{orders}" if orders else "")
+        return Shown(text, whole=False, code=True)
+    if tool in SAVE_TOOLS:
+        return Shown(engine_approvals.confirmation_summary(tool, args), whole=False, code=True)
+    return Shown(f"Run {tool}.", whole=False)
+
+
+def _resume_line(args: dict[str, Any]) -> str:
+    """A resume as its card shows it; the server wrote all of it but the number."""
+    name = str(args.get("name") or "").strip()
+    lines = [f"Resume routine #{args.get('routine')}" + (f": {name}" if name else "")]
+    kind = str(args.get("kind") or "")
+    if kind:
+        lines.append(f"Kind: {KIND_WORDS.get(kind, kind)}")
+    when = str(args.get("when") or "").strip()
+    if when:
+        lines.append(f"Runs: {when}")
+    task = str(args.get("task") or "").strip()
+    if task:
+        lines.append(f"Task: {task}")
+    ai_runs = args.get("ai_runs_per_day")
+    if isinstance(ai_runs, int) and not isinstance(ai_runs, bool) and ai_runs > 0:
+        lines.append(f"AI runs: at most {ai_runs} a day")
+    orders = str(args.get("orders") or "").strip()
+    if orders:
+        lines.append(orders)
+    return "\n".join(lines)
+
+
+def _delete_line(args: dict[str, Any]) -> str:
+    """A delete as its card shows it; the server wrote all of it but the number."""
+    name = str(args.get("name") or "").strip()
+    kind = str(args.get("kind") or "")
+    fields = (
+        ("Bot", str(args.get("bot") or "").strip()),
+        ("Kind", KIND_WORDS.get(kind, kind)),
+        ("Runs", str(args.get("when") or "").strip()),
+        ("Task", str(args.get("task") or "").strip()),
+    )
+    lines = [f"Delete routine #{args.get('routine')}" + (f": {name}" if name else "")]
+    lines.extend(f"{label}: {value}" for label, value in fields if value)
+    lines.append(DELETE_GOES)
+    return "\n".join(lines)
 
 
 @dataclass(frozen=True)
@@ -207,8 +279,11 @@ class Offer:
     waiting: Waiting
     missing: list[str]
     whole: bool
+    code: bool = False
 
     def text(self) -> str:
+        if self.code:
+            return READ_CODE.format(what=self.waiting.text)
         if self.missing:
             return LACKS.format(what=self.waiting.text, missing=", ".join(self.missing))
         if not self.whole:
@@ -220,18 +295,14 @@ def offer_of(frame: dict[str, Any], turn: Turn) -> Offer:
     """A ``confirm`` or ``engine_request`` frame as a call held for buttons.
 
     SECURITY: a call is approved here only when every argument it sends was
-    shown, so an argument past :data:`ARGS_CHARS` is approved in OpenAlgo only.
+    shown, so an argument past :data:`ARGS_CHARS` is approved in OpenAlgo only,
+    and so are a routine's code (``routine_code``) and every save of
+    :data:`SAVE_TOOLS`, whatever their length, and any call this app has no
+    line for, from an API turn and an engine alike.
     """
     run_id = str(frame.get("run_id") or "")
     if frame.get("type") == "engine_request":
-        shown = Shown(
-            str(frame.get("summary") or engine_approvals.order_summary(str(frame.get("tool")), {}))
-        )
-        if frame.get("kind") == "connector":
-            args = _shown_args(frame.get("args") or {})
-            shown = Shown(f"{shown.text}\n{args.text}", args.whole)
-        if frame.get("paper"):
-            shown = Shown(f"{shown.text} (paper)", shown.whole)
+        shown = _engine_line(frame)
         missing = [str(name) for name in frame.get("missing") or ()]
         return Offer(
             Waiting(
@@ -245,6 +316,7 @@ def offer_of(frame: dict[str, Any], turn: Turn) -> Offer:
             ),
             missing,
             shown.whole,
+            code=shown.code,
         )
     asked = [item for item in frame.get("requirements") or () if isinstance(item, dict)]
     missing = [str(name) for item in asked for name in item.get("missing") or ()]
@@ -267,7 +339,23 @@ def offer_of(frame: dict[str, Any], turn: Turn) -> Offer:
         ),
         missing,
         whole,
+        code=any(line.code for line in lines),
     )
+
+
+def _engine_line(frame: dict[str, Any]) -> Shown:
+    """What an ``engine_request`` frame asks, as the app shows it."""
+    tool = str(frame.get("tool") or "")
+    args = frame.get("args") if isinstance(frame.get("args"), dict) else {}
+    if frame.get("kind") == "confirmation":
+        return _call_line(tool, args)
+    shown = Shown(str(frame.get("summary") or engine_approvals.order_summary(tool, {})))
+    if frame.get("kind") == "connector":
+        sent = _shown_args(args)
+        shown = Shown(f"{shown.text}\n{sent.text}", sent.whole)
+    if frame.get("paper"):
+        shown = Shown(f"{shown.text} (paper)", shown.whole)
+    return shown
 
 
 def offer(frame: dict[str, Any], turn: Turn, messenger: Messenger) -> None:
@@ -291,6 +379,12 @@ def read(frames: Iterable[dict[str, Any]], messenger: Messenger, turn: Turn) -> 
             offer(frame, turn, messenger)
         elif kind == "media":
             reading.media.extend(ready_media(frame))
+        elif kind == "viz" and frame.get("kind") == switches.SETTING_CARD:
+            line = switches.chat_app_line(frame.get("spec"))
+            if line is not None:
+                reading.settings.append(line)
+        elif kind == "ui" or (kind == "viz" and frame.get("kind") != CONNECTOR_CARD):
+            reading.drawn = True
         elif kind == "error":
             reading.error = str(frame.get("message") or FAILED)
         elif kind == "done":
@@ -428,17 +522,95 @@ def _starting_in(conversation_id: int) -> Iterator[bool]:
                 _starting.discard(conversation_id)
 
 
+@dataclass(frozen=True)
+class _Answering:
+    """A message that answers a routine report's question, in the chat the report is in."""
+
+    turn: Turn
+    item_id: int
+    held: channel_approvals.HeldQuestion
+
+
+class _NotOpenYet(Exception):
+    """The report that asks is still waiting for its chat, so its question is not open yet."""
+
+
+def _coming_question(request_id: str, user_id: str) -> agent_db.ComingQuestion | None:
+    run_id = request_id.removeprefix(inbox.REPORT_REQUEST)
+    return agent_db.coming_question(int(run_id), user_id) if run_id.isdigit() else None
+
+
+def _answering(account: ChannelAccount) -> _Answering | None:
+    """The report's question this message answers, claimed; None when it answers none.
+
+    Only a pairing that talks to the report's bot answers it; for any other the
+    question stays held for the next message. The answer passes the Inbox's own
+    checks, and may trade only when both the pairing and the question's turn
+    allow it.
+
+    Raises:
+        _NotOpenYet: The report has not reached its chat yet; the question stays held.
+    """
+    link = agent_db.channel_link(account.kind, account.external_id, account.chat_id)
+    if link is None:
+        return None
+    user_id = str(link["user_id"])
+    held = channel_approvals.take_question(account.kind, user_id)
+    if held is None:
+        return None
+    try:
+        found = agent_db.inbox_item_of(user_id, request_id=held.request_id)
+    except agent_db.InboxUnreadable:
+        channel_approvals.give_back_question(account.kind, user_id, held)
+        return None
+    if found is None:
+        coming = _coming_question(held.request_id, user_id)
+        if coming is None:
+            return None
+        channel_approvals.give_back_question(account.kind, user_id, held)
+        if coming.bot_id != link.get("bot_id"):
+            return None
+        raise _NotOpenYet
+    if found.get("bot_id") != link.get("bot_id"):
+        channel_approvals.give_back_question(account.kind, user_id, held)
+        return None
+    if found["kind"] != "question" or found.get("conversation_id") is None:
+        return None
+    try:
+        item = inbox.check(user_id, int(found["id"]))
+    except (agent_db.InboxUnreadable, inbox.Refused):
+        return None
+    if not inbox.claim_question(item):
+        return None
+    trading = bool(link.get("trading")) and (item.get("card") or {}).get("trading") is True
+    turn = Turn(user_id, int(item["conversation_id"]), trading)
+    return _Answering(turn, int(item["id"]), held)
+
+
+def _not_answered(answering: _Answering | None, kind: str) -> None:
+    if answering is not None:
+        inbox.release(answering.item_id)
+        channel_approvals.give_back_question(kind, answering.turn.user_id, answering.held)
+
+
 def answer(account: ChannelAccount, words: str, messenger: Messenger) -> None:
     """Answer one message from ``account``; a message from an account not paired is ignored.
 
-    Never raises: what went wrong is told to the trader.
+    A message that answers a routine report's question goes to the chat the
+    report is in. Never raises: what went wrong is told to the trader.
     """
     start = _connection.start
     if start is None:
         messenger.say(NOT_CONNECTED)
         return
+    answering = None
     try:
-        turn = _turn_of(account, words)
+        try:
+            answering = _answering(account)
+        except _NotOpenYet:
+            messenger.say(QUESTION_NOT_OPEN)
+            return
+        turn = answering.turn if answering is not None else _turn_of(account, words)
         if turn is None:
             return
         with _starting_in(turn.conversation_id) as mine:
@@ -447,11 +619,14 @@ def answer(account: ChannelAccount, words: str, messenger: Messenger) -> None:
                 if mine and not live_turns.busy(turn.conversation_id, turn.user_id)
                 else None
             )
+        if followed is None or followed.frames is None:
+            _not_answered(answering, account.kind)
         if followed is None:
             messenger.say(BUSY)
             return
     except Exception:
         logger.exception("Could not start a turn from %s", account.kind)
+        _not_answered(answering, account.kind)
         messenger.say(FAILED)
         return
     follow(followed, messenger, turn)
@@ -482,25 +657,28 @@ def decide(link: dict[str, Any], token: str, approve: bool, messenger: Messenger
     """Answer the call a pressed button names: what to show in place of its buttons.
 
     An engine request is answered at once, and the turn already followed goes
-    on. A paused API run is resumed, and followed to its answer.
+    on. A paused API run is resumed, and followed to its answer. A refusal says
+    why; one that may pass, such as a store that could not be read or a stream
+    slot still taken, keeps the buttons for another press.
     """
     waiting = channel_approvals.take(token, str(link["user_id"]))
     if waiting is None or (approve and not waiting.can_approve):
         return ENDED
     if waiting.request_id:
         try:
-            engine_approvals.answer(
-                waiting.run_id, waiting.request_id, user_id=waiting.user_id, allow=approve
-            )
-        except (engine_approvals.UnknownRequest, engine_approvals.AlreadyAnswered):
-            return ENDED
+            inbox.answer_engine(waiting.user_id, waiting.run_id, waiting.request_id, allow=approve)
+        except inbox.Refused as refused:
+            if refused.status >= 500:
+                channel_approvals.give_back(token, waiting)
+            return refused.message
         return APPROVED if approve else DENIED
-    return _resume(waiting, approve, messenger)
+    return _resume(waiting, approve, messenger, token)
 
 
-def _resume(waiting: Waiting, approve: bool, messenger: Messenger) -> str:
+def _resume(waiting: Waiting, approve: bool, messenger: Messenger, token: str) -> str:
     resume, app = _connection.resume, _connection.app
     if resume is None or app is None:
+        channel_approvals.give_back(token, waiting)
         return NOT_CONNECTED
     turn = Turn(waiting.user_id, waiting.conversation_id, waiting.trading)
     with app.app_context():
@@ -511,6 +689,8 @@ def _resume(waiting: Waiting, approve: bool, messenger: Messenger) -> str:
             turn.trading,
         )
     if followed.frames is None:
+        if followed.start.busy:
+            channel_approvals.give_back(token, waiting)
         return followed.start.reason or FAILED
     run_in_app(lambda: follow(followed, messenger, turn), "AgentChatResume")
     return APPROVED if approve else DENIED

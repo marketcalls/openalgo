@@ -54,6 +54,39 @@ describe('ToolTimeline', () => {
     expect(screen.getByLabelText('Place order · Failed · Tool details')).toBeInTheDocument()
   })
 
+  it('shows a call made before the schema arrived as a grey step that loaded its details', () => {
+    render(
+      <ToolTimeline
+        tools={[
+          {
+            id: 'a',
+            name: 'get_expiry_dates',
+            args: {},
+            ok: false,
+            loaded: true,
+            result: '{"tool_details_loaded": "get_expiry_dates"}',
+            duration: 0.01,
+          },
+          { id: 'b', name: 'get_expiry_dates', args: { symbol: 'NIFTY' }, ok: true },
+        ]}
+      />
+    )
+    const button = screen.getByLabelText("Loaded the tool's details · Nothing ran · Tool details")
+    expect(button).not.toHaveClass('text-destructive')
+    expect(button).toHaveClass('text-muted-foreground')
+    const step = openStep(/Loaded the tool's details/)
+    expect(within(step).getByText('Nothing ran')).not.toHaveClass('text-destructive')
+    expect(within(step).getByText('get_expiry_dates')).toBeInTheDocument()
+    expect(screen.queryByText(/Failed/)).toBeNull()
+  })
+
+  it('keeps a wrong call red when the schema had arrived', () => {
+    render(<ToolTimeline tools={[{ id: 'a', name: 'get_depth', args: {}, ok: false }]} />)
+    expect(screen.getByLabelText('Get depth · Failed · Tool details')).toHaveClass(
+      'text-destructive'
+    )
+  })
+
   it('shows a call that has not finished as running while the turn streams, and as no result after', () => {
     const tools: ToolCall[] = [{ id: 'a', name: 'get_positions', args: {} }]
     const { rerender } = render(<ToolTimeline tools={tools} live />)

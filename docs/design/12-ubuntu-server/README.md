@@ -115,7 +115,7 @@ A normal checkout from `main` already contains the CI-built React bundle; server
 
 ```bash
 cd frontend
-npm install
+OPENUI_TELEMETRY_DISABLED=1 npm install
 npm run build
 cd ..
 ```
@@ -305,7 +305,7 @@ uv sync
 
 # Rebuild frontend
 cd frontend
-npm install
+OPENUI_TELEMETRY_DISABLED=1 npm install
 npm run build
 cd ..
 

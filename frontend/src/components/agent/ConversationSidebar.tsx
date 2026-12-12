@@ -45,6 +45,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertCircle,
+  CalendarClock,
   ChevronRight,
   Loader2,
   PanelLeftClose,
@@ -53,6 +54,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Link } from 'react-router'
 import {
   type AgentSurface,
   agentErrorMessage,
@@ -78,6 +80,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { automationsPath } from '@/lib/agent/automations'
 import { hydrateMessages } from '@/lib/agent/hydrate'
 import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
 import type { MemoryBot } from '@/lib/agent/memory'
@@ -89,6 +92,7 @@ import { BotAvatar } from './BotAvatar'
 import { BotRowMenu } from './BotRowMenu'
 import { ChatSearch } from './ChatSearch'
 import { InboxButton } from './Inbox'
+import { TradingTag } from './TradingTag'
 
 /** Where the collapsed preference is remembered, namespaced like every oa- key. */
 const COLLAPSED_KEY = 'oa-agent-sidebar-collapsed'
@@ -298,7 +302,12 @@ export function ConversationSidebar({
       try {
         const detail = await getConversation(id, focus)
         if (openToken.current !== token) return
-        onSelect(id, hydrateMessages(detail.messages), detail.conversation, focus)
+        onSelect(
+          id,
+          hydrateMessages(detail.messages, detail.openRequests),
+          detail.conversation,
+          focus
+        )
       } catch (cause) {
         if (openToken.current !== token) return
         setOpenError(agentErrorMessage(cause, 'Could not open that conversation'))
@@ -420,6 +429,19 @@ export function ConversationSidebar({
       </div>
 
       <InboxButton bots={botListing} busy={busy} onOpenChat={(id) => void handleOpen(id)} />
+      <div className="shrink-0 px-2 pb-1">
+        <Button
+          asChild
+          variant="ghost"
+          size="sm"
+          className="w-full justify-start text-muted-foreground"
+        >
+          <Link to={automationsPath('all')}>
+            <CalendarClock className="h-4 w-4" aria-hidden />
+            Automations
+          </Link>
+        </Button>
+      </div>
 
       <ChatSearch
         surface={surface}
@@ -916,16 +938,19 @@ function ChatRow({ conversation, active, opening, busy, onOpen, onDelete }: Chat
         >
           {label}
         </span>
-        {conversation.running ? (
-          <span className="flex items-center gap-1.5 text-[11px] leading-none text-primary">
-            <span className="size-1.5 animate-pulse rounded-full bg-primary" aria-hidden />
-            Answering
-          </span>
-        ) : (
-          <span className="text-[11px] leading-none text-muted-foreground">
-            {formatRelative(conversation.updated_at)}
-          </span>
-        )}
+        <span className="flex items-center gap-2">
+          {conversation.running ? (
+            <span className="flex items-center gap-1.5 text-[11px] leading-none text-primary">
+              <span className="size-1.5 animate-pulse rounded-full bg-primary" aria-hidden />
+              Answering
+            </span>
+          ) : (
+            <span className="text-[11px] leading-none text-muted-foreground">
+              {formatRelative(conversation.updated_at)}
+            </span>
+          )}
+          <TradingTag conversation={conversation} />
+        </span>
       </button>
       <div className="absolute right-1 flex items-center">
         {opening ? (

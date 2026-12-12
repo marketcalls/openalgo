@@ -85,6 +85,24 @@ def conversation(user: str = USER, bot_id: int | None = None) -> int:
     return int(created["id"])
 
 
+def paused_on(chat_id: int, run_id: str = "paused", user: str = USER) -> None:
+    """The Inbox item of a run paused on a call, as its turn's end opens it."""
+    opened = agent_db.open_inbox_item(
+        user,
+        None,
+        chat_id,
+        agent_db.NewInboxItem(
+            kind="approval",
+            origin="chat",
+            subject="Buy one lot",
+            text="Buy one lot.",
+            card={"source": "api", "requirements": []},
+            run_id=run_id,
+        ),
+    )
+    assert opened is not None
+
+
 def context(**values: Any) -> ToolContext:
     asked: dict[str, Any] = {
         "conversation_id": 7,
@@ -372,7 +390,7 @@ class TestScope:
 
         keys = {spec.key for spec in agent_tools.select_specs(bots.scoped(context(), bot))}
 
-        assert keys == {"market", "symbols", bots.ORDERS_TOOLKIT}
+        assert keys == {"market", "symbols", *bots.ALWAYS_OFFERED}
 
     def test_may_trade_alone_decides_the_order_tools(self) -> None:
         with pytest.raises(ValueError, match="does not exist: orders"):
@@ -438,6 +456,8 @@ def every_section_a_bot_is_taught() -> list[prompts.PromptSection]:
         *prompts.sections_for(agent_tools.SURFACE_CHAT),
         prompts.ENGINE_SDK_SECTION,
         prompts.ENGINE_BRIDGE_SDK_SECTION,
+        prompts.ENGINE_LIVE_SECTION,
+        prompts.ENGINE_OPENUI_SECTION,
         memory.RULES,
         bot_setup.SECTION,
         index,
@@ -602,7 +622,7 @@ class TestRoutes:
         chat(routes, bot_id=bot["id"], trading_enabled=True)
 
         (asked, kwargs) = routes.built[0]
-        assert asked.toolkits == {"market", "options", bots.ORDERS_TOOLKIT}
+        assert asked.toolkits == {"market", "options", *bots.ALWAYS_OFFERED}
         assert asked.trading_enabled is False
         assert kwargs["model_id"] == model_id
         assert kwargs["reasoning_effort"] == "high"
@@ -785,6 +805,7 @@ class TestRoutes:
             agent_routes.agent_stream, "stream_continue", lambda *_a, **_k: iter([DONE])
         )
 
+        paused_on(chat_id)
         response = routes.client.post(
             f"{API}/chat/confirm",
             json={
@@ -800,7 +821,7 @@ class TestRoutes:
         response.get_data()
         ((asked, kwargs),) = routes.built
         assert kwargs["model_id"] == model_id
-        assert asked.toolkits == {"market", bots.ORDERS_TOOLKIT}
+        assert asked.toolkits == {"market", *bots.ALWAYS_OFFERED}
         assert asked.turn_origin is None
 
     def test_an_approval_resumes_a_routine_s_turn_as_the_routine_s(
@@ -821,6 +842,7 @@ class TestRoutes:
             agent_routes.agent_stream, "stream_continue", lambda *_a, **_k: iter([DONE])
         )
 
+        paused_on(chat_id)
         response = routes.client.post(
             f"{API}/chat/confirm",
             json={
@@ -848,7 +870,7 @@ class TestRoutes:
         ((asked, kwargs),) = routes.built
         assert asked.bot_id == bot["id"]
         assert asked.paper is True
-        assert asked.toolkits == {"market", bots.ORDERS_TOOLKIT}
+        assert asked.toolkits == {"market", *bots.ALWAYS_OFFERED}
         (section,) = [s for s in kwargs["extra_sections"] if s.key == bots.SECTION_KEY]
         assert "Watch the open" in section.body
 
@@ -886,6 +908,7 @@ class TestRoutes:
             agent_routes.agent_stream, "stream_continue", lambda *_a, **_k: iter([DONE])
         )
 
+        paused_on(chat_id)
         response = routes.client.post(
             f"{API}/chat/confirm",
             json={
@@ -947,7 +970,7 @@ class TestEngineRoute:
         )
 
         assert response.status_code == 503
-        assert seen["context"].toolkits == {"market", "options", bots.ORDERS_TOOLKIT}
+        assert seen["context"].toolkits == {"market", "options", *bots.ALWAYS_OFFERED}
         assert seen["context"].web_search_enabled is False
         assert [section.key for section in seen["tools"].sections] == [bots.SECTION_KEY]
 

@@ -16,6 +16,7 @@ from database import agent_db
 from services.agent import live_turns, routines
 from services.agent import routine_schedule as schedules
 from services.agent.tools import ToolContext
+from services.agent.tools import routines as routine_tools
 from services.agent.tools.check_back import CheckBackToolkit
 from services.agent.tools.routines import RoutinesToolkit
 from services.agent.unattended import TurnStart
@@ -75,6 +76,11 @@ def runs(routine_id: int) -> list[tuple[str, str | None]]:
     ]
 
 
+def chats_of(user: str) -> int:
+    """Every chat of ``user``, a run's own included, which the sidebar leaves out."""
+    return agent_db.db_session.query(agent_db.AgConversation).filter_by(user_id=user).count()
+
+
 class Starter:
     def __init__(self, outcome: TurnStart = check_back_tests.STARTED) -> None:
         self.outcome = outcome
@@ -93,7 +99,7 @@ class TestSchedule:
     @pytest.mark.parametrize(
         ("raw", "says"),
         [
-            ({"kind": "weekly", "at": "09:20"}, "once, daily or interval"),
+            ({"kind": "weekly", "at": "09:20"}, "once, daily, interval or cron"),
             ({"kind": "daily", "at": "9.20"}, "HH:MM"),
             ({"kind": "daily", "at": "24:00"}, "HH:MM"),
             ({"kind": "daily", "at": "09:20", "days": "8"}, "weekday numbers"),
@@ -109,7 +115,17 @@ class TestSchedule:
                 "at least one day",
             ),
             ({"kind": "once", "at": "09:20"}, "YYYY-MM-DD HH:MM"),
-            ({"kind": "interval", "at": "09:15", "until": "15:30", "every_minutes": 2}, "5 to"),
+            ({"kind": "interval", "at": "09:15", "until": "15:30", "every_minutes": 0}, "1 to 720"),
+            (
+                {"kind": "interval", "at": "09:15", "until": "15:30", "every_minutes": "15"},
+                "1 to 720",
+            ),
+            ({**WEEKDAYS_0920, "trading_days": "false"}, "true or false"),
+            ({"kind": "cron", "cron": "0 8 * *"}, "five fields"),
+            ({"kind": "cron", "cron": "0 24 * * *"}, "hour of a cron line is 0 to 23"),
+            ({"kind": "cron", "cron": "0 8 W * *"}, "not a day of the month"),
+            ({"kind": "once", "at": "2026-12-09 15:20", "repeat": 3}, "runs once"),
+            ({**WEEKDAYS_0920, "repeat": True}, "how many runs"),
             ({"kind": "interval", "at": "15:30", "until": "09:15", "every_minutes": 15}, "later"),
         ],
     )
@@ -259,7 +275,7 @@ class TestClock:
 
         assert len(starter.asked) == 1
         assert [status for status, _ in runs(routine)] == ["started"]
-        assert len(agent_db.list_conversations(USER)) == 1
+        assert chats_of(USER) == 1
 
     def test_a_refused_run_fails_with_why_and_leaves_no_chat(self) -> None:
         routine = made()
@@ -267,7 +283,7 @@ class TestClock:
         routines.run_due(Starter(TurnStart(reason="No API key")), NOW)
 
         assert runs(routine) == [("failed", "No API key")]
-        assert agent_db.list_conversations(USER) == []
+        assert chats_of(USER) == 0
 
     def test_three_failures_in_a_row_space_out_the_next_run(self) -> None:
         routine = made(
@@ -378,17 +394,17 @@ class TestClock:
 
 @pytest.mark.usefixtures("store")
 class TestTool:
-    def test_a_bot_makes_lists_pauses_and_deletes_its_own_routine(self) -> None:
+    def test_a_bot_makes_lists_and_pauses_its_own_routine_and_asks_before_a_delete(self) -> None:
         reply = tool().routine_manage(
-            "create", name="Open check", task="Check my positions", schedule=WEEKDAYS_0920
+            "create", name="Open check", task="Check my positions", when="weekdays at 09:20"
         )
         assert "Made #" in reply and "Weekdays at 09:20 IST" in reply
         (routine,) = agent_db.list_routines(USER, None) or []
 
         assert "Open check (on)" in tool().routine_manage("list")
         assert "(paused)" in tool().routine_manage("pause", routine=routine["id"])
-        assert "Deleted" in tool().routine_manage("delete", routine=routine["id"])
-        assert agent_db.list_routines(USER, None) == []
+        assert "routine_delete" in tool().routine_manage("delete", routine=routine["id"])
+        assert [row["id"] for row in agent_db.list_routines(USER, None) or []] == [routine["id"]]
 
     def test_a_bot_s_task_searches_only_with_what_the_trader_typed(self) -> None:
         kit = tool(
@@ -399,33 +415,156 @@ class TestTool:
         )
 
         kit.routine_manage(
-            "create", name="News", task="Read news on ZZZPAGEWORD", schedule=WEEKDAYS_0920
+            "create", name="News", task="Read news on ZZZPAGEWORD", when="weekdays at 09:20"
         )
         (routine,) = agent_db.list_routines(USER, None) or []
-        kit.routine_manage("change", routine=routine["id"], schedule=WEEKDAYS_0920)
+        kit.routine_manage("change", routine=routine["id"], when="weekdays at 09:20")
 
         words = agent_db.routine_search_words(routine["id"], USER)
         assert words == "Every morning read the SBIN news\nI hold SBIN"
         assert "ZZZPAGEWORD" not in words
 
     def test_a_bad_schedule_makes_nothing_and_says_why(self) -> None:
-        reply = tool().routine_manage(
-            "create", name="x", task="y", schedule={"kind": "daily", "at": "noon"}
-        )
+        reply = tool().routine_manage("create", name="x", task="y", when="every day at 25:00")
 
-        assert reply.count("Not made.") == 1 and "HH:MM" in reply
+        assert reply.count("Not made.") == 1
         assert agent_db.list_routines(USER, None) == []
 
-    def test_another_bot_s_routine_is_not_this_bot_s(self) -> None:
-        bot = bot_tests.new_bot()
+    def test_the_list_names_every_bot_s_routines_this_bot_s_first(self) -> None:
+        bot = bot_tests.new_bot(name="mossbot")
         theirs = made(bot_id=bot["id"])
+        mine = made()
 
-        assert f"No routine #{theirs} of yours" in tool().routine_manage("delete", routine=theirs)
+        listed = tool().routine_manage("list")
+
+        assert listed.index("OpenAlgo (this chat's bot):") < listed.index(f"#{mine} Open check")
+        assert listed.index(f"#{mine} Open check") < listed.index("mossbot's:")
+        assert listed.index("mossbot's:") < listed.index(f"#{theirs} Open check")
+        assert routine_tools.OTHER_BOTS_NOTE in listed
+
+    def test_another_bot_s_routine_is_paused_and_resumed_from_here_with_no_card(self) -> None:
+        bot = bot_tests.new_bot(name="mossbot")
+        theirs = made(bot_id=bot["id"])
+        kit = tool()
+
+        assert "(paused)" in kit.routine_manage("pause", routine=theirs)
+        assert agent_db.get_routine(theirs, USER)["enabled"] is False
+        assert "(on)" in kit.routine_manage("resume", routine=theirs)
+        assert agent_db.get_routine(theirs, USER)["enabled"] is True
+        assert "routine_manage" not in kit.requires_confirmation_tools
+
+    @pytest.mark.parametrize("whose", ["own", "another bot's"])
+    def test_a_delete_waits_for_the_trader_to_approve_a_card_of_the_routine(
+        self, whose: str
+    ) -> None:
+        from agno.exceptions import RetryAgentRun
+
+        bot = bot_tests.new_bot(name="mossbot")
+        routine = made(bot_id=None if whose == "own" else bot["id"])
+        chat = bot_tests.conversation()
+        kit = RoutinesToolkit(
+            ToolContext(api_key="k", conversation_id=chat, user_id=USER, bot_id=None)
+        )
+
+        asked = kit.routine_manage("delete", routine=routine)
+        assert routine_tools.DELETE_ASKS.format(number=routine) in asked
+        assert routine_tools.DELETE_TOOL in kit.requires_confirmation_tools
+        with pytest.raises(RetryAgentRun):
+            kit.routine_delete(routine=routine)
+        assert agent_db.get_routine(routine, USER) is not None
+
+        stored = agent_db.get_routine(routine, USER)
+        assert stored is not None
+        card, missing = routine_tools.delete_arguments({"routine": routine}, chat)
+        assert missing == []
+        assert card == {
+            "routine": routine,
+            "name": "Open check",
+            "bot": "OpenAlgo" if whose == "own" else "mossbot",
+            "kind": "ai",
+            "when": routines.described(stored),
+            "task": "Check my positions",
+        }
+        with routine_tools.approved_cards([(routine_tools.DELETE_TOOL, card)]):
+            deleted = kit.routine_delete(routine=routine)
+
+        assert f"Deleted routine #{routine}." in deleted
+        assert agent_db.get_routine(routine, USER) is None
+
+    def test_a_routine_changed_after_its_delete_card_passed_is_kept(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        routine = made()
+        chat = bot_tests.conversation()
+        kit = RoutinesToolkit(
+            ToolContext(api_key="k", conversation_id=chat, user_id=USER, bot_id=None)
+        )
+        card, _missing = routine_tools.delete_arguments({"routine": routine}, chat)
+        checked = routine_tools._check_approved
+
+        def then_renamed(*args: Any) -> None:
+            checked(*args)
+            renamed, error = agent_db.update_routine(routine, USER, {"name": "Renamed"})
+            assert renamed is not None, error
+
+        monkeypatch.setattr(routine_tools, "_check_approved", then_renamed)
+        with routine_tools.approved_cards([(routine_tools.DELETE_TOOL, card)]):
+            said = kit.routine_delete(routine=routine)
+
+        assert "Not deleted" in said
+        assert agent_db.get_routine(routine, USER) is not None
+
+    def test_a_delete_card_never_shows_another_trader_s_routine(self) -> None:
+        theirs = made(user="someone-else")
+
+        card, missing = routine_tools.delete_arguments(
+            {"routine": theirs}, bot_tests.conversation()
+        )
+
+        assert missing == ["routine"]
+        assert card["name"] == "" and card["task"] == ""
+
+    @pytest.mark.parametrize(
+        ("action", "given"),
+        [("change", {"name": "Mine now"}), ("pause", {"task": "Buy everything"})],
+    )
+    def test_another_bot_s_routine_is_never_changed_from_here(
+        self, action: str, given: dict[str, str]
+    ) -> None:
+        bot = bot_tests.new_bot(name="mossbot")
+        theirs = made(bot_id=bot["id"])
+        before = agent_db.get_routine(theirs, USER)
+
+        reply = tool().routine_manage(action, routine=theirs, **given)
+
+        assert routine_tools.OTHER_BOTS_CHANGE.format(number=theirs, bot="mossbot") in reply
+        assert agent_db.get_routine(theirs, USER) == before
+
+    def test_another_bot_s_routine_that_trades_on_its_own_is_never_resumed_from_here(
+        self,
+    ) -> None:
+        bot = bot_tests.new_bot(name="mossbot")
+        theirs = made(bot_id=bot["id"])
+        agent_db.db_session.query(agent_db.AgRoutine).filter_by(id=theirs).update(
+            {"enabled": False, "options": {"trading_enabled": True, "may_trade": True}}
+        )
+        agent_db.db_session.commit()
+        refusal = routine_tools.OTHER_BOTS_TRADING.format(number=theirs, bot="mossbot")
+
+        assert refusal in tool().routine_manage("resume", routine=theirs)
+        assert refusal in tool().routine_resume(routine=theirs)
+        assert agent_db.get_routine(theirs, USER)["enabled"] is False
+
+    def test_another_trader_s_routine_is_never_found(self) -> None:
+        theirs = made(user="someone-else")
+
+        assert f"No routine #{theirs} of yours" in tool().routine_manage("pause", routine=theirs)
+        assert "You have no routines." in tool().routine_manage("list")
 
     @pytest.mark.parametrize("origin", ["routine", "check_back"])
     def test_only_the_trader_s_own_turn_changes_routines(self, origin: str) -> None:
         reply = tool(turn_origin=origin).routine_manage(
-            "create", name="x", task="y", schedule=WEEKDAYS_0920
+            "create", name="x", task="y", when="weekdays at 09:20"
         )
 
         assert "only when the trader asks" in reply

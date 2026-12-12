@@ -14,6 +14,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# @openuidev/lang-core sends install telemetry from its postinstall script
+# unless this is set.
+env:
+  OPENUI_TELEMETRY_DISABLED: "1"
+
 jobs:
   # Backend linting with Ruff
   backend-lint:
@@ -69,12 +74,16 @@ jobs:
 
   # Backend tests (CI-safe subset - no broker credentials needed)
   # Matrixed across every Python the project supports (pyproject requires-python >=3.12).
+  # The whole list takes about 15 minutes in one job, so each Python runs it
+  # in parts at once; scripts/ci_part.py picks each part's files.
   backend-test:
+    name: backend-test (${{ matrix.python-version }}, part ${{ matrix.part }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.12", "3.13", "3.14"]
+        part: ["1/2", "2/2"]
     steps:
       - uses: actions/checkout@v6
       - uses: astral-sh/setup-uv@v7
@@ -84,8 +93,12 @@ jobs:
       - run: uv sync
       - name: Run CI-safe tests
         run: |
+          uv run python scripts/ci_part.py "${{ matrix.part }}" \
           uv run pytest test/test_log_location.py test/test_navigation_update.py \
             test/test_lint_changed.py \
+            test/test_ci_part.py \
+            test/test_ci_runner_retry.py \
+            test/test_ci_security_scan.py \
             test/test_history_service_source_validation.py \
             test/test_historify_custom_timeframes.py \
             test/test_gthread_historify_writes.py \
@@ -111,10 +124,15 @@ jobs:
             test/test_qty_freeze_unknown_default.py \
             test/test_migrate_qty_freeze_nov_2026.py \
             test/test_migrate_muhurat_2026.py \
+            test/test_fo_close_dec_2026.py \
+            test/test_contract_session.py \
             test/test_migrate_market_holidays.py \
             test/test_broker_keys.py \
+            test/test_docker_nginx_oauth_discovery.py \
             test/test_mcp_oauth_duplicate_clients.py \
             test/test_mcp_oauth_totp_consent.py \
+            test/test_mcp_oauth_secure_defaults.py \
+            test/test_install_remote_mcp_orders.py \
             test/test_broker_callback_logging.py \
             test/test_dhan_sandbox_reconnect.py \
             test/test_flow_scheduler_resilience.py \
@@ -134,11 +152,13 @@ jobs:
             test/test_agent_engines_chat.py \
             test/test_agent_engines_bridge.py \
             test/test_agent_engines_confinement.py \
+            test/test_agent_engine_retest.py \
             test/test_agent_engines_approvals.py \
             test/test_agent_engines_codex.py \
             test/test_agent_engines_steer.py \
             test/test_agent_engines_egress.py \
             test/test_agent_backup_model.py \
+            test/test_agent_engine_default.py \
             test/test_gthread_agent_engine_pins.py \
             test/test_agent_engines_eventlet.py \
             test/test_migrate_agent_engines.py \
@@ -155,6 +175,12 @@ jobs:
             test/test_agent_mcp.py \
             test/test_agent_mcp_query.py \
             test/test_agent_mcp_connectors.py \
+            test/test_agent_mcp_oauth.py \
+            test/test_agent_mcp_oauth_addresses.py \
+            test/test_agent_mcp_oauth_discovery.py \
+            test/test_agent_mcp_oauth_refresh.py \
+            test/test_agent_mcp_oauth_connectors.py \
+            test/test_agent_mcp_oauth_sign_in_methods.py \
             test/test_agent_inline_media.py \
             test/test_agent_mcp_tool_names.py \
             test/test_agent_connector_modules.py \
@@ -220,12 +246,20 @@ jobs:
             test/test_agent_bot_file.py \
             test/test_agent_order_watches.py \
             test/test_agent_inbox.py \
-            test/test_agent_bot_reports.py \
+            test/test_agent_reports.py \
+            test/test_agent_report_delivery.py \
             test/test_agent_chat_apps.py \
             test/test_agent_whatsapp_chat.py \
+            test/test_agent_chat_markdown.py \
             test/test_agent_routine_triggers.py \
             test/test_agent_routine_trading.py \
             test/test_agent_routine_trading_engine.py \
+            test/test_agent_routine_schedules.py \
+            test/test_agent_routine_automations.py \
+            test/test_agent_routine_kinds.py \
+            test/test_agent_routine_keys.py \
+            test/test_agent_run_queue.py \
+            test/test_agent_run_queue_resources.py \
             test/test_apikey_session_identity.py \
             test/test_identity_from_request_guard.py \
             test/test_order_mode_fails_closed.py \
@@ -345,6 +379,7 @@ jobs:
             test/test_sqlite_lock_cooperative.py \
             test/test_agent_stream_eventlet.py \
             test/test_agent_engines_eventlet.py \
+            test/test_agent_run_queue_eventlet.py \
             test/test_telegram_startup.py \
             test/test_telegram_startup_isolation.py \
             test/test_gthread_deploy_eventlet.py \
@@ -364,6 +399,10 @@ jobs:
 
   # Static gates for code request threads run under gthread. The gates key
   # their reviewed lists by file and function; see the scripts for each rule.
+  # This job alone runs them over the whole tree; backend-lint-changed runs
+  # them on the files a branch changes and checks the reviewed lists, through
+  # scripts/gthread_gates.py, as pre-commit does. The migration suite tests
+  # their rules on synthetic code and its own lists, never the tree's.
   gthread-gates:
     needs: backend-lint
     runs-on: ubuntu-latest
@@ -376,9 +415,9 @@ jobs:
       - run: uv sync
       - run: uv pip install "gunicorn>=25.0,<26" "eventlet==0.41.2"
       - name: Check-then-act gate
-        run: .venv/bin/python scripts/gthread_check_then_act.py
+        run: .venv/bin/python scripts/gthread_check_then_act.py --strict
       - name: Sleep gate
-        run: .venv/bin/python scripts/gthread_sleep_gate.py
+        run: .venv/bin/python scripts/gthread_sleep_gate.py --strict
 
   # The complete gthread migration suite: deploy, foundation, broker, host,
   # messaging, sandbox, strategy and review tests. Previously only deploy and
@@ -387,9 +426,14 @@ jobs:
   # Eventlet is installed here too so the lifecycle and compatibility proofs
   # execute rather than skip on the default production worker.
   gthread-migration:
+    name: gthread-migration (part ${{ matrix.part }})
     needs: backend-lint
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["1/2", "2/2"]
     steps:
       - uses: actions/checkout@v6
       - uses: astral-sh/setup-uv@v7
@@ -399,7 +443,9 @@ jobs:
       - run: uv sync
       - run: uv pip install "gunicorn>=25.0,<26" "eventlet==0.41.2"
       - name: Run every gthread migration test file
-        run: .venv/bin/python -m pytest test/test_gthread_*.py -o addopts="" --timeout=120 -rs
+        run: >-
+          .venv/bin/python scripts/ci_part.py "${{ matrix.part }}"
+          .venv/bin/python -m pytest test/test_gthread_*.py -o addopts="" --timeout=120 -rs
 
   # Windows (development installs), macOS and native Linux ARM64 run the
   # portable runtime, lifecycle, session, shutdown and sandbox money tests,
@@ -408,6 +454,7 @@ jobs:
   # each. Shell launcher/systemd/Docker tests stay in the Linux migration job.
   # The ARM64 cell installs eventlet so the default-worker cases run.
   gthread-platforms:
+    name: gthread-platforms (${{ matrix.runner }}, part ${{ matrix.part }})
     needs: backend-lint
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -415,12 +462,16 @@ jobs:
       fail-fast: false
       matrix:
         runner: [windows-latest, macos-latest, ubuntu-24.04-arm]
+        part: ["1/3", "2/3", "3/3"]
     steps:
       - uses: actions/checkout@v6
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
           python-version: "3.12"
+          # Downloading the wheels a pruned cache leaves out sometimes takes
+          # the Windows runner over two minutes; restoring them takes seconds.
+          prune-cache: ${{ runner.os != 'Windows' }}
       - run: uv sync
       - name: Install the default worker on Linux ARM64
         if: runner.os == 'Linux'
@@ -435,6 +486,7 @@ jobs:
           [tiktoken.get_encoding(name) for name in ('p50k_base', 'cl100k_base', 'o200k_base')]"
       - name: Portable runtime and concurrency tests
         run: >-
+          uv run --no-sync python scripts/ci_part.py "${{ matrix.part }}"
           uv run --no-sync python -m pytest
           test/test_gthread_foundation_runtime.py
           test/test_gthread_foundation_lifecycle.py
@@ -451,8 +503,11 @@ jobs:
           test/test_gthread_memory_streaming.py
           test/test_gthread_memory_flow.py
           test/test_broker_keys.py
+          test/test_docker_nginx_oauth_discovery.py
           test/test_mcp_oauth_duplicate_clients.py
           test/test_mcp_oauth_totp_consent.py
+          test/test_mcp_oauth_secure_defaults.py
+          test/test_install_remote_mcp_orders.py
           test/test_gthread_agent_engines.py
           test/test_gthread_agent_engine_pins.py
           test/test_gthread_agent_mcp_store.py
@@ -467,11 +522,13 @@ jobs:
           test/test_agent_engines_chat.py
           test/test_agent_engines_bridge.py
           test/test_agent_engines_confinement.py
+          test/test_agent_engine_retest.py
           test/test_agent_engines_approvals.py
           test/test_agent_engines_codex.py
           test/test_agent_engines_steer.py
           test/test_agent_engines_egress.py
           test/test_agent_backup_model.py
+          test/test_agent_engine_default.py
           test/test_agent_engines_eventlet.py
           test/test_migrate_agent_engines.py
           test/test_agent_chatgpt_models.py
@@ -546,12 +603,21 @@ jobs:
           test/test_agent_bot_file.py
           test/test_agent_order_watches.py
           test/test_agent_inbox.py
-          test/test_agent_bot_reports.py
+          test/test_agent_reports.py
+          test/test_agent_report_delivery.py
           test/test_agent_chat_apps.py
           test/test_agent_whatsapp_chat.py
+          test/test_agent_chat_markdown.py
           test/test_agent_routine_triggers.py
           test/test_agent_routine_trading.py
           test/test_agent_routine_trading_engine.py
+          test/test_agent_routine_schedules.py
+          test/test_agent_routine_automations.py
+          test/test_agent_routine_kinds.py
+          test/test_agent_routine_keys.py
+          test/test_agent_run_queue.py
+          test/test_agent_run_queue_resources.py
+          test/test_gthread_agent_run_queue.py
           -o addopts="" --timeout=120 -rs
 
   # Frontend linting
@@ -674,6 +740,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - run: npm run build
+      - run: node scripts/check-bundle-budget.mjs dist
       - uses: actions/upload-artifact@v6
         with:
           name: frontend-dist-node${{ matrix.node-version }}
@@ -699,7 +766,10 @@ jobs:
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
+      # test:coverage runs the same tests and fails on a failing one, so Node
+      # 22 runs them once. Node 24 also runs them without coverage.
       - run: npm run test:run
+        if: matrix.node-version != '22'
       - run: npm run test:coverage
       - uses: actions/upload-artifact@v6
         with:
@@ -732,23 +802,6 @@ jobs:
           name: playwright-report
           path: frontend/playwright-report/
           retention-days: 7
-
-  # Security scanning
-  security-scan:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: astral-sh/setup-uv@v7
-        with:
-          enable-cache: true
-          python-version: "3.12"
-      - run: uv sync --dev
-      - name: Bandit security scan
-        run: uv run bandit -r . -x .venv,test,frontend,node_modules -ll -f txt
-        continue-on-error: true
-      - name: pip-audit vulnerability scan
-        run: uv run pip-audit
-        continue-on-error: true
 
   # Auto-commit built frontend dist (main branch only)
   commit-dist:
@@ -804,7 +857,7 @@ jobs:
   # assembles them into a single Docker Hub manifest list under the
   # canonical tags (:latest, :<sha>).
   docker-build:
-    needs: [backend-lint, backend-lint-changed, backend-test, frontend-build, security-scan, gunicorn-boot, eventlet-fallback, gthread-gates, gthread-migration, gthread-platforms]
+    needs: backend-lint
     # Skip for fork PRs (secrets not available)
     if: github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'push'
     strategy:
@@ -918,7 +971,11 @@ jobs:
   # happens here.
   docker-manifest:
     runs-on: ubuntu-latest
-    needs: docker-build
+    # The release gate. docker-build pushes untagged digests while the tests
+    # still run; only this job tags them, and it needs the test jobs. With no
+    # always() or failure() in `if:`, a need that failed, was cancelled or was
+    # skipped skips this job, so no tag names an image those tests did not pass.
+    needs: [docker-build, backend-lint, backend-lint-changed, backend-test, frontend-build, gunicorn-boot, eventlet-fallback, gthread-gates, gthread-migration, gthread-platforms]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     steps:
       - name: Download digests

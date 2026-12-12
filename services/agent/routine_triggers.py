@@ -262,7 +262,7 @@ def trial_opening(name: str, task: str, trigger: str) -> str:
     """The first message of a Run now of a webhook or event routine."""
     what = "no webhook was called" if trigger == "webhook" else "no event happened"
     return (
-        f"[Routine] {name}, a test run from the Routines page. Task: {task}\n\n"
+        f"[Routine] {name}, a test run from the Automations page. Task: {task}\n\n"
         f"This is a test: {what}. Do not place, change or cancel any order. Say what you "
         "would look at and what you would do when it comes for real."
     )

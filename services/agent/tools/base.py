@@ -95,6 +95,7 @@ from typing import TYPE_CHECKING, Any, NoReturn
 
 from database.agent_vault import mask
 from database.settings_db import paper_trading
+from services.agent import reordering
 from utils import real_threading
 from utils.logging import get_logger
 
@@ -596,6 +597,23 @@ def invalid_argument(field: str, reason: str, fix: str | None = None) -> NoRetur
     if fix:
         message += f" {fix}"
     raise RetryAgentRun(message)
+
+
+def refuse_reordering(field: str, text: str) -> None:
+    """Refuse a document the trader approves by reading when a character in it
+    reorders how it reads (:mod:`services.agent.reordering`).
+
+    Raises:
+        RetryAgentRun: ``text`` holds one, named with its line.
+    """
+    where = reordering.first_reordering(text)
+    if where is not None:
+        invalid_argument(
+            field,
+            f"it holds an invisible character that reorders how text reads ({where}), so "
+            "what the trader reads may not be what is saved.",
+            "Remove it.",
+        )
 
 
 def strip_code_fence(text: str) -> str:

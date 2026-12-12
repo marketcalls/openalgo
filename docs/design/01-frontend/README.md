@@ -63,7 +63,7 @@ Market data uses `MarketDataManager` and hooks such as `useLivePrice`, `useLiveQ
 Run from `frontend/`:
 
 ```bash
-npm ci
+OPENUI_TELEMETRY_DISABLED=1 npm ci
 npm run lint
 npm run test:run
 npm run build

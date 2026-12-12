@@ -27,6 +27,8 @@ Local stdio MCP (Claude Desktop / Cursor / Windsurf on the same machine as your 
 
 The installer asks at run time whether to enable Remote MCP. If you said **yes**, it's already on at `https://yourdomain.com/mcp` — skip to _Connecting_.
 
+When you say yes, it also asks whether AI clients connected through Remote MCP may place, modify and cancel live orders. The answer defaults to **No**, and only a yes turns order placement on.
+
 If you said no and want to flip it now, edit `/var/python/openalgo/.env`:
 
 ```ini
@@ -51,16 +53,21 @@ The helper picks the stack (or asks if you have several), backs up the bind-moun
 
 #### Defaults after enabling
 
-Native installers only turn on `MCP_HTTP_ENABLED` and set `MCP_PUBLIC_URL`. They inherit the current `.sample.env` values: approval is off and write scope is enabled. Review these settings before exposing the service:
+Every install starts with these values in `.sample.env`, and a `.env` without the keys behaves the same:
 
 ```ini
 MCP_OAUTH_REQUIRE_APPROVAL = 'True'
 MCP_OAUTH_WRITE_SCOPE_ENABLED = 'False'
 ```
 
-The `enable-remote-mcp-docker.sh` helper applies that stricter posture automatically: new clients require approval and Remote MCP starts read-only. It also preserves the default browser allowlist of `https://claude.ai,https://chatgpt.com`.
+* **Approval of new connectors is on.** A connector you add in ChatGPT or Claude waits at `/admin/remote-mcp` until you approve it. The page shows the address each connector sends your sign-in back to, and warns when that address is not Claude, ChatGPT, OpenAI or a tool on your own computer. Reconnecting a connector you approved, with the same name and address, needs no second approval.
+* **Order placement is off.** Connected AI clients can read quotes, holdings, positions and funds, but cannot place, modify or cancel orders.
 
-Enable `MCP_OAUTH_WRITE_SCOPE_ENABLED=True` only after validating read-only sessions and deciding that hosted clients may place or modify orders.
+`install.sh`, `install-multi.sh` and `install-docker.sh` turn on `MCP_HTTP_ENABLED`, set `MCP_PUBLIC_URL`, and ask whether AI clients may place orders; only a **yes** sets `MCP_OAUTH_WRITE_SCOPE_ENABLED = 'True'`. The `enable-remote-mcp-docker.sh` helper always writes the two values above. Both keep the default browser allowlist of `https://claude.ai,https://chatgpt.com`.
+
+To change either setting later, use **Auto-approve hosted clients** or **Allow order placement** under **Admin > Remote MCP**, or edit `.env`, then restart OpenAlgo. Turn order placement on only after validating read-only sessions and deciding that hosted clients may place or modify orders.
+
+**Why approval stays on.** Without it, anyone can register a connector under any name, such as "Claude", that sends the sign-in to their own site. If they then send you a sign-in link and you click **Approve** while signed in to OpenAlgo, they hold a token for your account. With approval on, that link only shows a page saying the connector is waiting for approval.
 
 ***
 
@@ -72,7 +79,7 @@ Once it's enabled, your MCP URL is:
 https://yourdomain.com/mcp
 ```
 
-With `MCP_OAUTH_REQUIRE_APPROVAL=True`, the first connection pauses until you approve the client at `/admin/remote-mcp`. With approval disabled, registration proceeds immediately; use that setting only on a deliberately restricted deployment.
+Approval is on by default, so the first connection pauses until you approve the connector at `/admin/remote-mcp`. With approval turned off, registration proceeds immediately; use that setting only on a deliberately restricted deployment.
 
 ***
 
@@ -115,13 +122,13 @@ ChatGPT will show:
 
 > OAuth authorization failed: unauthorized\_client
 
-This is expected only when `MCP_OAUTH_REQUIRE_APPROVAL=True`. Your server saw the registration but is holding it until you approve. Don't dismiss the modal.
+A sign-in tab that opens shows OpenAlgo's _"This connector is waiting for approval"_ page. Both are expected while approval is on, which is the default: your server saw the registration and holds it until you approve. Don't dismiss the modal.
 
 **Step 6 — Approve in OpenAlgo**
 
 1. New tab → `https://yourdomain.com/admin/remote-mcp`
 2. Sign in (TOTP if MCP 2FA is on)
-3. **Pending approvals** → verify name + timestamp match → **Approve**
+3. **Pending approvals** → check the name, the time, and that it sends the sign-in back to `chatgpt.com` → **Approve**. If the card warns that the address is not a known AI app, approve only if you added this connector yourself in the last few minutes.
 
 **Step 7 — Complete OAuth**
 
@@ -176,11 +183,13 @@ Leave **Advanced settings** alone — OAuth is detected automatically. Click **A
 
 **Step 4 — Pending approval (when enabled)**
 
-When `MCP_OAUTH_REQUIRE_APPROVAL=True`, the first attempt fails with a pending-approval error. Keep the page open. With approval disabled, continue directly to OAuth consent.
+While approval is on, which is the default, the first attempt stops at OpenAlgo's _"This connector is waiting for approval"_ page. Keep the claude.ai page open. With approval turned off, continue directly to OAuth consent.
 
 **Step 5 — Approve in OpenAlgo**
 
-`https://yourdomain.com/admin/remote-mcp` → **Pending approvals** → **Approve**.
+`https://yourdomain.com/admin/remote-mcp` → **Pending approvals** → check that it sends the sign-in back to `claude.ai` → **Approve**.
+
+Claude registers a new connector each time you press **Connect**. One with the same name and the same address as a connector you approved needs no second approval.
 
 **Step 6 — Complete OAuth**
 
@@ -233,12 +242,14 @@ For more example prompts per tool, see the Tool References — the same prompts 
 
 Already connected with `read:market read:account` and want to add `write:orders`?
 
-1. Set `MCP_OAUTH_WRITE_SCOPE_ENABLED=True` in `.env` and restart
+1. Turn on **Allow order placement** under **Admin > Remote MCP** (or set `MCP_OAUTH_WRITE_SCOPE_ENABLED = 'True'` in `.env`) and restart
 2. **Disconnect** the connector / app in ChatGPT or Claude
 3. Re-add it with the broader scope set
-4. Re-approve at `/admin/remote-mcp`
+4. Approve it at `/admin/remote-mcp` if it waits there
 
 OAuth doesn't let an existing token widen its scope — re-consent is required. By design.
+
+Turning order placement off reaches every connector at once: order tools are refused with a plain reason and drop out of the tool list, while reading keeps working and sign-ins keep refreshing. Turn it back on, and a connector you allowed to place orders on its consent screen gets them back at its next token refresh, within 15 minutes, without reconnecting.
 
 ***
 
@@ -248,7 +259,7 @@ OAuth doesn't let an existing token widen its scope — re-consent is required. 
 
 | Section                 | What it's for                                                                                               |
 | ----------------------- | ----------------------------------------------------------------------------------------------------------- |
-| **Pending approvals**   | New clients land here. Approve only ones you recognise — the name is set by the hosted client itself        |
+| **Pending approvals**   | New connectors wait here, each with the address it sends the sign-in back to. Whoever registers a connector picks its name, so check the address; a warning marks one that is not Claude, ChatGPT, OpenAI or your own computer |
 | **Approved clients**    | Currently authorised. Each row shows last-used time                                                         |
 | **Revoked clients**     | Historical — cannot re-authorize without admin re-approval                                                  |
 | **MCP tool call audit** | Every tool call: timestamp, client, tool, scope, outcome, latency. Filter by tool or outcome                |
@@ -284,14 +295,14 @@ When the consent screen asks for the code, type it and press Return or click **A
 
 ### Configuration reference
 
-All keys live in `.env` (native) or the bind-mounted `.env` (Docker). Native installers set the master switch and public URL; the dedicated Docker helper also applies the stricter approval and write-scope settings described above.
+All keys live in `.env` (native) or the bind-mounted `.env` (Docker). The installers set the master switch and public URL, and turn order placement on only when you answer yes; the Docker helper writes the approval and order placement values described above. A missing `MCP_OAUTH_REQUIRE_APPROVAL` or `MCP_OAUTH_WRITE_SCOPE_ENABLED` means the sample default, and so does any value other than `True` or `False`.
 
 | Key                             | Sample default                          | Purpose                                          |
 | ------------------------------- | --------------------------------------- | ------------------------------------------------ |
 | `MCP_HTTP_ENABLED`              | `False`                                 | Master switch                                    |
 | `MCP_PUBLIC_URL`                | empty; required when enabled            | Public HTTPS origin advertised in OAuth metadata |
-| `MCP_OAUTH_REQUIRE_APPROVAL`    | `False`                                 | New clients require admin approval when enabled  |
-| `MCP_OAUTH_WRITE_SCOPE_ENABLED` | `True`                                  | Whether `write:orders` is grantable at all       |
+| `MCP_OAUTH_REQUIRE_APPROVAL`    | `True`                                  | New connectors wait for admin approval           |
+| `MCP_OAUTH_WRITE_SCOPE_ENABLED` | `False`                                 | Whether AI clients can place orders at all       |
 | `MCP_HTTP_CORS_ORIGINS`         | `https://claude.ai,https://chatgpt.com` | Browser allowlist                                |
 | `MCP_HTTP_IP_ALLOWLIST`         | empty                                   | Optional IP / CIDR allowlist on `/mcp`           |
 | `MCP_OAUTH_ACCESS_TTL`          | `900`                                   | Access-token TTL in seconds (max 3600)           |
@@ -308,8 +319,8 @@ All keys live in `.env` (native) or the bind-mounted `.env` (Docker). Native ins
 
 The defenses, in plain order:
 
-1. **Optional approval gate** — with `MCP_OAUTH_REQUIRE_APPROVAL=True`, clients cannot complete OAuth until you approve them at `/admin/remote-mcp`
-2. **Scope gate** — `write:orders` is invisible in OAuth discovery when `MCP_OAUTH_WRITE_SCOPE_ENABLED=False`
+1. **Approval gate**, on by default: new connectors cannot complete OAuth until you approve them at `/admin/remote-mcp`, which shows where each one sends the sign-in
+2. **Order gate**, on by default: while `MCP_OAUTH_WRITE_SCOPE_ENABLED` is not `True`, `write:orders` is absent from OAuth discovery, order tools are hidden, and every order tool call is refused, even with a token issued while order placement was on
 3. **Short access tokens** — 15-minute TTL caps the damage window if a token is stolen
 4. **Rate limits** — per-token, separately for reads and writes
 5. **PKCE + JWT** — S256-only PKCE, exact redirect\_uri matching, signed access JWTs, and rotating refresh tokens
@@ -326,9 +337,11 @@ For the implementation boundaries behind these controls, see [MCP Architecture](
 
 | Symptom                                           | Cause                                                  | Fix                                                                               |
 | ------------------------------------------------- | ------------------------------------------------------ | --------------------------------------------------------------------------------- |
-| `unauthorized_client` after Create / Add          | DCR client not approved yet                            | Approve at `/admin/remote-mcp`                                                    |
+| `unauthorized_client` or _"This connector is waiting for approval"_ after Create / Add | Connector not approved yet | Approve at `/admin/remote-mcp`, then connect again |
+| `order_placement_off` on an order tool            | Order placement is off on the server                   | Turn on **Allow order placement** at `/admin/remote-mcp`, then restart            |
 | `invalid_client` on retry                         | Client revoked or DB reset; old `client_id` cached     | Disconnect + re-add to force fresh DCR                                            |
 | _"Server doesn't implement OAuth"_                | Old build                                              | Update to 2.0.1.0+                                                                |
+| _"Server doesn't implement OAuth"_ on Docker      | nginx answers 403 on `/.well-known/`                   | See "Docker: OAuth discovery answers 403" in `install/Remote-MCP-readme.md`       |
 | _"CIMD is unavailable"_ in ChatGPT                | OpenAlgo advertises DCR, not CIMD                      | Expected — pick **DCR**                                                           |
 | Tools missing from chat                           | Connector not toggled on for that chat                 | `+` menu (ChatGPT) or Tools menu (Claude)                                         |
 | `bad_arguments` on a tool call                    | Hosted client guessed parameter names                  | Update OpenAlgo (newer builds expose strict tool schemas)                         |

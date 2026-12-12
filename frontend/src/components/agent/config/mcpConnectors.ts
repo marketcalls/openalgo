@@ -193,6 +193,8 @@ export function connectionSentence(connector: McpConnector): string {
 
 /** How OpenAlgo proves who it is to these servers, in a few words. */
 export function authorizationText(servers: McpConnector[]): string {
+  if (servers.some((server) => server.auth_method === 'auto'))
+    return 'Auto-connect with its own client ID'
   if (servers.some((server) => server.auth_method === 'oauth' || server.oauth))
     return 'Sign-in required'
   if (servers.some((server) => server.auth.type === 'header' || server.auth_method === 'header'))

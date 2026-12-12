@@ -17,8 +17,8 @@ import type {
   Conversation,
   ListConversationsParams,
 } from '@/api/agent'
-import type { AgentFrame, AgentStreamRequest } from '@/lib/agent/stream'
 import { SETUP_JOBS } from '@/lib/agent/setup'
+import type { AgentFrame, AgentStreamRequest } from '@/lib/agent/stream'
 import { listing, modelRow } from '@/test/engineFixtures'
 import AgentChat from './AgentChat'
 
@@ -530,6 +530,30 @@ describe('AgentChat with bots', () => {
     expect(heading()).toHaveTextContent('OpenAlgo')
     expect(await screen.findByRole('button', { name: '1 archived' })).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Options desk' })).toBeNull()
+  })
+
+  it("opens the bot's panel at the switch a settings card names, then leaves the address", async () => {
+    renderAt('/agent?bot=7&settings=details')
+
+    const panel = await screen.findByRole('complementary', { name: 'Options desk' })
+    expect(within(panel).getByText('May place orders')).toBeInTheDocument()
+    await waitFor(() => expect(address()).toHaveTextContent(/^\/agent\?bot=7$/))
+  })
+
+  it("opens a chat's own bot at the switch a settings card names, on a fresh load", async () => {
+    renderAt('/agent/c/42?settings=details')
+
+    const panel = await screen.findByRole('complementary', { name: 'Options desk' })
+    expect(within(panel).getByText('May place orders')).toBeInTheDocument()
+    await waitFor(() => expect(address()).toHaveTextContent(/^\/agent\/c\/42$/))
+  })
+
+  it("opens the bot's Tools page for a card about its tools", async () => {
+    renderAt('/agent?bot=7&settings=tools')
+
+    const panel = await screen.findByRole('complementary', { name: 'Options desk' })
+    expect(within(panel).getByRole('heading', { level: 3, name: 'Tools' })).toBeInTheDocument()
+    await waitFor(() => expect(address()).toHaveTextContent(/^\/agent\?bot=7$/))
   })
 
   it("opens the chat's bot from the header, and closes it from there too", async () => {

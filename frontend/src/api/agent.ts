@@ -89,7 +89,10 @@ export interface AgentStatus {
   /** True only for an enabled default model whose credential test passed. */
   configured: boolean
   model_count: number
+  /** The model a request that names none runs on, or null when no model is the default. */
   default_model_id: number | null
+  /** The default is an engine row, which answers only in Agent chats. */
+  default_is_engine: boolean
   /** The operator's database setting, not a per-session request. */
   trading_enabled: boolean
   /** False when the optional agno package is not installed on the server. */
@@ -301,6 +304,11 @@ export interface AgentSettings {
   memory_notice: boolean
   /** Chats show each answer's tokens and cost, and the conversation's total. Off by default. */
   show_usage: boolean
+  /**
+   * An engine that passed its safety test and then updated is tested again
+   * by OpenAlgo, without the trader pressing Test. On by default.
+   */
+  engine_retest: boolean
 }
 
 /**
@@ -716,6 +724,8 @@ export interface Conversation {
   bot_id: number | null
   /** Its own model, or null when it follows its bot's. */
   model_id: number | null
+  /** Where it was opened when not the Agent page: `trading` for the panel beside the chart. */
+  opened_on?: 'trading' | null
   /**
    * Whether an answer is still being written in it, on the server, whether or
    * not a page is following it. Set by the list and the detail routes; a
@@ -830,6 +840,11 @@ export interface ToolCall {
   args?: Record<string, unknown>
   /** False when the call raised or returned an error. */
   ok?: boolean
+  /**
+   * The call was made before the model had the tool's schema: nothing ran and
+   * the result is that schema. `ok` is false; the step is neutral, not failed.
+   */
+  loaded?: boolean
   /** JSON safe and length capped by the server. */
   result?: unknown
   /** Wall clock seconds, or null when the call was not measured. */
@@ -910,7 +925,10 @@ export interface ConfirmRequirement {
   id: string
   tool_call_id: string
   tool_name: string
-  /** Model supplied and already redacted by the server. */
+  /**
+   * Model supplied, redacted by the server, except a connector call's and a
+   * routine's code (`routine_code`), which are shown exactly as they would go.
+   */
   args: Record<string, unknown>
   /**
    * Required arguments the call does not carry, named by the server from the
@@ -930,8 +948,12 @@ export interface ConfirmDecision {
   tool?: string
 }
 
-/** What an engine's parked call would do: place, change or cancel an order, or write to a connector. */
-export type EngineRequestKind = 'order' | 'connector'
+/**
+ * What an engine's parked call would do: place, change or cancel an order,
+ * write to a connector, or a call an API turn asks to confirm too (a routine's
+ * code or its resume), shown as that turn's card shows it.
+ */
+export type EngineRequestKind = 'order' | 'connector' | 'confirmation'
 
 export type EngineRequestDecision = 'allow' | 'deny'
 
@@ -940,7 +962,14 @@ export type EngineRequestDecision = 'allow' | 'deny'
  * trader lets trade on its own (`routine`), the server's time limit (`timeout`),
  * the page closing (`disconnect`) or the reply ending first (`turn_end`).
  */
-export type EngineRequestSource = 'user' | 'routine' | 'timeout' | 'disconnect' | 'turn_end'
+export type EngineRequestSource =
+  | 'user'
+  | 'routine'
+  | 'timeout'
+  | 'disconnect'
+  | 'turn_end'
+  /** The turn showed the trader questions while the request waited. */
+  | 'asked'
 
 /**
  * An engine's tool call, parked until the trader answers it, as the
@@ -950,13 +979,14 @@ export interface EngineRequest {
   run_id: string
   request_id: string
   kind: EngineRequestKind
-  /** The bare tool name, such as `place_order` or `request_mcp_action`. */
+  /** The bare tool name, such as `place_order`, `request_mcp_action` or `routine_code`. */
   tool: string
-  /** The connector key for a connector call; null for an order. */
+  /** The connector key for a connector call; null otherwise. */
   server: string | null
   /**
    * Redacted by the server for display. A connector call's are
-   * `{server, tool, arguments}` exactly as they will be sent.
+   * `{server, tool, arguments}` exactly as they will be sent; a confirmation's
+   * are what the API turn's confirm card shows, such as a routine's whole code.
    */
   args: Record<string, unknown>
   /** One plain sentence written by the server, such as "Buy 1 SBIN on NSE at market (MIS)." */
@@ -1017,7 +1047,14 @@ export type MessageNotice =
   | { type: 'attachments'; items: StoredAttachment[] }
   | { type: 'error'; message: string; kind: ErrorKind }
   | { type: 'confirm'; run_id: string; session_id: string; requirements: ConfirmRequirement[] }
-  | { type: 'ui'; content: string }
+  | {
+      type: 'ui'
+      content: string
+      view?: string
+      state?: Record<string, unknown>
+      /** The cited page addresses the server accepted for the view's `WebSources`. */
+      pages?: string[]
+    }
   | { type: 'viz'; kind: string; spec: Record<string, unknown>; title: string; source: string }
   | ({ type: 'usage' } & Usage)
   | ({ type: 'engine_request' } & EngineRequest)
@@ -1033,6 +1070,20 @@ export type MessageNotice =
   | { type: 'quick_model'; model: string }
   | { type: 'backup_model'; model: string; reason: string }
   | { type: 'question'; id: string; questions: unknown[] }
+  | {
+      type: 'report'
+      routine_id: number
+      routine: string
+      run_id: number
+      /** The chat the run worked in. */
+      run_chat: number | null
+      /** UTC ISO of when the run finished. */
+      at: string
+      /** The question the run's last line asked, if any. */
+      question?: string
+      /** The question's request id. */
+      item?: string
+    }
 
 export interface ChatMessage {
   id: number
@@ -1052,6 +1103,8 @@ export type MessageOrigin = 'check_back' | 'routine' | 'watch'
 export interface ConversationDetail {
   conversation: Conversation
   messages: ChatMessage[]
+  /** What waits on the trader in this chat: a stored card offers its answer only while open. */
+  openRequests: InboxItem[]
 }
 
 /** A route that reports what it did rather than returning a row. */
@@ -1526,6 +1579,8 @@ export interface ListConversationsParams {
   limit?: number
   /** One bot's chats: its id, or `builtin`. Absent lists every bot's. */
   bot_id?: number | 'builtin'
+  /** Only the chats opened there: `trading` lists the panel's. */
+  opened_on?: 'trading'
 }
 
 /**
@@ -1576,13 +1631,18 @@ export async function createConversation(
  *   opens the chat on it.
  */
 export async function getConversation(id: number, through?: number): Promise<ConversationDetail> {
-  const response = await webClient.get<{ data: Conversation; messages: ChatMessage[] }>(
+  const response = await webClient.get<{
+    data: Conversation
+    messages: ChatMessage[]
+    open_requests?: InboxItem[]
+  }>(
     `${AGENT_API_BASE}/conversations/${id}`,
     through === undefined ? undefined : { params: { through } }
   )
   return {
     conversation: response.data.data,
     messages: response.data.messages ?? [],
+    openRequests: response.data.open_requests ?? [],
   }
 }
 
@@ -1762,6 +1822,10 @@ export interface CheckBack {
   /** Why a failed one failed. */
   outcome: string | null
   created_at: string
+  /** The channels its answer also goes to; empty when it stays in this chat. */
+  send_to: ReportChannel[]
+  /** How each channel took its answer: `delivered` or why it failed. */
+  sent: Partial<Record<ReportChannel, string>> | null
 }
 
 export interface Watch {
@@ -1782,52 +1846,115 @@ export interface Watch {
   /** UTC ISO. */
   expires_at: string
   created_at: string
+  /** The channels its answer also goes to; empty when it stays in this chat. */
+  send_to: ReportChannel[]
 }
 
-/** One line of the trader's inbox: a turn nobody watched, and how it went. */
-export interface InboxLine {
+/**
+ * Where an item came from: a server-started turn, an engine's safety test, or
+ * `chat` for a chat the trader asked in.
+ */
+export type InboxOrigin = MessageOrigin | 'engine' | 'chat'
+
+/**
+ * What waits on the trader: `approval` (a call), `question` (a bot's
+ * question), `sign_in` (a connector a run waits on), `failed` (a routine or
+ * check-back that could not run, one per failure streak) or `engine` (an
+ * engine a failed re-test switched off).
+ */
+export type InboxKind = 'approval' | 'question' | 'sign_in' | 'failed' | 'engine'
+
+/** One call of an API run's approval, as its `confirm` card showed it. */
+export interface InboxRequirement {
+  id: string
+  tool_call_id: string
+  tool_name: string
+  args: Record<string, unknown>
+  /** Arguments the call lacks: it cannot be approved, only rejected. */
+  missing: string[]
+  kind: 'order' | 'connector' | 'confirmation'
+  /** What approving it does, in one sentence. */
+  summary: string
+}
+
+/** What an item shows and what answering it sends; its fields depend on its kind. */
+export interface InboxCard {
+  /** An approval's run: an API model's paused run, or an engine's parked call. */
+  source?: 'api' | 'engine'
+  requirements?: InboxRequirement[]
+  /**
+   * Whether the turn that asked could place orders: a paused run's resumed run
+   * keeps it, and a question's answer runs with it.
+   */
+  trading?: boolean
+  /** An engine request's call: what it does, its tool and its connector. */
+  kind?: EngineRequestKind
+  tool?: string
+  server?: string | null
+  args?: Record<string, unknown>
+  summary?: string
+  missing?: string[]
+  paper?: boolean
+  /** A question's questions, in the `ask_trader` card's shape. */
+  questions?: unknown[]
+  /** A routine report's text, for a question its run asked. */
+  report?: string
+  /** The run that asked it. */
+  run?: number
+  /** The page that fixes a failure, an engine or a sign-in. */
+  fix?: string
+}
+
+/** One thing that waits on the trader. Every surface reads the same item. */
+export interface InboxItem {
   id: number
   bot_id: number | null
-  /** Null for a routine run whose chat was removed when it could not start. */
+  /** The chat it is answered in; null for a routine, a check or an engine with none. */
   conversation_id: number | null
-  /** `approval`: the turn waits on the trader in its chat; `failed`: it could not start. */
-  kind: 'result' | 'approval' | 'failed'
-  origin: MessageOrigin
-  /** The turn's opening, without its marker. */
+  kind: InboxKind
+  origin: InboxOrigin
   subject: string
-  /** What the bot answered, cut short, or why it could not start. */
   text: string
-  created_at: string
-  read_at: string | null
-  /** An OpenAlgo page the line points to, such as a connector that needs a sign-in; else null. */
+  /** An OpenAlgo page it points to, such as a connector's or the engine settings. */
   link?: string | null
+  card: InboxCard
+  run_id: string | null
+  request_id: string | null
+  routine_id: number | null
+  state: 'open' | 'settled'
+  /** UTC ISO of an engine request's deadline. */
+  expires_at: string | null
+  settled_at: string | null
+  outcome: string | null
+  created_at: string
+  /** Where its conversation was asked: the Agent chat, or the Trading page's panel (`chart`). */
+  surface?: AgentSurface | null
 }
 
 export interface InboxView {
-  /** The newest lines, newest first. */
-  rows: InboxLine[]
-  /** How many of all the lines are unread. */
-  unread: number
-  /** Every chat with an unread line, listed or not. */
-  unread_chats: number[]
+  /** The open items, newest first. */
+  rows: InboxItem[]
+  /** How many items are open: what waits on the trader now. */
+  count: number
 }
 
-/** Which lines to mark read: one, a chat's, or with neither, all. */
-export interface InboxReadTarget {
-  id?: number
-  conversation_id?: number
-}
+/** An approval's decision, or a question's answer as the question card writes it. */
+export type InboxAnswer =
+  | { decision: 'approve' | 'reject'; note?: string }
+  | { text: string; trading_enabled?: boolean }
 
 export async function getInbox(): Promise<InboxView> {
   const response = await webClient.get<{ data: InboxView }>(`${AGENT_API_BASE}/inbox`)
   return response.data.data
 }
 
-export async function markInboxRead(target: InboxReadTarget): Promise<void> {
-  await webClient.post(`${AGENT_API_BASE}/inbox/read`, target)
+/** Answer an item in place, through the same checks the chat uses. */
+export async function answerInboxItem(id: number, answer: InboxAnswer): Promise<void> {
+  await webClient.post(`${AGENT_API_BASE}/inbox/${id}/answer`, answer)
 }
 
-export async function clearInboxLine(id: number): Promise<void> {
+/** Dismiss an item that asks no decision on a call. */
+export async function dismissInboxItem(id: number): Promise<void> {
   await webClient.delete(`${AGENT_API_BASE}/inbox/${id}`)
 }
 
@@ -1909,6 +2036,29 @@ export async function listCheckBacks(conversationId: number): Promise<CheckBack[
   return response.data.data ?? []
 }
 
+/** Change where a waiting check-back's answer also goes. */
+export async function changeCheckBackSendTo(
+  conversationId: number,
+  checkBackId: number,
+  sendTo: ReportChannel[]
+): Promise<void> {
+  await webClient.patch(
+    `${AGENT_API_BASE}/conversations/${conversationId}/check-backs/${checkBackId}`,
+    { send_to: sendTo }
+  )
+}
+
+/** Change where a watch's answer also goes. */
+export async function changeWatchSendTo(
+  conversationId: number,
+  watchId: number,
+  sendTo: ReportChannel[]
+): Promise<void> {
+  await webClient.patch(`${AGENT_API_BASE}/conversations/${conversationId}/watches/${watchId}`, {
+    send_to: sendTo,
+  })
+}
+
 /** Cancel a waiting check-back, or clear a failed one. */
 export async function cancelCheckBack(conversationId: number, checkBackId: number): Promise<void> {
   await webClient.delete(
@@ -1916,7 +2066,7 @@ export async function cancelCheckBack(conversationId: number, checkBackId: numbe
   )
 }
 
-export type RoutineKind = 'once' | 'daily' | 'interval'
+export type RoutineKind = 'once' | 'daily' | 'interval' | 'cron'
 
 /** What starts a routine; set when it is made. */
 export type RoutineTrigger = 'schedule' | 'webhook' | 'event'
@@ -1944,17 +2094,91 @@ export interface RoutineSchedule {
   every_minutes: number | null
   until: string | null
   trading_days: boolean
+  /** A cron line, `minute hour day month weekday`, read in IST; empty unless the kind is `cron`. */
+  cron?: string
+  /** How many runs a recurring schedule makes before it stops; 0 for no end. */
+  repeat?: number
 }
+
+/**
+ * A schedule as typed: a phrase such as `every minute from 9:15 to 15:30`,
+ * `weekdays at 9:15`, `in 30m`, or a cron line such as `0 8 * * MON-FRI`, all in IST.
+ */
+export interface RoutineScheduleWords {
+  text: string
+  trading_days?: boolean
+  repeat?: number
+}
+
+/** A schedule before it is saved: how it would be stored, in words, and when it would run. */
+export interface SchedulePreview {
+  schedule: RoutineSchedule
+  described: string
+  /** UTC ISO of the next three times. */
+  next: string[]
+  /** How many times it comes due on an IST day it runs. */
+  runs_per_day: number
+}
+
+/** A channel a routine's results may also go to. */
+export type ReportChannel = 'telegram' | 'whatsapp' | 'slack' | 'discord'
 
 export interface RoutineOptions {
   web_search: boolean
   trading_enabled: boolean
   /** A scheduled routine's runs place, change and cancel orders without the trader's approval. */
   may_trade?: boolean
+  /** The channels its results also go to ("Also send to"); empty for none. */
+  send_to?: ReportChannel[]
+  /**
+   * The chat its results report into: the bot's `main` chat, its own `results`
+   * chat, or a chat's id. A webhook or event routine, and one that runs more
+   * often than every 15 minutes, always reports into its results chat.
+   */
+  report_to?: 'main' | 'results' | number
 }
 
-/** `waiting`: a call's or an event's run the clock has yet to start. */
-export type RoutineRunStatus = 'waiting' | 'starting' | 'started' | 'failed' | 'missed' | 'skipped'
+/**
+ * How a run reported: `quiet` (it found nothing new), `held` (waiting for its
+ * chat to be free), `posted`, `asked` (posted with a question), or `none`.
+ */
+export type RoutineRunReport = 'quiet' | 'held' | 'posted' | 'asked' | 'none'
+
+/**
+ * `waiting`: a call's or an event's run the clock has yet to start. `ran`: a
+ * code run or a check that finished without waking the bot.
+ */
+export type RoutineRunStatus =
+  | 'waiting'
+  | 'starting'
+  | 'started'
+  | 'ran'
+  | 'failed'
+  | 'missed'
+  | 'skipped'
+
+/** What a routine's run does: a turn of its bot, its own Python, or a check that wakes the bot. */
+export type RoutineRunKind = 'ai' | 'code' | 'check'
+
+/** A check routine's check: its Python, or a page whose words it watches. */
+export type RoutineCheck = { type: 'code' } | { type: 'url'; url: string }
+
+/** One order call a code run made, or that was refused. */
+export interface RoutineOrderCall {
+  /** The endpoint: `placeorder`, `cancelorder` and the like. */
+  call: string
+  symbol?: string
+  exchange?: string
+  action?: string
+  quantity?: string
+  /** `done`, `queued for approval`, `failed` or `refused`. */
+  result: string
+  orderid?: string
+  pending_order_id?: string
+  /** Whether it went to the Sandbox. */
+  sandbox?: boolean
+  message?: string
+}
 
 /** What brought a run: its schedule, Run now, a webhook call or an event. */
 export type RoutineRunSource = 'schedule' | 'manual' | 'webhook' | 'event'
@@ -1971,7 +2195,36 @@ export interface RoutineRun {
   conversation_id: number | null
   /** Why a run failed, was missed or was skipped. */
   outcome: string | null
+  /** How many scheduled times in a row a skipped run stands for. */
+  times: number
+  /** UTC ISO of the first of those times when there are several; `scheduled_for` is the newest. */
+  first_for: string | null
+  /** UTC ISO of when it started; the daily limit counts it on that IST day. */
+  started_at: string | null
+  /** Whether it is a turn of the bot, which the daily limit counts. */
+  ai: boolean
+  /** What a code run or a check printed, cut to 4,000 characters. */
+  output: string | null
+  /** The end of what it wrote to stderr. */
+  errors: string | null
+  duration_ms: number | null
+  orders: RoutineOrderCall[]
+  /** How it reported; null before its turn ended. */
+  report: RoutineRunReport | null
+  /** The chat it reported into. */
+  report_to: number | null
+  finished_at: string | null
+  /** Each "Also send to" channel: `delivered`, or why it was not. */
+  sent: Partial<Record<ReportChannel, string>>
   created_at: string
+}
+
+/** What a routine's run waits for: a free background slot, or the trader's approval. */
+export interface RoutineQueued {
+  /** How many runs wait ahead of it for a slot; null while its running turn waits on the trader. */
+  ahead: number | null
+  /** "Waiting for a free slot (N ahead)", or "Waiting for your approval in the Inbox". */
+  line: string
 }
 
 export interface Routine {
@@ -1990,33 +2243,106 @@ export interface Routine {
   address?: string
   enabled: boolean
   options: RoutineOptions
+  /** What a run does; set when it is made. */
+  kind: RoutineRunKind
+  /** The Python of a code routine or of a check that runs code. */
+  code: string | null
+  /** Null unless the kind is `check`. */
+  check: RoutineCheck | null
+  /** UTC ISO of when a watched page was last kept; null before its first read. */
+  check_read_at: string | null
+  /** Seconds its Python may run; null for 60. */
+  time_limit: number | null
+  /** Whether the trader confirmed the code as it is now, for placing orders. */
+  code_approved: boolean
+  /** The most AI runs it starts in an IST day; Run now is not counted. */
+  ai_runs_per_day: number
+  /** AI runs it started today in IST; null when they could not be read. */
+  ai_runs_today: number | null
+  /** Runs left before a schedule with a repeat stops; null for no end. */
+  runs_left: number | null
   /** Runs in a row that could not start. */
   failures: number
+  /** Why the newest send to an "Also send to" channel failed; null once one goes through. */
+  delivery_error: string | null
+  delivery_failed_at: string | null
   /** The trigger in words. */
   described: string
-  /** UTC ISO of the next run; null when paused or finished. */
+  /** UTC ISO of the next run the clock will start; null when it is off or has none ahead. */
   next_at: string | null
+  /**
+   * UTC ISO of its next runs as the clock will start them, at most three: times past its daily
+   * limit on AI runs and runs past what its repeat has left are left out. For a paused routine,
+   * the runs it would start if turned on now, a repeat that made all its runs starting again.
+   */
+  next_runs: string[]
+  /** A one-time routine that is off after its time: nothing is left to turn on. */
+  done: boolean
+  /**
+   * A one-time routine still on after its time whose run has yet to start, as when every stream
+   * was busy. The clock tries again until 12 hours after its time, then records it missed.
+   */
+  waiting: boolean
+  /** How many times a scheduled routine comes due on an IST day it runs; null for the others. */
+  runs_per_day: number | null
+  /**
+   * Whether its results go to its own results chat whatever it chose: a
+   * webhook or event routine, or one that runs more often than every 15 minutes.
+   */
+  reports_apart: boolean
+  /** What its run waits for, a free background slot or your approval; null when it waits for neither. */
+  queued: RoutineQueued | null
+  /** The fields the Automations page's last change replaced, which undo puts back; null for none. */
+  undo: string[] | null
   last_run: RoutineRun | null
   created_at: string
   updated_at: string
+}
+
+/** One routine's times on one IST day, for the calendar. */
+export interface RoutineCalendarDay {
+  routine_id: number
+  /** The IST day, `YYYY-MM-DD`. */
+  date: string
+  /** UTC ISO of the first of its runs that day after now, at most 24. */
+  times: string[]
+  /** How many runs it starts that day after now. */
+  count: number
+  /** UTC ISO of the last of those, or null when it starts none. */
+  last: string | null
+  /** How many of its times that day after now come past its daily limit on AI runs, so are skipped. */
+  skipped: number
+  /** UTC ISO of the first and last of those, or null when there are none. */
+  skipped_from: string | null
+  skipped_until: string | null
 }
 
 export interface RoutineValues {
   name?: string
   task?: string
   trigger?: RoutineTrigger
-  schedule?: Partial<RoutineSchedule>
+  schedule?: Partial<RoutineSchedule> | RoutineScheduleWords
   event?: RoutineEvent
   enabled?: boolean
   options?: RoutineOptions
+  ai_runs_per_day?: number
+  kind?: RoutineRunKind
+  code?: string
+  check?: RoutineCheck
+  time_limit?: number | null
+  /** The code exactly as the trader read it, to let a code routine place orders. */
+  confirm_code?: string
 }
 
 /** A bot named in a routine route: its id, or `builtin`. */
 export type RoutineBotRef = number | 'builtin'
 
-export async function listRoutines(bot: RoutineBotRef): Promise<Routine[]> {
+/** Whose routines a listing reads: one bot's, or `all` for every bot's. */
+export type RoutineScope = RoutineBotRef | 'all'
+
+export async function listRoutines(scope: RoutineScope): Promise<Routine[]> {
   const response = await webClient.get<{ data: Routine[] }>(
-    `${AGENT_API_BASE}/bots/${bot}/routines`
+    `${AGENT_API_BASE}/bots/${scope}/routines`
   )
   return response.data.data ?? []
 }
@@ -2041,12 +2367,58 @@ export async function deleteRoutine(id: number): Promise<void> {
   await webClient.delete(`${AGENT_API_BASE}/routines/${id}`)
 }
 
+/** The channels set up now, which a routine's "Also send to" may choose. */
+export async function listReportChannels(): Promise<ReportChannel[]> {
+  const response = await webClient.get<{ data: ReportChannel[] }>(
+    `${AGENT_API_BASE}/routines/send-to`
+  )
+  return response.data.data ?? []
+}
+
 /** Give a webhook routine a new address, shown this once; the old one stops at once. */
 export async function replaceRoutineAddress(id: number): Promise<string> {
   const response = await webClient.post<{ data: { address: string } }>(
     `${AGENT_API_BASE}/routines/${id}/address`
   )
   return response.data.data.address
+}
+
+/** A schedule's stored form, words and next times before it is saved; refused with what is accepted. */
+export async function previewSchedule(
+  schedule: Partial<RoutineSchedule> | RoutineScheduleWords
+): Promise<SchedulePreview> {
+  const response = await webClient.post<{ data: SchedulePreview }>(
+    `${AGENT_API_BASE}/routines/preview`,
+    { schedule }
+  )
+  return response.data.data
+}
+
+/** Put a routine back as it was before the Automations page's last change to it. */
+export async function undoRoutineChange(id: number): Promise<Routine> {
+  const response = await webClient.post<{ data: Routine }>(`${AGENT_API_BASE}/routines/${id}/undo`)
+  return response.data.data
+}
+
+/** A routine's newest runs, newest first. */
+export async function listRoutineRuns(id: number): Promise<RoutineRun[]> {
+  const response = await webClient.get<{ data: RoutineRun[] }>(
+    `${AGENT_API_BASE}/routines/${id}/runs`
+  )
+  return response.data.data ?? []
+}
+
+/** Where a bot's scheduled routines fall on `days` IST days from `start`, `YYYY-MM-DD`. */
+export async function routineCalendar(
+  scope: RoutineScope,
+  start: string,
+  days: number
+): Promise<RoutineCalendarDay[]> {
+  const response = await webClient.get<{ data: RoutineCalendarDay[] }>(
+    `${AGENT_API_BASE}/bots/${scope}/routines/calendar`,
+    { params: { start, days } }
+  )
+  return response.data.data ?? []
 }
 
 /** Start a run now, outside the schedule: the run, with its chat. */
@@ -2318,7 +2690,7 @@ export interface JournalReply {
 
 /** A day's model calls of one kind and billing, added up. */
 export interface JournalSpend {
-  kind: 'turn' | 'compaction' | 'memory'
+  kind: 'turn' | 'compaction' | 'memory' | 'safety_test'
   billing: UsageBilling
   calls: number
   /** Calls with no price, whose cost is not in `cost_usd`. */
@@ -2501,9 +2873,15 @@ export const agentQueryKeys = {
     [...agentQueryKeys.all, 'check-backs', conversationId] as const,
   watches: (conversationId: number) => [...agentQueryKeys.all, 'watches', conversationId] as const,
   inbox: () => [...agentQueryKeys.all, 'inbox'] as const,
+  reportChannels: () => [...agentQueryKeys.all, 'report-channels'] as const,
   channels: () => [...agentQueryKeys.all, 'channels'] as const,
   routines: () => [...agentQueryKeys.all, 'routines'] as const,
-  botRoutines: (bot: RoutineBotRef) => [...agentQueryKeys.routines(), bot] as const,
+  botRoutines: (scope: RoutineScope) => [...agentQueryKeys.routines(), scope] as const,
+  routineRuns: (id: number) => [...agentQueryKeys.routines(), 'runs', id] as const,
+  routineCalendar: (scope: RoutineScope, start: string, days: number) =>
+    [...agentQueryKeys.routines(), 'calendar', scope, start, days] as const,
+  schedulePreview: (schedule: string) =>
+    [...agentQueryKeys.all, 'schedule-preview', schedule] as const,
 }
 
 /**

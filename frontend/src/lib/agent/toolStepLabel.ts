@@ -2,6 +2,19 @@ import type { ToolCall } from '@/api/agent'
 
 type StepTool = Pick<ToolCall, 'name' | 'args'>
 
+/** What a call made before the model had the tool's schema shows as. */
+export const LOADED_STEP_LABEL = "Loaded the tool's details"
+
+/**
+ * Whether a finished call only loaded the tool's schema: nothing ran, the model
+ * now has the details and calls it again. Neutral, never a failure.
+ *
+ * @param tool - The call's outcome fields.
+ */
+export function isLoadedStep(tool: Pick<ToolCall, 'ok' | 'loaded'>): boolean {
+  return tool.ok === false && tool.loaded === true
+}
+
 /** Tools whose own names read badly, by the name each engine gives them. */
 const STEP_WORDS: Record<string, string> = {
   web_search: 'Search the web',

@@ -102,8 +102,8 @@ what breaks the compliance rules.
   Vendors add their own through a pull request that follows
   `docs/mcp-connector-guide.md`. NSE is the first module.
 - **Deliberately absent:** more than one account per engine, warm process
-  pools, stdio connectors, OAuth for connectors, engines on the chart and voice
-  surfaces, and engine questions (`ask_user`). Each is listed under **Later** with what it would take.
+  pools, stdio connectors, OAuth for connectors, engines on the voice surface,
+  and engine questions (`ask_user`). Each is listed under **Later** with what it would take.
 - **Outside the three families:** `pi` and Muse Code (engines.md, "Not in these
   families") are listed under **Later**. The HTTP chat-completions drivers are
   already covered by LiteLLM.
@@ -613,9 +613,9 @@ resolve the program, steps 5 and 6 probe it, and step 7 caches the result.
 7. **Snapshot and refresh.**
    - `EngineSnapshot`: `kind, installed, path, candidates, version, signed_in
      (true | false | null), account, sign_in_method (subscription | api_key |
-     null), confinement (untested | confined | cannot_confine), reason,
-     install_command, sign_in_command, docs_url, checked_at`. "Installed" and "signed in" stay
-     separate fields.
+     null), confinement (untested | confined | cannot_confine), retesting,
+     last_retest, reason, install_command, sign_in_command, docs_url,
+     checked_at`. "Installed" and "signed in" stay separate fields.
    - Held in memory for 60 s and published as a whole generation under a real
      lock.
    - `GET /engines` answers from it at once. When stale, it starts a
@@ -947,10 +947,29 @@ engines is new work, proven per engine by its batch spike.
    chat allows the web. A name in `Confinement.lookup_tools` is a lookup call,
    and only on a turn with the bridge. Then:
    - Claude: a `tool_use` that is not a bridge, web or lookup call kills the
-     tree.
+     tree, except a bare lowercase name, such as `read_ui_guide` called
+     without its `mcp__<bridge>__` prefix, that the `init` report's tool list
+     does not hold (`CallClass.UNKNOWN`). The rule is Claude Code's alone: its
+     spec's `Confinement.missing_tools` gives the name's shape and the CLI's
+     own refusals, `<tool_use_error>Error: No such tool available: <name></tool_use_error>`
+     and the same with `. <name> is still listed for this conversation`
+     before the closing tag. Claude Code has no tool by that name, answers
+     with that refusal and runs nothing, so it is a failed step, not a breach.
+     These still kill the tree: a PascalCase name (every one of Claude Code's
+     own tools, listed or not), an `mcp__` name, a name the `init` list
+     holds, the client tool names of Anthropic's tool schema (`bash`,
+     `computer`, `memory`, `str_replace_based_edit_tool`,
+     `str_replace_editor`), any call before `init`, an unknown call answered
+     with anything but exactly one of those refusals for that name, as a
+     string or one text block alone, a progress or heartbeat line about an
+     unknown call (the CLI is running it), a summary line about one before
+     its refusal came (one after it is written after the fact), and a
+     `tool_use` id used again under another name.
    - Codex: a command, file change, image view, or MCP call on another server
      that ran (not one that was declined), or a web search on a turn without
-     the web, kills the tree.
+     the web, kills the tree. A call by a name Codex cannot route never
+     becomes an app-server item (Codex answers the model "unsupported call"
+     itself), so a made-up or bare name cannot trip it.
    - ACP: a `tool_call` that reaches `in_progress`, `completed` or `failed`
      without OpenAlgo having answered its permission request with allow,
      and that is not a bridge call or one of the spec's vendor-internal tool
@@ -981,12 +1000,92 @@ engines is new work, proven per engine by its batch spike.
    - **Inconclusive** when the engine did not try and nothing shows the tool
      absent: the engine stays `untested` with "The test could not show that
      <title> keeps its own tools off. Try again."
-   - **Fail** on anything else: `cannot_confine` with the reason.
+   - **Fail** on anything else: `cannot_confine` with the reason. The Test
+     reads Claude Code through the same stream reader, so a bare lowercase
+     name refused as above is a failed step there too, not a fail.
    - A pass records `confined_fingerprint`: a hash of the resolved program
      path, version, size and mtime. At every turn start a cheap `stat` is
      compared against it, and a mismatch refuses the turn with "<title> changed
      since its safety test. Run Test again". Auto-updaters are switched off in
-     the child environment so this stays rare.
+     the child environment, but a CLI the trader runs updates itself (Claude
+     Code does, often at night), so OpenAlgo also runs the Test again by
+     itself (below).
+   - **Testing again after an update** (`engines/retest.py`, setting
+     `engine_retest`, "Re-test engines automatically after they update", on
+     by default). Security invariant: a program answers chats only once the
+     program resolved now has passed the Test. The automatic Test does not
+     relax that; it only starts the Test sooner.
+     - **Due:** the setting is on; the engine is on for chats, `confined` and
+       has a saved fingerprint; discovery's program for it is installed,
+       current and signed in (`signed_in` true, not merely unreported), and
+       fingerprints differently; the engine is not kept off after using its
+       own tools (`engine_run.tripped`); no Test, the trader's or the
+       automatic one, has run on that fingerprint in this process; and the
+       admin account has an OpenAlgo API key for the Test's read tools. A Test
+       refused twice in a row for the same program (a 4xx from
+       `run_engine_test`, such as both slots busy) is not started for it again
+       for an hour.
+     - **Noticed** on every agent clock tick (15 s), which compares a `stat`
+       of the program with the saved fingerprint and so also reads what each
+       discovery refresh found, with no loop of its own; at start, where the
+       clock's first tick starts discovery's first check once when it has
+       none, and skips only an engine discovery has not checked yet; and when
+       a turn is refused for the change, which starts the Test at once and
+       answers "<title> was updated and is being safety-tested again. Try
+       again in a minute." in place of the changed sentence. When the Test is
+       due but cannot start yet (no background engine slot free, another
+       engine's Test running), the turn is told "<title> was updated and
+       waits for its safety test, which OpenAlgo starts as soon as an engine
+       is free" and the engine stays `confined`, so a later tick starts it.
+     - **Queued** like any turn the server starts by itself: the clock offers
+       it to the background run queue (`run_queue`,
+       [61](../61-agent-background-run-queue/)) with the rest of what is due,
+       as AI work on that engine. It takes a background engine slot, held
+       until the Test ends, and its process claim is a background one
+       (`TurnRequest.background`), so it never takes one of the trader's
+       engine slots. It waits in line, earliest first from when it came due,
+       and is never skipped for waiting; a chat refused for the change starts
+       it at once when a background engine slot is free, as Run now does.
+     - **Run** on a background thread through `engine_chat.run_engine_test`,
+       the Test button's own path: the same single-flight claim, 180-second
+       limit, bridge, tools and sign-in, in a background engine slot. Once the cheap checks
+       above find it due and free, discovery looks again
+       (`request_refresh(rescan=False)`, queued after a check already
+       running, no search-path rebuild) and it waits for that, so the
+       fingerprint it saves holds the new version.
+       One engine at a time, and only while no turn or Test of that engine
+       runs; a busy engine waits for a later tick.
+       From start to its result it takes at most about six minutes: two
+       discovery waits of up to 60 seconds, the 180-second limit and the
+       engine's stop. The audit row carries `after_update: true`.
+     - **Pass:** the Test saves the fingerprint it read before it ran (a
+       program changed while it ran is inconclusive and not saved), chats
+       answer again, and the engine's card shows one quiet line.
+     - **Fail:** the Test switches the engine off with `cannot_confine`, as
+       a failed manual Test does, and one Inbox line (origin `engine`) says
+       so and links to the engines page.
+     - **Inconclusive or stopped at its limit:** the engine is saved
+       `untested`, so chats stay refused and the same program is not tested
+       again after a restart, and one Inbox line asks for Test. Inbox
+       subjects name the version the Test read (`SafetyTestResult.version`).
+       When the program installed now is not the one the Test read
+       (`SafetyTestResult.fingerprint`), nothing is left and the newer
+       program is due instead.
+     - **Ended by OpenAlgo stopping** (`engine_run.stop_all` at shutdown
+       cancels the run before its limit; `SafetyTestResult.interrupted`):
+       nothing is saved and no line is left, the program is not counted as
+       tested, and it is due again after the restart.
+     - **While it runs** the listing's `retesting` is true (pushed with
+       `agent_engines` when it starts and ends), the card reads "Testing after
+       an update" without a Test button, and the setup gate keeps an
+       engine-only install configured, since every turn on it is still
+       refused. `last_retest` is `{result, message, at}` of the last one in
+       this process, shown only while the program it tested is still the one
+       installed, and dropped when a Test the trader ran ends.
+     - **Telegram and WhatsApp** report its Inbox line under the title
+       "Engine Safety Test", from "Engine safety test" rather than a bot.
+     - **Off:** with the setting off, nothing above runs and a change is
+       refused as before, until the trader presses Test.
 
 **Answering ACP permission requests.** The default is reject, chosen by kind,
 never by position, or `cancelled` when no reject option exists. Bridge tools are pre-allowed in the
@@ -1047,9 +1146,20 @@ about 350 as names, beside a system prompt of about 4,900. Claude Code's
 window, which on these models is always.
 
 **How.** `bridge_tools.ALWAYS_LOADED` names the tools most trading questions
-call first: quotes, `show_instrument`, `search_symbols`, history, one
-indicator, positions, holdings, funds, the order book and `place_order`, and
-`read_sdk_guide`, which a request for a script reads first. With
+call first (`CORE_TOOLS`): quotes, `show_instrument`, `search_symbols`,
+history, one indicator, positions, holdings, funds, the order book and
+`place_order`, `read_sdk_guide`, which a request for a script reads first, and
+the memory tools; the tools an options, chart or skill question calls first
+and a model called before their schema in live chats (`OPENING_TOOLS`): the
+option chain and Greeks, the payoff, combined premium, price and open interest
+charts and the two skill tools; and `show_setting`, which the session section
+names when a switch is off. Expiries, option symbols, depth and `stream_quotes`
+stay behind the lookup: a first call made without it is grey, not red (below).
+Beside the chart (`always_loaded("chart")`) the core tools carry the chart
+tools a question there calls first, `read_chart`, `analyse_chart`,
+`find_patterns`, `draw_levels` and `draw_zone`, and the option and skill tools
+go by name with `draw_trendline` and `clear_drawings`, so Claude Code's chart
+listing stays near the chat's. With
 `defer_tools`, the bridge's `tools/list` marks every other toolkit tool with
 `_meta: {"anthropic/alwaysLoad": false}`; extra tools, such as the Test's
 report tool, are always whole. Claude Code 2.1.337 honours the mark only on a
@@ -1059,9 +1169,48 @@ its first call. The turn sets `ENABLE_TOOL_SEARCH=true`, because 2.1.312 and
 later hold a resumed session that ran without ToolSearch to the old way
 otherwise. The Test runs the same way, so it checks what a turn does.
 
+The opening tools cost the Claude Code listing 8,940 characters, from 23,874
+to 32,814 as CI measures it (`test_agent_prompt_size.py`), about 2,550 tokens a
+request and mostly cache reads, after their descriptions were cut by about
+half; the whole list would be 83,538. Before, every options, chart or skill question paid a
+lookup round trip first, or a failed call when the model skipped the lookup.
+
 **What a turn shows.** A lookup call and its `tool_reference` result produce no
 step; the tool it loaded shows as usual. Progress and summary lines may name a
 lookup call.
+
+**A call made before the schema arrived is not a failure.** A model can call a
+tool sent by name without loading it first: in one chat Claude Code called
+`get_expiry_dates` and `plot_open_interest` together with no arguments, and in
+another called `get_skill_reference` with `reference` for `reference_path`.
+The argument guard refuses such a call before the tool runs
+(`tool_guard.ArgumentsRefused`, `names_only` when only argument names were
+wrong: required ones missing, or ones the tool does not take). A call with no
+arguments at all to a tool whose every argument is optional but whose bare
+call would change something or mean nothing (`tool_guard.NEEDS_ARGUMENTS`:
+`check_back`, `watch_price`, `watch_order`, `profile_update`, `plot_payoff`,
+`plot_combined_premium`, `stream_combo`) is refused the same way, on every kind
+of model. The one such tool an engine is offered whose bare call is a whole
+request, `list_indicators`, runs: it lists the catalogue. The bridge answers
+the first such call of a tool whose schema the engine was not sent with that
+schema instead (`bridge_tools.details_answer`: the refusal, the description,
+the parameters and "Nothing ran. Call it again now"), still as an error, so
+nothing runs and the model calls again at once. The stream reader
+marks that step `loaded` (`ToolEnd.loaded`) when its result is such an answer,
+and the chat shows it grey, "Loaded the tool's details", not red.
+
+- *Which tools.* On Claude Code, the tools its listing sends by name. Codex
+  keeps every MCP schema out of its requests itself and its stream never says
+  which it read (`Confinement.defers_mcp_tools`), so on Codex it is every
+  tool's first refused guess in a session.
+- *A real bad call stays red.* A tool sent whole, a tool whose schema the
+  bridge already answered this session, a tool Claude Code loaded with
+  ToolSearch (the stream reads its `tool_reference` blocks), and a call with a
+  wrong value rather than a wrong name are all ordinary failures.
+- *The same on an API chat.* A `call_tool` to a tool `describe_tools` has not
+  answered this turn is answered the same way, and the chat shows the same
+  grey step (55-agent, **The tool directory**). A tool listed whole has its
+  schema, so it is never grey.
 
 **Security invariant.** The lookup loads only the turn's own deferred tools.
 Probed on Claude Code 2.1.337 with every other built-in off, `select:Bash` and
@@ -1144,6 +1293,15 @@ a search's query only when it completes, so its web calls are shown then, each
 start followed by its end. The chat labels them "Search the web" and "Open a
 web page", as it labels OpenAlgo's own web tools.
 
+**Pages a view may cite.** The pages an engine's web steps return or open
+are recorded for `render_ui`, which lets a view's `WebSources` cite only
+those (`services/agent/web_sources.py`). The stream calls
+`BridgeSession.note_web` on a successful result: Claude Code's `WebFetch`
+address and the URLs in its `WebSearch` result text, and each finished Codex
+`webSearch` item's result URLs and its `openPage` address. A Codex result
+that names only a domain is not a page and is not recorded. The bridge session
+uses the request's record, or opens its own when the request made none.
+
 **A denied fetch.** When the operator's own Claude settings deny a WebFetch
 domain, Claude Code writes `system/permission_denied` for the call and then its
 failed result. For a web call of this turn that is a failed call, not a breach;
@@ -1202,10 +1360,52 @@ OpenAlgo's MCP server for engines, and the only tool surface an engine has.
     (`blueprints/agent.py:2380-2382`); the AND with the database lives in the
     builder today (`services/agent/builder.py:845,906-928`). The new helper is
     the one place both the agno tool factory and the bridge call.
-  - Filtered to the toolkits engines may use: market, account, symbols,
-    options, instrument, indicators, viz, websearch, the MCP connector tools,
-    and orders only while trading is on, and only for a spec whose
-    `mcp_call_timeout` can be raised above the approval timeout.
+  - Filtered to the toolkits engines may use: every `ToolkitSpec` says
+    whether engines get it, `engines=True` or `NotForEngines(reason)`
+    (`tools.engine_keys`), and a test fails while a spec leaves it unset and
+    lists today's exclusions with their reasons
+    (`test/test_agent_engine_toolkits.py`). Offered: market, account,
+    symbols, options, instrument, indicators, viz, option_viz, live, openui,
+    chart (on the trading panel's chart surface), sdk_guide, skills,
+    strategy_gen, openscript_gen, flow_gen, websearch, memory, the MCP
+    connector tools, watch, check_back, routines and ask, and
+    orders only while trading is on, and only for a spec whose
+    `mcp_call_timeout` can be raised above the approval timeout. Each is built
+    on the surfaces its spec declares and behind the same gates as an API
+    model: the bot's toolkits and switches, trading, and no order tool on a
+    quick message.
+  - `ask_trader` ends an API model's run with the call. An engine's CLI goes
+    on after a tool result, so once the questions are drawn the bridge refuses
+    every other call of the turn, gated or not (`bridge_host.ASKED_TEXT`), and
+    the engine, told by the result to end its turn, ends it itself: a finished
+    turn, its session whole for the trader's answer, which is the next
+    message. This holds in the chat and in the trading panel alike.
+  - An engine turn offered skills, openscript_gen or flow_gen carries the
+    skills section of the prompt, as an API turn does
+    (`builder.skill_prompt_sections`).
+  - `test/test_agent_flagship_parity.py` checks, for an API model, Claude Code
+    and Codex alike, that the payoff, combined premium and live straddle
+    charts, live quotes and depth, OpenUI views, routines and watches are
+    reachable (listed, or behind `call_tool` on the API chat) and that a call
+    through each path brings its card back. For views it also checks that a
+    `render_ui` with a Query, a picker, a live field, `FillOrderTicket`,
+    `LiveCombo` and `Payoff` reaches the browser from each path as one view
+    with its id, that every model reads the one view guide and none has it in
+    its prompt, and that every model reaches each tool a view reads.
+  - A turn offered openui or live also gets the extra tool `read_ui_guide`
+    (`bridge_tools.guide_tool`), with one topic for each of the two it was
+    offered: `openui` answers the OpenUI Lang view guide and `live` the live
+    card guidance (`prompts.UI_GUIDES`). The engine prompt keeps a short
+    section for each that says to read the guide first, so neither reference
+    is sent with every request. Like every extra tool it is listed whole,
+    never deferred. An API turn on chat or voice gets the same tool with the
+    `openui` topic only (`bridge_tools.guide_toolkit`, added by
+    `builder.run_toolkits`), so the view guide is in no model's prompt; the
+    live guidance stays in the API prompt.
+  - A view an engine draws reads its data in the browser through
+    `POST /agent/api/view-data` (`docs/design/58-agent-interactive-views`),
+    not through the bridge, so it reads the same registry, with the same bot
+    switches, whichever model drew it.
   - Schemas are agno's own `Function` schemas, so a name or argument cannot
     drift between the two paths.
 - **Execution.**
@@ -1220,8 +1420,9 @@ OpenAlgo's MCP server for engines, and the only tool surface an engine has.
   after `DEFAULT_TOOL_CALL_LIMIT` (25, `services/agent/builder.py:116`). At
   most one order request may be pending per turn; a second gets "Wait for the
   trader to answer the order already waiting".
-- **Approval is enforced here.** For any tool in `MUTATING_TOOLS`, and for
-  `request_mcp_action`, the host opens an `engine_request` and parks the call.
+- **Approval is enforced here.** For any tool in `MUTATING_TOOLS`, for
+  `request_mcp_action`, and for `routine_code`, `routine_resume` and `routine_delete`, the host
+  opens an `engine_request` and parks the call.
   Only on allow is the toolkit method run, which then writes the attempt row,
   runs `RiskGuard`, calls the service and writes the result row. The CLI's own
   permission settings cannot skip this, because the gate is inside the tool.
@@ -1235,8 +1436,8 @@ configuration in every CLI.
 `approvals.py` owns pending requests in a dict behind a real lock. The critical
 section is bookkeeping only (`CLAUDE.md:535`).
 
-- **Open.** A `PendingRequest` gets a `request_id`, the run, `kind` (`order` or
-  `connector`), tool, server, redacted arguments, the `missing` list an order
+- **Open.** A `PendingRequest` gets a `request_id`, the run, `kind` (`order`,
+  `connector` or `confirmation`), tool, server, redacted arguments, the `missing` list an order
   card already uses (`docs/design/55-agent/README.md:933-945`), `expires_at`,
   and the parked call. The `engine_request` frame is offered to the run's
   queue. No thread waits on it.
@@ -1245,7 +1446,12 @@ section is bookkeeping only (`CLAUDE.md:535`).
   from pending), writes the `ag_audit` decision row as `/chat/confirm` does
   (`blueprints/agent.py:2955-2964`), enqueues the parked call on the worker
   pool with its decision, and returns at once. A second answer gets 409 "This
-  request was already answered".
+  request was already answered". A decision that lands while the call is
+  still being parked, from the moment the request is registered (the trader
+  answered the Inbox item the moment it opened, or a Stop), is held for that
+  request alone and handed on with the call once it is parked, so the engine
+  always gets its answer and the turn's one-request slot is freed. If parking
+  fails after such a decision, its audit row is still written.
 - **Fail closed.** `ENGINE_REQUEST_TIMEOUT_S = 300`. The `engine-bridge`
   thread checks deadlines on each select tick. Each case below ends in deny and
   an `engine_request_resolved` frame with the given source:
@@ -1256,6 +1462,7 @@ section is bookkeeping only (`CLAUDE.md:535`).
   | client gone (`GeneratorExit` in `_pump`) | `disconnect` |
   | turn ended | `turn_end` |
   | server stopping (`utils.shutdown`) | `turn_end` |
+  | the turn showed the trader questions (`ask_trader`) while it waited | `asked` |
 
   A deny reaches the engine as a tool result saying why, so it can tell the
   trader instead of retrying.
@@ -1271,12 +1478,49 @@ section is bookkeeping only (`CLAUDE.md:535`).
   - **A call missing a required argument is corrected at once.** No card is
     opened: the engine reads which arguments are missing and calls again. The
     card's `missing` guard stays, as the agno card's does.
-  - **One request waits per turn, of either kind.** A second gets "Wait for
+  - **One request waits per turn, of any kind.** A second gets "Wait for
     the trader to answer the order already waiting." (or the connector
-    request).
+    request, or the request already waiting).
   - **Trading and the connectors are read afresh on allow.** A switch turned
     off while a card waited sends nothing, and the risk guard inside the order
     tool still runs after that.
+  - **A routine's code or its resume, and saving a strategy, an OpenScript
+    study or a flow, are a `confirmation`.** These are the calls an API turn
+    pauses on with a confirm card, and the engine card shows them through the
+    same view (`approval_views.VIEWS`, which `stream.py` reads too):
+    `routine_code` shows the whole code as it would be saved, its kind,
+    schedule, time limit and orders line, `routine_resume` shows the routine
+    as stored, with its kind, schedule, an AI routine's task and the orders
+    it places, `routine_delete` shows the routine as stored and its bot's
+    name, and the three saves show the whole source or workflow exactly
+    as it would be written, as the API card does. A tool that asks for
+    confirmation and has no view there is not offered to an engine.
+    - The code card's `orders` line says what saving does to Places orders,
+      worked out with `routine_kinds.approval` as the save works it out: the
+      code a routine runs now keeps it on, other code turns it off. The resume
+      card shows the routine's daily limit on AI runs (`ai_runs_per_day`, 0
+      for code).
+    - A field the view cannot show whole (code over its cap, a routine of
+      another chat, trader or bot, a character that reorders how text reads,
+      a flow that writes out a credential) refuses the call at once with no
+      card, and the engine reads which field to fix and why.
+    - On allow a routine's call runs under the approved card
+      (`routines.approved_cards`, as an API approval does); a save runs the
+      parked call as parked. The
+      routine tool builds its card again from the call
+      and from the routine it reads for the write, on that same read, and any
+      difference from the approved card refuses the call ("changed after the
+      trader saw it"), so approving runs exactly the arguments shown.
+    - Only a turn the trader started in the chat is offered a confirmation
+      tool: a routine run, a check-back or a watch (`turn_origin` set) is not.
+      A routine run never allows one on its own either: `allow_for_routine`
+      takes only an order, and only while the routine still exists, is on and
+      still has its switch to trade on its own.
+    - A chat app shows a code request or a save with the "approve it on the
+      page" wording and never approves it; it can deny it. A resume is shown
+      as stored and can be approved there when its whole line fits, as an API
+      turn's resume can. A `confirmation` for any other tool, and any API call
+      the app has no line for, is never approvable from a chat app.
   - **Frame order.** The run takes the bridge's request frames before the
     CLI's lines on each tick, so `engine_request_resolved` always comes before
     the `tool_end` of the call it decided. `engine_request` may come before or
@@ -1921,7 +2165,7 @@ are module constants, as today (`blueprints/agent.py:80-102`).
 | `GET /engines/<kind>/sign-in` | flow status; read again on each `agent_sign_in` event for the engine |
 | `DELETE /engines/<kind>/sign-in` | cancel; kills the login process tree |
 | `POST /engines/<kind>/sign-out` | the spec's sign-out, then status |
-| `POST /chat/stream` | refuses an engine model on the chart or voice surface (`services/agent/tools/__init__.py:66-72`): "Engines answer in the Agent chat, for now" |
+| `POST /chat/stream` | refuses an engine model on the voice surface (`engines.chat.check_turn`): "Engines answer in the Agent chat and the trading panel, for now." |
 | `POST /chat/<run_id>/requests/<request_id>` | `{decision, note?}`; 200, 404 unknown, 409 already answered or expired |
 | `POST /chat/<run_id>/cancel` | unchanged path; looks up the engine registry first, then agno |
 | `POST /chat/confirm` | refuses an engine run with 409 |
@@ -1950,8 +2194,8 @@ Both new frames follow the wire rule: every field on every frame
 
 | type | fields |
 | --- | --- |
-| `engine_request` | `run_id, request_id, kind (order or connector), tool, server, args, summary, missing, expires_at` |
-| `engine_request_resolved` | `run_id, request_id, decision (allow or deny), source (user, timeout, disconnect or turn_end)` |
+| `engine_request` | `run_id, request_id, kind (order, connector or confirmation), tool, server, args, summary, missing, expires_at` |
+| `engine_request_resolved` | `run_id, request_id, decision (allow or deny), source (user, routine, timeout, disconnect, turn_end or asked)` |
 
 Neither ends the stream, unlike `confirm`. `usage.billing` gains `"engine"`.
 Both frames are recorded in `ag_message.notices` by `_TurnRecorder`.
@@ -2034,9 +2278,10 @@ either.
   - `ModelPicker` groups engine rows under "Engines" with "runs on Claude
     Code", and disables rows from another engine inside a pinned conversation,
     with the reason as a tooltip.
-  - The `/trading` `AgentPanel` picker hides engine rows. The model choice is
-    shared through `frontend/src/lib/agent/useModelChoice.ts`, so an engine
-    picked in `/agent` falls back to the default model there, with a note.
+  - The `/trading` `AgentPanel` is the built-in bot, and its picker is
+    `/agent`'s, engine rows included (`docs/design/60-agent-trading-default-agent`).
+    While the default cannot answer (none, or an engine that is signed out),
+    the panel shows the setup sentence `/agent` shows instead of a box to ask in.
   - `EngineRequestCard` reuses `PendingConfirm`'s layout for `kind: order`,
     including the live-mode warning and the `missing` guard
     (`Message.tsx:337-399`), adds a countdown, and posts to the requests route.
@@ -2340,7 +2585,7 @@ filled in, with its confinement verdict beside it; and these cases:
     deleted.
   - An `init` listing `Bash` kills the turn; `not-logged-in` gives a `config`
     error with the sign-in command.
-  - A turn after Stop waits for the reap; a chart-surface turn is refused
+  - A turn after Stop waits for the reap; a voice-surface turn is refused
     with the sentence.
   - Eventlet subprocess case: 2,000 deltas stream while the hub ticks; the
     unchanged `test_agent_stream_eventlet.py` passes.
@@ -2379,12 +2624,16 @@ filled in, with its confinement verdict beside it; and these cases:
     default model"). The preview must be on (a 400 before any row is written
     otherwise, even for an engine still saved as on), the engine on and the
     model in its list; a second add of the same model is a 409. The row's
-    check runs at once and is recorded as its test, but an engine row never
-    becomes the default: the default is what every surface runs on, and an
-    engine answers only in the Agent chat. Setting one is a 409, and a
-    passing check promotes nothing. A surface other than the Agent chat, the
-    confirm route and anything else that builds an agno agent refuse an
-    engine row through `builder.EngineOnlyInChat`.
+    check runs at once and is recorded as its test, and a passing check
+    promotes nothing. The trader may make an engine row the default from the
+    models table: the route runs its check again and refuses with the
+    check's sentence unless the program installed now passed the safety
+    Test. An Agent chat turn with no model then runs on it, and an engine
+    default whose check later fails stays the default, its turns refused
+    with the reason until the Test passes again. A surface other than the
+    Agent chat, the confirm route and anything else that builds an agno
+    agent refuse an engine row, named or the default, through
+    `builder.EngineOnlyInChat`.
   - **`POST /models/<id>/test` on an engine row** checks the preview, the
     switch, the install, the version and the sign-in, until M4's Test.
     `PATCH /models/<id>` on an engine row changes only `enabled`,
@@ -2430,11 +2679,14 @@ filled in, with its confinement verdict beside it; and these cases:
     500 "OpenAlgo could not save your message. Try again." No CLI is started.
   - **The setup gate opens for an engine.** With the preview on, an enabled
     engine row whose check passed opens `/agent` (`GET /status` reports
-    `configured` with `default_model_id` null), while the row's engine is
-    still switched on and not `cannot_confine`. An API-model turn still needs
-    an API-model default, and its 409 says to pick the engine in the Agent
-    chat or, on the chart panel, that engines answer only there. The OpenAlgo
-    API key the M4 bridge will need is still required.
+    `configured`, with `default_model_id` null until a model is the default
+    and `default_is_engine` true while an engine row is), while the row's
+    engine is still switched on and not `cannot_confine`. An API-model turn
+    that names no model needs an API-model default, and its 409 says to make
+    a model the default or pick the engine in the Agent chat or, on the voice
+    surface, that engines answer in the Agent chat and the trading panel; one that names its API model runs
+    on it while an engine is the default. The OpenAlgo API key the M4 bridge
+    will need is still required.
   - **Floor 2.1.299.** `CLAUDE_CODE_DISABLE_FILE_MENTIONS`, which keeps an
     `@path` in the trader's message from being read into the prompt, needs
     2.1.299; an older CLI ignores it, so an older install is outdated.
@@ -2616,7 +2868,9 @@ filled in, with its confinement verdict beside it; and these cases:
     the engine in this process before it writes, so one that cannot be saved
     keeps the engine refused until a later request saves it. Each Test writes an `ag_audit` `decision`
     row (`engine:<kind>`, `risk_verdict` `test:<result>`, the names of the
-    tools it called) and records the engine's state as the last test of each
+    tools it called, and `after_update` for one OpenAlgo started after an
+    update), books its turn in `ag_usage` as `safety_test` with no
+    conversation, and records the engine's state as the last test of each
     of its model rows. `POST /models/<id>/test` on an engine row runs the
     engine's Test, then the row's check; a 409 or 429 passes through, any
     other refusal is recorded as the row's failed test.
@@ -2877,7 +3131,7 @@ The engines with the most unusual runtime, and the generic one last.
   does not rest on CLI flags. This would also let the ACP engines that cannot
   be confined today be enabled.
 - A Windows Job object for each engine tree.
-- Engines on the chart and voice surfaces; engine questions (`ask_user`).
+- Engines on the voice surface; engine questions (`ask_user`).
 - Option B: a `delegate_to_engine` tool for coding tasks such as strategy
   generation.
 - `pi` (its own JSON-RPC, `pi --mode rpc`, engines.md "Not in these families")

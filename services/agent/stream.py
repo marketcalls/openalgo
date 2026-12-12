@@ -98,13 +98,14 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from services.agent import chatgpt_oauth, tool_directory
+from services.agent import approval_views, chatgpt_oauth, tool_directory
 from services.agent.turn_watch import TurnWatch
 from services.agent.catalog import estimate_cost, input_window
+from services.agent.engines.bridge_tools import is_details_answer
 from services.agent.error_messages import plan_error_sentence, trader_message
 from services.agent.frames import (
     Confirm,
@@ -125,6 +126,7 @@ from services.agent.frames import (
 )
 from services.agent.safety.audit import redact
 from services.agent.tools.mcp import MCP_ACTION_TOOL, approval_arguments
+from services.agent.tools.routines import approved_cards
 from utils import real_threading, runtime, stream_registry
 from utils.db_sessions import remove_all_scoped_sessions
 from utils.logging import get_logger
@@ -942,6 +944,7 @@ class EventTranslator:
                 ok=not failed,
                 result=redact(result),
                 duration=self._tool_duration(call_id, execution),
+                loaded=failed and is_details_answer(result),
             )
         ]
         if not failed:
@@ -1051,7 +1054,7 @@ class EventTranslator:
         one: the turn has not finished, it is waiting for a human.
         """
         self._paused = True
-        requirements = _requirement_payloads(event)
+        requirements = _requirement_payloads(event, self.conversation_id)
         run_id = self.run_id or str(getattr(event, "run_id", "") or "")
         # Stamps the spoken approval window. Best effort and never fatal: a run
         # that cannot be registered simply cannot be approved by voice, and the
@@ -1190,7 +1193,7 @@ def _apply_reported_cost(frames: list[Frame], metrics: Any) -> list[Frame]:
     return patched
 
 
-def _requirement_payloads(event: Any) -> list[dict[str, Any]]:
+def _requirement_payloads(event: Any, chat: object = None) -> list[dict[str, Any]]:
     """Describe what a paused run is waiting for, in wire-safe dicts.
 
     Agno gives the same information two ways: `requirements`, each wrapping one
@@ -1200,12 +1203,12 @@ def _requirement_payloads(event: Any) -> list[dict[str, Any]]:
 
     Args:
         event: The `RunPaused` event.
+        chat: The conversation the run belongs to; a routine's card shows only
+            a routine of its trader and bot.
 
     Returns:
         One dict per pending decision, with the tool name and the arguments the
-        operator is being asked to approve. Arguments are redacted, because
-        this is model-supplied text on its way to a browser, except for a
-        connector call, whose card shows exactly what would be sent.
+        operator is being asked to approve, as :func:`_display_args` draws them.
     """
     payloads: list[dict[str, Any]] = []
 
@@ -1213,7 +1216,9 @@ def _requirement_payloads(event: Any) -> list[dict[str, Any]]:
         execution = getattr(requirement, "tool_execution", None)
         if execution is None:
             continue
-        payloads.append(_requirement_payload(str(getattr(requirement, "id", "") or ""), execution))
+        payloads.append(
+            _requirement_payload(str(getattr(requirement, "id", "") or ""), execution, chat)
+        )
 
     if payloads:
         return payloads
@@ -1221,14 +1226,16 @@ def _requirement_payloads(event: Any) -> list[dict[str, Any]]:
     for execution in getattr(event, "tools", None) or ():
         if not getattr(execution, "is_paused", False):
             continue
-        payloads.append(_requirement_payload("", execution))
+        payloads.append(_requirement_payload("", execution, chat))
     return payloads
 
 
-def _requirement_payload(requirement_id: str, execution: Any) -> dict[str, Any]:
+def _requirement_payload(
+    requirement_id: str, execution: Any, chat: object = None
+) -> dict[str, Any]:
     """One pending decision for the confirm frame."""
     name = str(getattr(execution, "tool_name", "") or "")
-    args, unshown = _display_args(name, execution)
+    args, unshown = _display_args(name, execution, chat)
     missing = _missing_args(execution)
     return {
         "id": requirement_id,
@@ -1240,17 +1247,21 @@ def _requirement_payload(requirement_id: str, execution: Any) -> dict[str, Any]:
     }
 
 
-def _display_args(name: str, execution: Any) -> tuple[dict[str, Any], list[str]]:
+def _display_args(
+    name: str, execution: Any, chat: object = None
+) -> tuple[dict[str, Any], list[str]]:
     """A paused call's arguments for the card, and the fields that cannot be sent.
 
     A connector call (``request_mcp_action``) is shown exactly as it would be
-    sent, so the trader approves what leaves the machine; anything else is
-    redacted and bounded.
+    sent, so the trader approves what leaves the machine; any other through
+    the view an engine's card uses too (``approval_views``): a routine's code
+    and a save exactly as they would be written, a routine's resume with the
+    routine as stored, anything else redacted and bounded.
     """
     raw = getattr(execution, "tool_args", None)
     if name == MCP_ACTION_TOOL:
         return approval_arguments(raw)
-    return _safe_args(raw), []
+    return approval_views.shown(name, raw, chat)
 
 
 def _requirement_kind(execution: Any) -> str:
@@ -1769,6 +1780,7 @@ def stream_continue(
     user_id: str | None = None,
     model: str | None = None,
     tool_frames: Callable[[str, Any], Iterable[Frame]] | None = None,
+    shown_cards: Sequence[tuple[str, Mapping[str, Any]]] = (),
     **continue_kwargs: Any,
 ) -> Iterator[str]:
     """Resume a paused run once the operator has approved or rejected its tools.
@@ -1799,6 +1811,9 @@ def stream_continue(
         user_id: The owning user, forwarded to agno's session store.
         model: The resolved model id, used for pricing.
         tool_frames: Optional hook turning a tool's result into extra frames.
+        shown_cards: The ``(tool, card)`` of each approved call whose tool
+            checks its card (``routines.approved_cards``), as the trader was
+            shown it; the resumed run runs under them.
         **continue_kwargs: Anything else `agent.continue_run` accepts.
 
     Yields:
@@ -1829,17 +1844,29 @@ def stream_continue(
                 decisions=decisions or {},
                 note=note,
             )
-        return agent.continue_run(
-            run_id=run_id,
-            session_id=session_id,
-            user_id=user_id,
-            requirements=resolved,
-            stream=True,
-            stream_events=True,
-            **continue_kwargs,
+        return _under_cards(
+            shown_cards,
+            agent.continue_run(
+                run_id=run_id,
+                session_id=session_id,
+                user_id=user_id,
+                requirements=resolved,
+                stream=True,
+                stream_events=True,
+                **continue_kwargs,
+            ),
         )
 
     return _pump_agent(agent, _start, translator, label="continue")
+
+
+def _under_cards(
+    cards: Sequence[tuple[str, Mapping[str, Any]]], events: Iterable[Any]
+) -> Iterator[Any]:
+    """``events``, read under the approved ``cards``: agno 3.0.5 runs a confirmed
+    call on the thread that reads its continued run."""
+    with approved_cards(cards):
+        yield from events
 
 
 def stream_engine_turn(run: EngineRun) -> Generator[str, None, None]:

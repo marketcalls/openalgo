@@ -79,11 +79,12 @@ class TestListing:
 
         assert offered()[ASK_TOOL].stop_after_tool_call is True
 
-    def test_every_tool_the_chat_prompt_names_is_listed_whole(self, monkeypatch):
-        directed = offered(trading=True)
-        every = whole(monkeypatch, trading=True)
+    @pytest.mark.parametrize("surface", ["chat", "chart"])
+    def test_every_tool_the_prompt_names_is_listed_whole(self, monkeypatch, surface):
+        directed = offered(surface, trading=True)
+        every = whole(monkeypatch, surface, trading=True)
         text = "\n".join(
-            prompts.build_system_prompt(surface="chat", trading_enabled=t, analyzer_mode=a)
+            prompts.build_system_prompt(surface=surface, trading_enabled=t, analyzer_mode=a)
             for t, a in itertools.product((False, True), repeat=2)
         )
 
@@ -103,9 +104,16 @@ class TestListing:
         refused = call(directed, "place_order")
         assert refused.is_error and "no tool named place_order" in refused.text
 
-    def test_the_chart_surface_keeps_every_tool_listed(self, monkeypatch):
-        assert set(offered("chart")) == set(whole(monkeypatch, "chart"))
-        assert tool_directory.CALL_TOOL not in offered("chart")
+    def test_the_chart_surface_lists_its_chart_tools_whole_behind_the_directory(self):
+        chart = offered("chart")
+        drawing = {"read_chart", "draw_levels", "draw_zone", "draw_trendline", "clear_drawings"}
+
+        assert tool_directory.CALL_TOOL in chart
+        assert drawing <= set(chart)
+
+    def test_the_voice_surface_keeps_every_tool_listed(self, monkeypatch):
+        assert set(offered("voice")) == set(whole(monkeypatch, "voice"))
+        assert tool_directory.CALL_TOOL not in offered("voice")
 
 
 @pytest.mark.usefixtures("store")
@@ -149,8 +157,22 @@ class TestCalls:
         assert "depth_of" not in functions
         assert call(functions, "depth_of", {"symbol": "SBIN"}) == ToolOutcome("depth of SBIN")
 
-    def test_a_refused_argument_is_a_failed_call_that_says_to_go_through_call_tool(self):
+    def test_a_guess_before_the_schema_answers_the_schema_and_runs_nothing(self):
         outcome = call(offered(), "get_depth", {"symbl": "SBIN"})
+
+        answer = json.loads(outcome.text)
+        assert outcome.is_error
+        assert answer["tool_details_loaded"] == "get_depth"
+        assert "symbol" in json.dumps(answer["parameters"])
+        assert answer["next_step"].startswith("Nothing ran. Call call_tool again now")
+
+    def test_a_refused_argument_after_the_schema_is_a_failed_call_that_says_to_go_through_call_tool(
+        self,
+    ):
+        functions = offered()
+        call(functions, "get_depth", {"symbl": "SBIN"})
+
+        outcome = call(functions, "get_depth", {"symbl": "SBIN"})
 
         assert outcome.is_error
         assert outcome.text.endswith("get_depth is reached only through call_tool.")

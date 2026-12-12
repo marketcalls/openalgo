@@ -331,6 +331,10 @@ export interface OAuthClient {
   client_id: string
   client_name: string
   redirect_uris: string[]
+  /** The hosts the redirect URIs send the sign-in back to. */
+  redirect_hosts: string[]
+  /** Those hosts that are not a known AI app or the trader's own computer. */
+  unknown_redirect_hosts: string[]
   scopes_requested: string[]
   is_public: boolean
   approved: boolean
