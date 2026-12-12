@@ -737,11 +737,22 @@ def test_session_close_is_the_calendars_for_the_date():
     assert greeks_service.session_close("CDS", date(2026, 12, 29)) == _ist(29, 17, 0)
 
 
+def test_session_close_on_a_special_session_day_is_that_sessions():
+    """Muhurat trading on Sunday 8 November 2026 ran 14:20 to 15:30 on MCX."""
+    assert greeks_service.session_close("MCX", date(2026, 11, 8)) == _ist(8, 15, 30, month=11)
+
+
 def test_session_close_on_a_date_with_no_session_is_the_regular_close():
     sunday = date(2026, 12, 20)
 
     assert greeks_service.session_close("MCX", sunday) == _ist(20, 23, 55)
     assert greeks_service.session_close("NCDEX", sunday) is None
+
+
+def test_session_close_on_a_date_with_no_session_is_the_close_an_admin_set(summer_close):
+    sunday = date(2026, 7, 19)
+
+    assert greeks_service.session_close("MCX", sunday) == _ist(19, 23, 30, month=7)
 
 
 @pytest.mark.parametrize(
