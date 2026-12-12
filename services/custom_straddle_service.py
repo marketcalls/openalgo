@@ -24,6 +24,7 @@ from services.option_symbol_service import (
     find_atm_strike_from_actual,
     get_available_strikes,
     get_option_exchange,
+    no_underlying_future_message,
 )
 from services.quotes_service import get_quotes
 from services.straddle_chart_service import (
@@ -84,16 +85,16 @@ def get_custom_straddle_simulation(
             underlying_quote_symbol = _perp[0]["symbol"]
         elif exchange.upper() in NO_SPOT_EXCHANGES:
             # MCX and the currency segments have no tradable spot, so the
-            # near-month future is both the quote and the history reference.
-            _resolved = resolve_underlying_quote(base_symbol, exchange.upper())
+            # future this expiry's options are written on is both the quote
+            # and the history reference.
+            _resolved = resolve_underlying_quote(base_symbol, exchange.upper(), expiry=expiry_date)
             if _resolved is None:
                 return (
                     False,
                     {
                         "status": "error",
-                        "message": (
-                            f"No unexpired futures found for {base_symbol} on "
-                            f"{exchange.upper()}"
+                        "message": no_underlying_future_message(
+                            base_symbol, exchange, expiry_date
                         ),
                     },
                     404,
