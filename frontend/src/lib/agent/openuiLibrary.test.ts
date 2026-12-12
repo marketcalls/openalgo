@@ -14,6 +14,7 @@ import { resolve } from 'node:path'
 import { library as intelligentLibrary } from '@openuidev/intelligent-ui-library'
 import { generateSystemPrompt } from '@openuidev/react-lang'
 import { describe, expect, it } from 'vitest'
+import { ViewChart } from '@/components/agent/viz/ViewChart'
 import { agentViewLibrary } from '@/components/agent/viz/viewComponents'
 import {
   AGENT_UI_COMPONENTS_PATH,
@@ -25,6 +26,7 @@ import {
   renderAgentUiPromptFile,
 } from './openuiLibrary'
 import {
+  CHART,
   FORBIDDEN_GUIDE_TEXT,
   forbiddenGuideLines,
   MARKET_COMPONENTS,
@@ -73,7 +75,7 @@ describe('the library', () => {
     )
   })
 
-  it('renders each kept component with the renderer the library ships, Table through Indian grouping', () => {
+  it('renders each kept component with the renderer the library ships, Table through Indian grouping and Chart by OpenAlgo', () => {
     for (const [name, component] of Object.entries(intelligentLibrary.components)) {
       if (REMOVED_COMPONENTS.includes(name)) continue
       if (name === 'Table') {
@@ -81,8 +83,17 @@ describe('the library', () => {
         expect(agentViewLibrary.components[name].props).toBe(component.props)
         continue
       }
+      if (name === CHART) {
+        expect(agentViewLibrary.components[name].component).toBe(ViewChart)
+        continue
+      }
       expect(agentViewLibrary.components[name].component).toBe(component.component)
     }
+  })
+
+  it("keeps the library Chart's arguments in their places and adds labels last", () => {
+    const base = Object.keys(intelligentLibrary.components[CHART].props.shape)
+    expect(Object.keys(agentViewLibrary.components[CHART].props.shape)).toEqual([...base, 'labels'])
   })
 
   it('has one custom action, and it only fills the order form', () => {

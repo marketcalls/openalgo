@@ -31,6 +31,16 @@ export const viewTokens = {
   radiusXl: 'var(--openui-intelligent-radius-xl, 14px)',
 } as const
 
+/** The library's six chart colours (intelligentChart1 to 6) with its defaults, in series order. */
+export const CHART_COLOURS: readonly string[] = [
+  '#0285ff',
+  '#00a67d',
+  '#8b5cf6',
+  '#f4a340',
+  '#e46d91',
+  '#4b9ca6',
+].map((hex, index) => `var(--openui-intelligent-chart-${index + 1}, ${hex})`)
+
 const shades = (family: string, steps: number[], value: string) =>
   Object.fromEntries(steps.map((step) => [`--color-${family}-${step}`, value]))
 

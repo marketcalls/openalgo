@@ -100,7 +100,8 @@ export function quoteTick(exchange: string | null | undefined): number | undefin
 
 const SIGNIFICANT_DIGITS = 4
 
-function writtenDecimals(n: number): number {
+/** The decimals a number is written with: 0.0025 has 4, 1.5e-7 has 8, 120 none. */
+export function writtenDecimals(n: number): number {
   const [mantissa, exponent] = Math.abs(n).toString().split('e')
   const fraction = mantissa.split('.')[1]?.length ?? 0
   return Math.max(0, fraction - Number(exponent ?? 0))
@@ -185,6 +186,45 @@ export function formatDateTimeIst(moment: Date | number): string {
   const ist = new Date(ms + IST_OFFSET_MS)
   const day = `${pad2(ist.getUTCDate())} ${MONTHS[ist.getUTCMonth()]} ${ist.getUTCFullYear()}`
   return `${day}, ${pad2(ist.getUTCHours())}:${pad2(ist.getUTCMinutes())}`
+}
+
+/**
+ * How a chart names a moment on the Indian clock: `clock` 10:15, `day` 07 Dec,
+ * `month` Dec 26, `date` 07 Dec 2026.
+ */
+export type IstLabelStyle = 'clock' | 'day' | 'month' | 'date'
+
+export function formatIstLabel(ms: number, style: IstLabelStyle): string {
+  if (!Number.isFinite(ms)) return ''
+  const ist = new Date(ms + IST_OFFSET_MS)
+  const month = MONTHS[ist.getUTCMonth()]
+  const day = `${pad2(ist.getUTCDate())} ${month}`
+  if (style === 'clock') return `${pad2(ist.getUTCHours())}:${pad2(ist.getUTCMinutes())}`
+  if (style === 'month') return `${month} ${String(ist.getUTCFullYear()).slice(-2)}`
+  if (style === 'date') return `${day} ${ist.getUTCFullYear()}`
+  return day
+}
+
+/** The epoch milliseconds of a wall-clock time on the Indian clock. */
+export function istWallClockMs(
+  year: number,
+  month: number,
+  day: number,
+  hours = 0,
+  minutes = 0,
+  seconds = 0
+): number {
+  return Date.UTC(year, month - 1, day, hours, minutes, seconds) - IST_OFFSET_MS
+}
+
+/** The IST calendar day of a moment, as a whole number of days since 1970. */
+export function istDayNumber(ms: number): number {
+  return Math.floor((ms + IST_OFFSET_MS) / 86_400_000)
+}
+
+/** The year of a moment on the Indian clock. */
+export function istYear(ms: number): number {
+  return new Date(ms + IST_OFFSET_MS).getUTCFullYear()
 }
 
 /**

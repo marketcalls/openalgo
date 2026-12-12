@@ -293,8 +293,22 @@ fix, live in [docs/releases](releases/).
   not 2.12).
 - **Several cards in one answer**, each kept in the order it was drawn.
 - **OpenUI's own design.** Cards are drawn with OpenUI's Intelligent UI
-  library: its charts, tables, inputs, drawings and animations as OpenUI ships
-  them. The market cards inside take the same colours.
+  library: its tables, inputs, drawings and animations as OpenUI ships them,
+  and its charts in its colours. The market cards inside take the same
+  colours.
+- **Charts that read right.** A card's chart names times on the Indian clock
+  (10:15 within a day, 15 Sep across days, and with the year once the dates
+  cross into a new one) instead of raw numbers, and shows only the date
+  labels that fit whole. A column of numbers is read as time only when its
+  name says so, so market caps stay rupees. Line and area charts fit their
+  data instead of starting at 0, while bars keep their zero line. Axes read
+  80,000, 40L and 1.5Cr, never 80K, and small prices keep the decimals that
+  tell their ticks apart; the hover shows a value as precisely as it is
+  written. Donut and pie slices are filled with their colour, and past six
+  slices the smallest fold into Other. The legend names each series in
+  words, or as the card names it, and a chart of one series has none. While
+  a picker reads again, its chart stays in place, dimmed, until the new
+  figures arrive.
 - **Readable in dark mode.** Cards follow OpenAlgo's light or dark theme,
   switch the moment you toggle it, and are dark in the analyzer. Text,
   figures, labels and chart axes now use the dark theme's light text instead
@@ -413,11 +427,10 @@ fix, live in [docs/releases](releases/).
   then it answers again. Your chats, chat apps and routines are never moved to
   another model without you. Testing an API model never takes the default
   from an engine; only choosing Default does.
-- **The chart assistant and voice still need an API model.** With an engine as
-  the default, the chart panel says so unless you picked an API model in the
-  Agent chat. "Notice lasting facts in chats" skips while an engine is the
-  default, as it does with no API model as the default. A chat on an API model
-  still answers on it, and approving an order it is waiting on still works.
+- **Voice still needs an API model.** "Notice lasting facts in chats" skips
+  while an engine is the default, as it does with no API model as the
+  default. A chat on an API model still answers on it, and approving an order
+  it is waiting on still works. Agent settings says so under the models.
 - **The model you last picked** in the Agent chat now decides only while no
   model, API or engine, is the default.
 
