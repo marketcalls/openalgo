@@ -421,7 +421,8 @@ def test_a_panel_chat_is_answered_on_the_chart_however_it_is_stored(client: Any)
     row = agent_db.get_conversation(_panel_chat(), USER)
 
     assert row is not None
-    assert (row.surface, row.opened_on) == ("chat", agent_db.OPENED_ON_TRADING)
+    stored = agent_db.conversation_to_dict(row)
+    assert (stored["surface"], stored["opened_on"]) == ("chat", agent_db.OPENED_ON_TRADING)
     assert agent_db.answered_surface(row) == "chart"
 
 
@@ -443,7 +444,9 @@ def test_no_routine_reports_into_a_panel_chat(client: Any) -> None:
         routines.check_report_chat({"report_to": panel}, USER, None, {})
     to = reports.target({"user_id": USER, "routine": routine})
     assert to is not None and to != panel
-    assert agent_db.answered_surface(agent_db.get_conversation(to, USER)) == "chat"
+    reported_into = agent_db.get_conversation(to, USER)
+    assert reported_into is not None
+    assert agent_db.answered_surface(reported_into) == "chat"
 
 
 @pytest.mark.parametrize("kind", ["main", "results", "run"])
