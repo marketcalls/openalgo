@@ -20,7 +20,10 @@ Everything else passes through untouched: a ``RetryAgentRun`` or
 raised by some model deep inside a tool body, which is a defect to see in the
 log rather than a correction to hand the model.
 
-It runs on the agent's run thread, so it does no I/O and takes no lock. It does
+:func:`asking_guard` sits inside it and refuses a call that changes something
+when the same model message also calls ``ask_trader``.
+
+Both run on the agent's run thread, so it does no I/O and takes no lock. It does
 not see a paused confirmation: agno decides to pause before the tool executes,
 so an approved call reaches this hook on resume like any other.
 """
@@ -29,7 +32,7 @@ from __future__ import annotations
 
 import importlib
 import inspect
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from functools import lru_cache
 from typing import Any
 
@@ -210,3 +213,63 @@ def argument_guard(
         )
         raise RetryAgentRun(message) from None
     return mask(result) if isinstance(result, str) else result
+
+
+ASKED_ALONGSIDE = (
+    "You asked the trader in the same message, so {name} was not run: their answer may "
+    "change it. End your turn now; act on their answer when it arrives as their next message."
+)
+
+
+def _asks_beside(function_name: str, messages: Sequence[Any]) -> bool:
+    """Whether the newest model message that calls tools calls ``function_name`` and ``ask_trader``."""
+    from services.agent.tools.ask import ASK_TOOL
+
+    for message in reversed(messages):
+        calls = getattr(message, "tool_calls", None)
+        if getattr(message, "role", None) != "assistant" or not calls:
+            continue
+        names = {
+            str((call.get("function") or {}).get("name") or "")
+            for call in calls
+            if isinstance(call, Mapping)
+        }
+        return function_name in names and ASK_TOOL in names
+    return False
+
+
+def _changes_something(function_name: str, toolkits: Sequence[Any]) -> bool:
+    """Whether a tool changes state: every such tool asks for confirmation (``tools.base``)."""
+    return any(
+        function_name in (getattr(toolkit, "requires_confirmation_tools", None) or ())
+        for toolkit in toolkits
+    )
+
+
+def asking_guard(
+    function_name: str,
+    function_call: Callable[..., Any],
+    arguments: dict[str, Any],
+    run_context: Any = None,
+) -> Any:
+    """Refuse a call that changes something when its message also asks the trader.
+
+    The trader's answer may change what should be done, so an order, a save or
+    a routine change sent beside ``ask_trader`` is not run; reads are. A
+    confirmed call reaches this hook only once approved, and is refused then.
+
+    Args:
+        function_name: The tool's registered name.
+        function_call: The next link in agno's chain, ending at the tool.
+        arguments: The arguments the model supplied.
+        run_context: agno's run context, whose ``messages`` are the run's own.
+
+    Returns:
+        The refusal for the model, or whatever the tool returned.
+    """
+    messages = getattr(run_context, "messages", None) or ()
+    toolkits = getattr(run_context, "tools", None) or ()
+    if _changes_something(function_name, toolkits) and _asks_beside(function_name, messages):
+        logger.info("Agent tool %s was refused: its message also asked the trader", function_name)
+        return ASKED_ALONGSIDE.format(name=function_name[:80])
+    return function_call(**arguments)

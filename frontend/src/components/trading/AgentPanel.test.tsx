@@ -12,6 +12,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ChatMessage, ConversationDetail, InboxItem, InboxView } from '@/api/agent'
 import type { EngineSnapshot } from '@/api/agentEngines'
 import type { ChartContext } from '@/lib/trading/chartContract'
 import { claudeSnapshot, listing } from '@/test/engineFixtures'
@@ -58,6 +59,13 @@ const listed: Array<Record<string, unknown>> = []
 /** The engines the instance lists. */
 let engines: EngineSnapshot[] = []
 
+/** A panel conversation the server has stored, when a test sets one, and what waits on the trader. */
+let stored: ConversationDetail | null = null
+let inboxView: InboxView = { rows: [], count: 0 }
+
+/** A conversation id the server no longer has. */
+const GONE = 99
+
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   getStatus: async () => ({
@@ -78,7 +86,21 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     listed.push(params)
     return recentChats
   },
-  getConversation: async (id: number) => ({
+  getConversation: async (id: number) => {
+    if (id === GONE) throw new Error('Conversation not found')
+    if (stored !== null) {
+      if (stored.conversation.id !== id) throw new Error('Conversation not found')
+      return stored
+    }
+    return levelsChat(id)
+  },
+  getInbox: async () => inboxView,
+  listCheckBacks: async () => [],
+  listWatches: async () => [],
+}))
+
+function levelsChat(id: number) {
+  return {
     conversation: { ...chat(id, 'Levels on RELIANCE'), model_id: 2 },
     messages: [
       { id: 11, role: 'user', content: 'draw the levels', created_at: '2026-12-11T09:00:00Z' },
@@ -89,10 +111,8 @@ vi.mock('@/api/agent', async (importOriginal) => ({
         created_at: '2026-12-11T09:00:05Z',
       },
     ],
-  }),
-  listCheckBacks: async () => [],
-  listWatches: async () => [],
-}))
+  }
+}
 
 vi.mock('@/api/agentEngines', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agentEngines')>()),
@@ -179,6 +199,8 @@ beforeEach(() => {
   recentChats = []
   listed.length = 0
   engines = []
+  stored = null
+  inboxView = { rows: [], count: 0 }
   localStorage.clear()
   sessionStorage.clear()
 })
@@ -629,5 +651,145 @@ describe('AgentPanel model choice', () => {
 
     await waitFor(() => expect(streams).toHaveLength(1))
     expect(streams[0].body.model_id).toBe(2)
+  })
+})
+
+function row(id: number, role: ChatMessage['role'], content: string, notices: unknown[] = []) {
+  return {
+    id,
+    conversation_id: 41,
+    role,
+    content,
+    tools: [],
+    notices,
+    created_at: '2026-12-11T04:00:00+00:00',
+  } as unknown as ChatMessage
+}
+
+const PAUSED = {
+  type: 'confirm',
+  run_id: 'run-1',
+  session_id: 'session-1',
+  requirements: [
+    {
+      id: 'req-1',
+      tool_call_id: 'call-1',
+      tool_name: 'place_order',
+      args: { symbol: 'SBIN', exchange: 'NSE', action: 'BUY', quantity: 1 },
+      missing: [],
+    },
+  ],
+}
+
+const WAITING = {
+  id: 5,
+  conversation_id: 41,
+  kind: 'approval',
+  run_id: 'run-1',
+  card: { source: 'api' },
+} as unknown as InboxItem
+
+function panelConversation(messages: ChatMessage[], openRequests: InboxItem[]) {
+  return {
+    conversation: { id: 41, surface: 'chat', opened_on: 'trading', running: false },
+    messages,
+    openRequests,
+  } as unknown as ConversationDetail
+}
+
+describe("AgentPanel and the Inbox's items", () => {
+  it("opens the conversation the Inbox's link names, its approval still waiting", async () => {
+    tradingOn = true
+    stored = panelConversation(
+      [row(1, 'user', 'Buy one SBIN'), row(2, 'assistant', '', [PAUSED])],
+      [WAITING]
+    )
+    const opened = vi.fn()
+
+    wrap(
+      <AgentPanel
+        getChartContext={() => context()}
+        onChartCommand={vi.fn()}
+        openConversation={41}
+        onOpened={opened}
+      />
+    )
+
+    expect(await screen.findByText('Buy one SBIN')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled()
+    await waitFor(() => expect(opened).toHaveBeenCalledTimes(1))
+  })
+
+  it("opens the Inbox's conversation rather than the one the panel had open", async () => {
+    sessionStorage.setItem('oa-trading-agent-chat', '7')
+    stored = panelConversation([row(1, 'user', 'Buy one SBIN')], [])
+
+    wrap(
+      <AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} openConversation={41} />
+    )
+
+    expect(await screen.findByText('Buy one SBIN')).toBeInTheDocument()
+    expect(screen.queryByText('draw the levels')).not.toBeInTheDocument()
+  })
+
+  it('shows the answer once the approval is answered in the Inbox', async () => {
+    tradingOn = true
+    stored = panelConversation(
+      [row(1, 'user', 'Buy one SBIN'), row(2, 'assistant', '', [PAUSED])],
+      [WAITING]
+    )
+    inboxView = { rows: [WAITING], count: 1 }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <AgentPanel
+          getChartContext={() => context()}
+          onChartCommand={vi.fn()}
+          openConversation={41}
+        />
+      </QueryClientProvider>
+    )
+    expect(await screen.findByRole('button', { name: 'Approve' })).toBeEnabled()
+    await waitFor(() => expect(client.getQueryData(['agent', 'inbox'])).toEqual(inboxView))
+
+    stored = panelConversation(
+      [
+        row(1, 'user', 'Buy one SBIN'),
+        row(2, 'assistant', '', [PAUSED]),
+        row(3, 'assistant', 'Placed order SB-1.'),
+      ],
+      []
+    )
+    inboxView = { rows: [], count: 0 }
+    await client.invalidateQueries({ queryKey: ['agent', 'inbox'] })
+
+    expect(await screen.findByText('Placed order SB-1.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
+  })
+
+  it('links to the Inbox with how many items wait on the trader', async () => {
+    inboxView = { rows: [WAITING, { ...WAITING, id: 6 }], count: 2 }
+
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+
+    const link = await screen.findByRole('link', { name: 'Inbox, 2 waiting on you' })
+    expect(link).toHaveAttribute('href', '/agent/inbox')
+    expect(link).toHaveTextContent('2')
+  })
+
+  it('says so when the conversation the link names is gone', async () => {
+    const opened = vi.fn()
+
+    wrap(
+      <AgentPanel
+        getChartContext={() => context()}
+        onChartCommand={vi.fn()}
+        openConversation={GONE}
+        onOpened={opened}
+      />
+    )
+
+    expect(await screen.findByText(/Could not open that conversation/)).toBeInTheDocument()
+    expect(opened).toHaveBeenCalledTimes(1)
   })
 })

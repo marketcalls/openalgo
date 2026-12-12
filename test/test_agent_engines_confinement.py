@@ -39,6 +39,7 @@ from agent_engines_harness import (
 import blueprints.agent as agent_routes
 from database import agent_db, agent_engines_db
 from limiter import limiter
+from services.agent import inbox
 from services.agent import settings as agent_settings
 from services.agent import stream as agent_stream
 from services.agent.engines import bridge_host, confinement, discovery, procs
@@ -1495,12 +1496,23 @@ def _ask_in_thread(app, model_id) -> tuple[threading.Thread, dict[str, Any]]:
 
 
 def _waiting_request(thread: threading.Thread, outcome: dict[str, Any], timeout: float = 30.0):
-    """The one request waiting on the trader, or a failure that says where the turn stopped."""
+    """The one request waiting on the trader, once its card is shown; or a failure that says
+    where the turn stopped.
+
+    A request is pending a moment before its Inbox item opens, and an approval
+    without one is refused, so this waits for the item as the trader would.
+    """
     from services.agent.engines import approvals
 
-    wait_until(lambda: approvals.pending() or not thread.is_alive(), timeout)
+    def shown() -> bool:
+        return any(
+            agent_db.inbox_item_of(request.user_id, request_id=request.request_id) is not None
+            for request in approvals.pending()
+        )
+
+    wait_until(lambda: shown() or not thread.is_alive(), timeout)
     pending = approvals.pending()
-    if pending:
+    if pending and shown():
         (request,) = pending
         return request
     if not thread.is_alive():
@@ -1525,6 +1537,40 @@ class TestEngineRequests:
     @pytest.fixture(autouse=True)
     def order_call(self, engines):
         set_knobs(engines.home, "claude", turn="bridge-call", tool="place_order", args=ORDER)
+
+    def test_a_request_is_answered_only_once_its_card_is_shown(
+        self, app, client, engines, ready, orders, monkeypatch
+    ):
+        from services.agent.engines import approvals
+
+        opened = inbox.engine_request_opened
+        release = threading.Event()
+
+        def opened_late(request):
+            release.wait(30)
+            return opened(request)
+
+        monkeypatch.setattr(inbox, "engine_request_opened", opened_late)
+        thread, outcome = _ask_in_thread(app, ready["id"])
+        found: list[Any] = []
+        finder = threading.Thread(
+            target=lambda: found.append(_waiting_request(thread, outcome)), daemon=True
+        )
+        try:
+            assert wait_until(lambda: bool(approvals.pending()), 30)
+            finder.start()
+            finder.join(0.5)
+            assert found == []
+        finally:
+            release.set()
+        finder.join(30)
+        (request,) = found
+        status, body = _answer(client, request, "allow")
+        thread.join(60)
+
+        assert (status, body["decision"]) == (200, "allow")
+        assert outcome["status"] == 200
+        assert len(orders.placed) == 1
 
     def test_an_approved_order_streams_its_card_then_its_result(
         self, app, client, engines, ready, orders
@@ -1558,7 +1604,7 @@ class TestEngineRequests:
         assert row["actor"] == USER
 
         status, body = _answer(client, request, "deny")
-        assert status == 409 and body["message"] == "This request was already answered"
+        assert (status, body["message"]) == (409, "Approved.")
 
         conversation_id = frames[0]["conversation_id"]
         stored = agent_db.list_messages(conversation_id)[-1]

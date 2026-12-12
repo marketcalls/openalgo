@@ -22,17 +22,18 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertCircle, ExternalLink, History, SquarePen } from 'lucide-react'
+import { AlertCircle, ExternalLink, History, Inbox as InboxIcon, SquarePen } from 'lucide-react'
 import {
   type RefObject,
   useCallback,
   useEffect,
+  useEffectEvent,
   useInsertionEffect,
   useMemo,
   useRef,
   useState,
 } from 'react'
-import { useNavigate } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import {
   agentErrorMessage,
   agentQueryKeys,
@@ -67,8 +68,10 @@ import { useCheckBacks } from '@/lib/agent/checkBacks'
 import { prefillComposer } from '@/lib/agent/composer'
 import { conversationPin, useEngineSetupReason } from '@/lib/agent/engines'
 import { hydrateMessages } from '@/lib/agent/hydrate'
+import { INBOX_PATH, inboxLabel, useInbox } from '@/lib/agent/inbox'
 import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
 import { formatRelative } from '@/lib/agent/relativeTime'
+import { useAnsweredElsewhere } from '@/lib/agent/storedThread'
 import type { AgentChartCommand } from '@/lib/agent/stream'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
 import { useLastPick } from '@/lib/agent/useModelChoice'
@@ -114,6 +117,8 @@ const RECENT_CHATS: ListConversationsParams = {
   opened_on: 'trading',
   limit: 20,
 }
+
+const OPEN_FAILED = 'Could not open that conversation. It may have been deleted.'
 
 /** The chat open in the panel, so closing and reopening the panel comes back to it. */
 const OPEN_CHAT_KEY = 'oa-trading-agent-chat'
@@ -233,6 +238,7 @@ function PanelHeader({
   botName,
   running,
   blocked,
+  waiting,
   conversationId,
   canStartChat,
   onOpen,
@@ -241,6 +247,7 @@ function PanelHeader({
   botName: string
   running: boolean
   blocked: boolean
+  waiting: number
   conversationId: number | null
   canStartChat: boolean
   onOpen: (id: number) => void
@@ -256,6 +263,21 @@ function PanelHeader({
         className="shrink-0"
       />
       <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{botName}</span>
+      <Button
+        asChild
+        variant="ghost"
+        size="sm"
+        className="h-8 shrink-0 gap-1 px-2 text-muted-foreground hover:text-foreground"
+      >
+        <Link to={INBOX_PATH} aria-label={inboxLabel(waiting)} title="Inbox">
+          <InboxIcon className="h-4 w-4" aria-hidden />
+          {waiting > 0 ? (
+            <span className="rounded-full bg-primary px-1.5 text-[11px] font-medium text-primary-foreground">
+              {waiting}
+            </span>
+          ) : null}
+        </Link>
+      </Button>
       {!blocked && (
         <RecentChats
           conversationId={conversationId}
@@ -368,14 +390,24 @@ export interface AgentPanelProps {
    * this surface has a chart to photograph.
    */
   onCaptureChart?: () => Promise<File | null>
+  /** A stored conversation of this panel to open, as the Inbox's link asks; then `onOpened`. */
+  openConversation?: number | null
+  onOpened?: () => void
 }
 
-export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: AgentPanelProps) {
+export function AgentPanel({
+  getChartContext,
+  onChartCommand,
+  onCaptureChart,
+  openConversation = null,
+  onOpened,
+}: AgentPanelProps) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { configured, loading } = useAgentConfigured()
   const engineReason = useEngineSetupReason(!loading && !configured)
   const threadRef = useRef<HTMLDivElement>(null)
+  const waiting = useInbox().view.count
 
   const botListing = useQuery({
     queryKey: agentQueryKeys.bots(),
@@ -493,7 +525,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
       if (await rejoin()) return
       const detail = await getConversation(id).catch(() => null)
       if (detail && conversationIdRef.current === id) {
-        setConversation(id, hydrateMessages(detail.messages))
+        setConversation(id, hydrateMessages(detail.messages, detail.openRequests))
       }
     },
     [rejoin, setConversation]
@@ -508,7 +540,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
       setOpenError(null)
       setChatModel(conversation.model_id ?? null)
       setFollowsLastPick(false)
-      setConversation(id, hydrateMessages(detail.messages))
+      setConversation(id, hydrateMessages(detail.messages, detail.openRequests))
       if (conversation.running) void followAnswer(id)
     },
     [followAnswer, setConversation, setThreadEngine]
@@ -516,18 +548,18 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
 
   const openToken = useRef(0)
   const openChat = useCallback(
-    (id: number, { quiet = false }: { quiet?: boolean } = {}) => {
+    (id: number, { quiet = false }: { quiet?: boolean } = {}): Promise<void> => {
       openToken.current += 1
       const token = openToken.current
-      void getConversation(id)
+      return getConversation(id)
         .then((detail) => {
           if (openToken.current !== token) return
           showChat(id, detail)
         })
-        .catch((cause) => {
+        .catch(() => {
           if (openToken.current !== token) return
           writeOpenChat(null)
-          if (!quiet) setOpenError(agentErrorMessage(cause, 'Could not open that chat'))
+          if (!quiet) setOpenError(OPEN_FAILED)
         })
     },
     [showChat]
@@ -537,9 +569,19 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
   useEffect(() => {
     if (restored.current) return
     restored.current = true
+    if (openConversation !== null) return
     const id = readOpenChat()
-    if (id !== null) openChat(id, { quiet: true })
-  }, [openChat])
+    if (id !== null) void openChat(id, { quiet: true })
+  }, [openChat, openConversation])
+
+  const openAsked = useEffectEvent((id: number) => {
+    void openChat(id).finally(() => onOpened?.())
+  })
+  useEffect(() => {
+    if (openConversation !== null) openAsked(openConversation)
+  }, [openConversation])
+
+  useAnsweredElsewhere({ conversationId, messages, running, reopen: showChat })
 
   const moveModel = useMutation({
     mutationFn: ({ id, next }: { id: number; next: number | null }) =>
@@ -579,6 +621,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
         botName={botName}
         running={running}
         blocked={blocked}
+        waiting={waiting}
         conversationId={conversationId}
         canStartChat={messages.length > 0 || conversationId !== null}
         onOpen={openChat}

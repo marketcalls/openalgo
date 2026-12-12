@@ -50,9 +50,8 @@ The agent panel beside the chart on `/trading` is a second, smaller agent:
    toolkit on it, the chart surface keeps the core tools and the chart tools
    whole and sends the rest by name behind the tool directory, as the chat
    does, instead of every schema on every turn.
-8. **Ask follows the chat for each model kind.** `ask_trader` reaches the
-   chart surface for API models now, and for engines once engines gain their
-   ask step, exactly as on the chat.
+8. **Ask works as on the chat.** `ask_trader` reaches the chart surface for
+   API models and engines alike, with the same card and the same end of turn.
 
 ## Data and migration
 
@@ -75,6 +74,9 @@ A panel turn that opens a conversation writes `surface = 'chat'` and
 `opened_on = 'trading'` through `agent_db.create_conversation`, the one place
 a conversation is created. `GET /api/conversations` takes `opened_on=trading`
 for the panel's list.
+An Inbox item of such a chat says it is answered on the chart
+(`agent_db.answered_on`), so the Inbox's link opens it in the panel, which
+takes it as `openConversation`.
 
 ## Security
 

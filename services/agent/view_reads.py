@@ -217,10 +217,12 @@ def _run(context: ToolContext, view: View, args: dict[str, Any]) -> Any:
     from services.agent import tools as agent_tools
     from services.agent import viz_sink
     from services.agent.engines import bridge_tools
+    from services.agent.tools import snapshot_cards
 
     assert view.toolkit is not None and view.tool is not None
     sink = viz_sink.new_sink()
-    per_read = replace(context, extras={**context.extras, viz_sink.SINK_KEY: sink})
+    extras = {key: value for key, value in context.extras.items() if key != snapshot_cards.KEY}
+    per_read = replace(context, extras={**extras, viz_sink.SINK_KEY: sink})
     toolkits = agent_tools.build_toolkits(per_read, only={view.toolkit})
     function = toolkits[0].get_functions().get(view.tool) if toolkits else None
     if function is None:

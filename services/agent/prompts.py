@@ -66,6 +66,7 @@ __all__ = [
     "CHART_CONTEXT_TOOL",
     "CHART_SURFACE_SECTION",
     "CHAT_SURFACE_SECTION",
+    "DATA_CARDS_SECTION",
     "DATA_NOT_INSTRUCTIONS",
     "ENGINE_CHART_SURFACE_SECTION",
     "ENGINE_CHAT_SURFACE_SECTION",
@@ -816,8 +817,8 @@ Four renderers, chosen by what the data is. Pick by domain, not by preference.
   instrument card: last price and the move, the day's range and volume, an
   intraday chart, the 52 week high and low, the order book, and the operator's
   own position in that instrument. Reach for it instead of answering with a
-  bare number in prose, and instead of get_quote, which is for when you need
-  the number to reason with rather than to show.
+  bare number in prose, and instead of get_quote, whose card is the bare
+  quote.
 - **A question about price over time gets the candle tool.** plot_price_chart
   draws candles, OHLC and price with indicators. Anything about a trend, a
   level, a pattern or a named date range is this one.
@@ -849,6 +850,21 @@ of them fits, write the numbers as a markdown table and say so.
 A chart tool answers you with one line, not the series. That is deliberate.
 Describe what the chart shows; do not list the bars, do not repeat them as a
 table underneath, and do not fetch the same range again to read them.
+""",
+)
+
+DATA_CARDS_SECTION = PromptSection(
+    key="data_cards",
+    title="A DATA TOOL'S CARD",
+    order=55,
+    toolkits=frozenset({"market", "account"}),
+    body="""
+get_quote, get_quotes, get_funds, get_positions, get_holdings, get_orderbook and
+the depth tool draw a card of what they read above your answer, get_history a
+chart of its candles, and their answer then ends by saying so. A card already
+shows its figures: never retype a card's numbers as a markdown table. Summarise
+or interpret them instead. Pass display false when you read the figures only to
+reason with, such as a price before an order, and no card is drawn.
 """,
 )
 
@@ -994,6 +1010,7 @@ BASE_SECTIONS: tuple[PromptSection, ...] = (
     OPENALGO_SDK_SECTION,
     CODE_OUTPUT_SECTION,
     VISUALIZATION_SECTION,
+    DATA_CARDS_SECTION,
     LIVE_SECTION,
     ANSWER_STYLE_SECTION,
 )
@@ -1544,6 +1561,7 @@ ENGINE_EXCLUDED_KEYS: frozenset[str] = frozenset(
         TOOL_USE_SECTION.key,
         INDICATORS_SECTION.key,
         VISUALIZATION_SECTION.key,
+        DATA_CARDS_SECTION.key,
         LIVE_SECTION.key,
         OPENUI_LANG_SECTION.key,
     }

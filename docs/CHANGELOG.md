@@ -34,6 +34,139 @@ fix, live in [docs/releases](releases/).
   `migrate_all.py`) adds `ag_conversation.opened_on` and moves the panel's
   past chats to the bot. `--revert` moves them back.
 
+### Agent: routines, check-backs and watches wait their turn, and never crowd out your chats
+
+- **A few at a time.** Runs the agent starts on its own (routines, check-backs,
+  fired watches, webhook and event runs, an engine's safety test after an
+  update) now take turns: at most 2 AI runs at once, 1 per engine, and 2
+  routines running their code. Twenty routines due at 09:20 start a few
+  seconds apart as runs finish, earliest first, instead of all at once, so
+  OpenAlgo never starts an unbounded number of threads or processes for them.
+- **A check runs once.** A check routine that finds something while every AI
+  slot is busy keeps what it found and wakes the bot with it when a slot
+  frees, instead of running its check again on every tick.
+- **Your chats come first.** A routine never takes the place of your own chat,
+  on an API model or an engine: chats keep their own slots and never wait
+  behind routines, and the safety test OpenAlgo runs after an engine updates
+  never takes one of your engine slots.
+- **You can see the wait.** A routine waiting for a slot shows "Waiting for a
+  free slot (N ahead)" on its Automations card and in the list, All bots
+  included, and the count goes down as runs ahead of it start. A run that
+  waits 10 minutes, or until its routine's next time, is skipped with "it
+  waited too long behind other runs" rather than run late on old prices. Run
+  now starts at once when a slot is free and says so when none is.
+- **A run waiting for your approval says so.** An engine run that asks you to
+  approve an order keeps its place while it waits, up to the request's 5
+  minutes, and its card says "Waiting for your approval in the Inbox".
+  Routines on the same engine wait behind it.
+- **Nothing is lost on a restart.** Waiting runs stay due in the database and
+  each runs once after OpenAlgo starts again. The admin system report
+  (`/admin/api/system`) counts the background runs running and waiting.
+
+### Agent: the Inbox shows only what needs you, and routine results report into the bot's chat
+
+- **The Inbox is what waits on you.** An order or a call to approve, a save or
+  a routine's code to confirm, a connector action, a bot's question, a sign-in
+  a run waits on, a routine that could not run, and an engine its safety test
+  switched off. Nothing else lands there: what a routine, a watch or a
+  check-back found goes to the bot's chat.
+- **Answer it right there.** Approve or Reject with an optional note, pick an
+  answer to a question or write your own, or dismiss a failure once fixed. The
+  next item opens after each answer. The Inbox goes through the same checks as
+  the chat, so it refuses exactly what the chat would refuse, and an item
+  answered in the chat, on Telegram or WhatsApp, or settled by a routine
+  disappears from the Inbox by itself.
+- **One count that means "needs you now".** The Inbox count is what waits on
+  you, browser notifications fire only for those items, and the phone alerts
+  group "Bot reports" is now "Needs you". A routine that keeps failing tells
+  you once per streak, saying what to fix.
+- **After a restart.** An approval that was waiting when OpenAlgo stopped is
+  closed with "It expired when OpenAlgo restarted, so nothing was done. Ask the
+  bot again." rather than left looking answerable. Questions and failures stay.
+- **Routine results in the bot's chat.** Each run reports its answer once, as
+  a normal bot message with the routine's name, the time in IST and "See run"
+  to open the run itself. A webhook or event routine, or one that runs more
+  often than every 15 minutes, reports into its own "Results" chat. A report
+  never interrupts a reply being written: it waits and is written right after,
+  in order, and survives a restart.
+- **Quiet runs stay quiet.** A run whose last line is NOTHING NEW posts
+  nothing and notifies nobody; its card says "Checked, nothing new". A run
+  whose last line is NEEDS INPUT asks you a question you can answer from the
+  Inbox or the chat, and the bot reads your answer with the report.
+- **Also send to.** Each routine chooses Telegram, WhatsApp, Slack or Discord
+  for its results, among the channels you have set up. Routines get the
+  channels the old Bot reports group reached. Keys and tokens are masked
+  before anything leaves OpenAlgo, and a failed send shows on the routine's
+  card with the reason without counting as a failed run. A stopped Telegram or
+  WhatsApp bot sends nothing and the run says so, one slow channel never
+  delays another, and a report that asks you something can be answered from
+  Telegram or WhatsApp with your next message there, in a chat with that
+  routine's bot. If the app that was to carry the question is stopped, your
+  other apps are pinged instead.
+- **Price alerts reach your phone.** A watch also sends its answer to the
+  chat apps you talk to its bot from, and a check-back or watch set from
+  Telegram or WhatsApp answers there too. Change where one goes from the menu
+  on its line above the chat box, or ask the bot.
+- **A run that asks you waits for you.** A routine run that asks a question
+  or waits for an approval reports once, after your answer, and an order the
+  bot sends in the same message as a question waits for your answer instead of
+  being placed. A routine that trades on its own stops approving its orders
+  the moment you delete it, pause it or turn its switch off, even mid-run, and
+  an answer from the Inbox trades only when the turn that asked did.
+- **Run history on the routine card.** Each run shows whether it reported,
+  found nothing new or could not be sent, with See run.
+- **Every bot's automations in one place.** Automations in the sidebar opens
+  All bots, each bot's automations under its name. Pick one bot from the list
+  to see only its own, and a bot with none says which bots have some. Each row
+  has a menu to run it now, pause or resume it, edit it, or delete it after
+  you confirm.
+- **Any bot can tidy your routines.** Ask any bot in a chat to list your
+  routines: it shows every bot's, saying whose each is, and it can pause or
+  resume any of them. A delete, from any bot, waits for you to approve a card
+  showing the routine and its bot, since it cannot be undone. Only a
+  routine's own bot can make or change it, and a routine that trades on its
+  own is resumed only on the Automations page or in a chat with its own bot.
+- **The Trading page's panel too.** Orders, confirmations and questions from
+  the assistant beside the chart wait in the same Inbox. Open one there to go
+  straight to that conversation in the panel; an answer in either place clears
+  it in the other, and the reply goes on even with the panel closed. Routine
+  results never go to the panel. The panel's Inbox button shows how many items
+  wait on you and opens the Inbox.
+- **An Inbox that is hard to misclick.** A double-click answers once, even
+  the one that opens an item from the list, focus moves to the next item after
+  an answer, and an order, a routine's code or a connector call reads exactly
+  as it does in the chat. A routine that could not run opens its own card. Try
+  again appears only under the bot's reply to your last message, and a retry
+  never removes a report, even one that arrived after the page loaded.
+- **Engines ask too.** Claude Code and Codex can ask you questions with the
+  same card as an API model. The engine ends its turn on the question, nothing
+  else it tries in that turn runs, and your answer arrives as your next message
+  in the same session. An engine's request answered the instant it appears in
+  the Inbox no longer leaves its turn hanging.
+
+### Development: gthread problems are caught before CI
+
+- **The gthread gates run on what you change.** The check-then-act and sleep
+  gates ran only in CI, and every finding failed two jobs. They now run on the
+  changed Python files in about a second through `scripts/lint_changed.py`, a
+  pre-commit hook and `scripts/gthread_gates.py`, and a failure says why, how
+  to fix it, and the line to add if the site is safe as written. A reviewed
+  entry that no longer matches any code fails too; two such entries are
+  removed. In CI a finding fails `gthread-gates` and, in a changed file,
+  `backend-lint-changed`; no test job depends on the reviewed lists any more.
+- **The platform tests can be run locally as CI runs them.**
+  `scripts/gthread_portable.py` runs the `gthread-platforms` jobs' own test list
+  and options, whole or one part, on Windows, macOS or Linux.
+- **Flaky platform tests wait on conditions.** Tests that failed on slow
+  macOS and Windows runners now assert how a wait ended instead of how long it
+  took, take version answers instead of racing a timeout, wait for their own
+  threads before the next test starts, and keep a sign-in clear of the daily
+  rollover. Agno telemetry is off for the test session.
+- **A `gthread` skill for server code.** `.claude/skills/gthread/` holds the
+  rules, which shared helper fits which shape, each gate shape with real
+  findings, how to write tests that pass on every runner, and every past
+  gthread CI failure grouped by cause.
+
 ### Agent: interactive views on real data and live ticks
 
 - **Cards read real data.** A card the bot draws in the chat now reads its
@@ -74,6 +207,39 @@ fix, live in [docs/releases](releases/).
   crores (12,34,567.80), in rupees, and compact amounts read 12.3L and 1.2Cr.
   A column of prices keeps one number of decimals, at least two (3,071.20
   beside 2,921.75), percentages two, and quantities none.
+- **Data tools draw their own card.** Ask for a quote, several quotes, the
+  depth, your funds, positions, holdings or orders, and the answer shows a
+  card of them: a quote card, a watchlist with day range bars and trend lines,
+  a depth ladder, or the book. A price history is drawn as a chart. Each card
+  shows once per answer, the bot no longer retypes its numbers as a table, and
+  the quote, watchlist and depth cards have a Go live button. Works on MCX
+  contracts such as CRUDEOIL, GOLDM, SILVERM and NATURALGAS too.
+- **"Quote of CRUDEOIL" reads the near month.** A bare underlying on MCX,
+  NFO, BFO or CDS is read as its nearest unexpired future, and the card and
+  the answer say so ("CRUDEOIL, near month: CRUDEOIL19DEC26FUT"), so it is
+  never taken for a spot price. The instrument card and the indicator tools
+  read it the same way. On its expiry day the contract says "expires today"
+  until that exchange's close, and the next contract is read once the close
+  has passed (a market calendar that cannot be read keeps the expiring
+  contract); the day is India's, whatever the computer's time zone. When the instruments
+  are not downloaded yet, the answer says so and how to load them, instead
+  of calling the name unknown.
+- **At most four charts an answer.** A scan that reads many symbols draws
+  four price charts, live as after a reload, and says the rest are left out,
+  on Claude Code and Codex as on the API models.
+- **Tables that read like cards.** A table in an answer right-aligns its
+  figures, colours a change column green and red by sign (a stop loss or a
+  maximum loss is a level, not a move, and stays uncoloured), lists the pages
+  the answer linked as its sources, and has Copy and CSV buttons. A cell that
+  a spreadsheet would run as a formula, even behind leading spaces, is
+  exported as text. On a phone its
+  rows stack into labelled blocks instead of scrolling sideways.
+- **Chart prices grouped.** A price chart's axis, last-price tag and footer
+  read 24,191.00 and 24,020.50, and the first date on the time axis is no
+  longer cut at the edge. A price under one keeps its figures: 0.1475 on a
+  currency option, 0.00001234 on a coin. A chart reads the instrument's own
+  tick, and a coin with none keeps the decimals it trades at (XRPUSD 2.1234,
+  not 2.12).
 - **Several cards in one answer**, each kept in the order it was drawn.
 - **OpenUI's own design.** Cards are drawn with OpenUI's Intelligent UI
   library: its charts, tables, inputs, drawings and animations as OpenUI ships
@@ -99,29 +265,6 @@ fix, live in [docs/releases](releases/).
 - OpenUI is upgraded to react-lang 1.3 and the Intelligent UI library 0.0.6,
   with its install telemetry turned off; react-ui and react-headless are
   removed.
-
-### Development: gthread problems are caught before CI
-
-- **The gthread gates run on what you change.** The check-then-act and sleep
-  gates ran only in CI, and every finding failed two jobs. They now run on the
-  changed Python files in about a second through `scripts/lint_changed.py`, a
-  pre-commit hook and `scripts/gthread_gates.py`, and a failure says why, how
-  to fix it, and the line to add if the site is safe as written. A reviewed
-  entry that no longer matches any code fails too; two such entries are
-  removed. Only the `gthread-gates` job scans the whole tree, so one finding
-  fails one job.
-- **The platform tests can be run locally as CI runs them.**
-  `scripts/gthread_portable.py` runs the `gthread-platforms` jobs' own test list
-  and options, whole or one part, on Windows, macOS or Linux.
-- **Flaky platform tests wait on conditions.** Tests that failed on slow
-  macOS and Windows runners now assert how a wait ended instead of how long it
-  took, take version answers instead of racing a timeout, wait for their own
-  threads before the next test starts, and keep a sign-in clear of the daily
-  rollover. Agno telemetry is off for the test session.
-- **A `gthread` skill for server code.** `.claude/skills/gthread/` holds the
-  rules, which shared helper fits which shape, each gate shape with real
-  findings, how to write tests that pass on every runner, and every past
-  gthread CI failure grouped by cause.
 
 ### Agent: Claude Code and Codex draw payoffs, stream live quotes, build cards, set up routines and save strategies
 

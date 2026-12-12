@@ -1012,19 +1012,28 @@ engines is new work, proven per engine by its batch spike.
        a turn is refused for the change, which starts the Test at once and
        answers "<title> was updated and is being safety-tested again. Try
        again in a minute." in place of the changed sentence. When the Test is
-       due but cannot start yet (no engine slot free, another engine's Test
-       running), the turn is told "<title> was updated and waits for its
-       safety test, which OpenAlgo starts as soon as an engine is free" and
-       the engine stays `confined`, so the next tick starts it.
+       due but cannot start yet (no background engine slot free, another
+       engine's Test running), the turn is told "<title> was updated and
+       waits for its safety test, which OpenAlgo starts as soon as an engine
+       is free" and the engine stays `confined`, so a later tick starts it.
+     - **Queued** like any turn the server starts by itself: the clock offers
+       it to the background run queue (`run_queue`,
+       [61](../61-agent-background-run-queue/)) with the rest of what is due,
+       as AI work on that engine. It takes a background engine slot, held
+       until the Test ends, and its process claim is a background one
+       (`TurnRequest.background`), so it never takes one of the trader's
+       engine slots. It waits in line, earliest first from when it came due,
+       and is never skipped for waiting; a chat refused for the change starts
+       it at once when a background engine slot is free, as Run now does.
      - **Run** on a background thread through `engine_chat.run_engine_test`,
-       the Test button's own path: the same single-flight claim, engine slot,
-       180-second limit, bridge, tools and sign-in. Once the cheap checks
+       the Test button's own path: the same single-flight claim, 180-second
+       limit, bridge, tools and sign-in, in a background engine slot. Once the cheap checks
        above find it due and free, discovery looks again
        (`request_refresh(rescan=False)`, queued after a check already
        running, no search-path rebuild) and it waits for that, so the
        fingerprint it saves holds the new version.
        One engine at a time, and only while no turn or Test of that engine
-       runs and an engine slot is free; a busy engine waits for a later tick.
+       runs; a busy engine waits for a later tick.
        From start to its result it takes at most about six minutes: two
        discovery waits of up to 60 seconds, the 180-second limit and the
        engine's stop. The audit row carries `after_update: true`.
@@ -1286,16 +1295,20 @@ OpenAlgo's MCP server for engines, and the only tool surface an engine has.
     lists today's exclusions with their reasons
     (`test/test_agent_engine_toolkits.py`). Offered: market, account,
     symbols, options, instrument, indicators, viz, option_viz, live, openui,
-    chart (on the trading panel's chart surface), sdk_guide, skills, strategy_gen, openscript_gen, flow_gen, websearch,
-    memory, the MCP connector tools, watch, check_back and routines, and
+    chart (on the trading panel's chart surface), sdk_guide, skills,
+    strategy_gen, openscript_gen, flow_gen, websearch, memory, the MCP
+    connector tools, watch, check_back, routines and ask, and
     orders only while trading is on, and only for a spec whose
     `mcp_call_timeout` can be raised above the approval timeout. Each is built
     on the surfaces its spec declares and behind the same gates as an API
     model: the bot's toolkits and switches, trading, and no order tool on a
     quick message.
-  - Not offered: ask, since `ask_trader` ends the turn
-    with the call and the bridge has no step yet that ends an engine's turn
-    there, so the engine would answer before the trader picks.
+  - `ask_trader` ends an API model's run with the call. An engine's CLI goes
+    on after a tool result, so once the questions are drawn the bridge refuses
+    every other call of the turn, gated or not (`bridge_host.ASKED_TEXT`), and
+    the engine, told by the result to end its turn, ends it itself: a finished
+    turn, its session whole for the trader's answer, which is the next
+    message. This holds in the chat and in the trading panel alike.
   - An engine turn offered skills, openscript_gen or flow_gen carries the
     skills section of the prompt, as an API turn does
     (`builder.skill_prompt_sections`).
@@ -1337,7 +1350,7 @@ OpenAlgo's MCP server for engines, and the only tool surface an engine has.
   most one order request may be pending per turn; a second gets "Wait for the
   trader to answer the order already waiting".
 - **Approval is enforced here.** For any tool in `MUTATING_TOOLS`, for
-  `request_mcp_action`, and for `routine_code` and `routine_resume`, the host
+  `request_mcp_action`, and for `routine_code`, `routine_resume` and `routine_delete`, the host
   opens an `engine_request` and parks the call.
   Only on allow is the toolkit method run, which then writes the attempt row,
   runs `RiskGuard`, calls the service and writes the result row. The CLI's own
@@ -1362,7 +1375,12 @@ section is bookkeeping only (`CLAUDE.md:535`).
   from pending), writes the `ag_audit` decision row as `/chat/confirm` does
   (`blueprints/agent.py:2955-2964`), enqueues the parked call on the worker
   pool with its decision, and returns at once. A second answer gets 409 "This
-  request was already answered".
+  request was already answered". A decision that lands while the call is
+  still being parked, from the moment the request is registered (the trader
+  answered the Inbox item the moment it opened, or a Stop), is held for that
+  request alone and handed on with the call once it is parked, so the engine
+  always gets its answer and the turn's one-request slot is freed. If parking
+  fails after such a decision, its audit row is still written.
 - **Fail closed.** `ENGINE_REQUEST_TIMEOUT_S = 300`. The `engine-bridge`
   thread checks deadlines on each select tick. Each case below ends in deny and
   an `engine_request_resolved` frame with the given source:
@@ -1373,6 +1391,7 @@ section is bookkeeping only (`CLAUDE.md:535`).
   | client gone (`GeneratorExit` in `_pump`) | `disconnect` |
   | turn ended | `turn_end` |
   | server stopping (`utils.shutdown`) | `turn_end` |
+  | the turn showed the trader questions (`ask_trader`) while it waited | `asked` |
 
   A deny reaches the engine as a tool result saying why, so it can tell the
   trader instead of retrying.
@@ -1401,7 +1420,8 @@ section is bookkeeping only (`CLAUDE.md:535`).
     `routine_code` shows the whole code as it would be saved, its kind,
     schedule, time limit and orders line, `routine_resume` shows the routine
     as stored, with its kind, schedule, an AI routine's task and the orders
-    it places, and the three saves show the whole source or workflow exactly
+    it places, `routine_delete` shows the routine as stored and its bot's
+    name, and the three saves show the whole source or workflow exactly
     as it would be written, as the API card does. A tool that asks for
     confirmation and has no view there is not offered to an engine.
     - The code card's `orders` line says what saving does to Places orders,
@@ -1423,7 +1443,8 @@ section is bookkeeping only (`CLAUDE.md:535`).
     - Only a turn the trader started in the chat is offered a confirmation
       tool: a routine run, a check-back or a watch (`turn_origin` set) is not.
       A routine run never allows one on its own either: `allow_for_routine`
-      takes only an order.
+      takes only an order, and only while the routine still exists, is on and
+      still has its switch to trade on its own.
     - A chat app shows a code request or a save with the "approve it on the
       page" wording and never approves it; it can deny it. A resume is shown
       as stored and can be approved there when its whole line fits, as an API
@@ -2103,7 +2124,7 @@ Both new frames follow the wire rule: every field on every frame
 | type | fields |
 | --- | --- |
 | `engine_request` | `run_id, request_id, kind (order, connector or confirmation), tool, server, args, summary, missing, expires_at` |
-| `engine_request_resolved` | `run_id, request_id, decision (allow or deny), source (user, timeout, disconnect or turn_end)` |
+| `engine_request_resolved` | `run_id, request_id, decision (allow or deny), source (user, routine, timeout, disconnect, turn_end or asked)` |
 
 Neither ends the stream, unlike `confirm`. `usage.billing` gains `"engine"`.
 Both frames are recorded in `ag_message.notices` by `_TurnRecorder`.

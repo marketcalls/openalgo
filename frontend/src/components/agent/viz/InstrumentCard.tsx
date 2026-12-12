@@ -61,7 +61,7 @@ import { Button } from '@/components/ui/button'
 import { useLiveQuote } from '@/hooks/useLiveQuote'
 import { useMarketStatus } from '@/hooks/useMarketStatus'
 import { prefillComposer, useComposerPrefill } from '@/lib/agent/composer'
-import { fmtPrice } from '@/lib/trading/format'
+import { fmtShownPrice, quoteTick } from '@/lib/trading/format'
 import { cn } from '@/lib/utils'
 import { CandleViz } from './CandleViz'
 import {
@@ -72,14 +72,15 @@ import {
   type FeedState,
   percent,
   plain,
+  RangeBar,
   Stat,
   signed,
-  RangeBar,
   TONE,
   type Tone,
   toneOf,
   whole,
 } from './cards'
+import { type NearMonth, nearMonthHeading, readNearMonths } from './nearMonth'
 import { asNumber, asRecord, asText, type DepthRow, nonZero, parseBars, parseLevels } from './spec'
 
 /** Most position legs listed before the rest are dropped. */
@@ -200,6 +201,7 @@ interface InstrumentSpec {
   position?: Position
   missing: Missing[]
   notices: string[]
+  nearMonths: NearMonth[]
 }
 
 function parseQuote(value: unknown): Quote | null {
@@ -382,6 +384,7 @@ function parseInstrumentSpec(value: unknown): InstrumentSpec | null {
     position: parsePosition(root.position),
     missing: parseMissing(root.unavailable, isIndex),
     notices: parseNotices(root.notices),
+    nearMonths: readNearMonths(root.resolved),
   }
 }
 
@@ -558,9 +561,9 @@ export function InstrumentCard({ spec, title, source, className }: InstrumentCar
   }
 
   const { quote, details, week52 } = parsed
-  const tick = details?.tickSize
+  const tick = details?.tickSize ?? quoteTick(parsed.exchange)
   const ltp = live.data.ltp ?? quote.ltp
-  const price = (value: number) => fmtPrice(value, tick, ltp)
+  const price = (value: number) => fmtShownPrice(value, tick, ltp)
 
   const prevClose = live.data.close ?? quote.prevClose
   // Derived from the price on screen rather than taken from the feed's own
@@ -660,7 +663,7 @@ export function InstrumentCard({ spec, title, source, className }: InstrumentCar
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="font-mono text-[13px] font-semibold text-foreground">
-              {parsed.symbol}
+              {nearMonthHeading(parsed.nearMonths, parsed.symbol, parsed.exchange)}
             </span>
             <Chip>{parsed.exchange}</Chip>
             {details?.instrumentType && <Chip>{details.instrumentType}</Chip>}

@@ -1,9 +1,10 @@
 """A turn that draws views: what is stored, what a chat app is told, what an API run reads.
 
 Each ``render_ui`` call is a view of its own, stored in the order it was drawn
-beside the charts, so a reload shows the same answer. A chat app cannot show a
-view, so its answer says one is in OpenAlgo's chat. An API run reads the view
-guide with ``read_ui_guide`` rather than carrying it in every request.
+beside the charts, so a reload shows the same answer, and so is a data tool's
+card. A chat app cannot show a view, so its answer says one is in OpenAlgo's
+chat, and its turn draws no data tool card. An API run reads the view guide
+with ``read_ui_guide`` rather than carrying it in every request.
 """
 
 from __future__ import annotations
@@ -175,3 +176,89 @@ class TestAnApiRunReadsTheGuide:
         prompt = prompts.build_system_prompt(surface=SURFACE_CHAT)
         assert f"Call `{prompts.UI_GUIDE_TOOL}` with topic openui" in prompt
         assert "## Component Signatures" not in prompt
+
+
+def _snapshot(read: str = "quotes") -> dict[str, Any]:
+    return {
+        "type": "viz",
+        "kind": "snapshot",
+        "spec": {"read": read, "args": {}, "data": {}, "as_of": 0.0, "mode": "live"},
+        "title": "Quote INFY",
+        "source": "Quote INFY",
+    }
+
+
+class TestADataToolsCardIsKept:
+    def test_cards_are_capped_on_their_own_and_do_not_use_up_the_charts(self):
+        from blueprints.agent import MAX_STORED_SNAPSHOTS, MAX_STORED_VIZ, _TurnRecorder
+
+        recorder = _TurnRecorder()
+        for _ in range(MAX_STORED_SNAPSHOTS + 2):
+            recorder.observe(_snapshot())
+        for _ in range(MAX_STORED_VIZ + 2):
+            recorder.observe(_viz())
+
+        kept = [entry for entry in recorder.sidecar() if entry["type"] == "viz"]
+        assert sum(entry["kind"] == "snapshot" for entry in kept) == MAX_STORED_SNAPSHOTS
+        assert sum(entry["kind"] == "candles" for entry in kept) == MAX_STORED_VIZ
+        assert kept[0] == _snapshot()
+
+
+class TestOnlyAPageTurnDrawsDataCards:
+    def test_a_page_turn_carries_the_card_record_and_a_chat_app_turn_does_not(self):
+        import blueprints.agent as bp
+        from services.agent.tools import snapshot_cards
+
+        page = bp._build_context("u", "key", {}, 1, "chat", operator_message="hi")
+        app = bp._build_context(
+            "u", "key", {bp.CHAT_APP_FIELD: True}, 1, "chat", operator_message="hi"
+        )
+
+        assert isinstance(page.extras[snapshot_cards.KEY], snapshot_cards.SnapshotCards)
+        assert snapshot_cards.KEY not in app.extras
+
+    def test_two_turns_do_not_share_a_record(self):
+        import blueprints.agent as bp
+        from services.agent.tools import snapshot_cards
+
+        first = bp._build_context("u", "key", {}, 1, "chat", operator_message="hi")
+        second = bp._build_context("u", "key", {}, 1, "chat", operator_message="hi")
+
+        assert first.extras[snapshot_cards.KEY] is not second.extras[snapshot_cards.KEY]
+
+    def test_a_chat_app_turn_and_its_resume_are_marked_as_a_chat_apps(self, monkeypatch):
+        import blueprints.agent as bp
+        from services.agent.unattended import ChannelResume
+
+        bodies: list[dict[str, Any]] = []
+        monkeypatch.setattr(bp, "_with_stream_slot", lambda start: start(None))
+        monkeypatch.setattr(bp, "_preconditions_for", lambda *_a, **_k: ("key", None))
+        monkeypatch.setattr(
+            bp, "_start_chat_turn", lambda _t, _u, _k, body, **_kw: bodies.append(body)
+        )
+        monkeypatch.setattr(bp, "_resume_paused_run", lambda _t, _u, _k, body: bodies.append(body))
+        monkeypatch.setattr(bp, "_followed", lambda answer: answer)
+        monkeypatch.setattr(bp, "_refused_turn", lambda answer: answer)
+
+        bp.start_channel_turn("u", 1, "Is NIFTY up?", False)
+        bp.start_channel_resume(
+            "u", 1, ChannelResume("r", "s", (("c", "place_order"),), True), False
+        )
+        bp.start_unattended_turn("u", 1, "Check NIFTY", {}, "routine")
+
+        assert [body.get(bp.CHAT_APP_FIELD) for body in bodies] == [True, True, False]
+
+
+class TestTheModelIsToldACardShowsItsFigures:
+    def test_every_prompt_with_the_data_tools_carries_the_rule(self):
+        rule = prompts.DATA_CARDS_SECTION.body.strip()
+
+        assert rule in prompts.build_system_prompt(surface="chat")
+        assert rule in prompts.build_system_prompt(surface="chart")
+        assert rule in prompts.build_engine_system_prompt(read_tools=True)
+
+    def test_a_prompt_without_the_data_tools_leaves_it_out(self):
+        title = prompts.DATA_CARDS_SECTION.title
+
+        assert title not in prompts.build_engine_system_prompt(read_tools=False)
+        assert title not in prompts.build_system_prompt(surface="chat", toolkits={"options"})

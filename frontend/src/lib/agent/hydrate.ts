@@ -18,6 +18,7 @@
  * | `{type: 'confirm', run_id, session_id, requirements}` | `pending` |
  * | `{type: 'engine_request', ...}` | one entry of `engineRequests`, never live again |
  * | `{type: 'engine_request_resolved', ...}` | the outcome of that entry |
+ * | `{type: 'report', routine, run_id, run_chat, at, question?}` | `report` |
  *
  * **Usage lives in that sidecar and nowhere else**, which is the whole reason
  * this file exists: read the row without unpacking it and a reloaded turn shows
@@ -33,11 +34,13 @@
  *   chart at the end of the turn is the honest reading of what was kept, and
  *   guessing a position from the sidecar's order would put charts in places
  *   they were never drawn.
- * - **Only the last message may carry a pending confirmation.** Approving or
- *   rejecting a paused run resumes it, and the resumed run is persisted as its
- *   own message row, so a confirm entry with anything after it was already
- *   decided. Re-offering Approve on it would let the operator answer a question
- *   that has been answered.
+ * - **A stored confirmation is offered only while its request is open.** The
+ *   server lists what still waits on the trader with the chat; a confirm entry
+ *   whose run is not among them was decided, expired or ended at a restart.
+ *   Re-offering Approve on it would let the operator answer a question that
+ *   has been answered. Without that list, only the last message may offer one.
+ * - **A report is outside text.** It is what a routine's run found, shown
+ *   with its routine's name and time, and the bot reads it as such.
  * - **Every field is read defensively.** `ag_message.notices` is free-form JSON
  *   written by whatever frame vocabulary was live when the turn ran, so an
  *   older row can be missing a field a newer renderer reads. A missing token
@@ -48,6 +51,7 @@
 import type {
   ChatMessage,
   CompactionBy,
+  InboxItem,
   MessageNotice,
   NoticeLevel,
   ToolCall,
@@ -58,6 +62,7 @@ import { type AgentEngineRequest, readEngineRequest, withResolution } from './en
 import { readMedia } from './media'
 import { isMessageOrigin } from './openings'
 import { type AgentQuestionSet, readQuestionSet } from './questions'
+import { type AgentReport, readReport } from './reports'
 import {
   type AgentBackup,
   type AgentCompaction,
@@ -203,11 +208,11 @@ function toTools(stored: ChatMessage['tools']): ToolCall[] {
  * One stored row as a thread message.
  *
  * @param row - The message as `GET /agent/api/conversations/<id>` returned it.
- * @param isLast - Whether this is the newest message in the conversation. Only
- *   the newest may re-offer a paused confirmation; see the module docstring.
+ * @param offers - Whether a paused confirmation of this run may be offered
+ *   again; see the module docstring.
  * @returns The message, in the same shape the live stream produces.
  */
-function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
+function hydrateMessage(row: ChatMessage, offers: (runId: string) => boolean): AgentMessage {
   if (row.role === 'compaction') return hydrateCompaction(row)
   // 'system' and 'tool' are in the column's vocabulary but nothing writes them
   // today. Rendering an unexpected role as an assistant turn shows its content;
@@ -225,6 +230,7 @@ function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
   let compaction: AgentCompaction | null = null
   let quickModel: string | null = null
   let backup: AgentBackup | null = null
+  let report: AgentReport | null = null
   const questions: AgentQuestionSet[] = []
 
   for (const entry of row.notices ?? []) {
@@ -291,13 +297,17 @@ function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
         usage = toUsage(entry)
         break
       case 'confirm':
-        pending = isLast
+        pending = offers(toText(entry.run_id))
           ? {
               runId: toText(entry.run_id),
               sessionId: toText(entry.session_id),
               requirements: Array.isArray(entry.requirements) ? entry.requirements : [],
             }
           : null
+        break
+      case 'report':
+        report = readReport(entry)
+        if (report?.question) questions.push(report.question)
         break
       case 'engine_request':
         engineRequests.push({
@@ -356,6 +366,7 @@ function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
     quickModel,
     backup,
     questions,
+    report,
     origin: isMessageOrigin(row.origin) ? row.origin : null,
     streaming: false,
     runId: pending?.runId ?? null,
@@ -367,11 +378,24 @@ function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
  * A stored conversation as the thread renders it.
  *
  * @param stored - The messages from `getConversation`, oldest first.
+ * @param open - What still waits on the trader in the chat, as
+ *   `getConversation` lists it. A paused run is offered again only while its
+ *   approval is among them; without the list, only on the newest message.
  * @returns The same turns as thread messages, oldest first, each carrying its
  *   tools, its notices and its usage.
  */
-export function hydrateMessages(stored: readonly ChatMessage[] | undefined): AgentMessage[] {
+export function hydrateMessages(
+  stored: readonly ChatMessage[] | undefined,
+  open?: readonly InboxItem[]
+): AgentMessage[] {
   if (!Array.isArray(stored)) return []
   const last = stored.length - 1
-  return stored.map((row, index) => hydrateMessage(row, index === last))
+  const waiting = new Set(
+    (open ?? [])
+      .filter((item) => item.kind === 'approval' && item.card.source !== 'engine')
+      .map((item) => item.run_id)
+  )
+  return stored.map((row, index) =>
+    hydrateMessage(row, (runId) => (open ? waiting.has(runId) : index === last))
+  )
 }

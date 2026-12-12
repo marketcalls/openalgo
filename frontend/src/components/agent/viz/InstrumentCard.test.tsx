@@ -186,6 +186,45 @@ describe('InstrumentCard', () => {
     expect(screen.queryByText('Open interest')).toBeNull()
   })
 
+  it('names a bare underlying read as its near month, and says when it expires today', () => {
+    const near = {
+      ...QUOTE_ONLY,
+      symbol: 'CRUDEOIL19DEC26FUT',
+      exchange: 'MCX',
+      resolved: [
+        {
+          from: 'CRUDEOIL',
+          symbol: 'CRUDEOIL19DEC26FUT',
+          exchange: 'MCX',
+          expiry: '19-DEC-26',
+          expires_today: true,
+        },
+      ],
+    }
+    render(<InstrumentCard spec={near} source="quotes_service" />)
+
+    expect(
+      screen.getByText('CRUDEOIL, near month: CRUDEOIL19DEC26FUT (expires today)')
+    ).toBeInTheDocument()
+  })
+
+  it("writes a currency option's price to its 0.0025 tick", () => {
+    const option = {
+      ...QUOTE_ONLY,
+      symbol: 'USDINR26DEC2684CE',
+      exchange: 'CDS',
+      is_derivative: true,
+      quote: { ltp: 0.1475, prev_close: 0.14 },
+      change: 0.0075,
+      change_percent: 5.36,
+      instrument: { instrument_type: 'CE', lot_size: 1000, tick_size: 0.0025 },
+    }
+    render(<InstrumentCard spec={option} source="quotes_service" />)
+
+    expect(screen.getByText('0.1475')).toBeInTheDocument()
+    expect(screen.getByText('0.1400')).toBeInTheDocument()
+  })
+
   it('carries no fundamentals, and no placeholder where one would go', () => {
     render(<InstrumentCard spec={FULL} source="quotes_service" />)
     const card = screen.getByRole('figure')

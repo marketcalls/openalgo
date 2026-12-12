@@ -3,12 +3,14 @@
 Every server read is run through its real tool with the broker's services
 replaced, so the outline the model's guide teaches is checked against what the
 route really sends, and every market card comes back through the same path the
-browser uses. Nothing here reaches a broker or the symbol database.
+browser uses. A data tool's own card holds what its read answers. Nothing here
+reaches a broker or the symbol database.
 """
 
 from __future__ import annotations
 
 import threading
+import time
 from dataclasses import replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -18,8 +20,9 @@ import pytest
 from agent_engines_harness import wait_until
 from sqlalchemy.exc import OperationalError
 
-from services.agent import bots, view_reads, views
-from services.agent.tools import SURFACE_CHAT, ToolContext, agno_available
+from services.agent import bots, view_reads, views, viz_sink
+from services.agent.frames import Viz
+from services.agent.tools import SURFACE_CHAT, ToolContext, agno_available, snapshot_cards
 from services.agent.tools.market import IST
 
 pytestmark = pytest.mark.skipif(not agno_available(), reason="the agno package is not installed")
@@ -509,3 +512,389 @@ class TestThePositionBookNeedsTheAccountSwitch:
         )
         OptionVizToolkit(context).plot_payoff()
         assert len(_called(broker, "get_positionbook")) == 1
+
+
+SBIN = {"symbol": "SBIN", "exchange": "NSE"}
+#: Each data tool that draws its card: its toolkit, its arguments, its read and the read's.
+SNAPSHOT_TOOLS: dict[str, tuple[str, dict[str, Any], str, dict[str, Any]]] = {
+    "get_quote": ("market", INFY, "quotes", INFY),
+    "get_quotes": (
+        "market",
+        {"symbols": "NSE:INFY, NSE:SBIN"},
+        "multi_quotes",
+        {"symbols": [INFY, SBIN]},
+    ),
+    "get_depth": ("market", INFY, "depth", INFY),
+    "get_funds": ("account", {}, "funds", {}),
+    "get_positions": ("account", {}, "positions", {}),
+    "get_holdings": ("account", {}, "holdings", {}),
+    "get_orderbook": ("account", {}, "order_book", {}),
+}
+
+
+def _drawing(cards: bool = True, sink: bool = True) -> tuple[ToolContext, list[Any]]:
+    """A page turn's context: a viz sink and, unless a chat app started it, the card record."""
+    drawn: list[Any] = viz_sink.new_sink()
+    extras: dict[str, Any] = {}
+    if sink:
+        extras[viz_sink.SINK_KEY] = drawn
+    if cards:
+        extras[snapshot_cards.KEY] = snapshot_cards.SnapshotCards()
+    return replace(_context(), extras=extras), drawn
+
+
+def _said(context: ToolContext, tool: str, arguments: dict[str, Any]) -> str:
+    from services.agent import tools as agent_tools
+    from services.agent.engines import bridge_tools
+
+    toolkit = SNAPSHOT_TOOLS[tool][0]
+    (kit,) = agent_tools.build_toolkits(context, only={toolkit})
+    function = kit.get_functions()[tool]
+    outcome = bridge_tools.run_function(bridge_tools.prepare(function), dict(arguments))
+    assert not outcome.is_error, outcome.text
+    return outcome.text
+
+
+def _cards(drawn: list[Any]) -> list[Viz]:
+    frames = viz_sink.drain(drawn)
+    assert all(isinstance(frame, Viz) for frame in frames)
+    return [frame for frame in frames if isinstance(frame, Viz)]
+
+
+class TestADataToolDrawsItsCard:
+    """Each data tool draws one card of what its registry read answers, and says so."""
+
+    @pytest.mark.parametrize("tool", sorted(SNAPSHOT_TOOLS))
+    def test_its_card_holds_what_the_read_answers_and_its_answer_says_so(self, broker, tool):
+        _toolkit, arguments, read, read_args = SNAPSHOT_TOOLS[tool]
+        context, drawn = _drawing()
+        before = time.time()
+
+        said = _said(context, tool, arguments)
+
+        (card,) = _cards(drawn)
+        answer = view_reads.read(_context(), bots.BUILTIN, read, read_args)
+        assert card.kind == snapshot_cards.SNAPSHOT_KIND
+        assert card.spec["read"] == read and card.spec["args"] == read_args
+        assert card.spec["data"] == answer.data
+        assert card.spec["mode"] == "live"
+        assert before <= card.spec["as_of"] <= time.time()
+        assert card.title == card.source == answer.source
+        assert said.endswith("\n" + snapshot_cards.CARD_SHOWN)
+        assert view_reads.unwrap(said.removesuffix(snapshot_cards.CARD_SHOWN)) == answer.data
+
+    @pytest.mark.parametrize("tool", sorted(SNAPSHOT_TOOLS))
+    def test_its_display_argument_is_documented(self, broker, tool):
+        from services.agent import tools as agent_tools
+        from services.agent.engines import bridge_tools
+
+        (kit,) = agent_tools.build_toolkits(_context(), only={SNAPSHOT_TOOLS[tool][0]})
+        parameters = bridge_tools.prepare(kit.get_functions()[tool]).parameters
+        display = parameters["properties"]["display"]
+
+        assert "card" in display.get("description", "")
+        assert "display" not in parameters.get("required", [])
+
+    def test_the_same_read_draws_one_card_per_answer(self, broker):
+        context, drawn = _drawing()
+
+        first = _said(context, "get_quote", INFY)
+        again = _said(context, "get_quote", INFY)
+        other = _said(context, "get_quote", SBIN)
+
+        cards = _cards(drawn)
+        assert [card.spec["args"] for card in cards] == [INFY, SBIN]
+        for said in (first, again, other):
+            assert said.endswith(snapshot_cards.CARD_SHOWN)
+
+    @pytest.mark.parametrize("display", [False, "false", "no"])
+    def test_display_false_draws_no_card_and_adds_nothing(self, broker, display):
+        context, drawn = _drawing()
+
+        said = _said(context, "get_quote", {**INFY, "display": display})
+
+        assert _cards(drawn) == []
+        assert snapshot_cards.CARD_SHOWN not in said
+        assert view_reads.unwrap(said)["quote"]["ltp"] == 1520.5
+
+    @pytest.mark.parametrize(
+        ("cards", "sink"),
+        [(False, True), (True, False), (False, False)],
+        ids=["chat app", "no sink", "neither"],
+    )
+    def test_a_turn_that_shows_no_card_is_not_told_of_one(self, broker, cards, sink):
+        context, drawn = _drawing(cards=cards, sink=sink)
+
+        said = _said(context, "get_funds", {})
+
+        assert _cards(drawn) == []
+        assert snapshot_cards.CARD_SHOWN not in said
+
+    def test_a_quote_that_came_back_empty_draws_no_card(self, broker):
+        broker.answers["get_quotes"] = {"status": "success", "data": {}}
+        context, drawn = _drawing()
+
+        said = _said(context, "get_quote", INFY)
+
+        assert _cards(drawn) == []
+        assert snapshot_cards.CARD_SHOWN not in said
+
+    def test_an_empty_position_book_is_still_drawn(self, broker):
+        broker.answers["get_positionbook"] = {"status": "success", "data": []}
+        context, drawn = _drawing()
+
+        said = _said(context, "get_positions", {})
+
+        (card,) = _cards(drawn)
+        assert card.spec["data"]["count"] == 0
+        assert said.endswith(snapshot_cards.CARD_SHOWN)
+
+    def test_the_card_says_when_it_shows_the_sandbox(self, broker):
+        broker.analyze = True
+        context, drawn = _drawing()
+
+        _said(context, "get_funds", {})
+
+        (card,) = _cards(drawn)
+        assert card.spec["mode"] == "analyze"
+        assert card.spec["data"]["mode"] == "analyze"
+
+    def test_a_view_read_draws_no_card_and_its_answer_is_bare(self, broker):
+        context, drawn = _drawing()
+        record = context.extras[snapshot_cards.KEY]
+
+        answer = view_reads.read(context, bots.BUILTIN, "quotes", INFY)
+
+        assert answer.data["quote"]["ltp"] == 1520.5
+        assert _cards(drawn) == []
+        assert record.claim("quotes", INFY)
+
+
+def _ran(context: ToolContext, toolkit: str, tool: str, arguments: dict[str, Any]) -> str:
+    from services.agent import tools as agent_tools
+    from services.agent.engines import bridge_tools
+
+    (kit,) = agent_tools.build_toolkits(context, only={toolkit})
+    function = kit.get_functions()[tool]
+    outcome = bridge_tools.run_function(bridge_tools.prepare(function), dict(arguments))
+    assert not outcome.is_error, outcome.text
+    return outcome.text
+
+
+#: A range of intraday candles, as both chart tools are asked for it.
+RANGE = {**INFY, "interval": "5m", "start_date": "2026-12-07", "end_date": "2026-12-11"}
+
+
+def _daily_reads(state: SimpleNamespace) -> list[dict[str, Any]]:
+    return [kwargs for kwargs in _called(state, "get_history") if kwargs["interval"] == "D"]
+
+
+class TestGetHistoryChartsItsRange:
+    """``get_history`` draws its range as the chart ``plot_price_chart`` draws, once an answer."""
+
+    def test_its_chart_is_the_price_charts_and_its_answer_says_so(self, broker):
+        charted, by_chart = _drawing()
+        read, by_history = _drawing()
+
+        _ran(charted, "viz", "plot_price_chart", RANGE)
+        said = _ran(read, "market", "get_history", RANGE)
+
+        (expected,) = _cards(by_chart)
+        (card,) = _cards(by_history)
+        assert card.kind == "candles"
+        assert card.spec == expected.spec
+        assert (card.title, card.source) == (expected.title, expected.source)
+        assert card.spec["bar_count"] == 5
+        assert card.spec["reference_source"] == "previous_close"
+        assert said.endswith("\n" + snapshot_cards.CHART_SHOWN)
+        assert view_reads.unwrap(said.removesuffix(snapshot_cards.CHART_SHOWN))["rows_total"] == 5
+
+    def test_its_display_argument_is_documented(self, broker):
+        from services.agent import tools as agent_tools
+        from services.agent.engines import bridge_tools
+
+        (kit,) = agent_tools.build_toolkits(_context(), only={"market"})
+        parameters = bridge_tools.prepare(kit.get_functions()["get_history"]).parameters
+
+        assert "chart" in parameters["properties"]["display"].get("description", "")
+        assert "display" not in parameters.get("required", [])
+
+    def test_the_same_range_is_charted_once_per_answer(self, broker):
+        context, drawn = _drawing()
+
+        first = _ran(context, "market", "get_history", RANGE)
+        again = _ran(context, "market", "get_history", RANGE)
+        daily = _ran(context, "market", "get_history", {**RANGE, "interval": "D"})
+
+        cards = _cards(drawn)
+        assert [card.spec["interval"] for card in cards] == ["5m", "D"]
+        for said in (first, again, daily):
+            assert said.endswith(snapshot_cards.CHART_SHOWN)
+
+    def test_a_range_the_price_chart_drew_is_not_charted_again(self, broker):
+        context, drawn = _drawing()
+
+        _ran(context, "viz", "plot_price_chart", {**RANGE, "chart_type": "line"})
+        said = _ran(context, "market", "get_history", RANGE)
+
+        (card,) = _cards(drawn)
+        assert card.spec["chart_type"] == "line"
+        assert said.endswith(snapshot_cards.CHART_SHOWN)
+
+    def test_display_false_charts_nothing_and_reads_no_previous_close(self, broker):
+        context, drawn = _drawing()
+
+        said = _ran(context, "market", "get_history", {**RANGE, "display": False})
+
+        assert _cards(drawn) == []
+        assert snapshot_cards.CHART_SHOWN not in said
+        assert _daily_reads(broker) == []
+        assert view_reads.unwrap(said)["rows_total"] == 5
+
+    def test_a_range_with_no_candles_charts_nothing(self, broker):
+        broker.answers["get_history"] = {"status": "success", "data": []}
+        context, drawn = _drawing()
+
+        said = _ran(context, "market", "get_history", RANGE)
+
+        assert _cards(drawn) == []
+        assert snapshot_cards.CHART_SHOWN not in said
+
+    @pytest.mark.parametrize(
+        ("cards", "sink"),
+        [(False, True), (True, False)],
+        ids=["chat app", "no sink"],
+    )
+    def test_a_turn_that_shows_no_card_charts_nothing(self, broker, cards, sink):
+        context, drawn = _drawing(cards=cards, sink=sink)
+
+        said = _ran(context, "market", "get_history", RANGE)
+
+        assert _cards(drawn) == []
+        assert snapshot_cards.CHART_SHOWN not in said
+        assert _daily_reads(broker) == []
+
+    def test_a_view_read_of_the_range_charts_nothing(self, broker):
+        context, drawn = _drawing()
+
+        answer = view_reads.read(context, bots.BUILTIN, "history", RANGE)
+
+        assert answer.data["rows_total"] == 5
+        assert _cards(drawn) == []
+        assert _ran(context, "market", "get_history", RANGE).endswith(snapshot_cards.CHART_SHOWN)
+        assert len(_cards(drawn)) == 1
+
+
+#: Tonight's MCX instruments: the nearest listed future of each, as the contract
+#: lookup tools name it.
+CRUDEOIL = {"symbol": "CRUDEOIL19DEC26FUT", "exchange": "MCX"}
+NATURALGAS = {"symbol": "NATURALGAS26DEC26FUT", "exchange": "MCX"}
+GOLDM = {"symbol": "GOLDM05JAN27FUT", "exchange": "MCX"}
+SILVERM = {"symbol": "SILVERM27FEB27FUT", "exchange": "MCX"}
+
+
+class TestAnMcxFutureDrawsItsCard:
+    """The cards on MCX futures, whose session runs to 23:30 IST."""
+
+    def test_a_quote_of_crudeoil_is_a_quote_card_on_mcx(self, broker):
+        context, drawn = _drawing()
+
+        said = _said(context, "get_quote", CRUDEOIL)
+
+        (card,) = _cards(drawn)
+        assert card.spec["read"] == "quotes" and card.spec["args"] == CRUDEOIL
+        assert (card.spec["data"]["symbol"], card.spec["data"]["exchange"]) == (
+            "CRUDEOIL19DEC26FUT",
+            "MCX",
+        )
+        assert card.title == "Quote CRUDEOIL19DEC26FUT"
+        assert said.endswith(snapshot_cards.CARD_SHOWN)
+
+    def test_depth_of_naturalgas_is_a_depth_card_on_mcx(self, broker):
+        context, drawn = _drawing()
+
+        _said(context, "get_depth", NATURALGAS)
+
+        (card,) = _cards(drawn)
+        assert card.spec["read"] == "depth" and card.spec["args"] == NATURALGAS
+        assert card.spec["data"]["depth"]["bids"] == [{"price": 1520, "quantity": 5}]
+
+    def test_quotes_of_three_commodities_are_one_watchlist_card(self, broker):
+        context, drawn = _drawing()
+
+        _said(
+            context,
+            "get_quotes",
+            {"symbols": "MCX:CRUDEOIL19DEC26FUT, MCX:GOLDM05JAN27FUT, MCX:SILVERM27FEB27FUT"},
+        )
+
+        (card,) = _cards(drawn)
+        assert card.spec["read"] == "multi_quotes"
+        assert card.spec["args"] == {"symbols": [CRUDEOIL, GOLDM, SILVERM]}
+        assert [(row["symbol"], row["exchange"]) for row in card.spec["data"]["results"]] == [
+            (pair["symbol"], pair["exchange"]) for pair in (CRUDEOIL, GOLDM, SILVERM)
+        ]
+
+    def test_a_15_minute_goldm_history_is_a_candles_chart(self, broker):
+        broker.answers["get_intervals"] = {
+            "status": "success",
+            "data": {"minutes": ["1m", "5m", "15m"], "hours": ["1h"], "days": ["D"]},
+        }
+        context, drawn = _drawing()
+
+        said = _ran(context, "market", "get_history", {**GOLDM, "interval": "15m"})
+
+        (card,) = _cards(drawn)
+        assert card.kind == "candles" and card.title == "GOLDM05JAN27FUT MCX 15m"
+        assert (card.spec["symbol"], card.spec["exchange"], card.spec["interval"]) == (
+            "GOLDM05JAN27FUT",
+            "MCX",
+            "15m",
+        )
+        assert said.endswith(snapshot_cards.CHART_SHOWN)
+
+    def test_a_bare_commodity_name_is_read_as_its_near_month_future(self, broker, monkeypatch):
+        from services import option_symbol_service
+        from services.agent.tools import market
+
+        due = datetime(2026, 12, 19).date()
+        monkeypatch.setattr(market, "is_listed", lambda symbol, _exchange: symbol.endswith("FUT"))
+        monkeypatch.setattr(
+            option_symbol_service,
+            "upcoming_futures",
+            lambda name, _exchange, _today: (
+                [{**CRUDEOIL, "expiry": "19-DEC-26", "expiry_date": due}]
+                if name == "CRUDEOIL"
+                else []
+            ),
+        )
+        context, drawn = _drawing()
+
+        _said(context, "get_quote", {"symbol": "CRUDEOIL", "exchange": "MCX"})
+
+        (asked,) = _called(broker, "get_quotes")
+        assert (asked["symbol"], asked["exchange"]) == (CRUDEOIL["symbol"], "MCX")
+        (card,) = _cards(drawn)
+        assert card.spec["args"] == CRUDEOIL
+
+    def test_a_read_the_service_refuses_draws_no_card(self, broker):
+        from agno.exceptions import RetryAgentRun
+
+        from services.agent import tools as agent_tools
+        from services.agent.engines import bridge_tools
+
+        def refused(**_: Any) -> Any:
+            raise RetryAgentRun("Symbol CRUDEOIL not found on MCX.")
+
+        broker.answers["get_quotes"] = refused
+        context, drawn = _drawing()
+        (kit,) = agent_tools.build_toolkits(context, only={"market"})
+
+        outcome = bridge_tools.run_function(
+            bridge_tools.prepare(kit.get_functions()["get_quote"]),
+            {"symbol": "CRUDEOIL", "exchange": "MCX"},
+        )
+
+        assert outcome.is_error
+        assert _cards(drawn) == []
+        assert snapshot_cards.CARD_SHOWN not in outcome.text

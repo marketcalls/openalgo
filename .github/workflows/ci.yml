@@ -245,7 +245,8 @@ jobs:
             test/test_agent_bot_file.py \
             test/test_agent_order_watches.py \
             test/test_agent_inbox.py \
-            test/test_agent_bot_reports.py \
+            test/test_agent_reports.py \
+            test/test_agent_report_delivery.py \
             test/test_agent_chat_apps.py \
             test/test_agent_whatsapp_chat.py \
             test/test_agent_chat_markdown.py \
@@ -256,6 +257,8 @@ jobs:
             test/test_agent_routine_automations.py \
             test/test_agent_routine_kinds.py \
             test/test_agent_routine_keys.py \
+            test/test_agent_run_queue.py \
+            test/test_agent_run_queue_resources.py \
             test/test_apikey_session_identity.py \
             test/test_identity_from_request_guard.py \
             test/test_order_mode_fails_closed.py \
@@ -375,6 +378,7 @@ jobs:
             test/test_sqlite_lock_cooperative.py \
             test/test_agent_stream_eventlet.py \
             test/test_agent_engines_eventlet.py \
+            test/test_agent_run_queue_eventlet.py \
             test/test_telegram_startup.py \
             test/test_telegram_startup_isolation.py \
             test/test_gthread_deploy_eventlet.py \
@@ -394,10 +398,10 @@ jobs:
 
   # Static gates for code request threads run under gthread. The gates key
   # their reviewed lists by file and function; see the scripts for each rule.
-  # This job alone runs them over the whole tree, so one finding fails one
-  # job; the migration suite tests their rules on synthetic code. Authors run
-  # the same gates on what they change through pre-commit and
-  # scripts/lint_changed.py (scripts/gthread_gates.py).
+  # This job alone runs them over the whole tree; backend-lint-changed runs
+  # them on the files a branch changes and checks the reviewed lists, through
+  # scripts/gthread_gates.py, as pre-commit does. The migration suite tests
+  # their rules on synthetic code and its own lists, never the tree's.
   gthread-gates:
     needs: backend-lint
     runs-on: ubuntu-latest
@@ -597,7 +601,8 @@ jobs:
           test/test_agent_bot_file.py
           test/test_agent_order_watches.py
           test/test_agent_inbox.py
-          test/test_agent_bot_reports.py
+          test/test_agent_reports.py
+          test/test_agent_report_delivery.py
           test/test_agent_chat_apps.py
           test/test_agent_whatsapp_chat.py
           test/test_agent_chat_markdown.py
@@ -608,6 +613,9 @@ jobs:
           test/test_agent_routine_automations.py
           test/test_agent_routine_kinds.py
           test/test_agent_routine_keys.py
+          test/test_agent_run_queue.py
+          test/test_agent_run_queue_resources.py
+          test/test_gthread_agent_run_queue.py
           -o addopts="" --timeout=120 -rs
 
   # Frontend linting

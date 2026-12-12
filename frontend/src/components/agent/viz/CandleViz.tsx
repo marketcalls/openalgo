@@ -49,9 +49,11 @@ import type {
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { useIsDarkTheme } from '@/hooks/useIsDarkTheme'
 import { useCardSnapshots } from '@/lib/agent/cardImage'
+import { fmtShownPrice, quoteTick } from '@/lib/trading/format'
 import { returnColors, returnStyle, returnTag, returnTone } from '@/lib/trading/returnTone'
 import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
+import { type NearMonth, nearMonthHeading, readNearMonths } from './nearMonth'
 import { asNumber, asRecord, asText, parseBars } from './spec'
 
 /** Most overlays one chart draws. The backend caps at six; this is the guard. */
@@ -68,6 +70,14 @@ const MAX_NOTICES = 4
  * three of them. Capping the spacing keeps a short range looking like a chart.
  */
 const MAX_BAR_SPACING = 24
+
+/** Room left of the first bar, so the date label centred on it is not cut at the card's edge. */
+const FIRST_LABEL_ROOM_PX = 28
+
+/** A price on this chart's axis, tag and footer: Indian grouping, the instrument's decimals. */
+function chartPrice(spec: CandleChartSpec, price: number, reference: number): string {
+  return fmtShownPrice(price, spec.tick ?? quoteTick(spec.exchange), reference || price)
+}
 
 // ---------------------------------------------------------------------------
 // Reading the frame
@@ -92,6 +102,8 @@ interface CandleChartSpec {
   overlays: CandleOverlay[]
   symbol: string | null
   exchange: string | null
+  /** The master contract's tick, when the spec carries one. */
+  tick: number | undefined
   interval: string | null
   timezone: string | null
   startDate: string | null
@@ -101,6 +113,7 @@ interface CandleChartSpec {
   /** Where `reference` came from: the spec's `reference_source`, or `first_bar`. */
   referenceSource: string
   notices: string[]
+  nearMonths: NearMonth[]
 }
 
 type CandleParse =
@@ -155,6 +168,7 @@ function parseCandleSpec(value: unknown): CandleParse {
   }
   const given = asNumber(root.reference_close)
   const reference = given !== null && given > 0 ? given : bars[0].close
+  const tick = asNumber(root.tick_size)
   return {
     ok: true,
     spec: {
@@ -163,11 +177,13 @@ function parseCandleSpec(value: unknown): CandleParse {
       overlays: parseOverlays(root.indicators),
       symbol: asText(root.symbol),
       exchange: asText(root.exchange),
+      tick: tick !== null && tick > 0 ? tick : undefined,
       interval: asText(root.interval),
       timezone: asText(root.timezone),
       startDate: asText(root.start_date),
       endDate: asText(root.end_date),
       reference,
+      nearMonths: readNearMonths(root.resolved),
       referenceSource:
         given !== null && given > 0 ? (asText(root.reference_source) ?? '') : 'first_bar',
       notices: parseNotices(root.notices),
@@ -196,7 +212,7 @@ function changeLabel(percent: number): string {
 /** How the chart is coloured, in the footer's words: by return for a line, bar by bar otherwise. */
 function colourLabel(spec: CandleChartSpec, series: string): string {
   if (!returnStyle(series, 'up', spec.reference, false)) return 'Coloured bar by bar'
-  const price = spec.reference.toLocaleString('en-IN', { maximumFractionDigits: 2 })
+  const price = chartPrice(spec, spec.reference, spec.reference)
   return spec.referenceSource === 'previous_close'
     ? `Coloured against the previous close ${price}`
     : `Coloured against the first close ${price}`
@@ -393,7 +409,8 @@ export function CandleViz({
 
       const created = core.createChart(host, {
         theme: tag ? { ...chartTheme, ...tag } : chartTheme,
-        priceAxisWidth: 64,
+        priceAxisWidth: 72,
+        priceFormatter: (value: number) => chartPrice(chartSpec, value, chartSpec.reference),
         ariaLabel: label,
         // See the module docstring: the composer owns the keyboard, and a
         // compact card carries no hover rail.
@@ -453,6 +470,12 @@ export function CandleViz({
       created.fitContent()
       if (created.timeScale.barSpacing > MAX_BAR_SPACING) {
         created.timeScale.setBarSpacing(MAX_BAR_SPACING)
+      } else {
+        const fitted = created.timeScale.getVisibleLogicalRange()
+        created.setVisibleLogicalRange({
+          from: fitted.from - FIRST_LABEL_ROOM_PX / created.timeScale.barSpacing,
+          to: fitted.to,
+        })
       }
 
       if (chartSpec.overlays.length === 0) return
@@ -499,7 +522,9 @@ export function CandleViz({
     }
   }, [chartSpec, label, mode, appMode, isDark, inline, snapshots, toneRef, priceRef])
 
-  const heading = chartSpec?.symbol ?? asText(title) ?? 'Price chart'
+  const heading = chartSpec?.symbol
+    ? nearMonthHeading(chartSpec.nearMonths, chartSpec.symbol, chartSpec.exchange)
+    : (asText(title) ?? 'Price chart')
   const overlayText = chartSpec?.overlays.map(overlayLabel).join(', ') ?? ''
 
   let body: ReactNode
@@ -553,7 +578,10 @@ export function CandleViz({
       aria-label={label}
     >
       <figcaption className="flex items-center gap-2 border-b border-border bg-muted/50 px-3 py-1.5">
-        <span className="truncate font-mono text-[11px] font-medium text-foreground">
+        <span
+          className="min-w-0 truncate font-mono text-[11px] font-medium text-foreground"
+          title={heading}
+        >
           {heading}
         </span>
         {chartSpec?.exchange && (

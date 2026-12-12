@@ -8,13 +8,7 @@ from services.agent.tools import TOOLKITS, NotForEngines, ToolkitSpec, engine_ke
 
 #: The toolkits engines are not offered today, with the reason each spec gives.
 #: A change here changes what Claude Code and Codex can do in OpenAlgo.
-NOT_FOR_ENGINES = {
-    "ask": (
-        "ask_trader ends the turn with the call (agno's stop_after_tool_call). An engine's "
-        "CLI goes on after a tool result and the bridge has no step that ends the "
-        "engine's turn there, so it would answer before the trader picks."
-    ),
-}
+NOT_FOR_ENGINES: dict[str, str] = {}
 
 
 def test_every_toolkit_says_whether_engines_get_it() -> None:

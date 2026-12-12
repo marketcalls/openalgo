@@ -2,7 +2,12 @@
 
 The chat route calls :func:`claim_turn` before it stores the question and
 opens the stream: that is where a busy conversation (409), full engine slots
-(429) or a missing engine (409) is refused. ``stream.stream_engine_turn(run)``
+(429) or a missing engine (409) is refused. The trader's turns share
+:data:`MAX_ENGINE_PROCESSES` slots; a turn the server started on its own
+(``TurnRequest.background``) takes one of the background run queue's engine
+slots instead (``run_queue.MAX_ENGINE_TURNS_PER_KIND`` per engine and
+``run_queue.MAX_ENGINE_TURNS`` in all), so neither kind ever takes the
+other's. ``stream.stream_engine_turn(run)``
 then starts the run and drains it as SSE, read to its end on the server (see
 ``services/agent/live_turns.py``). The route wires ``run.cancel(page_left=True)``
 to the turn being given up, when nobody is left following a turn that needs
@@ -44,6 +49,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
+from services.agent import run_queue
 from services.agent.engines import discovery, egress, procs
 from services.agent.engines.claude_stream import ClaudeStream
 from services.agent.engines.codex_stream import CodexStream
@@ -136,7 +142,8 @@ class ConversationBusy(TurnRefused):
 
 
 class EngineSlotsFull(TurnRefused):
-    """:data:`MAX_ENGINE_PROCESSES` turns are running or being reaped."""
+    """Every engine slot of the turn's kind, the trader's or the background's, is taken
+    by a turn running or being reaped."""
 
     status_code = 429
 
@@ -333,7 +340,8 @@ def claim_turn(
             (409).
         ConversationBusy: A turn of this conversation is still running, being
             reaped or being stored (409).
-        EngineSlotsFull: :data:`MAX_ENGINE_PROCESSES` turns are (429).
+        EngineSlotsFull: Every slot of the turn's kind is taken (429): the
+            trader's :data:`MAX_ENGINE_PROCESSES`, or the background's.
     """
     spec = get_spec(request.engine_kind)
     factory = PROTOCOLS.get(spec.protocol)
@@ -382,13 +390,23 @@ def _try_claim(run: EngineRun, key: str) -> tuple[EngineRun | None, EngineRun | 
             displaced, holder = holder, None
         if holder is not None:
             return holder, None
-        if len(_runs) >= MAX_ENGINE_PROCESSES:
+        if not _slot_free(run):
             raise EngineSlotsFull()
         _runs[run.run_id] = run
         _conversations[key] = run
     if displaced is not None:
         displaced.released.set()
     return None, displaced
+
+
+def _slot_free(run: EngineRun) -> bool:
+    """Whether ``run`` may take a slot of its kind. Under ``_lock``."""
+    background = run.request.background
+    held = [other for other in _runs.values() if other.request.background == background]
+    if not background:
+        return len(held) < MAX_ENGINE_PROCESSES
+    same = sum(other.spec.kind == run.spec.kind for other in held)
+    return len(held) < run_queue.MAX_ENGINE_TURNS and same < run_queue.MAX_ENGINE_TURNS_PER_KIND
 
 
 def _release(run: EngineRun, *, recorded: bool = False) -> None:

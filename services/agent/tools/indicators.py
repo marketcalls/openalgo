@@ -91,8 +91,8 @@ from services.agent.tools.market import (
     candle_frame,
     fit_to_budget,
     lookback_range,
+    normalise_contract,
     normalise_interval,
-    normalise_pair,
     normalise_source,
 )
 from services.history_service import get_history
@@ -463,7 +463,8 @@ class IndicatorsToolkit(OpenAlgoToolkit):
         Args:
             symbol: OpenAlgo symbol, in capitals, exactly as the instrument is
                 listed. For example ``RELIANCE``, ``NIFTY`` or
-                ``BANKNIFTY24APR24FUT``.
+                ``BANKNIFTY24APR24FUT``. A bare MCX, NFO, BFO or CDS underlying
+                reads its near-month future.
             exchange: Exchange code the symbol is listed on: NSE, BSE, NFO, BFO,
                 CDS, BCD, MCX, NCDEX, NCO, CRYPTO, or an index code such as
                 NSE_INDEX for an index.
@@ -505,7 +506,8 @@ class IndicatorsToolkit(OpenAlgoToolkit):
         if spec is None:
             self.invalid_argument("indicator", *self._unknown_indicator(indicator))
 
-        symbol, exchange, notices = normalise_pair(symbol, exchange)
+        contract = normalise_contract(symbol, exchange)
+        symbol, exchange, notices = contract.symbol, contract.exchange, list(contract.notices)
         source = normalise_source(source)
         interval, interval_notice = normalise_interval(interval, source, self._intervals.accepted())
         if interval_notice:
@@ -526,10 +528,9 @@ class IndicatorsToolkit(OpenAlgoToolkit):
                     "Pass the benchmark as well, for example compare_symbol='NIFTY', "
                     "compare_exchange='NSE_INDEX'.",
                 )
-            other_symbol, other_exchange, other_notices = normalise_pair(
-                compare_symbol, compare_exchange or exchange
-            )
-            notices.extend(other_notices)
+            other = normalise_contract(compare_symbol, compare_exchange or exchange)
+            other_symbol, other_exchange = other.symbol, other.exchange
+            notices.extend(other.notices)
             other_frame, other_fetched = self._frame(
                 other_symbol, other_exchange, interval, source, bars
             )
@@ -586,7 +587,8 @@ class IndicatorsToolkit(OpenAlgoToolkit):
         the batch.
 
         Args:
-            symbol: OpenAlgo symbol, in capitals. For example ``RELIANCE``.
+            symbol: OpenAlgo symbol, in capitals. For example ``RELIANCE``. A
+                bare MCX, NFO, BFO or CDS underlying reads its near-month future.
             exchange: Exchange code the symbol is listed on, for example ``NSE``.
             indicators: The indicators to compute, at most 8. Either plain names
                 or objects carrying a ``name`` and optional ``params``, and the
@@ -612,7 +614,8 @@ class IndicatorsToolkit(OpenAlgoToolkit):
         """
         requests = self._batch_requests(indicators)
 
-        symbol, exchange, notices = normalise_pair(symbol, exchange)
+        contract = normalise_contract(symbol, exchange)
+        symbol, exchange, notices = contract.symbol, contract.exchange, list(contract.notices)
         source = normalise_source(source)
         interval, interval_notice = normalise_interval(interval, source, self._intervals.accepted())
         if interval_notice:
@@ -683,7 +686,8 @@ class IndicatorsToolkit(OpenAlgoToolkit):
 
         Args:
             symbols: The instruments to scan, at most 15. For example
-                ``["SBIN", "RELIANCE", "INFY"]``.
+                ``["SBIN", "RELIANCE", "INFY"]``. On MCX, NFO, BFO or CDS a bare
+                underlying reads its near-month future.
             exchange: Exchange code shared by all of them, for example ``NSE``.
             indicator: Indicator name, for example ``rsi``, ``adx`` or ``macd``.
             condition: What counts as a match. Either a comparison of one output
@@ -736,7 +740,8 @@ class IndicatorsToolkit(OpenAlgoToolkit):
 
         for raw in wanted:
             try:
-                pair_symbol, pair_exchange, pair_notices = normalise_pair(raw, exchange)
+                pair = normalise_contract(raw, exchange)
+                pair_symbol, pair_exchange, pair_notices = pair.symbol, pair.exchange, pair.notices
                 frame, _ = self._frame(pair_symbol, pair_exchange, interval, source, bars)
                 result = compute(name, frame, arguments, last_n=5)
             except IndicatorError as exc:

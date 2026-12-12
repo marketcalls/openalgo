@@ -398,9 +398,18 @@ def files_for(paths: list[str]) -> list[Path]:
 
 
 def listed_files(allowlist: dict[str, str]) -> list[Path]:
-    """The existing files the reviewed list names."""
-    named = dict.fromkeys(key.split("::", 1)[0] for key in allowlist)
-    return [ROOT / rel for rel in named if (ROOT / rel).is_file()]
+    """The existing files the reviewed list names that the tree scan would read.
+
+    An entry for a file outside the scope matches nothing in the tree scan, so
+    it is stale here too.
+    """
+    named = dict.fromkeys(ROOT / key.split("::", 1)[0] for key in allowlist)
+    files = []
+    for path in named:
+        rel = _relative(path)
+        if path.is_file() and (rel is None or in_scope(rel)):
+            files.append(path)
+    return files
 
 
 def scan_file(path: Path, display: str | None = None) -> list[Hit]:

@@ -33,7 +33,7 @@
  */
 
 import { useMemo, useRef } from 'react'
-import { fmtPrice } from '@/lib/trading/format'
+import { fmtPrice, fmtShownPrice, quoteTick } from '@/lib/trading/format'
 import { cn } from '@/lib/utils'
 import { asOfLabel, Chip, FeedBadge, percent, plain, Stat, signed, TONE, toneOf } from './cards'
 import {
@@ -251,6 +251,12 @@ export function driftText(claimsAtm: boolean, strike: string, spot: string | und
   return `${moved}, away from the ${strike} strike these legs were chosen around.`
 }
 
+/** The finest of the legs' ticks, which sets the decimals of their sum. */
+function finestTick(ticks: ReadonlyArray<number | undefined>): number | undefined {
+  const known = ticks.filter((tick): tick is number => tick !== undefined && tick > 0)
+  return known.length > 0 ? Math.min(...known) : undefined
+}
+
 /**
  * Draw one live combination card.
  *
@@ -340,9 +346,14 @@ export function LiveComboCard({ spec, title, source, className }: LiveComboCardP
       : false
 
   const money = (amount: number) => fmtPrice(amount, undefined, Math.abs(amount) || 1)
+  const legTick = (leg: Leg) => leg.tickSize ?? quoteTick(leg.exchange)
+  const comboTick = finestTick(parsed.legs.map(legTick))
+  const points = (amount: number) => fmtShownPrice(amount, comboTick, Math.abs(amount) || 1)
+  const spotPrice = (amount: number) =>
+    fmtShownPrice(amount, quoteTick(parsed.spot.exchange), amount)
   const label = [
     parsed.label,
-    value === null ? 'value incomplete' : `value ${money(value)}`,
+    value === null ? 'value incomplete' : `value ${points(value)}`,
     source ? `data from ${source}` : null,
   ]
     .filter((part): part is string => Boolean(part))
@@ -386,7 +397,7 @@ export function LiveComboCard({ spec, title, source, className }: LiveComboCardP
           ) : (
             <span className="font-mono text-2xl leading-none font-semibold tabular-nums text-foreground">
               <Tick value={value} className="px-1">
-                {money(value)}
+                {points(value)}
               </Tick>
             </span>
           )}
@@ -440,7 +451,7 @@ export function LiveComboCard({ spec, title, source, className }: LiveComboCardP
           {driftText(
             parsed.atm.claimsAtm,
             plain(parsed.atm.strike),
-            spot === undefined ? undefined : money(spot)
+            spot === undefined ? undefined : spotPrice(spot)
           )}
         </p>
       )}
@@ -450,7 +461,7 @@ export function LiveComboCard({ spec, title, source, className }: LiveComboCardP
         <div className="grid grid-cols-2 gap-x-3 gap-y-2 border-t border-border px-3 py-2.5 @md:grid-cols-4">
           <Stat
             label={`Spot ${parsed.spot.symbol}`}
-            value={spot === undefined ? 'no price' : <Tick value={spot}>{money(spot)}</Tick>}
+            value={spot === undefined ? 'no price' : <Tick value={spot}>{spotPrice(spot)}</Tick>}
           />
           {parsed.atm && <Stat label="Strike" value={plain(parsed.atm.strike)} />}
           {parsed.atm?.interval !== null && parsed.atm?.interval !== undefined && (
@@ -473,7 +484,7 @@ export function LiveComboCard({ spec, title, source, className }: LiveComboCardP
       <ul className="divide-y divide-border/60 border-t border-border">
         {priced.map((entry) => {
           const { leg } = entry
-          const price = (amount: number) => fmtPrice(amount, leg.tickSize, entry.ltp ?? amount)
+          const price = (amount: number) => fmtShownPrice(amount, legTick(leg), entry.ltp ?? amount)
           return (
             <li
               key={`${leg.exchange}:${leg.symbol}:${leg.role}`}

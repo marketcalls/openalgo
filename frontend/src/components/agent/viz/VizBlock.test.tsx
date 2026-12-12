@@ -81,7 +81,16 @@ describe('VizBlock', () => {
   }, 30000)
 
   it('renders nothing, and says nothing, for a kind it does not know', () => {
-    for (const kind of ['sankey', '', 'CANDLES', 'openui ', 'live', 'live_quote']) {
+    for (const kind of [
+      'sankey',
+      '',
+      'CANDLES',
+      'openui ',
+      'live',
+      'live_quote',
+      'SNAPSHOT',
+      'snapshots',
+    ]) {
       const { container } = render(<VizBlock item={item(kind, { anything: true })} />)
       expect(container).toBeEmptyDOMElement()
     }
@@ -265,6 +274,22 @@ describe('VizBlock', () => {
       />
     )
     expect(screen.getByText('NIFTY 08SEP26 23850 straddle')).toBeInTheDocument()
+  })
+
+  it('hands a snapshot frame to the snapshot card', () => {
+    render(
+      <VizBlock
+        item={item('snapshot', {
+          read: 'quotes',
+          args: { symbol: 'SBIN', exchange: 'NSE' },
+          data: { symbol: 'SBIN', exchange: 'NSE', quote: { ltp: 812.4, prev_close: 803.1 } },
+          as_of: 1796964300,
+          mode: 'live',
+        })}
+      />
+    )
+    expect(screen.getByText('SBIN')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Go live with SBIN' })).toBeInTheDocument()
   })
 
   it('hands a plotly frame to the plotly renderer', () => {

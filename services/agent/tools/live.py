@@ -137,7 +137,7 @@ from services.agent.tools.option_viz import (
 from services.agent.tools.options import normalise_int, normalise_symbol
 from services.agent.tools.symbols import DERIVATIVE_EXCHANGES, INDEX_EXCHANGES
 from services.agent.tools.viz import tool_answer
-from services.agent.viz_sink import emit, no_sink_message, sink_of
+from services.agent.viz_sink import emit, not_drawn, sink_of
 from services.market_calendar_service import check_holiday, get_timings
 from services.option_symbol_service import (
     NO_SPOT_EXCHANGES,
@@ -196,9 +196,6 @@ _TIMEZONE = "Asia/Kolkata"
 
 _BUY = "BUY"
 _SELL = "SELL"
-
-_NO_SINK_QUOTES = no_sink_message("live quotes card")
-_NO_SINK_COMBO = no_sink_message("live combination card")
 
 
 # ---------------------------------------------------------------------------
@@ -640,16 +637,18 @@ class LiveToolkit(OpenAlgoToolkit):
         if notices:
             spec["notices"] = list(notices)
 
+        title = self._quotes_title(instruments, mode)
         drawn = emit(
             self._sink,
             tool="stream_quotes",
             kind=LIVE_QUOTES_VIZ,
             spec=json_safe(spec),
-            title=self._quotes_title(instruments, mode),
+            title=title,
             source="quotes_service, depth_service, market_calendar_service",
         )
         if not drawn:
-            return tool_answer("stream_quotes", _NO_SINK_QUOTES, notices)
+            missing = not_drawn(self._sink, "live quotes card", title)
+            return tool_answer("stream_quotes", missing, notices)
 
         return tool_answer(
             "stream_quotes",
@@ -1359,7 +1358,8 @@ class LiveToolkit(OpenAlgoToolkit):
             ),
         )
         if not drawn:
-            return tool_answer("stream_combo", _NO_SINK_COMBO, notices)
+            missing = not_drawn(self._sink, "live combination card", spec["label"])
+            return tool_answer("stream_combo", missing, notices)
 
         return tool_answer(
             "stream_combo",

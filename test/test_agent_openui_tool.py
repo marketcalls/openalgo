@@ -879,10 +879,10 @@ class TestAViewTooDeepIsRefusedQuickly:
 
         from services.agent.tools.openui import check_markup
 
-        started = time.perf_counter()
+        started = time.thread_time()
         with pytest.raises(RetryAgentRun) as caught:
             check_markup(markup[:20000], None)
-        assert time.perf_counter() - started < 1.0
+        assert time.thread_time() - started < 1.0
         assert "levels deep" in str(caught.value)
 
     def test_a_view_just_inside_the_limit_is_drawn(self):

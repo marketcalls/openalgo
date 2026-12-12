@@ -13,8 +13,10 @@ recorded as missed. One behind a run still starting
 or answering is skipped, so two runs of a routine never overlap, and so is one
 past the routine's daily limit on AI runs (``routine_limits``); times skipped
 for one reason in a row share a row. Three runs in a row that fail to start
-space out the next. A code routine's run and a check run on the shared runner
-(``routine_jobs``) rather than as a turn; see ``routine_kinds``.
+space out the next. A due time starts through the background run queue
+(``run_queue``), which may hold it for a free slot. A code routine's run and a
+check run on the shared runner (``routine_jobs``) rather than as a turn; see
+``routine_kinds``.
 """
 
 from __future__ import annotations
@@ -30,9 +32,12 @@ from services.agent import (
     events,
     inbox,
     live_turns,
+    report_delivery,
+    reports,
     routine_kinds,
     routine_limits,
     routine_trading,
+    run_queue,
 )
 from services.agent import routine_schedule as schedules
 from services.agent import routine_triggers as triggers
@@ -149,9 +154,9 @@ def done(routine: Mapping[str, Any], now_utc: datetime) -> bool:
 def waiting(routine: Mapping[str, Any], now_utc: datetime) -> bool:
     """Whether ``routine`` is a one-time routine still on after its time.
 
-    Its run has yet to start, as when every stream was busy: the clock tries
-    again each tick until :data:`LATE_LIMIT` after its time, then records it
-    missed.
+    Its run has yet to start, as when it waits for a free slot: the clock
+    offers it each tick until it has waited too long (``run_queue``), or is
+    :data:`LATE_LIMIT` late after a stop, and records it skipped or missed.
     """
     return bool(routine.get("enabled")) and time_passed(routine, now_utc)
 
@@ -188,6 +193,60 @@ def _options(raw: Any, trigger: str, kind: str) -> dict[str, Any]:
             raise RoutineRefusal("A routine trades on its own only when it may offer orders.")
         found["may_trade"] = True
     return found
+
+
+REPORT_TO = ("main", "results")
+#: The options that say where results go, which the run's turn is not given.
+DELIVERY_OPTIONS = ("send_to", "report_to")
+
+
+def _reporting(raw: Any, stored: Mapping[str, Any]) -> dict[str, Any]:
+    """Where a routine's results go: ``send_to`` channels and the chat it ``report_to``.
+
+    A field left out keeps its stored value. ``report_to`` is ``main``,
+    ``results`` or a chat's id; a chat that is not the trader's, or is gone,
+    reports into the bot's main chat instead (``reports.target``).
+    """
+    options = raw if isinstance(raw, Mapping) else {}
+    kept = [str(name) for name in stored.get("send_to") or ()]
+    try:
+        send_to = report_delivery.checked(options.get("send_to", kept), kept)
+    except report_delivery.SendToRefused as refusal:
+        raise RoutineRefusal(str(refusal)) from None
+    report_to = options.get("report_to", stored.get("report_to", "main"))
+    chat = type(report_to) is int and report_to > 0
+    if report_to not in REPORT_TO and not chat:
+        raise RoutineRefusal("report_to is main, results or a chat's id.")
+    return {"send_to": send_to, "report_to": report_to}
+
+
+def check_report_chat(
+    options: Mapping[str, Any], user_id: str, bot_id: int | None, stored: Mapping[str, Any]
+) -> None:
+    """Refuse a new ``report_to`` chat that results would never reach.
+
+    Results are written only into the routine's bot's own Agent chats, so a
+    chat of the Trading page, another bot's, a run's or one that is gone is
+    refused when it is chosen. A chat chosen before stays, so another field
+    can still be changed.
+
+    Raises:
+        RoutineRefusal: Says why, and what may be chosen instead.
+    """
+    chosen = options.get("report_to")
+    if type(chosen) is not int or chosen == stored.get("report_to"):
+        return
+    instead = "Choose main, results or one of this bot's chats."
+    row = agent_db.get_conversation(chosen, user_id)
+    if row is None or row.kind == "run":
+        raise RoutineRefusal(f"No chat #{chosen} of yours to report into. {instead}")
+    if row.surface != "chat":
+        raise RoutineRefusal(
+            f"Chat #{chosen} is on the Trading page, where routine results are never "
+            f"written. {instead}"
+        )
+    if row.bot_id != bot_id:
+        raise RoutineRefusal(f"Chat #{chosen} belongs to another bot. {instead}")
 
 
 def places_orders_unasked(routine: Mapping[str, Any]) -> bool:
@@ -294,7 +353,10 @@ def checked(
             found["enabled"] = _switch(values, None if creating else stored, now)
         if creating or "options" in values:
             asked = routine_kinds.options_asked(kind, values.get("options"))
-            found["options"] = _options(asked, trigger, kind)
+            found["options"] = {
+                **_options(asked, trigger, kind),
+                **_reporting(values.get("options"), (stored or {}).get("options") or {}),
+            }
         found.update(routine_kinds.approval(values, found, None if creating else stored))
     except routine_kinds.KindRefusal as refusal:
         raise RoutineRefusal(str(refusal)) from None
@@ -410,25 +472,17 @@ def settled(run: Run) -> None:
 
 
 def fail_run(run: Run, reason: str) -> None:
-    """Record that a run could not start, and tell the trader."""
-    agent_db.settle_routine_run(run.id, run.routine_id, "failed", outcome=reason)
-    inbox.start_failed(
-        run.user_id,
-        None,
-        ORIGIN,
-        chat_title(run.name, run.scheduled_for),
-        reason,
-        bot_id=run.bot_id,
-    )
+    """Record that a run could not start, and keep the routine's one failure item up to date."""
+    failures = agent_db.settle_routine_run(run.id, run.routine_id, "failed", outcome=reason)
+    inbox.routine_failed(run.user_id, run.bot_id, run.routine_id, run.name, reason, failures)
     settled(run)
 
 
 def start_run(run: Run, start_turn: TurnStarter, now: datetime) -> TurnStart:
     """Open a run's chat under its bot and start its turn there, then record how it went.
 
-    A turn refused because every stream is busy is tried again on the next
-    tick: a scheduled run gives its time back, and a call's or an event's run
-    goes back to wait.
+    A turn refused as busy is tried again on the next tick: a scheduled run
+    gives its time back, and a call's or an event's run goes back to wait.
     """
     chat, error = agent_db.create_conversation(
         run.user_id, title=chat_title(run.name, run.scheduled_for), bot_id=run.bot_id
@@ -441,10 +495,13 @@ def start_run(run: Run, start_turn: TurnStarter, now: datetime) -> TurnStart:
         held_back = not alone and routine_trading.trades_alone(
             run.options, run.source, kind=run.kind
         )
-        message = run.opening or opening(
-            run.name, run.task, run.scheduled_for, now, alone=alone, held_back=held_back
-        )
-        options = {**run.options, "search_words": run.search_words}
+        message = (
+            run.opening
+            or opening(run.name, run.task, run.scheduled_for, now, alone=alone, held_back=held_back)
+        ) + f"\n\n{reports.RULES}"
+        agent_db.mark_run_chat(chat["id"], run.routine_id)
+        options = {key: value for key, value in run.options.items() if key not in DELIVERY_OPTIONS}
+        options["search_words"] = run.search_words
         if alone:
             options[routine_trading.OPTION] = run.routine_id
         try:
@@ -464,6 +521,7 @@ def start_run(run: Run, start_turn: TurnStarter, now: datetime) -> TurnStart:
         agent_db.settle_routine_run(
             run.id, run.routine_id, "started", conversation_id=chat["id"], started_at=now
         )
+        inbox.routine_recovered(run.routine_id)
         if run.source == "schedule":
             agent_db.spend_routine_run(run.routine_id)
         settled(run)
@@ -472,13 +530,43 @@ def start_run(run: Run, start_turn: TurnStarter, now: datetime) -> TurnStart:
     return outcome
 
 
-def start(run: Run, start_turn: TurnStarter, now: datetime) -> TurnStart:
-    """Start a run of any kind: a turn, or a code run or a check on the shared runner."""
+def lane(kind: str, woken: object | None = None) -> run_queue.Lane:
+    """The background slot a routine of ``kind`` runs in; an AI one for a check that already
+    found something (``woken``, what its queued run carries)."""
+    return run_queue.Lane.AI if kind == "ai" or woken is not None else run_queue.Lane.CODE
+
+
+def start(
+    run: Run,
+    start_turn: TurnStarter,
+    now: datetime,
+    slot: run_queue.Slot,
+    woken: object | None = None,
+) -> TurnStart:
+    """Start a run of any kind in ``slot``: a turn, a code run or a check on the shared runner,
+    or the turn a check that found something (``woken``) wakes."""
     if run.kind == "ai":
-        return start_run(run, start_turn, now)
+        return start_run(run, slot.starter(start_turn), now)
     from services.agent import routine_jobs
 
-    return routine_jobs.start(run, start_turn, now)
+    return routine_jobs.start(run, start_turn, now, slot, woken)
+
+
+APPROVAL_LINE = "Waiting for your approval in the Inbox"
+
+
+def waiting_line(routine_id: int, user_id: str) -> dict[str, Any] | None:
+    """What the routine's run waits for, for its card; None when it waits for nothing.
+
+    Its running turn waiting for the trader to answer a request, which keeps
+    that turn's background slot, reads as such (``ahead`` null); otherwise a
+    run waiting for a free slot says how many wait ahead of it.
+    """
+    last_chat = agent_db.routine_last_chat(routine_id)
+    turn = live_turns.running(last_chat, user_id) if last_chat is not None else None
+    if turn is not None and turn.waits_on_trader:
+        return {"ahead": None, "line": APPROVAL_LINE}
+    return run_queue.waiting_line(routine_id)
 
 
 def last_run_answering(routine_id: int, user_id: str) -> bool:
@@ -524,12 +612,15 @@ def _held(routine: agent_db.ScheduledRoutine, due: datetime, now: datetime, once
     return limit is not routine_limits.Limit.OPEN
 
 
-def _run_one(routine: agent_db.ScheduledRoutine, start_turn: TurnStarter, now: datetime) -> bool:
+def _due(
+    routine: agent_db.ScheduledRoutine, start_turn: TurnStarter, now: datetime
+) -> run_queue.Work | None:
+    """The routine's due time as work for the queue, or None when it does not run now."""
     try:
         schedule = schedules.checked(routine.schedule)
     except schedules.ScheduleRefusal:
         logger.warning("Routine %s has a schedule that is no longer valid", routine.id)
-        return False
+        return None
     since = max(
         moment
         for moment in (routine.created_at, routine.last_scheduled, routine.due_from)
@@ -537,13 +628,36 @@ def _run_one(routine: agent_db.ScheduledRoutine, start_turn: TurnStarter, now: d
     )
     due = schedules.latest_due(schedule, now, since, trading_day)
     if due is None:
-        return False
+        return None
     spaced = _spaced_until(routine)
     if spaced is not None and now < spaced:
-        return False
+        return None
     once = schedule.kind == "once"
     if _held(routine, due, now, once):
-        return False
+        return None
+    work_key = run_queue.key(run_queue.ROUTINE, routine.id)
+    woken = run_queue.carried(work_key, due)
+    return run_queue.Work(
+        key=work_key,
+        due=due,
+        lane=lane(routine.kind, woken),
+        owner=run_queue.Owner(routine.user_id, routine.bot_id),
+        start=lambda slot: _claim_and_start(routine, due, once, start_turn, now, slot, woken),
+        skip=lambda when, reason: _pass_by(routine, when, once, "skipped", reason),
+        routine_id=routine.id,
+        newer_due_replaces=True,
+    )
+
+
+def _claim_and_start(
+    routine: agent_db.ScheduledRoutine,
+    due: datetime,
+    once: bool,
+    start_turn: TurnStarter,
+    now: datetime,
+    slot: run_queue.Slot,
+    woken: object | None,
+) -> bool:
     run_id = agent_db.claim_routine_run(
         routine.id, routine.user_id, due, "starting", ai=routine.kind == "ai"
     )
@@ -562,19 +676,28 @@ def _run_one(routine: agent_db.ScheduledRoutine, start_turn: TurnStarter, now: d
         search_words=routine.search_words,
         kind=routine.kind,
     )
-    return start(run, start_turn, now).started
+    return start(run, start_turn, now, slot, woken).started
+
+
+def due_work(start_turn: TurnStarter, now_utc: datetime | None = None) -> list[run_queue.Work]:
+    """Each routine whose time has come, as work for the background run queue."""
+    now = now_utc or utcnow()
+    found = []
+    for routine in agent_db.scheduled_routines():
+        try:
+            work = _due(routine, start_turn, now)
+        except Exception:
+            logger.exception("Could not run routine %s", routine.id)
+            continue
+        if work is not None:
+            found.append(work)
+    return found
 
 
 def run_due(start_turn: TurnStarter, now_utc: datetime | None = None) -> int:
-    """Start every routine whose time has come; how many runs started."""
+    """Start the routines whose time has come that the queue has room for; how many started."""
     now = now_utc or utcnow()
-    started = 0
-    for routine in agent_db.scheduled_routines():
-        try:
-            started += _run_one(routine, start_turn, now)
-        except Exception:
-            logger.exception("Could not run routine %s", routine.id)
-    return started
+    return run_queue.offer(lambda: due_work(start_turn, now), now, {run_queue.ROUTINE})
 
 
 def run_now(
@@ -585,7 +708,8 @@ def run_now(
     A webhook or event routine's run is a test: its opening says nothing
     came, and asks the bot not to touch any order. It is refused while a run
     of the routine is starting or answering, and the daily limit on AI runs
-    neither holds it back nor counts it.
+    neither holds it back nor counts it. It takes a free background slot
+    ahead of the runs waiting for one, and is busy when none is free.
 
     Returns:
         ``(outcome, error)``: :data:`agent_db.ROUTINE_NOT_FOUND` for no such routine.
@@ -595,6 +719,20 @@ def run_now(
         return None, agent_db.ROUTINE_NOT_FOUND
     if _running(routine_id, user_id):
         return None, STILL_RUNNING
+    needs = lane(routine["kind"])
+    slot = run_queue.claim(needs, run_queue.Owner(user_id, routine["bot_id"]))
+    if slot is None:
+        return TurnStart(busy=True, reason=run_queue.full_sentence(needs)), None
+    try:
+        return _start_now(routine, user_id, start_turn, slot)
+    finally:
+        slot.done_starting()
+
+
+def _start_now(
+    routine: Mapping[str, Any], user_id: str, start_turn: TurnStarter, slot: run_queue.Slot
+) -> tuple[TurnStart | None, str | None]:
+    routine_id = int(routine["id"])
     now = utcnow()
     run_id = agent_db.claim_routine_run(
         routine_id, user_id, now, "starting", manual=True, ai=routine["kind"] == "ai"
@@ -620,7 +758,7 @@ def run_now(
         ),
         kind=routine["kind"],
     )
-    return start(run, start_turn, now), None
+    return start(run, start_turn, now, slot), None
 
 
 @dataclass(frozen=True)

@@ -139,11 +139,11 @@ def test_a_write_blocked_by_a_yielding_holder_succeeds_and_keeps_the_hub_alive()
         outcome, took, pickup, longest_freeze = write_while_locked(HOLD)
 
         assert outcome == "ok", f"blocked write failed: {outcome}"
-        assert pickup < 1.0, (
+        assert pickup < 0.5, (
             f"had the lock {pickup:.2f}s after the holder committed; it is not "
             f"picking the lock up promptly"
         )
-        assert longest_freeze < 1.0, (
+        assert longest_freeze < 0.5, (
             f"the hub went {longest_freeze:.2f}s without a tick during a "
             f"{took:.2f}s wait: the worker was frozen, which is the defect this guards"
         )

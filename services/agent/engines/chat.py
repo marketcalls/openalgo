@@ -913,6 +913,7 @@ def claim(
     model: str | None = None,
     files: Sequence[Attachment] = (),
     context_lines: Sequence[str] = (),
+    background: bool = False,
 ) -> engine_run.EngineRun:
     """Claim the turn, then pin the conversation to its engine under the claim.
 
@@ -920,6 +921,8 @@ def claim(
     the quick one. ``files`` are the message's accepted attachments: a text
     file's block joins the message and an image goes beside it.
     ``context_lines`` join the message's RIGHT NOW block, as an API turn's do.
+    ``background`` is a turn the server started on its own, which takes a
+    background engine slot.
 
     The run owns ``tools.bridge`` once claimed; on any refusal here the bridge
     is closed.
@@ -948,6 +951,7 @@ def claim(
             model,
             files=files,
             context_lines=context_lines,
+            background=background,
         )
     except BaseException:
         if bridge is not None:
@@ -975,6 +979,7 @@ def _claim(
     compact: bool = False,
     files: Sequence[Attachment] = (),
     context_lines: Sequence[str] = (),
+    background: bool = False,
 ) -> tuple[engine_run.EngineRun, _SessionStore]:
     title = turn.spec.title
     try:
@@ -999,6 +1004,7 @@ def _claim(
             bridge=tools.bridge if tools is not None else None,
             web=tools is not None and tools.web,
             compact=compact,
+            background=background,
         )
     except ValueError:
         raise EngineRefusal(
