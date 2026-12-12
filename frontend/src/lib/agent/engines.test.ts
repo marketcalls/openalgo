@@ -7,7 +7,7 @@ import {
   grokSnapshot,
   modelRow,
 } from '@/test/engineFixtures'
-import { type EngineReadiness, turnRefusal } from './engines'
+import { type EngineReadiness, holdsTurns, turnRefusal } from './engines'
 
 const claudeRow = engineModelRow('claude_code', 'Claude Code', { id: 2 })
 
@@ -122,5 +122,42 @@ describe('turnRefusal', () => {
     expect(turnRefusal(stray, readiness([readyClaude()]))).toBe(
       'Retired: its default model does not name an engine OpenAlgo knows. Remove it from the model list and add the engine again from Agent settings.'
     )
+  })
+})
+
+describe('holdsTurns', () => {
+  const report = {
+    routineId: 3,
+    routine: 'Desk',
+    runId: 9,
+    runChat: 68,
+    at: '2026-12-11T03:50:00',
+    question: null,
+  }
+  const stored = { id: 'stored-41', runId: null, report: null, origin: null }
+  const reported = { ...stored, report }
+  const printed = { ...stored, origin: 'code_run' as const }
+  const answer = { ...stored, id: 'stored-42' }
+
+  it("reads a chat of reports and a Code run's output as one with no turn", () => {
+    expect(holdsTurns([])).toBe(false)
+    expect(holdsTurns([reported, reported])).toBe(false)
+    expect(holdsTurns([printed, reported])).toBe(false)
+  })
+
+  it("reads an AI run's question as a turn before its answer is stored", () => {
+    expect(holdsTurns([{ ...stored, origin: 'routine' as const }])).toBe(true)
+  })
+
+  it('reads an answer, or a message the trader typed, as a turn', () => {
+    expect(holdsTurns([printed, answer])).toBe(true)
+    expect(holdsTurns([reported, answer])).toBe(true)
+    expect(holdsTurns([{ ...stored, origin: 'check_back' as const }])).toBe(true)
+  })
+
+  it('reads a question the server never stored as no turn, and one it started as a turn', () => {
+    const refused = { ...stored, id: 'user-3' }
+    expect(holdsTurns([reported, refused, { ...refused, id: 'assistant-4' }])).toBe(false)
+    expect(holdsTurns([reported, { ...refused, id: 'assistant-4', runId: 'run-1' }])).toBe(true)
   })
 })

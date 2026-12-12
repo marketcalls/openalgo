@@ -333,7 +333,9 @@ def _deliver(run: routines.Run, text: str) -> int | None:
         return None
     opening = _opening(run)
     said = wrap_outside_event(CODE_OUTPUT, text, routine=run.name)
-    agent_db.add_message(chat["id"], "user", f"{opening}\n\n{said}", origin=routines.ORIGIN)
+    agent_db.add_message(
+        chat["id"], "user", f"{opening}\n\n{said}", origin=agent_db.CODE_RUN_ORIGIN
+    )
     events.turn_ended(chat["id"])
     return int(chat["id"])
 

@@ -152,7 +152,23 @@ OPENED_ON_TRADING = "trading"
 OPENED_ON = (OPENED_ON_TRADING,)
 
 MESSAGE_ROLES = ("user", "assistant", "system", "tool", "compaction")
-MESSAGE_ORIGINS = ("check_back", "routine", "watch")
+#: The origin of the message an AI routine's run opens its chat with: the run's task,
+#: which the run's own turn answers.
+ROUTINE_ORIGIN = "routine"
+#: The origin of the message a Code routine's run opens its chat with: what its code
+#: printed, which no model wrote and no turn answers.
+CODE_RUN_ORIGIN = "code_run"
+MESSAGE_ORIGINS = ("check_back", CODE_RUN_ORIGIN, ROUTINE_ORIGIN, "watch")
+#: The notice of a routine's report written into a chat as an answer, which no turn there wrote.
+REPORT_NOTICE = "report"
+
+
+def carries_report(notices: Any) -> bool:
+    """Whether a message's ``notices`` mark it as a routine's report."""
+    return isinstance(notices, list) and any(
+        isinstance(entry, dict) and entry.get("type") == REPORT_NOTICE for entry in notices
+    )
+
 
 AUDIT_PHASES = ("attempt", "result", "decision")
 
