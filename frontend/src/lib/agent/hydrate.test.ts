@@ -189,7 +189,7 @@ describe('hydrateMessages', () => {
         notices: [
           { type: 'notice', level: 'warning', message: 'Trading is disabled.' },
           { type: 'error', message: 'The provider timed out.', kind: 'provider' },
-          { type: 'ui', content: 'root = Card([])' },
+          { type: 'ui', content: 'root = Col([])' },
         ],
       }),
     ])
@@ -201,7 +201,7 @@ describe('hydrateMessages', () => {
     expect(message.viz).toEqual([
       {
         kind: OPENUI_VIZ,
-        spec: { markup: 'root = Card([])' },
+        spec: { markup: 'root = Col([])' },
         title: '',
         source: '',
         at: 'Here is the position book.'.length,
@@ -212,6 +212,27 @@ describe('hydrateMessages', () => {
       { level: 'error', message: 'The provider timed out.' },
     ])
     expect(message.streaming).toBe(false)
+  })
+
+  it('restores each stored view in the order it was drawn, with the values picked in it', () => {
+    const [message] = hydrateMessages([
+      storedMessage({
+        content: 'Two views.',
+        notices: [
+          { type: 'ui', content: 'root = Col([a])', view: 'aaaaaaaaaaaa', state: { $tf: '5m' } },
+          { type: 'viz', kind: 'plotly', spec: {}, title: '', source: '' },
+          { type: 'ui', content: 'root = Col([b])', view: 'bbbbbbbbbbbb' },
+        ],
+      }),
+    ])
+
+    expect(message.viz.map((entry) => entry.kind)).toEqual([OPENUI_VIZ, 'plotly', OPENUI_VIZ])
+    expect(message.viz[0].spec).toEqual({
+      markup: 'root = Col([a])',
+      view: 'aaaaaaaaaaaa',
+      state: { $tf: '5m' },
+    })
+    expect(message.viz[2].spec).toEqual({ markup: 'root = Col([b])', view: 'bbbbbbbbbbbb' })
   })
 
   it('restores a stored chart as the same item the live frame produced', () => {
@@ -230,7 +251,7 @@ describe('hydrateMessages', () => {
             title: 'NIFTY 08SEP26 open interest by strike',
             source: 'option_chain_service',
           },
-          { type: 'ui', content: 'root = Card([])' },
+          { type: 'ui', content: 'root = Col([])' },
         ],
       }),
     ])

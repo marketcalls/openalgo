@@ -199,8 +199,8 @@ def prompt_lines(switches: Iterable[Switch], bot_id: int | None, *, card: bool) 
     named = "; ".join(f"{' and '.join(names)} in {where}" for where, names in pages.items())
     show = f", call {SETTING_TOOL} with its [name]" if card else ""
     return [
-        f"- Switches off: {named}. For a request one keeps off, name it and its page in one "
-        f"line{show} and offer the closest thing; never turn one on yourself or say it was done."
+        f"- Switches off: {named}. Asked for what one keeps off, name it and its page in one "
+        f"line{show}; never turn one on or say it was done."
     ]
 
 

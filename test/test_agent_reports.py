@@ -429,6 +429,7 @@ class TestQuestionsAndChats:
 
 
 class TestHolding:
+    @pytest.mark.usefixtures("background_starts_not_spaced")
     def test_a_report_waits_for_the_chats_turn_and_follows_it_in_finishing_order(
         self, store: list[str]
     ) -> None:

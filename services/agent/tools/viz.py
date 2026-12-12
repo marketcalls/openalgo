@@ -84,6 +84,7 @@ from typing import TYPE_CHECKING, Any
 
 from services import history_service
 from services.agent.prompts import wrap_tool_result
+from services.agent.tools import snapshot_cards
 from services.agent.tools.base import (
     OpenAlgoToolkit,
     as_number,
@@ -91,14 +92,22 @@ from services.agent.tools.base import (
     invalid_argument,
     json_safe,
 )
+from services.agent.tools.candles_card import (
+    DEFAULT_CHART_TYPE,
+    Candles,
+    ChartRange,
+    candles_spec,
+)
 from services.agent.tools.market import (
     BrokerIntervals,
     candle_columns,
-    chart_bars,
+    daily_interval,
+    epoch_seconds,
     history_range,
-    normalise_pair,
+    normalise_contract,
     normalise_source,
     plan_interval,
+    read_contract,
     roll_up_candles,
     summarise_candles,
 )
@@ -111,7 +120,9 @@ from services.agent.tools.options import (
     normalise_int,
     normalise_symbol,
 )
-from services.agent.viz_sink import emit, no_sink_message, sink_of
+from services.agent.tools.price_reference import DailyReader
+from services.agent.tools.trading_sessions import last_sessions, session_count
+from services.agent.viz_sink import chart_room, emit, left_out_message, not_drawn, sink_of
 from services.gex_service import get_gex_data
 from services.intervals_service import get_intervals
 from services.option_chain_service import get_option_chain
@@ -152,14 +163,6 @@ CHART_TYPES: tuple[str, ...] = (
     "baseline",
     "heikin-ashi",
 )
-
-DEFAULT_CHART_TYPE = "candlestick"
-
-#: Most bars one chart carries. Well past what a reader can see on a screen, and
-#: it costs the conversation nothing because the bars never enter the model's
-#: context; the cap is here so a five-year minute range cannot build a frame
-#: measured in megabytes.
-MAX_CHART_BARS = 1500
 
 #: Most indicators one price chart may carry. The chart computes them from the
 #: bars it was given, so they cost no data and no request; the cap is about a
@@ -237,9 +240,6 @@ _NEGATIVE_COLOUR = "#ef4444"
 #: Handed to Plotly as-is. No mode bar, because the chart sits inside a
 #: conversation rather than on an analytics page.
 _PLOTLY_CONFIG: Mapping[str, Any] = {"displayModeBar": False, "responsive": True}
-
-_NO_SINK = no_sink_message("chart")
-
 
 # ---------------------------------------------------------------------------
 # Small pure helpers
@@ -757,13 +757,15 @@ class VizToolkit(OpenAlgoToolkit):
         chart_type: str = DEFAULT_CHART_TYPE,
         indicators: list[str | dict] | str | None = None,
         source: str = "api",
+        sessions: int | None = None,
     ) -> str:
         """Draw a price chart of one instrument whenever a price, trend or range
         should be seen, with a one line summary (open, close, high, low, change), so
         no ``get_history`` call is needed for the same range.
 
         Args:
-            symbol: Symbol in capitals, such as INFY, NIFTY or BANKNIFTY24APR24FUT.
+            symbol: Symbol in capitals, such as INFY, NIFTY or BANKNIFTY24APR24FUT;
+                a bare MCX, NFO, BFO or CDS underlying reads its near-month future.
             exchange: Its exchange, such as NSE, BSE, NFO, MCX, CDS, CRYPTO or
                 NSE_INDEX.
             interval: Candle size, D by default; ``get_intervals`` lists them (1m
@@ -776,12 +778,23 @@ class VizToolkit(OpenAlgoToolkit):
                 [{"id": "supertrend", "inputs": {"length": 10}}].
             source: api (default) asks the broker; db reads the local Historify
                 store.
+            sessions: Keep only the last this many trading sessions, 1 to 60; 1 is
+                the latest session that traded.
 
         Returns:
             One line confirming what was drawn, with the range summary. The
             candles travel to the operator's screen, not through this answer.
         """
-        symbol, exchange, notices = normalise_pair(symbol, exchange)
+        contract = normalise_contract(symbol, exchange)
+        symbol, exchange, notices = contract.symbol, contract.exchange, list(contract.notices)
+        if not chart_room(self._sink):
+            return self._answer(
+                "plot_price_chart",
+                left_out_message("chart", symbol),
+                symbol=symbol,
+                exchange=exchange,
+                notices=notices,
+            )
         source = normalise_source(source)
         fetched, interval_notice, rollup = plan_interval(
             interval, source, self._intervals.accepted()
@@ -794,8 +807,11 @@ class VizToolkit(OpenAlgoToolkit):
         start, end = history_range(interval, start_date, end_date)
         shape = _chart_type(chart_type)
         overlays = normalise_indicators(indicators)
+        kept_sessions = session_count(sessions)
 
-        response = self.service_call(
+        response = read_contract(
+            self,
+            contract,
             history_service.get_history,
             symbol=symbol,
             exchange=exchange,
@@ -812,20 +828,27 @@ class VizToolkit(OpenAlgoToolkit):
         columns = candle_columns(records[0]) if records else {}
         if rollup:
             records = roll_up_candles(records, columns, rollup)
-        summary = summarise_candles(records, columns)
-        bars = chart_bars(records, columns)
-
-        total = len(bars)
-        omitted = max(0, total - MAX_CHART_BARS)
-        if omitted:
-            bars = bars[-MAX_CHART_BARS:]
-            notices.append(
-                f"{omitted} of {total} bars were older than the {MAX_CHART_BARS} the chart "
-                "carries, so the chart starts later than the range asked for. The summary "
-                "covers the whole range."
+        if kept_sessions is not None:
+            time_key = columns.get("timestamp", "")
+            records = last_sessions(
+                records, kept_sessions, lambda row: epoch_seconds(row.get(time_key))
             )
-
-        if not bars:
+        summary = summarise_candles(records, columns)
+        span = ChartRange(
+            symbol, exchange, interval, start, end, source, kept_sessions, contract.resolved
+        )
+        reader = DailyReader(
+            self.service_call, symbol, exchange, source, daily_interval(self._intervals.accepted())
+        )
+        spec = candles_spec(
+            span,
+            Candles(records, columns, summary),
+            reader,
+            notices,
+            chart_type=shape,
+            indicators=overlays,
+        )
+        if spec is None:
             return self._answer(
                 "plot_price_chart",
                 f"No candles came back for {symbol} on {exchange} at {interval} between "
@@ -835,40 +858,28 @@ class VizToolkit(OpenAlgoToolkit):
                 exchange=exchange,
             )
 
-        spec: dict[str, Any] = {
-            "symbol": symbol,
-            "exchange": exchange,
-            "interval": interval,
-            "chart_type": shape,
-            "start_date": start,
-            "end_date": end,
-            "source": source,
-            "timezone": "Asia/Kolkata",
-            "bar_count": len(bars),
-            "bars": bars,
-            "indicators": overlays,
-            "summary": json_safe(summary),
-        }
-        if notices:
-            spec["notices"] = list(notices)
-
-        title = f"{symbol} {exchange} {interval}"
         drawn = self._deliver(
             tool="plot_price_chart",
             kind="candles",
             spec=spec,
-            title=title,
+            title=span.title,
             source="history_service",
         )
         if not drawn:
-            return self._answer("plot_price_chart", _NO_SINK, symbol=symbol, exchange=exchange)
+            return self._answer(
+                "plot_price_chart",
+                not_drawn(self._sink, "chart", symbol),
+                symbol=symbol,
+                exchange=exchange,
+            )
+        snapshot_cards.mark_charted(self, span)
 
         overlay_text = (
             " with " + ", ".join(_overlay_label(item) for item in overlays) if overlays else ""
         )
         message = (
             f"Drew a {shape} chart of {symbol} on {exchange} at {interval}{overlay_text}, "
-            f"{len(bars)} bars from {start} to {end}. "
+            f"{spec['bar_count']} bars from {start} to {end}. "
             f"Open {format_number(summary.get('first_open'))}, "
             f"close {format_number(summary.get('last_close'))}, "
             f"high {format_number(summary.get('highest_high'))}, "
@@ -975,7 +986,11 @@ class VizToolkit(OpenAlgoToolkit):
             source="option_chain_service",
         )
         if not drawn:
-            return self._answer("plot_open_interest", _NO_SINK, underlying=underlying)
+            return self._answer(
+                "plot_open_interest",
+                not_drawn(self._sink, "chart", underlying),
+                underlying=underlying,
+            )
 
         call_total = sum(value for value in call_oi if value)
         put_total = sum(value for value in put_oi if value)
@@ -1082,7 +1097,11 @@ class VizToolkit(OpenAlgoToolkit):
             source="gex_service",
         )
         if not drawn:
-            return self._answer("plot_gamma_exposure", _NO_SINK, underlying=underlying)
+            return self._answer(
+                "plot_gamma_exposure",
+                not_drawn(self._sink, "chart", underlying),
+                underlying=underlying,
+            )
 
         positive = _peak(strikes, net)
         negative = _peak(strikes, [-value if value is not None else None for value in net])
@@ -1206,7 +1225,11 @@ class VizToolkit(OpenAlgoToolkit):
             source="vol_surface_service",
         )
         if not drawn:
-            return self._answer("plot_volatility_surface", _NO_SINK, underlying=underlying)
+            return self._answer(
+                "plot_volatility_surface",
+                not_drawn(self._sink, "chart", underlying),
+                underlying=underlying,
+            )
 
         message = (
             f"Drew an implied volatility surface for {underlying}: {len(strikes)} strikes "

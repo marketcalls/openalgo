@@ -259,10 +259,26 @@ function hydrateMessage(row: ChatMessage, offers: (runId: string) => boolean): A
         notices.push({ level: 'error', message: toText(entry.message) })
         break
       case 'ui':
-        // The stored entry is the whole accumulated markup, not a delta, and
-        // a turn keeps at most one. Concatenating rather than replacing costs
-        // nothing and survives a row that somehow holds two.
-        markup += toText(entry.content)
+        // A stored entry with a view id is a view of its own, in the order it
+        // was drawn. One without is the single view an older server kept.
+        if (entry.view) {
+          viz.push({
+            kind: OPENUI_VIZ,
+            spec: openUiSpec(
+              toText(entry.content),
+              toText(entry.view),
+              entry.state && typeof entry.state === 'object' && !Array.isArray(entry.state)
+                ? entry.state
+                : undefined,
+              entry.pages
+            ),
+            title: '',
+            source: '',
+            at: content.length,
+          })
+        } else {
+          markup += toText(entry.content)
+        }
         break
       case 'viz':
         viz.push({

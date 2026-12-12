@@ -14,6 +14,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# @openuidev/lang-core sends install telemetry from its postinstall script
+# unless this is set.
+env:
+  OPENUI_TELEMETRY_DISABLED: "1"
+
 jobs:
   # Backend linting with Ruff
   backend-lint:
@@ -252,6 +257,8 @@ jobs:
             test/test_agent_routine_automations.py \
             test/test_agent_routine_kinds.py \
             test/test_agent_routine_keys.py \
+            test/test_agent_run_queue.py \
+            test/test_agent_run_queue_resources.py \
             test/test_apikey_session_identity.py \
             test/test_identity_from_request_guard.py \
             test/test_order_mode_fails_closed.py \
@@ -371,6 +378,7 @@ jobs:
             test/test_sqlite_lock_cooperative.py \
             test/test_agent_stream_eventlet.py \
             test/test_agent_engines_eventlet.py \
+            test/test_agent_run_queue_eventlet.py \
             test/test_telegram_startup.py \
             test/test_telegram_startup_isolation.py \
             test/test_gthread_deploy_eventlet.py \
@@ -605,6 +613,9 @@ jobs:
           test/test_agent_routine_automations.py
           test/test_agent_routine_kinds.py
           test/test_agent_routine_keys.py
+          test/test_agent_run_queue.py
+          test/test_agent_run_queue_resources.py
+          test/test_gthread_agent_run_queue.py
           -o addopts="" --timeout=120 -rs
 
   # Frontend linting
@@ -727,6 +738,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - run: npm run build
+      - run: node scripts/check-bundle-budget.mjs dist
       - uses: actions/upload-artifact@v6
         with:
           name: frontend-dist-node${{ matrix.node-version }}

@@ -124,6 +124,33 @@ def _agent_media_links_forgotten():
     yield
 
 
+@pytest.fixture(autouse=True)
+def _agent_background_runs_forgotten():
+    """No test's background run waits behind, or is spaced from, another test's.
+
+    The run queue keeps its running slots, its waiting runs and its last start
+    per process, and every test runs on the same clock. Only when a test has
+    imported the module.
+    """
+    import sys
+
+    module = sys.modules.get("services.agent.run_queue")
+    if module is not None:
+        module._reset_for_tests()
+    yield
+
+
+@pytest.fixture
+def background_starts_not_spaced(monkeypatch):
+    """Background runs start with no time between them, for a test that starts
+    several at one instant and is not about the spacing."""
+    from datetime import timedelta
+
+    from services.agent import run_queue
+
+    monkeypatch.setattr(run_queue, "START_SPACING", timedelta(0))
+
+
 @pytest.fixture
 def rollover_half_a_day_away(monkeypatch):
     """The daily session rollover twelve hours from now, so a sign-in stamped

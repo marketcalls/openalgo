@@ -23,16 +23,18 @@ from services.agent import tools as agent_tools
 from services.agent.engines import bridge_tools
 from services.agent.tools import ToolContext
 
-PROMPT_CEILINGS = {"chat": 26_000, "chart": 19_000, "voice": 27_000}
+PROMPT_CEILINGS = {"chat": 18_000, "chart": 19_500, "voice": 18_500}
 #: A run with every switch its surface can have off at once names each one: on the
 #: chat surface, a chat app's turn of a bot with its orders, account tools and
 #: connectors off while the platform's trading and connectors are off too.
-EVERY_SWITCH_OFF_CEILINGS = {"chat": 27_000, "chart": 19_500, "voice": 28_000}
+EVERY_SWITCH_OFF_CEILINGS = {"chat": 19_000, "chart": 20_000, "voice": 19_500}
 ENGINE_PROMPT_CEILING = 18_000
 ENGINE_PROMPT_WITHOUT_TOOLS_CEILING = 14_500
 TOOL_CEILINGS = {"chat": 72_500, "chart": 93_000, "voice": 82_500}
-CLAUDE_CODE_TOOLS_CEILING = 32_868
+CLAUDE_CODE_TOOLS_CEILING = 33_798
 CODEX_TOOLS_CEILING = 92_000
+#: The view guide ``read_ui_guide`` answers, read only before a view is drawn.
+OPENUI_GUIDE_CEILING = 44_000
 
 
 @pytest.fixture
@@ -71,7 +73,7 @@ def switches_off(surface: str, every: bool) -> dict[str, Any]:
 
 @pytest.mark.parametrize("surface", sorted(PROMPT_CEILINGS))
 def test_the_system_prompt_of_each_surface_stays_under_its_ceiling(surface: str) -> None:
-    variants = [{"trading_enabled": t} for t in (False, True)]
+    variants: list[dict[str, Any]] = [{"trading_enabled": t} for t in (False, True)]
     variants.append(switches_off(surface, every=False))
     size = max(
         len(prompts.build_system_prompt(surface=surface, analyzer_mode=a, **variant))
@@ -121,7 +123,9 @@ def test_the_tool_definitions_of_each_surface_stay_under_their_ceiling(surface: 
         web_search_enabled=True,
         mcp_enabled=False,
     )
-    sent = tool_directory.as_sent(surface, agent_tools.build_toolkits(context))
+    toolkits = agent_tools.build_toolkits(context)
+    guide = bridge_tools.guide_toolkit(context, toolkits)
+    sent = tool_directory.as_sent(surface, [*toolkits, guide] if guide is not None else toolkits)
     functions, _gated = bridge_tools.prepared_functions(sent, approvals=True)
     size = chars([function.to_dict() for function in functions.values()])
 
@@ -201,3 +205,12 @@ def test_the_bridge_tools_an_engine_is_sent_stay_under_their_ceilings() -> None:
 
     assert claude_code <= CLAUDE_CODE_TOOLS_CEILING, over(claude_code, CLAUDE_CODE_TOOLS_CEILING)
     assert codex <= CODEX_TOOLS_CEILING, over(codex, CODEX_TOOLS_CEILING)
+
+
+def test_the_view_guide_stays_under_its_ceiling_and_out_of_every_prompt() -> None:
+    guide = prompts.UI_GUIDES["openui"]
+
+    assert len(guide) <= OPENUI_GUIDE_CEILING, over(len(guide), OPENUI_GUIDE_CEILING)
+    for surface in PROMPT_CEILINGS:
+        assert "## Component Signatures" not in prompts.build_system_prompt(surface=surface)
+    assert "## Component Signatures" not in prompts.build_engine_system_prompt(read_tools=True)

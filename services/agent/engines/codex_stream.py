@@ -582,6 +582,20 @@ def web_call(item: Mapping[str, Any]) -> tuple[str, dict[str, str]]:
     return bridge_calls.WEB_SEARCH, ({"query": query} if query else {})
 
 
+def web_pages(item: Mapping[str, Any]) -> list[str]:
+    """The pages a finished ``webSearch`` item returned or opened: each result's
+    URL, and a page read's address."""
+    action = item.get("action")
+    opened = action.get("url") if isinstance(action, dict) else None
+    results = item.get("results")
+    found = [
+        result.get("url")
+        for result in (results if isinstance(results, list) else ())
+        if isinstance(result, dict)
+    ]
+    return [url for url in (opened, *found) if isinstance(url, str) and url]
+
+
 def _web_text(item: Mapping[str, Any]) -> str:
     """What a web search found: each result's page or domain, with its snippet."""
     error = item.get("error")
@@ -1178,6 +1192,8 @@ class CodexStream:
         began = self._searches.pop(call_id)
         name, args = web_call(item)
         ok = not isinstance(item.get("error"), dict)
+        if ok and self._bridge is not None:
+            self._bridge.note_web(web_pages(item))
         return Step(
             [
                 ToolStart(id=call_id, name=name, args=agent_stream._safe_args(args)),

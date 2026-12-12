@@ -1033,19 +1033,28 @@ engines is new work, proven per engine by its batch spike.
        a turn is refused for the change, which starts the Test at once and
        answers "<title> was updated and is being safety-tested again. Try
        again in a minute." in place of the changed sentence. When the Test is
-       due but cannot start yet (no engine slot free, another engine's Test
-       running), the turn is told "<title> was updated and waits for its
-       safety test, which OpenAlgo starts as soon as an engine is free" and
-       the engine stays `confined`, so the next tick starts it.
+       due but cannot start yet (no background engine slot free, another
+       engine's Test running), the turn is told "<title> was updated and
+       waits for its safety test, which OpenAlgo starts as soon as an engine
+       is free" and the engine stays `confined`, so a later tick starts it.
+     - **Queued** like any turn the server starts by itself: the clock offers
+       it to the background run queue (`run_queue`,
+       [61](../61-agent-background-run-queue/)) with the rest of what is due,
+       as AI work on that engine. It takes a background engine slot, held
+       until the Test ends, and its process claim is a background one
+       (`TurnRequest.background`), so it never takes one of the trader's
+       engine slots. It waits in line, earliest first from when it came due,
+       and is never skipped for waiting; a chat refused for the change starts
+       it at once when a background engine slot is free, as Run now does.
      - **Run** on a background thread through `engine_chat.run_engine_test`,
-       the Test button's own path: the same single-flight claim, engine slot,
-       180-second limit, bridge, tools and sign-in. Once the cheap checks
+       the Test button's own path: the same single-flight claim, 180-second
+       limit, bridge, tools and sign-in, in a background engine slot. Once the cheap checks
        above find it due and free, discovery looks again
        (`request_refresh(rescan=False)`, queued after a check already
        running, no search-path rebuild) and it waits for that, so the
        fingerprint it saves holds the new version.
        One engine at a time, and only while no turn or Test of that engine
-       runs and an engine slot is free; a busy engine waits for a later tick.
+       runs; a busy engine waits for a later tick.
        From start to its result it takes at most about six minutes: two
        discovery waits of up to 60 seconds, the 180-second limit and the
        engine's stop. The audit row carries `after_update: true`.
@@ -1156,10 +1165,10 @@ its first call. The turn sets `ENABLE_TOOL_SEARCH=true`, because 2.1.312 and
 later hold a resumed session that ran without ToolSearch to the old way
 otherwise. The Test runs the same way, so it checks what a turn does.
 
-The opening tools cost the Claude Code listing 8,703 characters, from 23,208
-to 31,911 as CI measures it (`test_agent_prompt_size.py`), about 2,500 tokens a
+The opening tools cost the Claude Code listing 8,940 characters, from 23,874
+to 32,814 as CI measures it (`test_agent_prompt_size.py`), about 2,550 tokens a
 request and mostly cache reads, after their descriptions were cut by about
-half; the whole list would be 83,655. Before, every options, chart or skill question paid a
+half; the whole list would be 83,538. Before, every options, chart or skill question paid a
 lookup round trip first, or a failed call when the model skipped the lookup.
 
 **What a turn shows.** A lookup call and its `tool_reference` result produce no
@@ -1280,6 +1289,15 @@ a search's query only when it completes, so its web calls are shown then, each
 start followed by its end. The chat labels them "Search the web" and "Open a
 web page", as it labels OpenAlgo's own web tools.
 
+**Pages a view may cite.** The pages an engine's web steps return or open
+are recorded for `render_ui`, which lets a view's `WebSources` cite only
+those (`services/agent/web_sources.py`). The stream calls
+`BridgeSession.note_web` on a successful result: Claude Code's `WebFetch`
+address and the URLs in its `WebSearch` result text, and each finished Codex
+`webSearch` item's result URLs and its `openPage` address. A Codex result
+that names only a domain is not a page and is not recorded. The bridge session
+uses the request's record, or opens its own when the request made none.
+
 **A denied fetch.** When the operator's own Claude settings deny a WebFetch
 domain, Claude Code writes `system/permission_denied` for the call and then its
 failed result. For a web call of this turn that is a failed call, not a breach;
@@ -1366,14 +1384,25 @@ OpenAlgo's MCP server for engines, and the only tool surface an engine has.
     and Codex alike, that the payoff, combined premium and live straddle
     charts, live quotes and depth, OpenUI views, routines and watches are
     reachable (listed, or behind `call_tool` on the API chat) and that a call
-    through each path brings its card back.
+    through each path brings its card back. For views it also checks that a
+    `render_ui` with a Query, a picker, a live field, `FillOrderTicket`,
+    `LiveCombo` and `Payoff` reaches the browser from each path as one view
+    with its id, that every model reads the one view guide and none has it in
+    its prompt, and that every model reaches each tool a view reads.
   - A turn offered openui or live also gets the extra tool `read_ui_guide`
     (`bridge_tools.guide_tool`), with one topic for each of the two it was
-    offered: `openui` answers the OpenUI Lang reference and `live` the live
-    card guidance, each the same text an API turn carries in its prompt
-    (`prompts.UI_GUIDES`). The engine prompt keeps a short section for each
-    that says to read the guide first, so neither reference is sent with every
-    request. Like every extra tool it is listed whole, never deferred.
+    offered: `openui` answers the OpenUI Lang view guide and `live` the live
+    card guidance (`prompts.UI_GUIDES`). The engine prompt keeps a short
+    section for each that says to read the guide first, so neither reference
+    is sent with every request. Like every extra tool it is listed whole,
+    never deferred. An API turn on chat or voice gets the same tool with the
+    `openui` topic only (`bridge_tools.guide_toolkit`, added by
+    `builder.run_toolkits`), so the view guide is in no model's prompt; the
+    live guidance stays in the API prompt.
+  - A view an engine draws reads its data in the browser through
+    `POST /agent/api/view-data` (`docs/design/58-agent-interactive-views`),
+    not through the bridge, so it reads the same registry, with the same bot
+    switches, whichever model drew it.
   - Schemas are agno's own `Function` schemas, so a name or argument cannot
     drift between the two paths.
 - **Execution.**

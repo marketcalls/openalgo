@@ -33,7 +33,7 @@
  */
 
 import { useMemo, useRef } from 'react'
-import { fmtPrice } from '@/lib/trading/format'
+import { fmtPrice, fmtShownPrice, quoteTick } from '@/lib/trading/format'
 import { cn } from '@/lib/utils'
 import { asOfLabel, Chip, FeedBadge, percent, plain, Stat, signed, TONE, toneOf } from './cards'
 import {
@@ -240,6 +240,24 @@ export interface LiveComboCardProps {
 }
 
 /**
+ * What the card says once spot has walked away from the strike its legs were
+ * chosen around: one whole sentence with or without a spot price.
+ */
+export function driftText(claimsAtm: boolean, strike: string, spot: string | undefined): string {
+  const moved = spot === undefined ? 'Spot has moved' : `Spot has moved to ${spot}`
+  if (claimsAtm) {
+    return `${moved}, so ${strike} is no longer the ATM strike. These legs are pinned and still the ones shown; the heading is stale, not the prices.`
+  }
+  return `${moved}, away from the ${strike} strike these legs were chosen around.`
+}
+
+/** The finest of the legs' ticks, which sets the decimals of their sum. */
+function finestTick(ticks: ReadonlyArray<number | undefined>): number | undefined {
+  const known = ticks.filter((tick): tick is number => tick !== undefined && tick > 0)
+  return known.length > 0 ? Math.min(...known) : undefined
+}
+
+/**
  * Draw one live combination card.
  *
  * @param spec - The frame's `spec`.
@@ -328,9 +346,14 @@ export function LiveComboCard({ spec, title, source, className }: LiveComboCardP
       : false
 
   const money = (amount: number) => fmtPrice(amount, undefined, Math.abs(amount) || 1)
+  const legTick = (leg: Leg) => leg.tickSize ?? quoteTick(leg.exchange)
+  const comboTick = finestTick(parsed.legs.map(legTick))
+  const points = (amount: number) => fmtShownPrice(amount, comboTick, Math.abs(amount) || 1)
+  const spotPrice = (amount: number) =>
+    fmtShownPrice(amount, quoteTick(parsed.spot.exchange), amount)
   const label = [
     parsed.label,
-    value === null ? 'value incomplete' : `value ${money(value)}`,
+    value === null ? 'value incomplete' : `value ${points(value)}`,
     source ? `data from ${source}` : null,
   ]
     .filter((part): part is string => Boolean(part))
@@ -374,7 +397,7 @@ export function LiveComboCard({ spec, title, source, className }: LiveComboCardP
           ) : (
             <span className="font-mono text-2xl leading-none font-semibold tabular-nums text-foreground">
               <Tick value={value} className="px-1">
-                {money(value)}
+                {points(value)}
               </Tick>
             </span>
           )}
@@ -392,7 +415,7 @@ export function LiveComboCard({ spec, title, source, className }: LiveComboCardP
         </div>
 
         <div className="mt-1.5">
-          <Sparkline value={value} tone={tone} />
+          <Sparkline value={value} reference={baseline} />
         </div>
 
         <p className="mt-1 text-[11px] text-muted-foreground">
@@ -425,9 +448,11 @@ export function LiveComboCard({ spec, title, source, className }: LiveComboCardP
               : 'text-muted-foreground'
           )}
         >
-          {parsed.atm.claimsAtm
-            ? `Spot is ${spot === undefined ? 'away from' : money(spot)}, so ${plain(parsed.atm.strike)} is no longer the at the money strike. These legs are pinned and still the ones shown; the heading is stale, not the prices.`
-            : `Spot has moved to ${spot === undefined ? 'another strike' : money(spot)}, away from the ${plain(parsed.atm.strike)} these legs were chosen around.`}
+          {driftText(
+            parsed.atm.claimsAtm,
+            plain(parsed.atm.strike),
+            spot === undefined ? undefined : spotPrice(spot)
+          )}
         </p>
       )}
 
@@ -436,7 +461,7 @@ export function LiveComboCard({ spec, title, source, className }: LiveComboCardP
         <div className="grid grid-cols-2 gap-x-3 gap-y-2 border-t border-border px-3 py-2.5 sm:grid-cols-4">
           <Stat
             label={`Spot ${parsed.spot.symbol}`}
-            value={spot === undefined ? 'no price' : <Tick value={spot}>{money(spot)}</Tick>}
+            value={spot === undefined ? 'no price' : <Tick value={spot}>{spotPrice(spot)}</Tick>}
           />
           {parsed.atm && <Stat label="Strike" value={plain(parsed.atm.strike)} />}
           {parsed.atm?.interval !== null && parsed.atm?.interval !== undefined && (
@@ -459,7 +484,7 @@ export function LiveComboCard({ spec, title, source, className }: LiveComboCardP
       <ul className="divide-y divide-border/60 border-t border-border">
         {priced.map((entry) => {
           const { leg } = entry
-          const price = (amount: number) => fmtPrice(amount, leg.tickSize, entry.ltp ?? amount)
+          const price = (amount: number) => fmtShownPrice(amount, legTick(leg), entry.ltp ?? amount)
           return (
             <li
               key={`${leg.exchange}:${leg.symbol}:${leg.role}`}

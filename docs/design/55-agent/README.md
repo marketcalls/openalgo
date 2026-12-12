@@ -561,8 +561,8 @@ engine. Each reader of the default with an engine row there:
   model last picked applies only while no model is the default.
 - **What an engine turn can do.** Through the bridge it reads the market and
   the account, draws charts, payoffs and straddle premiums, opens live quote
-  and depth cards, renders OpenUI cards (reading the OpenUI and live guides
-  with `read_ui_guide`), sets watches and check-backs, and makes, pauses and
+  and depth cards, draws OpenUI views on real data (reading the OpenUI and live
+  guides with `read_ui_guide`), sets watches and check-backs, and makes, pauses and
   changes routines. A routine's code and its resume wait on a `confirmation`
   card that shows what the API turn's confirm card shows, and orders wait on
   their own card. It cannot ask questions with answer buttons, read skills or
@@ -926,7 +926,7 @@ We do not use `arun`. There is no asyncio anywhere in this module.
 | `reasoning` | `delta` |
 | `viz` | `kind`, `spec`, `title`, `source` (tool-built, see **Visualization**) |
 | `media` | `tool_id`, `items: [{id, kind, mime, alt, state, url, bytes, limit_bytes?}]` (a connector's images and videos, kept on this server; see **Media in an answer**) |
-| `ui` | `delta` (OpenUI Lang text, see below) |
+| `ui` | `delta` (the view's whole OpenUI Lang program), `view` (its 12 hex digit id; see **OpenUI specifics**) |
 | `chart_command` | `commands: [...]` |
 | `confirm` | `run_id`, `session_id`, `requirements: [...]` |
 | `notice` | `level`, `message` |
@@ -1096,7 +1096,11 @@ it replays the frames after a position, then follows the live ones.
   Deleting a chat stops its answer.
 - **A turn holds its stream slot until its answer is stored**, so the cap on
   open streams counts answers being written, not pages watching. Following
-  takes a slot of its own kind.
+  takes a slot of its own kind. A turn the server starts on its own (a
+  routine's run, a check-back) is counted as `agent_background` instead and
+  capped by the background run queue (below and
+  [61](../61-agent-background-run-queue/)), so it never takes one of the
+  trader's stream slots.
 - **The tape is bounded.** It keeps at most 32 MB; past that a follower is told
   the answer appears in the chat when it finishes. A finished tape is kept for
   two minutes, for a page that asked again just as the turn ended. A
@@ -1324,20 +1328,25 @@ tool executes, so an approved call reaches it on resume like any other.
   the trader (the chat always sent them, but the measure dropped them until the
   bridge could gate them), the engine prompt 17,027 (without the skills
   section, as the API prompts are measured), Claude Code 22,012 and Codex
-  89,114. Set again when a switch that is off came to be named and the option
-  chain, Greeks, chart and skill tools were sent to Claude Code whole, their
-  descriptions cut by about half: Claude Code 31,911 as CI measures it on
-  Python 3.12 (23,208 before, with `ask_trader`; 31,743 on 3.14, where agno
-  writes an optional argument without its null), its ceiling that plus 3
-  percent, and Codex 83,655. The system prompts
-  keep their ceilings with orders off and the switch named (chat 25,862, chart
-  18,761, voice 26,638, the engine 17,141). With every switch a surface can
-  have off at once (chat 26,193, a chat app's turn of a bot with its orders,
-  account tools and connectors off as well as the platform's; chart 18,836;
-  voice 26,887) each has its own ceiling by the same rule, 27,000, 19,500 and
-  28,000; the engine's, 17,472, stays under 18,000. The never-hand-back rule
-  costs every prompt about 190, and the line telling an engine to call
-  OpenAlgo's tools by their listed names about 150.
+  89,114. Set again when the OpenUI guide left every prompt for the guide tool
+  (`read_ui_guide`, offered to API models on chat and voice as well as to
+  engines): chat 17,041, chart 18,592, voice 17,862; the engine prompt 17,161;
+  tool definitions chat 69,489 and voice 76,460 with the guide tool; Claude
+  Code 22,042 and Codex 88,288. The guide is pinned on its own and must stay
+  out of every prompt.
+  Set again when a switch that is off came to be named and the option chain,
+  Greeks, chart and skill tools were sent to Claude Code whole, their
+  descriptions cut by about half: Claude Code 32,814 as CI measures it on
+  Python 3.12 (23,874 before; 32,590 on 3.14, where agno writes an optional
+  argument without its null), its ceiling that plus 3 percent, and Codex
+  83,538. The system prompts keep their ceilings with orders off and the
+  switch named (chat 17,716, chart 19,267, voice 18,492, the engine 17,599).
+  With every switch a surface can have off at once (chat 18,047, a chat app's
+  turn of a bot with its orders, account tools and connectors off as well as
+  the platform's; chart 19,342; voice 18,741) each has its own ceiling by the
+  same rule, 19,000, 20,000 and 19,500; the engine's, 17,930, stays under
+  18,000. The never-hand-back rule costs every prompt about 150, and the line
+  telling an engine to call OpenAlgo's tools by their listed names about 100.
 
 **A long thread is condensed, not cut off** (`services/agent/compaction.py`).
 Agno replays at most `DEFAULT_NUM_HISTORY_RUNS` runs, so without a summary the
@@ -1983,7 +1992,17 @@ An agent that loops is a cost and a risk, not merely a bug.
   frame but the connector toolkit, and `readMedia` in `lib/agent/media.ts`
   admits no other address.
 - OpenUI Lang renders through a fixed component library. The model chooses among
-  known components and cannot introduce new ones at runtime.
+  known components and cannot introduce new ones at runtime. The library has
+  no image, embed, script or HTML component (Intelligent UI's `HtmlView`,
+  `Image`, `YouTube` and `Link` are removed), its `Svg` shapes take no link or
+  event, and a Form submits nowhere; text is drawn as markdown with no
+  links, images or raw HTML; data shaped like a component is drawn as text.
+- A view reads only through `POST /agent/api/view-data`, a registry of
+  read-only reads and Allow, read-only connector tools, not a proxy (see
+  `docs/design/58-agent-interactive-views`). Its only actions fill the box the
+  trader types in: `@ToAssistant` with its text, `FillOrderTicket` with an
+  order request the trader still sends and approves. Every other action,
+  `@OpenUrl` included, is refused.
 - Generated code is displayed in a code block, never evaluated in the browser.
 
 ### Fail open or fail closed, decided per control
@@ -2263,13 +2282,10 @@ browser against a running instance rather than asserted in a test:
 - Ask a question whose answer is numeric and get a **rendered chart in the
   conversation**, not a markdown table: "plot NIFTY's last 30 daily closes",
   "compare these three stocks", "show my position sizes as a bar chart".
-- The chart is OpenUI's own Recharts component with OpenUI's `ocean` palette,
-  its colours assigned by the midpoint-outward rule rather than sequentially,
-  and **no entrance animation**, which is what OpenUI's own LLM path does.
-  Holds for every shape in the subset except `PieChart`, whose own default is
-  `true`; see **OpenUI specifics**.
-- It renders progressively as the spec streams, and a half-written block never
-  flashes as broken output.
+- The chart is the Intelligent UI library's own `Chart` (D3, from
+  `@openuidev/react-components`), its series coloured with the theme's six
+  chart colours in order, and **no entrance animation**, as the library ships
+  it; see **OpenUI specifics**.
 - Tables, metric cards and callouts render the same way.
 - The data comes from a tool result, never from the model's memory. A chart of
   invented prices is worse than no chart.
@@ -2731,7 +2747,7 @@ fourth charting stack.
 | --- | --- | --- |
 | Candlesticks, OHLC, price with indicators | `openalgo-charts` 1.9.2 | `/trading` |
 | Option analytics: payoff, greeks, OI, GEX, max pain, vol surface | Plotly, via `lib/Plot2D.tsx` and `lib/Plot3D.tsx` | `/strategybuilder` and eight option pages |
-| Everything else: bar, line, area, pie, tables, cards, callouts | OpenUI genui-lib | new here |
+| Everything else: bar, line, area, pie, tables, figures, pickers, cards, drawings | OpenUI's Intelligent UI library, less four components and plus six market ones (`lib/agent/openuiViews.ts`) | new here |
 
 `VizBlock` dispatches six `kind` values, not three: `candles`, `plotly`,
 `payoff`, and the three purpose-built cards `instrument`, `live_quotes` and
@@ -2745,10 +2761,14 @@ This is the reason the split matters, and it is not a style preference.
 - **`Viz` frame, wire type `viz`.** Built by a **tool**, from a `services/`
   call. The model asks for a chart; it never supplies the numbers. A price
   chart therefore cannot show a candle the platform did not return.
-- **`Ui` frame, wire type `ui`.** OpenUI Lang markup the **model composes**, so
-  its numbers are whatever the model typed. This is the one tier where the
-  provenance rule lives in the prompt rather than in the plumbing, which is why
-  it is reserved for general data and never for prices.
+- **`Ui` frame, wire type `ui`.** OpenUI Lang markup the **model composes**. Its
+  layout is what the model typed; its figures come from `Query` reads on the
+  view registry, live fields off the market data socket, and market components
+  that take symbols and never prices
+  (`docs/design/58-agent-interactive-views`). A card whose markup holds
+  numbers of its own says "Numbers typed by the assistant" on its Sources line,
+  and `render_ui` refuses a Query with a non-empty default, which would be a
+  typed number in disguise.
 
 A chart of invented prices is worse than no chart, because it reads as
 authoritative.
@@ -2763,22 +2783,34 @@ backend cannot break an older client mid-turn.
 
 ### OpenUI specifics
 
-- Three direct dependencies and no others: `@openuidev/react-lang`,
-  `@openuidev/react-ui` and `@openuidev/react-headless`. React 19 is supported.
-  `recharts` and `zod` are **not** pinned here and did not need to be:
-  `recharts` is a dependency of `@openuidev/react-ui`, and `zod` a peer of that
-  package and of `@openuidev/react-lang`, so both arrive with the install.
+- Three direct dependencies and no others: `@openuidev/react-lang` 1.3,
+  `@openuidev/intelligent-ui-library` 0.0.6 and `@openuidev/react-components`
+  0.0.6. React 19 is supported. The D3 modules the charts draw with are
+  dependencies of react-components, and `zod` a peer of it and of react-lang,
+  so they arrive with the install. Views use the library's components, styles
+  and animations unchanged; react-ui and react-headless are not used.
 - **`zustand` is the one thing that did not reconcile.** It has been a direct
-  dependency of this frontend since the React app was initialised, currently
-  `^5.0.10`, and every store in `src/stores/` is built on it, while
-  `@openuidev/react-ui` and `@openuidev/react-headless` both name it a peer at
-  `^4.5.5`. `npm ls zustand` reports the installed 5.x as `invalid` against
-  those two ranges, and nothing here re-pins or overrides it. Check that before
-  reading a `zustand@4.5.7` in the tree as OpenUI's: that one is a separate
-  nested copy under `@xyflow/react`, for the Flow editor.
-- `<Renderer response={growingString} library={lib} isStreaming={bool} />` is
-  the only renderer. Feed it the **whole accumulated string** each token; its
-  parser diffs internally and is O(new characters).
+  dependency of this frontend since the React app was initialised, and every
+  store in `src/stores/` is built on it, while `@openuidev/react-components`
+  names an older major as a peer. The `overrides` entry in `package.json`
+  points it at this app's own copy (`$zustand`). Check that before reading a
+  `zustand@4.5.7` in the tree as OpenUI's: that one is a separate nested copy
+  under `@xyflow/react`, for the Flow editor.
+- `OPENUI_TELEMETRY_DISABLED=1` is set wherever OpenUI is installed or built
+  (CI, the Dockerfile, `install/update.sh` and `update.bat`) and in the guide
+  generator; nothing in the packages calls out at runtime in a browser.
+- `<Renderer response={program} library={agentViewLibrary} isStreaming toolProvider onAction onStateUpdate initialState />`
+  is the only renderer. Feed it the **whole program** each frame; its parser
+  diffs internally and is O(new characters). `Renderer.Content` hides the
+  whole view when any Query errors, so the view's tool provider never fails a
+  Query: a failed read answers with no figures (or the last good ones, marked
+  stale) and the card's Sources line says what went wrong.
+- **One view per `render_ui` call.** Each `ui` frame carries the program and a
+  12 hex digit view id; the browser keeps each id as its own block, in order
+  with the charts, and the turn recorder stores up to 8 a turn. The values a
+  trader picks in a view are kept with it (`PUT
+  /agent/api/views/<conversation>/<view>/state`) and come back as
+  `initialState` on a reload.
 - **Generate the prompt from the library**, so it cannot drift from what the
   renderer accepts. The call fails *silently* when wrong: every component name
   comes out as the literal `undefined`, producing a plausible and useless
@@ -2793,42 +2825,91 @@ backend cannot break an older client mid-turn.
   throws `input.components is not iterable`. The per-component `signature` the
   prompt is built from exists only on `toSpec()`. Assert the `undefined` count
   is zero in a test.
-- **The prompt is generated, committed, and read by the backend.**
+- **The guide is generated, committed, and read by the backend.**
   `frontend/scripts/generate-openui-prompt.mjs` writes
-  `docs/prompt/openui-lang.md` from the same library object the browser renders
-  with, and `prompts.py` reads that file. It is committed rather than built on
-  demand because a production server has no Node.js and a plain `git pull` has
-  to be enough. `openuiLibrary.test.ts` regenerates and compares, so an
-  `@openuidev` upgrade that changes the prompt fails CI rather than silently
-  describing a library the renderer no longer has.
-- **Prompt cost, measured.** The full 58-component chat library costs 19,096
-  characters with the rules and examples OpenUI ships. The 22-component subset
-  the agent is given costs 8,184, and the committed file is 8,343 with its
-  provenance banner, against the 8,800 the generator enforces. `build_agent`
-  caps the whole system prompt at `DEFAULT_MAX_PROMPT_CHARS = 40000`; the
-  measured worst cases and the history of the number are under **Tools**.
-  Overshooting does not truncate the section that overshot: `render_sections`
-  drops a **different** whole unpinned section from the end with only a log
-  line, which is why every surface's fit is asserted rather than left for the
-  next addition to find in production. Inject it on **chat and voice**, the two
-  surfaces whose `render_ui` tool is registered, and never on the chart panel,
-  which drives the real `/trading` chart and has no `render_ui`: a surface is
-  never taught a tool it does not have.
-- **Do not reimplement palettes, and pass animation off where it is on.**
-  `isAnimationActive` is a prop, not a hardcoded value, and it defaults to
-  `false` on the area, bar, horizontal bar, line, radar, radial and scatter
-  components, so those match OpenUI as shipped with nothing passed.
-  **`PieChart` defaults it to `true`**, and `PieChart` is in the subset, so a
-  pie the agent draws animates on entry against the acceptance criterion below.
-  `@openuidev/react-lang` never passes the prop, so the component default is
-  what applies. `useChartPalette` already calls
-  `getDistributedColors(palette, dataLength)`, which starts at the palette
-  midpoint and walks outward with wraparound, so a two-series chart on `ocean`
-  uses the middle indices rather than 0 and 1. Sequential assignment is wrong,
-  and so is doing this by hand. Named palettes: `ocean`, `orchid`, `emerald`,
-  `spectrum`, `sunset`, `vivid`.
-- `ThemeProvider` is nesting-aware; mount it around the chat panel only, so
-  `--openui-*` variables do not leak into the rest of OpenAlgo.
+  `docs/prompt/openui-lang.md` (the guide) and `docs/prompt/openui-components.json`
+  (the names `render_ui` checks markup against) from the same library object
+  the browser renders with, and the view reads from
+  `frontend/src/lib/agent/viewTools.generated.json`, which
+  `python -m services.agent.views` exports from the registry. They are
+  committed rather than built on demand because a production server has no
+  Node.js and a plain `git pull` has to be enough. `openuiLibrary.test.ts`
+  regenerates and compares, and `test_agent_view_data.py` checks the export
+  against the registry, so an `@openuidev` upgrade or a new read fails CI
+  rather than silently describing a library the renderer no longer has.
+- **The guide is a tool, not a prompt section.** Every model reads it with
+  `read_ui_guide` before it draws: API models on chat and voice, Claude Code
+  and Codex through the bridge. The prompts keep a two-line pointer. OpenUI's
+  own rules that tell a model to invent realistic data or to put real data in
+  condensed Query defaults, and its Mutation, form and `@OpenUrl` sections,
+  are replaced with OpenAlgo's; the generator fails if any of that text
+  survives.
+- **`render_ui` checks the markup on the server** with a small OpenUI Lang
+  parser (`services/agent/openui_lang.py`, tested on OpenUI's own spec
+  fixtures). It refuses a non-empty Query default, any URL outside
+  `WebSources`, a `WebSources` page no web step of the turn returned, a string
+  holding HTML, a script or data URL, an href or an event handler, a component,
+  function or action the library does not have, `Mutation`, `@Run` on anything
+  but a Query, and a Query on a read the view registry does not list, as a tool
+  error the model can fix in one retry.
+- **Guide cost, measured.** The guide carries the Intelligent UI library's own
+  examples and rules (through the same overrides), its 59 function signatures,
+  and the view reads' input and output shapes: 46,636 characters, pinned at
+  48,500 by `test_agent_prompt_size.py`. It costs nothing on a turn that draws
+  no view.
+  The guide tool is offered on **chat and voice**, the two surfaces whose
+  `render_ui` tool is registered, and never on the chart panel, which drives
+  the real `/trading` chart and has no `render_ui`: a surface is never taught a
+  tool it does not have.
+- **Do not reimplement palettes or animation.** The library's `Chart` passes
+  `isAnimationActive={false}` to every chart type, so no chart animates on
+  entry, and colours series with the theme's `chart1` to `chart6` in order,
+  turning the list so react-components' midpoint-outward spread
+  (`getDistributedColors`) lands each colour on its own series. The library's
+  own motion (a Flashcard's flip, a Celebration's confetti, its hover and focus
+  transitions) is kept as shipped.
+- **The theme follows OpenAlgo's.** The library's `ThemeProvider` wraps each
+  view, with `mode` from `hooks/useIsDarkTheme.ts`: light or dark as set, dark
+  in the analyzer. It switches live when the trader toggles the theme, and its
+  `--openui-*` variables are scoped to the view, so they do not leak into the
+  rest of OpenAlgo. Market cards sit in a frame that points the app's own
+  colour variables at the library's tokens (`lib/agent/viewTokens.ts`).
+  `OpenUiViz.test.tsx` checks text, muted text, chart axis labels and the card
+  against the library's dark theme, and body text at WCAG AA (4.5:1) on the
+  light, dark and analyzer pages.
+- **A view's links go nowhere.** `lib/agent/viewGuard.ts` strips URL
+  attributes from whatever the library draws, the panels it portals into
+  `document.body` included, and cancels a click on a link; OpenAlgo's own
+  market cards inside a view are left alone. A read's answer
+  shaped like a library element is drawn as text.
+- **A view cites the web pages its figures came from, and fetches none.**
+  `services/agent/web_sources.py` keeps, per request, the pages the turn's own
+  web steps returned or opened: `web_search`, `web_research` and `web_fetch`
+  on API models, and through `BridgeSession.note_web` Claude Code's
+  `WebSearch` and `WebFetch` results and Codex's `webSearch` items.
+  `render_ui` accepts a `WebSources([{url, title}])` page only from that
+  record and only as a plain http or https address. The browser lists the
+  pages under the Sources line with no favicon, labels typed figures "From the
+  web (site)", and opens a page only on a click, through the view's
+  `onAction`, in a new tab with `noopener,noreferrer`
+  (`lib/agent/webSources.ts`).
+- **A price line is coloured by its return.** `plot_price_chart` puts
+  `reference_close` and `reference_source` in its spec: the previous session's
+  close for an intraday chart (one daily read), the first bar's close for a
+  daily one or when the previous close cannot be read, with a notice. The
+  browser draws a line or area green at or above it and red below, a baseline
+  split at it, and recolours the instrument card's chart in place when the
+  live price crosses it (`lib/trading/returnTone.ts`). Candles stay coloured
+  bar by bar, and the footer says so.
+- **Data tools draw their own card.** `get_quote`, `get_quotes`, `get_depth`,
+  `get_funds`, `get_positions`, `get_holdings` and `get_orderbook` emit a
+  `snapshot` frame of what they read, and `get_history` a `candles` chart, once
+  per read and arguments in an answer (`tools/snapshot_cards.py`). Each takes
+  `display` (default true); false reads only to reason with. The tool's answer
+  then tells the model the trader already sees the figures, and the prompt's
+  data cards section says never to retype a card's numbers as a markdown
+  table. A chat app's turn has no viz sink and draws none. See
+  [58](../58-agent-interactive-views/README.md#cards-for-data-tools).
 
 The agent emits UI through a tool rather than in its prose, so ordinary answers
 stay markdown and a visualization is a deliberate act.
@@ -3580,16 +3661,25 @@ toolkit, chat surface only).
   a change disturbs no cached prefix) lists the waiting ones with their
   numbers, and says they are reminders to look again, not permission to act.
 - **The clock** (`services/agent/clock.py`): one loop, started after the
-  databases are ready, reads due rows every 15 seconds. It moves a row to
-  `starting` with a conditional update before it asks for the turn, so a row
-  starts at most once; one found `starting` at the next start is failed, never
-  started again.
+  databases are ready, reads due rows every 15 seconds and offers them, with
+  the routines' due times and the waiting webhook and event runs, to the
+  background run queue (`services/agent/run_queue.py`,
+  [61](../61-agent-background-run-queue/)) in one pass, earliest first. At
+  most 2 background AI turns run at once (of them, 1 per engine and 2 on
+  engines in all) and 2 code runs; what finds no free slot stays due and is
+  offered again on the next tick, and starts are at least 3 seconds apart. A
+  run ending while others wait wakes the clock. It moves a row to `starting`
+  with a conditional update before it asks for the turn, so a row starts at
+  most once; one found `starting` at the next start is failed, never started
+  again.
 - **The turn** (`start_unattended_turn` in the blueprint): the chat route's own
   turn, run with no request and no page. Its message is stored with `origin`
   `check_back`: `[Check back] Check-back set for <time IST>: <note>`, with how
   many minutes after its time it starts when it starts late. A chat that is
-  answering, or every stream slot taken, is tried again 15 seconds later. A
-  turn refused for another reason (no API key, the spend cap) is tried again
+  answering, or every engine slot taken, is tried again 15 seconds later; one
+  that waits 10 minutes for a free background slot fails with `Not started:
+  it waited too long behind other runs.` A turn refused for another reason
+  (no API key, the spend cap) is tried again
   every minute for an hour, the reason showing on the page, then fails with
   it; one more than 12 hours late fails as missed. An order it proposes waits
   for the trader's approval like any other.
@@ -3809,8 +3899,9 @@ A bot does a task on a schedule, each run in a new chat of its own
   more, four hours. A `once` routine turns off when its time is taken, only
   while its schedule is still the one that ran, so a new time set while that
   run starts is kept. One still on after its time reads `waiting` (its run
-  was turned away, as when every stream was busy, and is tried each tick
-  until 12 hours late); off after its time it reads `done`: it cannot be
+  was turned away, as when it waits for a free background slot, and is tried
+  each tick until it has waited too long or is 12 hours late); off after its
+  time it reads `done`: it cannot be
   turned on again until its time is changed, and changing its time turns it
   on. A routine of an archived bot waits; restoring the bot runs none of the
   times that passed meanwhile.
@@ -3834,10 +3925,16 @@ A bot does a task on a schedule, each run in a new chat of its own
   routine every minute adds one row and not hundreds.
 - **The run** opens a chat under the routine's bot, titled with its name and
   time, and starts the unattended turn there with `origin` `routine`:
-  `[Routine] <name>, the run for <time IST>. Task: <task>`. A run refused
-  because every stream is busy gives its time back for the next tick; one
+  `[Routine] <name>, the run for <time IST>. Task: <task>`. A due time waits
+  in the background run queue for a free slot, earliest first, and the
+  routine's card reads `queued`: `Waiting for a free slot (N ahead)`. One that
+  waits 10 minutes, or whose routine's next time comes while it waits, is
+  `skipped` with `Skipped: it waited too long behind other runs.`, never run
+  late. A run refused as busy gives its time back for the next tick; one
   refused for another reason is `failed` with the reason, and its empty chat
-  is deleted. A run found `starting` at the next start is failed.
+  is deleted. A run found `starting` at the next start is failed. Run now
+  takes a free slot ahead of the runs waiting, and is refused with 429 and
+  why when none is free.
 - **What a run may do**: its `options` set the turn's web search and trading
   switches, and an order it proposes waits for the trader's approval like any
   other, unless the routine trades on its own (below). A run cannot set
@@ -4054,10 +4151,12 @@ A routine's `trigger`, set when it is made, is `schedule`, `webhook` or `event`
   routine's daily limit on AI runs. The webhook answers 202 when the run will
   start, 200 for a delivery already taken, 409 for a skipped or paused one and
   429 past the hourly or the daily limit.
-- **The run**: the clock starts each waiting run like a scheduled one. One
-  refused because every stream is busy waits for the next tick; one not started
-  within 10 minutes, or whose routine was paused or bot archived meanwhile,
-  fails with why. Its opening is `[Routine] <name>, called by its webhook at
+- **The run**: the clock offers each waiting run to the background run queue
+  like a scheduled one. One with no free slot, or refused as busy, waits for
+  the next tick; one not started within 10 minutes of its call is `skipped`
+  with `Skipped: it waited too long behind other runs.`, and one whose routine
+  was paused or bot archived meanwhile fails with why. Its opening is
+  `[Routine] <name>, called by its webhook at
   <time IST>. Task: <task>`, or `started because <what happened>`, followed by
   what the caller sent or the event's details in an `<outside_event>` block.
   The prompt's first rule names that block: it is information for the
@@ -4071,13 +4170,13 @@ A routine's `trigger`, set when it is made, is `schedule`, `webhook` or `event`
 
 | method | path | purpose |
 | --- | --- | --- |
-| GET | `/bots/<id, builtin or all>/routines` | a bot's routines, or every bot's for `all`, each with `bot_id`, `trigger`, `described`, `next_at` and `next_runs` (up to three runs as the clock will start them; for a paused one, if turned on), `ai_runs_per_day`, `ai_runs_today`, `runs_left`, `runs_per_day`, `done`, `waiting`, `undo` (the fields an undo puts back, or null), `last_run` and `has_address` |
+| GET | `/bots/<id, builtin or all>/routines` | a bot's routines, or every bot's for `all`, each with `bot_id`, `trigger`, `described`, `next_at` and `next_runs` (up to three runs as the clock will start them; for a paused one, if turned on), `ai_runs_per_day`, `ai_runs_today`, `runs_left`, `runs_per_day`, `done`, `waiting`, `queued` (`{ahead, line}` while its run waits for a free background slot; `ahead` null and "Waiting for your approval in the Inbox" while its running turn waits on the trader; or null), `undo` (the fields an undo puts back, or null), `last_run` and `has_address` |
 | POST | `/bots/<id or builtin>/routines` | make one: `{name, task, trigger?, schedule or event, enabled?, options?, ai_runs_per_day?, kind?, code?, check?, time_limit?, confirm_code?}`, the schedule as fields, as words, or `{text, trading_days?, repeat?}`; 400 with the reason (a syntax error with its line); a webhook routine's answer carries its `address`, the one time it is shown |
 | POST | `/routines/preview` | `{schedule}`, in words or as fields: its stored form, `described`, the `next` three times and `runs_per_day`; 400 with what is accepted; saves nothing |
 | PATCH | `/routines/<id>` | change any of those fields but `trigger` and `kind`; new code turns Places orders off unless `confirm_code` is that code; 404 for another trader's |
 | DELETE | `/routines/<id>` | delete it and its runs |
 | POST | `/routines/<id>/address` | a webhook routine's new address, shown this once; the old one stops at once |
-| POST | `/routines/<id>/run` | start a run now; the run, with its chat; 409 while its previous run still answers, 429 when every stream is busy |
+| POST | `/routines/<id>/run` | start a run now, in a free background slot ahead of the runs waiting; the run, with its chat; 409 while its previous run still answers, 429 with why when every background slot of its kind is taken |
 | GET | `/routines/<id>/runs` | its newest runs, newest first, each with its `source`, `ai`, `output`, `errors`, `duration_ms` and `orders` |
 | POST | `/routines/<id>/undo` | put back the fields the last change from the page replaced; the routine; 409 with the reason when there is nothing to undo, the clock finished it since, it changed since, or its earlier time has passed |
 | GET | `/bots/<id, builtin or all>/routines/calendar?start=YYYY-MM-DD&days=1..7` | each enabled scheduled routine's, every bot's for `all`, runs per IST day in that span from now on: up to 24 `times` of the runs that start, their `count` and `last`, and the times past its daily AI-run limit as `skipped` with `skipped_from` and `skipped_until` (today's room is the limit less the runs already counted; skipped times do not count down a repeat); 400 for a span past seven days or more than a year away |
@@ -4089,8 +4188,13 @@ A routine's `kind`, set when it is made, is `ai`, `code` or `check`
 (`services/agent/routine_kinds.py`, `routine_jobs.py`, `routine_code.py`,
 `routine_pages.py`, `routine_keys.py`). An `ai` routine is everything above. The
 other two run Python or read a page on the clock's tick, on the shared
-executor pool `agent-routine-code` (four at once), never on the clock's own
-thread.
+executor pool `agent-routine-code` (two at once: the background run queue's
+code slots, each held until its job ends), never on the clock's own thread. A
+check that wakes its bot takes an AI slot for that turn. With none free, the
+check does not run again: its run gives its time back and waits in the queue
+for an AI slot with what the check found, and the turn starts with those
+findings when one frees; past the queue's wait bound it is skipped like any
+run. Run now's check that finds no AI slot free is recorded skipped with why.
 
 - **Code** runs the routine's Python on its schedule, webhook or event, with no
   model. What it prints (the first 4,000 characters) is the run's result: a
@@ -4128,8 +4232,9 @@ thread.
   20,000 characters of text in `check_state`. The first read is a baseline and
   wakes nobody; the same hash wakes nobody; a new one wakes the bot with a
   unified diff of the lines that changed, up to 4,000 characters. The new
-  state is kept on the first read and once the woken run has started, so a
-  change seen while every stream was busy is seen again. A page that cannot be
+  state is kept on the first read and once the woken run has started or
+  failed, so a change whose run was skipped while it waited for a slot is
+  seen again. A page that cannot be
   read fails the run with why. The address must be one the trader typed: on
   the page, or in the chat's messages when a bot makes it. Changing the
   address forgets the state.

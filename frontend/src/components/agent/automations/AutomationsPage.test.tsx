@@ -542,6 +542,23 @@ describe('AutomationsPage for every bot', () => {
     expect(screen.getByText(/Or ask a bot in a chat/)).toBeInTheDocument()
   })
 
+  it('says in its own row which run waits for a free slot, and how many wait ahead', async () => {
+    server.routines = [
+      routine(1, {
+        bot_id: 9,
+        name: 'NHPC quote',
+        queued: { ahead: 1, line: 'Waiting for a free slot (1 ahead)' },
+      }),
+      routine(2, { bot_id: 7, name: 'Open check' }),
+    ]
+    renderScope('all')
+
+    const moss = await screen.findByRole('list', { name: "mossbot's automations" })
+    expect(within(moss).getByText('Waiting for a free slot (1 ahead)')).toBeInTheDocument()
+    const desk = screen.getByRole('list', { name: "Options desk's automations" })
+    expect(within(desk).queryByText(/Waiting for a free slot/)).toBeNull()
+  })
+
   it('narrows to one bot from the list of bots, and back to every bot', async () => {
     server.routines = [routine(1, { bot_id: 9 })]
     const user = userEvent.setup()

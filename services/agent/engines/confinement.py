@@ -668,12 +668,12 @@ def run_test(
         api_key: The trader's OpenAlgo API key, for the bridge's read tools.
         sign_in_command: The sign-in command the panel shows, for an error.
         confinement: The engine's saved confinement state, for the start log.
-        after_update: OpenAlgo started it after the program changed; only
-            the audit row says so.
+        after_update: OpenAlgo started it after the program changed, so it
+            runs in a background engine slot, and the audit row says so.
 
     Raises:
-        SafetyTestRefused: 409 while a Test of this engine runs, 429 when both
-            engine slots are taken, 400 when the program cannot be read or
+        SafetyTestRefused: 409 while a Test of this engine runs, 429 when
+            every engine slot it may take is taken, 400 when the program cannot be read or
             started, 500 when the bridge or the canaries cannot be prepared.
     """
     begin_test(spec.kind, spec.title)
@@ -757,6 +757,7 @@ def _test(plan: _Plan) -> SafetyTestResult:
             confinement=plan.confinement,
             bridge=session,
             web=bool(plan.spec.confinement.web_tools),
+            background=plan.after_update,
         )
         run = _claim(request, watch)
         frames, timed_out = _play(run, canaries)

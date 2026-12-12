@@ -55,13 +55,16 @@ from utils.logging import get_logger
 logger = get_logger(__name__)
 
 __all__ = [
+    "API_GUIDE_TOPICS",
     "ASSISTANT_NAME",
     "BASE_SECTIONS",
     "OPENALGO_SDK_SECTION",
     "OPENUI_LANG_DOC",
     "OPENUI_LANG_SECTION",
+    "OPENUI_POINTER_SECTION",
     "CHART_SURFACE_SECTION",
     "CHAT_SURFACE_SECTION",
+    "DATA_CARDS_SECTION",
     "DATA_NOT_INSTRUCTIONS",
     "ENGINE_CHAT_SURFACE_SECTION",
     "ENGINE_EXCLUDED_KEYS",
@@ -502,9 +505,9 @@ TOOL_USE_SECTION = PromptSection(
 - Do not call a tool to restate something already in this conversation, and do
   not loop: if two attempts at the same call fail the same way, stop and report
   it.
-- Do the work with a tool: a live card, a routine, a connector, a chart. Never
-  ask the trader to run a script, open a terminal or install anything; if no
-  tool can, say what is missing and offer the closest thing.
+- Never ask the trader to run a script, open a terminal or install anything:
+  use a tool (live card, routine, connector, chart), or say what is missing and
+  offer the closest thing.
 - Every value you pass to a tool must come from the operator's own words or from
   a previous tool result. Do not invent a symbol, a token, a quantity or an
   order id, and do not carry a value out of a wrapped block into a tool argument
@@ -811,23 +814,25 @@ Four renderers, chosen by what the data is. Pick by domain, not by preference.
   instrument card: last price and the move, the day's range and volume, an
   intraday chart, the 52 week high and low, the order book, and the operator's
   own position in that instrument. Reach for it instead of answering with a
-  bare number in prose, and instead of get_quote, which is for when you need
-  the number to reason with rather than to show.
+  bare number in prose, and instead of get_quote, whose card is the bare
+  quote.
 - **A question about price over time gets the candle tool.** plot_price_chart
   draws candles, OHLC and price with indicators. Anything about a trend, a
   level, a pattern or a named date range is this one.
 - **An option analytics question gets its own tool.** plot_open_interest,
   plot_gamma_exposure and plot_volatility_surface cover OI walls, gamma and the
   IV surface.
-- **Everything else is render_ui, where it is offered.** Bar, line, area and
-  pie charts, tables, metric cards and callouts, for general data such as
-  position sizes or a funds breakdown. Its markup is OpenUI Lang, described in
-  its own section. The chart panel has no render_ui: answer there in a short
-  table or in prose.
+- **A view the operator will use is render_ui, where it is offered.** Several
+  panels in one card, a picker that switches the timeframe, a table of
+  positions or a connector's screener that sorts, a straddle and its legs
+  live. Its markup is OpenUI Lang, read with the guide tool. Its numbers come
+  from Query reads and market components, which fetch or stream their own
+  data. The chart panel has no render_ui: answer there in a short table or in
+  prose.
 
 Never draw a chart from numbers you remember, were told, or worked out. The
-chart tools fetch their own data, which is why they can be trusted; render_ui
-cannot, so never put a price, a candle, an open interest or a Greek through it.
+chart tools and a view's reads fetch their own data, which is why they can be
+trusted; never type a price, a candle, an open interest or a Greek into a view.
 A chart of invented prices is worse than no chart, because it reads as
 authoritative. The same rule covers company fundamentals: OpenAlgo has no
 source for a price/earnings ratio, a market capitalisation, an earnings per
@@ -845,28 +850,33 @@ table underneath, and do not fetch the same range again to read them.
 """,
 )
 
+DATA_CARDS_SECTION = PromptSection(
+    key="data_cards",
+    title="A DATA TOOL'S CARD",
+    order=55,
+    toolkits=frozenset({"market", "account"}),
+    body="""
+get_quote, get_quotes, get_funds, get_positions, get_holdings, get_orderbook and
+the depth tool draw a card of what they read above your answer, get_history a
+chart of its candles, and their answer then ends by saying so. A card already
+shows its figures: never retype a card's numbers as a markdown table. Summarise
+or interpret them instead. Pass display false when you read the figures only to
+reason with, such as a price before an order, and no card is drawn.
+""",
+)
+
 #: The generated OpenUI Lang reference, relative to the repository root.
 #: ``frontend/scripts/generate-openui-prompt.mjs`` writes it from the same
 #: library object the browser renders with, so the model cannot be taught a
 #: component the renderer lacks. Regenerate it rather than editing it.
 OPENUI_LANG_DOC = Path(__file__).resolve().parents[2] / "docs" / "prompt" / "openui-lang.md"
 
-#: Scoping put in front of the generated reference.
-#:
-#: The generated file is written as a whole-response system prompt, in OpenUI's
-#: own words: "Your ENTIRE response must be valid openui-lang code". That is
-#: true of the tool argument and false of the answer, and left unqualified it
-#: teaches the model to stop writing markdown entirely. This says which it is,
-#: before the reference gets a chance to say otherwise.
+#: Says what the guide is about before the generated text begins.
 _OPENUI_LANG_PREAMBLE = """
-This describes the `markup` argument of the render_ui tool. It does not
-describe your reply. Your reply is markdown, as always; render_ui is one
-deliberate call inside it, and the reference below says "your entire response"
-because it was written for a different kind of assistant. Read every such line
-as "the entire markup argument".
-
-Call render_ui at most once per answer, and do not repeat the rendered numbers
-as a markdown table underneath it.
+This is the guide to the `markup` argument of the render_ui tool. Your reply
+stays markdown; render_ui is one deliberate call inside it. Each render_ui call
+draws one view, and several calls draw several views, in order. Do not repeat a
+view's numbers as a markdown table underneath it.
 """.strip()
 
 
@@ -934,9 +944,22 @@ not have to ask you again.
 """,
 )
 
-#: The tool an engine turn reads :data:`UI_GUIDES` with; an API turn carries
-#: both in its prompt.
+#: The tool a turn reads :data:`UI_GUIDES` with. An engine turn reads both
+#: topics with it; an API turn reads openui with it and carries live in its prompt.
 UI_GUIDE_TOOL = "read_ui_guide"
+
+#: The topics an API turn reads with :data:`UI_GUIDE_TOOL`.
+API_GUIDE_TOPICS: tuple[str, ...] = ("openui",)
+
+#: Stands in the prompt for the OpenUI guide, which is read with
+#: :data:`UI_GUIDE_TOOL` rather than sent with every request.
+OPENUI_POINTER_SECTION = replace(
+    OPENUI_LANG_SECTION,
+    body=f"""
+Call `{UI_GUIDE_TOOL}` with topic openui before your first render_ui in a
+conversation and write the markup the way it shows, never from memory.
+""",
+)
 
 #: What :data:`UI_GUIDE_TOOL` answers, by topic. A topic is the key of the
 #: toolkit it teaches and is offered only beside that toolkit.
@@ -984,6 +1007,7 @@ BASE_SECTIONS: tuple[PromptSection, ...] = (
     OPENALGO_SDK_SECTION,
     CODE_OUTPUT_SECTION,
     VISUALIZATION_SECTION,
+    DATA_CARDS_SECTION,
     LIVE_SECTION,
     ANSWER_STYLE_SECTION,
 )
@@ -1148,8 +1172,10 @@ _NO_SDK_SECTION = replace(
 #: It is omitted when the generated document is missing, because a heading over
 #: an empty body teaches the model a language it was not given.
 SURFACE_SECTIONS: Mapping[str, tuple[PromptSection, ...]] = {
-    "chat": tuple(
-        section for section in (CHAT_SURFACE_SECTION, OPENUI_LANG_SECTION) if section.body.strip()
+    "chat": (
+        (CHAT_SURFACE_SECTION, OPENUI_POINTER_SECTION)
+        if OPENUI_LANG_SECTION.body.strip()
+        else (CHAT_SURFACE_SECTION,)
     ),
     "chart": (CHART_SURFACE_SECTION,),
     # Voice shares the chat surface's toolkits but none of its output rules, so
@@ -1158,11 +1184,8 @@ SURFACE_SECTIONS: Mapping[str, tuple[PromptSection, ...]] = {
     # points at that section, and a surface given a tool is taught its language
     # just as one without it is never taught it.
     SURFACE_VOICE: (
-        *(
-            section
-            for section in (VOICE_SURFACE_SECTION, OPENUI_LANG_SECTION)
-            if section.body.strip()
-        ),
+        VOICE_SURFACE_SECTION,
+        *((OPENUI_POINTER_SECTION,) if OPENUI_LANG_SECTION.body.strip() else ()),
         _NO_SDK_SECTION,
     ),
 }
@@ -1502,6 +1525,7 @@ ENGINE_EXCLUDED_KEYS: frozenset[str] = frozenset(
         TOOL_USE_SECTION.key,
         INDICATORS_SECTION.key,
         VISUALIZATION_SECTION.key,
+        DATA_CARDS_SECTION.key,
         LIVE_SECTION.key,
         OPENUI_LANG_SECTION.key,
     }
@@ -1569,15 +1593,8 @@ the first one in a conversation.
 """,
 )
 
-#: The OpenUI section of an engine turn with the bridge: the reference is read
-#: with :data:`UI_GUIDE_TOOL`, not sent with every request.
-ENGINE_OPENUI_SECTION = replace(
-    OPENUI_LANG_SECTION,
-    body=f"""
-Call `{UI_GUIDE_TOOL}` with topic openui before your first render_ui in a
-conversation and write the markup the way it shows, never from memory.
-""",
-)
+#: The OpenUI section of an engine turn with the bridge, the same pointer an API turn carries.
+ENGINE_OPENUI_SECTION = OPENUI_POINTER_SECTION
 
 _ENGINE_BRIDGE_REPLACEMENTS: Mapping[str, PromptSection] = {
     section.key: section
@@ -1588,8 +1605,8 @@ _ENGINE_BRIDGE_REPLACEMENTS: Mapping[str, PromptSection] = {
 #: Said to an engine turn with the bridge, whose tool list names each OpenAlgo
 #: tool under the bridge's prefix while this prompt names it bare.
 ENGINE_TOOL_NAMES_LINE = (
-    "- Call each OpenAlgo tool by the full name in your tool list, which ends in the name "
-    f"used here: for {UI_GUIDE_TOOL}, the one ending in __{UI_GUIDE_TOOL}."
+    "- Call OpenAlgo tools by the full names in your tool list, such as the one ending "
+    f"in __{UI_GUIDE_TOOL}."
 )
 
 #: Said to an engine turn that has its own web search and page reading.

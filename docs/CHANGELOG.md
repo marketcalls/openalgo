@@ -53,6 +53,35 @@ fix, live in [docs/releases](releases/).
   that went on after you approved no longer forgot that the app's switch was
   what kept orders off.
 
+### Agent: routines, check-backs and watches wait their turn, and never crowd out your chats
+
+- **A few at a time.** Runs the agent starts on its own (routines, check-backs,
+  fired watches, webhook and event runs, an engine's safety test after an
+  update) now take turns: at most 2 AI runs at once, 1 per engine, and 2
+  routines running their code. Twenty routines due at 09:20 start a few
+  seconds apart as runs finish, earliest first, instead of all at once, so
+  OpenAlgo never starts an unbounded number of threads or processes for them.
+- **A check runs once.** A check routine that finds something while every AI
+  slot is busy keeps what it found and wakes the bot with it when a slot
+  frees, instead of running its check again on every tick.
+- **Your chats come first.** A routine never takes the place of your own chat,
+  on an API model or an engine: chats keep their own slots and never wait
+  behind routines, and the safety test OpenAlgo runs after an engine updates
+  never takes one of your engine slots.
+- **You can see the wait.** A routine waiting for a slot shows "Waiting for a
+  free slot (N ahead)" on its Automations card and in the list, All bots
+  included, and the count goes down as runs ahead of it start. A run that
+  waits 10 minutes, or until its routine's next time, is skipped with "it
+  waited too long behind other runs" rather than run late on old prices. Run
+  now starts at once when a slot is free and says so when none is.
+- **A run waiting for your approval says so.** An engine run that asks you to
+  approve an order keeps its place while it waits, up to the request's 5
+  minutes, and its card says "Waiting for your approval in the Inbox".
+  Routines on the same engine wait behind it.
+- **Nothing is lost on a restart.** Waiting runs stay due in the database and
+  each runs once after OpenAlgo starts again. The admin system report
+  (`/admin/api/system`) counts the background runs running and waiting.
+
 ### Agent: the Inbox shows only what needs you, and routine results report into the bot's chat
 
 - **The Inbox is what waits on you.** An order or a call to approve, a save or
@@ -156,6 +185,105 @@ fix, live in [docs/releases](releases/).
   rules, which shared helper fits which shape, each gate shape with real
   findings, how to write tests that pass on every runner, and every past
   gthread CI failure grouped by cause.
+
+### Agent: interactive views on real data and live ticks
+
+- **Cards read real data.** A card the bot draws in the chat now reads its
+  figures from OpenAlgo itself: quotes, candles, option chains and Greeks,
+  combined premium, OI by strike, positions, holdings, the order and trade
+  books, funds, and a connector's read-only tools set to Allow. The bot lays
+  the card out; it no longer types the numbers.
+- **Pickers that redraw.** A card can carry a timeframe or candle size picker.
+  Picking a value reads again and redraws the card, with no new answer from
+  the bot, and the value you picked is still there after a reload.
+- **Live figures.** A card can show LTP, quote fields and depth that tick off
+  the market data feed every second, and stops listening when it leaves the
+  chat.
+- **Market cards inside a card.** Candles, a payoff (of legs or of your open
+  positions), live quotes, depth, a live table and a live combined premium
+  take symbols, never prices.
+- **Where the numbers came from.** Every card ends with a Sources line. A card
+  whose numbers the bot typed says "Numbers typed by the assistant". A read
+  that failed says so on the card (refused, switched off for this bot, no
+  data, rate limited, or stale) instead of showing a blank or a guessed
+  number.
+- **Cards from a web search.** When the bot searched the web or read a page
+  this turn, it can draw what it found as a card: news, results, or a table or
+  chart of figures from a page. The card lists the pages under "From the web"
+  by site, title and full address, and labels the figures "From the web
+  (site)". A card never loads a page or its icon; a page opens in a new tab
+  only when you click it. The bot can cite only pages it opened this turn, at
+  the address it opened, on every model, so to refresh, ask again.
+- **Green up days, red down days.** A price chart drawn as a line or an area
+  is green when the price is at or above the previous close and red below it,
+  with a matching fade under the area; a baseline chart splits green and red
+  at the previous close. Daily and longer charts are measured from their first
+  close, and the chart says which one it used; candles stay coloured bar by
+  bar. The chart on an instrument card changes colour the moment the live
+  price crosses the line. Trend lines in a card's table and on a
+  live straddle follow the same rule, in light, dark and Analyzer mode.
+- **Numbers the Indian way.** Figures in a card are grouped in lakhs and
+  crores (12,34,567.80), in rupees, and compact amounts read 12.3L and 1.2Cr.
+  A column of prices keeps one number of decimals, at least two (3,071.20
+  beside 2,921.75), percentages two, and quantities none.
+- **Data tools draw their own card.** Ask for a quote, several quotes, the
+  depth, your funds, positions, holdings or orders, and the answer shows a
+  card of them: a quote card, a watchlist with day range bars and trend lines,
+  a depth ladder, or the book. A price history is drawn as a chart. Each card
+  shows once per answer, the bot no longer retypes its numbers as a table, and
+  the quote, watchlist and depth cards have a Go live button. Works on MCX
+  contracts such as CRUDEOIL, GOLDM, SILVERM and NATURALGAS too.
+- **"Quote of CRUDEOIL" reads the near month.** A bare underlying on MCX,
+  NFO, BFO or CDS is read as its nearest unexpired future, and the card and
+  the answer say so ("CRUDEOIL, near month: CRUDEOIL19DEC26FUT"), so it is
+  never taken for a spot price. The instrument card and the indicator tools
+  read it the same way. On its expiry day the contract says "expires today"
+  until that exchange's close, and the next contract is read once the close
+  has passed (a market calendar that cannot be read keeps the expiring
+  contract); the day is India's, whatever the computer's time zone. When the instruments
+  are not downloaded yet, the answer says so and how to load them, instead
+  of calling the name unknown.
+- **At most four charts an answer.** A scan that reads many symbols draws
+  four price charts, live as after a reload, and says the rest are left out,
+  on Claude Code and Codex as on the API models.
+- **Tables that read like cards.** A table in an answer right-aligns its
+  figures, colours a change column green and red by sign (a stop loss or a
+  maximum loss is a level, not a move, and stays uncoloured), lists the pages
+  the answer linked as its sources, and has Copy and CSV buttons. A cell that
+  a spreadsheet would run as a formula, even behind leading spaces, is
+  exported as text. On a phone its
+  rows stack into labelled blocks instead of scrolling sideways.
+- **Chart prices grouped.** A price chart's axis, last-price tag and footer
+  read 24,191.00 and 24,020.50, and the first date on the time axis is no
+  longer cut at the edge. A price under one keeps its figures: 0.1475 on a
+  currency option, 0.00001234 on a coin. A chart reads the instrument's own
+  tick, and a coin with none keeps the decimals it trades at (XRPUSD 2.1234,
+  not 2.12).
+- **Several cards in one answer**, each kept in the order it was drawn.
+- **OpenUI's own design.** Cards are drawn with OpenUI's Intelligent UI
+  library: its charts, tables, inputs, drawings and animations as OpenUI ships
+  them. The market cards inside take the same colours.
+- **Readable in dark mode.** Cards follow OpenAlgo's light or dark theme,
+  switch the moment you toggle it, and are dark in the analyzer. Text,
+  figures, labels and chart axes now use the dark theme's light text instead
+  of dark grey on a dark card.
+- **Buttons only fill your box.** A card's button can put a question in the
+  box you type in, with the values of the small form it sits in, or fill an
+  order request there in the words the instrument card's Buy and Sell use.
+  Nothing is sent or placed until you send it, and every order still waits
+  for your approval. A card shows no image and opens no link except a cited
+  web page you click.
+- **The bot's switches apply.** A bot with its account tools off shows no
+  positions in its cards, and connector tools set to Ask first or Blocked are
+  never read by a card.
+- **Smaller requests.** The guide to drawing cards left every prompt; the bot
+  reads it only when it draws one, on every model (API models, Claude Code
+  and Codex). A chat request is about 8,500 characters smaller.
+- **On WhatsApp and Telegram** the reply says in one line that the answer
+  has a chart or card, which shows in OpenAlgo's chat.
+- OpenUI is upgraded to react-lang 1.3 and the Intelligent UI library 0.0.6,
+  with its install telemetry turned off; react-ui and react-headless are
+  removed.
 
 ### Agent: Claude Code and Codex draw payoffs, stream live quotes, build cards, set up routines and save strategies
 

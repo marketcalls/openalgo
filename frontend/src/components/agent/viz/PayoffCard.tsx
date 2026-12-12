@@ -31,6 +31,7 @@ import {
   type StrategyLeg,
 } from '@/lib/strategyMath'
 import { cn } from '@/lib/utils'
+import { TONE } from './cards'
 
 /** Sample count for the curve. The chart is inline and narrow; 240 is what
  *  /strategybuilder uses and it is already more points than pixels here. */
@@ -144,8 +145,8 @@ function Stat({ label, value, tone }: { label: string; value: string; tone?: 'go
       <div
         className={cn(
           'mt-1 truncate font-mono text-sm tabular-nums',
-          tone === 'good' && 'text-emerald-600 dark:text-emerald-400',
-          tone === 'bad' && 'text-red-600 dark:text-red-400'
+          tone === 'good' && TONE.up,
+          tone === 'bad' && TONE.down
         )}
       >
         {value}
@@ -240,14 +241,7 @@ export function PayoffCard({ spec, title }: PayoffCardProps) {
             key={leg.id || leg.symbol}
             className="flex flex-wrap items-baseline gap-x-2 px-3 py-1.5 text-[12px]"
           >
-            <span
-              className={cn(
-                'font-medium',
-                leg.side === 'SELL'
-                  ? 'text-red-600 dark:text-red-400'
-                  : 'text-emerald-600 dark:text-emerald-400'
-              )}
-            >
+            <span className={cn('font-medium', leg.side === 'SELL' ? TONE.down : TONE.up)}>
               {leg.side}
             </span>
             <span className="font-mono text-muted-foreground">

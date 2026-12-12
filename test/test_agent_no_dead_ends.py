@@ -131,9 +131,15 @@ RUNS_BARE = {
     "draw_trendline": "draws a trendline on the chart on screen",
     "draw_zone": "draws a demand or supply zone on the chart on screen",
     "clear_drawings": "clears the agent's drawings from the chart on screen",
+    "get_funds": "reads the account's funds, with its card",
+    "get_positions": "reads every open position, with its card",
+    "get_holdings": "reads every holding, with its card",
+    "get_orderbook": "reads the day's order book, with its card",
 }
 #: Of those, the ones an engine is offered: the chart tools stay on the chart.
-RUNS_BARE_ON_ENGINES = frozenset({"list_indicators"})
+RUNS_BARE_ON_ENGINES = frozenset(
+    {"list_indicators", "get_funds", "get_positions", "get_holdings", "get_orderbook"}
+)
 
 
 def _stub(method: Any) -> Any:
@@ -768,7 +774,7 @@ class TestSwitchOff:
 
         assert not ORDER_TOOLS & asked.offered
         assert '"Let the agent place orders" [trading] in Agent settings, Trading' in asked.prompt
-        assert "never turn one on yourself or say it was done." in asked.prompt
+        assert "never turn one on or say it was done." in asked.prompt
         assert "cannot be done here" not in asked.prompt
         assert asked.card is not None
         assert asked.card["kind"] == switches.SETTING_CARD
@@ -946,9 +952,9 @@ class TestTheToolFactoryKeepsTheTurn:
 
 class TestNeverHandBack:
     RULE = (
-        "Do the work with a tool: a live card, a routine, a connector, a chart. Never ask the "
-        "trader to run a script, open a terminal or install anything; if no tool can, say "
-        "what is missing and offer the closest thing."
+        "Never ask the trader to run a script, open a terminal or install anything: use a tool "
+        "(live card, routine, connector, chart), or say what is missing and offer the closest "
+        "thing."
     )
 
     def test_the_rule_is_in_every_api_surface_and_the_engine_prompt(self, chat: int) -> None:
