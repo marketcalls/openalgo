@@ -137,7 +137,7 @@ from services.agent.tools.option_viz import (
 from services.agent.tools.options import normalise_int, normalise_symbol
 from services.agent.tools.symbols import DERIVATIVE_EXCHANGES, INDEX_EXCHANGES
 from services.agent.tools.viz import tool_answer
-from services.agent.viz_sink import emit, no_sink_message, sink_of
+from services.agent.viz_sink import emit, not_drawn, sink_of
 from services.market_calendar_service import check_holiday, get_timings
 from services.option_symbol_service import (
     NO_SPOT_EXCHANGES,
@@ -196,9 +196,6 @@ _TIMEZONE = "Asia/Kolkata"
 
 _BUY = "BUY"
 _SELL = "SELL"
-
-_NO_SINK_QUOTES = no_sink_message("live quotes card")
-_NO_SINK_COMBO = no_sink_message("live combination card")
 
 
 # ---------------------------------------------------------------------------
@@ -560,12 +557,9 @@ class LiveToolkit(OpenAlgoToolkit):
         position. Use this one when there are several instruments, or when the
         operator asked to watch rather than to know.
 
-        Every symbol is resolved against the instrument master first. One that
-        does not resolve is named back to you and left off the card, because a
-        subscription that never ticks looks exactly like a dead feed; the rest
-        still stream. The card is seeded with a snapshot, so it renders
-        complete even outside market hours, and it carries the trading session
-        so it can say the market is closed rather than showing a still price.
+        A symbol that does not resolve is named back to you and left off the
+        card; the rest still stream. Outside market hours the card shows the
+        last snapshot and says the market is closed.
 
         Args:
             symbols: The instruments to watch, as a list of objects each
@@ -640,16 +634,18 @@ class LiveToolkit(OpenAlgoToolkit):
         if notices:
             spec["notices"] = list(notices)
 
+        title = self._quotes_title(instruments, mode)
         drawn = emit(
             self._sink,
             tool="stream_quotes",
             kind=LIVE_QUOTES_VIZ,
             spec=json_safe(spec),
-            title=self._quotes_title(instruments, mode),
+            title=title,
             source="quotes_service, depth_service, market_calendar_service",
         )
         if not drawn:
-            return tool_answer("stream_quotes", _NO_SINK_QUOTES, notices)
+            missing = not_drawn(self._sink, "live quotes card", title)
+            return tool_answer("stream_quotes", missing, notices)
 
         return tool_answer(
             "stream_quotes",
@@ -686,27 +682,13 @@ class LiveToolkit(OpenAlgoToolkit):
         strike, the strike interval, the option symbols and the seeded premiums
         are all fetched here.
 
-        **The legs are pinned at resolution.** If spot later moves to a
-        different strike the card says so rather than quietly relabelling
-        itself as a different straddle, because resubscribing would change what
-        the number means while the operator was watching it.
-
-        Sensible defaults, so this usually answers in one call: the ATM
-        straddle, the current week's expiry, and whichever exchange the
-        underlying is listed on. The result says exactly which expiry date and
-        which strike were used, so correct it on a second call only if the
-        operator meant something else.
-
         Args:
             underlying: The underlying: ``NIFTY``, ``BANKNIFTY``, ``SENSEX``,
                 ``RELIANCE``, ``CRUDEOIL``. Required unless ``legs`` names the
                 contracts outright.
-            exchange: Exchange of the **underlying**, not of the options:
-                ``NSE_INDEX`` for NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY;
-                ``BSE_INDEX`` for SENSEX and BANKEX; ``NSE`` or ``BSE`` for a
-                stock; ``MCX`` for a commodity. Leave it empty or null to have
-                it looked up in the instrument master, which is right almost
-                always.
+            exchange: Exchange of the **underlying** (NSE_INDEX, BSE_INDEX, NSE,
+                BSE or MCX), not of the options. Leave it empty to look it up,
+                which is right almost always.
             structure: Which combination to build: ``straddle`` (the default,
                 the ATM call plus the ATM put), ``strangle``, ``call_spread``,
                 ``put_spread``, ``call_ratio``, ``put_ratio``, ``synthetic``
@@ -1373,7 +1355,8 @@ class LiveToolkit(OpenAlgoToolkit):
             ),
         )
         if not drawn:
-            return tool_answer("stream_combo", _NO_SINK_COMBO, notices)
+            missing = not_drawn(self._sink, "live combination card", spec["label"])
+            return tool_answer("stream_combo", missing, notices)
 
         return tool_answer(
             "stream_combo",

@@ -22,7 +22,6 @@ import { DetailsTab } from './DetailsTab'
 import { JournalTab } from './JournalTab'
 import { type PanelBot, PanelHero } from './PanelHero'
 import { ConnectorsPage, HistoryPage, InstructionsPage, SettingsPage, ToolsPage } from './pages'
-import { RoutinesPage } from './RoutinesPage'
 import { PageHeader, ROUND_BUTTON } from './rows'
 
 export interface BotSidePanelProps {
@@ -206,14 +205,12 @@ export function BotSidePanel({
               page={page}
               bot={bot}
               builtinName={builtinName}
-              color={shown.color}
               toolkits={toolkits}
               restored={restored}
               onPatch={save}
               onOpen={open}
               onRestore={restore}
               onDeleted={onDeleted}
-              onOpenChat={onSelectChat}
             />
           </div>
         )}
@@ -275,38 +272,34 @@ function SaveError({ error, className }: { error: Error | null; className: strin
   )
 }
 
-/** A page is open, and it is one this bot has: the built-in bot has only its routines. */
+/** A page is open, and it is one this bot has: the built-in bot has none. */
 function opensPage(page: PanelPage | null, bot: Bot | null): page is PanelPage {
-  return page !== null && (bot !== null || page === 'routines')
+  return page !== null && bot !== null
 }
 
 interface PageBodyProps {
   page: PanelPage
   bot: Bot | null
   builtinName: string
-  color: string | null
   toolkits: BotToolkit[]
   restored: string | null
   onPatch: (values: BotValues) => void
   onOpen: (page: PanelPage) => void
   onRestore: (text: string) => void
   onDeleted: (id: number) => void
-  onOpenChat: (id: number) => void
 }
 
-function PageBody(props: PageBodyProps) {
-  const { page, bot, builtinName, toolkits, restored, onPatch, onOpen, onRestore, onDeleted } =
-    props
-  if (page === 'routines') {
-    return (
-      <RoutinesPage
-        bot={bot?.id ?? 'builtin'}
-        botName={bot?.name ?? builtinName}
-        color={props.color}
-        onOpenChat={props.onOpenChat}
-      />
-    )
-  }
+function PageBody({
+  page,
+  bot,
+  builtinName,
+  toolkits,
+  restored,
+  onPatch,
+  onOpen,
+  onRestore,
+  onDeleted,
+}: PageBodyProps) {
   if (bot === null) return null
   switch (page) {
     case 'settings':

@@ -126,7 +126,7 @@ _ORDER_ID_KEYS: frozenset[str] = frozenset(
 )
 
 
-def _is_secret_key(key: str) -> bool:
+def is_secret_key(key: str) -> bool:
     """Whether an argument name means the value must not be stored."""
     lowered = key.strip().lower()
     if lowered in _SAFE_KEY_NAMES:
@@ -186,7 +186,7 @@ def redact(value: Any, *, _depth: int = 0) -> Any:
         redacted: dict[str, Any] = {}
         for raw_key, item in value.items():
             key = str(raw_key)
-            redacted[key] = REDACTED if _is_secret_key(key) else redact(item, _depth=_depth + 1)
+            redacted[key] = REDACTED if is_secret_key(key) else redact(item, _depth=_depth + 1)
         return redacted
 
     if isinstance(value, bytes | bytearray):

@@ -14,6 +14,8 @@ interface PythonEditorProps {
   placeholder?: string
   className?: string
   height?: string
+  /** The editor's accessible name, for an editor with no visible label tied to it. */
+  label?: string
 }
 
 // Custom Python syntax theme
@@ -134,14 +136,22 @@ export function PythonEditor({
   placeholder,
   className = '',
   height = '100%',
+  label,
 }: PythonEditorProps) {
   const { mode, appMode } = useThemeStore()
   // Dark mode when: explicit dark theme OR analyzer mode (always dark purple theme)
   const isDark = mode === 'dark' || appMode === 'analyzer'
 
   const extensions = useMemo(() => {
-    return [python(), createPythonTheme(isDark), createBaseTheme(isDark), EditorView.lineWrapping]
-  }, [isDark])
+    const named = label ? [EditorView.contentAttributes.of({ 'aria-label': label })] : []
+    return [
+      python(),
+      createPythonTheme(isDark),
+      createBaseTheme(isDark),
+      EditorView.lineWrapping,
+      ...named,
+    ]
+  }, [isDark, label])
 
   return (
     <div className={`h-full w-full ${className}`}>

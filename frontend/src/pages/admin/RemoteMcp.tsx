@@ -75,6 +75,21 @@ const OUTCOME_FILTERS = [
   { value: 'bad_arguments', label: 'bad_arguments' },
 ]
 
+function UnknownAddressWarning({ client }: { client: OAuthClient }) {
+  if (client.approved || client.revoked_at || client.unknown_redirect_hosts.length === 0) {
+    return null
+  }
+  return (
+    <Alert variant="warning">
+      <AlertTitle>Not the address of a known AI app</AlertTitle>
+      <AlertDescription>
+        {client.unknown_redirect_hosts.join(', ')} is not Claude, ChatGPT, OpenAI or a tool on your
+        own computer. Approve only if you added this connector yourself in the last few minutes.
+      </AlertDescription>
+    </Alert>
+  )
+}
+
 function ClientCard({
   client,
   busy,
@@ -106,6 +121,13 @@ function ClientCard({
           <Badge variant={badgeVariant}>{status}</Badge>
           {client.is_public ? <Badge variant="outline">public client</Badge> : null}
         </div>
+      </div>
+
+      <div className="text-sm">
+        <span className="text-muted-foreground">Sends the sign-in back to </span>
+        <span className="font-mono font-semibold break-all">
+          {client.redirect_hosts.join(', ')}
+        </span>
       </div>
 
       <div className="text-xs grid grid-cols-1 md:grid-cols-2 gap-1 text-muted-foreground">
@@ -143,6 +165,8 @@ function ClientCard({
           {client.redirect_uris.join(', ')}
         </span>
       </div>
+
+      <UnknownAddressWarning client={client} />
 
       {!client.revoked_at ? (
         <div className="flex gap-2 pt-2">
@@ -481,9 +505,10 @@ export default function RemoteMcp() {
                 <div>
                   <div className="text-sm font-medium">Auto-approve hosted clients</div>
                   <p className="text-xs text-muted-foreground mt-0.5">
-                    When ON, DCR-registered clients can complete OAuth without admin approval.
-                    Suitable for single-trader self-hosted installs. Turn OFF on shared deployments
-                    to require manual approval per client.
+                    Off by default: each new connector waits below until you approve it, and
+                    reconnecting one you approved needs no second approval. When on, anyone can
+                    register a connector that sends the sign-in to their own site, and one click on
+                    Approve in a link they send you gives them your account.
                   </p>
                 </div>
                 <Switch
@@ -498,8 +523,9 @@ export default function RemoteMcp() {
                 <div>
                   <div className="text-sm font-medium">Allow order placement (write:orders)</div>
                   <p className="text-xs text-muted-foreground mt-0.5">
-                    When ON, AI clients can place / modify / cancel orders via MCP. Turn OFF for
-                    read-only access (quotes, holdings, positions, market data only).
+                    Off by default: connectors can read quotes, holdings, positions and funds only,
+                    including ones allowed to trade before. When on, a connector you allowed to
+                    place orders on its consent screen can place, modify and cancel live orders.
                   </p>
                 </div>
                 <Switch
@@ -608,7 +634,8 @@ export default function RemoteMcp() {
             <CardHeader>
               <CardTitle>Pending approvals</CardTitle>
               <CardDescription>
-                New DCR-registered clients land here. Approve only ones you recognize.
+                A connector you add in Claude or ChatGPT waits here. Approve it only if you added it
+                yourself, after checking where it sends the sign-in back to.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">

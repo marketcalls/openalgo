@@ -53,18 +53,28 @@ SUPPORTED_EXCHANGES = ["NSE", "BSE", "NFO", "BFO", "MCX", "BCD", "CDS", "NCO", "
 # Holiday types
 HOLIDAY_TYPES = ["TRADING_HOLIDAY", "SETTLEMENT_HOLIDAY", "SPECIAL_SESSION"]
 
+#: The NFO and BFO close. Equity derivatives trade past the cash close: from
+#: 7 December 2026 (SEBI circular HO/47/11/11(3)2025-MRD-POD2/I/23843/2026 of
+#: 15 October 2026, NSE circular NSE/FAOP/77356, BSE notice 20261125-25) they
+#: close at 15:45, stock derivatives on their expiry day included, while cash
+#: trades continuously to 15:30 and then holds its closing auction. An index
+#: future or option stops at 15:30 on its own expiry day; that rule depends on
+#: the contract, so it is applied by services.contract_session, not here.
+FO_CLOSE = 56700000  # 15:45
+
+#: Every NFO and BFO close OpenAlgo seeded before FO_CLOSE: 15:30 until the
+#: Closing Auction Session of 3 August 2026, then 15:40 until 4 December 2026.
+#: A stored row still holding one was never edited by an admin.
+SHIPPED_FO_CLOSES = (55800000, 56400000)
+
+FO_CLOSE_EXCHANGES = ("NFO", "BFO")
+
 # Default market timings (in epoch milliseconds offset from midnight IST)
 DEFAULT_MARKET_TIMINGS = {
     "NSE": {"start_offset": 33300000, "end_offset": 55800000},  # 09:15 - 15:30
     "BSE": {"start_offset": 33300000, "end_offset": 55800000},  # 09:15 - 15:30
-    # F&O runs past the cash close. SEBI's Closing Auction Session (circular
-    # HO/47/11/11(3)2025-MRD-POD2/I/2765/2026, effective 2026-08-03) applies to
-    # the equity cash segment only: cash pauses continuous trading at 15:15 and
-    # its close is derived by auction, while the derivatives segment keeps
-    # trading to roughly 15:40. Cutting NFO/BFO off at 15:30 would make the last
-    # ten minutes of live F&O invisible to anything driven by these timings.
-    "NFO": {"start_offset": 33300000, "end_offset": 56400000},  # 09:15 - 15:40
-    "BFO": {"start_offset": 33300000, "end_offset": 56400000},  # 09:15 - 15:40
+    "NFO": {"start_offset": 33300000, "end_offset": FO_CLOSE},  # 09:15 - 15:45
+    "BFO": {"start_offset": 33300000, "end_offset": FO_CLOSE},  # 09:15 - 15:45
     "CDS": {"start_offset": 32400000, "end_offset": 61200000},  # 09:00 - 17:00
     "BCD": {"start_offset": 32400000, "end_offset": 61200000},  # 09:00 - 17:00
     "MCX": {"start_offset": 32400000, "end_offset": 86100000},  # 09:00 - 23:55
@@ -1259,47 +1269,82 @@ def ensure_market_calendar_tables_exists():
     correct_2026_calendar()
     # Seed market timings if not present
     seed_market_timings()
-    migrate_fo_close_for_cas()
+    migrate_fo_close_dec_2026()
     migrate_muhurat_2026()
 
 
-#: Exchanges whose close moved with the Closing Auction Session, and the value
-#: they held before it. Only a row still carrying the old close is updated, so
-#: an admin who has set their own timing is not overwritten.
-CAS_CLOSE_MIGRATION = {
-    "NFO": {"old_end": 55800000, "new_end": 56400000},
-    "BFO": {"old_end": 55800000, "new_end": 56400000},
-}
+def plan_fo_close_dec_2026() -> list[tuple[str, str]] | None:
+    """What moving the stored NFO and BFO close to FO_CLOSE would do.
+
+    The seed loads only into an empty table, so an existing install keeps the
+    close it was seeded with.
+
+    Returns:
+        One (exchange, action) per F&O exchange with a stored timing: "update"
+        (it holds a close OpenAlgo seeded before), "current" (already FO_CLOSE)
+        or "custom" (set by an admin, left alone). None when neither exchange
+        has a stored timing, so the defaults apply.
+    """
+    rows = {
+        row.exchange_code: row
+        for row in MarketTiming.query.filter(MarketTiming.exchange_code.in_(FO_CLOSE_EXCHANGES))
+    }
+    if not rows:
+        return None
+    steps = []
+    for exchange in FO_CLOSE_EXCHANGES:
+        row = rows.get(exchange)
+        if row is None:
+            continue
+        if row.end_offset == FO_CLOSE:
+            action = "current"
+        elif row.end_offset in SHIPPED_FO_CLOSES:
+            action = "update"
+        else:
+            action = "custom"
+        steps.append((exchange, action))
+    return steps
 
 
-def migrate_fo_close_for_cas():
-    """Move the NFO/BFO close from 15:30 to 15:40 on existing installs.
+def migrate_fo_close_dec_2026() -> list[tuple[str, str]] | None:
+    """Move the NFO and BFO close OpenAlgo seeded before to FO_CLOSE.
 
-    seed_market_timings only runs when the table is empty, so every existing
-    installation would keep the pre-CAS close indefinitely. Guarded on the old
-    value: a row an admin has already customised is left alone rather than
-    being reset to a default they did not ask for.
+    Guarded on the old values in the update itself, so a close an admin set on
+    the Market Timings page, before or while this runs, stays as it is. Runs at
+    startup and from upgrade/migrate_fo_close_dec_2026.py.
+
+    Returns:
+        The plan it applied, as `plan_fo_close_dec_2026` describes it, or None
+        when nothing is stored or the change could not be made.
     """
     try:
+        steps = plan_fo_close_dec_2026()
+        if not steps:
+            return steps
+        close_text = f"{FO_CLOSE // 3600000:02d}:{FO_CLOSE % 3600000 // 60000:02d}"
         changed = 0
-        for exchange, spec in CAS_CLOSE_MIGRATION.items():
-            row = MarketTiming.query.filter_by(exchange_code=exchange).first()
-            if row is None or int(row.end_offset or 0) != spec["old_end"]:
+        for exchange, action in steps:
+            if action != "update":
                 continue
-            row.end_offset = spec["new_end"]
-            hours = spec["new_end"] // 3600000
-            mins = (spec["new_end"] % 3600000) // 60000
-            row.end_time = f"{hours:02d}:{mins:02d}"
-            changed += 1
+            changed += MarketTiming.query.filter(
+                MarketTiming.exchange_code == exchange,
+                MarketTiming.end_offset.in_(SHIPPED_FO_CLOSES),
+            ).update(
+                {MarketTiming.end_offset: FO_CLOSE, MarketTiming.end_time: close_text},
+                synchronize_session=False,
+            )
         if changed:
             db_session.commit()
+            clear_market_calendar_cache()
             logger.info(
-                f"Market Calendar DB: moved the close to 15:40 for {changed} "
-                "F&O exchange(s) following SEBI's Closing Auction Session"
+                f"Market Calendar DB: moved the close to {close_text} for {changed} "
+                "F&O exchange(s), the session in force from 7 December 2026"
             )
+        return steps
     except Exception as e:
         db_session.rollback()
-        logger.exception(f"Market Calendar DB: could not migrate the F&O close: {e}")
+        logger.exception(f"Market Calendar DB: could not move the F&O close: {e}")
+        return None
 
 
 def plan_muhurat_2026() -> list[tuple[str, str]] | None:
@@ -1346,7 +1391,7 @@ def plan_muhurat_2026() -> list[tuple[str, str]] | None:
 def migrate_muhurat_2026() -> list[tuple[str, str]] | None:
     """Move 2026's Muhurat session from the shipped guess to the published one.
 
-    Guarded on the guess, as `migrate_fo_close_for_cas` is on the old close, so
+    Guarded on the guess, as `migrate_fo_close_dec_2026` is on the old close, so
     a session an admin has already set on the Holidays page stays as it is.
     Runs at startup and from upgrade/migrate_muhurat_2026.py.
 

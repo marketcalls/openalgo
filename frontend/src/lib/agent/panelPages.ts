@@ -13,13 +13,7 @@ export interface PanelView {
 }
 
 /** A page of a bot's panel, opened over its details. */
-export type PanelPage =
-  | 'settings'
-  | 'instructions'
-  | 'tools'
-  | 'connectors'
-  | 'history'
-  | 'routines'
+export type PanelPage = 'settings' | 'instructions' | 'tools' | 'connectors' | 'history'
 
 export const PAGE_TITLES: Record<PanelPage, string> = {
   settings: 'Settings',
@@ -27,5 +21,17 @@ export const PAGE_TITLES: Record<PanelPage, string> = {
   tools: 'Tools',
   connectors: 'Connectors',
   history: 'History',
-  routines: 'Routines',
+}
+
+/**
+ * The view a `settings` address parameter opens: `details` is the details tab,
+ * where May place orders is; `tools` opens the Tools page over it.
+ * Null for any other value.
+ *
+ * @param value - The parameter as the address carries it.
+ */
+export function viewForSettings(value: string | null): PanelView | null {
+  if (value === 'details') return { tab: 'details', pages: [] }
+  if (value === 'tools') return { tab: 'details', pages: ['tools'] }
+  return null
 }

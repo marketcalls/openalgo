@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 import pytest
 import test_agent_bots as bot_tests
+import test_agent_routines as routine_tests
 from agent_engines_harness import agent_app
 from test_agent_check_backs import wait_until
 
@@ -26,8 +27,11 @@ from services.agent import (
     channel_approvals,
     channels,
     chat_bridge,
+    chat_markdown,
     events,
+    inbox,
     live_turns,
+    report_delivery,
     telegram_chat,
 )
 from services.agent import stream as agent_stream
@@ -833,6 +837,79 @@ ENGINE_ORDER: dict[str, Any] = {
     "paper": True,
 }
 
+NEW_CODE_ORDERS = (
+    "It places no orders. Only you can turn that on, on the Automations page, after "
+    "reading it; new code turns it off until you confirm again."
+)
+ENGINE_CODE: dict[str, Any] = {
+    **ENGINE_ORDER,
+    "request_id": "req-code",
+    "kind": "confirmation",
+    "tool": "routine_code",
+    "args": {
+        "code": "print('the close')\n",
+        "routine": 0,
+        "name": "Close report",
+        "task": "",
+        "kind": "code",
+        "when": "weekdays at 15:35",
+        "event": "",
+        "time_limit": 60,
+        "orders": NEW_CODE_ORDERS,
+    },
+    "summary": "Save a new code routine: Close report.",
+    "paper": False,
+}
+
+ENGINE_RESUME: dict[str, Any] = {
+    **ENGINE_ORDER,
+    "request_id": "req-resume",
+    "kind": "confirmation",
+    "tool": "routine_resume",
+    "args": {
+        "routine": 3,
+        "name": "Desk",
+        "kind": "code",
+        "when": "Weekdays at 09:20 IST",
+        "orders": "Its code places orders without asking you: Places orders is on.",
+        "ai_runs_per_day": 0,
+    },
+    "summary": "Resume routine #3: Desk.",
+    "paper": False,
+}
+
+ENGINE_DELETE: dict[str, Any] = {
+    **ENGINE_ORDER,
+    "request_id": "req-delete",
+    "kind": "confirmation",
+    "tool": "routine_delete",
+    "args": {
+        "routine": 5,
+        "name": "NHPC quote",
+        "bot": "mossbot",
+        "kind": "ai",
+        "when": "Weekdays at 09:20 IST",
+        "task": "Quote NHPC",
+    },
+    "summary": "Delete routine #5: NHPC quote.",
+    "paper": False,
+}
+
+ENGINE_AI_RESUME: dict[str, Any] = {
+    **ENGINE_RESUME,
+    "request_id": "req-ai-resume",
+    "args": {
+        "routine": 4,
+        "name": "Open",
+        "kind": "ai",
+        "when": "Weekdays at 09:20 IST",
+        "task": "Buy SBIN at the open",
+        "orders": "It trades on its own: its orders go out without asking you.",
+        "ai_runs_per_day": 30,
+    },
+    "summary": "Resume routine #4: Open.",
+}
+
 PAUSED_ORDER: dict[str, Any] = {
     "type": "confirm",
     "run_id": "api-run",
@@ -857,12 +934,224 @@ PAUSED_ORDER: dict[str, Any] = {
 }
 
 
+def kept(frame: dict[str, Any]) -> None:
+    """Open the Inbox item of an engine request, as the bridge does when it parks the call."""
+    if frame.get("type") != "engine_request":
+        return
+    opened = agent_db.open_inbox_item(
+        USER,
+        None,
+        None,
+        agent_db.NewInboxItem(
+            kind="approval",
+            origin="chat",
+            subject="Asked from the app",
+            text=str(frame.get("summary") or ""),
+            card={"source": "engine", "missing": list(frame.get("missing") or [])},
+            run_id=str(frame["run_id"]),
+            request_id=str(frame["request_id"]),
+        ),
+    )
+    assert opened is not None
+
+
 def offered(frame: dict[str, Any]) -> str:
     """Offer ``frame`` from the paired trader's chat 7: the token its buttons carry."""
+    kept(frame)
     app = Messages()
     chat_bridge.offer(frame, chat_bridge.Turn(USER, 7, True), app)
     ((_text, token, _can),) = app.asked
     return token
+
+
+class TestReportQuestions:
+    def asked(self, monkeypatch: pytest.MonkeyPatch, run_id: int = 7) -> tuple[int, int]:
+        """A routine's report that asks, written into the main chat and sent to Telegram."""
+        main = agent_db.special_chat(USER, None, "main", "Main")
+        assert main is not None
+        item_id = inbox.report_question(
+            main,
+            {
+                "id": run_id,
+                "user_id": USER,
+                "routine": {"name": "Gap scan", "options": {"send_to": ["telegram"]}},
+                "report_text": "A gap up.\n\nQuestion: Buy SBIN?",
+            },
+            "Buy SBIN?",
+        )
+        assert item_id is not None
+        monkeypatch.setattr(report_delivery, "send_one", lambda *_args: report_delivery.DELIVERED)
+        report_delivery._queue(
+            "telegram",
+            report_delivery.Outgoing(
+                run_id, 1, USER, "Gap scan", "Question: Buy SBIN?", "Buy SBIN?"
+            ),
+        )
+        assert report_delivery.drain(10)
+        return main, item_id
+
+    def test_the_next_message_answers_it_in_the_chat_the_report_is_in(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paired()
+        main, item_id = self.asked(monkeypatch)
+        app = Messages()
+
+        chat_bridge.answer(account(), "Yes, buy 1", app)
+
+        ((user, chat, words, trading),) = bridge.started
+        assert (user, chat, words, trading) == (USER, main, "Yes, buy 1", False)
+        assert app.said == ["NIFTY is up."]
+        settled = agent_db.get_inbox_item(USER, item_id)
+        assert settled is not None and settled["state"] != agent_db.INBOX_OPEN
+        chat_bridge.answer(account(), "And NIFTY?", Messages())
+        assert bridge.started[1][1] != main
+
+    def test_a_question_answered_elsewhere_first_leaves_the_message_in_its_own_chat(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paired()
+        main, item_id = self.asked(monkeypatch)
+        item = inbox.check(USER, item_id)
+        assert inbox.claim_question(item)
+
+        chat_bridge.answer(account(), "Hello", Messages())
+
+        ((_user, chat, _words, _trading),) = bridge.started
+        assert chat != main
+
+    def test_a_busy_chat_keeps_the_question_for_the_next_message(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paired()
+        main, item_id = self.asked(monkeypatch)
+        bridge.refusal = TurnStart(busy=True)
+        app = Messages()
+
+        chat_bridge.answer(account(), "Yes, buy 1", app)
+
+        assert app.said == [chat_bridge.BUSY]
+        assert agent_db.get_inbox_item(USER, item_id)["state"] == agent_db.INBOX_OPEN
+        bridge.refusal = None
+        chat_bridge.answer(account(), "Yes, buy 1", Messages())
+        assert bridge.started[-1][1] == main
+
+    def test_a_reply_before_the_report_reaches_its_busy_chat_says_so_and_answers_later(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paired()
+        coming_for(monkeypatch, None)
+        monkeypatch.setattr(report_delivery, "send_one", lambda *_args: report_delivery.DELIVERED)
+        report_delivery._queue(
+            "telegram",
+            report_delivery.Outgoing(7, 1, USER, "Gap scan", "Question: Buy SBIN?", "Buy SBIN?"),
+        )
+        assert report_delivery.drain(10)
+        app = Messages()
+
+        chat_bridge.answer(account(), "Yes, buy 1", app)
+
+        assert bridge.started == []
+        assert app.said == [chat_bridge.QUESTION_NOT_OPEN]
+        main = agent_db.special_chat(USER, None, "main", "Main")
+        item_id = inbox.report_question(
+            main,
+            {
+                "id": 7,
+                "user_id": USER,
+                "routine": {"name": "Gap scan", "options": {"send_to": ["telegram"]}},
+                "report_text": "A gap up.\n\nQuestion: Buy SBIN?",
+            },
+            "Buy SBIN?",
+        )
+        chat_bridge.answer(account(), "Yes, buy 1", Messages())
+        ((_user, chat, words, _trading),) = bridge.started
+        assert (chat, words) == (main, "Yes, buy 1")
+        settled = agent_db.get_inbox_item(USER, item_id)
+        assert settled is not None and settled["state"] != agent_db.INBOX_OPEN
+
+    def test_a_pairing_with_another_bot_never_answers_this_bot_s_question(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        other = bot_tests.new_bot()
+        paired(other["id"])
+        main, item_id = self.asked(monkeypatch)
+
+        chat_bridge.answer(account(), "Yes, buy 1", Messages())
+
+        ((_user, chat, _words, _trading),) = bridge.started
+        assert chat != main
+        assert agent_db.get_inbox_item(USER, item_id)["state"] == agent_db.INBOX_OPEN
+
+    def test_a_pairing_with_another_bot_writes_to_its_own_chat_before_the_question_opens(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        other = bot_tests.new_bot()
+        paired(other["id"])
+        request_id = f"{inbox.REPORT_REQUEST}{held_question_run()}"
+        channel_approvals.hold_question("telegram", USER, request_id)
+        app = Messages()
+
+        chat_bridge.answer(account(), "Yes, buy 1", app)
+
+        assert chat_bridge.QUESTION_NOT_OPEN not in app.said
+        ((_user, _chat, words, _trading),) = bridge.started
+        assert words == "Yes, buy 1"
+        held = channel_approvals.take_question("telegram", USER)
+        assert held is not None and held.request_id == request_id
+
+    def test_waiting_for_the_question_to_open_never_lengthens_its_life(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paired()
+        clock = [0.0]
+        monkeypatch.setattr(
+            channel_approvals, "time", types.SimpleNamespace(monotonic=lambda: clock[0])
+        )
+        request_id = f"{inbox.REPORT_REQUEST}{held_question_run()}"
+        channel_approvals.hold_question("telegram", USER, request_id)
+        clock[0] = channel_approvals.QUESTION_LIFE_SECONDS - 60
+        early = Messages()
+        chat_bridge.answer(account(), "Yes, buy 1", early)
+        assert early.said == [chat_bridge.QUESTION_NOT_OPEN]
+
+        clock[0] = channel_approvals.QUESTION_LIFE_SECONDS + 60
+        late = Messages()
+        chat_bridge.answer(account(), "Yes, buy 1", late)
+
+        assert chat_bridge.QUESTION_NOT_OPEN not in late.said
+        ((_user, _chat, words, _trading),) = bridge.started
+        assert words == "Yes, buy 1"
+
+    def test_a_question_given_back_never_replaces_a_newer_one(self) -> None:
+        channel_approvals._reset_for_tests()
+        channel_approvals.hold_question("telegram", USER, "run-7", now=0.0)
+        older = channel_approvals.take_question("telegram", USER, now=1.0)
+        assert older is not None
+        channel_approvals.hold_question("telegram", USER, "run-8", now=2.0)
+
+        channel_approvals.give_back_question("telegram", USER, older)
+
+        newest = channel_approvals.take_question("telegram", USER, now=3.0)
+        assert newest is not None and newest.request_id == "run-8"
+
+
+def held_question_run(bot_id: int | None = None) -> int:
+    """A run of a routine of ``bot_id`` whose report asks and still waits for its chat."""
+    routine_id = routine_tests.made(bot_id=bot_id)
+    run_id = agent_db.claim_routine_run(routine_id, USER, routine_tests.NOW, "started")
+    assert run_id is not None
+    assert agent_db.record_run_report(run_id, "held", text="A gap.", question="Buy SBIN?")
+    return run_id
+
+
+def coming_for(monkeypatch: pytest.MonkeyPatch, bot_id: int | None, run_id: int = 7) -> None:
+    """Run ``run_id``'s report question on its way to the chat of ``bot_id``, its item not open."""
+    monkeypatch.setattr(
+        agent_db,
+        "coming_question",
+        lambda run, _user: agent_db.ComingQuestion(bot_id) if run == run_id else None,
+    )
 
 
 class TestDeciding:
@@ -874,7 +1163,7 @@ class TestDeciding:
         monkeypatch.setattr(
             chat_bridge.engine_approvals,
             "answer",
-            lambda run_id, request_id, *, user_id, allow: answered.append(
+            lambda run_id, request_id, *, user_id, allow, note=None: answered.append(
                 (run_id, request_id, user_id, allow)
             ),
         )
@@ -886,7 +1175,163 @@ class TestDeciding:
         assert answered == [("engine-run", "req-1", USER, True)]
         assert chat_bridge.decide(link(), token, True, Messages()) == chat_bridge.ENDED
 
-    def test_a_request_answered_elsewhere_has_ended(
+    @pytest.mark.parametrize(
+        ("refused", "kept"),
+        [
+            (inbox.Refused("Your answers could not be read. Try again in a moment.", 503), True),
+            (inbox.Refused("Only the chat's own page can answer this.", 409), False),
+        ],
+    )
+    def test_a_refusal_says_why_and_a_passing_one_keeps_the_buttons(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch, refused: Any, kept: bool
+    ) -> None:
+        paired()
+
+        def answer_engine(*_args: Any, **_kwargs: Any) -> None:
+            raise refused
+
+        monkeypatch.setattr(chat_bridge.inbox, "answer_engine", answer_engine)
+        token = offered(ENGINE_ORDER)
+
+        said = chat_bridge.decide(link(), token, True, Messages())
+
+        assert said == refused.message
+        monkeypatch.setattr(chat_bridge.inbox, "answer_engine", lambda *_a, **_k: None)
+        again = chat_bridge.decide(link(), token, True, Messages())
+        assert again == (chat_bridge.APPROVED if kept else chat_bridge.ENDED)
+
+    def test_an_engines_code_is_never_approved_from_the_app(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paired()
+        answered: list[tuple[Any, ...]] = []
+        monkeypatch.setattr(
+            chat_bridge.engine_approvals,
+            "answer",
+            lambda run_id, request_id, *, user_id, allow, note=None: answered.append(
+                (request_id, allow)
+            ),
+        )
+        bridge.chunks = [data(ENGINE_CODE), DONE]
+        app = Messages()
+
+        chat_bridge.answer(account(), "Write me a close report", app)
+
+        ((text, token, can_approve),) = app.asked
+        assert text == chat_bridge.READ_CODE.format(
+            what=f"{chat_bridge.SAVES_CODE}: Close report.\n{NEW_CODE_ORDERS}"
+        )
+        assert not can_approve
+        assert chat_bridge.decide(link(), token, True, Messages()) == chat_bridge.ENDED
+        assert answered == []
+
+        assert chat_bridge.decide(link(), offered(ENGINE_CODE), False, Messages()) == (
+            chat_bridge.DENIED
+        )
+        assert answered == [("req-code", False)]
+
+    def test_an_engines_resume_is_shown_as_stored_and_can_be_approved(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paired()
+        answered: list[tuple[Any, ...]] = []
+        monkeypatch.setattr(
+            chat_bridge.engine_approvals,
+            "answer",
+            lambda run_id, request_id, *, user_id, allow, note=None: answered.append(
+                (request_id, allow)
+            ),
+        )
+        app = Messages()
+        kept(ENGINE_RESUME)
+
+        chat_bridge.offer(ENGINE_RESUME, chat_bridge.Turn(USER, 7, True), app)
+
+        ((text, token, can_approve),) = app.asked
+        assert text == chat_bridge.ASKS.format(
+            what="Resume routine #3: Desk\nKind: Code\nRuns: Weekdays at 09:20 IST\n"
+            "Its code places orders without asking you: Places orders is on."
+        )
+        assert can_approve
+        assert chat_bridge.decide(link(), token, True, Messages()) == chat_bridge.APPROVED
+        assert answered == [("req-resume", True)]
+
+    def test_an_engines_delete_shows_the_routine_and_its_bot_and_can_be_approved(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paired()
+        answered: list[tuple[Any, ...]] = []
+        monkeypatch.setattr(
+            chat_bridge.engine_approvals,
+            "answer",
+            lambda run_id, request_id, *, user_id, allow, note=None: answered.append(
+                (request_id, allow)
+            ),
+        )
+        app = Messages()
+        kept(ENGINE_DELETE)
+
+        chat_bridge.offer(ENGINE_DELETE, chat_bridge.Turn(USER, 7, True), app)
+
+        ((text, token, can_approve),) = app.asked
+        assert text == chat_bridge.ASKS.format(
+            what="Delete routine #5: NHPC quote\nBot: mossbot\nKind: AI\n"
+            "Runs: Weekdays at 09:20 IST\nTask: Quote NHPC\n" + chat_bridge.DELETE_GOES
+        )
+        assert can_approve
+        assert chat_bridge.decide(link(), token, True, Messages()) == chat_bridge.APPROVED
+        assert answered == [("req-delete", True)]
+
+    def test_an_engines_resume_of_a_routine_that_trades_alone_shows_its_ai_run_limit(
+        self, bridge: Any
+    ) -> None:
+        paired()
+        app = Messages()
+
+        chat_bridge.offer(ENGINE_AI_RESUME, chat_bridge.Turn(USER, 7, True), app)
+
+        ((text, _token, can_approve),) = app.asked
+        assert text == chat_bridge.ASKS.format(
+            what="Resume routine #4: Open\nKind: AI\nRuns: Weekdays at 09:20 IST\n"
+            "Task: Buy SBIN at the open\n"
+            "AI runs: at most 30 a day\n"
+            "It trades on its own: its orders go out without asking you."
+        )
+        assert can_approve
+
+    def test_an_engines_resume_with_a_task_too_long_to_show_is_approved_on_the_page(
+        self, bridge: Any
+    ) -> None:
+        paired()
+        long_task = {**ENGINE_AI_RESUME, "args": {**ENGINE_AI_RESUME["args"], "task": "x" * 2000}}
+        app = Messages()
+
+        chat_bridge.offer(long_task, chat_bridge.Turn(USER, 7, True), app)
+
+        ((text, _token, can_approve),) = app.asked
+        assert "too long to show here in full" in text and "x" * 2000 in text
+        assert not can_approve
+
+    def test_an_engines_request_of_a_tool_the_app_cannot_show_is_never_approved_here(
+        self, bridge: Any
+    ) -> None:
+        paired()
+        unknown = {
+            **ENGINE_CODE,
+            "request_id": "req-other",
+            "tool": "routine_delete_all",
+            "args": {"everything": True},
+            "summary": "Run routine_delete_all.",
+        }
+        app = Messages()
+
+        chat_bridge.offer(unknown, chat_bridge.Turn(USER, 7, True), app)
+
+        ((text, _token, can_approve),) = app.asked
+        assert text == chat_bridge.TOO_LONG.format(what="Run routine_delete_all.")
+        assert not can_approve
+
+    def test_a_request_answered_elsewhere_says_so(
         self, bridge: Any, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         paired()
@@ -897,7 +1342,7 @@ class TestDeciding:
         monkeypatch.setattr(chat_bridge.engine_approvals, "answer", already)
 
         assert chat_bridge.decide(link(), offered(ENGINE_ORDER), False, Messages()) == (
-            chat_bridge.ENDED
+            chat_bridge.engine_approvals.ALREADY_ANSWERED
         )
 
     def test_another_traders_press_takes_nothing(self, bridge: Any) -> None:
@@ -934,6 +1379,147 @@ class TestDeciding:
         said = chat_bridge.decide(link(), offered(PAUSED_ORDER), True, Messages())
 
         assert said == agent_routes.RUN_BEING_RESUMED
+
+
+SAVES = [
+    (
+        "save_python_strategy",
+        {"filename": "ema_cross", "description": "", "source": "print(1)\n", "hidden": []},
+        "Save the Python strategy ema_cross.",
+    ),
+    (
+        "save_openscript",
+        {"filename": "ema.oscript", "replace": True, "source": "plot(close)\n", "hidden": []},
+        "Replace the OpenScript study ema.oscript.",
+    ),
+    (
+        "save_flow",
+        {"name": "Funds (imported)", "workflow": '{"nodes": []}', "hidden": []},
+        "Save the flow: Funds (imported).",
+    ),
+]
+
+
+def saving(tool: str, args: dict[str, Any], *, engine: bool) -> dict[str, Any]:
+    """A save waiting for the trader, as an engine's request or an API turn's pause."""
+    if engine:
+        return {
+            **ENGINE_CODE,
+            "request_id": "req-save",
+            "tool": tool,
+            "args": args,
+            "summary": chat_bridge.engine_approvals.confirmation_summary(tool, args),
+        }
+    return {
+        **PAUSED_ORDER,
+        "requirements": [
+            {
+                "id": "req-save",
+                "tool_call_id": "call-save",
+                "tool_name": tool,
+                "args": args,
+                "missing": [],
+                "kind": "confirmation",
+            }
+        ],
+    }
+
+
+class TestSavesAreApprovedOnThePage:
+    @pytest.mark.parametrize("engine", [False, True], ids=["api", "engine"])
+    @pytest.mark.parametrize(("tool", "args", "summary"), SAVES, ids=[tool for tool, *_ in SAVES])
+    def test_a_save_is_never_approved_from_the_app_and_can_be_denied(
+        self,
+        bridge: Any,
+        monkeypatch: pytest.MonkeyPatch,
+        engine: bool,
+        tool: str,
+        args: dict[str, Any],
+        summary: str,
+    ) -> None:
+        paired()
+        answered: list[tuple[str, bool]] = []
+        monkeypatch.setattr(
+            chat_bridge.engine_approvals,
+            "answer",
+            lambda _run, request_id, *, user_id, allow, note=None: answered.append(
+                (request_id, allow)
+            ),
+        )
+        frame = saving(tool, args, engine=engine)
+        app = Messages()
+
+        chat_bridge.offer(frame, chat_bridge.Turn(USER, 7, True), app)
+
+        ((text, token, can_approve),) = app.asked
+        assert text == chat_bridge.READ_CODE.format(what=summary)
+        assert not can_approve
+        assert chat_bridge.decide(link(), token, True, Messages()) == chat_bridge.ENDED
+        assert answered == [] and bridge.resumed == []
+
+        assert chat_bridge.decide(link(), offered(frame), False, Messages()) == chat_bridge.DENIED
+        if engine:
+            assert answered == [("req-save", False)]
+        else:
+            ((_user, _chat, resume, _trading),) = bridge.resumed
+            assert resume.approved is False and resume.calls == (("call-save", tool),)
+
+    def test_an_api_turn_s_routine_code_is_approved_on_the_page_only(self, bridge: Any) -> None:
+        paired()
+        frame = {
+            **PAUSED_ORDER,
+            "requirements": [
+                {
+                    "id": "req-code",
+                    "tool_call_id": "call-code",
+                    "tool_name": "routine_code",
+                    "args": ENGINE_CODE["args"],
+                    "missing": [],
+                }
+            ],
+        }
+        app = Messages()
+
+        chat_bridge.offer(frame, chat_bridge.Turn(USER, 7, True), app)
+
+        ((text, _token, can_approve),) = app.asked
+        assert text == chat_bridge.READ_CODE.format(
+            what=f"{chat_bridge.SAVES_CODE}: Close report.\n{NEW_CODE_ORDERS}"
+        )
+        assert not can_approve
+
+    def test_an_api_turn_s_call_the_app_has_no_line_for_is_not_approved_here(
+        self, bridge: Any
+    ) -> None:
+        paired()
+        frame = {
+            **PAUSED_ORDER,
+            "requirements": [
+                {
+                    "id": "req-other",
+                    "tool_call_id": "call-other",
+                    "tool_name": "routine_delete_all",
+                    "args": {"everything": True},
+                    "missing": [],
+                }
+            ],
+        }
+        app = Messages()
+
+        chat_bridge.offer(frame, chat_bridge.Turn(USER, 7, True), app)
+
+        ((text, _token, can_approve),) = app.asked
+        assert text == chat_bridge.TOO_LONG.format(what="Run routine_delete_all.")
+        assert not can_approve
+
+    def test_an_api_turn_s_order_is_still_approved_from_the_app(self, bridge: Any) -> None:
+        paired()
+        app = Messages()
+
+        chat_bridge.offer(PAUSED_ORDER, chat_bridge.Turn(USER, 7, True), app)
+
+        ((_text, _token, can_approve),) = app.asked
+        assert can_approve
 
 
 class TestHeldCalls:
@@ -1105,14 +1691,14 @@ class TestTelegramMessages:
     def test_long_answers_are_cut_at_line_breaks(self) -> None:
         text = "\n".join(f"line {n} " + "x" * 90 for n in range(100))
 
-        cut = chat_bridge.pieces(text, telegram_chat.MESSAGE_CHARS)
+        cut = chat_markdown.pieces(text, telegram_chat.MESSAGE_CHARS)
 
         assert all(len(piece) <= telegram_chat.MESSAGE_CHARS for piece in cut)
         assert "\n".join(cut) == text
         assert all(piece.startswith("line ") for piece in cut)
 
     def test_a_line_longer_than_a_message_is_cut_anyway(self) -> None:
-        cut = chat_bridge.pieces("y" * 9000, telegram_chat.MESSAGE_CHARS)
+        cut = chat_markdown.pieces("y" * 9000, telegram_chat.MESSAGE_CHARS)
 
         assert [len(piece) for piece in cut] == [4000, 4000, 1000]
 
@@ -1129,7 +1715,7 @@ class TestTelegramMessages:
         assert posted == [
             (
                 "https://api.telegram.org/bot123:abc/sendMessage",
-                {"chat_id": "42", "text": "Hello *there*"},
+                {"chat_id": "42", "text": "Hello there"},
             ),
             (
                 "https://api.telegram.org/bot123:abc/sendChatAction",

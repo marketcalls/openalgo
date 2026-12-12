@@ -359,7 +359,10 @@ def placed(monkeypatch) -> list[dict[str, Any]]:
             return json.dumps({"ltp": 101.5})
 
     def tools(context, extras=(), *, approvals=False):
-        functions, gated = prepared_functions([StubOrders(context)], approvals=approvals)
+        from services.agent.tools.ask import AskToolkit
+
+        toolkits = [StubOrders(context), AskToolkit(context)]
+        functions, gated = prepared_functions(toolkits, approvals=approvals)
         return BridgeTools(functions, extras, gated)
 
     monkeypatch.setattr(bridge_host, "engine_tools", tools)
@@ -524,6 +527,28 @@ class TestGatedCalls:
         assert result["isError"] is True
         assert "missing quantity" in _text(result) and "trader was not asked" in _text(result)
         assert session.take_live_frames() == [] and approvals.pending() == []
+
+    def test_an_order_waiting_when_the_engine_asks_the_trader_is_declined_and_says_why(
+        self, mounted, placed, recorded
+    ):
+        session, client = mounted
+        order = _send(client, "place_order", ORDER)
+        frame = _opened(session)
+        questions = {"questions": [{"question": "Buy at the open?", "options": []}]}
+
+        asked = _result(client, _send(client, "ask_trader", questions), 10)
+
+        assert asked["isError"] is False
+        result = _result(client, order)
+        assert result["isError"] is True
+        assert _text(result).startswith("You asked the trader a question while this waited")
+        assert placed == [] and approvals.pending() == []
+        resolved = [
+            item for item in session.take_live_frames() if isinstance(item, EngineRequestResolved)
+        ]
+        assert [(item.request_id, item.source) for item in resolved] == [
+            (frame.request_id, "asked")
+        ]
 
     @pytest.mark.parametrize("source", ["turn_end", "disconnect"])
     def test_a_turn_ending_while_an_order_waits_denies_it(self, mounted, placed, recorded, source):

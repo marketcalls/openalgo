@@ -89,6 +89,12 @@ class FakeOAuthServer:
       ``refresh_error``.
     - ``before_token``: an Event the token endpoint waits for before answering.
     - ``offline_access``: the authorization server lists ``offline_access``.
+    - ``client_credentials``: list the client credentials grant and issue
+      access for it to a client with a secret.
+    - ``browser``: offer a browser sign-in (default True); False leaves the
+      authorize endpoint and PKCE out of the metadata.
+    - ``client_credentials_status``: refuse every client credentials request
+      with this status and ``invalid_client``.
     """
 
     def __init__(self, **knobs: Any) -> None:
@@ -117,11 +123,21 @@ class FakeOAuthServer:
         self.refresh_error: str = knobs.pop("refresh_error", "temporarily_unavailable")
         self.before_token: threading.Event | None = knobs.pop("before_token", None)
         self.offline_access: bool = knobs.pop("offline_access", True)
+        self.client_credentials: bool = knobs.pop("client_credentials", False)
+        self.browser: bool = knobs.pop("browser", True)
+        self.client_credentials_status: int | None = knobs.pop("client_credentials_status", None)
         if knobs:
             raise TypeError(f"unknown knobs: {sorted(knobs)}")
 
         self.requests: list[dict[str, Any]] = []
-        self.counts = {"register": 0, "token": 0, "refresh": 0, "revoke": 0, "tools": 0}
+        self.counts = {
+            "register": 0,
+            "token": 0,
+            "refresh": 0,
+            "revoke": 0,
+            "tools": 0,
+            "client_credentials": 0,
+        }
         self.client_auths: list[str] = []
         self.registrations: list[dict[str, Any]] = []
         self.last_authorize: dict[str, str] = {}
@@ -284,6 +300,12 @@ class FakeOAuthServer:
             document["client_id_metadata_document_supported"] = True
         if self.token_auth_methods is not None:
             document["token_endpoint_auth_methods_supported"] = self.token_auth_methods
+        if self.client_credentials:
+            grants = ["authorization_code", "refresh_token"] if self.browser else []
+            document["grant_types_supported"] = [*grants, "client_credentials"]
+        if not self.browser:
+            document.pop("authorization_endpoint")
+            document.pop("code_challenge_methods_supported")
         return document
 
     def _unauthorized(self, scheme: str = "Bearer") -> Reply:
@@ -482,5 +504,18 @@ class FakeOAuthServer:
                 else:
                     self._refresh.pop(answer.get("refresh_token", ""), None)
                     answer["refresh_token"] = sent
+            return _reply(200, answer)
+        if grant == "client_credentials" and self.client_credentials:
+            with self._lock:
+                self.counts["client_credentials"] += 1
+            if self.client_credentials_status is not None or not client.get("client_secret"):
+                return _reply(
+                    self.client_credentials_status or 401,
+                    {"error": "invalid_client", "error_description": "Unknown client."},
+                )
+            answer = self._issue(client["client_id"])
+            refresh = answer.pop("refresh_token", None)
+            with self._lock:
+                self._refresh.pop(refresh or "", None)
             return _reply(200, answer)
         return _reply(400, {"error": "unsupported_grant_type"})

@@ -56,19 +56,27 @@ import {
   withPendingEnded,
   withResolution,
 } from './engineRequests'
+import { mergeMedia, readMedia } from './media'
+import { type AgentQuestionSet, readQuestionSet } from './questions'
+import type { AgentReport } from './reports'
 import {
   type AgentChartCommand,
   type AgentFrame,
   type AgentStreamPath,
   type CompactionFrame,
-  type SteeredFrame,
   type NoticeFrame,
+  type SteeredFrame,
   streamAgentFrames,
   type UsageFrame,
 } from './stream'
-import { mergeMedia, readMedia } from './media'
-import { type AgentQuestionSet, readQuestionSet } from './questions'
-import { type AgentVizItem, OPENUI_VIZ, openUiMarkup, openUiSpec, vizItemFromFrame } from './viz'
+import {
+  type AgentVizItem,
+  OPENUI_VIZ,
+  openUiMarkup,
+  openUiSpec,
+  openUiView,
+  vizItemFromFrame,
+} from './viz'
 
 /** Fallback cadence where `requestAnimationFrame` is missing, in ms. */
 const FRAME_MS = 16
@@ -169,6 +177,8 @@ export interface AgentMessage {
   backup: AgentBackup | null
   /** What the model asked the trader with `ask_trader`, in the order it asked. */
   questions: AgentQuestionSet[]
+  /** Set on a routine's report: the message is what its run found, not the bot's own reply. */
+  report: AgentReport | null
   /** Who wrote a user message the trader did not type; null for the trader's own. */
   origin: MessageOrigin | null
   /** True while the turn is still streaming into this message. */
@@ -213,6 +223,7 @@ export function createAgentMessage(
     quickModel: null,
     backup: null,
     questions: [],
+    report: null,
     origin: null,
     streaming: false,
     runId: null,
@@ -553,11 +564,19 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           scheduleFlush()
           break
         case 'ui': {
-          // Deltas accumulate into the trailing OpenUI block, and anything
-          // else on the list closes it: a chart drawn between two render_ui
-          // calls means two blocks, not one with a chart wedged inside it.
           const open = draft.viz[draft.viz.length - 1]
-          if (open && open.kind === OPENUI_VIZ) {
+          if (frame.view) {
+            draft.viz = [
+              ...draft.viz,
+              {
+                kind: OPENUI_VIZ,
+                spec: openUiSpec(frame.delta, frame.view, undefined, frame.pages),
+                title: '',
+                source: '',
+                at: draft.content.length,
+              },
+            ]
+          } else if (open && open.kind === OPENUI_VIZ && !openUiView(open.spec)) {
             open.spec = openUiSpec(openUiMarkup(open.spec) + frame.delta)
           } else {
             draft.viz = [
@@ -594,6 +613,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
             started.ok = frame.ok
             started.result = frame.result
             started.duration = frame.duration
+            if (frame.loaded) started.loaded = true
           } else {
             draft.tools = [
               ...draft.tools,
@@ -603,6 +623,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
                 ok: frame.ok,
                 result: frame.result,
                 duration: frame.duration,
+                ...(frame.loaded ? { loaded: true } : {}),
               },
             ]
           }

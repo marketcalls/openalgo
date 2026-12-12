@@ -23,14 +23,14 @@ a new surface fails loudly instead of being listed in a prompt whose tools
 cannot read it.
 
 Voice is deliberately absent from both entries. Authoring a script or a workflow
-is a typing job, for the reason ``CHAT_ONLY`` gives in the tool registry.
+is a typing job, for the reason ``CHAT_SURFACES`` gives in the tool registry.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from services.agent.tools import SURFACE_CHART, SURFACE_CHAT
+from services.agent.tools import CHAT_SURFACES
 
 #: Folders, relative to the skill folder, that hold reference pages. Both
 #: spellings exist in this repository: the CI generators write ``reference/``
@@ -83,9 +83,7 @@ SKILLS: tuple[SkillSpec, ...] = (
     SkillSpec(
         name="openscript",
         folder=".claude/skills/openscript",
-        # Chat and the chart panel: a study is written beside the chart it
-        # plots on as often as on the conversation page.
-        surfaces=frozenset({SURFACE_CHAT, SURFACE_CHART}),
+        surfaces=CHAT_SURFACES,
         agent_notes=(
             "You cannot run validate.mjs, the importer or any node command, and nothing "
             "compiles here. Check every name against reference/library.md (a planned name "
@@ -102,8 +100,7 @@ SKILLS: tuple[SkillSpec, ...] = (
     SkillSpec(
         name="flow-builder",
         folder=".claude/skills/flow-builder",
-        # Chat only, matching the Flow toolkit it hands off to.
-        surfaces=frozenset({SURFACE_CHAT}),
+        surfaces=CHAT_SURFACES,
         agent_notes=(
             "You cannot run validate.py, curl or SQL. Validate with validate_flow instead "
             "of validate.py, and save with save_flow instead of the import route; it "

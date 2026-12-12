@@ -220,6 +220,10 @@ class ToolEnd(Frame):
         ok: False when the call raised or returned an error.
         result: The tool's return value, already JSON-safe and length-capped.
         duration: Wall-clock seconds the call took, or None when not measured.
+        loaded: The call was made before the model had the tool's schema, so
+            nothing ran and the result is that schema
+            (:func:`~services.agent.engines.bridge_tools.details_answer`). The
+            chat shows it as a neutral step, not a failure; ``ok`` stays False.
     """
 
     FRAME_TYPE: ClassVar[str] = "tool_end"
@@ -229,6 +233,7 @@ class ToolEnd(Frame):
     ok: bool
     result: Any = None
     duration: float | None = None
+    loaded: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -246,18 +251,25 @@ class Reasoning(Frame):
 
 @dataclass(frozen=True, slots=True)
 class Ui(Frame):
-    """One chunk of OpenUI Lang markup emitted by the `render_ui` tool.
-
-    The client feeds the **whole accumulated string** to the renderer on every
-    frame, not just this delta; the renderer diffs internally.
+    """One view `render_ui` drew: a whole OpenUI Lang program.
 
     Attributes:
-        delta: The new characters only.
+        delta: The whole program.
+        view: The view's id, unique within its answer. The client keeps each
+            view as its own block and saves the view's picked values under it.
+        pages: The web pages the view's ``WebSources`` cite, each address
+            exactly as the markup writes it, in order and without repeats,
+            after ``render_ui`` checked every one against this turn's web
+            steps. Empty when the view cites none. Security invariant: the
+            browser lists and opens only these addresses, whatever else the
+            markup builds at runtime.
     """
 
     FRAME_TYPE: ClassVar[str] = "ui"
 
     delta: str
+    view: str = ""
+    pages: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -296,6 +308,11 @@ class Viz(Frame):
       once a turn per connector by `services/agent/tools/mcp.py`. Its `spec`
       is `{key, title, state, page}`: `state` is `needs_sign_in` or `expired`,
       and `page` is the connector's page in Agent settings.
+    * `setting_off` is not a chart either: it names a switch of the trader's
+      that keeps what they asked for off, sent by `show_setting`
+      (`services/agent/switches.py`). Its `spec` is
+      `{switch, ability, name, where, path}`, and `path` is the page the
+      switch is on, which the card's button opens. It changes no setting.
 
     Attributes:
         kind: Which renderer draws this. See above.
@@ -316,16 +333,18 @@ class Viz(Frame):
 
 @dataclass(frozen=True, slots=True)
 class Media(Frame):
-    """Images, videos or audio a connector's answer carried, kept on this server.
+    """Images, videos or audio from a connector's answer, kept on this server.
 
-    Sent right after the :class:`ToolEnd` of the call that produced them. Each
+    Sent right after the :class:`ToolEnd` of the call that showed them: the
+    connector call whose answer marked them as media, or the bot's
+    ``show_media`` call that chose an address a connector answered with. Each
     item's ``url`` is a path on this server (``/agent/api/media/...``), never
     the media's own host, so the browser asks nobody else for anything. The
-    items come from the connector's answer only, never from the model's reply
-    (``services/agent/media_found.py``).
+    items come from a connector's answer only, never from the model's reply
+    (``services/agent/tools/mcp_media.py``).
 
     Attributes:
-        tool_id: The call whose answer carried them. Set by :func:`for_call`.
+        tool_id: The call that showed them. Set by :func:`for_call`.
         items: One ``MediaItem.as_dict()`` each: ``id``, ``kind``, ``mime``,
             ``alt``, ``state`` (``ready`` or ``too_large``), ``url`` and
             ``bytes``, plus ``limit_bytes`` when too large.
@@ -385,11 +404,14 @@ class EngineRequest(Frame):
     Attributes:
         run_id: The engine turn.
         request_id: What the answer names.
-        kind: ``order`` or ``connector``.
-        tool: The bare tool name, ``place_order`` or ``request_mcp_action``.
-        server: The connector key for ``connector``, None for ``order``.
-        args: The arguments as the card shows them: redacted for an order, and
-            for a connector exactly as they would be sent.
+        kind: ``order``, ``connector`` or ``confirmation``.
+        tool: The bare tool name, such as ``place_order``,
+            ``request_mcp_action`` or ``routine_code``.
+        server: The connector key for ``connector``, None otherwise.
+        args: The arguments as the card shows them: redacted for an order, for
+            a connector exactly as they would be sent, and for a confirmation
+            as an API turn's confirm card shows them (a routine's whole code,
+            or the routine as stored).
         summary: One plain sentence saying what approving does.
         missing: Arguments the call lacks; Approve stays disabled while any is named.
         expires_at: Epoch seconds after which the request is denied.

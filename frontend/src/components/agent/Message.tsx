@@ -57,25 +57,36 @@
 import { ChevronRight, Clock, Eye, type LucideIcon, Repeat2 } from 'lucide-react'
 import { type ComponentProps, Fragment, memo, useCallback, useMemo, useState } from 'react'
 import Markdown, { type Components, type ExtraProps } from 'react-markdown'
+import { Link } from 'react-router'
 import remarkGfm from 'remark-gfm'
 import type { ConfirmRequirement, MessageOrigin } from '@/api/agent'
 import { isMcpActionRequirement } from '@/api/agentMcp'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import type { AgentEngineRequest } from '@/lib/agent/engineRequests'
+import { istTime } from '@/lib/agent/istTime'
 import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
 import { turnMedia } from '@/lib/agent/media'
-import { openingParts } from '@/lib/agent/openings'
+import { CODE_OUTPUT, openingParts } from '@/lib/agent/openings'
+import type { AgentReport } from '@/lib/agent/reports'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { cn } from '@/lib/utils'
-import { MissingDetails, RequestedCall } from './ApprovalParts'
+import {
+  AnswerCell,
+  AnswerHeaderCell,
+  AnswerLinks,
+  AnswerTable,
+  AnswerTableBody,
+  AnswerTableHead,
+  AnswerTableRow,
+} from './AnswerTable'
+import { MissingDetails, ParkedCall } from './ApprovalParts'
 import { AttachmentChip } from './AttachmentChip'
 import { BotAvatar } from './BotAvatar'
 import { CodeArtifact } from './CodeArtifact'
 import { CompactionDivider, EngineCompactionNote } from './CompactionNote'
 import { EngineRequestCard } from './EngineRequestCard'
-import { McpActionRequest } from './McpActionRequest'
 import { MediaItems } from './MediaItems'
 import { MessageActions } from './MessageActions'
 import { MessageEditor } from './MessageEditor'
@@ -130,11 +141,12 @@ const MARKDOWN_COMPONENTS: Components = {
       {children}
     </a>
   ),
-  table: ({ children }) => (
-    <div className="my-3 overflow-x-auto rounded-md border border-border">
-      <table className="w-full text-xs">{children}</table>
-    </div>
-  ),
+  table: AnswerTable,
+  thead: AnswerTableHead,
+  tbody: AnswerTableBody,
+  tr: AnswerTableRow,
+  th: AnswerHeaderCell,
+  td: AnswerCell,
 }
 
 const PROSE_CLASSES = cn(
@@ -150,10 +162,7 @@ const PROSE_CLASSES = cn(
   '[&_h4]:mt-4 [&_h4]:mb-2 [&_h4]:text-sm [&_h4]:font-semibold',
   '[&_strong]:font-semibold [&_em]:italic',
   '[&_blockquote]:my-3 [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground',
-  '[&_hr]:my-4 [&_hr]:border-border',
-  '[&_th]:border-b [&_th]:border-border [&_th]:bg-muted/50 [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_th]:font-medium',
-  '[&_td]:border-b [&_td]:border-border [&_td]:px-2 [&_td]:py-1',
-  '[&_tr:last-child_td]:border-b-0'
+  '[&_hr]:my-4 [&_hr]:border-border'
 )
 
 /**
@@ -164,9 +173,11 @@ const Prose = memo(function Prose({ text }: { text: string }) {
   if (!text) return null
   return (
     <div className={PROSE_CLASSES}>
-      <Markdown remarkPlugins={[remarkGfm]} skipHtml components={MARKDOWN_COMPONENTS}>
-        {text}
-      </Markdown>
+      <AnswerLinks text={text}>
+        <Markdown remarkPlugins={[remarkGfm]} skipHtml components={MARKDOWN_COMPONENTS}>
+          {text}
+        </Markdown>
+      </AnswerLinks>
     </div>
   )
 })
@@ -438,20 +449,15 @@ function PendingConfirm({
         This turn is waiting for your approval.
       </p>
       <ul className="space-y-1">
-        {pending.requirements.map((requirement: ConfirmRequirement) =>
-          isMcpActionRequirement(requirement) ? (
-            <McpActionRequest
-              key={requirement.id || requirement.tool_call_id}
-              args={requirement.args ?? {}}
-            />
-          ) : (
-            <RequestedCall
-              key={requirement.id || requirement.tool_call_id}
-              tool={requirement.tool_name}
-              args={requirement.args ?? {}}
-            />
-          )
-        )}
+        {pending.requirements.map((requirement: ConfirmRequirement) => (
+          <ParkedCall
+            key={requirement.id || requirement.tool_call_id}
+            tool={requirement.tool_name}
+            args={requirement.args ?? {}}
+            missing={requirement.missing ?? []}
+            connector={isMcpActionRequirement(requirement)}
+          />
+        ))}
       </ul>
       <MissingDetails missing={missing} />
       <div className="flex gap-2">
@@ -463,6 +469,33 @@ function PendingConfirm({
         </Button>
       </div>
     </div>
+  )
+}
+
+/** Which routine a report came from and when its run finished, with a link to the run. */
+function ReportCaption({ report }: { report: AgentReport | null }) {
+  if (!report) return null
+  return (
+    <p
+      className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground"
+      data-testid="report-caption"
+    >
+      <span className="font-medium text-foreground">{report.routine}</span>
+      {report.at ? <span>{istTime(report.at)}</span> : null}
+      {report.runChat !== null ? (
+        <Link
+          to={`/agent/c/${report.runChat}`}
+          className="underline underline-offset-4"
+          aria-label={
+            report.at
+              ? `See run of ${report.routine}, ${istTime(report.at)}`
+              : `See run of ${report.routine}`
+          }
+        >
+          See run
+        </Link>
+      ) : null}
+    </p>
   )
 }
 
@@ -540,7 +573,8 @@ export const Message = memo(function Message({
 
   if (message.role === 'user' && message.origin) {
     const Icon = OPENING_ICONS[message.origin]
-    const { line, detail } = openingParts(message.origin, message.content)
+    const { line, detail, source } = openingParts(message.origin, message.content)
+    const printed = source === CODE_OUTPUT
     return (
       <div
         className={cn('px-4 text-xs text-muted-foreground', className)}
@@ -551,8 +585,10 @@ export const Message = memo(function Message({
           <span className="min-w-0 break-words">{line}</span>
         </div>
         {detail ? (
-          <details className="mx-auto mt-1 max-w-[85%]">
-            <summary className="cursor-pointer text-center">What started it</summary>
+          <details className="mx-auto mt-1 max-w-[85%]" open={printed}>
+            <summary className="cursor-pointer text-center">
+              {printed ? 'What its code printed' : 'What started it'}
+            </summary>
             <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted/60 p-2 font-mono text-[11px]">
               {detail}
             </pre>
@@ -625,6 +661,7 @@ export const Message = memo(function Message({
 
   return (
     <div className={cn('group space-y-3', className)} data-message-id={message.id}>
+      <ReportCaption report={message.report} />
       {message.compaction?.by === 'engine' && <EngineCompactionNote />}
       {message.reasoning && <Reasoning text={message.reasoning} />}
       {message.tools.length > 0 && <ToolTimeline tools={message.tools} live={message.streaming} />}

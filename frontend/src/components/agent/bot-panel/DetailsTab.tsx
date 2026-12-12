@@ -12,6 +12,7 @@ import {
   SquarePen,
   Wrench,
 } from 'lucide-react'
+import { useNavigate } from 'react-router'
 import {
   type AgentSurface,
   agentQueryKeys,
@@ -28,11 +29,13 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { automationsPath } from '@/lib/agent/automations'
 import type { PanelPage } from '@/lib/agent/panelPages'
 import { formatRelative } from '@/lib/agent/relativeTime'
 import { useRoutinesOn } from '@/lib/agent/routines'
 import { cn } from '@/lib/utils'
 import { ModelPicker } from '../ModelPicker'
+import { TradingTag } from '../TradingTag'
 import { NavRow, PANEL_ACTION, ROW, RowIcon, SectionLabel, SwitchRow } from './rows'
 
 const SHOWN_CHATS = 5
@@ -89,7 +92,7 @@ export function DetailsTab({
           onClick={() => onOpen('instructions')}
         />
       ) : null}
-      <RoutinesRow botId={bot?.id ?? null} onOpen={() => onOpen('routines')} />
+      <AutomationsRow botId={bot?.id ?? null} />
 
       {bot ? (
         <>
@@ -140,16 +143,18 @@ export function DetailsTab({
   )
 }
 
-function RoutinesRow({ botId, onOpen }: { botId: number | null; onOpen: () => void }) {
-  const on = useRoutinesOn(botId ?? 'builtin')
+function AutomationsRow({ botId }: { botId: number | null }) {
+  const bot = botId ?? 'builtin'
+  const on = useRoutinesOn(bot)
+  const navigate = useNavigate()
   return (
     <NavRow
       flat
       icon={Repeat2}
-      title="Routines"
-      hint="Tasks it does on a schedule"
+      title="Automations"
+      hint="Tasks it does on a schedule or when called"
       value={on === null ? undefined : on > 0 ? `${on} on` : 'None'}
-      onClick={onOpen}
+      onClick={() => navigate(automationsPath(bot))}
     />
   )
 }
@@ -285,6 +290,7 @@ function Conversations({ botId, surface, activeId, onSelect, onNewChat }: Conver
                 <span className="min-w-0 flex-1 truncate text-[14px]">
                   {chat.title || 'New chat'}
                 </span>
+                <TradingTag conversation={chat} />
                 <span className="shrink-0 text-[12px] text-muted-foreground">
                   {formatRelative(chat.updated_at)}
                 </span>

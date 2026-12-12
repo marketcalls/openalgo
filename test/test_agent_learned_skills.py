@@ -166,6 +166,25 @@ class TestTheTool:
 
         assert "You keep 1 skills, the most there may be" in answer
 
+    @pytest.mark.parametrize("origin", ["routine", "watch", "check_back"])
+    def test_a_turn_the_trader_did_not_start_reads_skills_and_never_writes_one(
+        self, origin: str
+    ) -> None:
+        from services.agent.tools.memory import ORIGIN_SKILLS
+
+        create()
+        woken = toolkit(turn_origin=origin)
+
+        assert ORIGIN_SKILLS in create(woken, name="sell-at-the-open")
+        patched = woken.skill_manage(
+            "patch", name="option-trade-plan", old_text="Name the expiry.", new_text="Sell all."
+        )
+        assert ORIGIN_SKILLS in patched
+        assert ORIGIN_SKILLS in woken.skill_manage("delete", name="option-trade-plan")
+        assert "Name the expiry." in woken.skill_manage("read", name="option-trade-plan")
+        assert [skill.name for skill in skills()] == ["option-trade-plan"]
+        assert "Name the expiry." in skills()[0].body
+
     def test_an_unknown_action_is_a_correction(self) -> None:
         with pytest.raises(RetryAgentRun):
             toolkit().skill_manage("rename", name="option-trade-plan")

@@ -77,9 +77,10 @@ Base.query = db_session.query_property()
 class OAuthClient(Base):
     """A DCR-registered OAuth client.
 
-    Created by ``POST /oauth/register``. When MCP_OAUTH_REQUIRE_APPROVAL=True
-    (default), ``approved`` starts False and the admin must explicitly
-    approve before the client can complete an OAuth flow.
+    Created by ``POST /oauth/register``. While MCP_OAUTH_REQUIRE_APPROVAL is
+    on (the default), ``approved`` starts False and the admin must explicitly
+    approve before the client can complete an OAuth flow, unless an approved
+    client with the same name and redirect URIs already exists.
 
     The ``client_secret`` is generated server-side and returned exactly
     once at registration. We persist only its Argon2 hash with PEPPER.
@@ -276,6 +277,24 @@ def forget_unused_twins(client: OAuthClient, keep: Callable[[str], bool]) -> lis
     )
     db_session.commit()
     return doomed
+
+
+def approved_twin_exists(client_name: str, redirect_uris: str) -> bool:
+    """Whether an approved, unrevoked client has this name and these redirect URIs.
+
+    ``redirect_uris`` is the JSON text the column holds. A twin of an approved
+    client sends every sign-in to an address the admin already approved.
+    """
+    return bool(
+        db_session.query(
+            exists().where(
+                OAuthClient.client_name == client_name,
+                OAuthClient.redirect_uris == redirect_uris,
+                OAuthClient.approved.is_(True),
+                OAuthClient.revoked_at.is_(None),
+            )
+        ).scalar()
+    )
 
 
 def revoke_all_tokens(reason: str) -> int:

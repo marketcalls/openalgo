@@ -10,6 +10,14 @@ A custom connector the trader saved without a header that signs in (such as
 on every request to that connector, renewed shortly before they expire and
 once when the server refuses one.
 
+The app OpenAlgo signs in as is one it registers, the trader's own OAuth
+client, or OpenAlgo's published client ID metadata document
+(``draft-ietf-oauth-client-id-metadata-document``), served at
+:data:`CLIENT_DOCUMENT_PATH` when OpenAlgo is at a public https address.
+Auto-connect needs no sign-in at all: OpenAlgo gets its own access with a
+client ID and secret the trader created at the service (RFC 6749 section
+4.4), and gets it again the same way when it expires.
+
 Security invariants
 -------------------
 
@@ -47,6 +55,7 @@ from services.agent.mcp import oauth_discovery, oauth_http, oauth_store
 from services.agent.mcp.oauth_discovery import AuthMetadata
 from services.agent.mcp.oauth_http import NoAnswer, NotSent
 from services.agent.mcp.oauth_store import (
+    CLIENT_CREDENTIALS,
     NEEDS_SIGN_IN,
     SIGNED_IN,
     Record,
@@ -62,6 +71,8 @@ logger = get_logger(__name__)
 __all__ = [
     "CALLBACK_PATH",
     "CHECK_PATH",
+    "CLIENT_DOCUMENT_PATH",
+    "ClientAccess",
     "STATE_EXPIRED",
     "STATE_NEEDS_SIGN_IN",
     "STATE_NONE",
@@ -78,17 +89,23 @@ __all__ = [
     "callback",
     "callback_origin",
     "cancel",
+    "client_document",
+    "client_document_url",
     "confirm",
     "discover",
+    "fetch_client_access",
     "forget",
     "needs_sign_in_after",
     "on_hub",
     "own_client",
     "pending",
+    "reconnect_client",
     "renewed_token_refused",
     "replace_client",
     "require_sign_in",
     "reset",
+    "reuses_client_document",
+    "save_client_access",
     "sign_in_phase",
     "sign_out",
     "start",
@@ -100,6 +117,8 @@ CALLBACK_PATH = "/agent/mcp/oauth/callback"
 #: Where the browser is sent from the callback, with nothing in its address
 #: but the sign-in's id, to confirm before the code is spent.
 CHECK_PATH = "/agent/mcp/oauth/check"
+#: OpenAlgo's client ID metadata document; its full address is the client ID.
+CLIENT_DOCUMENT_PATH = "/agent/mcp/oauth/client.json"
 
 #: The connector's sign-in as the settings page shows it.
 STATE_NONE = "none"
@@ -144,10 +163,30 @@ NO_REGISTRATION = (
     "created at the service, or add its token as a header instead."
 )
 NO_REGISTRATION_CIMD = (
-    "This server signs in apps by a published app ID (a client ID metadata document), which "
-    "OpenAlgo does not support yet."
+    "This server signs in apps by a published client ID. Choose OpenAlgo's client (CIMD), which "
+    "needs OpenAlgo at a public https address, or your own OAuth client."
+)
+NO_CLIENT_DOCUMENT = (
+    "This server does not sign in apps by a published client ID. Choose automatic registration "
+    "or your own OAuth client."
+)
+NOT_BROWSER = (
+    "This server does not offer a browser sign-in. Choose Auto-connect with a client ID and "
+    "secret you created at the service."
+)
+NOT_OAUTH_AUTO = (
+    "This server did not say where OpenAlgo gets access with a client ID and secret. Add its "
+    "token as a header instead."
+)
+NEEDS_SECRET = "Enter the client ID and the client secret you created at the service."
+NO_SAVED_CLIENT = (
+    "Set up Auto-connect again with the client ID and secret you created at the service."
 )
 UNREACHABLE_START = "Could not reach the sign-in server. Try again."
+SIGN_IN_CHANGED = (
+    "The sign-in was changed while this reconnect waited for the server, so the change was "
+    "kept. Reconnect again if you still need to."
+)
 FLOW_GONE = "This sign-in is no longer available in this browser. Start again."
 INVALID_CALLBACK = "Invalid sign-in callback. Return to OpenAlgo and try again."
 INVALID_OR_EXPIRED = "Invalid or expired sign-in. Return to OpenAlgo and try again."
@@ -191,6 +230,7 @@ class _Client:
     secret: str | None = field(default=None, repr=False)
     registered: bool = False
     own: bool = False
+    metadata_document: bool = False
 
 
 @dataclass(frozen=True)
@@ -264,7 +304,9 @@ def _same_issuer(a: str | None, b: str | None) -> bool:
     return bool(a) and bool(b) and str(a).rstrip("/") == str(b).rstrip("/")
 
 
-def _refuse_moved_client(saved: _SavedClient, meta: AuthMetadata) -> None:
+def _refuse_moved_client(
+    saved: _SavedClient, meta: AuthMetadata, *, then: str = "sign in again"
+) -> None:
     """Security invariant: a saved client's secret goes only to the service it was created at."""
     if _same_issuer(saved.issuer, meta.issuer):
         return
@@ -273,11 +315,11 @@ def _refuse_moved_client(saved: _SavedClient, meta: AuthMetadata) -> None:
         raise SignInError(
             f"Your OAuth client was created at {_host_of(saved.issuer)}, but this connector now "
             f"signs in at {now}. Enter your OAuth client for {now} on its Configuration tab, then "
-            "sign in again."
+            f"{then}."
         )
     raise SignInError(
         f"This connector signs in at {now}. Enter your OAuth client again on its Configuration "
-        "tab, then sign in again."
+        f"tab, then {then}."
     )
 
 
@@ -438,7 +480,14 @@ def _resource(issuer: str | None, resource: str) -> dict[str, str]:
     return {} if oauth_discovery.is_microsoft_identity_issuer(issuer) else {"resource": resource}
 
 
-def _tokens_from(body: Mapping[str, Any], previous: Tokens | None = None) -> Tokens | None:
+def _tokens_from(
+    body: Mapping[str, Any], previous: Tokens | None = None, *, requested: str | None = None
+) -> Tokens | None:
+    """The tokens in a token reply, or None when it holds no usable access token.
+
+    A reply without ``scope`` granted the scope ``requested``, or on a refresh
+    the scope held before (RFC 6749 sections 5.1 and 6).
+    """
     access = body.get("access_token")
     if not isinstance(access, str) or not _TOKEN_CHARS.fullmatch(access):
         return None
@@ -450,12 +499,9 @@ def _tokens_from(body: Mapping[str, Any], previous: Tokens | None = None) -> Tok
     if isinstance(expires_in, (int, float)) and not isinstance(expires_in, bool) and expires_in > 0:
         expires_at = _now() + float(expires_in)
     scope = body.get("scope")
-    return Tokens(
-        access=access,
-        refresh=refresh,
-        expires_at=expires_at,
-        scope=scope if isinstance(scope, str) and len(scope) <= 4096 else None,
-    )
+    if not isinstance(scope, str) or len(scope) > 4096:
+        scope = requested if requested is not None else (previous.scope if previous else None)
+    return Tokens(access=access, refresh=refresh, expires_at=expires_at, scope=scope)
 
 
 def _revoke(
@@ -593,6 +639,7 @@ def start(
     origin: str,
     client: OwnClient | None = None,
     title: str = "",
+    client_document: str | None = None,
 ) -> dict[str, Any]:
     """Start signing connector ``key`` in, for the browser session ``owner``.
 
@@ -601,9 +648,13 @@ def start(
         url: Its saved address.
         owner: The browser session's sign-in owner token.
         origin: Where the browser comes back, from :func:`callback_origin`.
-        client: The trader's own OAuth client. Without one, the own client
-            saved for this connector is used again, else OpenAlgo registers.
+        client: The trader's own OAuth client. Without one or
+            ``client_document``, the own client saved for this connector is
+            used again, else OpenAlgo registers.
         title: The connector's name, for the page that confirms the sign-in.
+        client_document: OpenAlgo's client ID metadata document address
+            (:func:`client_document_url`), to sign in as that client. Its
+            redirect address must be ``origin``'s callback.
 
     Returns:
         The flow's status: ``{flow_id, state, authorization_url, expires_at, message}``.
@@ -626,13 +677,25 @@ def start(
         _starting[key] = starting
         if current is not None:
             _finish_locked(current, CANCELLED, "Sign-in cancelled.")
-    saved = None if client is not None else _saved_own_client(key, url)
+    saved = None if client is not None or client_document else _saved_own_client(key, url)
     try:
-        return _begin(key, url, starting, origin, client, saved, title or key)
+        return _begin(key, url, starting, origin, client, saved, client_document, title or key)
     finally:
         with _lock:
             if _starting.get(key) is starting:
                 del _starting[key]
+
+
+def _client_for(
+    meta: AuthMetadata, own: OwnClient | None, client_document: str | None, redirect_uri: str
+) -> _Client:
+    if own is not None:
+        return _own(own, meta)
+    if client_document:
+        if not meta.client_id_metadata_document:
+            raise SignInError(NO_CLIENT_DOCUMENT)
+        return _Client(id=client_document, metadata_document=True)
+    return _register(meta, redirect_uri)
 
 
 def _begin(
@@ -642,16 +705,19 @@ def _begin(
     origin: str,
     given: OwnClient | None,
     saved: _SavedClient | None,
+    client_document: str | None,
     title: str,
 ) -> dict[str, Any]:
     meta = oauth_discovery.discover(url, _challenge(url))
     if meta is None:
         raise SignInError(NOT_OAUTH)
+    if not meta.browser:
+        raise SignInError(NOT_BROWSER)
     if saved is not None:
         _refuse_moved_client(saved, meta)
     own = given if given is not None else (saved.client if saved is not None else None)
     redirect_uri = f"{origin}{CALLBACK_PATH}"
-    client = _own(own, meta) if own is not None else _register(meta, redirect_uri)
+    client = _client_for(meta, own, client_document, redirect_uri)
     state = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(32)
     params = [
@@ -914,6 +980,11 @@ def _accept(flow: _Flow, args: Mapping[str, Sequence[str]]) -> str | None:
     if discarded:
         raise SignInError("This sign-in was cancelled. Start again.")
     logger.info("MCP sign-in for %s %s", flow.key, "failed" if failure else "succeeded")
+    if not failure:
+        from services.agent import inbox
+        from services.agent.tools.mcp import connector_page
+
+        inbox.connector_signed_in(connector_page(flow.key))
     return failure
 
 
@@ -937,7 +1008,8 @@ def _complete(flow: _Flow, args: Mapping[str, Sequence[str]]) -> tuple[str | Non
         )
     except (NotSent, NoAnswer):
         return "Could not reach the sign-in server. Start again.", False
-    tokens = _tokens_from(answer.body) if answer.ok else None
+    requested = " ".join(flow.meta.scopes) or None
+    tokens = _tokens_from(answer.body, requested=requested) if answer.ok else None
     if tokens is None:
         return "The server did not accept this sign-in. Start again.", False
     record = Record(
@@ -948,6 +1020,7 @@ def _complete(flow: _Flow, args: Mapping[str, Sequence[str]]) -> tuple[str | Non
         client_secret=flow.client.secret if flow.client.registered or flow.client.own else None,
         token_auth=None if flow.client.method == _NONE else flow.client.method,
         own_client=flow.client.own,
+        metadata_document=flow.client.metadata_document,
         redirect_uri=flow.redirect_uri,
         token_endpoint=flow.meta.token_endpoint,
         revocation_endpoint=flow.meta.revocation_endpoint,
@@ -1024,6 +1097,7 @@ def require_sign_in(
     url: str,
     client: OwnClient | None = None,
     *,
+    client_document: bool = False,
     issuer: str | None = None,
     token_endpoint: str | None = None,
 ) -> None:
@@ -1033,6 +1107,7 @@ def require_sign_in(
         key: The connector key.
         url: Its saved address.
         client: The trader's own OAuth client, kept for the sign-in.
+        client_document: Sign in as OpenAlgo's published client.
         issuer: The authorization server ``client`` was created at, as
             discovery named it now; a sign-in uses the client only there.
         token_endpoint: That server's token endpoint.
@@ -1041,10 +1116,11 @@ def require_sign_in(
         StoreUnavailable: Nothing was saved.
         LockBusy: The sign-in is being saved and did not finish in time.
     """
+    chosen = client is not None or client_document
     with _write_locks.hold(key, timeout=LOCK_WAIT_S):
         current = oauth_store.load(key, url)
         if (
-            client is None
+            not chosen
             and current is not None
             and (current.state == NEEDS_SIGN_IN or current.tokens is not None)
         ):
@@ -1060,6 +1136,18 @@ def require_sign_in(
                 own_client=True,
                 issuer=issuer,
                 token_endpoint=token_endpoint,
+                metadata_document=False,
+                grant=None,
+            )
+        elif client_document:
+            record = replace(
+                record,
+                client_id=None,
+                client_secret=None,
+                token_auth=None,
+                own_client=False,
+                metadata_document=True,
+                grant=None,
             )
         oauth_store.put(key, record)
     logger.info("MCP connector %s needs a sign-in", key)
@@ -1081,8 +1169,9 @@ def discover(url: str, challenge: str | None) -> AuthMetadata | None:
 def sign_out(key: str, url: str) -> None:
     """Forget connector ``key``'s tokens, and revoke them where the server offers that.
 
-    The connector is left needing a sign-in. The trader's own OAuth client is
-    kept for the next sign-in; a client OpenAlgo registered is not.
+    The connector is left needing a sign-in. The trader's own OAuth client, or
+    the choice of OpenAlgo's published client, is kept for the next sign-in; a
+    client OpenAlgo registered is not.
 
     Raises:
         StoreUnavailable: Nothing was changed.
@@ -1097,6 +1186,7 @@ def replace_client(
     url: str,
     client: OwnClient | None,
     *,
+    client_document: bool = False,
     issuer: str | None,
     token_endpoint: str | None,
 ) -> None:
@@ -1111,6 +1201,8 @@ def replace_client(
         url: Its saved address.
         client: The trader's new OAuth client, or None for OpenAlgo to
             register itself at the next sign-in.
+        client_document: Without ``client``, sign in as OpenAlgo's published
+            client instead of registering.
         issuer: The authorization server ``client`` was created at, as
             discovery named it now.
         token_endpoint: That server's token endpoint.
@@ -1129,23 +1221,28 @@ def replace_client(
             issuer=issuer,
             token_endpoint=token_endpoint,
         )
+    elif client_document:
+        after = replace(after, metadata_document=True)
     _end_sign_in(key, url, lambda _held: after)
     logger.info("MCP connector %s has a new OAuth client", key)
 
 
 def _kept_for_next_sign_in(url: str, held: Record | None) -> Record:
-    """A sign-in still to make, with the trader's own client from ``held`` when it had one."""
+    """A sign-in still to make, keeping the trader's own client or OpenAlgo's published one."""
     kept = Record(url, NEEDS_SIGN_IN)
-    if held is None or not held.own_client:
-        return kept
-    return replace(
-        kept,
-        client_id=held.client_id,
-        client_secret=held.client_secret,
-        own_client=True,
-        issuer=held.issuer,
-        token_endpoint=held.token_endpoint,
-    )
+    if held is not None and held.own_client:
+        return replace(
+            kept,
+            client_id=held.client_id,
+            client_secret=held.client_secret,
+            own_client=True,
+            grant=held.grant,
+            issuer=held.issuer,
+            token_endpoint=held.token_endpoint,
+        )
+    if held is not None and held.metadata_document:
+        return replace(kept, metadata_document=True)
+    return kept
 
 
 def _end_sign_in(key: str, url: str, after: Callable[[Record | None], Record]) -> None:
@@ -1217,6 +1314,8 @@ def _refresh(key: str, record: Record, forced: bool) -> tuple[str | None, str | 
         return None, None
     still_valid = not forced and tokens.expires_at is not None and tokens.expires_at > _now()
     kept = tokens.access if still_valid else None
+    if record.grant == CLIENT_CREDENTIALS:
+        return _fetch_again(key, record, kept)
     client = _record_client(record)
     if not tokens.refresh or not record.token_endpoint or client is None:
         return _without_refresh(key, record, kept)
@@ -1252,6 +1351,31 @@ def _refresh(key: str, record: Record, forced: bool) -> tuple[str | None, str | 
         if not _current_is(key, record):
             return None, None
         return _settle_refresh_locked(key, record, sent, kept, answer)
+
+
+def _fetch_again(key: str, record: Record, kept: str | None) -> tuple[str | None, str | None]:
+    """Get new access with the saved client ID and secret; there is no refresh token to spend."""
+    client = _record_client(record)
+    if not record.token_endpoint or client is None or not client.secret:
+        return _without_refresh(key, record, kept)
+    scope = record.tokens.scope if record.tokens else None
+    try:
+        answer = _grant_client_credentials(
+            record.token_endpoint, client, record.issuer, record.url, scope, record.url
+        )
+    except (NotSent, NoAnswer):
+        return kept, UNREACHABLE
+    with _write_locks.hold(key, timeout=LOCK_WAIT_S):
+        if not _current_is(key, record):
+            return None, None
+        fresh = _tokens_from(answer.body, requested=scope) if answer.ok else None
+        if fresh is None:
+            if _left_unspent(answer):
+                return kept, UNREACHABLE
+            _mark_ended_locked(key, record, "no_renewal" if answer.ok else "renewal_refused")
+            return None, ENDED if answer.ok else REJECTED
+        oauth_store.put(key, replace(record, state=SIGNED_IN, tokens=replace(fresh, refresh=None)))
+    return fresh.access, REFRESHED
 
 
 def _renew(key: str, record: Record, forced: bool) -> tuple[str | None, str | None]:
@@ -1388,6 +1512,180 @@ def token_refused(key: str, url: str, sent: str) -> str:
         if current is not None and current.tokens is not None and current.tokens.access != sent:
             return "refreshed"
     return "unknown"
+
+
+def _grant_client_credentials(
+    token_endpoint: str,
+    client: _Client,
+    issuer: str | None,
+    resource: str,
+    scope: str | None,
+    connector_url: str,
+) -> oauth_http.Answer:
+    fields = {"grant_type": CLIENT_CREDENTIALS, **_resource(issuer, resource)}
+    if scope:
+        fields["scope"] = scope
+    return _post_token(token_endpoint, fields, client, connector_url)
+
+
+def _client_credentials_refusal(answer: oauth_http.Answer) -> str:
+    error = answer.body.get("error")
+    description = answer.body.get("error_description")
+    said = " ".join(description.split())[:300] if isinstance(description, str) else ""
+    code = error if isinstance(error, str) and re.fullmatch(r"[a-z_]{1,40}", error) else ""
+    reason = ": ".join(part for part in (code, said) if part)
+    return (
+        f"The service refused OpenAlgo's client ID and secret (HTTP {answer.status})"
+        f"{': ' + reason if reason else ''}. Check them, and that the service lets this client "
+        "get access on its own (the client credentials grant)."
+    )
+
+
+@dataclass(frozen=True)
+class ClientAccess:
+    """Access OpenAlgo got with the trader's own client ID and secret, not saved yet.
+
+    Attributes:
+        url: The connector address it is for.
+    """
+
+    url: str
+    meta: AuthMetadata = field(repr=False)
+    client: _Client = field(repr=False)
+    tokens: Tokens = field(repr=False)
+
+    @property
+    def authorization(self) -> str:
+        """The ``Authorization`` value that sends it, for a test before it is saved."""
+        return f"Bearer {self.tokens.access}"
+
+
+def fetch_client_access(url: str, client: OwnClient) -> ClientAccess:
+    """Get access to the server at ``url`` with the trader's client ID and secret. Saves nothing.
+
+    Raises:
+        SignInError: The client has no secret (400), the server does not say
+            where to get access, or it refused the client.
+    """
+    return _fetch_client_access(url, client, None)
+
+
+def _fetch_client_access(url: str, client: OwnClient, saved: _SavedClient | None) -> ClientAccess:
+    if not client.secret:
+        raise SignInError(NEEDS_SECRET, 400)
+    meta = oauth_discovery.discover(url, _challenge(url))
+    if meta is None:
+        raise SignInError(NOT_OAUTH_AUTO)
+    if saved is not None:
+        _refuse_moved_client(saved, meta, then="press Reconnect")
+    own = _own(client, meta)
+    scope = " ".join(meta.scopes) or None
+    try:
+        answer = _grant_client_credentials(
+            meta.token_endpoint, own, meta.issuer, meta.resource, scope, url
+        )
+    except (NotSent, NoAnswer):
+        raise SignInError(UNREACHABLE_START, 502) from None
+    tokens = _tokens_from(answer.body, requested=scope) if answer.ok else None
+    if tokens is None:
+        raise SignInError(_client_credentials_refusal(answer), 422)
+    return ClientAccess(url=url, meta=meta, client=own, tokens=replace(tokens, refresh=None))
+
+
+def save_client_access(key: str, access: ClientAccess) -> None:
+    """Keep ``access`` as connector ``key``'s, replacing any sign-in it had.
+
+    Raises:
+        StoreUnavailable: Nothing was saved.
+        LockBusy: The sign-in is being saved and did not finish in time.
+    """
+    record = _client_record(access)
+    with _write_locks.hold(key, timeout=LOCK_WAIT_S):
+        _put_client_record_locked(key, record)
+
+
+def _client_record(access: ClientAccess) -> Record:
+    client = access.client
+    return Record(
+        url=access.url,
+        state=SIGNED_IN,
+        issuer=access.meta.issuer,
+        client_id=client.id,
+        client_secret=client.secret,
+        token_auth=None if client.method == _NONE else client.method,
+        own_client=True,
+        grant=CLIENT_CREDENTIALS,
+        token_endpoint=access.meta.token_endpoint,
+        revocation_endpoint=access.meta.revocation_endpoint,
+        tokens=access.tokens,
+    )
+
+
+def _put_client_record_locked(key: str, record: Record) -> None:
+    with _lock:
+        _cancel_key_locked(key)
+        _flows.pop(key, None)
+    oauth_store.put(key, record, fresh=True)
+    logger.info("MCP connector %s connected with its own client", key)
+
+
+def reconnect_client(key: str, url: str) -> None:
+    """Get connector ``key`` new access with the client ID and secret saved for it.
+
+    Raises:
+        SignInError: No client is saved for it, the server refused it, or the
+            sign-in changed while the server answered (nothing is saved then).
+        StoreUnavailable: The sign-in could not be read or saved.
+        LockBusy: The sign-in is being saved and did not finish in time.
+    """
+    record = oauth_store.load(key, url)
+    if (
+        record is None
+        or record.grant != CLIENT_CREDENTIALS
+        or not record.client_id
+        or not record.client_secret
+    ):
+        raise SignInError(NO_SAVED_CLIENT)
+    client = OwnClient(id=record.client_id, secret=record.client_secret)
+    access = _fetch_client_access(url, client, _SavedClient(client, record.issuer))
+    fresh = _client_record(access)
+    with _write_locks.hold(key, timeout=LOCK_WAIT_S):
+        if not _current_is(key, record):
+            raise SignInError(SIGN_IN_CHANGED)
+        _put_client_record_locked(key, fresh)
+
+
+def reuses_client_document(key: str, url: str) -> bool:
+    """Whether connector ``key`` signs in as OpenAlgo's published client.
+
+    Raises:
+        StoreUnavailable: The sign-in could not be read now.
+    """
+    record = oauth_store.load(key, url)
+    return record is not None and record.metadata_document
+
+
+def client_document_url(origin: str) -> str:
+    """The client ID of OpenAlgo at ``origin``: the address of its metadata document."""
+    return f"{origin}{CLIENT_DOCUMENT_PATH}"
+
+
+def client_document(origin: str) -> dict[str, Any]:
+    """OpenAlgo's client ID metadata document at ``origin``, a public https origin.
+
+    It names no secret: OpenAlgo signs in as a public client with PKCE, and an
+    authorization server sends the browser back only to the callback listed
+    here.
+    """
+    return {
+        "client_id": client_document_url(origin),
+        "client_name": CLIENT_NAME,
+        "client_uri": origin,
+        "redirect_uris": [f"{origin}{CALLBACK_PATH}"],
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+        "token_endpoint_auth_method": _NONE,
+    }
 
 
 def _released[T](fn: Callable[..., T], *args: Any) -> T:

@@ -24,7 +24,8 @@ import pytest
 from agent_connector_fakes import connector
 from agent_engines_harness import PICTURE, drawing_toolkit, wait_until
 
-from services.agent.tools import TOOLKITS, ToolContext, agno_available
+from services.agent import prompts, web_sources
+from services.agent.tools import TOOLKITS, ToolContext, agno_available, engine_keys
 
 requires_agno = pytest.mark.skipif(not agno_available(), reason="the agno package is not installed")
 pytestmark = requires_agno
@@ -252,6 +253,13 @@ def test_a_call_after_the_turn_closed_is_refused(bridge, quotes):
         client.close()
 
 
+def test_the_turns_page_record_is_noted_into_even_while_it_is_empty(bridge):
+    pages = web_sources.WebPageLog()
+    with bridge.open_session(_context(extras={web_sources.KEY: pages})) as session:
+        session.note_web(["https://www.nseindia.com/resources/exchange-communication-circulars"])
+    assert pages.has("https://www.nseindia.com/resources/exchange-communication-circulars")
+
+
 def _agno_functions(context):
     """agno's own parse_tools of the toolkits a run builds for ``context``, before the
     chat surface moves some behind the tool directory."""
@@ -277,11 +285,14 @@ def test_the_listed_schemas_are_agnos_own_for_the_same_context(bridge, switches)
     context = _context(web_search_enabled=True)
     agno = _agno_functions(context)
     with bridge.open_session(context) as session:
-        assert session.tool_names
-        for tool in session.listing:
-            mine = agno[tool["name"]]
-            assert tool["description"] == mine["description"], tool["name"]
-            assert tool["inputSchema"] == mine["parameters"], tool["name"]
+        listed = {tool["name"]: tool for tool in session.listing}
+        assert set(listed) - set(agno) == set()
+        assert prompts.UI_GUIDE_TOOL in listed and prompts.UI_GUIDE_TOOL in agno
+        for name, mine in agno.items():
+            # An API run's guide covers drawing only: its live section stays in the prompt.
+            if name in listed and name != prompts.UI_GUIDE_TOOL:
+                assert listed[name]["description"] == mine["description"], name
+                assert listed[name]["inputSchema"] == mine["parameters"], name
     assert "list_mcp_tools" in session.tool_names and "web_search" in session.tool_names
 
 
@@ -296,7 +307,7 @@ def test_a_deferring_session_sends_the_core_tools_whole_and_the_rest_by_name(bri
     whole = {name for name, mark in marks.items() if mark is None}
     deferred = {name for name, mark in marks.items() if mark == {ALWAYS_LOAD_META: False}}
     assert whole | deferred == set(marks)
-    assert whole == (ALWAYS_LOADED & set(marks)) | {extra.name}
+    assert whole == (ALWAYS_LOADED & set(marks)) | {extra.name, prompts.UI_GUIDE_TOOL}
     assert {"get_quote", "get_history", "read_sdk_guide"} <= whole
     assert {"get_depth", "web_search"} <= deferred
     with bridge.open_session(context) as session:
@@ -312,6 +323,40 @@ def test_every_memory_tool_is_sent_whole_so_a_save_needs_no_lookup():
     assert set(toolkit.functions) <= ALWAYS_LOADED
 
 
+def test_the_tools_an_options_question_calls_first_are_sent_whole(bridge, switches):
+    switches["mcp"] = True
+    opening = {
+        "get_option_chain",
+        "get_option_greeks",
+        "plot_open_interest",
+        "plot_combined_premium",
+        "plot_payoff",
+        "plot_price_chart",
+        "get_skill_instructions",
+        "get_skill_reference",
+    }
+    looked_up = {"get_expiry_dates", "get_option_symbol", "get_depth", "stream_quotes"}
+    with bridge.open_session(_context(), defer_tools=True) as session:
+        whole = {tool["name"] for tool in session.listing if "_meta" not in tool}
+        named = {tool["name"] for tool in session.listing if "_meta" in tool}
+
+    assert opening <= whole
+    assert looked_up <= named
+
+
+def test_beside_the_chart_the_chart_tools_are_sent_whole_and_the_option_tools_by_name(
+    bridge, switches
+):
+    switches["mcp"] = True
+    with bridge.open_session(_context(surface="chart"), defer_tools=True) as session:
+        whole = {tool["name"] for tool in session.listing if "_meta" not in tool}
+        named = {tool["name"] for tool in session.listing if "_meta" in tool}
+
+    assert {"read_chart", "analyse_chart", "find_patterns", "draw_levels", "draw_zone"} <= whole
+    assert {"get_quote", "get_history", "show_setting"} <= whole
+    assert {"get_option_chain", "plot_payoff", "draw_trendline", "clear_drawings"} <= named
+
+
 def test_no_order_tool_is_listed_even_when_the_session_asked_for_trading(bridge, switches):
     from services.agent.tools.orders import MUTATING_TOOLS
 
@@ -320,7 +365,10 @@ def test_no_order_tool_is_listed_even_when_the_session_asked_for_trading(bridge,
     assert "place_order" in _agno_functions(context)
     with bridge.open_session(context) as session:
         assert not set(session.tool_names) & set(MUTATING_TOOLS)
-        assert all("order" not in name or name.startswith("get_") for name in session.tool_names)
+        assert all(
+            "order" not in name or name.startswith("get_") or name == "watch_order"
+            for name in session.tool_names
+        )
 
 
 def test_the_connectors_are_listed_without_the_action_that_asks_the_trader(
@@ -390,6 +438,53 @@ def test_an_engine_that_waits_is_offered_the_gated_tools_and_taught_them(
         tools.bridge.close()
 
 
+def test_an_engine_turn_is_taught_the_skills_it_can_read_and_a_bot_without_them_is_not(
+    bridge, switches
+):
+    from services.agent.engines import chat as engine_chat
+
+    tools = engine_chat.open_tools(_context(), CLAUDE_SPEC)
+    try:
+        assert "get_skill_instructions" in tools.bridge.tool_names
+        assert "skills" in {section.key for section in tools.sections}
+    finally:
+        tools.bridge.close()
+    without = engine_chat.open_tools(_context(toolkits=frozenset({"market"})), CLAUDE_SPEC)
+    try:
+        assert "get_skill_instructions" not in without.bridge.tool_names
+        prompt = engine_chat.system_prompt(tools=without)
+        assert "get_skill_instructions" not in prompt
+    finally:
+        without.bridge.close()
+
+
+def test_an_engine_turn_the_trader_did_not_start_is_offered_no_save_and_told_so(bridge, switches):
+    from services.agent.engines import chat as engine_chat
+    from services.agent.tools import flow_gen, openscript_gen, strategy_gen
+
+    saves = {strategy_gen.SAVE_TOOL, openscript_gen.SAVE_TOOL, flow_gen.SAVE_TOOL}
+    listings = {"list_python_strategies", "list_openscripts", "validate_flow"}
+    nothing_saved = "Nothing can be saved on this turn"
+
+    def skills_of(tools):
+        return next(section.body for section in tools.sections if section.key == "skills")
+
+    asked = engine_chat.open_tools(_context(), CLAUDE_SPEC)
+    try:
+        assert saves | listings <= set(asked.bridge.tool_names)
+        assert nothing_saved not in skills_of(asked)
+    finally:
+        asked.bridge.close()
+    for origin in ("routine", "watch", "check_back"):
+        woken = engine_chat.open_tools(_context(turn_origin=origin), CLAUDE_SPEC)
+        try:
+            assert not saves & set(woken.bridge.tool_names)
+            assert listings <= set(woken.bridge.tool_names)
+            assert nothing_saved in skills_of(woken)
+        finally:
+            woken.bridge.close()
+
+
 def test_with_trading_off_an_engine_that_waits_gets_no_order_tool(bridge, switches):
     from services.agent.engines import chat as engine_chat
     from services.agent.tools.orders import MUTATING_TOOLS
@@ -409,21 +504,205 @@ def test_only_the_engine_toolkits_are_offered(bridge, switches):
     switches["trading"] = True
     context = _context(trading_enabled=True, web_search_enabled=True)
     key_of = {spec.resolve(): spec.key for spec in TOOLKITS}
-    by_key = {key_of[type(kit)]: set(kit.get_functions()) for kit in builder.run_toolkits(context)}
-    allowed = set().union(
-        *(names for key, names in by_key.items() if key in builder.ENGINE_TOOLKITS)
-    )
-    others = set().union(
-        *(names for key, names in by_key.items() if key not in builder.ENGINE_TOOLKITS)
-    )
+    built = builder.run_toolkits(context)
+    by_key = {key_of[type(kit)]: set(kit.get_functions()) for kit in built if type(kit) in key_of}
+    assert [set(kit.get_functions()) for kit in built if type(kit) not in key_of] == [
+        {prompts.UI_GUIDE_TOOL}
+    ]
+    allowed = set().union(*(names for key, names in by_key.items() if key in engine_keys()))
+    others = set().union(*(names for key, names in by_key.items() if key not in engine_keys()))
     gated = set(bridge_tools.gated_kinds())
-    assert "render_ui" in others and "place_order" in allowed
+    guide = {prompts.UI_GUIDE_TOOL}
+    saves = {"save_python_strategy", "save_openscript", "save_flow"}
+    assert {"render_ui", "routine_code", "place_order", "get_skill_instructions"} | saves <= allowed
+    assert "ask_trader" in allowed
     with bridge.open_session(context) as session:
-        assert set(session.tool_names) == allowed - gated
+        assert set(session.tool_names) == (allowed - gated) | guide
         assert not set(session.tool_names) & others
     with bridge.open_session(context, ask_trader=True) as session:
-        assert set(session.tool_names) == allowed
+        assert set(session.tool_names) == allowed | guide
         assert {name for name in session.tool_names if session.gate(name)} == gated & allowed
+
+
+#: The tools of the toolkits engines gained, by toolkit key.
+DRAWING_AND_FOLLOW_UP = {
+    "option_viz": {"plot_combined_premium", "plot_payoff"},
+    "live": {"stream_quotes", "stream_combo"},
+    "openui": {"render_ui"},
+    "watch": {"watch_price", "watch_order"},
+    "check_back": {"check_back"},
+    "routines": {"routine_manage", "routine_code", "routine_resume", "routine_delete"},
+}
+ASKING_ROUTINE_TOOLS = {"routine_code", "routine_resume", "routine_delete"}
+
+
+@pytest.mark.parametrize(
+    ("surface", "keys"),
+    [
+        ("chat", set(DRAWING_AND_FOLLOW_UP)),
+        ("voice", {"option_viz", "live", "openui"}),
+        ("chart", set(DRAWING_AND_FOLLOW_UP)),
+    ],
+)
+def test_engines_get_the_drawing_live_and_follow_up_toolkits_on_their_declared_surfaces(
+    switches, surface, keys
+):
+    from services.agent import builder
+
+    built = {
+        kit.name: set(kit.get_functions())
+        for kit in builder.run_toolkits(_context(surface=surface), engine=True, orders=True)
+    }
+
+    assert set(DRAWING_AND_FOLLOW_UP) <= engine_keys()
+    assert {key for key in DRAWING_AND_FOLLOW_UP if key in built} == keys
+    for key in keys:
+        assert built[key] == DRAWING_AND_FOLLOW_UP[key], key
+
+
+def test_an_engine_that_waits_gets_the_routine_tools_that_ask_the_trader(bridge, switches):
+    with bridge.open_session(_context()) as session:
+        assert "routine_manage" in session.tool_names
+        assert not ASKING_ROUTINE_TOOLS & set(session.tool_names)
+    with bridge.open_session(_context(), ask_trader=True) as session:
+        for name in ASKING_ROUTINE_TOOLS:
+            assert session.gate(name) is RequestKind.CONFIRMATION, name
+        assert session.gate("routine_manage") is None
+        assert session.gate(prompts.UI_GUIDE_TOOL) is None
+
+
+@pytest.mark.parametrize("surface", ["chat", "chart"])
+def test_once_the_trader_is_asked_every_other_call_of_the_turn_is_refused(
+    bridge, switches, quotes, monkeypatch, surface
+):
+    ask = next(spec for spec in TOOLKITS if spec.key == "ask")
+    monkeypatch.setattr(ask, "surfaces", ask.surfaces | {surface})
+    switches["trading"] = True
+    questions = {"questions": [{"question": "Which expiry?", "options": [{"label": "Weekly"}]}]}
+    order = {
+        "symbol": "SBIN",
+        "exchange": "NSE",
+        "action": "BUY",
+        "quantity": 1,
+        "product": "MIS",
+        "price_type": "MARKET",
+    }
+    context = _context(trading_enabled=True, surface=surface)
+    with bridge.open_session(context, ask_trader=True) as session:
+        session.attach("engine-run", "claude_code")
+        client = _client(session)
+        try:
+            client.initialize()
+            asked = client.call_tool("ask_trader", questions)
+            read = client.call_tool("get_quote", {"symbol": "INFY", "exchange": "NSE"})
+            placed = client.call_tool("place_order", order)
+        finally:
+            client.close()
+        assert asked["isError"] is False
+        assert [frame.FRAME_TYPE for frame in session.take_frames("ask_trader", questions)] == [
+            "question"
+        ]
+        for name, result in (("get_quote", read), ("place_order", placed)):
+            assert result["isError"] is True
+            assert result["content"][0]["text"] == bridge_host.ASKED_TEXT.format(name=name)
+        assert quotes.seen == []
+        assert session.take_live_frames() == []
+
+
+@pytest.mark.parametrize("origin", ["routine", "check_back", "watch"])
+def test_a_turn_no_one_started_in_the_chat_is_not_offered_the_routine_tools_that_ask(
+    bridge, switches, origin
+):
+    with bridge.open_session(_context(turn_origin=origin), ask_trader=True) as session:
+        assert "routine_manage" in session.tool_names
+        assert not ASKING_ROUTINE_TOOLS & set(session.tool_names)
+
+
+def test_the_guide_tool_answers_the_openui_reference_and_the_live_guidance(bridge):
+    with bridge.open_session(_context()) as session:
+        (guide,) = [tool for tool in session.listing if tool["name"] == prompts.UI_GUIDE_TOOL]
+        client = _client(session)
+        try:
+            client.initialize()
+            openui = client.call_tool(prompts.UI_GUIDE_TOOL, {"topic": "openui"})
+            live = client.call_tool(prompts.UI_GUIDE_TOOL, {"topic": "live"})
+            unknown = client.call_tool(prompts.UI_GUIDE_TOOL, {"topic": "sdk"})
+        finally:
+            client.close()
+
+    assert guide["inputSchema"]["properties"]["topic"]["enum"] == ["openui", "live"]
+    assert "render_ui" in guide["description"] and "stream_quotes" in guide["description"]
+    assert openui["isError"] is False
+    assert openui["content"][0]["text"] == prompts.UI_GUIDES["openui"]
+    assert prompts.OPENUI_LANG_SECTION.body in prompts.UI_GUIDES["openui"]
+    assert "root = " in prompts.UI_GUIDES["openui"]
+    assert live["isError"] is False
+    assert live["content"][0]["text"] == prompts.UI_GUIDES["live"]
+    assert prompts.LIVE_SECTION.body.strip() in prompts.UI_GUIDES["live"]
+    assert unknown["isError"] is True and "openui, live" in unknown["content"][0]["text"]
+
+
+def test_a_bot_without_the_live_toolkit_is_offered_only_the_openui_guide(bridge):
+    bot_toolkits = frozenset({"market", "openui"})
+    with bridge.open_session(_context(toolkits=bot_toolkits)) as session:
+        (guide,) = [tool for tool in session.listing if tool["name"] == prompts.UI_GUIDE_TOOL]
+        assert guide["inputSchema"]["properties"]["topic"]["enum"] == ["openui"]
+        assert "stream_quotes" not in guide["description"]
+    with bridge.open_session(_context(toolkits=frozenset({"market"}))) as session:
+        assert prompts.UI_GUIDE_TOOL not in session.tool_names
+
+
+@pytest.fixture
+def chat_store(monkeypatch, tmp_path):
+    """The agent tables in a scratch file, and a chat of the trader's in it."""
+    from agent_engines_harness import scratch_agent_db
+
+    from database import agent_db
+
+    _session, cleanup = scratch_agent_db(monkeypatch, tmp_path)
+    created, failure = agent_db.create_conversation("bridge-trader", title="t")
+    assert created is not None, failure
+    yield int(created["id"])
+    cleanup()
+
+
+def test_a_watch_an_engine_sets_wrong_reads_as_the_correction(bridge, quotes, chat_store):
+    context = _context(conversation_id=chat_store, user_id="bridge-trader")
+    with bridge.open_session(context) as session:
+        client = _client(session)
+        try:
+            client.initialize()
+            result = client.call_tool(
+                "watch_price", {"symbol": "NIFTY", "when": "above 24450", "note": "tell me"}
+            )
+        finally:
+            client.close()
+
+    text = result["content"][0]["text"]
+    assert result["isError"] is True
+    assert text.startswith("The 'exchange' argument is invalid: it is empty")
+    assert "NSE_INDEX" in text and "failed inside OpenAlgo" not in text
+
+
+def test_a_check_back_an_engine_sets_can_be_cancelled_from_the_engine(bridge, chat_store):
+    from database import agent_db
+
+    context = _context(conversation_id=chat_store, user_id="bridge-trader")
+    with bridge.open_session(context) as session:
+        client = _client(session)
+        try:
+            client.initialize()
+            set_one = client.call_tool("check_back", {"note": "the NIFTY level", "in_minutes": 30})
+            (row,) = agent_db.check_backs_of(chat_store, "bridge-trader") or []
+            cancelled = client.call_tool("check_back", {"cancel": row["id"]})
+        finally:
+            client.close()
+
+    assert set_one["isError"] is False
+    assert f"Check-back #{row['id']} is set for" in set_one["content"][0]["text"]
+    assert cancelled["isError"] is False
+    assert f"Check-back #{row['id']} is cancelled." in cancelled["content"][0]["text"]
+    assert agent_db.check_backs_of(chat_store, "bridge-trader") == []
 
 
 def test_the_bridge_name_is_stable_reserved_and_the_mount_carries_only_port_and_token(bridge):
@@ -531,7 +810,7 @@ def test_a_tool_that_fails_inside_openalgo_answers_an_error_not_a_traceback(brid
     def broken(symbol, exchange):
         raise KeyError("secret detail")
 
-    monkeypatch.setattr("services.agent.tools.market.normalise_pair", broken)
+    monkeypatch.setattr("services.agent.tools.market.checked_pair", broken)
     with bridge.open_session(_context()) as session:
         client = _client(session)
         try:
@@ -811,12 +1090,13 @@ def test_a_host_whose_loop_failed_is_replaced_by_the_next_session(bridge, monkey
 
 
 def test_the_engine_prompt_with_read_tools_says_there_are_no_order_tools():
-    from services.agent import prompts
-
     with_tools = prompts.build_engine_system_prompt(read_tools=True)
     assert "You have no order tools" in with_tools
     assert "USING TOOLS" in with_tools and "WHEN TO DRAW SOMETHING" in with_tools
-    assert "OPENUI LANG" not in with_tools and "WHEN TO OPEN A LIVE CARD" not in with_tools
+    assert prompts.OPENUI_LANG_SECTION.body not in with_tools
+    assert prompts.LIVE_SECTION.body.strip() not in with_tools
+    assert f"`{prompts.UI_GUIDE_TOOL}` with topic openui" in with_tools
+    assert f"`{prompts.UI_GUIDE_TOOL}` with topic live" in with_tools
 
     without = prompts.build_engine_system_prompt()
     assert "you have no tools at all" in without

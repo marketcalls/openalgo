@@ -41,10 +41,17 @@ arrives (every mode exits on stdin EOF, as the real CLI does):
 - ``bridge-call``: calls the mounted bridge's ``tool`` knob (``get_quote`` by
   default) with the ``args`` knob, ``calls`` times (1 by default), streaming
   each ``tool_use`` block and writing its ``tool_result``, then the happy answer
+  (the ``answer`` knob's text when set); with a ``pair`` knob, each of its
+  ``{"tool", "args"}`` in turn instead
 - ``bridge-down``: ``init`` reports the mounted server ``failed`` with no tools
 - ``bridge-stale``: calls ``mcp__<server>__<tool>`` for the ``tool`` knob
   (``web_search`` by default), a tool the mounted server does not list, as a
   resumed session remembering an earlier turn's tool does, then the happy answer
+- ``bare-name``: calls the ``tool`` knob (``read_ui_guide`` by default) by its
+  bare name, which the CLI does not have, and writes the error result 2.1.346
+  writes for it, then the happy answer
+- ``bare-name-ran``: the same call with a result that is not an error, as if
+  the CLI had a tool by that name and ran it
 - ``bridge-lost``: kills the mounted server's process, then calls its
   ``get_quote`` and writes the failed result, then the happy answer
 - ``tool-result-unknown``: a ``tool_result`` for a call that was never made
@@ -661,9 +668,13 @@ def bridge_calls(session: str, settings: dict, mounts: Mounts) -> None:
     if isinstance(arguments, str):
         arguments = json.loads(arguments)
     server = mounts.first_server()
-    for index in range(int(settings.get("calls", 1))):
-        tool_call(session, mounts, f"toolu_b{index + 1}", f"mcp__{server}__{tool}", arguments)
-    answer(session)
+    calls = settings.get("pair") or [{"tool": tool, "args": arguments}] * int(
+        settings.get("calls", 1)
+    )
+    for index, call in enumerate(calls):
+        qualified = f"mcp__{server}__{call['tool']}"
+        tool_call(session, mounts, f"toolu_b{index + 1}", qualified, call.get("args") or {})
+    answer(session, (str(settings["answer"]),) if settings.get("answer") else ANSWER)
 
 
 def lookup(session: str, settings: dict, mounts: Mounts) -> None:
@@ -703,6 +714,15 @@ def play(
     elif mode == "bridge-stale":
         stale = settings.get("tool", "web_search")
         tool_call(session, mounts, "toolu_stale", f"mcp__{mounts.first_server()}__{stale}", {})
+        answer(session)
+    elif mode in ("bare-name", "bare-name-ran"):
+        bare = settings.get("tool", "read_ui_guide")
+        if mode == "bare-name":
+            text = f"<tool_use_error>Error: No such tool available: {bare}</tool_use_error>"
+            result = {"content": [{"type": "text", "text": text}], "isError": True}
+        else:
+            result = {"content": [{"type": "text", "text": "done"}], "isError": False}
+        tool_call(session, mounts, "toolu_bare", bare, {"topic": "openui"}, builtin=result)
         answer(session)
     elif mode == "bridge-lost":
         server = mounts.first_server()

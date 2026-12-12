@@ -82,7 +82,7 @@ MIGRATIONS = [
     ("migrate_samco_auth.py", "Samco 2FA Authentication"),
     ("migrate_zerodha_new_exchanges.py", "Zerodha NCO/GLOBAL_INDEX & GIFTNIFTY Cleanup"),
     ("add_totp_purpose_flags.py", "Per-Purpose 2FA Flags (login/MCP/reset)"),
-    ("migrate_gtt_sandbox.py", "Sandbox GTT Support & CAS F&O Close (15:40)"),
+    ("migrate_gtt_sandbox.py", "Sandbox GTT Support"),
     ("migrate_historify_drop_indexes.py", "Historify Unused Index Removal (#1779)"),
     ("migrate_historify_sequences.py", "Historify ID Sequences"),
     ("migrate_watchlist.py", "Charting Terminal Watchlists"),
@@ -93,6 +93,7 @@ MIGRATIONS = [
     ("migrate_agent_voice_phrase_removal.py", "Agent Voice Approval Phrase Removal"),
     ("migrate_agent_engines.py", "Agent Engines (coding-agent CLIs on /agent/config)"),
     ("migrate_agent_mcp_connectors.py", "Agent MCP Connectors (NSE built in, custom connectors)"),
+    ("migrate_agent_trading_chats.py", "Agent Trading Panel Chats (the OpenAlgo bot's chats)"),
     (
         "migrate_chatgpt_plan_sign_in.py",
         "Sign in with ChatGPT (removes the retired ChatGPT device sign-in)",
@@ -100,12 +101,14 @@ MIGRATIONS = [
     ("migrate_alert_log.py", "Chart Alert Log (/trading alerts history)"),
     ("migrate_qty_freeze_nov_2026.py", "NSE Index Freeze Limits (2 November 2026)"),
     ("migrate_muhurat_2026.py", "Diwali Muhurat 2026 Published Timings"),
-    ("migrate_broker_keys.py", "Broker Keys, Session Sign-out and Broker Login State"),
+    ("migrate_broker_keys.py", "Broker Keys, Session Sign-out, Broker Login State and API Plans"),
     ("migrate_alert_channels.py", "Alert Channels (/alerts, Slack and Discord webhooks)"),
+    ("migrate_agent_needs_you.py", "Agent Inbox as Needs You, Routine Results in the Bot's Chat"),
     ("migrate_password_reset_grants.py", "Password Reset Grants (single-use, expiring resets)"),
     ("migrate_sandbox_charges.py", "Sandbox Brokerage and Statutory Charges"),
     ("migrate_device_auth.py", "Device Sign-in (mobile and TV apps; off until Admin turns it on)"),
     ("migrate_chart_sync.py", "Chart Sync (web chart setup for devices)"),
+    ("migrate_fo_close_dec_2026.py", "NFO and BFO Close at 15:45 (7 December 2026)"),
 ]
 
 # Legacy migrations historically used non-zero exits for best-effort warnings,

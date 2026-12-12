@@ -51,6 +51,7 @@ from blueprints.admin import admin_bp  # Import the admin blueprint
 from blueprints.agent import CSRF_EXEMPT_VIEWS as AGENT_CSRF_EXEMPT_VIEWS
 from blueprints.agent import agent_bp  # Import the agent blueprint
 from blueprints.agent_media import agent_media_bp  # Connector media in the Agent chat
+from blueprints.agent_views import agent_views_bp  # Data and values of Agent chat views
 from blueprints.alert_channels import alert_channels_bp  # Alert channels (/alerts page)
 from blueprints.alerts import alerts_bp  # Import the chart alert log blueprint
 from blueprints.analyzer import analyzer_bp  # Import the analyzer blueprint
@@ -307,6 +308,9 @@ def create_app():
     from utils.device_auth.startup import init_device_auth
     init_device_auth(app, csrf, api_v1_bp)
 
+    from services.agent.routine_keys import install as install_routine_keys
+    install_routine_keys(api_v1_bp, app)
+
     # Initialize security middleware before traffic logging
     init_security_middleware(app)
 
@@ -370,6 +374,7 @@ def create_app():
     app.register_blueprint(flow_bp)  # Register Flow blueprint
     app.register_blueprint(agent_bp)  # Register Agent blueprint
     app.register_blueprint(agent_media_bp)  # Connector media in the Agent chat
+    app.register_blueprint(agent_views_bp)  # Data and values of Agent chat views
     app.register_blueprint(broker_credentials_bp)  # Register Broker credentials blueprint
     app.register_blueprint(broker_config_bp)  # Broker Configuration and Select Broker
     app.register_blueprint(system_permissions_bp)  # Register System permissions blueprint
@@ -447,14 +452,17 @@ def create_app():
         # Boot warnings for non-default security postures so an admin
         # who flipped these months ago and forgot is reminded on every
         # restart (security review finding L-3).
-        if os.getenv("MCP_OAUTH_WRITE_SCOPE_ENABLED", "True").lower() == "true":
+        from utils.mcp_oauth_policy import approval_required, order_placement_allowed
+
+        if order_placement_allowed():
             logger.warning(
-                "[MCP] write:orders scope is ENABLED — MCP clients can place real orders."
+                "[MCP] Order placement is ON: connected AI clients can place, modify "
+                "and cancel real orders. Turn it off under Admin > Remote MCP."
             )
-        if os.getenv("MCP_OAUTH_REQUIRE_APPROVAL", "False").lower() != "true":
+        if not approval_required():
             logger.warning(
-                "[MCP] DCR auto-approval is ENABLED — any DCR registration "
-                "can immediately complete OAuth without admin review."
+                "[MCP] Approval of new connectors is OFF: any registration can complete "
+                "sign-in without admin review. Turn it on under Admin > Remote MCP."
             )
 
         logger.info("Remote MCP blueprints registered (OAuth + JSON-RPC dispatch + SSE).")
@@ -991,6 +999,7 @@ def setup_environment(app):
 
             try:
                 from blueprints.agent import (
+                    background_engine,
                     start_channel_resume,
                     start_channel_turn,
                     start_unattended_turn,
@@ -998,7 +1007,7 @@ def setup_environment(app):
                 from services.agent import chat_bridge
                 from services.agent import clock as agent_clock
 
-                agent_clock.start(app, start_unattended_turn)
+                agent_clock.start(app, start_unattended_turn, background_engine)
                 chat_bridge.connect(app, start_channel_turn, start_channel_resume)
             except Exception:
                 logger.exception("Could not start the agent clock")

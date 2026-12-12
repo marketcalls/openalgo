@@ -118,6 +118,8 @@ export interface ToolEndFrame {
   result: unknown
   /** Wall clock seconds, or null when the call was not measured. */
   duration: number | null
+  /** True when the call only loaded the tool's schema (`ToolCall.loaded`). */
+  loaded?: boolean
 }
 
 /** One chunk of the model's reasoning trace, appended like a token. */
@@ -127,14 +129,22 @@ export interface ReasoningFrame {
 }
 
 /**
- * One chunk of OpenUI Lang markup from the `render_ui` tool.
+ * One view from the `render_ui` tool.
  *
- * Feed the renderer the whole accumulated string on every frame, not this
- * delta; its parser diffs internally and is O(new characters).
+ * `delta` is the view's whole program and `view` its id; each frame with a
+ * `view` is a view of its own. A frame without one is a piece of the single
+ * view an older server streamed, and is appended to it.
  */
 export interface UiFrame {
   type: 'ui'
   delta: string
+  view?: string
+  /**
+   * The page addresses the view's `WebSources` cites, exactly as written,
+   * after the server checked each against the turn's web steps. The browser
+   * lists and opens no other page.
+   */
+  pages?: string[]
 }
 
 /**

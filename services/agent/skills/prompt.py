@@ -33,12 +33,21 @@ instead.
 """.strip()
 
 
-def skills_section(surface: str, root: Path | None = None) -> PromptSection | None:
+_NO_SAVES = (
+    "Nothing can be saved on this turn: where a note below says to save, show the "
+    "trader what you wrote instead, and tell them they can ask for the save in a chat."
+)
+
+
+def skills_section(
+    surface: str, root: Path | None = None, *, saves: bool = True
+) -> PromptSection | None:
     """Build the skills section for one surface, from the folders as they are now.
 
     Args:
         surface: ``chat``, ``chart`` or ``voice``.
         root: Repository root. Defaults to the loader's; tests pass their own.
+        saves: The turn is offered the saves the skills end in.
 
     Returns:
         A :class:`PromptSection` keyed ``skills``, or None when no skill is
@@ -58,5 +67,5 @@ def skills_section(surface: str, root: Path | None = None) -> PromptSection | No
         title="SKILLS",
         order=SKILLS_SECTION_ORDER,
         toolkits=frozenset({"skills", "flow_gen", "openscript_gen"}),
-        body=_PREAMBLE + "\n\n" + "\n".join(entries),
+        body="\n\n".join((_PREAMBLE, *(() if saves else (_NO_SAVES,)), "\n".join(entries))),
     )

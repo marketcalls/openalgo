@@ -6,10 +6,12 @@ default reach is shown refusing that same server.
 
 What is pinned, and why:
 
-* **Media comes from a connector's answer only.** An image block, a resource
-  link and an https address in a JSON answer are found; an address the call
-  itself sent is not, and nothing builds a ``media`` frame but the connector
-  toolkit, so an address the model writes is never fetched or shown.
+* **Media comes from a connector's answer only.** An image block and a
+  resource link are shown by themselves; an https address in a JSON answer is
+  only recorded for the chat, and shown when the bot picks it with
+  ``show_media``; an address the call itself sent is neither. Nothing builds a
+  ``media`` frame but the connector toolkit's media module, so an address the
+  model writes is never fetched or shown.
 * **The fetch is guarded.** http, a private address, a redirect to a private
   address, a type that is not an image or video, bytes that are not what the
   type says and a body over the cap are all refused, and the request carries
@@ -39,10 +41,20 @@ from agent_engines_harness import agent_app, scratch_agent_db, signed_in
 from flask import Blueprint, Flask
 
 from limiter import limiter
-from services.agent import chat_bridge, media_found, media_store, telegram_chat, whatsapp_chat
+from services.agent import (
+    chat_bridge,
+    media_found,
+    media_links,
+    media_store,
+    telegram_chat,
+    viz_sink,
+    whatsapp_chat,
+)
 from services.agent.frames import FRAME_CLASSES, Media, Token, ToolEnd, for_call
 from services.agent.media_found import MediaRef
+from services.agent.media_links import Offered
 from services.agent.media_store import MediaReach, MediaRefused, MediaTooLarge, Stored
+from services.agent.tools import mcp_media
 from services.agent.unattended import FollowedTurn, TurnStart
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -76,12 +88,16 @@ def _describe(kind: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _text(text: str) -> list[dict[str, Any]]:
+    return [{"type": "text", "text": text}]
+
+
 class TestFinding:
     def test_an_image_block(self):
         content = [
             {"type": "image", "data": base64.b64encode(PNG).decode(), "mimeType": "image/png"}
         ]
-        [found] = media_found.in_answer(content, None, {})
+        [found] = media_found.in_answer(content, {})
         assert (found.kind, found.media_type, found.data, found.url) == (
             "image",
             "image/png",
@@ -93,28 +109,41 @@ class TestFinding:
         content = [
             {"type": "resource_link", "uri": "https://cdn.example/a/clip", "mimeType": "video/mp4"}
         ]
-        [found] = media_found.in_answer(content, None, {})
+        [found] = media_found.in_answer(content, {})
         assert (found.kind, found.media_type, found.url) == (
             "video",
             "video/mp4",
             "https://cdn.example/a/clip",
         )
 
-    def test_an_address_in_a_json_answer(self):
-        text = json.dumps({"images": [{"url": FAL_IMAGE, "width": 1024}]}).replace("/", "\\/")
-        [found] = media_found.in_answer([{"type": "text", "text": text}], None, {})
+    def test_a_resource_address_with_no_type_is_taken_by_its_ending(self):
+        content = [{"type": "resource", "resource": {"uri": FAL_IMAGE}}]
+        [found] = media_found.in_answer(content, {})
         assert (found.url, found.media_type) == (FAL_IMAGE, "image/png")
 
-    def test_an_address_in_structured_content(self):
+    def test_an_address_in_a_json_answer_is_named_not_marked(self):
+        text = json.dumps({"images": [{"url": FAL_IMAGE, "width": 1024}]}).replace("/", "\\/")
+        assert media_found.in_answer(_text(text), {}) == ()
+        [found] = media_found.links_in_answer(_text(text), None, {})
+        assert (found.url, found.media_type) == (FAL_IMAGE, "image/png")
+
+    def test_an_address_in_structured_content_or_a_resources_text_is_named_not_marked(self):
         structured = {"data": {"video": {"url": "https://cdn.example/out/v.webm"}}}
-        [found] = media_found.in_answer([], structured, {})
-        assert (found.kind, found.media_type) == ("video", "video/webm")
+        resource = [{"type": "resource", "resource": {"uri": "x:/doc", "text": FAL_IMAGE}}]
+
+        assert media_found.in_answer(resource, {}) == ()
+        [video] = media_found.links_in_answer([], structured, {})
+        [image] = media_found.links_in_answer(resource, None, {})
+        assert (video.kind, video.media_type, image.url) == ("video", "video/webm", FAL_IMAGE)
 
     def test_an_address_the_call_sent_is_dropped_whatever_its_query(self):
         sent = "https://cdn.example/in/source.png"
         text = json.dumps({"input": f"{sent}?w=512", "output": FAL_IMAGE})
-        found = media_found.in_answer([{"type": "text", "text": text}], None, {"image_url": sent})
-        assert [ref.url for ref in found] == [FAL_IMAGE]
+        linked = [{"type": "resource_link", "uri": f"{sent}?w=2", "mimeType": "image/png"}]
+
+        named = media_found.links_in_answer(_text(text), None, {"image_url": sent})
+        assert [ref.url for ref in named] == [FAL_IMAGE]
+        assert media_found.in_answer(linked, {"image_url": sent}) == ()
 
     @pytest.mark.parametrize(
         "text",
@@ -127,7 +156,8 @@ class TestFinding:
         ],
     )
     def test_what_is_not_kept(self, text):
-        assert media_found.in_answer([{"type": "text", "text": text}], None, {}) == ()
+        assert media_found.links_in_answer(_text(text), None, {}) == ()
+        assert media_found.in_answer([{"type": "resource_link", "uri": text}], {}) == ()
 
     def test_an_svg_block_or_a_mismatched_kind_is_not_kept(self):
         svg = base64.b64encode(b"<svg/>").decode()
@@ -136,13 +166,19 @@ class TestFinding:
             {"type": "image", "data": base64.b64encode(MP4).decode(), "mimeType": "video/mp4"},
             {"type": "resource_link", "uri": "https://cdn.example/a.png", "mimeType": "video/mp4"},
         ]
-        assert media_found.in_answer(content, None, {}) == ()
+        assert media_found.in_answer(content, {}) == ()
 
     def test_one_answer_shows_at_most_eight_each_once(self):
         urls = [f"https://cdn.example/{n}.png" for n in range(12)]
-        text = " ".join([*urls, urls[0]])
-        found = media_found.in_answer([{"type": "text", "text": text}], None, {})
+        linked = [{"type": "resource_link", "uri": url} for url in [*urls, urls[0]]]
+        found = media_found.in_answer(linked, {})
         assert [ref.url for ref in found] == urls[: media_found.MAX_PER_ANSWER]
+
+    def test_one_answer_names_at_most_thirty_two_each_once(self):
+        urls = [f"https://cdn.example/{n}.png" for n in range(40)]
+        found = media_found.links_in_answer(_text(" ".join([urls[0], *urls])), None, {})
+        assert [ref.url for ref in found] == urls[: media_found.MAX_LINKS_PER_ANSWER]
+        assert media_found.MAX_LINKS_PER_ANSWER == 32
 
     def test_the_description_is_the_prompt_else_what_and_whose(self):
         assert (
@@ -157,16 +193,28 @@ class TestFinding:
 
 
 class TestOnlyTheConnectorMakesMedia:
-    """An address the model writes is never fetched: no other code builds a media frame."""
+    """An address the model writes is never fetched: no other code builds a media frame,
+    and show_media takes only an address a connector answered with."""
 
-    def test_only_the_connector_toolkit_builds_a_media_frame(self):
+    def test_only_the_connector_toolkits_media_module_builds_a_media_frame(self):
         builders = set()
         for path in (PROJECT_ROOT / "services").rglob("*.py"):
             tree = ast.parse(path.read_text(encoding="utf-8"))
             for node in ast.walk(tree):
                 if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "Media":
                     builders.add(path.relative_to(PROJECT_ROOT).as_posix())
-        assert builders == {"services/agent/tools/mcp.py"}
+        assert builders == {"services/agent/tools/mcp_media.py"}
+
+    def test_only_the_connector_toolkit_records_an_address_to_show(self):
+        callers = set()
+        for path in (PROJECT_ROOT / "services").rglob("*.py"):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                func = node.func if isinstance(node, ast.Call) else None
+                if isinstance(func, ast.Attribute) and func.attr == "record":
+                    if getattr(func.value, "id", None) == "media_links":
+                        callers.add(path.relative_to(PROJECT_ROOT).as_posix())
+        assert callers == {"services/agent/tools/mcp_media.py"}
 
     def test_a_url_in_the_models_text_is_never_recorded(self):
         from blueprints.agent import _TurnRecorder
@@ -374,18 +422,178 @@ class TestKeeping:
         kept = media_store.keep(
             [MediaRef("image", "image/png", data=HTML)], conversation_id=5, describe=_describe
         )
-        assert (kept.items, kept.refused) == ((), 1)
+        assert (kept.items, kept.refusals) == ((), (media_store.NOT_MEDIA,))
+
+    def test_each_refusal_says_why(self, media_root, media_host, monkeypatch):
+        base, reach, _seen = media_host
+        refs = [
+            MediaRef("image", "image/png", url=f"{base}/page.png"),
+            MediaRef("image", "image/png", url=f"{base}/missing.png"),
+            MediaRef("image", "image/png", url=f"{base}/cat.png"),
+            MediaRef("video", "video/mp4", url=f"{base}/clip.mp4"),
+        ]
+        monkeypatch.setattr(media_store, "MAX_PER_CONVERSATION", 1)
+        kept = media_store.keep(refs, conversation_id=9, describe=_describe, reach=reach)
+
+        assert [item.state for item in kept.items] == ["ready"]
+        assert kept.refusals == (
+            media_store.NOT_MEDIA,
+            media_store.UNREACHABLE,
+            media_store.CHAT_FULL,
+        )
+        assert kept.refused == 3
+
+    def test_the_model_is_told_what_is_shown_and_what_is_only_named(self, media_root):
+        shown = media_store.keep([_png_ref()], conversation_id=10, describe=_describe)
+        named = [MediaRef("image", "image/png", url=FAL_IMAGE)]
+
+        both = media_store.note_for_model(shown, named)
+        assert "The operator sees 1 image from this answer" in both
+        assert "do not call show_media for them" in both
+        assert "names 1 image by address, not shown" in both
+        assert "Nothing from this answer is in the chat" not in both
+
+        only_named = media_store.note_for_model(media_store.Kept(), named * 2)
+        assert only_named.startswith("Nothing from this answer is in the chat.")
+        assert "names 2 images by address" in only_named
+        assert "call show_media with that address" in only_named
+        assert "Never show an example, a sample or a thumbnail" in only_named
+        assert media_store.note_for_model(media_store.Kept()) == ""
 
     @pytest.mark.parametrize("media_id", ["../../agent", "x" * 22 + ".json", "short", ""])
     def test_an_id_that_is_not_one_of_ours_finds_nothing(self, media_root, media_id):
         media_store.keep([_png_ref()], conversation_id=6, describe=_describe)
         assert media_store.stored(6, media_id) is None
 
-    def test_forgetting_a_chat_removes_its_folder(self, media_root):
+    def test_forgetting_a_chat_removes_its_folder_and_its_addresses(self, media_root):
         media_store.keep([_png_ref()], conversation_id=8, describe=_describe)
+        media_links.record(8, (_offered(FAL_IMAGE),))
         assert media_store.forget_conversation(8) is True
         assert not (media_root / "8").exists()
+        assert media_links.find(8, FAL_IMAGE) is None
         assert media_store.forget_conversation(8) is True
+
+
+def _offered(url: str, alt: str = "NSE top gainers") -> Offered:
+    return Offered(MediaRef("image", "image/png", url=url), alt)
+
+
+class TestTheChatsAddresses:
+    """What show_media may show: the addresses connectors answered with, per chat, bounded."""
+
+    def test_only_the_exact_address_in_its_own_chat_is_found(self):
+        media_links.record(21, (_offered(FAL_IMAGE),))
+
+        found = media_links.find(21, FAL_IMAGE)
+        assert found is not None and found.alt == "NSE top gainers"
+        for other in (f"{FAL_IMAGE}?x=1", FAL_IMAGE.upper(), FAL_IMAGE.replace("https", "http")):
+            assert media_links.find(21, other) is None
+        assert media_links.find(22, FAL_IMAGE) is None
+
+    def test_a_chat_keeps_its_newest_addresses_up_to_the_cap(self):
+        urls = [f"https://cdn.example/{n}.png" for n in range(media_links.MAX_PER_CHAT + 3)]
+        for url in urls:
+            media_links.record(23, (_offered(url),))
+        media_links.record(23, (_offered(urls[5], "again"),))
+
+        assert media_links.find(23, urls[0]) is None
+        assert media_links.find(23, urls[2]) is None
+        assert media_links.find(23, urls[3]) is not None
+        assert media_links.find(23, urls[-1]) is not None
+        again = media_links.find(23, urls[5])
+        assert again is not None and again.alt == "again"
+
+    def test_the_record_is_bounded_in_chats_and_time(self):
+        assert media_links.MAX_CHATS == 512
+        assert media_links._offered.maxsize == media_links.MAX_CHATS
+        assert media_links._offered.ttl == media_links.KEEP_S == 24 * 3600
+
+    def test_two_answers_recorded_at_once_both_stay(self, monkeypatch):
+        """The competing answer lands between the read of the chat's record and its write."""
+        first, second = _offered(FAL_IMAGE), _offered("https://cdn.example/other.png")
+        real_set = type(media_links._offered).__setitem__
+        competitor: list[threading.Thread] = []
+
+        class Racing(type(media_links._offered)):
+            def __setitem__(self, key, value):
+                if not competitor:
+                    thread = threading.Thread(target=media_links.record, args=(24, (second,)))
+                    competitor.append(thread)
+                    thread.start()
+                    thread.join(timeout=0.5)
+                    assert thread.is_alive(), (
+                        "the second answer wrote while the first held the record"
+                    )
+                real_set(self, key, value)
+
+        racing = Racing(maxsize=media_links.MAX_CHATS, ttl=media_links.KEEP_S)
+        monkeypatch.setattr(media_links, "_offered", racing)
+        media_links.record(24, (first,))
+        competitor[0].join(timeout=5)
+
+        assert media_links.find(24, first.ref.url) == first
+        assert media_links.find(24, second.ref.url) == second
+
+
+class TestShowMediaGuards:
+    """show_media fetches through media_store.keep, so every guard and limit still holds.
+
+    The recorded address is served by the local media host, reached with the
+    widened reach of the other fetch tests.
+    """
+
+    @pytest.fixture
+    def show(self, monkeypatch, media_root, media_host):
+        base, local, _seen = media_host
+        real = media_store.download
+        monkeypatch.setenv(media_store.ENV_IMAGE_MB, "1")
+
+        def from_the_local_host(url, expected, into, *, reach, deadline_s):
+            assert reach == media_store.HTTPS_PUBLIC
+            name = url.rsplit("/", 1)[1]
+            return real(f"{base}/{name}", expected, into, reach=local, deadline_s=deadline_s)
+
+        monkeypatch.setattr(media_store, "download", from_the_local_host)
+
+        def shown(name: str, chat: int = 31) -> tuple[str, list[dict[str, Any]]]:
+            url = f"https://cdn.example/out/{name}"
+            media_links.record(chat, (_offered(url),))
+            sink = viz_sink.new_sink()
+            said = mcp_media.show_chosen(mcp_media.Chat(chat, sink), url, "")
+            items = [item for frame in viz_sink.drain(sink) for item in frame.items]
+            return said, items
+
+        return shown
+
+    def test_an_image_is_shown(self, show):
+        said, [item] = show("cat.png")
+        assert said.startswith("Shown in the chat: the image, 1 KB.")
+        assert (item["state"], item["alt"]) == ("ready", "NSE top gainers")
+
+    @pytest.mark.parametrize("name", ["big.png", "endless.png"])
+    def test_an_image_over_the_cap_shows_as_too_large(self, show, name):
+        said, [item] = show(name)
+        assert said.startswith("Not shown: the image is larger than the 1 MB")
+        assert (item["state"], item["limit_bytes"]) == ("too_large", MB)
+
+    @pytest.mark.parametrize("name", ["page.png", "lie.png"])
+    def test_what_is_not_an_image_is_refused(self, show, name):
+        said, items = show(name)
+        assert said.startswith("Not shown: what that address holds is not an image")
+        assert items == []
+
+    @pytest.mark.parametrize("name", ["missing.png", "private.png", "zipped.png"])
+    def test_what_cannot_be_fetched_safely_is_refused(self, show, name):
+        said, items = show(name)
+        assert said.startswith("Not shown: the image could not be fetched")
+        assert items == []
+
+    def test_the_chats_limit_holds(self, show, monkeypatch):
+        monkeypatch.setattr(media_store, "MAX_PER_CONVERSATION", 1)
+        assert show("cat.png")[0].startswith("Shown in the chat")
+        said, items = show("hop.png")
+        assert said.startswith("Not shown: this chat already holds")
+        assert items == []
 
 
 # ---------------------------------------------------------------------------
@@ -637,6 +845,56 @@ class TestChatApps:
         assert whatsapp_chat._send_file_to_self(photo) and whatsapp_chat._send_file_to_self(video)
         assert sent[0] == {"image": str(photo.path), "caption": "image for a test"}
         assert sent[1]["document"] == str(video.path) and sent[1]["filename"].endswith(".mp4")
+
+    @staticmethod
+    def _shown_with_show_media(monkeypatch, chat: int) -> FollowedTurn:
+        """A turn whose bot showed a connector's image by its address with show_media."""
+
+        def download(url, expected, into, *, reach, deadline_s):
+            del reach, deadline_s
+            assert (url, expected) == (FAL_IMAGE, "image/png")
+            into.write_bytes(PNG)
+            return expected, len(PNG)
+
+        monkeypatch.setattr(media_store, "download", download)
+        media_links.record(chat, (_offered(FAL_IMAGE),))
+        sink = viz_sink.new_sink()
+        said = mcp_media.show_chosen(mcp_media.Chat(chat, sink), FAL_IMAGE, "")
+        assert said.startswith("Shown in the chat: the image")
+        frames = [
+            Token(delta="Here is the table.").to_dict(),
+            *(frame.to_dict() for frame in viz_sink.drain(sink)),
+            {"type": "done"},
+        ]
+        return FollowedTurn(
+            TurnStart(started=True), [f"data: {json.dumps(frame)}\n\n" for frame in frames]
+        )
+
+    def test_telegram_sends_what_show_media_showed(self, monkeypatch, media_root):
+        messenger, posted = self._telegram(monkeypatch)
+        followed = self._shown_with_show_media(monkeypatch, 17)
+        chat_bridge.follow(followed, messenger, chat_bridge.Turn("alice", 17, trading=False))
+
+        [photo] = [request for request in posted if request.url.path.endswith("/sendPhoto")]
+        body = photo.read()
+        assert PNG in body and b"NSE top gainers" in body
+
+    def test_whatsapp_sends_what_show_media_showed(self, monkeypatch, media_root):
+        shown: list[Stored] = []
+
+        def send_file(media: Stored) -> bool:
+            shown.append(media)
+            return True
+
+        monkeypatch.setattr(whatsapp_chat, "_pairing", lambda: (ALICE, "first"))
+        messenger = whatsapp_chat.WhatsAppMessenger(
+            ALICE, send=lambda _t: True, send_file=send_file
+        )
+        followed = self._shown_with_show_media(monkeypatch, 18)
+        chat_bridge.follow(followed, messenger, chat_bridge.Turn(ALICE, 18, trading=False))
+
+        [image] = shown
+        assert (image.kind, image.alt, image.path.read_bytes()) == ("image", "NSE top gainers", PNG)
 
     def test_whatsapp_sends_nothing_once_linked_again(self, monkeypatch, media_root):
         shown: list[Stored] = []

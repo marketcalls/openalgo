@@ -309,6 +309,8 @@ if not exist "%OPENALGO_DIR%\frontend\dist\" (
     if not errorlevel 1 (
         echo [OPTIONAL] Building React frontend (dist\ not found^)...
         pushd "%OPENALGO_DIR%\frontend"
+        REM @openuidev/lang-core sends install telemetry unless this is set.
+        set "OPENUI_TELEMETRY_DISABLED=1"
         call npm ci
         call npm run build
         if errorlevel 1 (

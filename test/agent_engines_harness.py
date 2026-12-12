@@ -27,6 +27,13 @@ SHIMS = FIXTURES / "shims"
 FAKE_NAMES = ("claude", "codex", "grok")
 IS_WINDOWS = os.name == "nt"
 
+#: A product deadline in a test that is not about it. On Windows a fake starts
+#: through PowerShell and then this interpreter, which a loaded CI runner has
+#: taken more than the eight seconds discovery allows. A test about a deadline
+#: sets its own small one and uses a fake that hangs; everything else waits for
+#: the answer, bounded only by pytest's own ``--timeout=120``.
+DEADLINE_NOT_UNDER_TEST_S = 60.0
+
 _FAKE_SCRIPTS = {
     "claude": ("fake_claude.py", ()),
     "codex": ("fake_codex_app_server.py", ()),
@@ -171,8 +178,10 @@ def guard_children(monkeypatch, root: Path) -> list[list[str]]:
 def isolate(
     monkeypatch, tmp_path: Path, *, fakes=FAKE_NAMES, extra_path: tuple[Path, ...] = ()
 ) -> Isolated:
-    """Point every home and search variable into ``tmp_path`` and reset discovery."""
-    from services.agent.engines import discovery, procs
+    """Point every home and search variable into ``tmp_path``, reset discovery and
+    what the safety Test and its automatic run after an update remember, and lift
+    the version, status and model-list deadlines out of the way of a slow start."""
+    from services.agent.engines import confinement, discovery, models, procs, retest, status
 
     home = tmp_path / "home"
     home.mkdir()
@@ -188,8 +197,13 @@ def isolate(
     monkeypatch.setenv("PATH", os.pathsep.join([str(bin_dir), *(str(p) for p in extra_path)]))
     monkeypatch.setattr(discovery, "SYSTEM_FOLDERS", ())
     monkeypatch.setattr(procs, "SCRATCH_BASE", scratch)
+    monkeypatch.setattr(discovery, "VERSION_TIMEOUT_S", DEADLINE_NOT_UNDER_TEST_S)
+    monkeypatch.setattr(status, "STATUS_TIMEOUT_S", DEADLINE_NOT_UNDER_TEST_S)
+    monkeypatch.setattr(models, "MODELS_TIMEOUT_S", DEADLINE_NOT_UNDER_TEST_S)
     foreign = guard_children(monkeypatch, tmp_path)
     discovery.reset_state()
+    retest.reset_state()
+    confinement.reset_tested()
     return Isolated(root=tmp_path, home=home, bin=bin_dir, scratch=scratch, foreign=foreign)
 
 
@@ -215,6 +229,9 @@ def scratch_agent_db(monkeypatch, tmp_path: Path):
     agent_db.clear_agent_cache()
 
     def cleanup() -> None:
+        delivery = sys.modules.get("services.agent.report_delivery")
+        if delivery is not None:
+            delivery.forget_waiting()
         agent_settings.invalidate_cache()
         agent_db.clear_agent_cache()
         session.remove()

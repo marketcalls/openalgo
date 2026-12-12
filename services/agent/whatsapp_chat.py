@@ -18,7 +18,7 @@ from typing import Any
 
 from database import agent_db, whatsapp_db
 from database.agent_db import ChannelAccount
-from services.agent import chat_bridge, media_store
+from services.agent import channel_approvals, chat_bridge, chat_markdown, media_store
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -132,7 +132,7 @@ def _send_file_to_self(media: media_store.Stored) -> bool:
 
 
 class WhatsAppMessenger:
-    """Sends a bot's words to the trader's chat with themselves.
+    """Sends a bot's words to the trader's chat with themselves, in WhatsApp's own formatting.
 
     The latest call it offers is the one a typed approve or deny answers.
 
@@ -164,7 +164,7 @@ class WhatsAppMessenger:
         return self._still_linked() and self._send(text)
 
     def say(self, text: str) -> None:
-        for piece in chat_bridge.pieces(text, MESSAGE_CHARS):
+        for piece in chat_markdown.messages(text, MESSAGE_CHARS, chat_markdown.WHATSAPP):
             self._deliver(piece)
 
     def working(self) -> None:
@@ -182,7 +182,7 @@ class WhatsAppMessenger:
         typed approve never answers a call whose words did not all arrive.
         """
         reply = REPLY_EITHER if can_approve else REPLY_DENY
-        *before, last = chat_bridge.pieces(f"{text}\n\n{reply}", MESSAGE_CHARS) or [reply]
+        *before, last = chat_markdown.pieces(f"{text}\n\n{reply}", MESSAGE_CHARS) or [reply]
         if not all(self._deliver(piece) for piece in before):
             last, can_approve = PART_LOST, False
         _hold_offer(self.owner, _Offer(token, can_approve=False))
@@ -227,24 +227,24 @@ def on_self_chat(owner: str, text: str, messenger: WhatsAppMessenger | None = No
         _keep_offer(owner, offer)
         messenger.say(CANNOT_APPROVE)
         return
-    chat_bridge.run_in_app(
-        lambda: _decide(owner, offer.token, approve, messenger), "AgentChatDecide"
-    )
+    chat_bridge.run_in_app(lambda: _decide(owner, offer, approve, messenger), "AgentChatDecide")
 
 
 def _link(owner: str) -> dict | None:
     return agent_db.channel_link(KIND, owner, SELF_CHAT)
 
 
-def _decide(owner: str, token: str, approve: bool, messenger: WhatsAppMessenger) -> None:
+def _decide(owner: str, offer: _Offer, approve: bool, messenger: WhatsAppMessenger) -> None:
     try:
         link = _link(owner)
         if link is None:
             return
-        said = chat_bridge.decide(link, token, approve, messenger)
+        said = chat_bridge.decide(link, offer.token, approve, messenger)
     except Exception:
         logger.exception("Could not take an approval from WhatsApp")
         said = NOT_DECIDED
+    if channel_approvals.is_held(offer.token):
+        _keep_offer(owner, offer)
     messenger.say(said)
 
 

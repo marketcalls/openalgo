@@ -90,6 +90,10 @@ export function useMcpSignIn(connector: SignInTarget, onSignedIn: () => void) {
       setFlow(null)
     },
     onSuccess: (started) => {
+      if (started.state === 'succeeded') {
+        settle(started)
+        return
+      }
       if (started.state !== 'waiting' || !started.authorization_url) {
         setError('OpenAlgo did not get a sign-in page back, so nothing was opened. Try again.')
         if (started.flow_id) cancel.mutate(started.flow_id)

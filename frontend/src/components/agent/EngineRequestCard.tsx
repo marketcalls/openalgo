@@ -10,10 +10,9 @@ import { Button } from '@/components/ui/button'
 import type { AgentEngineRequest, EngineRequestOutcome } from '@/lib/agent/engineRequests'
 import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
-import { MissingDetails, RequestedCall } from './ApprovalParts'
+import { drawsOwnHeadline, MissingDetails, ParkedCall } from './ApprovalParts'
 import { formatCountdown } from './config/deviceSignIn'
 import { useSecondsLeft } from './config/useSecondsLeft'
-import { McpActionRequest } from './McpActionRequest'
 
 const APPROVED = 'Approved. The result follows below.'
 const REJECTED = 'Rejected.'
@@ -32,6 +31,8 @@ function closedSentence(outcome: EngineRequestOutcome): string {
       return 'Declined because the page closed.'
     case 'turn_end':
       return 'Declined because the reply ended.'
+    case 'asked':
+      return 'Declined because the bot asked you a question first: your answer may change it.'
   }
 }
 
@@ -143,15 +144,18 @@ export function EngineRequestCard({ item, live }: EngineRequestCardProps) {
           This turn is waiting for your approval.
         </p>
       )}
-      <p className="text-sm font-medium text-foreground">
-        {request.summary || `The engine asks to run ${request.tool || 'a tool'}.`}
-      </p>
+      {!drawsOwnHeadline(request.tool) && (
+        <p className="text-sm font-medium text-foreground">
+          {request.summary || `The engine asks to run ${request.tool || 'a tool'}.`}
+        </p>
+      )}
       <ul className="space-y-1">
-        {request.kind === 'connector' ? (
-          <McpActionRequest args={request.args} />
-        ) : (
-          <RequestedCall tool={request.tool} args={request.args} />
-        )}
+        <ParkedCall
+          tool={request.tool}
+          args={request.args}
+          missing={request.missing}
+          connector={request.kind === 'connector'}
+        />
       </ul>
       {open ? (
         <AnswerControls request={request} />

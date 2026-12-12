@@ -57,6 +57,11 @@ os.environ["LOG_DIR"] = "log/test"
 os.environ["AGENT_VAULT_STORE"] = "file"
 os.environ.pop("AGENT_VAULT_DIR", None)
 
+# agno posts usage telemetry from a daemon thread through its own httpx client,
+# which outlives the test that built the agent and reaches any test that patches
+# httpx for the whole process.
+os.environ["AGNO_TELEMETRY"] = "false"
+
 # utils.broker_keys reads the .env file itself to learn which broker .env sets
 # (os.environ holds whichever broker was logged in last). Point it at a file
 # that does not exist, so no test reads the operator's broker keys and every
@@ -102,6 +107,48 @@ def _agent_turn_context_read_afresh():
     if module is not None:
         module._reset_for_tests()
     yield
+
+
+@pytest.fixture(autouse=True)
+def _agent_media_links_forgotten():
+    """No test's show_media finds an address another test's connector answered with.
+
+    Conversation ids restart in each test's database, so a recorded address
+    would be offered to the next test's chat. Only when a test has imported the module.
+    """
+    import sys
+
+    module = sys.modules.get("services.agent.media_links")
+    if module is not None:
+        module._reset_for_tests()
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _agent_background_runs_forgotten():
+    """No test's background run waits behind, or is spaced from, another test's.
+
+    The run queue keeps its running slots, its waiting runs and its last start
+    per process, and every test runs on the same clock. Only when a test has
+    imported the module.
+    """
+    import sys
+
+    module = sys.modules.get("services.agent.run_queue")
+    if module is not None:
+        module._reset_for_tests()
+    yield
+
+
+@pytest.fixture
+def background_starts_not_spaced(monkeypatch):
+    """Background runs start with no time between them, for a test that starts
+    several at one instant and is not about the spacing."""
+    from datetime import timedelta
+
+    from services.agent import run_queue
+
+    monkeypatch.setattr(run_queue, "START_SPACING", timedelta(0))
 
 
 @pytest.fixture

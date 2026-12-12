@@ -72,6 +72,16 @@ ask_fail2ban() {
     return 0
 }
 
+ask_remote_mcp_orders() {
+    MCP_ALLOW_ORDERS="false"
+    local answer=""
+    read -r -p "Allow AI clients connected through Remote MCP to place, modify and cancel live orders? (y/N): " answer || answer=""
+    case "$answer" in
+        [Yy]|[Yy][Ee][Ss]) MCP_ALLOW_ORDERS="true" ;;
+    esac
+    return 0
+}
+
 # A real IP address, as Python's ipaddress module reads one
 fail2ban_valid_ip() {
     [ -n "$1" ] && command -v python3 >/dev/null 2>&1 \
@@ -230,9 +240,12 @@ log "\nRemote MCP lets hosted AI clients (Claude.ai, ChatGPT) connect to OpenAlg
 log "Skip this if you only use the local MCP server with Claude Desktop / Cursor." "$YELLOW"
 read -p "Enable Remote MCP? (y/N): " enable_mcp_input
 ENABLE_REMOTE_MCP="false"
+MCP_ALLOW_ORDERS="false"
 if [[ $enable_mcp_input =~ ^[Yy]$ ]]; then
     ENABLE_REMOTE_MCP="true"
     log "Remote MCP will be enabled at https://$DOMAIN/mcp" "$GREEN"
+    log "Each new AI connector waits for your approval under Admin > Remote MCP." "$YELLOW"
+    ask_remote_mcp_orders
 fi
 
 # Optional fail2ban for this server (default No)
@@ -461,12 +474,14 @@ else
 
     # Enable Remote MCP if the operator opted in. Same-domain mode: /mcp and
     # /oauth/* are served from the same nginx vhost as the dashboard, no
-    # extra config needed. Other MCP_* keys (auto-approve, write scope, CORS
-    # allowlist) inherit their defaults from .sample.env — flip them later
-    # in .env if you want stricter behavior on a shared deployment.
+    # extra config needed. Approval of new connectors and the CORS allowlist
+    # keep their .sample.env values; order placement is on only after a yes.
     if [ "$ENABLE_REMOTE_MCP" = "true" ]; then
         $SUDO sed -i "s|MCP_HTTP_ENABLED = 'False'|MCP_HTTP_ENABLED = 'True'|g" .env
         $SUDO sed -i "s|MCP_PUBLIC_URL = ''|MCP_PUBLIC_URL = 'https://$DOMAIN'|g" .env
+        if [ "$MCP_ALLOW_ORDERS" = "true" ]; then
+            $SUDO sed -i "s|^MCP_OAUTH_WRITE_SCOPE_ENABLED *=.*|MCP_OAUTH_WRITE_SCOPE_ENABLED = 'True'|" .env
+        fi
         log "Remote MCP enabled at https://$DOMAIN/mcp" "$GREEN"
     fi
 fi
@@ -834,8 +849,9 @@ server {
         proxy_redirect off;
     }
 
-    # Deny hidden files
-    location ~ /\. {
+    # Deny hidden files. /.well-known/ (RFC 8615) stays open: Remote MCP's
+    # OAuth discovery lives there, and a 403 makes ChatGPT report no OAuth.
+    location ~ /\.(?!well-known/) {
         deny all;
         access_log off;
         log_not_found off;
@@ -1042,6 +1058,11 @@ log "Installation Path: $INSTALL_PATH" "$BLUE"
 log "Container: openalgo-web" "$BLUE"
 if [ "$ENABLE_REMOTE_MCP" = "true" ]; then
     log "Remote MCP: Enabled at https://$DOMAIN/mcp" "$BLUE"
+    if $SUDO grep -qiE "^[[:space:]]*MCP_OAUTH_WRITE_SCOPE_ENABLED[[:space:]]*=[[:space:]]*['\"]?true['\"]?[[:space:]]*$" "$INSTALL_PATH/.env"; then
+        log "Remote MCP order placement: On" "$BLUE"
+    else
+        log "Remote MCP order placement: Off (turn it on under Admin > Remote MCP)" "$BLUE"
+    fi
 else
     log "Remote MCP: Disabled" "$BLUE"
 fi

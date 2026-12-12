@@ -32,11 +32,25 @@ import type { ReactNode } from 'react'
 import { groupIndian, money } from '@/lib/trading/format'
 import { cn } from '@/lib/utils'
 
-/** Up, down and neither, in the two themes. */
+/** Up, down and neither, in the two themes: the chart theme's green and red (`RETURN_COLORS`). */
 export const TONE = {
-  up: 'text-emerald-600 dark:text-emerald-500',
-  down: 'text-red-600 dark:text-red-400',
+  up: 'text-[#00855d] dark:text-[#14b887]',
+  down: 'text-[#d42f34] dark:text-[#f0525f]',
   flat: 'text-muted-foreground',
+} as const
+
+/** The same green and red as a faint fill, for a bar or a box behind a figure. */
+export const TONE_FILL = {
+  up: 'bg-[#00855d]/10 dark:bg-[#14b887]/10',
+  down: 'bg-[#d42f34]/10 dark:bg-[#f0525f]/10',
+  flat: 'bg-muted',
+} as const
+
+/** The same green and red as a brief flash behind a figure that just ticked. */
+export const TONE_FLASH = {
+  up: 'bg-[#00855d]/20 dark:bg-[#14b887]/20',
+  down: 'bg-[#d42f34]/20 dark:bg-[#f0525f]/20',
+  flat: '',
 } as const
 
 export type Tone = keyof typeof TONE
@@ -210,6 +224,58 @@ export function Stat({
       </div>
       <div className={cn('truncate font-mono text-[12px] tabular-nums text-foreground', className)}>
         {value}
+      </div>
+    </div>
+  )
+}
+
+export interface RangeBarProps {
+  label: string
+  low: number
+  high: number
+  value: number
+  format: (value: number) => string
+  note?: string
+}
+
+/**
+ * Where the last price sits between two extremes.
+ *
+ * This is the one thing a range tells a trader that its two numbers do not: a
+ * stock a rupee off its low and one a rupee off its high read identically as
+ * "1,302 to 1,316" and are not the same instrument to hold. The marker is
+ * clamped rather than allowed to leave the track, because a live tick can and
+ * does breach a served high.
+ */
+export function RangeBar({ label, low, high, value, format, note }: RangeBarProps) {
+  const span = high - low
+  const raw = span > 0 ? ((value - low) / span) * 100 : 50
+  const at = Math.min(Math.max(raw, 0), 100)
+  return (
+    <div className="min-w-0">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-[10px] leading-4 tracking-wide text-muted-foreground uppercase">
+          {label}
+        </span>
+        {note && <span className="truncate text-[10px] text-muted-foreground">{note}</span>}
+      </div>
+      <div
+        className="relative mt-1.5 h-1.5 rounded-full bg-muted"
+        role="img"
+        aria-label={`${label}: ${format(low)} to ${format(high)}, last ${format(value)}`}
+      >
+        <div
+          className="absolute inset-y-0 left-0 rounded-full bg-foreground/20"
+          style={{ width: `${at}%` }}
+        />
+        <span
+          className="absolute top-1/2 h-3 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground"
+          style={{ left: `${at}%` }}
+        />
+      </div>
+      <div className="mt-1 flex justify-between gap-2 font-mono text-[11px] tabular-nums text-muted-foreground">
+        <span className="truncate">{format(low)}</span>
+        <span className="truncate">{format(high)}</span>
       </div>
     </div>
   )

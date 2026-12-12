@@ -1,7 +1,7 @@
 """An API chat's tools beyond the core, sent by name and reached through a directory.
 
 agno sends every tool definition with every model request, so an API chat
-lists its core tools whole: :data:`~services.agent.engines.bridge_tools.ALWAYS_LOADED`,
+lists its core tools whole: :data:`~services.agent.engines.bridge_tools.CORE_TOOLS`,
 the tools the prompt's sections name, and every tool that asks the trader
 before it runs. The rest are one line each in the description of
 ``describe_tools``, which answers the full schemas of the tools it is asked
@@ -18,24 +18,29 @@ from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from services.agent.engines.bridge_tools import (
-    ALWAYS_LOADED,
+    CORE_TOOLS,
     ToolOutcome,
     asks_a_person,
+    details_answer,
     prepare,
     run_function,
 )
+from services.agent.switches import SETTING_TOOL
+from utils import real_threading
 
 if TYPE_CHECKING:
     from agno.tools.function import Function
 
 DESCRIBE_TOOL = "describe_tools"
 CALL_TOOL = "call_tool"
-#: Listed whole beside ALWAYS_LOADED, because a prompt section tells the model to call them.
+#: Listed whole beside CORE_TOOLS, because a prompt section tells the model to call them.
 NAMED_BY_PROMPT: frozenset[str] = frozenset(
     {
         "render_ui",
+        "read_ui_guide",
         "list_mcp_tools",
         "call_mcp_tool",
+        "show_media",
         "get_skill_instructions",
         "get_skill_reference",
         "memory_update",
@@ -55,6 +60,9 @@ NAMED_BY_PROMPT: frozenset[str] = frozenset(
         "plot_open_interest",
         "plot_gamma_exposure",
         "plot_volatility_surface",
+        SETTING_TOOL,
+        "draw_trendline",
+        "clear_drawings",
     }
 )
 MAX_DESCRIBED = 8
@@ -99,6 +107,8 @@ class Directory:
 
     def __init__(self, functions: Mapping[str, Function]) -> None:
         self._functions = dict(functions)
+        self._lock = real_threading.Lock()
+        self._sent: set[str] = set()
 
     def __bool__(self) -> bool:
         return bool(self._functions)
@@ -123,6 +133,8 @@ class Directory:
         unknown = [name for name in asked if name not in self._functions]
         if not found:
             return ToolOutcome(self._unknown(", ".join(unknown) or "(none)"), is_error=True)
+        with self._lock:
+            self._sent.update(name for name in asked if name in self._functions)
         answer: dict[str, Any] = {"tools": found}
         if unknown:
             answer["unknown"] = unknown
@@ -134,23 +146,34 @@ class Directory:
         if function is None:
             return ToolOutcome(self._unknown(name[:80]), is_error=True)
         outcome = run_function(function, dict(arguments or {}))
-        if outcome.is_error:
-            return ToolOutcome(f"{outcome.text} {THROUGH.format(name=name)}", is_error=True)
-        return outcome
+        if not outcome.is_error:
+            return outcome
+        if outcome.names_refused and self._first_sent(name):
+            again = f"Call call_tool again now, with name {name}"
+            return ToolOutcome(details_answer(function, outcome.text, again), is_error=True)
+        return ToolOutcome(f"{outcome.text} {THROUGH.format(name=name)}", is_error=True)
+
+    def _first_sent(self, name: str) -> bool:
+        """Mark ``name``'s schema sent; whether it had not been sent this turn."""
+        with self._lock:
+            first = name not in self._sent
+            self._sent.add(name)
+        return first
 
     def _unknown(self, name: str) -> str:
         return UNKNOWN.format(name=name, names=", ".join(self._functions))
 
 
 def as_sent(surface: str, toolkits: Sequence[Any]) -> list[Any]:
-    """The toolkits a run on ``surface`` sends: a chat's behind the directory, the rest whole.
+    """The toolkits a run on ``surface`` sends: a typed chat's behind the directory, the
+    rest whole.
 
-    The chart and voice surfaces keep every tool listed: their turns are short
-    and a lookup would cost them a round trip.
+    The voice surface keeps every tool listed: its turns are short and a lookup
+    would cost it a round trip.
     """
-    from services.agent.tools import SURFACE_CHAT
+    from services.agent.tools import CHAT_SURFACES
 
-    return behind_directory(toolkits) if surface == SURFACE_CHAT else list(toolkits)
+    return behind_directory(toolkits) if surface in CHAT_SURFACES else list(toolkits)
 
 
 def behind_directory(toolkits: Sequence[Any]) -> list[Any]:
@@ -160,7 +183,7 @@ def behind_directory(toolkits: Sequence[Any]) -> list[Any]:
     The toolkits are this run's own, built for it, so their tools are taken out
     in place. A tool that pauses the run for the trader stays where it is.
     """
-    keep = ALWAYS_LOADED | NAMED_BY_PROMPT
+    keep = CORE_TOOLS | NAMED_BY_PROMPT
     behind: dict[str, Function] = {}
     for toolkit in toolkits:
         for name, function in list(toolkit.functions.items()):

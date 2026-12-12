@@ -31,7 +31,13 @@ import type { useMcpSignIn } from './McpSignIn'
 import { McpSignInMethodFields } from './McpSignInMethod'
 import { composedValue, type HeaderDraft, headerRowsProblem, headersFromSaved } from './mcpHeaders'
 import { connectorUrlProblem } from './mcpPaste'
-import { ownClientOf, type SignInDraft, signInDraftProblem } from './mcpSignInDraft'
+import {
+  AUTO_CONNECT_TEXT,
+  type ClientOffer,
+  ownClientOf,
+  type SignInDraft,
+  signInDraftProblem,
+} from './mcpSignInDraft'
 
 type SignIn = ReturnType<typeof useMcpSignIn>
 
@@ -89,6 +95,11 @@ const WAYS: { method: McpAuthMethod; title: string; text: string }[] = [
     text: 'You sign in at the service in a new tab. OpenAlgo keeps the sign-in encrypted and renews it on its own.',
   },
   {
+    method: 'auto',
+    title: 'Auto-connect',
+    text: AUTO_CONNECT_TEXT,
+  },
+  {
     method: 'header',
     title: 'API key',
     text: 'A key or token you got from the service, sent in a header with every call.',
@@ -99,6 +110,13 @@ const WAYS: { method: McpAuthMethod; title: string; text: string }[] = [
     text: 'The server answers anyone who has its address.',
   },
 ]
+
+/** The Configuration tab has not looked at the server, so it offers the clients that need no look. */
+const CONFIGURATION_OFFER: ClientOffer = {
+  registration: true,
+  clientDocument: false,
+  clientDocumentReady: false,
+}
 
 function draftFor(method: McpAuthMethod, connector: McpConnector): SignInDraft {
   return {
@@ -178,6 +196,38 @@ function stateOfBrowserSignIn(connector: McpConnector): string {
   }
 }
 
+function stateOfAutoConnect(connector: McpConnector): string {
+  return connector.oauth?.state === 'signed_in'
+    ? 'Connected with its own client ID.'
+    : 'OpenAlgo lost access. Reconnect to get new access with the saved client.'
+}
+
+/** Auto-connect in use: Reconnect gets new access with the saved client ID and secret at once. */
+function AutoConnectControls({ signIn, onReplace }: { signIn: SignIn; onReplace: () => void }) {
+  return (
+    <div className="flex gap-2">
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={signIn.start.isPending}
+        onClick={() => signIn.start.mutate()}
+      >
+        {signIn.start.isPending ? 'Reconnecting' : 'Reconnect'}
+      </Button>
+      <Button type="button" size="sm" variant="ghost" onClick={onReplace}>
+        Replace client
+      </Button>
+    </div>
+  )
+}
+
+function stateOf(method: McpAuthMethod, connector: McpConnector): string | null {
+  if (method === 'oauth') return stateOfBrowserSignIn(connector)
+  if (method === 'auto') return stateOfAutoConnect(connector)
+  return null
+}
+
 /** How OpenAlgo connects: one way in use; another is taken only once it answers. */
 function ConnectsSection({ connector, signIn }: { connector: McpConnector; signIn: SignIn }) {
   const queryClient = useQueryClient()
@@ -222,7 +272,7 @@ function ConnectsSection({ connector, signIn }: { connector: McpConnector; signI
           variant="outline"
           onClick={() => setDraft(draftFor(method, connector))}
         >
-          Use this
+          {method === 'auto' ? 'Set up' : 'Use this'}
         </Button>
       )
     if (method === 'oauth')
@@ -238,6 +288,13 @@ function ConnectsSection({ connector, signIn }: { connector: McpConnector; signI
           </Button>
           <BrowserSignIn connector={connector} signIn={signIn} />
         </div>
+      )
+    if (method === 'auto')
+      return (
+        <AutoConnectControls
+          signIn={signIn}
+          onReplace={() => setDraft(draftFor('auto', connector))}
+        />
       )
     if (method === 'header')
       return (
@@ -266,11 +323,7 @@ function ConnectsSection({ connector, signIn }: { connector: McpConnector; signI
             key={way.method}
             label={way.title}
             badge={way.method === active ? 'In use' : null}
-            value={
-              way.method === active && way.method === 'oauth'
-                ? stateOfBrowserSignIn(connector)
-                : way.text
-            }
+            value={(way.method === active ? stateOf(way.method, connector) : null) ?? way.text}
             control={controlFor(way.method)}
           >
             {draft?.method === way.method ? (
@@ -279,7 +332,7 @@ function ConnectsSection({ connector, signIn }: { connector: McpConnector; signI
                   draft={draft}
                   update={(patch) => setDraft({ ...draft, ...patch })}
                   host={connector.host}
-                  registration
+                  offer={CONFIGURATION_OFFER}
                   disabled={change.isPending}
                   showMethod={false}
                 />

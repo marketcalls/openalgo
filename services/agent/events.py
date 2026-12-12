@@ -8,8 +8,8 @@ socket connects). The connection itself is signed in
 
 The events, and what each payload holds:
 
-- ``agent_engines`` ``{}``: an engine check finished, so the engine listing
-  changed.
+- ``agent_engines`` ``{}``: an engine check finished, or an engine's safety Test
+  after an update started or ended, so the engine listing changed.
 - ``agent_conversations`` ``{"conversation_id": int, "running": bool}``: a turn
   started or ended in that conversation.
 - ``agent_sign_in`` ``{"provider": str}``: a sign-in flow moved on;
@@ -21,7 +21,8 @@ The events, and what each payload holds:
 - ``agent_watches`` ``{"conversation_id": int}``: a watch in that
   conversation was set, cancelled, fired or ended.
 - ``agent_routines`` ``{}``: a routine was made, changed or deleted, or one of
-  its runs started, failed, was missed or was skipped.
+  its runs started, failed, was missed or was skipped, or began to wait for a
+  free background slot, moved up in that line or stopped waiting.
 - ``agent_inbox`` ``{}``: a line reached the inbox, or lines were read or
   cleared.
 - ``agent_channels`` ``{}``: a chat app was paired or unpaired.
@@ -70,6 +71,13 @@ def turn_started(conversation_id: int) -> None:
 
 def turn_ended(conversation_id: int) -> None:
     publish(CONVERSATIONS, {"conversation_id": conversation_id, "running": False})
+
+
+def report_written(conversation_id: int) -> None:
+    """A routine's report was written into a chat, which a page showing it loads again."""
+    publish(
+        CONVERSATIONS, {"conversation_id": conversation_id, "running": False, "written": "report"}
+    )
 
 
 def engines_checked() -> None:

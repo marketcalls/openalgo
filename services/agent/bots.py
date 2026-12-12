@@ -19,6 +19,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from database import agent_db
 from services.agent import prompts
 from services.agent import tools as agent_tools
+from services.agent.switches import SETTING_TOOLKIT, Switch
 from services.agent.tools import ToolContext
 from utils.logging import get_logger
 
@@ -34,6 +35,9 @@ SECTION_KEY = "bot"
 WEB_TOOLKIT = "websearch"
 MCP_TOOLKIT = "mcp"
 ORDERS_TOOLKIT = "orders"
+ACCOUNT_TOOLKIT = "account"
+#: Offered to every bot, never listed among the tools a bot is set up with.
+ALWAYS_OFFERED = frozenset({ORDERS_TOOLKIT, SETTING_TOOLKIT})
 
 
 @dataclass(frozen=True)
@@ -179,7 +183,9 @@ def scoped(context: ToolContext, bot: Bot) -> ToolContext:
 
     The web and connector switches go off with their toolkits, which also keeps
     their prompt sections and an engine's own web tools out of the run. A paper
-    bot's run is a paper run, and never the other way round.
+    bot's run is a paper run, and never the other way round. The bot's own
+    switches that keep orders, account reads or connectors off are named on the
+    context (:func:`switches_off`).
     """
     return replace(
         context,
@@ -187,10 +193,21 @@ def scoped(context: ToolContext, bot: Bot) -> ToolContext:
         trading_enabled=context.trading_enabled and bot.may_trade,
         web_search_enabled=context.web_search_enabled and may_use(bot, WEB_TOOLKIT),
         mcp_enabled=context.mcp_enabled and may_use(bot, MCP_TOOLKIT),
-        toolkits=bot.toolkits | {ORDERS_TOOLKIT} if bot.toolkits is not None else None,
+        toolkits=bot.toolkits | ALWAYS_OFFERED if bot.toolkits is not None else None,
         connectors=bot.connectors,
         bot_id=bot.id,
+        switches_off=context.switches_off | switches_off(bot),
     )
+
+
+def switches_off(bot: Bot) -> frozenset[str]:
+    """The switches of ``bot`` that keep one of its abilities off."""
+    off = {
+        Switch.BOT_TRADING: not bot.may_trade,
+        Switch.BOT_ACCOUNT: not may_use(bot, ACCOUNT_TOOLKIT),
+        Switch.BOT_CONNECTORS: not may_use(bot, MCP_TOOLKIT),
+    }
+    return frozenset(switch.value for switch, is_off in off.items() if is_off)
 
 
 def run_the_sandbox() -> None:
@@ -234,7 +251,7 @@ def toolkit_choices() -> dict[str, str]:
     return {
         spec.key: spec.description
         for spec in agent_tools.registered_specs()
-        if agent_tools.SURFACE_CHAT in spec.surfaces and spec.key != ORDERS_TOOLKIT
+        if agent_tools.SURFACE_CHAT in spec.surfaces and spec.key not in ALWAYS_OFFERED
     }
 
 

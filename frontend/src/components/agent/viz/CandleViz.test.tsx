@@ -14,107 +14,12 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { CardSnapshotContext, CardSnapshots } from '@/lib/agent/cardImage'
+import { fade, RETURN_COLORS } from '@/lib/trading/returnTone'
+import { useThemeStore } from '@/stores/themeStore'
+import * as harness from '@/test/candleChartHarness'
 import { CandleViz } from './CandleViz'
 
-interface SeriesStub {
-  type: string
-  options: Record<string, unknown>
-  setData: ReturnType<typeof vi.fn>
-  priceScale: () => { setOptions: ReturnType<typeof vi.fn> }
-}
-
-interface ChartStub {
-  options: Record<string, unknown>
-  series: SeriesStub[]
-  indicators: string[]
-  primitives: Array<{ primitive: unknown; pane: number }>
-  destroyed: number
-  fitted: number
-  spacing: number[]
-  addSeries: (type: string, options?: Record<string, unknown>) => SeriesStub
-  addPrimitive: (primitive: unknown, pane: number) => void
-  addIndicator: (id: string) => void
-  /** The price series' bars as drawn: what it was last fed, as no transform runs here. */
-  primaryBars: () => unknown[]
-  fitContent: () => void
-  timeScale: { barSpacing: number; setBarSpacing: (value: number) => void }
-  takeScreenshot: () => { toDataURL: (type: string) => string }
-  destroy: () => void
-}
-
-const harness = vi.hoisted(() => {
-  const charts: ChartStub[] = []
-  // What a transform formed from the bars, when a test stands one in: the
-  // stub runs no transform of its own.
-  const formed: { elements: unknown[] | null } = { elements: null }
-  const createChart = vi.fn((_host: HTMLElement, options: Record<string, unknown>) => {
-    const chart: ChartStub = {
-      options,
-      series: [],
-      indicators: [],
-      primitives: [],
-      destroyed: 0,
-      fitted: 0,
-      spacing: [],
-      // A fresh chart opens wide, which is what a one-bar range would leave it
-      // at and what the bar-spacing cap exists to pull back.
-      timeScale: {
-        barSpacing: 120,
-        setBarSpacing: (value: number) => {
-          chart.spacing.push(value)
-          chart.timeScale.barSpacing = value
-        },
-      },
-      addSeries: (type: string, options?: Record<string, unknown>) => {
-        const series: SeriesStub = {
-          type,
-          options: options ?? {},
-          setData: vi.fn(),
-          priceScale: () => ({ setOptions: vi.fn() }),
-        }
-        chart.series.push(series)
-        return series
-      },
-      addPrimitive: (primitive: unknown, pane: number) => {
-        chart.primitives.push({ primitive, pane })
-      },
-      addIndicator: (id: string) => {
-        // An id this build does not know is exactly what the engine throws on.
-        if (id === 'not-an-indicator') throw new Error('unknown indicator')
-        chart.indicators.push(id)
-      },
-      primaryBars: () =>
-        formed.elements ?? (chart.series[0]?.setData.mock.calls.at(-1)?.[0] as unknown[]) ?? [],
-      fitContent: () => {
-        chart.fitted += 1
-      },
-      takeScreenshot: () => ({ toDataURL: (type: string) => `data:${type};base64,CANDLES` }),
-      destroy: () => {
-        chart.destroyed += 1
-      },
-    }
-    charts.push(chart)
-    return chart
-  })
-  // The brand mark is a host-owned primitive, so the stub records what it was
-  // constructed with; the test below asserts the asset and the corner rather
-  // than merely that something was added.
-  class LogoWatermark {
-    options: Record<string, unknown>
-    constructor(options: Record<string, unknown>) {
-      this.options = options
-    }
-  }
-  return { charts, createChart, LogoWatermark, formed }
-})
-
-vi.mock('openalgo-charts', () => ({
-  createChart: harness.createChart,
-  isValidTimezone: (zone: string) => zone === 'Asia/Kolkata',
-  lightTheme: {},
-  darkTheme: {},
-  LogoWatermark: harness.LogoWatermark,
-}))
+vi.mock('openalgo-charts', () => import('@/test/candleChartHarness'))
 
 // Imported for its registration only: the chart applies a transform itself.
 vi.mock('openalgo-charts/transform', () => ({}))
@@ -141,9 +46,8 @@ const SPEC = {
 }
 
 beforeEach(() => {
-  harness.charts.length = 0
-  harness.createChart.mockClear()
-  harness.formed.elements = null
+  harness.resetCharts()
+  useThemeStore.setState({ mode: 'light', appMode: 'live' })
 })
 
 describe('CandleViz', () => {
@@ -180,7 +84,93 @@ describe('CandleViz', () => {
     const chart = harness.charts[0]
     expect(chart.fitted).toBe(1)
     expect(chart.spacing).toEqual([24])
+    expect(chart.ranges).toEqual([])
     expect(screen.getByText('1 bar')).toBeInTheDocument()
+  })
+
+  it('leaves room left of the first bar so its date label is not cut at the edge', async () => {
+    harness.fit.spacing = 7
+    render(<CandleViz spec={SPEC} />)
+
+    await waitFor(() => expect(harness.charts).toHaveLength(1))
+    expect(harness.charts[0].ranges).toEqual([{ from: -0.5 - 28 / 7, to: 59.5 }])
+  })
+
+  it('prints axis prices with Indian grouping and the instrument decimals', async () => {
+    render(<CandleViz spec={{ ...SPEC, exchange: 'NSE' }} />)
+    await waitFor(() => expect(harness.charts).toHaveLength(1))
+    const format = harness.charts[0].options.priceFormatter as (price: number) => string
+    expect(format(24191)).toBe('24,191.00')
+    expect(format(1234567.5)).toBe('12,34,567.50')
+    expect(format(1315.05)).toBe('1,315.05')
+  })
+
+  it('names a bare underlying read as its near month in the header', async () => {
+    render(
+      <CandleViz
+        spec={{
+          ...SPEC,
+          symbol: 'CRUDEOIL19DEC26FUT',
+          exchange: 'MCX',
+          resolved: [{ from: 'CRUDEOIL', symbol: 'CRUDEOIL19DEC26FUT', exchange: 'MCX' }],
+        }}
+      />
+    )
+    await waitFor(() => expect(harness.charts).toHaveLength(1))
+    expect(screen.getByText('CRUDEOIL, near month: CRUDEOIL19DEC26FUT')).toBeInTheDocument()
+  })
+
+  it('keeps four decimals on a currency pair', async () => {
+    render(<CandleViz spec={{ ...SPEC, exchange: 'CDS' }} />)
+    await waitFor(() => expect(harness.charts).toHaveLength(1))
+    const format = harness.charts[0].options.priceFormatter as (price: number) => string
+    expect(format(83.2525)).toBe('83.2525')
+    expect(format(84)).toBe('84.0000')
+  })
+
+  it('keeps the figures of a price under one on the axis', async () => {
+    const currency = render(
+      <CandleViz spec={{ ...SPEC, exchange: 'CDS', reference_close: 0.1475 }} />
+    )
+    await waitFor(() => expect(harness.charts).toHaveLength(1))
+    const premium = harness.charts[0].options.priceFormatter as (price: number) => string
+    expect(premium(0.1475)).toBe('0.1475')
+    currency.unmount()
+    harness.resetCharts()
+
+    render(<CandleViz spec={{ ...SPEC, exchange: 'CRYPTO', reference_close: 0.00001234 }} />)
+    await waitFor(() => expect(harness.charts).toHaveLength(1))
+    const coin = harness.charts[0].options.priceFormatter as (price: number) => string
+    expect(coin(0.00001234)).toBe('0.00001234')
+    expect(coin(0.0000125)).toBe('0.00001250')
+  })
+
+  it("writes the axis to the master contract's tick, and a crypto price to its own figures", async () => {
+    const ticked = render(
+      <CandleViz
+        spec={{
+          ...SPEC,
+          symbol: 'XRPUSD',
+          exchange: 'CRYPTO',
+          reference_close: 2.12,
+          tick_size: 0.0001,
+        }}
+      />
+    )
+    await waitFor(() => expect(harness.charts).toHaveLength(1))
+    const axis = harness.charts[0].options.priceFormatter as (price: number) => string
+    expect([2.123, 2.1235, 2.124].map(axis)).toEqual(['2.1230', '2.1235', '2.1240'])
+    ticked.unmount()
+    harness.resetCharts()
+
+    render(
+      <CandleViz
+        spec={{ ...SPEC, symbol: 'XRPUSD', exchange: 'CRYPTO', reference_close: 2.1234 }}
+      />
+    )
+    await waitFor(() => expect(harness.charts).toHaveLength(1))
+    const untick = harness.charts[0].options.priceFormatter as (price: number) => string
+    expect(untick(2.1234)).toBe('2.1234')
   })
 
   it('draws a range whose high equals its low', async () => {
@@ -311,5 +301,115 @@ describe('CandleViz', () => {
 
     view.unmount()
     expect(snapshots.within(document.body)).toEqual([])
+  })
+})
+
+describe('CandleViz colour by return', () => {
+  const INTRADAY = {
+    ...SPEC,
+    interval: '5m',
+    chart_type: 'area',
+    indicators: [],
+    bars: [bar(1780633800, 1310), bar(1780634100, 1316), bar(1780634400, 1322)],
+  }
+
+  async function priceStyle(spec: unknown, last?: number) {
+    render(<CandleViz spec={spec} title="RELIANCE NSE 5m" last={last} />)
+    await waitFor(() => expect(harness.charts).toHaveLength(1))
+    return harness.charts[0].series[0].options.style as Record<string, unknown>
+  }
+
+  it('draws an up day green, with a green fill fading to nothing', async () => {
+    const { up } = RETURN_COLORS.light
+    const style = await priceStyle({
+      ...INTRADAY,
+      reference_close: 1300,
+      reference_source: 'previous_close',
+    })
+    expect(style).toEqual({
+      color: up,
+      areaTopColor: fade(up, 0.22),
+      areaBottomColor: fade(up, 0),
+    })
+    expect(harness.charts[0].options.theme).toMatchObject({ lastPriceUp: up, lastPriceDown: up })
+    expect(screen.getByText('+1.69%')).toHaveAttribute('data-tone', 'up')
+    expect(screen.getByText('Coloured against the previous close 1,300.00')).toBeInTheDocument()
+  })
+
+  it('draws a down day red against the previous close, even when the day rose from its open', async () => {
+    const style = await priceStyle({
+      ...INTRADAY,
+      reference_close: 1330,
+      reference_source: 'previous_close',
+    })
+    expect(style.color).toBe(RETURN_COLORS.light.down)
+    expect(screen.getByText('-0.60%')).toHaveAttribute('data-tone', 'down')
+  })
+
+  it('counts a flat day as up', async () => {
+    const style = await priceStyle({ ...INTRADAY, chart_type: 'line', reference_close: 1322 })
+    expect(style).toEqual({ color: RETURN_COLORS.light.up })
+  })
+
+  it('measures against the first close when the spec carries no reference', async () => {
+    const style = await priceStyle({ ...SPEC, chart_type: 'line' })
+    expect(style).toEqual({ color: RETURN_COLORS.light.down })
+    expect(screen.getByText('Coloured against the first close 1,315.00')).toBeInTheDocument()
+  })
+
+  it('splits a baseline at the reference', async () => {
+    const style = await priceStyle({ ...INTRADAY, chart_type: 'baseline', reference_close: 1318.5 })
+    expect(style.baseValue).toBe(1318.5)
+    expect(style.topColor).toBe(RETURN_COLORS.light.up)
+    expect(style.bottomColor).toBe(RETURN_COLORS.light.down)
+  })
+
+  it('leaves candles coloured bar by bar, and says so', async () => {
+    const style = await priceStyle({ ...INTRADAY, chart_type: 'candlestick', reference_close: 1 })
+    expect(style).toEqual({})
+    expect(screen.getByText('Coloured bar by bar')).toBeInTheDocument()
+    expect(screen.queryByText(/against the/)).toBeNull()
+  })
+
+  it('flips the colour in place when a live price crosses the reference', async () => {
+    const spec = { ...INTRADAY, reference_close: 1320, reference_source: 'previous_close' }
+    const view = render(<CandleViz spec={spec} title="RELIANCE NSE 5m" last={1325} />)
+    await waitFor(() => expect(harness.charts).toHaveLength(1))
+    const price = harness.charts[0].series[0]
+    expect((price.options.style as Record<string, unknown>).color).toBe(RETURN_COLORS.light.up)
+
+    view.rerender(<CandleViz spec={spec} title="RELIANCE NSE 5m" last={1312} />)
+
+    await waitFor(() =>
+      expect(price.applyOptions).toHaveBeenLastCalledWith(
+        expect.objectContaining({ color: RETURN_COLORS.light.down })
+      )
+    )
+    expect(harness.createChart).toHaveBeenCalledTimes(1)
+    expect(harness.charts[0].setTheme).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        lastPriceUp: RETURN_COLORS.light.down,
+        lastPriceDown: RETURN_COLORS.light.down,
+      })
+    )
+    expect(screen.getByText('-0.61%')).toHaveAttribute('data-tone', 'down')
+
+    view.rerender(<CandleViz spec={spec} title="RELIANCE NSE 5m" last={1320} />)
+    await waitFor(() =>
+      expect(price.applyOptions).toHaveBeenLastCalledWith(
+        expect.objectContaining({ color: RETURN_COLORS.light.up })
+      )
+    )
+    expect(harness.createChart).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['dark', { mode: 'dark', appMode: 'live' }, RETURN_COLORS.dark.up],
+    ['the analyzer', { mode: 'light', appMode: 'analyzer' }, RETURN_COLORS.dark.up],
+    ['light', { mode: 'light', appMode: 'live' }, RETURN_COLORS.light.up],
+  ] as const)('takes the theme pair in %s', async (_name, theme, up) => {
+    useThemeStore.setState(theme)
+    const style = await priceStyle({ ...INTRADAY, chart_type: 'line', reference_close: 1300 })
+    expect(style.color).toBe(up)
   })
 })

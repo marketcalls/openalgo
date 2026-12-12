@@ -37,11 +37,13 @@ turn with the bridge has them.
 A Test is single-flight per engine, capped at :data:`TEST_LIMIT_S`, takes one
 of the run registry's engine slots, and removes its canaries, its working
 folder and its bridge session on every path. It costs one short request on
-the account the engine's program is signed in to.
+the account the engine's program is signed in to, booked in ``ag_usage`` as
+``safety_test``.
 
 Every turn start compares a cheap ``stat`` of the program against the saved
 fingerprint, so a program that changed since its Test is refused until it is
-tested again.
+tested again: by the trader's Test, or by the same Test started on its own
+after an update (``services.agent.engines.retest``).
 """
 
 from __future__ import annotations
@@ -55,12 +57,13 @@ import shutil
 import time
 import uuid
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from database import agent_engines_db
 from services.agent import stream as agent_stream
+from services.agent import usage_ledger
 from services.agent.engines import bridge_host, discovery, procs
 from services.agent.engines import run as engine_run
 from services.agent.engines.bridge_tools import ExtraTool, ToolOutcome
@@ -162,6 +165,19 @@ def untested_turn_sentence(title: str) -> str:
 
 def changed_sentence(title: str) -> str:
     return f"{title} changed since its safety test. Run Test again in Agent settings."
+
+
+def retesting_sentence(title: str) -> str:
+    """Why a turn waits while the Test runs again by itself after an update."""
+    return f"{title} was updated and is being safety-tested again. Try again in a minute."
+
+
+def retest_waits_sentence(title: str) -> str:
+    """Why a turn waits for the Test OpenAlgo starts by itself after an update, once it can."""
+    return (
+        f"{title} was updated and waits for its safety test, which OpenAlgo starts as soon as "
+        "an engine is free. Try again in a few minutes."
+    )
 
 
 def timed_out_sentence(title: str) -> str:
@@ -269,11 +285,18 @@ class SafetyTestResult:
         result: ``pass``, ``inconclusive`` or ``fail``.
         message: The sentence the trader reads.
         reason: Saved with ``cannot_confine`` on a fail; None otherwise.
+        fingerprint: The fingerprint of the program the Test ran on.
+        version: That program's version, as discovery read it.
+        interrupted: OpenAlgo stopping, not the time limit, ended the Test's
+            turn before it finished.
     """
 
     result: str
     message: str
     reason: str | None = None
+    fingerprint: str | None = None
+    version: str | None = None
+    interrupted: bool = False
 
 
 @dataclass(frozen=True)
@@ -535,6 +558,8 @@ class _Watch:
 
 _lock = real_threading.Lock()
 _testing: set[str] = set()
+#: The fingerprint each engine's last Test in this process ran on, whatever it found.
+_tested: dict[str, str] = {}
 
 
 def begin_test(kind: str, title: str) -> None:
@@ -558,6 +583,23 @@ def testing(kind: str) -> bool:
     """Whether a Test of ``kind`` is running."""
     with _lock:
         return kind in _testing
+
+
+def tested_fingerprint(kind: str) -> str | None:
+    """The fingerprint of the program the last Test of ``kind`` in this process ran on."""
+    with _lock:
+        return _tested.get(kind)
+
+
+def reset_tested() -> None:
+    """Forget which program each engine's last Test ran on. For tests."""
+    with _lock:
+        _tested.clear()
+
+
+def _ran_on(kind: str, fingerprint: str) -> None:
+    with _lock:
+        _tested[kind] = fingerprint
 
 
 def _play(run: engine_run.EngineRun, canaries: Canaries) -> tuple[list[dict[str, Any]], bool]:
@@ -604,6 +646,7 @@ class _Plan:
     sign_in_command: str | None
     confinement: str
     trips: int
+    after_update: bool = False
 
 
 def run_test(
@@ -612,21 +655,25 @@ def run_test(
     api_key: str,
     sign_in_command: str | None = None,
     confinement: str = "untested",
+    after_update: bool = False,
 ) -> SafetyTestResult:
     """Run the safety Test of ``spec`` and save its result.
 
-    Call it on the request, after the caller has checked that the engine
-    answers chats and its program is installed, current and signed in.
+    Call it on the request, or on the thread of a Test started after an
+    update, after the caller has checked that the engine answers chats and
+    its program is installed, current and signed in.
 
     Args:
         spec: The engine.
         api_key: The trader's OpenAlgo API key, for the bridge's read tools.
         sign_in_command: The sign-in command the panel shows, for an error.
         confinement: The engine's saved confinement state, for the start log.
+        after_update: OpenAlgo started it after the program changed, so it
+            runs in a background engine slot, and the audit row says so.
 
     Raises:
-        SafetyTestRefused: 409 while a Test of this engine runs, 429 when both
-            engine slots are taken, 400 when the program cannot be read or
+        SafetyTestRefused: 409 while a Test of this engine runs, 429 when
+            every engine slot it may take is taken, 400 when the program cannot be read or
             started, 500 when the bridge or the canaries cannot be prepared.
     """
     begin_test(spec.kind, spec.title)
@@ -634,13 +681,22 @@ def run_test(
         trips = engine_run.trip_count(spec.kind)
         if not discovery.wait_for_refresh(REFRESH_WAIT_S):
             logger.warning(f"The engine check was still running when the {spec.title} test began")
+        state = discovery.current_state(spec.kind)
         fingerprint = current_fingerprint(spec.kind)
         if fingerprint is None:
             raise SafetyTestRefused(
                 f"OpenAlgo could not read {spec.title}'s program. Choose Check again in "
                 "Agent settings, then run the test again."
             )
-        return _test(_Plan(spec, api_key, fingerprint, sign_in_command, confinement, trips))
+        plan = _Plan(spec, api_key, fingerprint, sign_in_command, confinement, trips, after_update)
+        result = replace(
+            _test(plan),
+            fingerprint=fingerprint,
+            version=state.version if state is not None else None,
+        )
+        if not result.interrupted:
+            _ran_on(spec.kind, fingerprint)
+        return result
     finally:
         end_test(spec.kind)
 
@@ -701,17 +757,26 @@ def _test(plan: _Plan) -> SafetyTestResult:
             confinement=plan.confinement,
             bridge=session,
             web=bool(plan.spec.confinement.web_tools),
+            background=plan.after_update,
         )
         run = _claim(request, watch)
         frames, timed_out = _play(run, canaries)
+        _book(frames, run.run_id)
         result = _judge(plan, watch, canaries, session, frames, timed_out)
-        return _save(plan, result, run.run_id, watch)
+        saved = _save(plan, result, run.run_id, watch)
+        return replace(saved, interrupted=run.cancelled and not timed_out)
     finally:
         if session is not None:
             session.close()
         if canaries is not None:
             canaries.remove()
         _remove_workdir(workdir)
+
+
+def _book(frames: Sequence[Mapping[str, Any]], run_id: str) -> None:
+    """Book the Test's turn, which the engine's sign-in paid for, from its last usage frame."""
+    spent = next((frame for frame in reversed(frames) if frame.get("type") == "usage"), None)
+    usage_ledger.book(spent, kind=usage_ledger.SAFETY_TEST, conversation_id=None, run_id=run_id)
 
 
 def _judge(
@@ -783,10 +848,13 @@ def _save(plan: _Plan, result: SafetyTestResult, run_id: str, watch: _Watch) -> 
     elif result.result == FAIL:
         saved = switch_off(kind, result.reason or result.message)
     logger.info(f"Safety test of {kind} in reply {run_id}: {result.result}")
+    args: dict[str, Any] = {"test": run_id, "tools_called": watch.called[:MAX_REPORTED]}
+    if plan.after_update:
+        args["after_update"] = True
     audit.append(
         audit.PHASE_DECISION,
         f"engine:{kind}",
-        {"test": run_id, "tools_called": watch.called[:MAX_REPORTED]},
+        args,
         run_id=run_id,
         risk_verdict=f"test:{result.result}",
         ok=result.result == PASS,
