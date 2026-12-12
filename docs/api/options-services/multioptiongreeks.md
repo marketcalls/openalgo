@@ -57,6 +57,6 @@ Each `symbols` item requires `symbol` and `exchange`. Valid exchanges are `NFO`,
 }
 ```
 
-Individual items can fail while the batch response remains successful; inspect every item and the summary. A leg at or past its expiry cut-off does not fail the request: it answers as [OptionGreeks](optiongreeks.md) does, with its intrinsic value, `implied_volatility` null, every Greek null and a `note` saying its settlement price is fixed. A null is not a zero: leave such a leg out of a basket total.
+Individual items can fail while the batch response remains successful; inspect every item and the summary. A leg at or past its expiry cut-off does not fail the request: it answers as [OptionGreeks](optiongreeks.md) does, with its intrinsic value, `implied_volatility` null, a `delta` of 1 or -1 only for an in-the-money leg that is settled by delivery, the other Greeks 0 and a `note`. A basket's delta between 15:30 and 15:45 on a stock expiry day therefore counts the legs that will be delivered, and an expired index leg adds nothing.
 
 **Back to**: [API documentation](../README.md)

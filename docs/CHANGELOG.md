@@ -8,7 +8,7 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
-### Option Greeks: the last hour before expiry is priced with the time really left
+### Option Greeks: the last hour before expiry, and what a leg is after its cut-off
 
 - **IV and Greeks no longer read low near the cut-off.** On an expiry day the
   server never priced an option with less than 0.0001 years, which is 52.56
@@ -18,15 +18,30 @@ fix, live in [docs/releases](releases/).
   the Greeks in the option chain API, the IV chart, GEX, IV Smile, Vol
   Surface, Gamma Density and Strike Profile now use the time left. MCX, CDS
   and crypto options are priced the same way, each to its own cut-off.
-- **After the cut-off a leg says what it is worth.** At and after 15:30 on
+- **After the cut-off a leg says what it has become.** At and after 15:30 on
   expiry day `/api/v1/optiongreeks` used to refuse with "Option has expired",
-  and `/api/v1/multioptiongreeks` returned an IV of 0 and Greeks of 0. Both
-  now answer a success with `intrinsic_value`, `implied_volatility` null,
-  every Greek null and a `note`: "Settlement price fixed at 15:30 IST on
-  29-Dec-2026: no time value is left to price, so implied volatility and
-  Greeks are not available". The agent's Greeks tool and the MCP tool carry
-  the same answer. **If your code adds Greeks across a basket, skip a leg
-  whose Greeks are null**: a null is not a zero.
+  `/api/v1/multioptiongreeks` returned an IV of 0 and every Greek 0, and the
+  option chain sent no Greeks. All three now give one answer: `intrinsic_value`,
+  `implied_volatility` null (no time value is left to solve it from), zero
+  gamma, theta, vega and rho, and a delta that depends on how the contract is
+  settled. A stock option on NFO or BFO is settled by delivery of the shares,
+  and an MCX commodity option becomes its future, so an in-the-money leg reads
+  1 (call) or -1 (put) and an out-of-the-money leg 0. That is the position a
+  trader is deciding to close or take delivery of between 15:30 and 15:45,
+  and it used to read 0. An index, currency, crypto or MCX index option is a
+  fixed amount of cash by then, so its delta is 0 whatever its moneyness. The
+  option chain page and the Strategy Builder show the same numbers, because
+  after the cut-off they show what the server sent.
+- **Which price decides in or out of the money.** The server does not have the
+  exchange's settlement price, so a leg is judged against the underlying price
+  the answer used (`spot_price`, or `forward_price` in the option chain). A
+  strike that lies between that price and the settlement price can land on the
+  wrong side. The `note` in the response says so: for a strike close to
+  `spot_price`, check the exchange's settlement price.
+- **If your code reads these routes after the cut-off**, the single-leg route
+  now answers 200 where it answered 400, `implied_volatility` is null where
+  the multi-leg route sent 0, and option chain legs carry `delta`, `gamma`,
+  `theta` and `vega` where they carried none.
 - **The cut-off stays 15:30 for NFO and BFO, index and stock.** From 7
   December 2026 a stock option trades to 15:45 on its expiry day, but SEBI
   circular HO/47/11/11(3)2025-MRD-POD2/I/23843/2026 (para 4.9.1) settles
@@ -35,6 +50,11 @@ fix, live in [docs/releases](releases/).
   decided and the option has no time value. A 15:45 cut-off would read every
   stock IV low on expiry day, by 18 percent at 15:00 and 37 percent at 15:20.
   A test now holds the cut-off at 15:30 on the server and in the browser.
+- **Crypto options run to their own settlement time.** They were cut off at
+  15:30 IST like an NSE contract, so for the last two hours of every expiry
+  day a live BTC or ETH option was refused as expired. Delta Exchange India
+  settles them at 17:30 IST, and XAUT options at 21:30 IST, and the Greeks
+  API, the option chain and Gamma Density now use those times.
 
 ### Agent: the trading panel is the OpenAlgo bot, with Claude Code and Codex
 

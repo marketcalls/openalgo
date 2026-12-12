@@ -80,8 +80,9 @@ class OptionGreeks(Resource):
 
         At and after the expiry cut-off (15:30 for NFO and BFO, when the
         settlement price is fixed) the response is still a success: it carries
-        intrinsic_value, implied_volatility and every Greek are null, and note
-        says why.
+        intrinsic_value, implied_volatility is null, delta is 1 or -1 for an
+        in-the-money leg that is settled by delivery and 0 otherwise, the other
+        Greeks are 0, and note says which price decided in or out of the money.
         """
         try:
             # Get request data

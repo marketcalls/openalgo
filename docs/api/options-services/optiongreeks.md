@@ -93,7 +93,7 @@ curl -X POST http://127.0.0.1:5000/api/v1/optiongreeks \
 | option_price | number | Current option LTP |
 | interest_rate | number | Risk-free rate used |
 | implied_volatility | number or null | Calculated IV (%); null at and after the expiry cut-off |
-| greeks | object | Greeks values; each is null at and after the expiry cut-off |
+| greeks | object | Greeks values; at and after the expiry cut-off, the settled values described in the notes |
 | note | string | Present when the answer is not a solved one, and says why |
 
 ### Greeks Object Fields
@@ -122,8 +122,9 @@ curl -X POST http://127.0.0.1:5000/api/v1/optiongreeks \
 - **Implied Volatility** is calculated using Newton-Raphson method
 - For **deep ITM** options with no time value, returns theoretical Greeks (delta = ±1)
 - **days_to_expiry** includes fractional days for accuracy, and is the real time left on expiry day too: ten minutes before the cut-off the Greeks are priced with ten minutes.
-- **Expiry cut-off**: 15:30 IST for NFO and BFO, 12:30 for CDS, 23:30 for MCX, or `expiry_time`. For NFO and BFO this is when an expiring contract's settlement price is fixed (the VWAP of the last 30 minutes of continuous cash trading, SEBI circular HO/47/11/11(3)2025-MRD-POD2/I/23843/2026, para 4.9.1), for index and stock options alike. A stock option trades on to 15:45 on its expiry day with its exercise already decided.
-- **At and after the cut-off** the response is still a success, with `days_to_expiry` 0, `intrinsic_value`, `time_value` (the premium over intrinsic value), `implied_volatility` null, every Greek null, and a `note`: "Settlement price fixed at 15:30 IST on 29-Dec-2026: no time value is left to price, so implied volatility and Greeks are not available". A null is not a zero: do not add it into a position total.
+- **Expiry cut-off**: 15:30 IST for NFO and BFO, 12:30 for CDS, 23:30 for MCX, 17:30 for CRYPTO (21:30 for XAUT), or `expiry_time`. For NFO and BFO this is when an expiring contract's settlement price is fixed (the VWAP of the last 30 minutes of continuous cash trading, SEBI circular HO/47/11/11(3)2025-MRD-POD2/I/23843/2026, para 4.9.1), for index and stock options alike. A stock option trades on to 15:45 on its expiry day with its exercise already decided. The CRYPTO times are the settlement times of Delta Exchange India.
+- **At and after the cut-off** the response is still a success, with `days_to_expiry` 0, `intrinsic_value`, `time_value` (the premium over intrinsic value) and `implied_volatility` null, because no time value is left to solve a volatility from. `gamma`, `theta`, `vega` and `rho` are 0. `delta` is what the leg has become: 1 (call) or -1 (put) for an in-the-money leg that is settled by delivery, and 0 for an out-of-the-money leg and for every cash-settled contract. A stock option on NFO or BFO is settled by delivery of the shares and an MCX commodity option becomes its future, so between 15:30 and 15:45 on a stock expiry day the delta of an in-the-money leg is the position a trader will take delivery of. An index, currency, crypto or MCX index option is a fixed amount of cash by then and no longer moves with its underlying.
+- **Which price decides in or out of the money.** The exchange's settlement price is not available to the server, so the leg is judged against `spot_price`, the underlying price the answer used. A strike that lies between the two can land on the wrong side: for a strike close to `spot_price`, check the exchange's settlement price. The `note` in the response says this for the leg at hand.
 - `forward_price` bypasses automatic forward resolution. `underlying_symbol` and `underlying_exchange` override automatic underlying lookup.
 
 ## Use Cases

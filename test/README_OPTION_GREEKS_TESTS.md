@@ -142,12 +142,13 @@ does, the request fails on the quote instead.
 ```json
 {
   "status": "success",
-  "symbol": "NIFTY28OCT2424000CE",
+  "symbol": "RELIANCE28OCT251300CE",
   "days_to_expiry": 0,
-  "intrinsic_value": 152.4,
+  "spot_price": 1310.0,
+  "intrinsic_value": 10.0,
   "implied_volatility": null,
-  "greeks": {"delta": null, "gamma": null, "theta": null, "vega": null, "rho": null},
-  "note": "Settlement price fixed at 15:30 IST on 28-Oct-2024: no time value is left to price, so implied volatility and Greeks are not available"
+  "greeks": {"delta": 1.0, "gamma": 0, "theta": 0, "vega": 0, "rho": 0},
+  "note": "Settlement price fixed at 15:30 IST on 28-Oct-2025: no time value is left, so implied volatility is not available. Delta is 1 (call) or -1 (put) when the leg is in the money, because it is exercised into its underlying, and 0 when it is out of the money. In or out of the money is judged against spot_price, the underlying price this answer used, not the exchange's settlement price: for a strike close to it, check the settlement price."
 }
 ```
 
@@ -212,22 +213,23 @@ python -c "import mibian; print('mibian installed')"
 - Correct: `NIFTY28NOV2424000CE`
 - Wrong: `NIFTY24000CE`, `NIFTY-28NOV24-24000-CE`
 
-### No implied volatility or Greeks
+### No implied volatility
 
 ```json
 {
   "status": "success",
-  "symbol": "NIFTY28OCT2424000CE",
+  "symbol": "RELIANCE28OCT251300CE",
   "days_to_expiry": 0,
-  "intrinsic_value": 152.4,
+  "spot_price": 1310.0,
+  "intrinsic_value": 10.0,
   "implied_volatility": null,
-  "greeks": {"delta": null, "gamma": null, "theta": null, "vega": null, "rho": null},
-  "note": "Settlement price fixed at 15:30 IST on 28-Oct-2024: no time value is left to price, so implied volatility and Greeks are not available"
+  "greeks": {"delta": 1.0, "gamma": 0, "theta": 0, "vega": 0, "rho": 0},
+  "note": "Settlement price fixed at 15:30 IST on 28-Oct-2025: no time value is left, so implied volatility is not available. Delta is 1 (call) or -1 (put) when the leg is in the money, because it is exercised into its underlying, and 0 when it is out of the money. In or out of the money is judged against spot_price, the underlying price this answer used, not the exchange's settlement price: for a strike close to it, check the settlement price."
 }
 ```
 
 **Solution**:
-- The contract is at or past its expiry cut-off, so there is nothing to solve
+- The contract is at or past its expiry cut-off, so there is no volatility to solve; delta says whether it is being delivered
 - Update test file with current or future expiry dates
 - Use current month or next month contracts
 

@@ -627,6 +627,8 @@ class OptionsToolkit(OpenAlgoToolkit):
             ``label`` (ATM, ITM1.., OTM1..), ``ltp``, ``bid``, ``ask``,
             ``volume``, ``oi``, ``lotsize`` and ``tick_size``, plus the Greeks
             when they were requested. A leg the exchange does not list is null.
+            Past the expiry cut-off a leg has no ``implied_volatility`` and
+            its Greeks are the settled ones get_option_greeks describes.
             ``theta`` is per day and ``vega`` per one point of implied
             volatility. When the ladder was too large for one result,
             ``strikes_returned`` and ``strikes_omitted`` say what was dropped.
@@ -762,9 +764,10 @@ class OptionsToolkit(OpenAlgoToolkit):
             necessarily the spot LTP) and ``greeks`` holding ``delta``,
             ``gamma``, ``theta``, ``vega`` and ``rho``. ``theta`` is per day and
             ``vega`` is per one point of implied volatility. At and after the
-            expiry cut-off ``implied_volatility`` and the Greeks are null,
-            ``intrinsic_value`` is given and ``note`` says why: report them as
-            not available, never as zero.
+            expiry cut-off ``implied_volatility`` is null (say not available,
+            never zero), ``delta`` is 1 or -1 for an in-the-money leg that is
+            settled by delivery and 0 otherwise, the other Greeks are 0, and
+            ``note`` says which price decided in or out of the money.
         """
         symbol = self._symbol_argument(symbol, "symbol")
         exchange = self._exchange_argument(exchange, OPTION_EXCHANGES)
