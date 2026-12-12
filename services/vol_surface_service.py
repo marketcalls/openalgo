@@ -2,14 +2,21 @@
 Volatility Surface Service
 Computes a 3D implied volatility surface across strikes and expiries
 at the current instant using live option chain quotes + Black-76 IV calculation.
+Each expiry is priced off its own forward, the one its ATM call and put imply.
 
 Uses OTM convention: CE IV for strikes >= ATM, PE IV for strikes < ATM.
 """
 
+from collections.abc import Mapping
 from typing import Any
 
 from database.token_db_enhanced import fno_search_symbols
-from services.option_greeks_service import calculate_greeks, parse_option_symbol
+from services.option_chain_service import _forward_from_chain
+from services.option_greeks_service import (
+    calculate_greeks,
+    get_expiry_datetime,
+    parse_option_symbol,
+)
 from services.option_symbol_service import (
     NO_SPOT_EXCHANGES,
     construct_crypto_option_symbol,
@@ -19,6 +26,7 @@ from services.option_symbol_service import (
     get_option_exchange,
     resolve_underlying_quote,
 )
+from services.parity_forward import STRIKES_EACH_SIDE
 from services.quotes_service import get_multiquotes, get_quotes
 from utils.constants import CRYPTO_EXCHANGES, INSTRUMENT_PERPFUT
 from utils.logging import get_logger
@@ -52,6 +60,13 @@ def _get_quote_exchange(base_symbol: str, exchange: str) -> str:
     if exchange.upper() in CRYPTO_EXCHANGES:
         return exchange.upper()
     return exchange.upper()
+
+
+def _strikes_the_forward_reads(expiry_strikes: Mapping[str, Any]) -> tuple[float, list[float]]:
+    """An expiry's ATM strike, and it with the strikes either side whose calls and puts imply the forward."""
+    atm, strikes = expiry_strikes["atm"], expiry_strikes["strikes"]
+    at = strikes.index(atm)
+    return atm, strikes[max(0, at - STRIKES_EACH_SIDE) : at + STRIKES_EACH_SIDE + 1]
 
 
 def get_vol_surface_data(
@@ -190,6 +205,14 @@ def get_vol_surface_data(
                 symbols_to_fetch.append({"symbol": sym, "exchange": options_exchange})
                 symbol_map[sym] = (strike, opt_type)
 
+            expiry_atm, parity_strikes = _strikes_the_forward_reads(ed)
+            for strike in parity_strikes:
+                for opt_type in ("CE", "PE"):
+                    sym = _build_sym(base_symbol, expiry, strike, opt_type)
+                    if sym not in symbol_map:
+                        symbols_to_fetch.append({"symbol": sym, "exchange": options_exchange})
+                        symbol_map[sym] = (strike, opt_type)
+
             # Batch fetch all LTPs
             success_q, quotes_resp, _ = get_multiquotes(
                 symbols=symbols_to_fetch, api_key=api_key
@@ -202,6 +225,20 @@ def get_vol_surface_data(
                     if sym:
                         data = result.get("data", result)
                         quotes_map[sym] = data.get("ltp", 0)
+
+            forward_price = _forward_from_chain(
+                [
+                    {
+                        "strike": strike,
+                        "ce": {"ltp": quotes_map.get(_build_sym(base_symbol, expiry, strike, "CE"))},
+                        "pe": {"ltp": quotes_map.get(_build_sym(base_symbol, expiry, strike, "PE"))},
+                    }
+                    for strike in parity_strikes
+                ],
+                expiry_atm,
+                underlying_ltp,
+                expiry_dt=get_expiry_datetime(expiry, options_exchange),
+            )
 
             # Compute IV for each strike
             iv_row = []
@@ -221,7 +258,7 @@ def get_vol_surface_data(
                     ok, greeks_resp, _ = calculate_greeks(
                         option_symbol=sym,
                         exchange=options_exchange,
-                        spot_price=underlying_ltp,
+                        spot_price=forward_price,
                         option_price=option_ltp,
                     )
                     if ok and greeks_resp.get("status") == "success":

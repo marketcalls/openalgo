@@ -8,8 +8,8 @@ Plots Call IV and Put IV across strikes, calculates ATM IV and Skew.
 
 from typing import Any
 
-from services.option_chain_service import get_option_chain
-from services.option_greeks_service import calculate_greeks
+from services.option_chain_service import _forward_from_chain, get_option_chain
+from services.option_greeks_service import calculate_greeks, get_expiry_datetime
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -21,8 +21,8 @@ def get_iv_smile_data(
     """
     Get IV Smile data for all strikes.
 
-    Fetches option chain, computes IV for each CE/PE using Black-76,
-    then returns IV curves along with ATM IV and IV Skew.
+    Fetches option chain, computes IV for each CE/PE using Black-76 off the
+    chain's forward, then returns IV curves along with ATM IV and IV Skew.
 
     Args:
         underlying: Underlying symbol (e.g., NIFTY, BANKNIFTY)
@@ -60,6 +60,15 @@ def get_iv_smile_data(
         elif options_exchange in ("BSE_INDEX", "BSE"):
             options_exchange = "BFO"
 
+        forward_price = spot_price
+        if atm_strike is not None:
+            forward_price = _forward_from_chain(
+                full_chain,
+                atm_strike,
+                spot_price,
+                expiry_dt=get_expiry_datetime(expiry_date, options_exchange),
+            )
+
         iv_chain = []
         atm_ce_iv = None
         atm_pe_iv = None
@@ -80,7 +89,7 @@ def get_iv_smile_data(
                         ok, greeks_resp, _ = calculate_greeks(
                             option_symbol=ce["symbol"],
                             exchange=options_exchange,
-                            spot_price=spot_price,
+                            spot_price=forward_price,
                             option_price=ce_ltp,
                         )
                         if ok and greeks_resp.get("status") == "success":
@@ -98,7 +107,7 @@ def get_iv_smile_data(
                         ok, greeks_resp, _ = calculate_greeks(
                             option_symbol=pe["symbol"],
                             exchange=options_exchange,
-                            spot_price=spot_price,
+                            spot_price=forward_price,
                             option_price=pe_ltp,
                         )
                         if ok and greeks_resp.get("status") == "success":

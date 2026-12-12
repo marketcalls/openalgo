@@ -1298,6 +1298,26 @@ changes in the app.
 - **"Use {bot}'s model"** stays the first row, and **Manage models** opens the
   model settings.
 
+### IV Smile and Vol Surface: IV is solved off each expiry's forward
+
+- **The smile showed a skew the market did not have.** Both pages solved
+  every IV with the underlying price as the Black-76 forward. A future
+  trading over spot then made every call read too high a volatility and every
+  put too low: on a chain priced at a flat 15% with the future 60 points over
+  an index at 24,000, a week from expiry, the smile read calls up to 20.7% and
+  a skew of -2.37. It now reads 15% at every strike and a skew of 0.
+- **The surface bent with tenor.** The further the expiry, the more carry its
+  forward holds over spot, so far expiries bent the most. Each expiry is now
+  priced off its own forward.
+- **Where the forward comes from.** The expiry's own ATM call and put by
+  put-call parity (`strike + call - put`), checked the way the option chain's
+  is (below), and the underlying price only when they give none. The surface
+  asks for the calls and puts of the ATM strike and the two strikes either
+  side in the same quote request it already made for that expiry, so it makes
+  no extra request.
+- **Not changed:** which strikes and expiries are shown, the spot marker, and
+  the surface's use of puts below the ATM strike and calls at and above it.
+
 ### Options: an ATM quote the strikes around it contradict no longer sets every Greek
 
 - **The forward is checked before a chain is priced off it.** Every IV and
