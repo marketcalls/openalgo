@@ -76,7 +76,8 @@ a conversation is created. `GET /api/conversations` takes `opened_on=trading`
 for the panel's list.
 An Inbox item of such a chat says it is answered on the chart
 (`agent_db.answered_on`), so the Inbox's link opens it in the panel, which
-takes it as `openConversation`.
+takes it as `openConversation`. An approval or an answer given in the Inbox
+resumes its run on the chart surface, with the chart toolkit it was asked with.
 
 ## Security
 

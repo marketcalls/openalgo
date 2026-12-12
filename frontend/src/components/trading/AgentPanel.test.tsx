@@ -725,7 +725,11 @@ describe("AgentPanel and the Inbox's items", () => {
     stored = panelConversation([row(1, 'user', 'Buy one SBIN')], [])
 
     wrap(
-      <AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} openConversation={41} />
+      <AgentPanel
+        getChartContext={() => context()}
+        onChartCommand={vi.fn()}
+        openConversation={41}
+      />
     )
 
     expect(await screen.findByText('Buy one SBIN')).toBeInTheDocument()

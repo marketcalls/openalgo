@@ -231,7 +231,7 @@ class TestOnlyAPageTurnDrawsDataCards:
         from services.agent.unattended import ChannelResume
 
         bodies: list[dict[str, Any]] = []
-        monkeypatch.setattr(bp, "_with_stream_slot", lambda start: start(None))
+        monkeypatch.setattr(bp, "_with_stream_slot", lambda start, **_kw: start(None))
         monkeypatch.setattr(bp, "_preconditions_for", lambda *_a, **_k: ("key", None))
         monkeypatch.setattr(
             bp, "_start_chat_turn", lambda _t, _u, _k, body, **_kw: bodies.append(body)

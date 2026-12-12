@@ -103,11 +103,15 @@ class TestListing:
         refused = call(directed, "place_order")
         assert refused.is_error and "no tool named place_order" in refused.text
 
-    def test_the_chart_surface_lists_its_chart_tools_whole_behind_the_directory(self):
+    def test_the_chart_surface_lists_its_first_chart_tools_whole_behind_the_directory(
+        self, monkeypatch
+    ):
         chart = offered("chart")
+        later = {"draw_trendline", "clear_drawings"}
 
         assert tool_directory.CALL_TOOL in chart
-        assert {"read_chart", "draw_levels", "draw_zone", "clear_drawings"} <= set(chart)
+        assert {"read_chart", "analyse_chart", "draw_levels", "draw_zone"} <= set(chart)
+        assert later <= set(whole(monkeypatch, "chart")) - set(chart)
 
     def test_the_voice_surface_keeps_every_tool_listed(self, monkeypatch):
         assert set(offered("voice")) == set(whole(monkeypatch, "voice"))
