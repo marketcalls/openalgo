@@ -812,7 +812,8 @@ class OptionsToolkit(OpenAlgoToolkit):
             ``synthetic_future_price`` and ``forward_source``: ``atm_pair``,
             ``atm_pair_unconfirmed`` (away from the underlying, too few strikes
             priced to confirm it) or ``strikes_around_atm`` (the strikes around
-            the ATM pair outvoted a bad quote in it). The basis is
+            the ATM pair outvoted a bad quote in it, or stood in for a leg with
+            no traded price). The basis is
             ``synthetic_future_price - underlying_ltp``: positive means the
             options are pricing a premium to spot, which is normal for an index
             before expiry.

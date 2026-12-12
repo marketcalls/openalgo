@@ -26,7 +26,8 @@ STRIKES_EACH_SIDE = 2
 AGREEMENT = 0.02
 # On top of that the forward carries interest for the time left. 10% a year is
 # an upper bound on rupee carry, not an estimate of it, so a far expiry's
-# honest premium over the underlying is not read as an error.
+# honest premium over the underlying is not read as an error. Interest only
+# lifts a forward, so no carry is allowed below the underlying.
 CARRY_PER_YEAR = 0.10
 
 ATM_PAIR = "atm_pair"
@@ -51,8 +52,15 @@ def parity_forward(pair: Mapping[str, Any]) -> float | None:
     return None
 
 
-def _agrees(forward: float, reference: float, allowance: float) -> bool:
-    return abs(forward - reference) <= allowance * reference
+def _agrees(forward: float, reference: float) -> bool:
+    return abs(forward - reference) <= AGREEMENT * reference
+
+
+def _underlying_vouches(forward: float, underlying_ltp: float, years_to_expiry: float) -> bool:
+    """Within AGREEMENT below the underlying, or AGREEMENT plus the time's carry above it."""
+    carry = CARRY_PER_YEAR * max(years_to_expiry, 0.0)
+    premium = forward - underlying_ltp
+    return -AGREEMENT * underlying_ltp <= premium <= (AGREEMENT + carry) * underlying_ltp
 
 
 def _forwards_around(pairs: Sequence[Mapping[str, Any]], atm_strike: float) -> list[float]:
@@ -67,7 +75,7 @@ def _largest_agreeing_group(forwards: Sequence[float]) -> list[float]:
     """The most forwards that sit within AGREEMENT of the lowest of them."""
     ordered = sorted(forwards)
     groups = [
-        [forward for forward in ordered[start:] if _agrees(forward, lowest, AGREEMENT)]
+        [forward for forward in ordered[start:] if _agrees(forward, lowest)]
         for start, lowest in enumerate(ordered)
     ]
     return max(groups, key=len, default=[])
@@ -82,15 +90,20 @@ def checked_forward(
     """
     The forward to price an expiry off, and where it came from.
 
-    The ATM pair's parity forward is used as it is when it sits within
-    AGREEMENT of the underlying LTP plus the carry of the time left. One
-    further away is put to the priced pairs of the two strikes either side:
+    The ATM pair's parity forward is used as it is when it sits no more than
+    AGREEMENT below the underlying LTP, or AGREEMENT plus the carry of the
+    time left above it. One further away is put to the priced pairs of the
+    two strikes either side:
 
     - most of the priced pairs, the ATM pair counted, agree with one another
       and not with it: their median is the forward (STRIKES_AROUND_ATM);
     - most of them agree with the ATM pair: it is the forward (ATM_PAIR);
     - anything else, a lone pair or a tie included: the ATM pair is still the
       forward, since nothing says it is wrong, marked ATM_PAIR_UNCONFIRMED.
+
+    An ATM pair with no price has no forward to check. Two or more of the
+    pairs around it that agree with one another, and are most of those
+    priced, give their median instead (STRIKES_AROUND_ATM).
 
     Args:
         pairs: Rows of {"strike", "ce": {"ltp"}, "pe": {"ltp"}}, in any order
@@ -100,21 +113,31 @@ def checked_forward(
             0 allows none
 
     Returns:
-        None when the ATM strike's call or put has no price.
+        None when the ATM strike is not among the pairs, or its call or put has
+        no price and the pairs around it do not agree on a forward.
     """
     atm_pair = next((pair for pair in pairs if pair["strike"] == atm_strike), None)
-    atm_forward = parity_forward(atm_pair) if atm_pair is not None else None
-    if atm_forward is None:
+    if atm_pair is None:
         return None
-    carry = CARRY_PER_YEAR * max(years_to_expiry, 0.0)
-    if _agrees(atm_forward, underlying_ltp, AGREEMENT + carry):
+    around = _forwards_around(pairs, atm_strike)
+    atm_forward = parity_forward(atm_pair)
+    if atm_forward is None:
+        agreeing = _largest_agreeing_group(around)
+        if len(agreeing) < 2 or 2 * len(agreeing) <= len(around):
+            return None
+        agreed = float(median(agreeing))
+        logger.info(
+            f"ATM pair at {atm_strike} has no price; {len(agreeing)} of the {len(around)} "
+            f"priced pairs around it agree on {agreed:.2f}, which is used as the forward"
+        )
+        return CheckedForward(agreed, STRIKES_AROUND_ATM)
+    if _underlying_vouches(atm_forward, underlying_ltp, years_to_expiry):
         return CheckedForward(atm_forward, ATM_PAIR)
 
-    around = _forwards_around(pairs, atm_strike)
     priced = len(around) + 1
-    with_atm = [forward for forward in around if _agrees(forward, atm_forward, AGREEMENT)]
+    with_atm = [forward for forward in around if _agrees(forward, atm_forward)]
     against = _largest_agreeing_group(
-        [forward for forward in around if not _agrees(forward, atm_forward, AGREEMENT)]
+        [forward for forward in around if not _agrees(forward, atm_forward)]
     )
     if 2 * len(against) > priced:
         agreed = float(median(against))

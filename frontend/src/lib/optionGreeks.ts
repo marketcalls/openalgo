@@ -303,7 +303,8 @@ const FORWARD_AGREEMENT = 0.02
 /**
  * On top of that the forward carries interest for the time left. 10% a year is
  * an upper bound on rupee carry, not an estimate of it, so a far expiry's
- * honest premium over the underlying is not read as an error.
+ * honest premium over the underlying is not read as an error. Interest only
+ * lifts a forward, so no carry is allowed below the underlying.
  */
 const CARRY_PER_YEAR = 0.1
 
@@ -317,8 +318,18 @@ function parityForward(leg: ChainLegInput): number | null {
   return leg.cePrice > 0 && leg.pePrice > 0 ? leg.strike + leg.cePrice - leg.pePrice : null
 }
 
-function agrees(forward: number, reference: number, allowance: number): boolean {
-  return Math.abs(forward - reference) <= allowance * reference
+function agrees(forward: number, reference: number): boolean {
+  return Math.abs(forward - reference) <= FORWARD_AGREEMENT * reference
+}
+
+/** Within FORWARD_AGREEMENT below the underlying, or that plus the time's carry above it. */
+function underlyingVouches(forward: number, underlyingLtp: number, yearsToExpiry: number): boolean {
+  const carry = CARRY_PER_YEAR * Math.max(yearsToExpiry, 0)
+  const premium = forward - underlyingLtp
+  return (
+    -FORWARD_AGREEMENT * underlyingLtp <= premium &&
+    premium <= (FORWARD_AGREEMENT + carry) * underlyingLtp
+  )
 }
 
 /** Parity forwards of the priced pairs among the two strikes either side of the ATM strike. */
@@ -335,9 +346,7 @@ function forwardsAround(legs: ChainLegInput[], atmStrike: number): number[] {
 function largestAgreeingGroup(forwards: number[]): number[] {
   const ordered = [...forwards].sort((a, b) => a - b)
   return ordered
-    .map((lowest, start) =>
-      ordered.slice(start).filter((forward) => agrees(forward, lowest, FORWARD_AGREEMENT))
-    )
+    .map((lowest, start) => ordered.slice(start).filter((forward) => agrees(forward, lowest)))
     .reduce((largest, group) => (group.length > largest.length ? group : largest), [])
 }
 
@@ -359,14 +368,16 @@ function median(ordered: number[]): number {
  * `services/parity_forward.py`; `test/fixtures/parity_forward/vectors.json`
  * holds the cases both must answer alike. The pair is replaced only on
  * evidence that it is wrong, never because there is too little to judge it by.
- * Its forward is used as it is within `FORWARD_AGREEMENT` of the underlying
- * LTP plus the carry of the time left. One further away is put to the priced
- * pairs of the two strikes either side: when most of the priced pairs, the ATM
- * pair counted, agree with one another and not with it, their median is the
- * forward.
+ * Its forward is used as it is when it sits no more than `FORWARD_AGREEMENT`
+ * below the underlying LTP, or that plus the carry of the time left above it.
+ * One further away is put to the priced pairs of the two strikes either side:
+ * when most of the priced pairs, the ATM pair counted, agree with one another
+ * and not with it, their median is the forward. An ATM pair with no price has
+ * no forward to check: two or more of the pairs around it that agree with one
+ * another, and are most of those priced, give their median instead.
  *
  * @param legs - Strike ladder with the price of each side, as `chainGreeks` takes it
- * @param underlyingLtp - The forward when the ATM call or put has no price
+ * @param underlyingLtp - The forward when neither the ATM pair nor the strikes around it give one
  * @param yearsToExpiry - Time left, for the carry the forward may honestly hold
  */
 export function forwardFromParity(
@@ -376,21 +387,24 @@ export function forwardFromParity(
   yearsToExpiry: number
 ): ParityForward {
   const atmLeg = legs.find((leg) => leg.strike === atmStrike)
-  const atmForward = atmLeg ? parityForward(atmLeg) : null
-  if (atmStrike === undefined || atmForward === null) {
+  if (atmStrike === undefined || !atmLeg) {
     return { price: underlyingLtp, source: 'underlying' }
   }
-  const carry = CARRY_PER_YEAR * Math.max(yearsToExpiry, 0)
-  if (agrees(atmForward, underlyingLtp, FORWARD_AGREEMENT + carry)) {
+  const around = forwardsAround(legs, atmStrike)
+  const atmForward = parityForward(atmLeg)
+  if (atmForward === null) {
+    const agreeing = largestAgreeingGroup(around)
+    return agreeing.length >= 2 && 2 * agreeing.length > around.length
+      ? { price: median(agreeing), source: 'strikes_around_atm' }
+      : { price: underlyingLtp, source: 'underlying' }
+  }
+  if (underlyingVouches(atmForward, underlyingLtp, yearsToExpiry)) {
     return { price: atmForward, source: 'atm_pair' }
   }
 
-  const around = forwardsAround(legs, atmStrike)
   const priced = around.length + 1
-  const withAtm = around.filter((forward) => agrees(forward, atmForward, FORWARD_AGREEMENT))
-  const against = largestAgreeingGroup(
-    around.filter((forward) => !agrees(forward, atmForward, FORWARD_AGREEMENT))
-  )
+  const withAtm = around.filter((forward) => agrees(forward, atmForward))
+  const against = largestAgreeingGroup(around.filter((forward) => !agrees(forward, atmForward)))
   if (2 * against.length > priced) {
     return { price: median(against), source: 'strikes_around_atm' }
   }

@@ -262,12 +262,16 @@ def _checked_forward_from_chain(
 
     Returns:
         (forward price for the whole chain, where it came from). The source is
-        "underlying" when the ATM legs have no usable quotes.
+        "underlying" when the ATM legs have no usable quotes and the strikes
+        around them do not agree on a forward.
     """
     years_to_expiry = calculate_time_to_expiry(expiry_dt)[0] if expiry_dt is not None else 0.0
     checked = checked_forward(chain, atm_strike, underlying_ltp, years_to_expiry)
     if checked is None:
-        logger.info("ATM legs unpriced; falling back to underlying LTP as the forward")
+        logger.info(
+            "ATM legs unpriced and no forward from the strikes around them; "
+            "falling back to underlying LTP as the forward"
+        )
         return underlying_ltp, UNDERLYING
     return round(checked.price, 4), checked.source
 
