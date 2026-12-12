@@ -66,7 +66,8 @@ def calculate_time_to_expiry_at(candle_time, expiry):
         expiry: datetime of option expiry (naive, IST)
 
     Returns:
-        Tuple of (time_in_years, time_in_days)
+        Tuple of (time_in_years, time_in_days): the time left to the expiry
+        cut-off, or (0.0, 0.0) at and after it.
     """
     if expiry <= candle_time:
         return 0.0, 0.0
@@ -74,11 +75,6 @@ def calculate_time_to_expiry_at(candle_time, expiry):
     time_delta = expiry - candle_time
     days_to_expiry = time_delta.total_seconds() / (60 * 60 * 24)
     years_to_expiry = days_to_expiry / 365.0
-
-    # Minimum threshold to avoid numerical issues
-    if years_to_expiry < 0.0001:
-        years_to_expiry = 0.0001
-        days_to_expiry = years_to_expiry * 365.0
 
     return years_to_expiry, days_to_expiry
 

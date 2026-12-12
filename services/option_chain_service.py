@@ -295,7 +295,7 @@ def _attach_chain_greeks(
 
     time_to_expiry_years, _ = calculate_time_to_expiry(expiry_dt)
     if time_to_expiry_years <= 0:
-        logger.info("Skipping chain Greeks: option chain has expired")
+        logger.info("Skipping chain Greeks: the expiry cut-off has passed")
         return
 
     strikes = [row["strike"] for row in chain]

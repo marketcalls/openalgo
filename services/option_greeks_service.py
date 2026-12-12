@@ -90,6 +90,12 @@ EXCHANGE_EXPIRY_TIMES = {
 }
 
 # NFO and BFO, and anything else that follows the equity-derivatives session.
+# This is when an option stops having time value, not when it stops trading.
+# SEBI circular HO/47/11/11(3)2025-MRD-POD2/I/23843/2026 of 15 October 2026,
+# para 4.9.1, settles expiring index and stock contracts alike on the VWAP of
+# the last 30 minutes of continuous cash trading, which ends at 15:30. A stock
+# contract trades on to 15:45 on its expiry day (para 4.2.5) with its exercise
+# already decided, so 15:45 here would price time value that is not there.
 DEFAULT_EXPIRY_TIME = (15, 30)
 
 
@@ -347,7 +353,8 @@ def calculate_time_to_expiry(expiry: datetime) -> tuple[float, float]:
     Also returns days for display purposes.
 
     Returns:
-        Tuple of (time_in_years, time_in_days)
+        Tuple of (time_in_years, time_in_days): the time left to the expiry
+        cut-off, or (0.0, 0.0) at and after it.
     """
     if expiry.tzinfo is None:
         expiry_for_calc = expiry.replace(tzinfo=INDIA_TZ)
@@ -356,8 +363,8 @@ def calculate_time_to_expiry(expiry: datetime) -> tuple[float, float]:
         expiry_for_calc = expiry
         current_time = datetime.now(expiry.tzinfo)
 
-    if expiry_for_calc < current_time:
-        logger.warning(f"Option has already expired: {expiry_for_calc}")
+    if expiry_for_calc <= current_time:
+        logger.warning(f"Expiry cut-off has passed: {expiry_for_calc}")
         return 0.0, 0.0
 
     # Calculate time to expiry
@@ -365,18 +372,12 @@ def calculate_time_to_expiry(expiry: datetime) -> tuple[float, float]:
     days_to_expiry = time_delta.total_seconds() / (60 * 60 * 24)
     years_to_expiry = days_to_expiry / 365.0
 
-    # Ensure minimum value to avoid numerical issues
-    if years_to_expiry < 0.0001:  # Less than ~1 hour
-        years_to_expiry = 0.0001
-        days_to_expiry = years_to_expiry * 365.0
-        logger.info("Very close to expiry - using minimum 0.0001 years")
-
     logger.info(f"Time to expiry: {days_to_expiry:.4f} days ({years_to_expiry:.6f} years)")
 
     return years_to_expiry, days_to_expiry
 
 
-def _expired_option_greeks_response(
+def _past_cutoff_response(
     option_symbol: str,
     exchange: str,
     base_symbol: str,
@@ -387,7 +388,13 @@ def _expired_option_greeks_response(
     option_price: float,
     interest_rate: float | None,
 ) -> dict[str, Any]:
-    """Return a stable batch response for expired option legs."""
+    """What a leg answers at and after its expiry cut-off.
+
+    Its settlement price is fixed, so no volatility is left to solve for:
+    implied volatility and every Greek are None, never a zero that reads as a
+    value. The contract may still be trading (a stock option trades to 15:45
+    on its expiry day), so the answer does not call it expired.
+    """
     if opt_type == "CE":
         intrinsic_value = max(spot_price - strike, 0)
     else:
@@ -407,21 +414,19 @@ def _expired_option_greeks_response(
         "intrinsic_value": round(intrinsic_value, 2),
         "time_value": round(max(option_price - intrinsic_value, 0), 2),
         "interest_rate": round(interest_rate or 0, 2),
-        "implied_volatility": 0,
+        "implied_volatility": None,
         "greeks": {
-            "delta": 0,
-            "gamma": 0,
-            "theta": 0,
-            "vega": 0,
-            "rho": 0,
+            "delta": None,
+            "gamma": None,
+            "theta": None,
+            "vega": None,
+            "rho": None,
         },
-        "note": "Option has expired - Greeks are no longer applicable",
+        "note": (
+            f"Settlement price fixed at {expiry.strftime('%H:%M IST on %d-%b-%Y')}: "
+            "no time value is left to price, so implied volatility and Greeks are not available"
+        ),
     }
-
-
-def _is_expired_option_response(response: dict[str, Any]) -> bool:
-    message = str(response.get("message", "")).lower()
-    return "option has expired" in message
 
 
 def calculate_chain_greeks(
@@ -624,16 +629,6 @@ def calculate_greeks(
         # Calculate time to expiry (returns years and days)
         time_to_expiry_years, time_to_expiry_days = calculate_time_to_expiry(expiry)
 
-        if time_to_expiry_years <= 0:
-            return (
-                False,
-                {
-                    "status": "error",
-                    "message": f"Option has expired on {expiry.strftime('%d-%b-%Y')}",
-                },
-                400,
-            )
-
         # Use default interest rate if not provided
         if interest_rate is None:
             interest_rate = DEFAULT_INTEREST_RATES.get(exchange, 0)
@@ -652,6 +647,23 @@ def calculate_greeks(
 
         if strike <= 0:
             return False, {"status": "error", "message": "Strike price must be positive"}, 400
+
+        if time_to_expiry_years <= 0:
+            return (
+                True,
+                _past_cutoff_response(
+                    option_symbol=option_symbol,
+                    exchange=exchange,
+                    base_symbol=base_symbol,
+                    expiry=expiry,
+                    strike=strike,
+                    opt_type=opt_type,
+                    spot_price=spot_price,
+                    option_price=option_price,
+                    interest_rate=interest_rate,
+                ),
+                200,
+            )
 
         # Set option flag for opengreeks ('c' for call, 'p' for put)
         flag = "c" if opt_type == "CE" else "p"
@@ -1181,24 +1193,9 @@ def get_multi_option_greeks(
             if calc_success:
                 success_count += 1
             else:
-                if _is_expired_option_response(calc_response):
-                    base_symbol, expiry, strike, opt_type = parsed_symbols[batch_key]
-                    calc_response = _expired_option_greeks_response(
-                        option_symbol=symbol,
-                        exchange=exchange,
-                        base_symbol=base_symbol,
-                        expiry=expiry,
-                        strike=strike,
-                        opt_type=opt_type,
-                        spot_price=spot_price,
-                        option_price=option_price,
-                        interest_rate=interest_rate,
-                    )
-                    success_count += 1
-                else:
-                    failed_count += 1
-                    calc_response.setdefault("symbol", symbol)
-                    calc_response.setdefault("exchange", exchange)
+                failed_count += 1
+                calc_response.setdefault("symbol", symbol)
+                calc_response.setdefault("exchange", exchange)
             results[idx] = calc_response
         except Exception as e:
             logger.exception(f"Error calculating Greeks for {symbol}: {e}")

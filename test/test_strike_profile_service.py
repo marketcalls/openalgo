@@ -132,6 +132,20 @@ def test_gamma_flip_sits_between_put_and_call_concentrations(monkeypatch):
     assert 19900 < body["flip"] < 20100
 
 
+def test_gamma_flip_reprices_with_the_time_really_left(monkeypatch):
+    """Ten minutes from the cut-off the flip search gets ten minutes, the time the chain's IV was solved with."""
+    rows = [{"strike": 20000, "ce": _leg(1_000_000, gamma=0.001), "pe": _leg(1_000_000, gamma=0.001)}]
+    seen = []
+
+    def record(legs, spot, low, high, points=sps.FLIP_GRID_POINTS):
+        seen.extend(legs)
+
+    monkeypatch.setattr(sps, "find_gamma_flip", record)
+    _run(monkeypatch, {"20OCT26": (True, _chain(rows, days=600 / 86400), 200)}, ["20OCT26"])
+
+    assert [leg[2] for leg in seen] == [pytest.approx(600 / 31_536_000)] * 2
+
+
 def test_no_flip_without_a_sign_change(monkeypatch):
     rows = [
         {"strike": k, "ce": _leg(1000, 0.001, 0.5), "pe": _leg(0)} for k in (19900, 20000, 20100)
