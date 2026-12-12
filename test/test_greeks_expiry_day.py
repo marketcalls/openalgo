@@ -731,6 +731,17 @@ def test_mcx_chain_and_gamma_density_follow_the_same_calendar_close(summer_close
     assert density_expiry == datetime(2026, 7, 16, 23, 30)
 
 
+def test_the_calendar_is_asked_about_the_expiry_day_itself():
+    """Sunday 8 November 2026 held a Muhurat session to 15:30; any other MCX day runs to 23:55."""
+    parsed_expiry = greeks_service.parse_option_symbol("CRUDEOIL08NOV266000CE", "MCX")[1]
+    chain_expiry = greeks_service.get_expiry_datetime("08NOV26", "MCX", base_symbol="CRUDEOIL")
+    density_expiry = gamma_density_service._expiry_datetime("08NOV26", "MCX", "CRUDEOIL")
+
+    assert parsed_expiry.replace(tzinfo=None) == datetime(2026, 11, 8, 15, 30)
+    assert chain_expiry == _ist(8, 15, 30, month=11)
+    assert density_expiry == datetime(2026, 11, 8, 15, 30)
+
+
 def test_session_close_is_the_calendars_for_the_date():
     assert greeks_service.session_close("MCX", date(2026, 12, 17)) == _ist(17, 23, 55)
     assert greeks_service.session_close("NFO", date(2026, 12, 29)) == _ist(29, 15, 45)
