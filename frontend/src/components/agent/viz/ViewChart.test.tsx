@@ -9,8 +9,14 @@ vi.mock('@/lib/MarketDataManager', () => import('@/test/marketDataHarness'))
 
 type Read = (args: Record<string, unknown>) => Promise<unknown>
 
-function draw(markup: string, reads: Record<string, Read> = {}) {
-  return render(<Renderer response={markup} library={agentViewLibrary} toolProvider={reads} />)
+function draw(
+  markup: string,
+  reads: Record<string, Read> = {},
+  onError: (errors: unknown) => void = () => {}
+) {
+  return render(
+    <Renderer response={markup} library={agentViewLibrary} toolProvider={reads} onError={onError} />
+  )
 }
 
 function chartOf(container: HTMLElement): HTMLElement {
@@ -97,19 +103,19 @@ describe('the x axis of a view chart', () => {
 
   it('names typed epoch milliseconds as dd MMM across days and MMM yy across years', () => {
     const days = Array.from({ length: 8 }, (_, index) => ({
-      t: Date.UTC(2026, 8, 15 + index) - IST_MS,
+      date: Date.UTC(2026, 8, 15 + index) - IST_MS,
       v: 10 + index,
     }))
-    const daily = draw(`root = Col([c])\nc = Chart("bar", ${rowsLiteral(days)}, "t", ["v"])`)
+    const daily = draw(`root = Col([c])\nc = Chart("bar", ${rowsLiteral(days)}, "date", ["v"])`)
     expect(xLabels(daily.container)[0]).toBe('15 Sep')
     for (const label of xLabels(daily.container)) expect(label).toMatch(/^\d{2} [A-Z][a-z]{2}$/)
     daily.unmount()
 
     const months = Array.from({ length: 30 }, (_, index) => ({
-      t: Date.UTC(2024, index, 1) - IST_MS,
+      ts: Date.UTC(2024, index, 1) - IST_MS,
       v: 10 + index,
     }))
-    const monthly = draw(`root = Col([c])\nc = Chart("line", ${rowsLiteral(months)}, "t", ["v"])`)
+    const monthly = draw(`root = Col([c])\nc = Chart("line", ${rowsLiteral(months)}, "ts", ["v"])`)
     expect(xLabels(monthly.container)[0]).toBe('Jan 24')
     for (const label of xLabels(monthly.container)) expect(label).toMatch(/^[A-Z][a-z]{2} \d{2}$/)
   })
@@ -125,6 +131,20 @@ describe('the x axis of a view chart', () => {
     expect(labels[0]).toBe('15 Sep')
     for (const label of labels) expect(label).toMatch(/^\d{2} [A-Z][a-z]{2}$/)
     expect(chartOf(container).textContent).not.toMatch(/…|2026-/)
+  })
+
+  it('keeps market caps and turnover in rupees as numbers, not dates', () => {
+    const caps = rowsLiteral([
+      { market_cap: 1.2e12, pe: 18 },
+      { market_cap: 4.5e12, pe: 24 },
+      { market_cap: 9.8e12, pe: 31 },
+    ])
+    const { container } = draw(
+      `root = Col([c])\nc = Chart("scatter", ${caps}, "market_cap", ["pe"])`
+    )
+
+    expect(xLabels(container).length).toBeGreaterThan(1)
+    for (const label of xLabels(container)) expect(label).toMatch(/^[\d,.]+Cr$/)
   })
 
   it('names the days of an intraday series once each', () => {
@@ -215,6 +235,32 @@ describe('the marks and the legend of a view chart', () => {
     }
   })
 
+  it('keeps the largest slices and folds the smallest into Other, in any row order', () => {
+    const holders = rowsLiteral([
+      { holder: 'DIIs', p: 10.2 },
+      { holder: 'FIIs', p: 15.4 },
+      { holder: 'Govt', p: 1.1 },
+      { holder: 'MFs', p: 8.3 },
+      { holder: 'Others', p: 2.4 },
+      { holder: 'Promoters', p: 50.1 },
+      { holder: 'Public', p: 12.5 },
+    ])
+    const { container } = draw(
+      `root = Col([c])\nc = Chart("donut", ${holders}, "holder", ["p"], "percent")`
+    )
+
+    const slices = [...container.querySelectorAll('path[data-slice]')]
+    expect(slices.map((slice) => slice.getAttribute('data-slice'))).toEqual([
+      'Promoters',
+      'FIIs',
+      'Public',
+      'DIIs',
+      'MFs',
+      'Other',
+    ])
+    expect(legendOf(container)?.at(-1)).toBe('Other3.5%')
+  })
+
   it('folds slices past the sixth into Other, so no colour repeats', () => {
     const sectors = rowsLiteral(
       ['Banks', 'IT', 'Energy', 'Autos', 'FMCG', 'Pharma', 'Metals', 'Realty'].map(
@@ -299,7 +345,9 @@ describe('a view chart of degenerate data', () => {
     expect(flatX.querySelectorAll('circle')).toHaveLength(2)
     const flatY = drawn('Chart("scatter", [{x: 1, y: 0}, {x: 2, y: 0}], "x", ["y"])')
     expect(flatY.querySelectorAll('circle')).toHaveLength(2)
-    const instant = drawn(`Chart("scatter", [{t: ${OPEN}, v: 1}, {t: ${OPEN}, v: 2}], "t", ["v"])`)
+    const instant = drawn(
+      `Chart("scatter", [{time: ${OPEN}, v: 1}, {time: ${OPEN}, v: 2}], "time", ["v"])`
+    )
     expect(instant.querySelectorAll('circle')).toHaveLength(2)
     for (const label of xLabels(instant)) expect(label).toMatch(/^(08|09|10):\d{2}$/)
   })
@@ -312,11 +360,112 @@ describe('a view chart of degenerate data', () => {
     }
   })
 
+  it('draws values that differ only by float noise as one flat line', () => {
+    for (const [first, second] of [
+      ['0.3', '0.30000000000000004'],
+      ['100', '100.00000000000001'],
+      ['24000', '24000.000000000004'],
+    ]) {
+      const container = drawn(
+        `Chart("line", [{d: "Mon", v: ${first}}, {d: "Tue", v: ${second}}], "d", ["v"])`
+      )
+      expect(yLabels(container).length).toBeGreaterThan(1)
+    }
+  })
+
+  it('leaves out a value too large to draw', async () => {
+    const charts = [
+      ['bar', [{ d: 'Mon', v: 1.7e308 }]],
+      [
+        'line',
+        [
+          { d: 'Mon', v: 0 },
+          { d: 'Tue', v: 1.7e308 },
+        ],
+      ],
+    ] as const
+    for (const [type, rows] of charts) {
+      const { container, unmount } = draw(
+        `root = Col([c])\nq = Query("rows", {}, {})\nc = Chart("${type}", q.rows, "d", ["v"])`,
+        { rows: async () => ({ rows }) }
+      )
+      await waitFor(() => expect(xLabels(container).length).toBeGreaterThan(0))
+      expect(container.innerHTML).not.toMatch(/NaN|Infinity/)
+      unmount()
+    }
+  })
+
   it('draws an empty frame for a column with no numbers', () => {
     const container = drawn(
       'Chart("line", [{t: "Mon", v: "n/a"}, {t: "Tue", v: "n/a"}], "t", ["v"])'
     )
     expect(xLabels(container)).toEqual(['Mon', 'Tue'])
+  })
+})
+
+describe('a view chart whose rows change under the pointer', () => {
+  const pairs = (type: string) =>
+    [
+      'root = Col([picker, chart])',
+      '$view = "both"',
+      'picker = SegmentedControl($view, ["both", "one"])',
+      'q = Query("pairs", {view: $view}, {})',
+      `chart = Chart("${type}", q.rows, "x", [])`,
+    ].join('\n')
+
+  it('drops the hover of a series the new rows no longer have', async () => {
+    const reads = vi.fn<Read>(async (args) => ({
+      rows:
+        args.view === 'one'
+          ? [
+              { x: 1, a: 10 },
+              { x: 2, a: 12 },
+            ]
+          : [
+              { x: 1, a: 10, b: 20 },
+              { x: 2, a: 12, b: 22 },
+            ],
+    }))
+    const errors = vi.fn()
+    const user = userEvent.setup()
+    const { container } = draw(pairs('scatter'), { pairs: reads }, errors)
+    await waitFor(() => expect(container.querySelectorAll('[data-chart] circle')).toHaveLength(4))
+
+    const dot = container.querySelector(`circle[fill="${CHART_COLOURS[1]}"]`) as SVGCircleElement
+    fireEvent.pointerMove(chartOf(container).querySelector('svg') as SVGSVGElement, {
+      clientX: Number(dot.getAttribute('cx')),
+      clientY: Number(dot.getAttribute('cy')),
+    })
+    expect(container.querySelector('[data-chart-readout]')?.textContent).toMatch(/B$/)
+
+    await user.click(screen.getByRole('radio', { name: 'one' }))
+
+    await waitFor(() => expect(container.querySelectorAll('[data-chart] circle')).toHaveLength(2))
+    expect(container.querySelector('[data-chart-readout]')).toBeNull()
+    expect(JSON.stringify(errors.mock.calls)).not.toMatch(/render-error/)
+  })
+
+  it('drops the hover of a row the new rows no longer have', async () => {
+    const reads = vi.fn<Read>(async (args) => ({
+      rows: [
+        { x: 'Mon', v: 10 },
+        { x: 'Tue', v: 12 },
+        ...(args.view === 'one' ? [] : [{ x: 'Wed', v: 14 }]),
+      ],
+    }))
+    const user = userEvent.setup()
+    const { container } = draw(pairs('line'), { pairs: reads })
+    await waitFor(() => expect(xLabels(container)).toEqual(['Mon', 'Tue', 'Wed']))
+
+    fireEvent.pointerMove(chartOf(container).querySelector('svg') as SVGSVGElement, {
+      clientX: 10_000,
+    })
+    expect(container.querySelector('[data-chart-readout]')?.textContent).toBe('Wed14V')
+
+    await user.click(screen.getByRole('radio', { name: 'one' }))
+
+    await waitFor(() => expect(xLabels(container)).toEqual(['Mon', 'Tue']))
+    expect(container.querySelector('[data-chart-readout]')).toBeNull()
   })
 })
 

@@ -32,6 +32,7 @@ import {
   categoryAxis,
   labelWidth,
   momentStyle,
+  plottable,
   readMoments,
   seriesName,
   shownTicks,
@@ -91,10 +92,10 @@ function seriesOf(rows: Row[], category: string, series: unknown): string[] {
 }
 
 function numberOf(value: unknown): number | null {
-  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  if (typeof value === 'number') return plottable(value) ? value : null
   if (typeof value !== 'string' || !value.trim()) return null
   const parsed = Number(value)
-  return Number.isFinite(parsed) ? parsed : null
+  return plottable(parsed) ? parsed : null
 }
 
 function useWidth(): [(node: HTMLDivElement | null) => void, number] {
@@ -348,8 +349,9 @@ function CartesianChart({
   width: number
   label: string
 }) {
-  const [hover, setHover] = useState<number | null>(null)
+  const [pointed, setPointed] = useState<number | null>(null)
   const count = axis.ticks.length
+  const hover = pointed !== null && pointed < count ? pointed : null
   const layout = useMemo(() => {
     const stacks = stacked ? stackOf(values) : null
     const domain = stacks
@@ -418,8 +420,8 @@ function CartesianChart({
           height={height}
           viewBox={`0 0 ${width} ${height}`}
           style={{ display: 'block', overflow: 'visible' }}
-          onPointerMove={(event) => setHover(indexAt(event))}
-          onPointerLeave={() => setHover(null)}
+          onPointerMove={(event) => setPointed(indexAt(event))}
+          onPointerLeave={() => setPointed(null)}
         >
           {hover !== null && kind === 'bar' ? (
             <rect
@@ -574,8 +576,9 @@ function PieChart({
       return value !== null && value > 0 ? [{ name, value }] : []
     })
     if (kept.length <= MAX_SLICES) return kept
-    const rest = kept.slice(MAX_SLICES - 1).reduce((sum, slice) => sum + slice.value, 0)
-    return [...kept.slice(0, MAX_SLICES - 1), { name: 'Other', value: rest }]
+    const largest = [...kept].sort((a, b) => b.value - a.value)
+    const rest = largest.slice(MAX_SLICES - 1).reduce((sum, slice) => sum + slice.value, 0)
+    return [...largest.slice(0, MAX_SLICES - 1), { name: 'Other', value: rest }]
   }, [names, values])
   const total = slices.reduce((sum, slice) => sum + slice.value, 0)
   if (total <= 0) return null
@@ -704,6 +707,7 @@ function momentSpan(values: number[], moments: boolean): number[] {
 
 function ScatterChart({
   xs,
+  xField,
   names,
   values,
   plotHeight,
@@ -711,6 +715,7 @@ function ScatterChart({
   label,
 }: {
   xs: unknown[]
+  xField: string
   names: string[]
   values: Values
   plotHeight: number
@@ -719,7 +724,7 @@ function ScatterChart({
 }) {
   const [hover, setHover] = useState<{ series: number; index: number } | null>(null)
   const layout = useMemo(() => {
-    const moments = readMoments(xs)
+    const moments = readMoments(xs, xField)
     const xValues = moments ?? xs.map(numberOf)
     const ys = valueScale(
       values.flat().filter((value): value is number => value !== null),
@@ -770,7 +775,7 @@ function ScatterChart({
         text: xLabels[tick.index],
       })),
     }
-  }, [xs, values, plotHeight, width])
+  }, [xs, xField, values, plotHeight, width])
   const { yTicks, left, right, py, points, xName, xTicks } = layout
 
   const nearest = (event: ReactPointerEvent<SVGSVGElement>) => {
@@ -793,7 +798,7 @@ function ScatterChart({
   const hovered =
     hover === null
       ? null
-      : (points[hover.series].find((point) => point.index === hover.index) ?? null)
+      : (points[hover.series]?.find((point) => point.index === hover.index) ?? null)
   const height = TOP + plotHeight + AXIS_HEIGHT
 
   return (
@@ -903,9 +908,11 @@ export const ViewChart: ComponentRenderer<ChartProps> = ({ props, statementId })
     const fields = seriesOf(rows, category, props.series)
     if (rows.length === 0 || !category || fields.length === 0) return null
     const labels = Array.isArray(props.labels) ? props.labels : []
+    const xs = rows.map((row) => row[category])
     return {
-      xs: rows.map((row) => row[category]),
-      axis: categoryAxis(rows.map((row) => row[category])),
+      xs,
+      xField: category,
+      axis: categoryAxis(xs, category),
       names: fields.map((field, index) => seriesName(field, labels[index])),
       values: fields.map((field) => rows.map((row) => numberOf(row[field]))),
       xName: seriesName(category),
@@ -936,6 +943,7 @@ export const ViewChart: ComponentRenderer<ChartProps> = ({ props, statementId })
     body = (
       <ScatterChart
         xs={model.xs}
+        xField={model.xField}
         names={model.names}
         values={model.values}
         plotHeight={plotHeight}

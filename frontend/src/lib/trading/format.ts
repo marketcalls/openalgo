@@ -100,7 +100,8 @@ export function quoteTick(exchange: string | null | undefined): number | undefin
 
 const SIGNIFICANT_DIGITS = 4
 
-function writtenDecimals(n: number): number {
+/** The decimals a number is written with: 0.0025 has 4, 1.5e-7 has 8, 120 none. */
+export function writtenDecimals(n: number): number {
   const [mantissa, exponent] = Math.abs(n).toString().split('e')
   const fraction = mantissa.split('.')[1]?.length ?? 0
   return Math.max(0, fraction - Number(exponent ?? 0))
@@ -219,6 +220,11 @@ export function istWallClockMs(
 /** The IST calendar day of a moment, as a whole number of days since 1970. */
 export function istDayNumber(ms: number): number {
   return Math.floor((ms + IST_OFFSET_MS) / 86_400_000)
+}
+
+/** The year of a moment on the Indian clock. */
+export function istYear(ms: number): number {
+  return new Date(ms + IST_OFFSET_MS).getUTCFullYear()
 }
 
 /**

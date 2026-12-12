@@ -297,13 +297,18 @@ fix, live in [docs/releases](releases/).
   and its charts in its colours. The market cards inside take the same
   colours.
 - **Charts that read right.** A card's chart names times on the Indian clock
-  (10:15 within a day, 15 Sep across days, Sep 26 across years) instead of
-  raw numbers, and shows only the date labels that fit whole. Line and area
-  charts fit their data instead of starting at 0, while bars keep their zero
-  line. Axes read 80,000, 40L and 1.5Cr, never 80K. Donut and pie slices are
-  filled with their colour. The legend names each series in words, or as the
-  card names it, and a chart of one series has none. While a picker reads
-  again, its chart stays in place, dimmed, until the new figures arrive.
+  (10:15 within a day, 15 Sep across days, and with the year once the dates
+  cross into a new one) instead of raw numbers, and shows only the date
+  labels that fit whole. A column of numbers is read as time only when its
+  name says so, so market caps stay rupees. Line and area charts fit their
+  data instead of starting at 0, while bars keep their zero line. Axes read
+  80,000, 40L and 1.5Cr, never 80K, and small prices keep the decimals that
+  tell their ticks apart; the hover shows a value as precisely as it is
+  written. Donut and pie slices are filled with their colour, and past six
+  slices the smallest fold into Other. The legend names each series in
+  words, or as the card names it, and a chart of one series has none. While
+  a picker reads again, its chart stays in place, dimmed, until the new
+  figures arrive.
 - **Readable in dark mode.** Cards follow OpenAlgo's light or dark theme,
   switch the moment you toggle it, and are dark in the analyzer. Text,
   figures, labels and chart axes now use the dark theme's light text instead
