@@ -27,7 +27,7 @@ STRIKE_STEP = 50.0
 NOW = datetime(2026, 12, 23, 15, 30, tzinfo=IST)
 MINUTES_PER_YEAR = 365 * 24 * 60
 
-#: Expiry code -> forward; each closes when the dated rule in the reference says an index series does.
+#: Expiry code -> forward; the time left runs to the reference's settlement cut-off.
 EXPIRIES: dict[str, float] = {"30DEC26": 24060.0, "27JAN27": 24300.0}
 NEAR = "30DEC26"
 STRIKES: tuple[float, ...] = tuple(23500.0 + STRIKE_STEP * i for i in range(21))
@@ -80,7 +80,7 @@ PUT_OI_LOTS: tuple[int, ...] = (
 
 
 def days(expiry: str, now: datetime = NOW) -> float:
-    return (reference.expiry_instant(expiry, "index") - now).total_seconds() / 86400
+    return (reference.expiry_instant(expiry) - now).total_seconds() / 86400
 
 
 def years(expiry: str) -> float:

@@ -17,7 +17,15 @@ from evals.common.results import SuiteResult
 from evals.common.world import prepare
 from evals.math import chain, reference, vectors
 from evals.math.cases import Check, Spec, contract, load, run_suite, seed_symbols, swapped
-from evals.math.expiry_data import DATED_CLOSES, INDEX_EXPIRY_DAY, STOCK_EXPIRY_DAY, WEEK_OUT, Leg
+from evals.math.expiry_data import (
+    INDEX_EXPIRY_DAY,
+    STOCK_AFTER_CUTOFF,
+    STOCK_EXPIRY_DAY,
+    STOCK_TRADING_CLOSE,
+    TRADING_CLOSE_WINDOWS,
+    WEEK_OUT,
+    Leg,
+)
 
 BLACK76 = "option-pricing-input-wrong"
 NUMERIC = "numeric-edge-unguarded"
@@ -148,20 +156,29 @@ def _vector(name: str) -> Mapping[str, Any]:
     return next(item for item in _vectors() if item["id"] == name)
 
 
-def _single_leg(leg: Leg) -> tuple[dict[str, Any], dict[str, float]]:
-    """The service's answer for ``leg`` and the reference's, the time left taken from the dated close."""
+def _leg_value(leg: Leg, years: float) -> dict[str, float]:
+    return reference.black76(reference.Option("c", leg.forward, leg.strike, years, 0.0, leg.sigma))
+
+
+def _ask(leg: Leg, price: float) -> tuple[bool, dict[str, Any]]:
+    """The single-leg route's answer for ``leg`` quoted at ``price``, the clock at the leg's moment."""
     import services.option_greeks_service as greeks
 
-    option = reference.Option("c", leg.forward, leg.strike, leg.years, 0.0, leg.sigma)
-    expected = reference.black76(option)
     with chain.frozen_greeks_clock(leg.at):
         ok, response, _ = greeks.calculate_greeks(
             option_symbol=leg.symbol,
             exchange="NFO",
             spot_price=leg.forward,
-            option_price=expected["price"],
+            option_price=price,
             interest_rate=0.0,
         )
+    return ok, response
+
+
+def _single_leg(leg: Leg) -> tuple[dict[str, Any], dict[str, float]]:
+    """The service's answer for ``leg`` and the reference's, the time left running to the settlement cut-off."""
+    expected = _leg_value(leg, leg.years)
+    ok, response = _ask(leg, expected["price"])
     if not ok:
         raise AssertionError(f"calculate_greeks refused {leg.symbol}: {response.get('message')}")
     return response, dict(expected, iv=leg.sigma * 100, days=leg.days)
@@ -175,21 +192,42 @@ def check_server_single_leg(check: Check) -> None:
         check.near(field, response["greeks"][field], expected[field])
 
 
-def expiry_day(leg: Leg) -> Callable[[Check], None]:
-    """Ten minutes before the dated close, IV and gamma still come from the real time left."""
-
-    def body(check: Check) -> None:
-        response, expected = _single_leg(leg)
-        check.near("days_to_expiry", response["days_to_expiry"], expected["days"], "days")
-        check.near("iv", response["implied_volatility"], expected["iv"], "%")
-        check.near("gamma", response["greeks"]["gamma"], expected["gamma"])
-
-    return body
+def _check_time_left(check: Check, leg: Leg) -> None:
+    """On the expiry day, days to expiry, IV and gamma come from the time left to the cut-off."""
+    response, expected = _single_leg(leg)
+    check.near("days_to_expiry", response["days_to_expiry"], expected["days"], "days")
+    check.near("iv", response["implied_volatility"], expected["iv"], "%")
+    check.near("gamma", response["greeks"]["gamma"], expected["gamma"])
 
 
-def check_dated_expiry_close(check: Check) -> None:
-    """Days to expiry two days out, in each window of the dated close, for index and stock series."""
-    for leg in DATED_CLOSES:
+def check_index_expiry_day(check: Check) -> None:
+    _check_time_left(check, INDEX_EXPIRY_DAY)
+
+
+def check_stock_expiry_day(check: Check) -> None:
+    """Time value runs to 15:30 on a stock expiry day, and trading to 15:45 adds none.
+
+    After the cut-off the leg is quoted at what ten more minutes of time value
+    would be worth, the price a service that priced to the trading close would
+    solve an IV from. A refusal and an answer with no days and no IV both say
+    that no time value is left.
+    """
+    _check_time_left(check, STOCK_EXPIRY_DAY)
+    late = STOCK_AFTER_CUTOFF
+    to_trading_close = (STOCK_TRADING_CLOSE - late.at).total_seconds() / 60
+    quoted = _leg_value(late, to_trading_close / vectors.MINUTES_PER_YEAR)["price"]
+    answered, response = _ask(late, quoted)
+    days, iv = response.get("days_to_expiry"), response.get("implied_volatility")
+    check.holds(
+        f"at {late.at:%H:%M} on its expiry day {late.symbol} is answered with {days} days to expiry"
+        f" and an IV of {iv}, after its settlement price was fixed at {late.cutoff:%H:%M}",
+        not (answered and (days or iv)),
+    )
+
+
+def check_cutoff_in_every_trading_window(check: Check) -> None:
+    """Days to expiry two days out run to the cut-off in each window of the trading close, index and stock."""
+    for leg in TRADING_CLOSE_WINDOWS:
         response, expected = _single_leg(leg)
         name = f"days_to_expiry_{leg.root}_{leg.expiry}"
         check.near(name, response["days_to_expiry"], expected["days"], "days")
@@ -461,21 +499,21 @@ def specs() -> list[Spec]:
             "server-greeks-expiry-day",
             "Ten minutes before an index series closes the server must solve with the time left; a floor of 0.0001 years makes its IV wrong in the last hour.",
             NUMERIC,
-            expiry_day(INDEX_EXPIRY_DAY),
+            check_index_expiry_day,
             (2695,),
         ),
         Spec(
             "server-greeks-expiry-day-stock",
-            "From 7 Dec 2026 a stock series trades to 15:45 on expiry day; at 15:35 it still has ten minutes left, not none.",
+            "A stock series trades to 15:45 on its expiry day with its settlement price fixed at 15:30: time to expiry runs to 15:30, and at 15:35 no time value is left to solve an IV from.",
             NUMERIC,
-            expiry_day(STOCK_EXPIRY_DAY),
+            check_stock_expiry_day,
             (2695,),
         ),
         Spec(
             "server-expiry-close-dated",
-            "Days to expiry follow the dated close: 15:30 before 3 Aug 2026, 15:40 to 6 Dec, then 15:30 for index and 15:45 for stock series.",
+            "Days to expiry run to the 15:30 settlement cut-off for index and stock series in every window of the trading close: 15:30 before 3 Aug 2026, 15:40 to 6 Dec, then 15:45.",
             NUMERIC,
-            check_dated_expiry_close,
+            check_cutoff_in_every_trading_window,
             (2695,),
         ),
         Spec(

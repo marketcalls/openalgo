@@ -6,7 +6,7 @@ import json
 import math
 import subprocess
 import sys
-from datetime import date, time
+from datetime import date, datetime, time
 from pathlib import Path
 
 import pytest
@@ -15,6 +15,7 @@ from evals.common import thresholds
 from evals.common.results import CaseResult, Measurement
 from evals.math import reference, vectors
 from evals.math.cases import Check, Tolerances, load
+from evals.math.expiry_data import STOCK_AFTER_CUTOFF, STOCK_EXPIRY_DAY, STOCK_TRADING_CLOSE
 from evals.math.frontend import FrontendCase, judge
 from evals.math.orders import HISTORIC_GUESS, unit_guesses
 from evals.math.pnl import unguarded_divisions
@@ -84,18 +85,16 @@ class TestReference:
     def test_an_exact_tie_has_two_nearest_ticks(self):
         assert [float(t) for t in reference.nearest_tick(24000.025, 0.05)] == [24000.0, 24000.05]
 
-    @pytest.mark.parametrize(
-        ("day", "series", "close"),
-        [
-            (date(2026, 8, 2), "stock", time(15, 30)),
-            (date(2026, 8, 3), "index", time(15, 40)),
-            (date(2026, 12, 6), "stock", time(15, 40)),
-            (date(2026, 12, 7), "index", time(15, 30)),
-            (date(2026, 12, 7), "stock", time(15, 45)),
-        ],
-    )
-    def test_the_expiry_close_follows_the_dated_rule(self, day, series, close):
-        assert reference.expiry_close(day, series) == close
+    @pytest.mark.parametrize("expiry", ["28JUL26", "29SEP26", "29DEC26"])
+    def test_time_value_ends_at_1530_in_every_window_of_the_trading_close(self, expiry):
+        cutoff = reference.expiry_instant(expiry)
+        assert cutoff.timetz() == time(15, 30, tzinfo=reference.IST)
+        assert cutoff.date() == datetime.strptime(expiry, "%d%b%y").date()
+
+    def test_a_leg_after_the_cutoff_has_no_days_left(self):
+        assert STOCK_AFTER_CUTOFF.cutoff < STOCK_AFTER_CUTOFF.at < STOCK_TRADING_CLOSE
+        assert STOCK_AFTER_CUTOFF.days == 0.0
+        assert STOCK_EXPIRY_DAY.days == pytest.approx(90 / 1440)
 
 
 def test_the_committed_tables_are_what_the_reference_writes():

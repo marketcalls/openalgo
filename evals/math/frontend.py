@@ -65,7 +65,7 @@ def expected_cases() -> list[FrontendCase]:
         ),
         FrontendCase(
             "frontend-expiry-close-dated",
-            "The Strategy Builder's days to expiry follow the dated close, by date and by index or stock series.",
+            "The Strategy Builder's days to expiry run to the 15:30 settlement cut-off for index and stock series in every window of the trading close, and read 0 after it.",
             NUMERIC,
             (2695,),
         ),

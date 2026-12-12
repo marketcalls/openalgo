@@ -27,7 +27,7 @@ STEP = 50.0
 LOT = 75
 EXPIRY = "30DEC26"
 VALUED_AT = datetime(2026, 12, 23, 15, 30, tzinfo=reference.IST)
-DAYS = (reference.expiry_instant(EXPIRY, "index") - VALUED_AT).total_seconds() / 86400
+DAYS = (reference.expiry_instant(EXPIRY) - VALUED_AT).total_seconds() / 86400
 SIGMA = 0.15
 YEARS = DAYS / 365.0
 INFINITE = "inf"

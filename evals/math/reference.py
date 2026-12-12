@@ -460,23 +460,23 @@ def cagr(returns: Sequence[float], periods: int = 252) -> float:
 
 IST = ZoneInfo("Asia/Kolkata")
 MONTHS = ("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
-#: NSE and BSE equity derivatives: the close on an expiry day, by date and series (#2695).
-CLOSE_UNTIL_2026_08_02 = time(15, 30)
-CLOSE_UNTIL_2026_12_06 = time(15, 40)
-INDEX_CLOSE_FROM_2026_12_07 = time(15, 30)
-STOCK_CLOSE_FROM_2026_12_07 = time(15, 45)
+#: When the settlement price of an expiring NSE or BSE index or stock contract is fixed, and so
+#: when its option has no time value left: 15:30 IST on the expiry day, in every period, though
+#: the trading hours moved twice in 2026. The settlement price was never fixed later:
+#:
+#: - to 2 Aug 2026, the VWAP of the last 30 minutes of the cash segment's continuous session
+#:   (SEBI circular HO/47/11/11(3)2025-MRD-POD2/I/2765/2026 of 16 January 2026, para 1);
+#: - 3 Aug to 6 Dec 2026, the closing auction's price, with order entry closed at a random
+#:   moment from 15:28 to 15:30 (the same circular, paras 4.2.1, 4.2.2 and 4.9.1), while
+#:   derivatives traded to 15:40 (para 4.2.3);
+#: - from 7 Dec 2026, the VWAP of the last 30 minutes of the continuous session, which ends
+#:   at 15:30 (SEBI circular HO/47/11/11(3)2025-MRD-POD2/I/23843/2026 of 15 October 2026,
+#:   paras 4.2.1 and 4.9.1), while a stock contract trades to 15:45 on its expiry day (para
+#:   4.2.5) and an expiring index contract stops at 15:30 (para 4.2.4).
+SETTLEMENT_CUTOFF = time(15, 30)
 
 
-def expiry_close(day: date, series: str) -> time:
-    """When an NSE or BSE option of ``series`` ("index" or "stock") stops trading on its expiry ``day``."""
-    if day < date(2026, 8, 3):
-        return CLOSE_UNTIL_2026_08_02
-    if day < date(2026, 12, 7):
-        return CLOSE_UNTIL_2026_12_06
-    return INDEX_CLOSE_FROM_2026_12_07 if series == "index" else STOCK_CLOSE_FROM_2026_12_07
-
-
-def expiry_instant(code: str, series: str) -> datetime:
-    """The IST moment an expiry such as ``30DEC26`` closes for ``series``."""
+def expiry_instant(code: str) -> datetime:
+    """The IST moment the settlement price of an expiry such as ``30DEC26`` is fixed."""
     day = date(2000 + int(code[5:7]), MONTHS.index(code[2:5]) + 1, int(code[:2]))
-    return datetime.combine(day, expiry_close(day, series), tzinfo=IST)
+    return datetime.combine(day, SETTLEMENT_CUTOFF, tzinfo=IST)

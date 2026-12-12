@@ -1,12 +1,12 @@
 {
- "about": "Days to expiry at a fixed moment under the dated NSE and BSE expiry close (#2695). Written by python -m evals.math.vectors.",
+ "about": "Days of time value left at a fixed moment: to the 15:30 IST settlement cut-off in every window of the NSE and BSE trading close, and none after it (#2695). Written by python -m evals.math.vectors.",
  "legs": [
   {
    "root": "NIFTY",
    "series": "index",
    "expiry": "28JUL26",
    "at": "2026-07-26T12:00:00+05:30",
-   "closes": "2026-07-28T15:30:00+05:30",
+   "cutoff": "2026-07-28T15:30:00+05:30",
    "days": 2.1458333333333335
   },
   {
@@ -14,15 +14,15 @@
    "series": "index",
    "expiry": "29SEP26",
    "at": "2026-09-27T12:00:00+05:30",
-   "closes": "2026-09-29T15:40:00+05:30",
-   "days": 2.1527777777777777
+   "cutoff": "2026-09-29T15:30:00+05:30",
+   "days": 2.1458333333333335
   },
   {
    "root": "NIFTY",
    "series": "index",
    "expiry": "29DEC26",
    "at": "2026-12-27T12:00:00+05:30",
-   "closes": "2026-12-29T15:30:00+05:30",
+   "cutoff": "2026-12-29T15:30:00+05:30",
    "days": 2.1458333333333335
   },
   {
@@ -30,24 +30,32 @@
    "series": "stock",
    "expiry": "29DEC26",
    "at": "2026-12-27T12:00:00+05:30",
-   "closes": "2026-12-29T15:45:00+05:30",
-   "days": 2.15625
+   "cutoff": "2026-12-29T15:30:00+05:30",
+   "days": 2.1458333333333335
   },
   {
    "root": "NIFTY",
    "series": "index",
    "expiry": "29DEC26",
    "at": "2026-12-29T15:20:00+05:30",
-   "closes": "2026-12-29T15:30:00+05:30",
+   "cutoff": "2026-12-29T15:30:00+05:30",
    "days": 0.006944444444444444
   },
   {
    "root": "RELIANCE",
    "series": "stock",
    "expiry": "29DEC26",
+   "at": "2026-12-29T14:00:00+05:30",
+   "cutoff": "2026-12-29T15:30:00+05:30",
+   "days": 0.0625
+  },
+  {
+   "root": "RELIANCE",
+   "series": "stock",
+   "expiry": "29DEC26",
    "at": "2026-12-29T15:35:00+05:30",
-   "closes": "2026-12-29T15:45:00+05:30",
-   "days": 0.006944444444444444
+   "cutoff": "2026-12-29T15:30:00+05:30",
+   "days": 0.0
   }
  ]
 }

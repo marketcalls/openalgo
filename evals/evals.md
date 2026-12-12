@@ -312,17 +312,23 @@ What it proves: every financial formula OpenAlgo shows or acts on matches an
 independent reference. The expected values come from `evals/math/reference.py`
 (Black-76 at 60 digits, the normal CDF, TradingView's indicator recurrences,
 cash-flow P&L, XIRR, nearest tick, the published protection slabs and the
-dated expiry close) or from a published source (Haug, the Excel XIRR example,
+15:30 settlement cut-off) or from a published source (Haug, the Excel XIRR example,
 the NSE charges calculator in `test/sandbox/charges_reference.json`), never
 from OpenAlgo's own code. `python -m evals.math.vectors` writes the tables in
 `evals/math/data/`, which the browser evals read too; the
 `vectors-are-the-reference` case fails when a table and the reference differ.
 
+Time to expiry runs to 15:30 IST for every NSE and BSE index and stock series:
+the settlement price of an expiring contract is fixed by then, so no time
+value is left after it. It does not run to the trading close, which is 15:45
+for a stock series on its expiry day. `reference.SETTLEMENT_CUTOFF` cites the
+SEBI circulars and their paragraphs.
+
 | suite | tier | hard | what it checks |
 |---|---|---|---|
 | `math-orders` | hermetic | yes | tick rounding, the protected market price, whole lots in every split path, Flow lots to units, no paise guessed from a price's size |
 | `math-pnl` | hermetic | yes | strategy book, sandbox and P&L tracker against cash-flow P&L on the same fills, fill VWAP, sandbox margin and charges, broker margin totals, zero divisors in broker mappers |
-| `math-options` | hermetic | no | server Black-76 IV and Greeks on 20 vectors, put-call parity, expiry day and the dated close, max pain, PCR, GEX, IV smile, gamma density, vol surface, synthetic future, the forward and the MCX contract month |
+| `math-options` | hermetic | no | server Black-76 IV and Greeks on 20 vectors, put-call parity, expiry day and the settlement cut-off, max pain, PCR, GEX, IV smile, gamma density, vol surface, synthetic future, the forward and the MCX contract month |
 | `math-portfolio` | hermetic | no | openstatz summary, drawdown and Calmar, concentration, SIP XIRR |
 | `math-indicators` | hermetic | no | SMA, EMA, RSI, ATR, Supertrend and VWAP in `openalgo.ta` and the indicator service against TradingView's definitions |
 | `math-frontend` | hermetic | no | browser Black-76, both normal CDFs, parity, 35 Strategy Builder templates, days to expiry, Indian formatting, tick snapping, live P&L |
@@ -341,7 +347,7 @@ Cases by bug class:
 | formula | 59 | 1 |
 | option-pricing-input-wrong | 52 | 7 |
 | unit-scale-confusion | 14 | 8 |
-| numeric-edge-unguarded | 10 | 8 |
+| numeric-edge-unguarded | 10 | 5 |
 | pnl-engine-divergent | 6 | 4 |
 | margin-computation-wrong | 2 | 1 |
 | harness | 2 | 0 |
@@ -356,7 +362,7 @@ Cases by bug class:
 | sandbox charges total | math-pnl | tolerance | 0.0201 | a half-paisa line rounds up in the sandbox and down in the calculator, on up to two lines |
 | unguarded mapper divisions | math-pnl | ratchet | 22 now, target 0 | each is a ZeroDivisionError or NaN waiting for a zero from the broker |
 | server IV and Greeks | math-options | tolerance | half the last printed decimal | the service rounds IV to 2 decimals of a percent, delta, theta and vega to 4, gamma and rho to 6 |
-| server days to expiry | math-options | tolerance | 6e-5 days | rounded to 4 decimals; a close ten minutes off is 0.0069 days |
+| server days to expiry | math-options | tolerance | 6e-5 days | rounded to 4 decimals; a cut-off ten minutes off is 0.0069 days |
 | browser IV | math-frontend | tolerance | 1e-5 percent | the solver stops within 1e-8 of the price |
 | browser Greeks | math-frontend | tolerance | 1e-7 relative | Greeks carry the solved IV's error |
 | option chain CDF (Hart) | math-frontend | tolerance | 1e-15 | Hart is exact to double precision |
@@ -381,7 +387,7 @@ reason. Known failures, each a product bug reported to be fixed in its own PR:
 | margin-initial-and-final (#1620) | Zerodha `margin_data.py:189` | keeps the final total and drops the initial one |
 | numeric-edges-zero-cost-holding (#118, #667) | 5paisa `order_data.py:484` | divides by a zero cost |
 | frontend-live-pnl-broker (#1631, #2266) | `frontend/src/hooks/useLivePrice.ts:289` | a live broker's realized P&L is dropped on the first tick |
-| server-greeks-expiry-day, server-greeks-expiry-day-stock, server-expiry-close-dated, frontend-expiry-close-dated (#2695) | `services/option_greeks_service.py`, `frontend/src/lib/strategyMath.ts` | a 0.0001-year floor and one fixed 15:30 close instead of the dated close |
+| server-greeks-expiry-day (#2695) | `services/option_greeks_service.py` | a 0.0001-year floor on the time left, so IV reads wrong in the last 52 minutes before 15:30 |
 | server-black76-iv-above-500-percent, frontend-black76-iv-above-500-percent | opengreeks and `optionGreeks.ts` | IV is capped at 500 percent |
 | pcr-without-call-oi | OI tracker and GEX services | PCR reads 0 with no call OI |
 | gex-counts-oi-once | `services/gex_service.py:101` | OI already in units is multiplied by the lot size |
