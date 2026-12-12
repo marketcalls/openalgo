@@ -1,0 +1,198 @@
+{
+ "about": "Prices with the tick multiples nearest to them (two at an exact tie), and market orders with the protected limit the published slabs give. Written by python -m evals.math.vectors.",
+ "tick_rounding": [
+  {
+   "price": 102.0111,
+   "tick": 0.05,
+   "nearest": [
+    102.0
+   ]
+  },
+  {
+   "price": 24000.03,
+   "tick": 0.05,
+   "nearest": [
+    24000.05
+   ]
+  },
+  {
+   "price": 24000.025,
+   "tick": 0.05,
+   "nearest": [
+    24000.0,
+    24000.05
+   ]
+  },
+  {
+   "price": 99.994,
+   "tick": 0.01,
+   "nearest": [
+    99.99
+   ]
+  },
+  {
+   "price": 3456.78,
+   "tick": 0.1,
+   "nearest": [
+    3456.8
+   ]
+  },
+  {
+   "price": 68000.37,
+   "tick": 0.5,
+   "nearest": [
+    68000.5
+   ]
+  },
+  {
+   "price": 15234.7,
+   "tick": 1.0,
+   "nearest": [
+    15235.0
+   ]
+  },
+  {
+   "price": 0.0,
+   "tick": 0.05,
+   "nearest": [
+    0.0
+   ]
+  },
+  {
+   "price": 83.1271,
+   "tick": 0.0025,
+   "nearest": [
+    83.1275
+   ]
+  },
+  {
+   "price": 83.12625,
+   "tick": 0.0025,
+   "nearest": [
+    83.125,
+    83.1275
+   ]
+  },
+  {
+   "price": 1.23456,
+   "tick": 0.0005,
+   "nearest": [
+    1.2345
+   ]
+  },
+  {
+   "price": 0.072624,
+   "tick": 0.0001,
+   "nearest": [
+    0.0726
+   ]
+  },
+  {
+   "price": 0.123456,
+   "tick": 0.0001,
+   "nearest": [
+    0.1235
+   ]
+  },
+  {
+   "price": 0.0725,
+   "tick": 0.0025,
+   "nearest": [
+    0.0725
+   ]
+  },
+  {
+   "price": 0.0175,
+   "tick": 0.0025,
+   "nearest": [
+    0.0175
+   ]
+  }
+ ],
+ "protected_price": [
+  {
+   "ltp": 100.0,
+   "type": "EQ",
+   "action": "BUY",
+   "tick": 0.05,
+   "expected": 101.0
+  },
+  {
+   "ltp": 99.5,
+   "type": "EQ",
+   "action": "BUY",
+   "tick": 0.05,
+   "expected": 101.5
+  },
+  {
+   "ltp": 250.0,
+   "type": "EQ",
+   "action": "SELL",
+   "tick": 0.05,
+   "expected": 247.5
+  },
+  {
+   "ltp": 1200.0,
+   "type": "FUT",
+   "action": "SELL",
+   "tick": 0.05,
+   "expected": 1194.0
+  },
+  {
+   "ltp": 24567.85,
+   "type": "FUT",
+   "action": "BUY",
+   "tick": 0.05,
+   "expected": 24690.7
+  },
+  {
+   "ltp": 5.0,
+   "type": "CE",
+   "action": "BUY",
+   "tick": 0.05,
+   "expected": 5.25
+  },
+  {
+   "ltp": 9.95,
+   "type": "PE",
+   "action": "SELL",
+   "tick": 0.05,
+   "expected": 9.45
+  },
+  {
+   "ltp": 50.0,
+   "type": "PE",
+   "action": "BUY",
+   "tick": 0.05,
+   "expected": 51.5
+  },
+  {
+   "ltp": 300.0,
+   "type": "CE",
+   "action": "SELL",
+   "tick": 0.05,
+   "expected": 294.0
+  },
+  {
+   "ltp": 812.35,
+   "type": "CE",
+   "action": "BUY",
+   "tick": 0.05,
+   "expected": 820.45
+  },
+  {
+   "ltp": 2450.6,
+   "type": "EQ",
+   "action": "BUY",
+   "tick": 0.1,
+   "expected": 2462.9
+  },
+  {
+   "ltp": 5320.0,
+   "type": "FUT",
+   "action": "SELL",
+   "tick": 1.0,
+   "expected": 5293.0
+  }
+ ]
+}
