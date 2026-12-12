@@ -103,7 +103,9 @@ def checked_forward(
 
     An ATM pair with no price has no forward to check. Two or more of the
     pairs around it that agree with one another, and are most of those
-    priced, give their median instead (STRIKES_AROUND_ATM).
+    priced, give their median instead (STRIKES_AROUND_ATM), but only when the
+    underlying vouches for it in the same way: an untraded ATM leg marks a
+    thin chain, where the strikes around it may all hold an old price.
 
     Args:
         pairs: Rows of {"strike", "ce": {"ltp"}, "pe": {"ltp"}}, in any order
@@ -114,7 +116,8 @@ def checked_forward(
 
     Returns:
         None when the ATM strike is not among the pairs, or its call or put has
-        no price and the pairs around it do not agree on a forward.
+        no price and the pairs around it give no forward the underlying
+        vouches for.
     """
     atm_pair = next((pair for pair in pairs if pair["strike"] == atm_strike), None)
     if atm_pair is None:
@@ -126,6 +129,8 @@ def checked_forward(
         if len(agreeing) < 2 or 2 * len(agreeing) <= len(around):
             return None
         agreed = float(median(agreeing))
+        if not _underlying_vouches(agreed, underlying_ltp, years_to_expiry):
+            return None
         logger.info(
             f"ATM pair at {atm_strike} has no price; {len(agreeing)} of the {len(around)} "
             f"priced pairs around it agree on {agreed:.2f}, which is used as the forward"

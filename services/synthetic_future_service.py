@@ -235,9 +235,9 @@ def calculate_synthetic_future(
                     "status": "error",
                     "message": (
                         f"The ATM call or put of {underlying} {expiry_date} has no traded "
-                        "price and the strikes around it do not agree on a forward, so its "
-                        "synthetic future cannot be worked out. Use the listed future's "
-                        "price for this expiry."
+                        "price and the strikes around it give no forward the underlying "
+                        "price supports, so its synthetic future cannot be worked out. Use "
+                        "the listed future's price for this expiry."
                     ),
                     "underlying_ltp": underlying_ltp,
                 },

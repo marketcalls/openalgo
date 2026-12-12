@@ -519,7 +519,7 @@ describe('forwardFromParity', () => {
   })
 
   it('reads every shared case', () => {
-    expect(PARITY_VECTORS).toHaveLength(39)
+    expect(PARITY_VECTORS).toHaveLength(44)
     expect([...new Set(PARITY_VECTORS.map((vector) => vector.source))].sort()).toEqual([
       'atm_pair',
       'atm_pair_unconfirmed',
@@ -567,8 +567,6 @@ describe('forwardFromParity', () => {
     // The ATM put has no price. The lower strike says 20000, and 2% of that is 400 points.
     [20000, 20390, { price: 20195, source: 'strikes_around_atm' }],
     [20000, 20410, { price: 20000, source: 'underlying' }],
-    // The pairs are the evidence, not the underlying: both say 25320 on 20000.
-    [25320, 25320, { price: 25320, source: 'strikes_around_atm' }],
   ])('lets strikes within 2% of each other stand in for an unpriced ATM pair: %s and %s', (lower, upper, expected) => {
     const legs = [
       { strike: 19900, cePrice: lower - 19900 + 300, pePrice: 300 },
@@ -577,6 +575,33 @@ describe('forwardFromParity', () => {
     ]
 
     expect(forwardFromParity(legs, 20000, 20000, 0)).toEqual(expected)
+  })
+
+  it.each([
+    // Two strikes that agree may both be old, so they are held to the
+    // underlying as an ATM pair is: 2% of 20000 either side, carry above it only.
+    [0, 20390, true],
+    [0, 19610, true],
+    [0, 20410, false],
+    [0, 19590, false],
+    [0.5, 21390, true],
+    [0.5, 21410, false],
+    [0.5, 19610, true],
+    [0.5, 19590, false],
+    [-1, 20390, true],
+    [-1, 19610, true],
+  ])('holds strikes standing in for an unpriced ATM pair to the underlying: %s years, both on %s', (years, bothSay, standsIn) => {
+    const legs = [
+      { strike: 19900, cePrice: bothSay - 19900 + 1000, pePrice: 1000 },
+      { strike: 20000, cePrice: 250, pePrice: 0 },
+      { strike: 20100, cePrice: bothSay - 20100 + 1000, pePrice: 1000 },
+    ]
+
+    expect(forwardFromParity(legs, 20000, 20000, years)).toEqual(
+      standsIn
+        ? { price: bothSay, source: 'strikes_around_atm' }
+        : { price: 20000, source: 'underlying' }
+    )
   })
 
   it.each([

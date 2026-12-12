@@ -48,7 +48,7 @@ def _expiry_in(years: float) -> datetime:
 
 
 def test_the_shared_cases_are_all_read():
-    assert len(VECTORS) == 39
+    assert len(VECTORS) == 44
     assert sorted({vector["source"] for vector in VECTORS}) == [
         "atm_pair",
         "atm_pair_unconfirmed",
@@ -199,9 +199,9 @@ def test_strikes_outvote_the_atm_pair_only_when_within_2_percent_of_each_other(
 
 def _unpriced_atm_between(lower: float, upper: float) -> list[dict[str, Any]]:
     return [
-        {"strike": 19900.0, "ce": {"ltp": lower - 19900.0 + 300.0}, "pe": {"ltp": 300.0}},
+        {"strike": 19900.0, "ce": {"ltp": lower - 19900.0 + 1000.0}, "pe": {"ltp": 1000.0}},
         {"strike": 20000.0, "ce": {"ltp": 250.0}, "pe": {"ltp": 0}},
-        {"strike": 20100.0, "ce": {"ltp": upper - 20100.0 + 300.0}, "pe": {"ltp": 300.0}},
+        {"strike": 20100.0, "ce": {"ltp": upper - 20100.0 + 1000.0}, "pe": {"ltp": 1000.0}},
     ]
 
 
@@ -214,12 +214,28 @@ def test_strikes_stand_in_for_an_unpriced_atm_pair_only_when_within_2_percent_of
     assert checked_forward(_unpriced_atm_between(20000.0, 20410.0), 20000.0, 20000.0) is None
 
 
-def test_strikes_standing_in_for_an_unpriced_atm_pair_are_not_held_to_the_underlying():
-    """Both strikes say 25320 on an underlying of 20000: the pairs are the evidence, not the spot."""
-    assert checked_forward(_unpriced_atm_between(25320.0, 25320.0), 20000.0, 20000.0) == (
-        25320.0,
-        "strikes_around_atm",
-    )
+@pytest.mark.parametrize(
+    ("years", "both_say", "stands_in"),
+    [
+        (0.0, 20390.0, True),
+        (0.0, 19610.0, True),
+        (0.0, 20410.0, False),
+        (0.0, 19590.0, False),
+        (0.5, 21390.0, True),
+        (0.5, 21410.0, False),
+        (0.5, 19610.0, True),
+        (0.5, 19590.0, False),
+        (-1.0, 20390.0, True),
+        (-1.0, 19610.0, True),
+    ],
+)
+def test_strikes_standing_in_for_an_unpriced_atm_pair_are_held_to_the_underlying_as_an_atm_pair_is(
+    years, both_say, stands_in
+):
+    """Two strikes that agree may both be old: 2% of 20000 either side, carry above it only."""
+    checked = checked_forward(_unpriced_atm_between(both_say, both_say), 20000.0, 20000.0, years)
+
+    assert checked == ((both_say, "strikes_around_atm") if stands_in else None)
 
 
 def _norm_cdf(x: float) -> float:

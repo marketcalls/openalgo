@@ -32,7 +32,7 @@ export interface OptionChainResponse {
  *   one another and not with it, or it has no price, and their median is used
  *   in its place
  * - `underlying`: the ATM call or put has no price and the strikes around them
- *   do not agree on a forward, and the underlying LTP is used
+ *   give no forward the underlying vouches for, and the underlying LTP is used
  */
 export type ForwardSource =
   | 'atm_pair'

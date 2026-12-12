@@ -263,7 +263,7 @@ def _checked_forward_from_chain(
     Returns:
         (forward price for the whole chain, where it came from). The source is
         "underlying" when the ATM legs have no usable quotes and the strikes
-        around them do not agree on a forward.
+        around them give no forward the underlying vouches for.
     """
     years_to_expiry = calculate_time_to_expiry(expiry_dt)[0] if expiry_dt is not None else 0.0
     checked = checked_forward(chain, atm_strike, underlying_ltp, years_to_expiry)
