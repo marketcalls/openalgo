@@ -143,7 +143,9 @@ def get_vol_surface_data(
 
         # Step 2: For each expiry, get strikes and find ATM
         expiry_strike_data = []
-        for expiry in references:
+        for expiry in expiry_dates:
+            if expiry not in references:
+                continue
             strikes = get_available_strikes(base_symbol, expiry, "CE", options_exchange)
             if not strikes:
                 logger.warning(f"No strikes found for {base_symbol} expiry {expiry}, skipping")

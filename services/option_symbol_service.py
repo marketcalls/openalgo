@@ -292,20 +292,18 @@ def resolve_underlying_quote(
     return (fut["symbol"], fut["exchange"])
 
 
-def no_underlying_future_message(
-    base_symbol: str, exchange: str, expiry: str | None = None
-) -> str:
+def no_underlying_future_message(base_symbol: str, exchange: str, expiry: str | None = None) -> str:
     """Why :func:`resolve_underlying_quote` had no contract to offer, for the trader."""
     venue = (exchange or "").upper()
     if expiry:
         return (
-            f"No {base_symbol} future on {venue} expires on or after {expiry.upper()}, so "
-            f"there is no contract to price a {expiry.upper()} option against. Check the "
-            "expiry, or re-download the master contract."
+            f"No {base_symbol} futures contract on {venue} expires on or after "
+            f"{expiry.upper()}, so there is no contract to price a {expiry.upper()} option "
+            "against. Check the expiry, or re-download the master contract."
         )
     return (
-        f"No unexpired {base_symbol} future on {venue}, so there is no reference price. "
-        "Check the symbol, or re-download the master contract."
+        f"No unexpired {base_symbol} futures contract on {venue}, so there is no reference "
+        "price. Check the symbol, or re-download the master contract."
     )
 
 

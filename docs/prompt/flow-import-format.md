@@ -832,7 +832,7 @@ on. Every underlying in the table above decides both by name:
 |---|---|---|
 | NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY, NIFTYNXT50 | `NSE_INDEX` (the index level) | `NFO` |
 | SENSEX, BANKEX, SENSEX50 | `BSE_INDEX` (the index level) | `BFO` |
-| GOLD, GOLDM, SILVER, SILVERM, CRUDEOIL, CRUDEOILM, NATURALGAS, NATGASMINI, COPPER, ZINC, MCXBULLDEX | `MCX` (the **near-month future**) | `MCX` |
+| GOLD, GOLDM, SILVER, SILVERM, CRUDEOIL, CRUDEOILM, NATURALGAS, NATGASMINI, COPPER, ZINC, MCXBULLDEX | `MCX` (the **future the expiry's options are written on**) | `MCX` |
 
 MCX differs from the equity segments in two ways that matter when writing a
 workflow by hand:
@@ -840,9 +840,11 @@ workflow by hand:
 - **There is no separate derivatives exchange.** NFO is to NSE what nothing is
   to MCX - the future, the option and the quote all live on `MCX`.
 - **There is no spot instrument.** `CRUDEOIL` on its own is not a tradable
-  symbol, so the ATM strike is priced off the nearest unexpired future
-  (`CRUDEOIL21SEP26FUT`), resolved automatically. If no unexpired future exists
-  the node fails rather than guessing a reference price.
+  symbol, so the ATM strike is priced off the future the chosen expiry's
+  options are written on, resolved automatically: the first future expiring on
+  or after the option, so a `17NOV26` leg reads `CRUDEOIL19NOV26FUT` even while
+  the October future is still trading. If no such future is listed the node
+  fails rather than guessing a reference price.
 
 The `exchange` field is a **fallback, not an override**: it is read only when
 `underlying` is not one of the names above, which is how you reach a stock

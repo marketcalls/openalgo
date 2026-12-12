@@ -6,7 +6,11 @@ from datetime import date, datetime
 from typing import Any
 
 from database.token_db_enhanced import fno_search_symbols
-from services.option_symbol_service import NO_SPOT_EXCHANGES, resolve_underlying_quote
+from services.option_symbol_service import (
+    NO_SPOT_EXCHANGES,
+    no_underlying_future_message,
+    resolve_underlying_quote,
+)
 from utils.constants import CRYPTO_EXCHANGES, INSTRUMENT_PERPFUT
 
 NSE_INDEX_SYMBOLS = {
@@ -94,3 +98,11 @@ def resolve_strategy_builder_reference(
     if venue in NO_SPOT_EXCHANGES:
         return resolve_underlying_quote(base, venue, expiry=expiry)
     return base, get_quote_exchange(base, venue)
+
+
+def missing_reference_message(base_symbol: str, exchange: str, expiry: str | None) -> str:
+    """Why :func:`resolve_strategy_builder_reference` found nothing to quote."""
+    venue = (exchange or "").strip().upper()
+    return no_underlying_future_message(
+        base_symbol, venue, expiry if venue in NO_SPOT_EXCHANGES else None
+    )

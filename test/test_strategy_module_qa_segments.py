@@ -133,7 +133,7 @@ class FakeMarket:
         self.expiries: dict[tuple[str, str, str], list[str]] = {}
         self.strikes: dict[tuple[str, str, str, str], list[float]] = {}
         self.contracts: dict[tuple[str, str], dict] = {}
-        self.near_futures: dict[tuple[str, str], dict] = {}
+        self.futures: dict[tuple[str, str], list[dict]] = {}
         self.prices: dict[tuple[str, str], float] = {}
         self.expiry_calls: list[tuple[str, str, str]] = []
         self.strike_calls: list[tuple[str, str, str, str]] = []
@@ -153,18 +153,20 @@ class FakeMarket:
     def list_cash(self, symbol, exchange, lotsize=1, tick_size=0.05):
         self.list_contract(symbol, exchange, lotsize, tick_size)
 
-    def list_futures(self, base, exchange, expiries, lotsize, tick_size=0.05, nearest=None):
+    def list_futures(self, base, exchange, expiries, lotsize, tick_size=0.05):
         self.expiries[(base, exchange, "futures")] = list(expiries)
+        self.futures[(base, exchange)] = []
         for stored in expiries:
             symbol = f"{base}{symbol_expiry(stored)}FUT"
             self.list_contract(symbol, exchange, lotsize, tick_size)
-        if nearest:
-            symbol = f"{base}{symbol_expiry(nearest)}FUT"
-            self.near_futures[(base, exchange)] = {
-                "symbol": symbol,
-                "exchange": exchange,
-                "expiry": nearest,
-            }
+            self.futures[(base, exchange)].append(
+                {
+                    "symbol": symbol,
+                    "exchange": exchange,
+                    "expiry": stored,
+                    "expiry_date": datetime.strptime(stored, "%d-%b-%y").date(),
+                }
+            )
 
     def list_option_chain(self, base, exchange, expiries, strikes, lotsize, tick_size=0.05):
         self.expiries[(base, exchange, "options")] = list(expiries)
@@ -199,8 +201,8 @@ class FakeMarket:
         self.lookups.append((symbol, exchange))
         return self.contracts.get((symbol, exchange))
 
-    def find_near_month_futures(self, base_symbol, exchange):
-        return self.near_futures.get(((base_symbol or "").upper(), (exchange or "").upper()))
+    def upcoming_futures(self, base_symbol, exchange, today):
+        return list(self.futures.get(((base_symbol or "").upper(), (exchange or "").upper()), []))
 
     def get_quotes(self, symbol, exchange, api_key=None, **kwargs):
         self.quote_calls.append((symbol, exchange))
@@ -243,14 +245,12 @@ def market(monkeypatch):
     fake.list_option_chain(
         "CRUDEOIL", "MCX", CRUDEOIL_OPTION_EXPIRIES, CRUDEOIL_STRIKES, CRUDEOIL_LOT
     )
-    fake.list_futures(
-        "CRUDEOIL", "MCX", CRUDEOIL_FUTURE_EXPIRIES, CRUDEOIL_LOT, nearest="19-AUG-30"
-    )
+    fake.list_futures("CRUDEOIL", "MCX", CRUDEOIL_FUTURE_EXPIRIES, CRUDEOIL_LOT)
     fake.set_price("CRUDEOIL19AUG30FUT", "MCX", CRUDEOIL_LTP)
 
     # CDS currency, same shape as MCX.
     fake.list_option_chain("USDINR", "CDS", USDINR_OPTION_EXPIRIES, USDINR_STRIKES, USDINR_LOT)
-    fake.list_futures("USDINR", "CDS", USDINR_FUTURE_EXPIRIES, USDINR_LOT, nearest="26-MAY-30")
+    fake.list_futures("USDINR", "CDS", USDINR_FUTURE_EXPIRIES, USDINR_LOT)
     fake.set_price("USDINR26MAY30FUT", "CDS", USDINR_LTP)
 
     monkeypatch.setattr(expiry_service, "get_expiry_dates", fake.get_expiry_dates)
@@ -258,9 +258,7 @@ def market(monkeypatch):
     monkeypatch.setattr(
         option_symbol_service, "find_option_in_database", fake.find_option_in_database
     )
-    monkeypatch.setattr(
-        option_symbol_service, "find_near_month_futures", fake.find_near_month_futures
-    )
+    monkeypatch.setattr(option_symbol_service, "upcoming_futures", fake.upcoming_futures)
     monkeypatch.setattr(quotes_service, "get_quotes", fake.get_quotes)
     return fake
 
@@ -1124,7 +1122,7 @@ def test_a_stale_lot_size_is_refused_rather_than_treated_as_one(market, broker):
 # ---------------------------------------------------------------------------
 
 
-def test_an_mcx_option_leg_prices_off_the_nearest_unexpired_future(market, broker):
+def test_an_mcx_option_leg_prices_off_the_future_it_is_written_on(market, broker):
     """MCX lists CRUDEOIL19AUG30FUT and no plain CRUDEOIL to quote at all."""
     sid = _make(
         _config(
@@ -1149,6 +1147,34 @@ def test_an_mcx_option_leg_prices_off_the_nearest_unexpired_future(market, broke
     assert market.quote_calls == [("CRUDEOIL19AUG30FUT", "MCX")]
     assert ("CRUDEOIL", "MCX") not in market.quote_calls
     assert broker[0]["symbol"] == "CRUDEOIL16AUG306750CE"
+
+
+def test_an_mcx_option_leg_of_the_next_month_prices_off_the_next_months_future(market, broker):
+    """The September options are written on the September future, a strike
+    away from the August one that is still the soonest to expire."""
+    market.set_price("CRUDEOIL19SEP30FUT", "MCX", CRUDEOIL_LTP + 50)
+    sid = _make(
+        _config(
+            "CRUDEOIL",
+            "MCX",
+            [
+                {
+                    "id": 1,
+                    "segment": "options",
+                    "position": "S",
+                    "lots": 1,
+                    "option_type": "CE",
+                    "expiry": "next",
+                }
+            ],
+        )
+    )
+
+    result = _start(sid)
+
+    assert result.ok is True, result.error
+    assert market.quote_calls == [("CRUDEOIL19SEP30FUT", "MCX")]
+    assert broker[0]["symbol"] == "CRUDEOIL16SEP306800CE"
 
 
 def test_an_mcx_option_uses_the_options_calendar_not_the_futures_one(market, broker):
@@ -1208,7 +1234,7 @@ def test_lots_still_mean_lots_on_mcx_where_the_lot_size_is_one(market, broker):
 
 def test_a_commodity_with_no_unexpired_future_cannot_price_its_options(market, broker):
     """Refusing is right: there is no reference price for the ATM strike."""
-    market.near_futures.pop(("CRUDEOIL", "MCX"))
+    market.futures.pop(("CRUDEOIL", "MCX"))
     sid = _make(
         _config(
             "CRUDEOIL",

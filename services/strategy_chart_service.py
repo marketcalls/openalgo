@@ -25,11 +25,11 @@ import pandas as pd
 import pytz
 
 from services.history_service import get_history
-from services.option_symbol_service import no_underlying_future_message
 from services.quotes_service import get_quotes
 from services.strategy_builder_reference_service import (
     BSE_INDEX_SYMBOLS,
     NSE_INDEX_SYMBOLS,
+    missing_reference_message,
     nearest_leg_expiry,
     resolve_strategy_builder_reference,
 )
@@ -276,7 +276,7 @@ def get_strategy_chart_data(
                 False,
                 {
                     "status": "error",
-                    "message": no_underlying_future_message(base_symbol, exchange, leg_expiry),
+                    "message": missing_reference_message(base_symbol, exchange, leg_expiry),
                 },
                 404,
             )

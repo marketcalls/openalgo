@@ -26,6 +26,31 @@ changes in the app.
 - **Run it** with `python -m evals --area math`. See the math section of
   `evals/evals.md`.
 
+### Options: an MCX option is priced against the future of its own contract month
+
+- **The right future for every expiry.** MCX lists no spot, so an option is
+  priced against a future, and OpenAlgo always took the soonest one. An MCX
+  option is written on the future of its own contract month: with the October
+  CRUDEOIL future at 9522 and the November future at 9300, a 17NOV26 option
+  chain showed Spot 9522 and ATM 9500 where its own future says 9300. The
+  underlying is now the first future expiring on or after the option, which
+  is the contract MCX settles it into (CRUDEOIL 17NOV26 on the 19 November
+  future, GOLD 30JUN26 and 29JUL26 both on the 5 August future).
+- **Everywhere an option is priced.** The option chain's Spot, ATM strike and
+  ITM and OTM labels, the ATM and offset strikes of `optionsymbol`,
+  `optionsorder` and `optionsmultiorder`, the synthetic future, the Straddle
+  Chart, Custom Straddle, IV Chart and Vol Surface (each expiry of a surface
+  against its own future), the Futures price on the OI Tracker and GEX pages,
+  the Strategy Builder charts, strategy module legs, flows and the agent's
+  option tools all read the same contract.
+- **CDS, BCD, NCDEX and NCO** follow the same rule. NFO and BFO are priced
+  against the index or the stock as before.
+- **Not changed:** the nearest expiry reads the same future as before, and a
+  futures contract named in `underlying` is still used as given.
+- **When no listed future expires on or after the option,** the request is
+  refused with a message naming the expiry, instead of pricing it against an
+  earlier month. A Vol Surface leaves that expiry out.
+
 ### Agent: the trading panel is the OpenAlgo bot, with Claude Code and Codex
 
 - **One agent.** The agent panel beside the chart on /trading is now the

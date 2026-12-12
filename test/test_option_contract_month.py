@@ -8,9 +8,11 @@ every month on a future listed every other month, so the June and the July
 options both belong to the August future. In each case it is the first future
 that expires on or after the option.
 
-The pairings below are written out by hand from the exchange's contract
-specifications, and the prices are the ones a trader reported: with the October
-future at 9522 and the November future at 9300, a 17NOV26 chain belongs at 9300.
+The MCX pairings below are written out by hand from the exchange's contract
+specifications, not worked out by the code under test. The currency rows hold
+the same rule on a segment whose futures and monthly options expire together.
+The prices are the ones a trader reported: with the October future at 9522 and
+the November future at 9300, a 17NOV26 chain belongs at 9300.
 """
 
 from __future__ import annotations
@@ -176,7 +178,11 @@ class TestTheFutureAnOptionIsWrittenOn:
     def test_no_option_expiry_keeps_the_near_month(self, mid_october, expiry):
         assert resolve_underlying_quote("CRUDEOIL", "MCX", expiry=expiry) == (OCTOBER, "MCX")
         assert resolve_underlying_quote("CRUDEOIL", "MCX") == (OCTOBER, "MCX")
-        assert find_near_month_futures("CRUDEOIL", "MCX")["symbol"] == OCTOBER
+        assert find_near_month_futures("CRUDEOIL", "MCX") == {
+            "symbol": OCTOBER,
+            "exchange": "MCX",
+            "expiry": "19-OCT-26",
+        }
 
     @pytest.mark.parametrize(
         ("base", "exchange"), [("NIFTY", "NFO"), ("NIFTY", "NSE_INDEX"), ("SENSEX", "BFO")]
@@ -187,12 +193,12 @@ class TestTheFutureAnOptionIsWrittenOn:
     def test_the_refusal_names_the_expiry_nothing_outlives(self):
         message = option_symbol_service.no_underlying_future_message("CRUDEOIL", "mcx", "15jan27")
 
-        assert "No CRUDEOIL future on MCX expires on or after 15JAN27" in message
+        assert "No CRUDEOIL futures contract on MCX expires on or after 15JAN27" in message
 
     def test_the_refusal_without_an_expiry_names_the_product(self):
         message = option_symbol_service.no_underlying_future_message("CRUDEOIL", "MCX")
 
-        assert "No unexpired CRUDEOIL future on MCX" in message
+        assert "No unexpired CRUDEOIL futures contract on MCX" in message
 
 
 def _chain_rows(base: str, expiry: str, strikes: list[dict[str, Any]], _exchange: str) -> list:
@@ -596,6 +602,14 @@ class TestStrategyBuilderCharts:
 
         assert asked[0] == (DECEMBER, "MCX")
 
+    def test_a_missing_crypto_reference_is_not_blamed_on_the_expiry(self):
+        message = strategy_builder_reference_service.missing_reference_message(
+            "BTC", "CRYPTO", "28FEB27"
+        )
+
+        assert "BTC" in message
+        assert "28FEB27" not in message
+
     @pytest.mark.parametrize(("module", "service"), STRATEGY_CHARTS)
     def test_legs_no_future_outlives_say_so(self, monkeypatch, mid_october, module, service):
         asked = _history(monkeypatch, module)
@@ -631,7 +645,7 @@ class TestStrategyModuleReference:
 
         assert not quote.ok
         assert quote.code == "no_underlying_contract"
-        assert "expires on or after 15JAN27" in quote.error
+        assert "expires on or after 15JAN27" in (quote.error or "")
         assert asked == []
 
     def test_no_expiry_keeps_the_near_month(self, monkeypatch, mid_october):

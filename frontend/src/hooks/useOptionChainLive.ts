@@ -255,7 +255,7 @@ export function useOptionChainLive(
     const symbols: Array<{ symbol: string; exchange: string }> = []
 
     // Add the canonical underlying reference for real-time price updates.
-    // The backend, rather than this hook, resolves a perpetual or near-month future when needed.
+    // The backend, rather than this hook, resolves a perpetual or the expiry's own future when needed.
     // For CRYPTO: bare underlying (e.g. BTC) isn't tradeable — use perpetual (e.g. BTCUSDFUT)
     if (polledData) {
       symbols.push({
