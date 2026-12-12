@@ -20,8 +20,8 @@ able from being wrong:
 * the lot size comes from the master contract and nowhere else, since NIFTY has
   been 25, 50 and 75, and a default of 1 would send an order 75 times too
   small; and
-* MCX has no spot at all, so a commodity option prices off its near-month
-  future or off nothing.
+* MCX has no spot at all, so a commodity option prices off the future it is
+  written on or off nothing.
 
 Everything is stubbed: no broker, no network, no downloaded master contract.
 The dates are in 2030 so the "not expired" filtering cannot make the suite go
@@ -30,6 +30,7 @@ stale.
 
 import os
 import sys
+from datetime import datetime
 
 import pytest
 
@@ -92,7 +93,7 @@ class FakeMarket:
         self.missing: set[str] = set()
         self.auto_list = True
         self.default_lotsize = 75
-        self.futures: dict[tuple[str, str], dict] = {}
+        self.futures: dict[tuple[str, str], list[str]] = {}
         self.prices: dict[tuple[str, str], float] = {}
         self.expiry_calls: list[tuple[str, str, str]] = []
         self.strike_calls: list[tuple[str, str, str, str]] = []
@@ -137,8 +138,20 @@ class FakeMarket:
             "tick_size": 0.05,
         }
 
-    def find_near_month_futures(self, base_symbol, exchange):
-        return self.futures.get(((base_symbol or "").upper(), (exchange or "").upper()))
+    def upcoming_futures(self, base_symbol, exchange, today):
+        base, venue = (base_symbol or "").upper(), (exchange or "").upper()
+        listed = []
+        for stored in self.futures.get((base, venue), []):
+            expiry = datetime.strptime(stored, "%d-%b-%y").date()
+            listed.append(
+                {
+                    "symbol": f"{base}{stored.replace('-', '')}FUT",
+                    "exchange": venue,
+                    "expiry": stored,
+                    "expiry_date": expiry,
+                }
+            )
+        return listed
 
     def get_quotes(self, symbol, exchange, api_key=None, **kwargs):
         self.quote_calls.append((symbol, exchange))
@@ -160,28 +173,28 @@ def market(monkeypatch):
     monkeypatch.setattr(
         option_symbol_service, "find_option_in_database", fake.find_option_in_database
     )
-    monkeypatch.setattr(
-        option_symbol_service, "find_near_month_futures", fake.find_near_month_futures
-    )
+    monkeypatch.setattr(option_symbol_service, "upcoming_futures", fake.upcoming_futures)
     monkeypatch.setattr(quotes_service, "get_quotes", fake.get_quotes)
     return fake
 
 
 @pytest.fixture
 def mcx(market):
-    """GOLD on MCX: a near-month future, no spot, its own two calendars."""
-    market.futures[("GOLD", "MCX")] = {
-        "symbol": "GOLD05AUG30FUT",
-        "exchange": "MCX",
-        "expiry": "05-AUG-30",
-    }
-    market.prices[("GOLD05AUG30FUT", "MCX")] = 72500.0
-    # The two calendars genuinely differ: the August future expires on the 5th
-    # while August options expire on the 28th.
+    """GOLD on MCX: no spot, a future a month, and its own two calendars."""
+    market.futures[("GOLD", "MCX")] = ["05-AUG-30", "05-SEP-30", "04-OCT-30"]
+    # Each future is a strike apart, so a leg measured against the wrong month
+    # lands on the wrong strike.
+    market.prices[("GOLD05AUG30FUT", "MCX")] = 73010.0
+    market.prices[("GOLD05SEP30FUT", "MCX")] = 72500.0
+    market.prices[("GOLD04OCT30FUT", "MCX")] = 71990.0
+    # The two calendars genuinely differ: the August future expires on the 5th,
+    # so the options of the 28th outlive it and are written on the September
+    # future.
     market.expiries[("GOLD", "MCX", "options")] = ["28-AUG-30", "26-SEP-30"]
-    market.expiries[("GOLD", "MCX", "futures")] = ["05-AUG-30", "05-SEP-30"]
-    market.strikes[("GOLD", "28AUG30", "CE", "MCX")] = [72000.0, 72500.0, 73000.0]
-    market.strikes[("GOLD", "28AUG30", "PE", "MCX")] = [72000.0, 72500.0, 73000.0]
+    market.expiries[("GOLD", "MCX", "futures")] = ["05-AUG-30", "05-SEP-30", "04-OCT-30"]
+    for expiry in ("28AUG30", "26SEP30"):
+        for option_type in ("CE", "PE"):
+            market.strikes[("GOLD", expiry, option_type, "MCX")] = [72000.0, 72500.0, 73000.0]
     market.default_lotsize = 100
     return market
 
@@ -589,13 +602,21 @@ class TestMcxOptionLeg:
         assert leg.expiry == "28-AUG-30"
         assert leg.quantity == 200
         assert leg.underlying_ltp == 72500.0
-        assert mcx.quote_calls == [("GOLD05AUG30FUT", "MCX")]
+        assert mcx.quote_calls == [("GOLD05SEP30FUT", "MCX")]
 
     def test_the_option_expiry_is_not_the_futures_expiry(self, mcx):
-        """The quote comes from the 5th; the contract expires on the 28th."""
+        """The contract expires on the 28th of August; the quote comes from the
+        first future that outlives it, which expires on the 5th of September."""
         leg = resolve_leg(option_leg(expiry="current"), "GOLD", "MCX")
         assert leg.expiry == "28-AUG-30"
-        assert leg.detail["quote_symbol"] == "GOLD05AUG30FUT"
+        assert leg.detail["quote_symbol"] == "GOLD05SEP30FUT"
+
+    def test_a_later_expiry_is_measured_against_its_own_future(self, mcx):
+        leg = resolve_leg(option_leg(expiry="next"), "GOLD", "MCX")
+        assert leg.ok, leg.error
+        assert leg.expiry == "26-SEP-30"
+        assert leg.detail["quote_symbol"] == "GOLD04OCT30FUT"
+        assert leg.symbol == "GOLD26SEP3072000CE"
 
     def test_a_commodity_with_no_future_cannot_price_its_options(self, market):
         market.expiries[("SILVER", "MCX", "options")] = ["28-AUG-30"]

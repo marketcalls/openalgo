@@ -379,8 +379,8 @@ export interface OptionStrikesResponse {
   /** Nearest listed strike to the underlying LTP, or null when the quote failed. */
   atm: number | null
   underlyingLtp: number | null
-  /** What the ATM was priced against - the index, or the near-month future on
-   * an exchange with no spot. */
+  /** What the ATM was priced against - the index, or the future this expiry's
+   * options are written on, on an exchange with no spot. */
   underlyingSymbol: string | null
 }
 

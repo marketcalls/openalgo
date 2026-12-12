@@ -29,6 +29,8 @@ from services.quotes_service import get_quotes
 from services.strategy_builder_reference_service import (
     BSE_INDEX_SYMBOLS,
     NSE_INDEX_SYMBOLS,
+    missing_reference_message,
+    nearest_leg_expiry,
     resolve_strategy_builder_reference,
 )
 from services.strategy_builder_reference_service import (
@@ -261,20 +263,20 @@ def get_strategy_chart_data(
                 400,
             )
 
+        leg_expiry = nearest_leg_expiry(normalized_legs)
         resolved_reference = resolve_strategy_builder_reference(
             base_symbol,
             exchange,
             underlying_symbol,
             underlying_exchange,
+            expiry=leg_expiry,
         )
         if resolved_reference is None:
             return (
                 False,
                 {
                     "status": "error",
-                    "message": (
-                        f"No unexpired futures found for {base_symbol} on {exchange.upper()}"
-                    ),
+                    "message": missing_reference_message(base_symbol, exchange, leg_expiry),
                 },
                 404,
             )

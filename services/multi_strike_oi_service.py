@@ -16,7 +16,11 @@ import pytz
 
 from services.history_service import get_history
 from services.quotes_service import get_quotes
-from services.strategy_builder_reference_service import resolve_strategy_builder_reference
+from services.strategy_builder_reference_service import (
+    missing_reference_message,
+    nearest_leg_expiry,
+    resolve_strategy_builder_reference,
+)
 from services.strategy_chart_service import (
     _cap_last_n_trading_dates,
     _convert_timestamp_to_ist,
@@ -85,20 +89,20 @@ def get_multi_strike_oi_data(
                 400,
             )
 
+        leg_expiry = nearest_leg_expiry(normalized_legs)
         resolved_reference = resolve_strategy_builder_reference(
             base_symbol,
             exchange,
             underlying_symbol,
             underlying_exchange,
+            expiry=leg_expiry,
         )
         if resolved_reference is None:
             return (
                 False,
                 {
                     "status": "error",
-                    "message": (
-                        f"No unexpired futures found for {base_symbol} on {exchange.upper()}"
-                    ),
+                    "message": missing_reference_message(base_symbol, exchange, leg_expiry),
                 },
                 404,
             )

@@ -14,6 +14,7 @@ from typing import Any
 from database.auth_db import get_auth_token_broker
 from database.token_db_enhanced import fno_search_symbols
 from services.option_chain_service import get_option_chain
+from services.option_symbol_service import NO_SPOT_EXCHANGES, find_option_contract_futures
 from services.quotes_service import get_quotes, import_broker_module
 from utils.constants import CRYPTO_EXCHANGES, INSTRUMENT_PERPFUT
 from utils.logging import get_logger
@@ -28,7 +29,9 @@ def _get_nearest_futures_price(
     Get the nearest month futures price for an underlying.
 
     Searches for futures contracts matching the underlying and expiry,
-    then fetches the LTP.
+    then fetches the LTP. On MCX and the currency segments it is the future
+    the options of this expiry are written on, the same contract the option
+    chain prices them against.
 
     Args:
         underlying: Base symbol (e.g., NIFTY, BANKNIFTY)
@@ -65,6 +68,15 @@ def _get_nearest_futures_price(
                 return quote_response["data"].get("ltp")
             return None
 
+        if exchange.upper() in NO_SPOT_EXCHANGES:
+            contract = find_option_contract_futures(underlying, exchange, expiry_date)
+            if contract is None:
+                logger.warning(
+                    f"No {underlying} future on {exchange} expires on or after {expiry_date}"
+                )
+                return None
+            return _futures_ltp(contract["symbol"], contract["exchange"], api_key)
+
         # Indian exchanges: convert DDMMMYY to DD-MMM-YY for database lookup
         expiry_formatted = f"{expiry_date[:2]}-{expiry_date[2:5]}-{expiry_date[5:]}".upper()
 
@@ -100,21 +112,18 @@ def _get_nearest_futures_price(
 
             futures.sort(key=lambda f: parse_expiry(f.get("expiry", "")))
 
-        fut_symbol = futures[0]["symbol"]
-        fut_exchange = futures[0]["exchange"]
-
-        logger.info(f"Fetching futures price for {fut_symbol} on {fut_exchange}")
-        success, quote_response, _ = get_quotes(
-            symbol=fut_symbol, exchange=fut_exchange, api_key=api_key
-        )
-
-        if success and "data" in quote_response:
-            return quote_response["data"].get("ltp")
-
-        return None
+        return _futures_ltp(futures[0]["symbol"], futures[0]["exchange"], api_key)
     except Exception as e:
         logger.warning(f"Error fetching futures price: {e}")
         return None
+
+
+def _futures_ltp(symbol: str, exchange: str, api_key: str) -> float | None:
+    logger.info(f"Fetching futures price for {symbol} on {exchange}")
+    success, quote_response, _ = get_quotes(symbol=symbol, exchange=exchange, api_key=api_key)
+    if success and "data" in quote_response:
+        return quote_response["data"].get("ltp")
+    return None
 
 
 def get_oi_data(
