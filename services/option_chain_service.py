@@ -58,6 +58,7 @@ from services.option_greeks_service import (
     calculate_time_to_expiry,
     delta_after_cutoff,
     exercise_delivers_underlying,
+    expiry_session_is_over,
     get_expiry_datetime,
 )
 from services.option_symbol_service import (
@@ -305,6 +306,7 @@ def _attach_chain_greeks(
     expiry_dt: datetime | None,
     forward_price: float,
     interest_rate: float | None,
+    exchange: str,
     delivers_underlying: bool,
 ) -> None:
     """
@@ -312,14 +314,16 @@ def _attach_chain_greeks(
 
     One vectorized Black-76 pass over the whole ladder. Legs whose Greeks are not
     computable are left without the fields rather than filled with zeros, so a
-    caller can tell "no data" from "genuinely zero". At and after the expiry
-    cut-off the legs carry the settled Greeks of _attach_settled_greeks().
+    caller can tell "no data" from "genuinely zero". From the expiry cut-off to
+    the close of that session the legs carry the settled Greeks of
+    _attach_settled_greeks(); after it the chain has expired and carries none.
 
     Args:
         chain: Assembled chain rows, mutated in place
         expiry_dt: Expiry instant, or None if it could not be derived
         forward_price: Forward price for the chain
         interest_rate: Annualized rate percentage, or None for the default
+        exchange: The options exchange
         delivers_underlying: From exercise_delivers_underlying()
     """
     if expiry_dt is None:
@@ -328,7 +332,8 @@ def _attach_chain_greeks(
 
     time_to_expiry_years, _ = calculate_time_to_expiry(expiry_dt)
     if time_to_expiry_years <= 0:
-        _attach_settled_greeks(chain, forward_price, delivers_underlying)
+        if not expiry_session_is_over(exchange, expiry_dt):
+            _attach_settled_greeks(chain, forward_price, delivers_underlying)
         return
 
     strikes = [row["strike"] for row in chain]
@@ -759,6 +764,7 @@ def get_option_chain(
                 expiry_dt,
                 forward_price,
                 interest_rate,
+                options_exchange,
                 exercise_delivers_underlying(base_symbol, options_exchange),
             )
 

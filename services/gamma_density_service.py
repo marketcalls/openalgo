@@ -24,7 +24,7 @@ Functions:
 """
 
 import math
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from services.option_chain_service import get_option_chain
@@ -84,7 +84,9 @@ def _expiry_datetime(expiry_date: str, exchange: str, underlying: str) -> dateti
     day = int(expiry_date[:2])
     month = _MONTH_MAP[expiry_date[2:5].upper()]
     year = 2000 + int(expiry_date[5:7])
-    hour, minute = get_exchange_expiry_time(exchange.upper(), base_symbol=underlying.upper())
+    hour, minute = get_exchange_expiry_time(
+        exchange.upper(), base_symbol=underlying.upper(), expiry_date=date(year, month, day)
+    )
 
     return datetime(year, month, day, hour, minute)
 

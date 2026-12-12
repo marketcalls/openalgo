@@ -1,6 +1,6 @@
 """On an expiry day the Greeks price with the time really left, to the settlement cut-off.
 
-Three things are held here.
+Four things are held here.
 
 The time left is the real time. A floor of 0.0001 years (52.56 minutes) once
 stood in for it, so a 15 percent option ten minutes from the cut-off read 6.54.
@@ -13,20 +13,29 @@ cash trading, which ends at 15:30 (para 4.9.1). A 15:45 cut-off would read
 every stock IV low on expiry day, by 37 percent at 15:20. A crypto option on
 Delta Exchange India settles at 17:30 IST, and an XAUT one at 21:30.
 
-At and after the cut-off a leg has no time value and no implied volatility. A
-stock option is settled by delivery, so in the money it is a position in the
-share with a delta of 1 or -1, which is what a trader holds between 15:30 and
-15:45. An index, currency or crypto option is a fixed amount of cash by then
-and its delta is 0.
+The cut-off of an MCX or NCO option is the close of that day's session in the
+market calendar. It is settled on the daily settlement price of its underlying
+future on the option's expiry day (MCX contract specifications, "Due Date Rate
+(Final Settlement Price)"), and the session ends at 23:30 or 23:55 with US
+daylight saving time, so a fixed 23:30 called a winter contract expired with
+25 minutes of trading left.
+
+From the cut-off to the close of that session a leg has no time value and no
+implied volatility. A stock option is settled by delivery, so in the money it
+is a position in the share with a delta of 1 or -1, which is what a trader
+holds between 15:30 and 15:45. An index, currency or crypto option is a fixed
+amount of cash by then and its delta is 0. After the close the contract has
+expired, and is answered as expired.
 
 Reference prices come from the Black-76 formula written out below with
-math.erfc, never from opengreeks, which is the code under test.
+math.erfc, never from opengreeks, which is the code under test. The calendar is
+a real one, on its own tables, seeded by its own functions.
 """
 
 import math
 import os
 import sys
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -37,8 +46,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pandas as pd  # noqa: E402
 import pytest  # noqa: E402
+from sqlalchemy.orm import scoped_session, sessionmaker  # noqa: E402
 
+import database.market_calendar_db as mc  # noqa: E402
 import services.option_greeks_service as greeks_service  # noqa: E402
+from database.engine_factory import create_db_engine  # noqa: E402
 from services import gamma_density_service, option_chain_service  # noqa: E402
 from services.iv_chart_service import calculate_time_to_expiry_at  # noqa: E402
 
@@ -46,6 +58,32 @@ IST = ZoneInfo("Asia/Kolkata")
 MINUTES_PER_YEAR = 365 * 24 * 60
 TEN_MINUTES_IN_DAYS = 0.0069
 NO_SENSITIVITY = {"gamma": 0, "theta": 0, "vega": 0, "rho": 0}
+
+
+@pytest.fixture(autouse=True)
+def calendar(tmp_path, monkeypatch):
+    """The market calendar on its own tables, seeded by its own functions."""
+    engine = create_db_engine(f"sqlite:///{(tmp_path / 'calendar.db').as_posix()}")
+    session = scoped_session(sessionmaker(autocommit=False, autoflush=False, bind=engine))
+    monkeypatch.setattr(mc, "engine", engine)
+    monkeypatch.setattr(mc, "db_session", session)
+    # update_market_timing also writes the module's defaults for the session.
+    monkeypatch.setattr(mc, "DEFAULT_MARKET_TIMINGS", dict(mc.DEFAULT_MARKET_TIMINGS))
+    # Swapped by hand: monkeypatch reads the old value with getattr, and a
+    # query property read on the declarative base itself raises.
+    previous_query = mc.Base.__dict__["query"]
+    mc.Base.query = session.query_property()
+    try:
+        mc.Base.metadata.create_all(engine)
+        mc.clear_market_calendar_cache()
+        mc.seed_holidays_2026()
+        mc.seed_market_timings()
+        yield mc
+    finally:
+        mc.clear_market_calendar_cache()
+        mc.Base.query = previous_query
+        session.remove()
+        engine.dispose()
 
 
 def _normal_cdf(x):
@@ -77,8 +115,8 @@ def _at(monkeypatch, moment):
     monkeypatch.setattr(greeks_service, "datetime", Clock)
 
 
-def _ist(day, hour, minute, month=12):
-    return datetime(2026, month, day, hour, minute, tzinfo=IST)
+def _ist(day, hour, minute, month=12, year=2026):
+    return datetime(year, month, day, hour, minute, tzinfo=IST)
 
 
 def _settled(monkeypatch, symbol, exchange, spot, moment):
@@ -94,6 +132,37 @@ def _settled(monkeypatch, symbol, exchange, spot, moment):
     assert ok and status == 200
     assert response["status"] == "success"
     return response
+
+
+def _quote_feeds(monkeypatch, spot, premium):
+    """Every underlying quoted at ``spot`` and every option at ``premium``, with no forward."""
+    monkeypatch.setattr(greeks_service, "_resolve_forward_price", lambda *a, **k: None)
+    monkeypatch.setattr(
+        "services.quotes_service.get_quotes",
+        lambda symbol, exchange, api_key=None: (
+            True,
+            {"status": "success", "data": {"ltp": spot}},
+            200,
+        ),
+    )
+    monkeypatch.setattr(
+        "services.quotes_service.get_multiquotes",
+        lambda symbols, api_key=None: (
+            True,
+            {
+                "status": "success",
+                "results": [
+                    {
+                        "symbol": item["symbol"],
+                        "exchange": item["exchange"],
+                        "data": {"ltp": premium},
+                    }
+                    for item in symbols
+                ],
+            },
+            200,
+        ),
+    )
 
 
 def test_the_reference_formula_matches_hand_arithmetic():
@@ -159,7 +228,8 @@ def test_time_value_cutoff_is_1530_for_index_and_stock_series(symbol, exchange, 
 @pytest.mark.parametrize(
     ("symbol", "exchange", "underlying", "expiry_code", "cutoff"),
     [
-        ("CRUDEOIL17DEC266000CE", "MCX", "CRUDEOIL", "17DEC26", (23, 30)),
+        ("CRUDEOIL17DEC266000CE", "MCX", "CRUDEOIL", "17DEC26", (23, 55)),
+        ("CRUDEOIL17DEC266000CE", "NCO", "CRUDEOIL", "17DEC26", (23, 55)),
         ("USDINR29DEC2690CE", "CDS", "USDINR", "29DEC26", (12, 30)),
         ("BTC25DEC26100000CE", "CRYPTO", "BTC", "25DEC26", (17, 30)),
         ("ETH25DEC264000PE", "CRYPTO", "ETH", "25DEC26", (17, 30)),
@@ -195,10 +265,13 @@ def test_a_stock_leg_after_the_cutoff_is_its_delivery(
     response = _settled(monkeypatch, symbol, "NFO", spot, moment)
 
     assert response["days_to_expiry"] == 0
+    assert response["option_price"] == 10.4
     assert response["intrinsic_value"] == intrinsic
+    assert response["time_value"] == 0
     assert response["implied_volatility"] is None
     assert response["greeks"] == {"delta": delta, **NO_SENSITIVITY}
     assert response["note"].startswith("Settlement price fixed at 15:30 IST on 29-Dec-2026")
+    assert "no time value is left" in response["note"]
     assert "exercised into its underlying" in response["note"]
     assert "judged against spot_price" in response["note"]
     assert "expired" not in response["note"].lower()
@@ -212,7 +285,6 @@ def test_a_stock_leg_after_the_cutoff_is_its_delivery(
         pytest.param("SENSEX31DEC2680000CE", "BFO", 80010.0, _ist(31, 15, 35), id="bse-index"),
         pytest.param("USDINR29DEC2690CE", "CDS", 100.0, _ist(29, 12, 35), id="currency"),
         pytest.param("BTC25DEC26100000CE", "CRYPTO", 100010.0, _ist(25, 17, 35), id="crypto"),
-        pytest.param("MCXBULLDEX17DEC2620000CE", "MCX", 20010.0, _ist(17, 23, 35), id="mcx-index"),
     ],
 )
 def test_a_cash_settled_leg_in_the_money_has_no_delta_after_the_cutoff(
@@ -227,20 +299,43 @@ def test_a_cash_settled_leg_in_the_money_has_no_delta_after_the_cutoff(
     assert "settles in cash" in response["note"]
 
 
+def test_a_bfo_stock_leg_is_delivered_like_an_nfo_one(monkeypatch):
+    response = _settled(monkeypatch, "RELIANCE31DEC261300PE", "BFO", 1290.0, _ist(31, 15, 35))
+
+    assert response["greeks"] == {"delta": -1.0, **NO_SENSITIVITY}
+
+
 @pytest.mark.parametrize(
-    ("symbol", "exchange", "spot", "moment", "delta"),
+    ("symbol", "spot", "delta", "words"),
     [
-        pytest.param("RELIANCE31DEC261300PE", "BFO", 1290.0, _ist(31, 15, 35), -1.0, id="bfo"),
-        pytest.param("CRUDEOIL17DEC266000CE", "MCX", 6010.0, _ist(17, 23, 35), 1.0, id="mcx"),
+        pytest.param(
+            "CRUDEOIL17DEC266000CE", 6010.0, 1.0, "exercised into its underlying", id="future"
+        ),
+        pytest.param("MCXBULLDEX17DEC2620000CE", 20010.0, 0.0, "settles in cash", id="index"),
     ],
 )
-def test_a_delivered_leg_on_another_exchange_has_the_same_delta(
-    monkeypatch, symbol, exchange, spot, moment, delta
-):
-    """A BFO stock option is delivered like an NFO one, and an MCX option becomes its future."""
-    response = _settled(monkeypatch, symbol, exchange, spot, moment)
+def test_an_mcx_leg_past_the_cutoff_its_caller_gave(monkeypatch, symbol, spot, delta, words):
+    """A caller who knows a contract is settled before the close says when; the session runs on.
 
+    Then an option on a future is the future it becomes, and an option on a
+    commodity index is cash.
+    """
+    _at(monkeypatch, _ist(17, 17, 5))
+
+    ok, response, status = greeks_service.calculate_greeks(
+        option_symbol=symbol,
+        exchange="MCX",
+        spot_price=spot,
+        option_price=10.4,
+        interest_rate=0.0,
+        expiry_time="17:00",
+    )
+
+    assert ok and status == 200
+    assert response["implied_volatility"] is None
     assert response["greeks"] == {"delta": delta, **NO_SENSITIVITY}
+    assert response["note"].startswith("Settlement price fixed at 17:00 IST on 17-Dec-2026")
+    assert words in response["note"]
 
 
 @pytest.mark.parametrize(
@@ -266,29 +361,7 @@ def test_only_stock_and_commodity_options_are_settled_by_delivery(underlying, ex
 def test_multi_leg_answer_after_the_cutoff_matches_the_single_leg_one(monkeypatch):
     """Position delta at 15:35 on a stock expiry day counts the two legs that will be delivered."""
     _at(monkeypatch, _ist(29, 15, 35))
-    monkeypatch.setattr(greeks_service, "_resolve_forward_price", lambda *a, **k: None)
-    monkeypatch.setattr(
-        "services.quotes_service.get_quotes",
-        lambda symbol, exchange, api_key=None: (
-            True,
-            {"status": "success", "data": {"ltp": 1310.0}},
-            200,
-        ),
-    )
-    monkeypatch.setattr(
-        "services.quotes_service.get_multiquotes",
-        lambda symbols, api_key=None: (
-            True,
-            {
-                "status": "success",
-                "results": [
-                    {"symbol": item["symbol"], "exchange": item["exchange"], "data": {"ltp": 10.4}}
-                    for item in symbols
-                ],
-            },
-            200,
-        ),
-    )
+    _quote_feeds(monkeypatch, spot=1310.0, premium=10.4)
 
     ok, response, status = greeks_service.get_multi_option_greeks(
         [
@@ -302,12 +375,30 @@ def test_multi_leg_answer_after_the_cutoff_matches_the_single_leg_one(monkeypatc
     assert ok and status == 200
     assert response["summary"] == {"total": 3, "success": 3, "failed": 0}
     assert [leg["intrinsic_value"] for leg in legs] == [10.0, 10.0, 0]
+    assert [leg["time_value"] for leg in legs] == [0, 0, 0]
     assert [leg["implied_volatility"] for leg in legs] == [None, None, None]
     assert [leg["greeks"] for leg in legs] == [
         {"delta": 1.0, **NO_SENSITIVITY},
         {"delta": -1.0, **NO_SENSITIVITY},
         {"delta": 0.0, **NO_SENSITIVITY},
     ]
+
+
+def test_multi_leg_answer_after_the_expiry_session_is_the_expired_one(monkeypatch):
+    """An expired leg does not fail the basket, and carries no Greeks."""
+    _at(monkeypatch, _ist(29, 15, 50))
+    _quote_feeds(monkeypatch, spot=1310.0, premium=10.4)
+
+    ok, response, status = greeks_service.get_multi_option_greeks(
+        [{"symbol": "RELIANCE29DEC261300CE", "exchange": "NFO"}]
+    )
+
+    (leg,) = response["data"]
+    assert ok and status == 200
+    assert response["summary"] == {"total": 1, "success": 1, "failed": 0}
+    assert leg["implied_volatility"] == 0
+    assert leg["greeks"] == {"delta": 0, **NO_SENSITIVITY}
+    assert leg["note"] == "Option has expired - Greeks are no longer applicable"
 
 
 def test_one_minute_before_the_cutoff_the_leg_still_has_greeks(monkeypatch):
@@ -419,6 +510,7 @@ def test_option_chain_greeks_use_the_same_ten_minutes(monkeypatch):
         greeks_service.get_expiry_datetime("29DEC26", "NFO"),
         24000.0,
         0.0,
+        "NFO",
         delivers_underlying=False,
     )
 
@@ -449,6 +541,7 @@ def test_option_chain_carries_the_settled_greeks_after_the_cutoff(
         greeks_service.get_expiry_datetime("29DEC26", "NFO"),
         1310.0,
         0.0,
+        "NFO",
         delivers_underlying=delivers_underlying,
     )
 
@@ -457,6 +550,22 @@ def test_option_chain_carries_the_settled_greeks_after_the_cutoff(
     for leg in legs:
         assert (leg["gamma"], leg["theta"], leg["vega"]) == (0, 0, 0)
         assert "implied_volatility" not in leg
+
+
+def test_option_chain_carries_no_greeks_once_the_expiry_session_has_closed(monkeypatch):
+    _at(monkeypatch, _ist(29, 15, 50))
+    chain: list[dict[str, Any]] = [{"strike": 1300.0, "ce": {"ltp": 10.4}, "pe": {"ltp": 0.05}}]
+
+    option_chain_service._attach_chain_greeks(
+        chain,
+        greeks_service.get_expiry_datetime("29DEC26", "NFO"),
+        1310.0,
+        0.0,
+        "NFO",
+        delivers_underlying=True,
+    )
+
+    assert chain == [{"strike": 1300.0, "ce": {"ltp": 10.4}, "pe": {"ltp": 0.05}}]
 
 
 def _chain_symbols(base, expiry, strikes_with_labels, exchange):
@@ -551,3 +660,144 @@ def test_iv_chart_candle_ten_minutes_out_has_ten_minutes():
 
     assert years == pytest.approx(10 / MINUTES_PER_YEAR, rel=1e-12)
     assert days == pytest.approx(10 / 1440, rel=1e-12)
+
+
+WINTER_CALL = "CRUDEOIL17DEC266000CE"  # Thursday 17 December 2026: MCX closes at 23:55
+SUMMER_CALL = "CRUDEOIL16JUL266000CE"  # Thursday 16 July 2026: MCX closes at 23:30
+
+
+def _crude_call(monkeypatch, symbol, moment, minutes_left):
+    """The answer for a 40 percent at-the-money CRUDEOIL call priced for the minutes left."""
+    _at(monkeypatch, moment)
+    return greeks_service.calculate_greeks(
+        option_symbol=symbol,
+        exchange="MCX",
+        spot_price=6000.0,
+        option_price=_black76_call(6000.0, 6000.0, minutes_left, 0.40),
+        interest_rate=0.0,
+    )
+
+
+@pytest.fixture
+def summer_close(calendar):
+    """MCX at its summer close, set the way an admin sets it on the market timings page."""
+    assert calendar.update_market_timing("MCX", "09:00", "23:30")
+
+
+@pytest.mark.parametrize(
+    ("clock", "minutes_left", "days"),
+    [
+        pytest.param((23, 20), 35, 0.0243, id="2320"),
+        pytest.param((23, 29), 26, 0.0181, id="2329"),
+        pytest.param((23, 35), 20, 0.0139, id="2335"),
+        pytest.param((23, 50), 5, 0.0035, id="2350"),
+    ],
+)
+def test_mcx_winter_expiry_day_is_priced_to_the_2355_close(monkeypatch, clock, minutes_left, days):
+    """A fixed 23:30 read this 40 percent option at 74.8 at 23:20 and called it settled at 23:35."""
+    ok, response, status = _crude_call(monkeypatch, WINTER_CALL, _ist(17, *clock), minutes_left)
+
+    assert ok and status == 200
+    assert response["days_to_expiry"] == days
+    assert response["implied_volatility"] == pytest.approx(40.0, abs=0.01)
+    assert response["greeks"]["delta"] == pytest.approx(0.5, abs=0.001)
+
+
+def test_mcx_winter_contract_has_expired_after_the_2355_close(monkeypatch):
+    ok, response, status = _crude_call(monkeypatch, WINTER_CALL, _ist(17, 23, 58), 5)
+
+    assert not ok and status == 400
+    assert response == {"status": "error", "message": "Option has expired on 17-Dec-2026"}
+
+
+def test_mcx_summer_expiry_day_follows_the_calendars_2330_close(monkeypatch, summer_close):
+    ok, response, status = _crude_call(monkeypatch, SUMMER_CALL, _ist(16, 23, 20, month=7), 10)
+
+    assert ok and status == 200
+    assert response["days_to_expiry"] == TEN_MINUTES_IN_DAYS
+    assert response["implied_volatility"] == pytest.approx(40.0, abs=0.01)
+
+    ok, response, status = _crude_call(monkeypatch, SUMMER_CALL, _ist(16, 23, 35, month=7), 5)
+
+    assert not ok and status == 400
+    assert response == {"status": "error", "message": "Option has expired on 16-Jul-2026"}
+
+
+def test_mcx_chain_and_gamma_density_follow_the_same_calendar_close(summer_close):
+    chain_expiry = greeks_service.get_expiry_datetime("16JUL26", "MCX", base_symbol="CRUDEOIL")
+    density_expiry = gamma_density_service._expiry_datetime("16JUL26", "MCX", "CRUDEOIL")
+
+    assert chain_expiry == _ist(16, 23, 30, month=7)
+    assert density_expiry == datetime(2026, 7, 16, 23, 30)
+
+
+def test_session_close_is_the_calendars_for_the_date():
+    assert greeks_service.session_close("MCX", date(2026, 12, 17)) == _ist(17, 23, 55)
+    assert greeks_service.session_close("NFO", date(2026, 12, 29)) == _ist(29, 15, 45)
+    assert greeks_service.session_close("CDS", date(2026, 12, 29)) == _ist(29, 17, 0)
+
+
+def test_session_close_on_a_date_with_no_session_is_the_regular_close():
+    sunday = date(2026, 12, 20)
+
+    assert greeks_service.session_close("MCX", sunday) == _ist(20, 23, 55)
+    assert greeks_service.session_close("NCDEX", sunday) is None
+
+
+@pytest.mark.parametrize(
+    ("symbol", "exchange", "moment"),
+    [
+        pytest.param("RELIANCE29DEC261300CE", "NFO", _ist(29, 15, 45), id="stock"),
+        pytest.param("NIFTY29DEC2624000CE", "NFO", _ist(29, 15, 45), id="index"),
+        pytest.param("USDINR29DEC2690CE", "CDS", _ist(29, 17, 0), id="currency"),
+        pytest.param("BTC25DEC26100000CE", "CRYPTO", _ist(25, 23, 59), id="crypto"),
+    ],
+)
+def test_the_settled_answer_lasts_to_the_close_of_the_expiry_session(
+    monkeypatch, symbol, exchange, moment
+):
+    response = _settled(monkeypatch, symbol, exchange, 100000.0, moment)
+
+    assert response["implied_volatility"] is None
+    assert response["note"].startswith("Settlement price fixed at")
+
+
+@pytest.mark.parametrize(
+    ("symbol", "exchange", "moment", "expired_on"),
+    [
+        pytest.param(
+            "RELIANCE29DEC261300CE", "NFO", _ist(29, 15, 46), "29-Dec-2026", id="stock-after-close"
+        ),
+        pytest.param(
+            "RELIANCE29DEC261300CE",
+            "NFO",
+            _ist(12, 10, 0, month=1, year=2027),
+            "29-Dec-2026",
+            id="stock-two-weeks-on",
+        ),
+        pytest.param(
+            "NIFTY29DEC2624000CE", "NFO", _ist(29, 15, 46), "29-Dec-2026", id="index-after-close"
+        ),
+        pytest.param(
+            "USDINR29DEC2690CE", "CDS", _ist(29, 17, 1), "29-Dec-2026", id="currency-after-close"
+        ),
+        pytest.param(
+            "BTC25DEC26100000CE", "CRYPTO", _ist(26, 0, 0), "25-Dec-2026", id="crypto-next-day"
+        ),
+        pytest.param(
+            "GUARSEED18DEC265000CE", "NCDEX", _ist(18, 15, 31), "18-Dec-2026", id="no-calendar"
+        ),
+    ],
+)
+def test_after_the_expiry_session_a_leg_is_answered_as_expired(
+    monkeypatch, symbol, exchange, moment, expired_on
+):
+    """Two weeks on, a delta of 1 against that day's price would describe nothing a trader holds."""
+    _at(monkeypatch, moment)
+
+    ok, response, status = greeks_service.calculate_greeks(
+        option_symbol=symbol, exchange=exchange, spot_price=100000.0, option_price=10.4
+    )
+
+    assert not ok and status == 400
+    assert response == {"status": "error", "message": f"Option has expired on {expired_on}"}
