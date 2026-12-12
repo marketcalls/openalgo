@@ -1723,8 +1723,8 @@ class MarketToolkit(OpenAlgoToolkit):
                 broker. ``db`` reads the local Historify store, which only holds
                 what the operator has already downloaded.
             sessions: Keep only the last this many trading sessions of the
-                range, 1 to 60, before the summary is taken. The last week of
-                dates with ``sessions`` 1 is the latest session that traded.
+                range, 1 to 60. The last week of dates with ``sessions`` 1 is
+                the latest session that traded.
             display: No chart when false.
 
         Returns:

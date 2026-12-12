@@ -808,12 +808,9 @@ class VizToolkit(OpenAlgoToolkit):
             source: Where the candles come from. ``api`` (the default) asks the
                 broker. ``db`` reads the local Historify store, which only holds
                 what the operator has already downloaded.
-            sessions: Keep only the last this many trading sessions of what
-                the range returned, 1 to 60. For the latest day whatever the
-                calendar, ask for the last week of dates with ``sessions`` 1:
-                a Monday before the open or the day after a holiday still
-                shows the last session that traded. Leave it out to draw the
-                whole range.
+            sessions: Keep only the last this many trading sessions of the
+                range, 1 to 60. The last week of dates with ``sessions`` 1 is
+                the latest session that traded.
 
         Returns:
             One line confirming what was drawn, with the range summary. The
