@@ -179,6 +179,86 @@ def _free_the_broker_login_slot():
     _broker_keys._published["state"] = None
 
 
+_LIMITER: list = []
+
+
+@pytest.fixture(autouse=True)
+def _login_windows_read_afresh():
+    """No test's request is refused on hits another file already made.
+
+    ``limiter.py`` holds one process-wide Flask-Limiter. Once any file calls
+    ``init_app`` the extension stays ``initialized`` and ``enabled`` for the
+    whole run, so the per-route check fires on every later app's posts --
+    even an app that never inits the limiter itself -- and counts them
+    against one ``memory://`` window for 127.0.0.1. A file making more calls
+    than a route allows in an hour (test_broker_keys posts ~50 broker logins
+    against ``25 per hour``; test_password_reset_grants exceeds the ``15 per
+    hour`` reset limit) is then refused with 429s, and a file that flips
+    RATELIMIT_ENABLED off without restoring switches enforcement off for the
+    rest of the run. Only when a test has imported the module.
+    """
+    import sys
+
+    module = sys.modules.get("limiter")
+    if module is not None:
+        if not _LIMITER:
+            _LIMITER.append(module.limiter.enabled)
+        module.limiter.initialized = False
+        module.limiter.enabled = _LIMITER[0]
+        if getattr(module.limiter, "_storage", None) is not None:
+            module.limiter.reset()
+    yield
+    module = sys.modules.get("limiter")
+    if module is not None and _LIMITER:
+        module.limiter.initialized = False
+        module.limiter.enabled = _LIMITER[0]
+        if getattr(module.limiter, "_storage", None) is not None:
+            module.limiter.reset()
+
+
+@pytest.fixture(autouse=True)
+def _database_urls_stay_the_test_databases():
+    """Every engine created during a test binds the isolated test files.
+
+    The URLs are assigned at collection, not defaulted, so a module body or a
+    test that rewrites one for its own run must not decide where the next
+    file's engines write: a DATABASE_URL left at ``sqlite:///:memory:`` had
+    every later import building engines on a fresh empty database -- SQLite
+    hands each pooled connection a brand-new :memory:, so the next query saw
+    tables that were never created.
+    """
+    os.environ["DATABASE_URL"] = "sqlite:///db/openalgo-test.db"
+    os.environ["SANDBOX_DATABASE_URL"] = "sqlite:///db/sandbox-test.db"
+    os.environ["LOGS_DATABASE_URL"] = "sqlite:///db/logs-test.db"
+    os.environ["LATENCY_DATABASE_URL"] = "sqlite:///db/latency-test.db"
+    yield
+
+
+_AUTH_STORE: list = []
+
+
+@pytest.fixture(autouse=True)
+def _auth_store_is_the_test_store():
+    """auth_db's engine, session and query stay the ones bound at collection.
+
+    A test that points them at a store of its own must hand them back: every
+    later file's auth rows would go to a database nothing else reads.
+    test_orphaned_apikey's setup_test_db leaves auth_db on an in-memory
+    SQLite. Only when a test has imported the module.
+    """
+    import sys
+
+    module = sys.modules.get("database.auth_db")
+    if module is not None:
+        if not _AUTH_STORE:
+            _AUTH_STORE.append((module.engine, module.db_session, module.Base.__dict__["query"]))
+        module.engine, module.db_session, module.Base.query = _AUTH_STORE[0]
+    yield
+    module = sys.modules.get("database.auth_db")
+    if module is not None and _AUTH_STORE:
+        module.engine, module.db_session, module.Base.query = _AUTH_STORE[0]
+
+
 # These are manual diagnostics, not pytest modules. test_bot_web.py starts the
 # Telegram bot from its module body. The WebSocket scripts require a live proxy,
 # operator API key and timed terminal interaction; their ``test_*`` helpers take
