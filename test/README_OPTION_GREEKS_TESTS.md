@@ -85,7 +85,7 @@ API_KEY = "your_api_key_here"        # Replace with your actual API key
 - Test 7: MCX Option with Custom Expiry Time (GOLD at 17:00)
 - Test 8: Equity Option Greeks - RELIANCE (NFO)
 - Test 9: Error - Invalid Symbol Format
-- Test 10: An option past its expiry cut-off
+- Test 10: Error - Expired Option
 - Test 11: Compare Call vs Put Greeks (Same Strike)
 
 ## Expected Output
@@ -134,10 +134,10 @@ API_KEY = "your_api_key_here"        # Replace with your actual API key
 }
 ```
 
-### Response past the expiry cut-off
+### Response between the expiry cut-off and the close of that day's session
 
-A success, while the broker still quotes the contract. Once it no longer
-does, the request fails on the quote instead.
+A success: the settlement price is fixed, so the leg is worth its intrinsic
+value and has no implied volatility.
 
 ```json
 {
@@ -146,9 +146,21 @@ does, the request fails on the quote instead.
   "days_to_expiry": 0,
   "spot_price": 1310.0,
   "intrinsic_value": 10.0,
+  "time_value": 0,
   "implied_volatility": null,
   "greeks": {"delta": 1.0, "gamma": 0, "theta": 0, "vega": 0, "rho": 0},
   "note": "Settlement price fixed at 15:30 IST on 28-Oct-2025: no time value is left, so implied volatility is not available. Delta is 1 (call) or -1 (put) when the leg is in the money, because it is exercised into its underlying, and 0 when it is out of the money. In or out of the money is judged against spot_price, the underlying price this answer used, not the exchange's settlement price: for a strike close to it, check the settlement price."
+}
+```
+
+### Error Response (Expired Option)
+
+Once the session the option expires in has closed.
+
+```json
+{
+  "status": "error",
+  "message": "Option has expired on 28-Oct-2024"
 }
 ```
 
@@ -222,6 +234,7 @@ python -c "import mibian; print('mibian installed')"
   "days_to_expiry": 0,
   "spot_price": 1310.0,
   "intrinsic_value": 10.0,
+  "time_value": 0,
   "implied_volatility": null,
   "greeks": {"delta": 1.0, "gamma": 0, "theta": 0, "vega": 0, "rho": 0},
   "note": "Settlement price fixed at 15:30 IST on 28-Oct-2025: no time value is left, so implied volatility is not available. Delta is 1 (call) or -1 (put) when the leg is in the money, because it is exercised into its underlying, and 0 when it is out of the money. In or out of the money is judged against spot_price, the underlying price this answer used, not the exchange's settlement price: for a strike close to it, check the settlement price."
@@ -229,8 +242,21 @@ python -c "import mibian; print('mibian installed')"
 ```
 
 **Solution**:
-- The contract is at or past its expiry cut-off, so there is no volatility to solve; delta says whether it is being delivered
+- The contract is between its expiry cut-off and the close of that day's session, so there is no volatility to solve; delta says whether it is being delivered
+- Use current month or next month contracts
+
+### Option Expired Error
+
+```json
+{
+  "status": "error",
+  "message": "Option has expired on 28-Oct-2024"
+}
+```
+
+**Solution**:
 - Update test file with current or future expiry dates
+- Check contract expiry calendar
 - Use current month or next month contracts
 
 ### Underlying Price Not Available
@@ -320,7 +346,7 @@ SILVER28DEC2488000PE
 CRUDEOIL28NOV246500CE
 ```
 
-**Default Expiry Time:** 11:30 PM (23:30 IST) - **Expires 8 hours later than NFO/BFO**
+**Default Expiry Time:** the close of that day's MCX session in the market calendar (23:55 as shipped; MCX closes at 23:30 while the US is on daylight saving time, so set the MCX close under Admin, Market Timings for those months)
 
 ** Important**: Most MCX commodities expire at different times. Always specify `expiry_time` parameter:
 
@@ -347,7 +373,7 @@ Different exchanges have different expiry times, which affects **Days to Expiry 
 | -------- | --------------- | ------------------------------------ |
 | NFO/BFO  | 3:30 PM (15:30) | Standard - Options expire afternoon  |
 | CDS      | 12:30 PM (12:30)| Expires by lunch - Faster theta decay|
-| MCX      | 11:30 PM (23:30)| Expires late night - More time value |
+| MCX      | Session close (23:30 or 23:55) | Expires late night - More time value |
 
 **Example on Expiry Day at 2:00 PM:**
 
