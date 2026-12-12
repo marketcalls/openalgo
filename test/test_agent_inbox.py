@@ -21,7 +21,8 @@ from database import agent_db
 from limiter import limiter
 from services.agent import check_backs, events, inbox, live_turns, routines
 from services.agent.engines import approvals
-from services.agent.unattended import TurnStart
+from services.agent.switches import Switch
+from services.agent.unattended import ChannelResume, TurnStart
 from utils import stream_registry
 
 pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
@@ -684,6 +685,45 @@ class TestRoutes:
         assert [context.surface for context in contexts] == ["chart"]
         assert [turn.keep_unwatched for turn in live] == [True]
         assert items() == []
+
+    @pytest.mark.parametrize("answered", ["app", "inbox"])
+    def test_a_chat_app_turn_with_orders_off_resumes_naming_the_apps_switch(
+        self, turns: Any, monkeypatch: pytest.MonkeyPatch, answered: str
+    ) -> None:
+        turns.frames[1:1] = [frame(CONFIRM)]
+        chat = conversation()
+        asked = agent_routes.start_channel_turn(USER, chat, "Buy 1 SBIN", False)
+        assert asked.frames is not None
+        list(asked.frames)
+        assert wait_until(lambda: not live_turns.busy(chat, USER))
+        (item,) = items()
+        contexts = built_on(monkeypatch)
+
+        if answered == "app":
+            resume = ChannelResume("r1", "s1", (("call-1", "place_order"),), True)
+            followed = agent_routes.start_channel_resume(USER, chat, resume, False)
+            assert followed.frames is not None
+            list(followed.frames)
+        else:
+            status, body = call(
+                turns, "post", f"/inbox/{item['id']}/answer", {"decision": "approve"}
+            )
+            assert status == 200, body
+        assert wait_until(lambda: not live_turns.busy(chat, USER))
+
+        (resumed,) = contexts
+        assert Switch.CHAT_APP_TRADING.value in resumed.switches_off
+        assert resumed.trading_enabled is False
+
+    def test_only_known_switches_come_back_off_a_stored_turn(self) -> None:
+        notice = {
+            "type": agent_routes.RUN_OPTIONS_NOTICE,
+            "switches_off": ["chat_app_trading", "everything", 3, {"trading": True}],
+        }
+
+        stored = agent_routes._run_options_of({"notices": [notice]})
+
+        assert stored.switches_off == {Switch.CHAT_APP_TRADING.value}
 
     def test_a_question_keeps_the_trading_switch_its_turn_asked_with(self, turns: Any) -> None:
         turns.frames[1:1] = [frame(QUESTION)]

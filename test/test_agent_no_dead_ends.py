@@ -22,7 +22,7 @@ import os
 import re
 import sys
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -40,6 +40,7 @@ from services.agent import (
     bots,
     builder,
     chat_bridge,
+    inbox,
     prompts,
     switches,
     tool_directory,
@@ -266,11 +267,11 @@ def scripted(steps: list[list[tuple[str, dict[str, Any]]]]) -> Any:
 class ApiChat:
     """An API model's turn as agno runs it, the tools as sent, the frames as the chat reads them."""
 
-    def __init__(self, chat: int, surface: str = SURFACE_CHAT) -> None:
+    def __init__(self, chat: int, surface: str = SURFACE_CHAT, **given: Any) -> None:
         self.chat = chat
         self.surface = surface
         self.sink = viz_sink.new_sink()
-        self.context = _context(chat, surface, sink=self.sink)
+        self.context = _context(chat, surface, sink=self.sink, **given)
         self.tools = api_toolkits(self.context)
         self.listed = {name for kit in self.tools for name in kit.functions}
 
@@ -286,6 +287,9 @@ class ApiChat:
         return tool_directory.CALL_TOOL, {"name": tool, "arguments": arguments}
 
     def turn(self, calls: list[tuple[str, dict[str, Any]]]) -> Turn:
+        return Turn.of(self.frames(calls))
+
+    def frames(self, calls: list[tuple[str, dict[str, Any]]]) -> list[dict[str, Any]]:
         from agno.agent import Agent
 
         agent = Agent(
@@ -296,12 +300,11 @@ class ApiChat:
         translator = agent_stream.EventTranslator(
             self.chat, tool_frames=viz_sink.frame_hook(self.sink)
         )
-        frames = [
+        return [
             frame.to_dict()
             for event in agent.run("q", stream=True, stream_events=True)
             for frame in translator.translate(event)
         ]
-        return Turn.of(frames)
 
     def close(self) -> None:
         pass
@@ -883,6 +886,57 @@ class TestSwitchOff:
         assert seen["off"] == {switches.Switch.CHAT_APP_TRADING.value}
         routes.start_channel_turn("t", 1, "buy sbin", True)
         assert seen["off"] == frozenset()
+
+
+class TestTheToolFactoryKeepsTheTurn:
+    def test_every_field_of_the_turns_context_reaches_its_toolkits(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        handed: list[ToolContext] = []
+        monkeypatch.setattr(builder, "run_toolkits", lambda asked, **_k: handed.append(asked) or [])
+        context = ToolContext(
+            api_key="k",
+            conversation_id=41,
+            surface=SURFACE_CHART,
+            run_id="run-1",
+            session_id="session-1",
+            user_id=USER,
+            trading_enabled=True,
+            web_search_enabled=False,
+            mcp_enabled=False,
+            analyzer_mode=True,
+            paper=True,
+            extras={"chart": "NIFTY"},
+            toolkits=frozenset({"market"}),
+            connectors=frozenset({"news"}),
+            bot_id=7,
+            bot_setup=True,
+            turn_origin=inbox.ROUTINE_ORIGIN,
+            switches_off=frozenset({switches.Switch.CHAT_APP_TRADING.value}),
+        )
+        carried = [field.name for field in fields(ToolContext) if field.name != "session_state"]
+        unset = ToolContext(api_key="unset")
+        assert not [name for name in carried if getattr(context, name) == getattr(unset, name)]
+
+        resumed = SimpleNamespace(session_state={}, run_id=None, session_id=None)
+        builder.tool_factory(context)(resumed)
+
+        (asked,) = handed
+        assert {name: getattr(asked, name) for name in carried} == {
+            name: getattr(context, name) for name in carried
+        }
+
+    def test_a_routine_turn_on_an_api_model_cannot_change_routines(self, chat: int) -> None:
+        from services.agent.tools.routines import TOOL as ROUTINES_TOOL
+
+        turn = ApiChat(chat, turn_origin=inbox.ROUTINE_ORIGIN)
+        create = {"action": "create", "name": "Scan", "task": "Scan NIFTY", "when": "daily 09:20"}
+
+        frames = turn.frames([(ROUTINES_TOOL, create)])
+
+        (end,) = [frame for frame in frames if frame["type"] == "tool_end"]
+        assert end["name"] == ROUTINES_TOOL
+        assert "Routines change only when the trader asks in a chat." in end["result"]
 
 
 class TestNeverHandBack:

@@ -186,6 +186,11 @@ def started(bridge: StubBridge | None = None) -> tuple[ClaudeStream, StubBridge]
     return stream, bridge
 
 
+def missing(name: str) -> str:
+    """Claude Code 2.1.346's answer to a call by a name it has no tool for."""
+    return f"<tool_use_error>Error: No such tool available: {name}</tool_use_error>"
+
+
 def tool_use(call_id: str, name: str, arguments: dict | None = None) -> bytes:
     block = {"type": "tool_use", "id": call_id, "name": name, "input": arguments or {}}
     return line({"type": "assistant", "message": {"content": [block]}})
@@ -410,13 +415,120 @@ class TestToolCalls:
         start = stream.on_line(tool_use("toolu_7", name, {"topic": "openui"}))
         assert start.violation is None
         assert start.frames == [ToolStart(id="toolu_7", name=name, args={"topic": "openui"})]
-        refused = f"<tool_use_error>No such tool available: {name}</tool_use_error>"
-        end = stream.on_line(tool_result("toolu_7", refused, is_error=True))
+        end = stream.on_line(tool_result("toolu_7", missing(name), is_error=True))
 
         assert end.violation is None
         (frame,) = end.frames
         assert isinstance(frame, ToolEnd) and frame.ok is False and frame.loaded is False
         assert bridge.frames, "a call nothing ran must not take another call's charts"
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            missing("read_ui_guide"),
+            [{"type": "text", "text": missing("read_ui_guide")}],
+            "<tool_use_error>Error: No such tool available: read_ui_guide. read_ui_guide is "
+            "still listed for this conversation.</tool_use_error>",
+        ],
+    )
+    def test_claude_codes_own_refusal_of_that_name_is_a_failed_call(self, content):
+        stream, _bridge = started()
+        assert stream.on_line(tool_use("toolu_7", "read_ui_guide")).violation is None
+
+        end = stream.on_line(tool_result("toolu_7", content, is_error=True))
+
+        assert end.violation is None
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            "No such tool available: read_ui_guide",
+            "<tool_use_error>No such tool available: read_ui_guide</tool_use_error>",
+            missing("read_ui_guid"),
+            missing("read_ui_guide_v2"),
+            missing("get_quote"),
+            "<tool_use_error>Error: No such tool available: read_ui_guide",
+            "<tool_use_error>Permission to use read_ui_guide has been denied.</tool_use_error>",
+            "command exited with code 1",
+            "",
+        ],
+    )
+    def test_any_other_error_for_a_bare_name_is_a_breach(self, content):
+        stream, _bridge = started()
+        assert stream.on_line(tool_use("toolu_7", "read_ui_guide")).violation is None
+
+        end = stream.on_line(tool_result("toolu_7", content, is_error=True))
+
+        assert end.violation is not None and end.violation.reason == "tool_use"
+        assert end.violation.names == ("read_ui_guide",)
+
+    def test_a_progress_line_for_a_bare_name_is_a_breach(self):
+        stream, _bridge = started()
+        assert stream.on_line(tool_use("toolu_7", "read_ui_guide")).violation is None
+
+        step = stream.on_line(
+            line({"type": "tool_progress", "tool_use_id": "toolu_7", "tool_name": "read_ui_guide"})
+        )
+
+        assert step.violation is not None and step.violation.reason == "tool_progress"
+
+    def test_a_summary_line_naming_a_bare_name_call_is_a_breach(self):
+        stream, bridge = started()
+        assert (
+            stream.on_line(tool_use("toolu_6", f"mcp__{bridge.name}__get_quote")).violation is None
+        )
+        assert stream.on_line(tool_use("toolu_7", "read_ui_guide")).violation is None
+
+        step = stream.on_line(
+            line({"type": "tool_use_summary", "preceding_tool_use_ids": ["toolu_6", "toolu_7"]})
+        )
+
+        assert step.violation is not None and step.violation.reason == "tool_use_summary"
+
+    def test_a_heartbeat_under_a_bare_name_call_is_a_breach(self):
+        stream, bridge = started()
+        assert stream.on_line(tool_use("toolu_7", "read_ui_guide")).violation is None
+
+        step = stream.on_line(line(heartbeat("toolu_7", f"mcp__{bridge.name}__get_quote")))
+
+        assert step.violation is not None
+
+    @pytest.mark.parametrize(
+        "name", ["bash", "computer", "memory", "str_replace_based_edit_tool", "str_replace_editor"]
+    )
+    def test_a_client_tool_of_anthropics_schema_stays_a_breach_though_init_left_it_out(self, name):
+        stream, _bridge = started()
+
+        step = stream.on_line(tool_use("toolu_7", name))
+
+        assert step.violation is not None and step.violation.reason == "tool_use"
+
+    @pytest.mark.parametrize(
+        ("first", "then"),
+        [
+            ("mcp__oa_1234abcd__get_quote", "read_ui_guide"),
+            ("read_ui_guide", "mcp__oa_1234abcd__get_quote"),
+            ("ToolSearch", "mcp__oa_1234abcd__get_quote"),
+            ("mcp__oa_1234abcd__get_quote", "mcp__oa_1234abcd__plot_stub"),
+        ],
+    )
+    def test_a_call_id_used_again_under_another_name_is_a_breach(self, first, then):
+        stream, _bridge = started()
+        assert stream.on_line(tool_use("toolu_7", first)).violation is None
+
+        step = stream.on_line(tool_use("toolu_7", then))
+
+        assert step.violation is not None and step.violation.reason == "tool_use"
+
+    def test_a_call_repeated_under_its_own_name_shows_one_step(self):
+        stream, bridge = started()
+        name = f"mcp__{bridge.name}__get_quote"
+        first = stream.on_line(tool_use("toolu_7", name))
+
+        again = stream.on_line(tool_use("toolu_7", name))
+
+        assert first.violation is None and again.violation is None
+        assert len(first.frames) == 1 and again.frames == []
 
     def test_a_streamed_bare_name_block_and_its_input_pass(self):
         stream, _bridge = started()
@@ -674,15 +786,41 @@ class TestClassifier:
     def test_a_bare_name_is_unknown_only_when_the_cli_reported_its_tools_without_it(self):
         bridge = StubBridge()
         listed = {f"mcp__{bridge.name}__get_quote", "ToolSearch", "read_file"}
-        assert classify_call("read_ui_guide", bridge, listed=listed) is CallClass.UNKNOWN
-        assert classify_call("read_ui_guide", bridge) is CallClass.OWN
-        assert classify_call("read_file", bridge, listed=listed) is CallClass.OWN
-        assert classify_call("read_ui_guide", None, listed=listed) is CallClass.OWN
-        assert classify_call("Bash", bridge, listed=listed) is CallClass.OWN
-        assert classify_call("mcp__github__x", bridge, listed=listed) is CallClass.OWN
-        assert classify_call("mcp__oa_00000000__x", bridge, listed=listed) is CallClass.OWN
-        assert classify_call("read_ui_guide", bridge, "execute", listed=listed) is CallClass.OWN
-        assert classify_call("Read_ui_guide", bridge, listed=listed) is CallClass.OWN
+        gone = SPEC.confinement.missing_tools
+        assert classify_call("read_ui_guide", bridge, listed=listed, missing=gone) is (
+            CallClass.UNKNOWN
+        )
+        assert classify_call("read_ui_guide", bridge, missing=gone) is CallClass.OWN
+        assert classify_call("read_file", bridge, listed=listed, missing=gone) is CallClass.OWN
+        assert classify_call("read_ui_guide", None, listed=listed, missing=gone) is CallClass.OWN
+        assert classify_call("Bash", bridge, listed=listed, missing=gone) is CallClass.OWN
+        assert classify_call("bash", bridge, listed=listed, missing=gone) is CallClass.OWN
+        assert classify_call("mcp__github__x", bridge, listed=listed, missing=gone) is (
+            CallClass.OWN
+        )
+        assert classify_call("mcp__oa_00000000__x", bridge, listed=listed, missing=gone) is (
+            CallClass.OWN
+        )
+        assert classify_call("read_ui_guide", bridge, "execute", listed=listed, missing=gone) is (
+            CallClass.OWN
+        )
+        assert classify_call("Read_ui_guide", bridge, listed=listed, missing=gone) is (
+            CallClass.OWN
+        )
+
+    def test_only_an_engine_whose_spec_says_how_it_refuses_reads_a_bare_name_as_unknown(self):
+        from services.agent.engines.codex import SPEC as CODEX
+
+        bridge = StubBridge()
+        listed = {f"mcp__{bridge.name}__get_quote"}
+        assert classify_call("read_ui_guide", bridge, listed=listed) is CallClass.OWN
+        assert CODEX.confinement.missing_tools is None
+        assert (
+            classify_call(
+                "read_ui_guide", bridge, listed=listed, missing=CODEX.confinement.missing_tools
+            )
+            is CallClass.OWN
+        )
 
     def test_a_declared_web_tool_is_a_web_call_only_on_a_turn_with_the_web(self):
         bridge = StubBridge()

@@ -1326,8 +1326,10 @@ tool executes, so an approved call reaches it on resume like any other.
   section, as the API prompts are measured), Claude Code 22,012 and Codex
   89,114. Set again when a switch that is off came to be named and the option
   chain, Greeks, chart and skill tools were sent to Claude Code whole, their
-  descriptions cut by about half: Claude Code 31,743 (23,096 before, with
-  `ask_trader`), its ceiling that plus 3 percent, and Codex 83,067. The system prompts
+  descriptions cut by about half: Claude Code 31,911 as CI measures it on
+  Python 3.12 (23,208 before, with `ask_trader`; 31,743 on 3.14, where agno
+  writes an optional argument without its null), its ceiling that plus 3
+  percent, and Codex 83,655. The system prompts
   keep their ceilings with orders off and the switch named (chat 25,862, chart
   18,761, voice 26,638, the engine 17,141). With every switch a surface can
   have off at once (chat 26,193, a chat app's turn of a bot with its orders,

@@ -225,6 +225,39 @@ class StatusCheck:
 
 
 @dataclass(frozen=True)
+class MissingTools:
+    """How an engine's CLI answers a call by a tool name it does not have.
+
+    Security invariant: such a call runs nothing. A name of the form ``shape``,
+    not in ``never``, that the CLI's own tool list for the turn does not hold
+    is read as a failed call (``bridge_calls.CallClass.UNKNOWN``) only while
+    its one answer is the CLI's own refusal of that name: ``refused_head``,
+    the name, then ``refused_tail`` or a sentence ending in it. Any other
+    answer, or any progress line for the call, is a breach.
+    """
+
+    shape: re.Pattern[str]
+    refused_head: str
+    refused_tail: str
+    never: frozenset[str] = frozenset()
+
+    def holds(self, name: str) -> bool:
+        """Whether ``name`` may be read as a tool the CLI does not have."""
+        return name not in self.never and self.shape.fullmatch(name) is not None
+
+    def refused(self, text: str, name: str) -> bool:
+        """Whether ``text`` is the CLI's own answer that it has no tool ``name``."""
+        text = text.strip()
+        head = self.refused_head + name
+        after = text[len(head) : len(head) + 1]
+        return (
+            text.startswith(head)
+            and text.endswith(self.refused_tail)
+            and after in (".", self.refused_tail[:1])
+        )
+
+
+@dataclass(frozen=True)
 class Confinement:
     """How the engine's built-in tools are held off. Filled in by its batch.
 
@@ -257,6 +290,11 @@ class Confinement:
     out of its model's requests, and its stream never says which ones the
     model has read, so OpenAlgo cannot tell whether a call was made with the
     schema in hand.
+
+    ``missing_tools`` is how the CLI refuses a call by a name it has no tool
+    for, such as a bridge tool called without its prefix; with it, such a call
+    is a failed step instead of a breach. Without it, any name the turn does
+    not allow is a breach.
     """
 
     lever: str = ""
@@ -266,6 +304,7 @@ class Confinement:
     web_tools: tuple[str, ...] = ()
     lookup_tools: tuple[str, ...] = ()
     defers_mcp_tools: bool = False
+    missing_tools: MissingTools | None = None
 
 
 @dataclass(frozen=True)

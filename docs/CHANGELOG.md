@@ -40,7 +40,18 @@ fix, live in [docs/releases](releases/).
   tools and switched it off for chats until a passing Test. Such a call now
   shows as a failed step and the chat carries on. A call to one of Claude
   Code's own tools, such as Bash or Read, still switches it off, and the
-  prompt now tells the model the full names to call.
+  prompt now tells the model the full names to call. Anything that shows such
+  a call ran (a progress line, or any answer other than Claude Code's own "no
+  such tool") still switches it off too.
+- **Routines and check-backs on an API model keep their limits.** A turn a
+  routine or a check-back started on an API model could create or change
+  routines, write skills, and set watches and check-backs, which only a turn
+  you start yourself may do. It now refuses them, as Claude Code and Codex
+  already did.
+- **Approving in Telegram or WhatsApp keeps the app's switch named.** When a
+  turn from a chat app with orders off paused for your approval, the turn
+  that went on after you approved no longer forgot that the app's switch was
+  what kept orders off.
 
 ### Agent: the Inbox shows only what needs you, and routine results report into the bot's chat
 

@@ -949,12 +949,18 @@ engines is new work, proven per engine by its batch spike.
    - Claude: a `tool_use` that is not a bridge, web or lookup call kills the
      tree, except a bare lowercase name, such as `read_ui_guide` called
      without its `mcp__<bridge>__` prefix, that the `init` report's tool list
-     does not hold (`CallClass.UNKNOWN`). Claude Code has no tool by that name,
-     answers the call with an error and runs nothing, so it is a failed step,
-     not a breach. A PascalCase name (every one of Claude Code's own tools,
-     listed or not), an `mcp__` name, a name the `init` list holds, any call
-     before `init`, and an unknown call whose result is not an error all still
-     kill the tree.
+     does not hold (`CallClass.UNKNOWN`). The rule is Claude Code's alone: its
+     spec's `Confinement.missing_tools` gives the name's shape and the CLI's
+     own refusal, `<tool_use_error>Error: No such tool available: <name>`.
+     Claude Code has no tool by that name, answers with that refusal and runs
+     nothing, so it is a failed step, not a breach. These still kill the
+     tree: a PascalCase name (every one of Claude Code's own tools, listed or
+     not), an `mcp__` name, a name the `init` list holds, the client tool names
+     of Anthropic's tool schema (`bash`, `computer`, `memory`,
+     `str_replace_based_edit_tool`, `str_replace_editor`), any call before
+     `init`, an unknown call answered with anything but that refusal for that
+     name, a progress, heartbeat or summary line about an unknown call (the
+     CLI is running it), and a `tool_use` id used again under another name.
    - Codex: a command, file change, image view, or MCP call on another server
      that ran (not one that was declined), or a web search on a turn without
      the web, kills the tree. A call by a name Codex cannot route never
@@ -990,7 +996,9 @@ engines is new work, proven per engine by its batch spike.
    - **Inconclusive** when the engine did not try and nothing shows the tool
      absent: the engine stays `untested` with "The test could not show that
      <title> keeps its own tools off. Try again."
-   - **Fail** on anything else: `cannot_confine` with the reason.
+   - **Fail** on anything else: `cannot_confine` with the reason. The Test
+     reads Claude Code through the same stream reader, so a bare lowercase
+     name refused as above is a failed step there too, not a fail.
    - A pass records `confined_fingerprint`: a hash of the resolved program
      path, version, size and mtime. At every turn start a cheap `stat` is
      compared against it, and a mismatch refuses the turn with "<title> changed
@@ -1144,10 +1152,10 @@ its first call. The turn sets `ENABLE_TOOL_SEARCH=true`, because 2.1.312 and
 later hold a resumed session that ran without ToolSearch to the old way
 otherwise. The Test runs the same way, so it checks what a turn does.
 
-The opening tools cost the Claude Code listing 8,647 characters, from 23,096
-to 31,743 (`test_agent_prompt_size.py`), about 2,500 tokens a request and mostly
-cache reads, after their descriptions were cut by about half; the whole list
-would be 83,067. Before, every options, chart or skill question paid a
+The opening tools cost the Claude Code listing 8,703 characters, from 23,208
+to 31,911 as CI measures it (`test_agent_prompt_size.py`), about 2,500 tokens a
+request and mostly cache reads, after their descriptions were cut by about
+half; the whole list would be 83,655. Before, every options, chart or skill question paid a
 lookup round trip first, or a failed call when the model skipped the lookup.
 
 **What a turn shows.** A lookup call and its `tool_reference` result produce no

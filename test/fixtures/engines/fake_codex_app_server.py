@@ -67,7 +67,10 @@ when none were named, and always on ``thread/resume``, as Codex does).
   ``web-search`` (a search that starts and never ends), ``web-searched`` (a
   search and a page opened, each started and completed as codex-cli 0.174.0
   writes them, then the happy answer), ``hook``,
-  ``other-mcp`` (a call on a ``github`` server), ``other-thread`` (a command on
+  ``other-mcp`` (a call on a ``github`` server), ``unsupported-call`` (the
+  model called ``read_ui_guide`` without its server: Codex answers the model
+  "unsupported call: read_ui_guide" itself and sends no item for it, so only
+  the message before it, then the happy answer), ``other-thread`` (a command on
   another thread), ``hang`` (one delta, then waits for ``turn/interrupt``),
   ``steer`` (one delta, then answers ``turn/steer`` and completes with an
   answer quoting it), ``steer-refused`` (answers ``turn/steer`` with an error,
@@ -613,6 +616,9 @@ class Session:
                     "status": "inProgress",
                 },
             )
+        elif mode == "unsupported-call":
+            self.agent_message(("Let me read the guide.",), "msg-0")
+            self.answer()
         elif mode == "other-thread":
             self.event(
                 "item/started",

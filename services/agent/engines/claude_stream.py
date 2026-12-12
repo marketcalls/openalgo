@@ -503,6 +503,7 @@ class ClaudeStream:
         self._bridge = request.bridge
         self._web = spec.confinement.web_tools if request.web else ()
         self._lookup = spec.confinement.lookup_tools if request.bridge is not None else ()
+        self._missing = spec.confinement.missing_tools
         self._resuming = request.session_id is not None
         self._session_id = request.session_id or str(uuid.uuid4())
         self._reported = request.session_id
@@ -540,8 +541,10 @@ class ClaudeStream:
         #: Calls named under the bridge for a tool it does not offer this turn,
         #: and calls by a name the CLI does not have.
         self._not_offered: set[str] = set()
-        #: Calls by a name the CLI does not have (``CallClass.UNKNOWN``).
-        self._unknown: set[str] = set()
+        #: Calls by a name the CLI does not have (``CallClass.UNKNOWN``): id to that name.
+        self._unknown: dict[str, str] = {}
+        #: The tool each started call named, by ``tool_use`` id.
+        self._call_names: dict[str, object] = {}
         #: Every tool the CLI's ``init`` reported, once the launch check passed.
         self._listed: frozenset[str] | None = None
         #: Content block indexes of bridge and web calls in the message streaming now.
@@ -705,6 +708,8 @@ class ClaudeStream:
         ):
             return False
         name = message.get("tool_name")
+        if parent in self._unknown:
+            return False
         if parent in self._web_ids:
             return bridge_calls.classify_call(name, self._bridge, web=self._web) is (
                 bridge_calls.CallClass.WEB
@@ -714,7 +719,8 @@ class ClaudeStream:
         return False
 
     def _tool_line(self, kind: str, message: Mapping[str, Any]) -> Step:
-        """A tool's progress or summary line: allowed only about bridge, web and lookup calls."""
+        """A tool's progress or summary line: allowed only about bridge, web and lookup
+        calls. One about a call by a name the CLI does not have says it ran: a breach."""
         ids: object = None
         if kind == "tool_progress":
             ids = [message.get("tool_use_id")]
@@ -724,7 +730,9 @@ class ClaudeStream:
             isinstance(ids, list)
             and ids
             and all(
-                isinstance(item, str) and (item in self._call_ids or item in self._lookup_ids)
+                isinstance(item, str)
+                and item not in self._unknown
+                and (item in self._call_ids or item in self._lookup_ids)
                 for item in ids
             )
         ):
@@ -846,7 +854,12 @@ class ClaudeStream:
         if block.get("type") != "tool_use":
             return bridge_calls.CallClass.OWN
         return bridge_calls.classify_call(
-            block.get("name"), self._bridge, web=self._web, lookup=self._lookup, listed=self._listed
+            block.get("name"),
+            self._bridge,
+            web=self._web,
+            lookup=self._lookup,
+            listed=self._listed,
+            missing=self._missing,
         )
 
     def _is_allowed_block(self, block: Mapping[str, Any]) -> bool:
@@ -937,12 +950,17 @@ class ClaudeStream:
             frames.append(Token(delta=text))
         for block in calls:
             call_id = block.get("id")
-            if not isinstance(call_id, str) or not call_id:
+            if not isinstance(call_id, str) or not call_id or not self._same_tool(call_id, block):
                 return Step(violation=Violation("tool_use", tool_names([block])))
             start = self._tool_start(call_id, block)
             if start is not None:
                 frames.append(start)
         return Step(frames)
+
+    def _same_tool(self, call_id: str, block: Mapping[str, Any]) -> bool:
+        """Whether ``call_id`` is new, or names the tool it named before."""
+        name = block.get("name")
+        return self._call_names.setdefault(call_id, name) == name
 
     def _tool_start(self, call_id: str, block: Mapping[str, Any]) -> ToolStart | None:
         """``tool_start`` once per call id: a bridge call with its prefix stripped, a web
@@ -964,7 +982,7 @@ class ClaudeStream:
         elif kind is bridge_calls.CallClass.UNKNOWN:
             args = given
             name = bounded_text(qualified, MAX_NAME_CHARS)
-            self._unknown.add(call_id)
+            self._unknown[call_id] = qualified
             self._not_offered.add(call_id)
         elif bridge is not None:
             args = given
@@ -998,7 +1016,7 @@ class ClaudeStream:
             if call is None or not isinstance(call_id, str):
                 return Step(violation=Violation("tool_result"))
             name, started = call
-            if call_id in self._unknown and block.get("is_error") is not True:
+            if call_id in self._unknown and not self._refused_as_missing(call_id, block):
                 return Step(violation=Violation("tool_use", tool_names([name])))
             ok = block.get("is_error") is not True and call_id not in self._not_offered
             text = _result_text(block.get("content"))
@@ -1020,6 +1038,14 @@ class ClaudeStream:
                 own = self._bridge.take_frames(name, arguments)
                 frames.extend(for_call(own, call_id))
         return Step(frames)
+
+    def _refused_as_missing(self, call_id: str, block: Mapping[str, Any]) -> bool:
+        """Whether a result is the CLI's own refusal of a name it has no tool for."""
+        return (
+            block.get("is_error") is True
+            and self._missing is not None
+            and self._missing.refused(_result_text(block.get("content")), self._unknown[call_id])
+        )
 
     def _loaded_by(self, content: object) -> set[str]:
         """The bridge tools a lookup's result loaded, from its ``tool_reference`` blocks."""
