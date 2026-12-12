@@ -1,9 +1,10 @@
 """Ceilings on what every request carries: the system prompt and the tool definitions.
 
 Each ceiling is the size measured when it was set, in characters, plus 3 to 7
-percent, rounded up to a multiple of 500. A change that crosses one either earns
-its place, with its measured cost in the pull request and a raised ceiling, or
-finds the room elsewhere.
+percent, rounded up to a multiple of 500; the Claude Code listing's is its size
+plus 3 percent exactly. A change that crosses one either earns its place, with
+its measured cost in the pull request and a raised ceiling, or finds the room
+elsewhere.
 """
 
 from __future__ import annotations
@@ -17,16 +18,20 @@ from typing import Any
 import pytest
 from agent_engines_harness import scratch_agent_db
 
-from services.agent import builder, prompts, tool_directory
+from services.agent import builder, prompts, switches, tool_directory
 from services.agent import tools as agent_tools
 from services.agent.engines import bridge_tools
 from services.agent.tools import ToolContext
 
 PROMPT_CEILINGS = {"chat": 18_000, "chart": 19_500, "voice": 18_500}
+#: A run with every switch its surface can have off at once names each one: on the
+#: chat surface, a chat app's turn of a bot with its orders, account tools and
+#: connectors off while the platform's trading and connectors are off too.
+EVERY_SWITCH_OFF_CEILINGS = {"chat": 19_000, "chart": 20_000, "voice": 19_500}
 ENGINE_PROMPT_CEILINGS = {"chat": 18_000, "chart": 20_500}
 ENGINE_PROMPT_WITHOUT_TOOLS_CEILING = 14_500
 TOOL_CEILINGS = {"chat": 72_500, "chart": 80_500, "voice": 82_500}
-CLAUDE_CODE_TOOLS_CEILING = 24_000
+CLAUDE_CODE_TOOLS_CEILING = 33_798
 CODEX_TOOLS_CEILING = 92_000
 CLAUDE_CODE_TOOLS_CEILINGS = {"chat": CLAUDE_CODE_TOOLS_CEILING, "chart": 29_500}
 CODEX_TOOLS_CEILINGS = {"chat": CODEX_TOOLS_CEILING, "chart": 102_500}
@@ -49,29 +54,58 @@ def over(size: int, ceiling: int) -> str:
     return f"{size} characters, over the ceiling of {ceiling} by {size - ceiling}"
 
 
+#: Every switch that can be off on a surface at once: a chat app's own on the chat
+#: surface, where its turns run, the voice one on voice, and on the chart only the
+#: platform's, because the /trading panel always runs the built-in bot.
+SWITCHES_OFF = {
+    "chat": frozenset(switches.Switch) - {switches.Switch.VOICE_TRADING},
+    "chart": frozenset({switches.Switch.TRADING, switches.Switch.CONNECTORS}),
+    "voice": frozenset(switches.Switch) - {switches.Switch.CHAT_APP_TRADING},
+}
+
+
+def switches_off(surface: str, every: bool) -> dict[str, Any]:
+    """A run with orders off, told which switches turn them on: the platform's alone, as
+    runs are by default, or every switch the surface can have off at once."""
+    off = SWITCHES_OFF[surface] if every else {switches.Switch.TRADING}
+    ordered = [switch for switch in switches.Switch if switch in off]
+    lines = switches.prompt_lines(ordered, 7, card=surface != "voice")
+    return {"trading_enabled": False, "switch_lines": lines, "orders_named": True}
+
+
 @pytest.mark.parametrize("surface", sorted(PROMPT_CEILINGS))
 def test_the_system_prompt_of_each_surface_stays_under_its_ceiling(surface: str) -> None:
+    variants: list[dict[str, Any]] = [{"trading_enabled": t} for t in (False, True)]
+    variants.append(switches_off(surface, every=False))
     size = max(
-        len(prompts.build_system_prompt(surface=surface, trading_enabled=t, analyzer_mode=a))
-        for t, a in itertools.product((False, True), repeat=2)
+        len(prompts.build_system_prompt(surface=surface, analyzer_mode=a, **variant))
+        for variant, a in itertools.product(variants, (False, True))
+    )
+    every_off = max(
+        len(prompts.build_system_prompt(surface=surface, analyzer_mode=a, **variant))
+        for variant, a in itertools.product([switches_off(surface, every=True)], (False, True))
     )
 
     assert size <= PROMPT_CEILINGS[surface], over(size, PROMPT_CEILINGS[surface])
+    assert every_off <= EVERY_SWITCH_OFF_CEILINGS[surface], over(
+        every_off, EVERY_SWITCH_OFF_CEILINGS[surface]
+    )
 
 
 @pytest.mark.parametrize("surface", sorted(ENGINE_PROMPT_CEILINGS))
 def test_the_engine_prompt_stays_under_its_ceiling(surface: str) -> None:
+    variants: list[dict[str, Any]] = [{"order_tools": True}, {"order_tools": False}]
+    for every in (False, True):
+        told = switches_off(surface, every)
+        told.pop("trading_enabled")
+        variants.append(told)
     size = max(
         len(
             prompts.build_engine_system_prompt(
-                surface=surface,
-                read_tools=True,
-                order_tools=orders,
-                analyzer_mode=analyzer,
-                web=web,
+                surface=surface, read_tools=True, analyzer_mode=analyzer, web=web, **variant
             )
         )
-        for orders, analyzer, web in itertools.product((False, True), repeat=3)
+        for variant, analyzer, web in itertools.product(variants, (False, True), (False, True))
     )
     without_tools = len(prompts.build_engine_system_prompt())
 
@@ -167,7 +201,7 @@ def test_the_bridge_tools_an_engine_is_sent_stay_under_their_ceilings(surface: s
     )
     toolkits = agent_tools.build_toolkits(context, only=agent_tools.engine_keys())
     tools = bridge_tools.tools_of(toolkits, approvals=True)
-    deferred = tools.listing(defer=True)
+    deferred = tools.listing(defer=True, surface=surface)
     claude_code = chars(
         [entry for entry in deferred if "_meta" not in entry]
         + [entry["name"] for entry in deferred if "_meta" in entry]

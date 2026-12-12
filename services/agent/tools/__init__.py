@@ -196,6 +196,10 @@ class ToolContext:
             it may write its own standing instructions.
         turn_origin: Who started this turn when the trader did not:
             ``check_back`` or ``routine``. None for a turn the trader asked for.
+        switches_off: The trader's switches, other than the platform's own,
+            that keep an ability of this run off: values of
+            :class:`services.agent.switches.Switch`. The run names them and
+            offers their pages; it never turns one on.
     """
 
     api_key: str
@@ -216,6 +220,7 @@ class ToolContext:
     bot_id: int | None = None
     bot_setup: bool = False
     turn_origin: str | None = None
+    switches_off: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         """Normalise the surface and reject a context with no API key."""
@@ -709,6 +714,18 @@ TOOLKITS: list[ToolkitSpec] = [
         requires=frozenset({CAPABILITY_MCP}),
         order=85,
         description="Read external market data from the registered MCP servers.",
+    ),
+    ToolkitSpec(
+        key="settings_card",
+        engines=True,
+        module="services.agent.tools.settings_card",
+        attr="SettingsCardToolkit",
+        surfaces=frozenset({SURFACE_CHAT, SURFACE_CHART}),
+        order=90,
+        description=(
+            "Name a switch that keeps an ability off, with a button to its page. "
+            "Changes no setting."
+        ),
     ),
 ]
 

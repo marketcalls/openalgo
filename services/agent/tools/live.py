@@ -557,12 +557,9 @@ class LiveToolkit(OpenAlgoToolkit):
         position. Use this one when there are several instruments, or when the
         operator asked to watch rather than to know.
 
-        Every symbol is resolved against the instrument master first. One that
-        does not resolve is named back to you and left off the card, because a
-        subscription that never ticks looks exactly like a dead feed; the rest
-        still stream. The card is seeded with a snapshot, so it renders
-        complete even outside market hours, and it carries the trading session
-        so it can say the market is closed rather than showing a still price.
+        A symbol that does not resolve is named back to you and left off the
+        card; the rest still stream. Outside market hours the card shows the
+        last snapshot and says the market is closed.
 
         Args:
             symbols: The instruments to watch, as a list of objects each

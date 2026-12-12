@@ -33,6 +33,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from services.agent.engines.approvals import Ask, RequestKind
+from services.agent.switches import SETTING_TOOL
+from services.agent.tools import SURFACE_CHART
 from utils.logging import get_logger
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -43,15 +45,17 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 logger = get_logger(__name__)
 
 UNKNOWN_TOOL = "OpenAlgo offers no tool named {name} in this conversation."
+#: The key that marks an answer carrying a tool's schema to a call made before
+#: the model had it (:func:`details_answer`).
+DETAILS_KEY = "tool_details_loaded"
 #: Claude Code 2.1.285 and later keep an MCP tool behind ToolSearch when its
 #: ``tools/list`` entry carries this ``_meta`` key set to False (checked on 2.1.337).
 ALWAYS_LOAD_META = "anthropic/alwaysLoad"
-#: Sent whole to an engine with a tool lookup: the tools most trading questions
-#: call first, the bot's own memory tools, which a request to remember, forget
-#: or rename calls at once, and the chart tools a question beside the chart
-#: calls first (built only on that surface). The rest go by name, and one lookup
-#: loads a schema when needed.
-ALWAYS_LOADED: frozenset[str] = frozenset(
+#: Listed whole by every model that reaches the other tools by name: the tools
+#: most trading questions call first, the bot's own memory tools, which a
+#: request to remember, forget or rename calls at once, and the chart tools a
+#: question beside the chart calls first (built only on that surface).
+CORE_TOOLS: frozenset[str] = frozenset(
     {
         "read_chart",
         "analyse_chart",
@@ -77,15 +81,48 @@ ALWAYS_LOADED: frozenset[str] = frozenset(
         "profile_update",
     }
 )
+OPENING_TOOLS: frozenset[str] = frozenset(
+    {
+        "get_option_chain",
+        "get_option_greeks",
+        "plot_payoff",
+        "plot_combined_premium",
+        "plot_price_chart",
+        "plot_open_interest",
+        "get_skill_instructions",
+        "get_skill_reference",
+    }
+)
+#: Sent whole to an engine with a tool lookup, with the settings card the
+#: session section names. The rest go by name, and one lookup loads a schema
+#: when needed.
+ALWAYS_LOADED: frozenset[str] = CORE_TOOLS | OPENING_TOOLS | {SETTING_TOOL}
+#: Sent whole beside the chart, where a question calls the chart tools first:
+#: the option and skill tools go by name there.
+LOADED_BESIDE_THE_CHART: frozenset[str] = CORE_TOOLS | {SETTING_TOOL}
+
+
+def always_loaded(surface: str) -> frozenset[str]:
+    """The toolkit tools an engine with a tool lookup is sent whole on ``surface``."""
+    return LOADED_BESIDE_THE_CHART if surface == SURFACE_CHART else ALWAYS_LOADED
+
+
 TOOL_FAILED = "{name} failed inside OpenAlgo. Answer without it, or try it once more."
 
 
 @dataclass(frozen=True)
 class ToolOutcome:
-    """What one call answers: the text the engine reads, and whether it is an error."""
+    """What one call answers: the text the engine reads, and whether it is an error.
+
+    ``names_refused`` marks an error the argument guard raised before the tool
+    ran because argument names were wrong: required ones missing, or ones the
+    tool does not take. A model that guessed a schema it was never sent makes
+    that error.
+    """
 
     text: str
     is_error: bool = False
+    names_refused: bool = False
 
     def to_mcp(self) -> dict[str, Any]:
         """The MCP ``tools/call`` result."""
@@ -145,14 +182,16 @@ class BridgeTools:
         """Every tool name, toolkit tools first, in the order agno lists them."""
         return (*self._functions, *self._extras)
 
-    def listing(self, *, defer: bool = False) -> list[dict[str, Any]]:
+    def listing(self, *, defer: bool = False, surface: str = "chat") -> list[dict[str, Any]]:
         """The MCP ``tools/list`` entries.
 
         Args:
-            defer: Mark every toolkit tool outside :data:`ALWAYS_LOADED` to be
+            defer: Mark every toolkit tool outside :func:`always_loaded` to be
                 sent by name until the engine's lookup loads it. Extra tools
                 are always sent whole.
+            surface: The turn's surface, which decides what is sent whole.
         """
+        whole = always_loaded(surface)
         listed = []
         for name, function in self._functions.items():
             schema = function.to_dict()
@@ -161,7 +200,7 @@ class BridgeTools:
                 "description": schema.get("description") or "",
                 "inputSchema": schema.get("parameters") or {"type": "object"},
             }
-            if defer and name not in ALWAYS_LOADED:
+            if defer and name not in whole:
                 entry["_meta"] = {ALWAYS_LOAD_META: False}
             listed.append(entry)
         for tool in self._extras.values():
@@ -189,11 +228,59 @@ class BridgeTools:
             return ToolOutcome(UNKNOWN_TOOL.format(name=name[:80]), is_error=True)
         return run_function(function, arguments)
 
+    def details(self, name: str, refusal: str) -> ToolOutcome | None:
+        """The answer to a call of toolkit tool ``name`` refused before its schema
+        reached the model, :func:`details_answer`; None for any other name."""
+        function = self._functions.get(name)
+        if function is None:
+            return None
+        return ToolOutcome(
+            details_answer(function, refusal, f"Call {name} again now"), is_error=True
+        )
+
+
+def details_answer(function: Function, refusal: str, call_again: str) -> str:
+    """What a call made before its schema reached the model reads: the refusal, the
+    tool's description and parameters, and to call it again at once.
+
+    Args:
+        function: The prepared function the call named.
+        refusal: The argument guard's correction.
+        call_again: How to call it again, such as ``Call get_depth again now``.
+    """
+    schema = function.to_dict()
+    return json.dumps(
+        {
+            DETAILS_KEY: schema.get("name") or function.name,
+            "refused": refusal,
+            "description": schema.get("description") or "",
+            "parameters": schema.get("parameters") or {"type": "object"},
+            "next_step": (
+                f"Nothing ran. {call_again}, with arguments that match these parameters. "
+                "This is not a failure to report."
+            ),
+        },
+        ensure_ascii=False,
+    )
+
+
+def is_details_answer(text: object) -> bool:
+    """Whether ``text`` is a :func:`details_answer`."""
+    if not isinstance(text, str) or not text.startswith("{"):
+        return False
+    try:
+        answer = json.loads(text)
+    except ValueError:
+        return False
+    return isinstance(answer, dict) and isinstance(answer.get(DETAILS_KEY), str)
+
 
 def run_function(function: Function, arguments: dict[str, Any]) -> ToolOutcome:
     """Run one prepared agno function outside an agno run. Never raises for the tool's own failure."""
     from agno.exceptions import AgentRunException
     from agno.utils.functions import get_function_call
+
+    from services.agent.tool_guard import ArgumentsRefused
 
     call = get_function_call(
         function.name, json.dumps(arguments), functions={function.name: function}
@@ -204,6 +291,8 @@ def run_function(function: Function, arguments: dict[str, Any]) -> ToolOutcome:
         return ToolOutcome(str(call.error), is_error=True)
     try:
         result = call.execute()
+    except ArgumentsRefused as exc:
+        return ToolOutcome(str(exc), is_error=True, names_refused=exc.names_only)
     except AgentRunException as exc:
         return ToolOutcome(str(exc), is_error=True)
     if result.status != "success":

@@ -157,8 +157,22 @@ class TestCalls:
         assert "depth_of" not in functions
         assert call(functions, "depth_of", {"symbol": "SBIN"}) == ToolOutcome("depth of SBIN")
 
-    def test_a_refused_argument_is_a_failed_call_that_says_to_go_through_call_tool(self):
+    def test_a_guess_before_the_schema_answers_the_schema_and_runs_nothing(self):
         outcome = call(offered(), "get_depth", {"symbl": "SBIN"})
+
+        answer = json.loads(outcome.text)
+        assert outcome.is_error
+        assert answer["tool_details_loaded"] == "get_depth"
+        assert "symbol" in json.dumps(answer["parameters"])
+        assert answer["next_step"].startswith("Nothing ran. Call call_tool again now")
+
+    def test_a_refused_argument_after_the_schema_is_a_failed_call_that_says_to_go_through_call_tool(
+        self,
+    ):
+        functions = offered()
+        call(functions, "get_depth", {"symbl": "SBIN"})
+
+        outcome = call(functions, "get_depth", {"symbl": "SBIN"})
 
         assert outcome.is_error
         assert outcome.text.endswith("get_depth is reached only through call_tool.")

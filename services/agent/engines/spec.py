@@ -225,6 +225,31 @@ class StatusCheck:
 
 
 @dataclass(frozen=True)
+class MissingTools:
+    """How an engine's CLI answers a call by a tool name it does not have.
+
+    Security invariant: such a call runs nothing. A name of the form ``shape``,
+    not in ``never``, that the CLI's own tool list for the turn does not hold
+    is read as a failed call (``bridge_calls.CallClass.UNKNOWN``) only while
+    its one answer is exactly one of ``refusals`` for that name, each with
+    ``{name}`` where the name goes. Any other answer, or any progress line
+    for the call, is a breach.
+    """
+
+    shape: re.Pattern[str]
+    refusals: tuple[str, ...]
+    never: frozenset[str] = frozenset()
+
+    def holds(self, name: str) -> bool:
+        """Whether ``name`` may be read as a tool the CLI does not have."""
+        return name not in self.never and self.shape.fullmatch(name) is not None
+
+    def refused(self, text: str, name: str) -> bool:
+        """Whether ``text`` is, whole, the CLI's own answer that it has no tool ``name``."""
+        return text.strip() in {refusal.format(name=name) for refusal in self.refusals}
+
+
+@dataclass(frozen=True)
 class Confinement:
     """How the engine's built-in tools are held off. Filled in by its batch.
 
@@ -252,6 +277,16 @@ class Confinement:
     it, and its calls are never shown as steps. Security invariant: it loads
     only the turn's own deferred tools. Claude Code 2.1.337's ToolSearch,
     asked for ``select:Bash`` with every built-in off, finds nothing.
+
+    ``defers_mcp_tools`` is True when the CLI itself keeps MCP tool schemas
+    out of its model's requests, and its stream never says which ones the
+    model has read, so OpenAlgo cannot tell whether a call was made with the
+    schema in hand.
+
+    ``missing_tools`` is how the CLI refuses a call by a name it has no tool
+    for, such as a bridge tool called without its prefix; with it, such a call
+    is a failed step instead of a breach. Without it, any name the turn does
+    not allow is a breach.
     """
 
     lever: str = ""
@@ -260,6 +295,8 @@ class Confinement:
     loads_personal_instructions: bool = False
     web_tools: tuple[str, ...] = ()
     lookup_tools: tuple[str, ...] = ()
+    defers_mcp_tools: bool = False
+    missing_tools: MissingTools | None = None
 
 
 @dataclass(frozen=True)

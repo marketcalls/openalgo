@@ -16,7 +16,12 @@ from agno.exceptions import RetryAgentRun, StopAgentRun
 from agno.tools.function import Function, FunctionCall
 from pydantic import BaseModel
 
-from services.agent.tool_guard import argument_guard, asking_guard
+from services.agent.tool_guard import (
+    NEEDS_ARGUMENTS,
+    ArgumentsRefused,
+    argument_guard,
+    asking_guard,
+)
 
 
 class MarketToolkit:
@@ -50,6 +55,28 @@ def test_empty_arguments_become_a_named_correction():
     assert "did not arrive" in message
     assert "Missing: symbol, exchange." in message
     assert "pydantic" not in message and "ArgsKwargs" not in message
+
+
+@pytest.mark.parametrize("tool", sorted(NEEDS_ARGUMENTS))
+def test_a_bare_call_to_a_tool_that_needs_an_argument_never_reaches_it(tool):
+    reached = []
+
+    with pytest.raises(ArgumentsRefused) as caught:
+        argument_guard(tool, lambda **arguments: reached.append(arguments), {})
+
+    assert reached == []
+    assert caught.value.names_only is True
+    assert f"The call to {tool} was not run because it arrived with no arguments" in str(
+        caught.value
+    )
+
+
+def test_a_call_with_any_argument_runs_the_tool():
+    reached = []
+
+    argument_guard("watch_order", lambda **arguments: reached.append(arguments), {"note": "x"})
+
+    assert reached == [{"note": "x"}]
 
 
 def test_a_wrong_type_names_the_argument():
