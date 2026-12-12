@@ -108,6 +108,10 @@ class LiveTurn:
         cancel: Stops the run at once, given its run id once known. Called
             when the turn is abandoned, so a run waiting on the trader does not
             wait for the pump's next heartbeat to find out.
+        background: Whether the server started it on its own, as a routine's
+            run or a check-back, rather than for the trader's words. The
+            Automations page is told each time one begins or stops waiting
+            on the trader (:attr:`waits_on_trader`).
     """
 
     conversation_id: int
@@ -115,6 +119,7 @@ class LiveTurn:
     keep_unwatched: bool
     cancel: Callable[[str | None], None] | None = None
     waits_unwatched: bool = False
+    background: bool = False
     run_id: str | None = field(default=None, init=False)
     _frames: list[str] = field(default_factory=list, init=False)
     _size: int = field(default=0, init=False)
@@ -170,7 +175,9 @@ class LiveTurn:
         """Keep one ``data:`` chunk, unless the tape is full."""
         frame = _frame_of(chunk, (_START, _REQUEST, _REQUEST_RESOLVED, _CONFIRM))
         with self._lock:
+            waited = bool(self._waiting)
             self._note(frame)
+            waits_changed = bool(self._waiting) != waited
             if not self._overflowed:
                 if self._size + len(chunk) > MAX_TAPE_BYTES:
                     self._overflowed = True
@@ -179,8 +186,16 @@ class LiveTurn:
                     self._frames.append(chunk)
                     self._size += len(chunk)
             abandon = self._needs_follower_now()
+        if waits_changed and self.background:
+            events.routines_changed()
         if abandon:
             self.abandon()
+
+    @property
+    def waits_on_trader(self) -> bool:
+        """Whether a request of the running turn waits for the trader to answer it."""
+        with self._lock:
+            return bool(self._waiting) and self._finished_at is None
 
     def _note(self, frame: dict[str, Any] | None) -> None:
         if frame is None:
@@ -211,7 +226,11 @@ class LiveTurn:
     def finish(self) -> None:
         with self._lock:
             self._finished_at = time.monotonic()
+            waited = bool(self._waiting)
         self._tell_ended()
+        if waited and self.background:
+            events.routines_changed()
+        _tell_finished(self)
 
     def expired(self, now: float) -> bool:
         return self._finished_at is not None and now - self._finished_at > FINISHED_KEPT_SECONDS
@@ -386,6 +405,26 @@ _registry_lock = real_threading.Lock()
 #: One per conversation, held while a turn registers there and while what may
 #: only be written between turns is (:func:`while_idle`).
 _claims = KeyedLocks(name="agent-turn-claims")
+_finish_listeners: list[Callable[[LiveTurn], None]] = []
+
+
+def on_finish(listener: Callable[[LiveTurn], None]) -> None:
+    """Call ``listener(turn)`` each time a turn finishes, from its drive."""
+    with _registry_lock:
+        if listener not in _finish_listeners:
+            _finish_listeners.append(listener)
+
+
+def _tell_finished(turn: LiveTurn) -> None:
+    with _registry_lock:
+        listeners = list(_finish_listeners)
+    for listener in listeners:
+        try:
+            listener(turn)
+        except Exception:
+            logger.exception(
+                "A listener failed as the turn in conversation %s finished", turn.conversation_id
+            )
 
 
 def _purge(now: float) -> None:
@@ -489,6 +528,7 @@ def begin(
     keep_unwatched: bool,
     waits_unwatched: bool = False,
     cancel: Callable[[str | None], None] | None = None,
+    background: bool = False,
 ) -> LiveTurn:
     """Register a turn in a conversation, to be driven with :meth:`LiveTurn.drive`.
 
@@ -499,8 +539,9 @@ def begin(
         waits_unwatched: Whether it goes on unfollowed while a request waits;
             see :class:`LiveTurn`.
         cancel: Stops the run at once when it is abandoned; see :class:`LiveTurn`.
+        background: The server started it on its own; see :class:`LiveTurn`.
     """
-    turn = LiveTurn(conversation_id, user_id, keep_unwatched, cancel, waits_unwatched)
+    turn = LiveTurn(conversation_id, user_id, keep_unwatched, cancel, waits_unwatched, background)
     with _claims.hold(conversation_id), _registry_lock:
         _purge(time.monotonic())
         _turns[conversation_id] = turn

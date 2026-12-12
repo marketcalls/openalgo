@@ -8,6 +8,35 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: routines, check-backs and watches wait their turn, and never crowd out your chats
+
+- **A few at a time.** Runs the agent starts on its own (routines, check-backs,
+  fired watches, webhook and event runs, an engine's safety test after an
+  update) now take turns: at most 2 AI runs at once, 1 per engine, and 2
+  routines running their code. Twenty routines due at 09:20 start a few
+  seconds apart as runs finish, earliest first, instead of all at once, so
+  OpenAlgo never starts an unbounded number of threads or processes for them.
+- **A check runs once.** A check routine that finds something while every AI
+  slot is busy keeps what it found and wakes the bot with it when a slot
+  frees, instead of running its check again on every tick.
+- **Your chats come first.** A routine never takes the place of your own chat,
+  on an API model or an engine: chats keep their own slots and never wait
+  behind routines, and the safety test OpenAlgo runs after an engine updates
+  never takes one of your engine slots.
+- **You can see the wait.** A routine waiting for a slot shows "Waiting for a
+  free slot (N ahead)" on its Automations card and in the list, All bots
+  included, and the count goes down as runs ahead of it start. A run that
+  waits 10 minutes, or until its routine's next time, is skipped with "it
+  waited too long behind other runs" rather than run late on old prices. Run
+  now starts at once when a slot is free and says so when none is.
+- **A run waiting for your approval says so.** An engine run that asks you to
+  approve an order keeps its place while it waits, up to the request's 5
+  minutes, and its card says "Waiting for your approval in the Inbox".
+  Routines on the same engine wait behind it.
+- **Nothing is lost on a restart.** Waiting runs stay due in the database and
+  each runs once after OpenAlgo starts again. The admin system report
+  (`/admin/api/system`) counts the background runs running and waiting.
+
 ### Agent: the Inbox shows only what needs you, and routine results report into the bot's chat
 
 - **The Inbox is what waits on you.** An order or a call to approve, a save or

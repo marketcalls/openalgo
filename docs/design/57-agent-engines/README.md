@@ -1012,19 +1012,28 @@ engines is new work, proven per engine by its batch spike.
        a turn is refused for the change, which starts the Test at once and
        answers "<title> was updated and is being safety-tested again. Try
        again in a minute." in place of the changed sentence. When the Test is
-       due but cannot start yet (no engine slot free, another engine's Test
-       running), the turn is told "<title> was updated and waits for its
-       safety test, which OpenAlgo starts as soon as an engine is free" and
-       the engine stays `confined`, so the next tick starts it.
+       due but cannot start yet (no background engine slot free, another
+       engine's Test running), the turn is told "<title> was updated and
+       waits for its safety test, which OpenAlgo starts as soon as an engine
+       is free" and the engine stays `confined`, so a later tick starts it.
+     - **Queued** like any turn the server starts by itself: the clock offers
+       it to the background run queue (`run_queue`,
+       [61](../61-agent-background-run-queue/)) with the rest of what is due,
+       as AI work on that engine. It takes a background engine slot, held
+       until the Test ends, and its process claim is a background one
+       (`TurnRequest.background`), so it never takes one of the trader's
+       engine slots. It waits in line, earliest first from when it came due,
+       and is never skipped for waiting; a chat refused for the change starts
+       it at once when a background engine slot is free, as Run now does.
      - **Run** on a background thread through `engine_chat.run_engine_test`,
-       the Test button's own path: the same single-flight claim, engine slot,
-       180-second limit, bridge, tools and sign-in. Once the cheap checks
+       the Test button's own path: the same single-flight claim, 180-second
+       limit, bridge, tools and sign-in, in a background engine slot. Once the cheap checks
        above find it due and free, discovery looks again
        (`request_refresh(rescan=False)`, queued after a check already
        running, no search-path rebuild) and it waits for that, so the
        fingerprint it saves holds the new version.
        One engine at a time, and only while no turn or Test of that engine
-       runs and an engine slot is free; a busy engine waits for a later tick.
+       runs; a busy engine waits for a later tick.
        From start to its result it takes at most about six minutes: two
        discovery waits of up to 60 seconds, the 180-second limit and the
        engine's stop. The audit row carries `after_update: true`.

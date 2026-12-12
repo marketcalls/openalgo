@@ -12,7 +12,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { problemOf, ruleLine, stateOf, statusLine } from '@/lib/agent/automations'
 import { cn } from '@/lib/utils'
-import { DeleteAutomationDialog, StatusMark } from './parts'
+import { DeleteAutomationDialog, QueuedLine, StatusMark } from './parts'
 
 const SWITCH_LABEL: Record<Routine['trigger'], string> = {
   schedule: 'on its schedule',
@@ -80,6 +80,7 @@ export function AutomationList({
               </Button>
               <p className="text-sm text-foreground">{ruleLine(routine)}</p>
               <p className="text-xs text-muted-foreground">{statusLine(routine)}</p>
+              <QueuedLine routine={routine} className="text-xs" />
               {problem ? <p className="mt-1 text-xs text-destructive">{problem}</p> : null}
               {refusal ? (
                 <p role="alert" className="relative z-10 mt-1 text-xs text-destructive">
