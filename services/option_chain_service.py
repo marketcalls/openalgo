@@ -46,6 +46,7 @@ Strike Labels (different for CE and PE):
 """
 
 from datetime import UTC, datetime
+from statistics import median
 from typing import Any
 
 from database.auth_db import get_auth_token_broker
@@ -72,6 +73,15 @@ from utils.constants import CRYPTO_EXCHANGES, INSTRUMENT_PERPFUT
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
+
+# Past two strikes from the money one leg of a pair is deep in the money, and
+# its last traded price is often hours old.
+PARITY_STRIKES_EACH_SIDE = 2
+PAIRS_TO_OUTVOTE_ONE = 3
+# Three months of carry at 7% is 1.75%, and NSE adjusts the strikes for a
+# dividend of 2% or more, so a lone ATM pair further than this from the
+# underlying is a bad quote, not carry.
+FORWARD_AGREEMENT = 0.02
 
 
 def _reference_metadata(symbol: str, exchange: str) -> dict[str, str]:
@@ -234,6 +244,15 @@ def get_option_symbols_for_chain(
     return chain_symbols
 
 
+def _parity_forward(row: dict[str, Any]) -> float | None:
+    """The forward one strike's call and put imply, or None when either is unpriced."""
+    ce_ltp = (row.get("ce") or {}).get("ltp") or 0
+    pe_ltp = (row.get("pe") or {}).get("ltp") or 0
+    if ce_ltp > 0 and pe_ltp > 0:
+        return row["strike"] + ce_ltp - pe_ltp
+    return None
+
+
 def _forward_from_chain(
     chain: list[dict[str, Any]], atm_strike: float, underlying_ltp: float
 ) -> float:
@@ -245,6 +264,14 @@ def _forward_from_chain(
     delta. The ATM call and put are already in hand, so F = K + (C - P) costs
     nothing extra.
 
+    Every Greek in the chain is priced off this one number, so the ATM pair is
+    checked before it is used. Its reference is the median of the parity
+    forwards at the ATM strike and the two strikes either side, which one bad
+    pair cannot move. With fewer than three priced pairs nothing can outvote a
+    bad one, and the reference is the underlying LTP. An ATM forward within
+    FORWARD_AGREEMENT of its reference is returned unchanged; otherwise the
+    reference is the forward.
+
     Falls back to the underlying LTP when the ATM legs have no usable quotes.
 
     Args:
@@ -255,19 +282,26 @@ def _forward_from_chain(
     Returns:
         Forward price to use for the whole chain
     """
-    for row in chain:
-        if row.get("strike") != atm_strike:
-            continue
-        ce = row.get("ce") or {}
-        pe = row.get("pe") or {}
-        ce_ltp = ce.get("ltp") or 0
-        pe_ltp = pe.get("ltp") or 0
-        if ce_ltp > 0 and pe_ltp > 0:
-            return round(atm_strike + ce_ltp - pe_ltp, 4)
-        break
+    near_atm = sorted(chain, key=lambda row: abs(row["strike"] - atm_strike))[
+        : 2 * PARITY_STRIKES_EACH_SIDE + 1
+    ]
+    atm_forward = _parity_forward(near_atm[0]) if near_atm else None
+    if atm_forward is None:
+        logger.info("ATM legs unpriced; falling back to underlying LTP as the forward")
+        return underlying_ltp
 
-    logger.info("ATM legs unpriced; falling back to underlying LTP as the forward")
-    return underlying_ltp
+    forwards = [forward for row in near_atm if (forward := _parity_forward(row)) is not None]
+    corroborated = len(forwards) >= PAIRS_TO_OUTVOTE_ONE
+    reference = round(median(forwards), 4) if corroborated else underlying_ltp
+    if abs(atm_forward - reference) <= FORWARD_AGREEMENT * reference:
+        return round(atm_forward, 4)
+
+    logger.warning(
+        f"ATM pair at {atm_strike} implies a forward of {atm_forward:.2f}, away from "
+        f"{'the strikes around it' if corroborated else 'the underlying LTP'} at "
+        f"{reference:.2f}; pricing the chain off {reference:.2f}"
+    )
+    return reference
 
 
 def _attach_chain_greeks(
