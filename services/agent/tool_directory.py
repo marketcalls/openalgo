@@ -57,6 +57,8 @@ NAMED_BY_PROMPT: frozenset[str] = frozenset(
         "plot_open_interest",
         "plot_gamma_exposure",
         "plot_volatility_surface",
+        "draw_trendline",
+        "clear_drawings",
     }
 )
 MAX_DESCRIBED = 8

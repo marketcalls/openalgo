@@ -741,7 +741,7 @@ class TestRoutes:
         )
 
         assert status == 200, body
-        assert queued == [{"trading_enabled": runs}]
+        assert queued == [{"trading_enabled": runs, "surface": "chat"}]
         assert wait_until(lambda: not live_turns.busy(chat, USER))
 
     @pytest.mark.parametrize("trading", ["yes", 1])
@@ -888,6 +888,91 @@ class TestRoutes:
 
         assert status == 200
         assert [item["id"] for item in body["open_requests"]] == [item_id]
+
+
+class TestAPanelChat:
+    """A chat opened beside the chart, stored as the built-in bot's chat opened on trading."""
+
+    @staticmethod
+    def asked_on(chat: int, surface: str, message: str = "Buy SBIN") -> None:
+        notices = agent_routes._run_options_notice(None, [], True, surface=surface)
+        agent_db.add_message(chat, "user", message, notices=notices)
+
+    def test_it_is_stored_as_a_chat_and_listed_on_the_chart(self, turns: Any) -> None:
+        chat = conversation_on("chart")
+        approval(chat)
+
+        row = agent_db.get_conversation(chat, USER)
+        status, body = call(turns, "get", "/inbox")
+
+        assert row is not None
+        assert (row.surface, row.opened_on) == ("chat", agent_db.OPENED_ON_TRADING)
+        assert agent_routes._surface_of_chat(chat, USER) == "chart"
+        assert status == 200
+        assert [item["surface"] for item in body["data"]["rows"]] == ["chart"]
+
+    def test_a_turn_records_the_surface_it_was_asked_on(self, turns: Any) -> None:
+        chat = conversation_on("chart")
+        asking = {"message": "Levels?", "conversation_id": chat, "surface": "chart"}
+
+        turns.client.post(f"{API}/chat/stream", json=asking).get_data()
+
+        assert wait_until(lambda: not live_turns.busy(chat, USER))
+        (said,) = [row for row in agent_db.list_messages(chat) if row["role"] == "user"]
+        options = [n for n in said["notices"] if n["type"] == agent_routes.RUN_OPTIONS_NOTICE]
+        assert [entry.get("surface") for entry in options] == ["chart"]
+
+    @pytest.mark.parametrize("surface", ["chat", "chart"])
+    def test_an_approval_resumes_on_the_surface_its_turn_was_asked_on(
+        self, turns: Any, monkeypatch: pytest.MonkeyPatch, surface: str
+    ) -> None:
+        chat = conversation_on("chart")
+        self.asked_on(chat, surface)
+        item_id = approval(chat)
+        contexts = built_on(monkeypatch)
+
+        status, body = call(turns, "post", f"/inbox/{item_id}/answer", {"decision": "approve"})
+
+        assert status == 200, body
+        assert wait_until(lambda: not live_turns.busy(chat, USER))
+        assert [context.surface for context in contexts] == [surface]
+
+    @pytest.mark.parametrize("surface", ["chat", "chart"])
+    def test_an_answer_runs_on_the_surface_its_question_was_asked_on(
+        self, turns: Any, monkeypatch: pytest.MonkeyPatch, surface: str
+    ) -> None:
+        chat = conversation_on("chart")
+        self.asked_on(chat, surface, "Sell a straddle")
+        item_id = agent_db.open_inbox_item(
+            USER,
+            None,
+            chat,
+            agent_db.NewInboxItem(
+                kind="question", origin="chat", subject="Straddle", text="Which expiry?"
+            ),
+        )
+        contexts = built_on(monkeypatch)
+
+        status, body = call(turns, "post", f"/inbox/{item_id}/answer", {"text": "A: Weekly"})
+
+        assert status == 200, body
+        assert wait_until(lambda: not live_turns.busy(chat, USER))
+        assert [context.surface for context in contexts] == [surface]
+
+    def test_a_question_queued_on_the_agent_page_runs_on_the_chat(
+        self, turns: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        chat = conversation_on("chart")
+        contexts = built_on(monkeypatch)
+
+        status, body = call(
+            turns, "post", f"/conversations/{chat}/queue", {"message": "And BANKNIFTY?"}
+        )
+
+        assert status in (200, 201), body
+        assert body["started"] is True
+        assert wait_until(lambda: not live_turns.busy(chat, USER))
+        assert [context.surface for context in contexts] == ["chat"]
 
 
 @pytest.mark.usefixtures("store")

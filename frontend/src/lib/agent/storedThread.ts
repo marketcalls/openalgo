@@ -14,8 +14,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useEffectEvent, useRef } from 'react'
 import { agentQueryKeys, type ConversationDetail, getConversation, getInbox } from '@/api/agent'
-import { hydrateMessages } from './hydrate'
-import type { AgentMessage, UseAgentStreamResult } from './useAgentStream'
+import type { AgentMessage } from './useAgentStream'
 
 /** The address that opens a conversation of the Trading page's panel. */
 export const PANEL_CHAT_PARAM = 'agent_chat'
@@ -36,16 +35,6 @@ export function showsWaiting(messages: readonly AgentMessage[]): boolean {
   if (messages.some((message) => message.pending !== null)) return true
   const last = messages[messages.length - 1]
   return last?.role === 'assistant' && last.questions.length > 0
-}
-
-/** Put a stored conversation in a `useAgentStream` thread, following its turn if one runs. */
-export function showStored(
-  stream: Pick<UseAgentStreamResult, 'setConversation' | 'rejoin'>,
-  id: number,
-  detail: ConversationDetail
-): void {
-  stream.setConversation(id, hydrateMessages(detail.messages, detail.openRequests))
-  if (detail.conversation.running) void stream.rejoin()
 }
 
 export interface AnsweredElsewhereOptions {
@@ -97,26 +86,4 @@ export function useAnsweredElsewhere({
     if (before.id !== conversationId) return
     if ([...before.open].some((id) => !open.has(id))) settledElsewhere(conversationId)
   }, [rows, conversationId])
-}
-
-/**
- * Open the stored conversation `id` once, as an address asked for it; `opened`
- * is told when it is on screen or could not be read, with the reason.
- */
-export function useOpenStored(
-  id: number | null,
-  reopen: (id: number, detail: ConversationDetail) => void,
-  opened: (failure: string | null) => void
-): void {
-  const open = useEffectEvent((wanted: number) => {
-    void getConversation(wanted)
-      .then((detail) => {
-        reopen(wanted, detail)
-        opened(null)
-      })
-      .catch(() => opened('Could not open that conversation. It may have been deleted.'))
-  })
-  useEffect(() => {
-    if (id !== null) open(id)
-  }, [id])
 }

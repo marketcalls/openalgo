@@ -76,8 +76,14 @@ a conversation is created. `GET /api/conversations` takes `opened_on=trading`
 for the panel's list.
 An Inbox item of such a chat says it is answered on the chart
 (`agent_db.answered_on`), so the Inbox's link opens it in the panel, which
-takes it as `openConversation`. An approval or an answer given in the Inbox
-resumes its run on the chart surface, with the chart toolkit it was asked with.
+takes it as `openConversation`. A turn records the surface it was asked on
+beside its run options on the user row, and an approval or an answer given in
+the Inbox resumes its run on that surface: a pause asked in the panel resumes
+with the chart toolkit, and one asked when the chat was continued on the Agent
+page resumes as a chat. A row written before the surface was recorded falls
+back to where the chat is answered. A question queued on the Agent page runs
+as a chat. A chart turn in a chat opened on the Agent page is refused (400),
+and the panel does not open one.
 A routine never reports into such a chat: its "report to" refuses it, and a
 report meant for it goes to the bot's main chat. The Inbox, the resume and both
 report rules read the place from one helper, `agent_db.answered_surface`, and

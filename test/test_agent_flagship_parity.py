@@ -823,6 +823,7 @@ def test_every_model_computes_an_indicator_on_the_near_month(
     ("tool", "arguments", "group"),
     [
         ("draw_levels", {"count": 3}, "levels"),
+        ("draw_trendline", {"side": "auto"}, "trendline"),
         ("draw_zone", {"kind": "demand"}, "zone"),
         ("find_patterns", {}, "patterns"),
         ("clear_drawings", {}, None),

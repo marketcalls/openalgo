@@ -79,11 +79,12 @@ class TestListing:
 
         assert offered()[ASK_TOOL].stop_after_tool_call is True
 
-    def test_every_tool_the_chat_prompt_names_is_listed_whole(self, monkeypatch):
-        directed = offered(trading=True)
-        every = whole(monkeypatch, trading=True)
+    @pytest.mark.parametrize("surface", ["chat", "chart"])
+    def test_every_tool_the_prompt_names_is_listed_whole(self, monkeypatch, surface):
+        directed = offered(surface, trading=True)
+        every = whole(monkeypatch, surface, trading=True)
         text = "\n".join(
-            prompts.build_system_prompt(surface="chat", trading_enabled=t, analyzer_mode=a)
+            prompts.build_system_prompt(surface=surface, trading_enabled=t, analyzer_mode=a)
             for t, a in itertools.product((False, True), repeat=2)
         )
 
@@ -103,15 +104,12 @@ class TestListing:
         refused = call(directed, "place_order")
         assert refused.is_error and "no tool named place_order" in refused.text
 
-    def test_the_chart_surface_lists_its_first_chart_tools_whole_behind_the_directory(
-        self, monkeypatch
-    ):
+    def test_the_chart_surface_lists_its_chart_tools_whole_behind_the_directory(self):
         chart = offered("chart")
-        later = {"draw_trendline", "clear_drawings"}
+        drawing = {"read_chart", "draw_levels", "draw_zone", "draw_trendline", "clear_drawings"}
 
         assert tool_directory.CALL_TOOL in chart
-        assert {"read_chart", "analyse_chart", "draw_levels", "draw_zone"} <= set(chart)
-        assert later <= set(whole(monkeypatch, "chart")) - set(chart)
+        assert drawing <= set(chart)
 
     def test_the_voice_surface_keeps_every_tool_listed(self, monkeypatch):
         assert set(offered("voice")) == set(whole(monkeypatch, "voice"))

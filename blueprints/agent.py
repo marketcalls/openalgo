@@ -268,6 +268,10 @@ TRADING_PANEL_BOT = (
     "The agent panel on the trading page is the OpenAlgo bot. Open this chat on the Agent "
     "page to ask its own bot."
 )
+NOT_A_PANEL_CHAT = (
+    "This chat was opened on the Agent page. Continue it there; the agent panel on the "
+    "trading page continues only the chats opened beside the chart."
+)
 REQUEST_NOT_FOUND = "Request not found"
 
 #: Sidecar entry the stream route writes on the user's own message so the resume
@@ -4524,7 +4528,7 @@ def _answer_approval(username: str, item: dict, approve: bool, note: str | None)
         "run_id": item["run_id"],
         "session_id": card.get("session_id"),
         "conversation_id": item["conversation_id"],
-        "surface": _surface_of_chat(item["conversation_id"], username),
+        "surface": _asked_surface(item["conversation_id"], username),
         "decisions": [
             {
                 "id": requirement.get("tool_call_id") or requirement.get("id"),
@@ -4553,12 +4557,25 @@ def _answer_approval(username: str, item: dict, approve: bool, note: str | None)
 
 
 def _surface_of_chat(conversation_id: Any, username: str) -> str:
-    """The surface a stored conversation is answered on, which its next turn runs on too."""
+    """The surface a stored conversation is answered on."""
     try:
         row = agent_db.get_conversation(int(conversation_id), username)
     except (TypeError, ValueError):
         return "chat"
     return "chat" if row is None else agent_db.answered_surface(row)
+
+
+def _asked_surface(conversation_id: Any, username: str) -> str:
+    """The surface the conversation's last turn was asked on, which its run resumes on.
+
+    A row written before turns recorded their surface falls back to where the
+    conversation is answered.
+    """
+    try:
+        last_user = _last_user_row(int(conversation_id))
+    except (TypeError, ValueError):
+        last_user = {}
+    return _run_options_of(last_user).surface or _surface_of_chat(conversation_id, username)
 
 
 def _answer_question(username: str, item: dict, text: str, trading: bool):
@@ -4568,7 +4585,10 @@ def _answer_question(username: str, item: dict, text: str, trading: bool):
     if not inbox.claim_question(item):
         return _error(inbox.NOT_OPEN, 409, {"kind": "input"})
     queued, queue_error = agent_db.queue_message(
-        conversation_id, username, text, {"trading_enabled": trading}
+        conversation_id,
+        username,
+        text,
+        {"trading_enabled": trading, "surface": _asked_surface(conversation_id, username)},
     )
     if queued is None:
         inbox.release(int(item["id"]))
@@ -4777,7 +4797,10 @@ def conversation_queue(conversation_id: int):
     effort, effort_error = _reasoning_effort_of(body)
     if effort_error:
         return _error(effort_error, 400)
-    options: dict[str, Any] = {"trading_enabled": bool(body.get("trading_enabled"))}
+    options: dict[str, Any] = {
+        "trading_enabled": bool(body.get("trading_enabled")),
+        "surface": tools_module.SURFACE_CHAT,
+    }
     if body.get("web_search") is False:
         options["web_search"] = False
     if effort is not None:
@@ -5706,11 +5729,16 @@ def _drain_queue(conversation_id: int, username: str) -> bool:
     item = agent_db.take_queued(conversation_id)
     if item is None:
         return False
+    queued_on = item["options"].get("surface")
     body = {
         **item["options"],
         "message": item["content"],
         "conversation_id": conversation_id,
-        "surface": _surface_of_chat(conversation_id, username),
+        "surface": (
+            queued_on
+            if queued_on in tools_module.CHAT_SURFACES
+            else _surface_of_chat(conversation_id, username)
+        ),
     }
 
     def start(ticket: stream_registry.StreamTicket):
@@ -6351,6 +6379,7 @@ def _run_options_notice(
     *,
     paper: bool = False,
     search_words: str = "",
+    surface: str | None = None,
 ) -> list[dict[str, Any]] | None:
     """Store what a turn was built with, beside the message that opened it.
 
@@ -6381,6 +6410,8 @@ def _run_options_notice(
         files: Attachment metadata, if the turn carried any.
         paper: Whether this turn's orders go to the sandbox.
         search_words: The trader's words a server-opened turn searches with.
+        surface: The surface the turn was asked on, which a run resumed from
+            the Inbox runs on again.
 
     Returns:
         The notices list, or None when the turn carried nothing worth
@@ -6399,6 +6430,8 @@ def _run_options_notice(
         entry["paper"] = True
     if search_words:
         entry["search_words"] = search_words
+    if surface:
+        entry["surface"] = surface
 
     notices: list[dict[str, Any]] = [entry] if len(entry) > 1 else []
     if files:
@@ -6415,6 +6448,7 @@ class _RunOptions:
     web_search: bool = True
     paper: bool = False
     search_words: str = ""
+    surface: str | None = None
 
 
 def _run_options_of(row: dict[str, Any]) -> _RunOptions:
@@ -6452,12 +6486,14 @@ def _run_options_of(row: dict[str, Any]) -> _RunOptions:
             else []
         )
         words = entry.get("search_words")
+        asked_on = entry.get("surface")
         return _RunOptions(
             effort or None,
             tuple(lines),
             entry.get("web_search") is not False,
             entry.get("paper") is True,
             words[: routines.SEARCH_WORDS_CHARS] if isinstance(words, str) else "",
+            asked_on if asked_on in agent_db.SURFACES else None,
         )
     return _RunOptions()
 
@@ -6745,6 +6781,7 @@ def _start_chat_turn(
                     agent_attachments.stored_metadata(files),
                     paper=context.paper,
                     search_words=search_words if origin is not None else "",
+                    surface=surface,
                 ),
             ),
         )
@@ -7069,6 +7106,12 @@ def _turn_bot(username: str, body: dict, surface: str):
         bot = named
     if surface == tools_module.SURFACE_CHART and bot.id is not None:
         return None, _error(TRADING_PANEL_BOT, 400)
+    if (
+        surface == tools_module.SURFACE_CHART
+        and conversation is not None
+        and conversation.get("opened_on") != agent_db.OPENED_ON_TRADING
+    ):
+        return None, _error(NOT_A_PANEL_CHAT, 400)
     if bot.archived:
         return None, _archived(bot)
     if surface not in tools_module.CHAT_SURFACES:
@@ -7407,7 +7450,11 @@ def _signed_out_backup(
                 ask.message,
                 origin=ask.origin,
                 notices=_run_options_notice(
-                    ask.effort, [], ask.web_search, agent_attachments.stored_metadata(ask.files)
+                    ask.effort,
+                    [],
+                    ask.web_search,
+                    agent_attachments.stored_metadata(ask.files),
+                    surface=ask.surface,
                 ),
             ),
         )
@@ -7570,7 +7617,11 @@ def _engine_chat_turn(
             ask.message,
             origin=ask.origin,
             notices=_run_options_notice(
-                ask.effort, [], True, agent_attachments.stored_metadata(ask.files)
+                ask.effort,
+                [],
+                True,
+                agent_attachments.stored_metadata(ask.files),
+                surface=ask.surface,
             ),
         )
         if stored_user is None:

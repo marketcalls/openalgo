@@ -71,6 +71,7 @@ import { hydrateMessages } from '@/lib/agent/hydrate'
 import { INBOX_PATH, inboxLabel, useInbox } from '@/lib/agent/inbox'
 import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
 import { formatRelative } from '@/lib/agent/relativeTime'
+import { useReportChannels } from '@/lib/agent/routines'
 import { useAnsweredElsewhere } from '@/lib/agent/storedThread'
 import type { AgentChartCommand } from '@/lib/agent/stream'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
@@ -119,6 +120,7 @@ const RECENT_CHATS: ListConversationsParams = {
 }
 
 const OPEN_FAILED = 'Could not open that conversation. It may have been deleted.'
+const NOT_A_PANEL_CHAT = 'That chat was opened on the Agent page. Continue it there.'
 
 /** The chat open in the panel, so closing and reopening the panel comes back to it. */
 const OPEN_CHAT_KEY = 'oa-trading-agent-chat'
@@ -475,6 +477,7 @@ export function AgentPanel({
   const pin = conversationPin(threadEngine, conversationId !== null && messages.length > 0)
   const checkBacks = useCheckBacks(conversationId)
   const watches = useWatches(conversationId)
+  const reportChannels = useReportChannels()
 
   /** The web-search switch as the last sent turn had it, for an answer picked on a card. */
   const lastWebSearch = useRef(true)
@@ -554,6 +557,11 @@ export function AgentPanel({
       return getConversation(id)
         .then((detail) => {
           if (openToken.current !== token) return
+          if (detail.conversation.opened_on !== 'trading') {
+            writeOpenChat(null)
+            if (!quiet) setOpenError(NOT_A_PANEL_CHAT)
+            return
+          }
           showChat(id, detail)
         })
         .catch(() => {
@@ -655,12 +663,16 @@ export function AgentPanel({
               error={checkBacks.error}
               botName={botName}
               onCancel={checkBacks.cancel}
+              channels={reportChannels.channels}
+              onSendTo={checkBacks.sendTo}
             />
             <Watches
               items={watches.items}
               error={watches.error}
               botName={botName}
               onCancel={watches.cancel}
+              channels={reportChannels.channels}
+              onSendTo={watches.sendTo}
             />
             {/* Withheld while a turn runs: a chip appearing under a streaming
                 answer would move the composer mid-read. */}

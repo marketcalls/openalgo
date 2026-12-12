@@ -1217,9 +1217,10 @@ surface the tools outside a core are reached by name
 - *Listed whole.* `bridge_tools.ALWAYS_LOADED` (quotes, `show_instrument`,
   `search_symbols`, history, one indicator, positions, holdings, funds, the
   order book, `place_order`, `read_sdk_guide`), `NAMED_BY_PROMPT` (every tool
-  the chat prompt names: `render_ui`, the indicator, scan, stream and plot
-  tools, the MCP and skill tools, web search, fetch and research; a test fails when the
-  prompt names one that is not listed) and every tool that asks the trader
+  the chat or chart prompt names: `render_ui`, the indicator, scan, stream and plot
+  tools, the MCP and skill tools, web search, fetch and research, `draw_trendline`
+  and `clear_drawings`; a test fails when either prompt names one that is not
+  listed) and every tool that asks the trader
   before it runs. A gated tool is never behind the directory, so `call_tool`
   never needs an approval. A tool behind the directory costs a model request
   to look up, so a tool the prompt points the model at stays listed.

@@ -386,6 +386,21 @@ def test_the_panel_asks_in_no_chat_of_another_bot(client: Any) -> None:
     assert response.get_json()["message"].startswith("The agent panel on the trading page is")
 
 
+def test_the_panel_continues_no_chat_opened_on_the_agent_page(client: Any) -> None:
+    from database import agent_db
+
+    chat, _failure = agent_db.create_conversation(USER, title="t")
+    assert chat is not None
+
+    response = client.post(
+        f"{API}/chat/stream",
+        json={"message": "hi", "surface": "chart", "conversation_id": chat["id"]},
+    )
+
+    assert response.status_code == 400
+    assert response.get_json()["message"].startswith("This chat was opened on the Agent page")
+
+
 def test_an_unknown_place_is_refused(client: Any) -> None:
     response = client.get(f"{API}/conversations?opened_on=somewhere")
 

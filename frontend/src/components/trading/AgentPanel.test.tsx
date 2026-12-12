@@ -12,7 +12,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ChatMessage, ConversationDetail, InboxItem, InboxView } from '@/api/agent'
+import type { ChatMessage, CheckBack, ConversationDetail, InboxItem, InboxView } from '@/api/agent'
 import type { EngineSnapshot } from '@/api/agentEngines'
 import type { ChartContext } from '@/lib/trading/chartContract'
 import { claudeSnapshot, listing } from '@/test/engineFixtures'
@@ -62,6 +62,8 @@ let engines: EngineSnapshot[] = []
 /** A panel conversation the server has stored, when a test sets one, and what waits on the trader. */
 let stored: ConversationDetail | null = null
 let inboxView: InboxView = { rows: [], count: 0 }
+/** The check-backs every conversation lists; empty unless a test sets them. */
+let checkBacks: CheckBack[] = []
 
 /** A conversation id the server no longer has. */
 const GONE = 99
@@ -95,7 +97,8 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     return levelsChat(id)
   },
   getInbox: async () => inboxView,
-  listCheckBacks: async () => [],
+  listCheckBacks: async () => checkBacks,
+  listReportChannels: async () => ['telegram'],
   listWatches: async () => [],
 }))
 
@@ -201,6 +204,7 @@ beforeEach(() => {
   engines = []
   stored = null
   inboxView = { rows: [], count: 0 }
+  checkBacks = []
   localStorage.clear()
   sessionStorage.clear()
 })
@@ -795,5 +799,55 @@ describe("AgentPanel and the Inbox's items", () => {
 
     expect(await screen.findByText(/Could not open that conversation/)).toBeInTheDocument()
     expect(opened).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers Also send to on a check-back, as the Agent page does', async () => {
+    checkBacks = [
+      {
+        id: 5,
+        conversation_id: 41,
+        note: 'Has NIFTY held 24000?',
+        due_at: '2026-12-11T10:00:00+00:00',
+        status: 'pending',
+        outcome: null,
+        created_at: '2026-12-11T09:30:00+00:00',
+        send_to: [],
+        sent: null,
+      },
+    ]
+    stored = panelConversation([row(1, 'user', 'Check NIFTY at ten')], [])
+
+    wrap(
+      <AgentPanel
+        getChartContext={() => context()}
+        onChartCommand={vi.fn()}
+        openConversation={41}
+        onOpened={vi.fn()}
+      />
+    )
+
+    expect(
+      await screen.findByRole('button', { name: 'Also send to: Has NIFTY held 24000?' })
+    ).toBeInTheDocument()
+  })
+
+  it('leaves a chat opened on the Agent page there', async () => {
+    stored = {
+      conversation: { id: 41, surface: 'chat', opened_on: null, running: false },
+      messages: [row(1, 'user', 'Buy one SBIN')],
+      openRequests: [],
+    } as unknown as ConversationDetail
+
+    wrap(
+      <AgentPanel
+        getChartContext={() => context()}
+        onChartCommand={vi.fn()}
+        openConversation={41}
+        onOpened={vi.fn()}
+      />
+    )
+
+    expect(await screen.findByText(/opened on the Agent page/)).toBeInTheDocument()
+    expect(screen.queryByText('Buy one SBIN')).not.toBeInTheDocument()
   })
 })
