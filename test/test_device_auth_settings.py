@@ -22,7 +22,7 @@ import utils.session as session_utils
 from database import device_auth_db as db
 from database.engine_factory import create_db_engine
 from services import device_auth_service as svc
-from test.test_device_auth_db import bind_device_db, store_device_settings
+from test_device_auth_db import bind_device_db, store_device_settings
 from utils import device_auth, jsonl_audit
 from utils.device_auth import audit, client_ip, revocation_bus, startup
 from utils.device_auth import settings as device_settings
