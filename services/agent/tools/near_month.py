@@ -149,15 +149,18 @@ def _trading(name: str, upcoming: list[dict[str, Any]], now: datetime) -> NearMo
     for future in upcoming:
         symbol, exchange = str(future["symbol"]), str(future["exchange"])
         due = future["expiry_date"] == today
-        if due and _closed(symbol, exchange, now):
+        if due and _close_has_passed(symbol, exchange, now):
             continue
         return NearMonth(name, symbol, exchange, str(future["expiry"]), due)
     return None
 
 
-def _closed(symbol: str, exchange: str, now: datetime) -> bool:
+def _close_has_passed(symbol: str, exchange: str, now: datetime) -> bool:
+    """Whether the contract's session today is known to have ended. The market
+    calendar answers None for a failed read as for a closed day, so None is not
+    taken as a close: the contract stays the near month, flagged as expiring."""
     window = contract_session_window(symbol, exchange, now.date())
-    return window is None or now.timestamp() * 1000 > window["end_ms"]
+    return window is not None and now.timestamp() * 1000 > window["end_ms"]
 
 
 def _near_matches(name: str, exchange: str, api_key: str) -> list[str]:

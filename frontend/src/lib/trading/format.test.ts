@@ -77,6 +77,14 @@ describe('fmtShownPrice', () => {
     expect(shownDecimals(undefined, -0.000123)).toBe(7)
   })
 
+  it('gives a crypto price of one or more the decimals it is written with, at least two', () => {
+    expect(fmtShownPrice(2.1234, undefined, 2.1234)).toBe('2.1234')
+    expect(fmtShownPrice(2.1235, quoteTick('CRYPTO'), 2.1234)).toBe('2.1235')
+    expect(fmtShownPrice(98765.4321, undefined, 98765.4321)).toBe('98,765.4321')
+    expect(fmtShownPrice(61234, undefined, 61234)).toBe('61,234.00')
+    expect(shownDecimals(undefined, 1.23456789123)).toBe(8)
+  })
+
   it('writes every price of one instrument with the decimals of its reference', () => {
     expect(fmtShownPrice(0.00002, undefined, 0.00001234)).toBe('0.00002000')
     expect(fmtShownPrice(2, undefined, 0.00001234)).toBe('2.00000000')

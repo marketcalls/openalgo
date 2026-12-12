@@ -158,6 +158,59 @@ class TestAnAnswerDrawsAtMostFourCharts:
         assert not drew("candles")
 
 
+class TestAnEngineTurnDrawsAtMostFourCharts:
+    """Claude Code and Codex run the tools through a bridge session, whose sink is
+    shared by its workers; it counts the turn's charts as a chat turn's sink does."""
+
+    def test_six_history_calls_draw_four_and_name_the_two_left_out(self, broker):
+        from services.agent.engines import bridge_host
+
+        context = ToolContext(api_key="k", conversation_id=7, surface=SURFACE_CHAT, user_id="alice")
+        context = replace(context, extras={snapshot_cards.KEY: snapshot_cards.SnapshotCards()})
+        bridge_host.stop()
+        session = bridge_host.open_session(context)
+        said: list[str] = []
+        charts: list[Viz] = []
+        try:
+            for seq, symbol in enumerate(SYMBOLS, start=1):
+                arguments = {"symbol": symbol, "exchange": "NSE", "interval": "15m"}
+                outcome = session.run_call(bridge_host.BridgeCall(seq, "get_history", arguments))
+                assert not outcome.is_error, outcome.text
+                said.append(outcome.text)
+                frames = session.take_frames("get_history", arguments)
+                charts.extend(frame for frame in frames if isinstance(frame, Viz))
+        finally:
+            session.close()
+            bridge_host.stop()
+
+        assert [chart.spec["symbol"] for chart in charts] == list(SYMBOLS[:4])
+        for symbol, text in zip(SYMBOLS[4:], said[4:], strict=True):
+            assert _left_out(symbol) in text
+            assert snapshot_cards.CHART_SHOWN not in text
+
+    def test_workers_racing_for_the_last_chart_draw_exactly_four(self):
+        import threading
+
+        from services.agent.engines.bridge_host import _SharedSink
+
+        sink = _SharedSink()
+        start = threading.Barrier(8)
+        drawn: list[bool] = []
+
+        def draw() -> None:
+            start.wait()
+            drawn.append(viz_sink.emit(sink, tool="t", kind="candles", spec={}))
+
+        workers = [threading.Thread(target=draw) for _ in range(8)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join()
+
+        assert drawn.count(True) == viz_sink.MAX_TURN_CHARTS
+        assert sink.charts == viz_sink.MAX_TURN_CHARTS
+
+
 class TestTheStoredTurnKeepsWhatTheTurnDrew:
     def test_the_stored_cap_is_the_live_cap(self):
         from blueprints.agent import MAX_STORED_VIZ

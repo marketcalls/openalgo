@@ -166,6 +166,14 @@ describe('exports', () => {
     expect(inertCell('Reliance')).toBe('Reliance')
   })
 
+  it('opens a formula behind leading spaces, tabs or line breaks as text too', () => {
+    for (const cell of [' =1', '\t=1', '\r=1', '\n@SUM(A1)', '  -2+3+cmd', ' +A1']) {
+      expect(inertCell(cell)).toBe(`'${cell}`)
+    }
+    expect(inertCell(' -0.40%')).toBe(' -0.40%')
+    expect(inertCell('\t+1,240.50')).toBe('\t+1,240.50')
+  })
+
   it('writes tab-separated text for pasting into a spreadsheet', () => {
     expect(tableTsv({ ...model, kinds: [...model.kinds] }).split('\r\n')[2]).toBe(
       'Bharti "Airtel"\t₹ 9,12,000 Cr\tline break'

@@ -318,6 +318,7 @@ class TestABareUnderlyingIsItsNearMonth:
         assert card.title == "CRUDEOIL, near month: CRUDEOIL18DEC26FUT MCX 15m"
         assert card.spec["symbol"] == "CRUDEOIL18DEC26FUT"
         assert card.spec["resolved"] == [CRUDEOIL_NEAR]
+        assert card.spec["tick_size"] == 0.05
         assert "not a spot price" in said
 
 
@@ -340,6 +341,28 @@ class TestTheNearMonthRolls:
         assert card.title == "CRUDEOIL, near month: CRUDEOIL18DEC26FUT (expires today)"
         assert card.spec["resolved"] == [{**CRUDEOIL_NEAR, "expires_today": True}]
         assert f"{CRUDEOIL_LINE} It expires today." in said
+
+    def test_a_calendar_that_cannot_be_read_keeps_the_expiring_contract_and_flags_it(
+        self, broker, monkeypatch
+    ):
+        from database import market_calendar_db
+        from services import contract_session
+
+        def locked(*_args: Any, **_kwargs: Any) -> None:
+            raise OperationalError("SELECT", {}, Exception("database is locked"))
+
+        monkeypatch.setattr(market_calendar_db, "get_special_session", locked)
+        monkeypatch.setattr(
+            contract_session,
+            "get_effective_session_window",
+            market_calendar_db.get_effective_session_window,
+        )
+        _at(monkeypatch, datetime(2026, 12, 18, 14, 0))
+
+        spec = _quoted(broker, "CRUDEOIL")
+
+        assert spec["args"]["symbol"] == "CRUDEOIL18DEC26FUT"
+        assert spec["resolved"][0]["expires_today"] is True
 
     def test_after_the_close_on_expiry_day_the_next_contract_is_read(self, broker, monkeypatch):
         _at(monkeypatch, datetime(2026, 12, 18, 23, 58))

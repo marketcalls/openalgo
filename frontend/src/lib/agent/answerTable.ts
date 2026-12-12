@@ -121,13 +121,15 @@ export function readTable(table: TableNode): AnswerTableModel {
 
 /**
  * A cell a spreadsheet would run as a formula (`=`, `@`, or a `+` or `-` that
- * does not start a figure), led by an apostrophe so it opens as text. Security:
- * answers carry text from web pages, so an exported cell must never execute.
- * A figure such as -0.40% or +1,240.50 is kept as written.
+ * does not start a figure, after any leading spaces, tabs or line breaks), led
+ * by an apostrophe so it opens as text. Security: answers carry text from web
+ * pages, so an exported cell must never execute. A figure such as -0.40% or
+ * +1,240.50 is kept as written.
  */
 export function inertCell(cell: string): string {
-  if (/^[=@]/.test(cell)) return `'${cell}`
-  if (/^[+-]/.test(cell) && parseFigure(cell) === null && !isBlank(cell)) return `'${cell}`
+  const start = cell.trimStart()
+  if (/^[=@]/.test(start)) return `'${cell}`
+  if (/^[+-]/.test(start) && parseFigure(start) === null && !isBlank(start)) return `'${cell}`
   return cell
 }
 

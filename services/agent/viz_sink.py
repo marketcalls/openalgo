@@ -157,6 +157,14 @@ class VizSink(list[VizEntry]):
         super().__init__()
         self.charts = 0
 
+    def claim_chart(self) -> bool:
+        """Count one more chart for the turn, or refuse it once the turn drew
+        :data:`MAX_TURN_CHARTS`."""
+        if self.charts >= MAX_TURN_CHARTS:
+            return False
+        self.charts += 1
+        return True
+
 
 def new_sink() -> list[VizEntry]:
     """Create an empty sink for one run.
@@ -278,14 +286,11 @@ def emit_frame(sink: list[VizEntry] | None, *, tool: str, frame: Frame) -> bool:
     if sink is None:
         logger.warning("Agent viz tool %s produced a rendering but the run carries no sink", tool)
         return False
-    chart = _is_chart(frame)
-    if chart and not chart_room(sink):
+    if _is_chart(frame) and isinstance(sink, VizSink) and not sink.claim_chart():
         logger.info(
             "Agent turn drew %d charts already; left out one from %s", MAX_TURN_CHARTS, tool
         )
         return False
-    if chart and isinstance(sink, VizSink):
-        sink.charts += 1
 
     while len(sink) >= MAX_SINK_ENTRIES:
         dropped = sink.pop(0)

@@ -197,9 +197,11 @@ chart footer names it ("Coloured against the previous close 24,020.50" or
 The price axis, the last-price tag and the footer print prices the same way:
 Indian grouping with the instrument's decimals, at least two (24,191.00), and
 four on the currency segments CDS and BCD (83.2525, and 0.1475 on an option).
-On an exchange with no fixed tick (CRYPTO) a price under one keeps four
-significant digits of the chart's reference price, at most eight decimals
-(0.00001234). `fmtShownPrice` and `quoteTick` in `lib/trading/format.ts` are
+The chart spec carries the master contract's `tick_size`
+(`candles_card.master_tick`), which wins over the exchange's. With no tick
+(CRYPTO without one in the master) the reference price gives the decimals it
+is written with, at least two (2.1234), and a price under one keeps at least
+four significant digits, at most eight decimals (0.00001234). `fmtShownPrice` and `quoteTick` in `lib/trading/format.ts` are
 shared with the cards; the terminal's `fmtPrice`, which also snaps orders to a
 tick, is unchanged. `CandleViz` passes the formatter to `createChart` as
 `priceFormatter`. After the fit it widens the
@@ -511,8 +513,13 @@ footer that says when; only the watchlist's trend lines read more, through
   (`option_symbol_service.ist_now`), whatever the machine's zone. On its
   expiry day a contract stays the near month until its own session closes by
   the market timings (`contract_session_window`, so 15:30 for index
-  derivatives), and the next contract is read after that; option chains keep
-  the expiring contract until it is gone. The frame carries `resolved`
+  derivatives), and the next contract is read once that close is known to
+  have passed. The calendar answers None for a failed read as for a closed
+  day, so a window it cannot give keeps the expiring contract, flagged. A
+  contract that stops before its exchange (CDS futures on expiry day, some
+  MCX agri contracts) rolls at the exchange close, since the master holds no
+  per-contract last trading time; its card says "expires today" meanwhile.
+  Option chains keep the expiring contract until it is gone. The frame carries `resolved`
   (`from`, `symbol`, `exchange`, `expiry`, `expires_today`), the card's
   heading reads "CRUDEOIL, near month: CRUDEOIL19DEC26FUT", with
   " (expires today)" on its last day before the close (a watchlist row "MCX,
@@ -523,7 +530,10 @@ footer that says when; only the watchlist's trend lines read more, through
   says "Master contracts not ready" or that the lookup failed, and how to
   load them, instead of calling the name unknown.
 - **At most four charts a turn.** `viz_sink.MAX_TURN_CHARTS` (4) caps the
-  charts a turn draws live, and the stored turn keeps the same number. A
+  charts a turn draws live, and the stored turn keeps the same number. An
+  engine turn's bridge session is one turn, and its shared sink is a
+  `VizSink` that claims each chart under its lock, so Claude Code and Codex
+  are capped the same way when their calls run on several workers. A
   chart past it is not drawn, and its tool answers "The chart for X is left
   out: an answer shows at most 4 charts." Data tool cards and connector
   sign-in cards are not counted.
@@ -563,7 +573,8 @@ reads the table once from the parsed tree:
   pastes into columns) and a CSV download (UTF-8 with a byte order mark, so
   Excel shows the rupee sign). In both, a cell a spreadsheet would run as a
   formula (starting with `=` or `@`, or with a `+` or `-` that does not start
-  a figure) is led by an apostrophe so it opens as text; -0.40% and +1,240.50
+  a figure, after any leading spaces, tabs or line breaks) is led by an
+  apostrophe so it opens as text; -0.40% and +1,240.50
   are kept as written (`inertCell`).
 
 Links in a cell go through react-markdown's URL filter like any other link,

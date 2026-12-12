@@ -75,8 +75,8 @@ const MAX_BAR_SPACING = 24
 const FIRST_LABEL_ROOM_PX = 28
 
 /** A price on this chart's axis, tag and footer: Indian grouping, the instrument's decimals. */
-function chartPrice(exchange: string | null, price: number, reference: number): string {
-  return fmtShownPrice(price, quoteTick(exchange), reference || price)
+function chartPrice(spec: CandleChartSpec, price: number, reference: number): string {
+  return fmtShownPrice(price, spec.tick ?? quoteTick(spec.exchange), reference || price)
 }
 
 // ---------------------------------------------------------------------------
@@ -102,6 +102,8 @@ interface CandleChartSpec {
   overlays: CandleOverlay[]
   symbol: string | null
   exchange: string | null
+  /** The master contract's tick, when the spec carries one. */
+  tick: number | undefined
   interval: string | null
   timezone: string | null
   startDate: string | null
@@ -166,6 +168,7 @@ function parseCandleSpec(value: unknown): CandleParse {
   }
   const given = asNumber(root.reference_close)
   const reference = given !== null && given > 0 ? given : bars[0].close
+  const tick = asNumber(root.tick_size)
   return {
     ok: true,
     spec: {
@@ -174,6 +177,7 @@ function parseCandleSpec(value: unknown): CandleParse {
       overlays: parseOverlays(root.indicators),
       symbol: asText(root.symbol),
       exchange: asText(root.exchange),
+      tick: tick !== null && tick > 0 ? tick : undefined,
       interval: asText(root.interval),
       timezone: asText(root.timezone),
       startDate: asText(root.start_date),
@@ -208,7 +212,7 @@ function changeLabel(percent: number): string {
 /** How the chart is coloured, in the footer's words: by return for a line, bar by bar otherwise. */
 function colourLabel(spec: CandleChartSpec, series: string): string {
   if (!returnStyle(series, 'up', spec.reference, false)) return 'Coloured bar by bar'
-  const price = chartPrice(spec.exchange, spec.reference, spec.reference)
+  const price = chartPrice(spec, spec.reference, spec.reference)
   return spec.referenceSource === 'previous_close'
     ? `Coloured against the previous close ${price}`
     : `Coloured against the first close ${price}`
@@ -406,8 +410,7 @@ export function CandleViz({
       const created = core.createChart(host, {
         theme: tag ? { ...chartTheme, ...tag } : chartTheme,
         priceAxisWidth: 72,
-        priceFormatter: (value: number) =>
-          chartPrice(chartSpec.exchange, value, chartSpec.reference),
+        priceFormatter: (value: number) => chartPrice(chartSpec, value, chartSpec.reference),
         ariaLabel: label,
         // See the module docstring: the composer owns the keyboard, and a
         // compact card carries no hover rail.

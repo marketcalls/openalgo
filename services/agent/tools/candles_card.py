@@ -10,7 +10,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from services.agent.tools.base import json_safe
+from database.token_db import get_symbol_info
+from services.agent.tools.base import as_number, json_safe
 from services.agent.tools.market import chart_bars
 from services.agent.tools.near_month import NearMonth
 from services.agent.tools.price_reference import DailyReader, reference_close
@@ -61,6 +62,12 @@ class ChartRange:
             "source": self.source,
             "sessions": self.sessions,
         }
+
+
+def master_tick(symbol: str, exchange: str) -> float | None:
+    """The tick the master contract lists for an instrument, or None when it lists none."""
+    tick = as_number(getattr(get_symbol_info(symbol, exchange), "tick_size", None))
+    return tick if tick is not None and tick > 0 else None
 
 
 @dataclass(frozen=True)
@@ -119,6 +126,7 @@ def candles_spec(
         "summary": candles.summary,
         "reference_close": reference,
         "reference_source": reference_source,
+        "tick_size": master_tick(span.symbol, span.exchange),
         "resolved": [near.wire() for near in span.resolved],
     }
     if notices:

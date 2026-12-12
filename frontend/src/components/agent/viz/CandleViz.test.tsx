@@ -145,6 +145,34 @@ describe('CandleViz', () => {
     expect(coin(0.0000125)).toBe('0.00001250')
   })
 
+  it("writes the axis to the master contract's tick, and a crypto price to its own figures", async () => {
+    const ticked = render(
+      <CandleViz
+        spec={{
+          ...SPEC,
+          symbol: 'XRPUSD',
+          exchange: 'CRYPTO',
+          reference_close: 2.12,
+          tick_size: 0.0001,
+        }}
+      />
+    )
+    await waitFor(() => expect(harness.charts).toHaveLength(1))
+    const axis = harness.charts[0].options.priceFormatter as (price: number) => string
+    expect([2.123, 2.1235, 2.124].map(axis)).toEqual(['2.1230', '2.1235', '2.1240'])
+    ticked.unmount()
+    harness.resetCharts()
+
+    render(
+      <CandleViz
+        spec={{ ...SPEC, symbol: 'XRPUSD', exchange: 'CRYPTO', reference_close: 2.1234 }}
+      />
+    )
+    await waitFor(() => expect(harness.charts).toHaveLength(1))
+    const untick = harness.charts[0].options.priceFormatter as (price: number) => string
+    expect(untick(2.1234)).toBe('2.1234')
+  })
+
   it('draws a range whose high equals its low', async () => {
     const flat = {
       ...SPEC,

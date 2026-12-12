@@ -100,20 +100,27 @@ export function quoteTick(exchange: string | null | undefined): number | undefin
 
 const SIGNIFICANT_DIGITS = 4
 
+function writtenDecimals(n: number): number {
+  const [mantissa, exponent] = Math.abs(n).toString().split('e')
+  const fraction = mantissa.split('.')[1]?.length ?? 0
+  return Math.max(0, fraction - Number(exponent ?? 0))
+}
+
 /**
  * Decimals to show a price with, never to snap one. A tick gives its own
  * decimals, at least two, so a 0.0025 tick shows 0.1475 even on a price under
- * one. With no tick a price of one or more takes two, and a smaller one keeps
- * four significant digits (at most eight decimals), so 0.00001234 does not read
- * 0.00.
+ * one. With no tick the reference price gives the decimals it is written with,
+ * at least two, so XRPUSD at 2.1234 does not read 2.12, and a price under one
+ * keeps at least four significant digits, so 0.00001234 does not read 0.00.
+ * Never more than eight.
  */
 export function shownDecimals(tick: number | undefined, reference: number): number {
   const step = Number(tick)
   if (step > 0) return Math.max(2, decimalsOf(step))
   const size = Math.abs(reference)
-  if (!(size > 0) || size >= 1) return 2
-  const leading = Math.floor(Math.log10(size))
-  return Math.min(MAX_DECIMALS, Math.max(2, SIGNIFICANT_DIGITS - 1 - leading))
+  if (!(size > 0) || !Number.isFinite(size)) return 2
+  const significant = size < 1 ? SIGNIFICANT_DIGITS - 1 - Math.floor(Math.log10(size)) : 0
+  return Math.min(MAX_DECIMALS, Math.max(2, significant, writtenDecimals(size)))
 }
 
 /** A price to read, with {@link shownDecimals} and Indian grouping. */
