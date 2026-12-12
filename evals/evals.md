@@ -341,7 +341,7 @@ Cases by bug class:
 | formula | 59 | 1 |
 | option-pricing-input-wrong | 52 | 7 |
 | unit-scale-confusion | 14 | 8 |
-| numeric-edge-unguarded | 10 | 9 |
+| numeric-edge-unguarded | 10 | 8 |
 | pnl-engine-divergent | 6 | 4 |
 | margin-computation-wrong | 2 | 1 |
 | harness | 2 | 0 |
@@ -389,7 +389,7 @@ reason. Known failures, each a product bug reported to be fixed in its own PR:
 | forward-checked-against-underlying (#2230) | `services/option_chain_service.py` | a forward is never checked against the underlying |
 | option-underlying-contract-month (#2255) | `services/option_symbol_service.py` | an MCX option is priced off the soonest future, not its own month |
 | portfolio-drawdown-all-loss, portfolio-drawdown-first-day-loss | `portfolio/analytics.py:150`, `portfolio/compare.py:79` | openstatz `max_drawdown` is handed a price curve it reads as returns, so a loss on every day reads 0 |
-| frontend-indian-format | `frontend/src/lib/trading/format.ts:60` | negative zero prints as -0.00 |
+| frontend-indian-format | `frontend/src/lib/trading/format.ts:65` | negative zero prints as -0.00 |
 | frontend-tick-snap-below-paise | `frontend/src/lib/trading/format.ts:19` | a tick over 1 percent of the price falls back to 0.05 |
 
 Not covered yet: calendar and diagonal templates (no expiry payoff across two

@@ -113,7 +113,7 @@
     },
     {
       "id": "frontend-indian-format",
-      "issue": "no issue yet: frontend/src/lib/trading/format.ts:60 keeps the minus sign of a value that rounds to zero",
+      "issue": "no issue yet: frontend/src/lib/trading/format.ts:65 keeps the minus sign of a value that rounds to zero",
       "reason": "-0.004 at 2 decimals reads -0.00, -0.001 percent reads -0.00%, and -0.4 at 0 decimals reads -0."
     },
     {
@@ -123,7 +123,7 @@
     },
     {
       "id": "frontend-expiry-close-dated",
-      "issue": "#2695 (fix on branch fix/market-timings-dec-2026); frontend/src/lib/strategyMath.ts:1029 parseExpiryDate fixes the close at 15:30 IST",
+      "issue": "#2695; frontend/src/lib/strategyMath.ts:1029 parseExpiryDate fixes the close at 15:30 IST",
       "reason": "One fixed 15:30 close is ten minutes short from 3 Aug to 6 Dec 2026 and fifteen minutes short for stock series from 7 Dec 2026; a stock option at 15:35 on expiry day reads 0 days."
     }
   ]
