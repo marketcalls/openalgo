@@ -1287,17 +1287,19 @@ fix, live in [docs/releases](releases/).
   put (`strike + call - put`). When one of those two prices was stale or
   wrong, every delta, gamma, theta, vega and IV in the response moved with it:
   a CRUDEOIL chain came back with a forward 4% under its own underlying price.
-  The same forward is now also taken at the two strikes either side of the ATM
-  strike. An ATM pair more than 2% away from the median of those is not used,
-  and the median is the forward. With fewer than three of those five strikes
-  priced, the ATM pair is checked against the underlying price instead, and
-  the underlying price is the forward when the two are more than 2% apart.
-- **Not changed:** an ATM pair that agrees is still the forward, to the same
+  A forward within 2% of the underlying price is used as before. One further
+  away is now confirmed by the strikes around it: the same forward is taken at
+  the ATM strike and the two strikes either side, and the ATM pair must sit
+  within 2% of their median. When it does not, the median is the forward. When
+  fewer than three of those five strikes are priced, nothing can confirm the
+  pair and the underlying price is the forward.
+- **Not changed:** an ATM pair that passes is still the forward, to the same
   number as before, so `forward_price` and the Greeks of a healthy chain do
-  not move. An unpriced ATM pair still falls back to the underlying price. The
-  option chain page recomputes the forward from the live ATM quotes in the
-  browser and does not apply this check yet, and neither does the synthetic
-  future the single option Greeks and Gamma Density use.
+  not move, and a far expiry keeps its carry when the strikes around the ATM
+  pair agree on it. An unpriced ATM pair still falls back to the underlying
+  price. The option chain page recomputes the forward from the live ATM
+  quotes in the browser and does not apply this check yet, and neither does
+  the synthetic future the single option Greeks and Gamma Density use.
 
 ### Tools: Indian number and time formats on the options pages
 

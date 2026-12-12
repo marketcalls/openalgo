@@ -79,8 +79,8 @@ logger = get_logger(__name__)
 PARITY_STRIKES_EACH_SIDE = 2
 PAIRS_TO_OUTVOTE_ONE = 3
 # Three months of carry at 7% is 1.75%, and NSE adjusts the strikes for a
-# dividend of 2% or more, so a lone ATM pair further than this from the
-# underlying is a bad quote, not carry.
+# dividend of 2% or more, so an ATM pair further than this from the underlying
+# is a far expiry's carry or a bad quote, and the strikes around it say which.
 FORWARD_AGREEMENT = 0.02
 
 
@@ -253,6 +253,10 @@ def _parity_forward(row: dict[str, Any]) -> float | None:
     return None
 
 
+def _agrees(forward: float, reference: float) -> bool:
+    return abs(forward - reference) <= FORWARD_AGREEMENT * reference
+
+
 def _forward_from_chain(
     chain: list[dict[str, Any]], atm_strike: float, underlying_ltp: float
 ) -> float:
@@ -265,12 +269,13 @@ def _forward_from_chain(
     nothing extra.
 
     Every Greek in the chain is priced off this one number, so the ATM pair is
-    checked before it is used. Its reference is the median of the parity
-    forwards at the ATM strike and the two strikes either side, which one bad
-    pair cannot move. With fewer than three priced pairs nothing can outvote a
-    bad one, and the reference is the underlying LTP. An ATM forward within
-    FORWARD_AGREEMENT of its reference is returned unchanged; otherwise the
-    reference is the forward.
+    checked before it is used. A forward within FORWARD_AGREEMENT of the
+    underlying LTP is returned as it is. One further away needs the strikes
+    around it to confirm it: it must sit within FORWARD_AGREEMENT of the median
+    parity forward of the ATM strike and the two strikes either side, which one
+    bad pair cannot move. When it does not, that median is the forward. With
+    fewer than three priced pairs nothing can outvote a bad one, and the
+    underlying LTP is the forward.
 
     Falls back to the underlying LTP when the ATM legs have no usable quotes.
 
@@ -289,19 +294,27 @@ def _forward_from_chain(
     if atm_forward is None:
         logger.info("ATM legs unpriced; falling back to underlying LTP as the forward")
         return underlying_ltp
-
-    forwards = [forward for row in near_atm if (forward := _parity_forward(row)) is not None]
-    corroborated = len(forwards) >= PAIRS_TO_OUTVOTE_ONE
-    reference = round(median(forwards), 4) if corroborated else underlying_ltp
-    if abs(atm_forward - reference) <= FORWARD_AGREEMENT * reference:
+    if _agrees(atm_forward, underlying_ltp):
         return round(atm_forward, 4)
 
+    forwards = [forward for row in near_atm if (forward := _parity_forward(row)) is not None]
+    if len(forwards) < PAIRS_TO_OUTVOTE_ONE:
+        logger.warning(
+            f"ATM pair at {atm_strike} implies a forward of {atm_forward:.2f}, away from the "
+            f"underlying LTP {underlying_ltp}, and too few strikes around it are priced to "
+            "confirm it; pricing the chain off the underlying LTP"
+        )
+        return underlying_ltp
+
+    around_atm = round(median(forwards), 4)
+    if _agrees(atm_forward, around_atm):
+        return round(atm_forward, 4)
     logger.warning(
-        f"ATM pair at {atm_strike} implies a forward of {atm_forward:.2f}, away from "
-        f"{'the strikes around it' if corroborated else 'the underlying LTP'} at "
-        f"{reference:.2f}; pricing the chain off {reference:.2f}"
+        f"ATM pair at {atm_strike} implies a forward of {atm_forward:.2f}, away from the "
+        f"underlying LTP {underlying_ltp} and from the strikes around it; pricing the chain "
+        f"off their median forward {around_atm:.2f}"
     )
-    return reference
+    return around_atm
 
 
 def _attach_chain_greeks(

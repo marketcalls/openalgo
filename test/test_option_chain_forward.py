@@ -49,7 +49,7 @@ def test_lone_atm_pair_far_from_the_underlying_is_not_used():
     assert _forward_from_chain(chain, 24000.0, 24000.0) == 24000.0
 
 
-def test_two_pairs_cannot_outvote_so_the_underlying_decides():
+def test_two_pairs_cannot_outvote_so_the_underlying_is_the_forward():
     chain = [
         _pair(24000.0, forward=24960.0, put=140.0),
         _pair(24050.0, forward=24030.0, put=180.0),
@@ -93,17 +93,28 @@ def test_one_bad_neighbour_does_not_displace_a_good_atm_pair():
 
 
 def test_strikes_beyond_two_either_side_have_no_vote():
-    """Deep strikes hold stale prices; six of them agreeing on 25200 must not outvote the ATM pair."""
+    """Deep strikes hold stale prices; eight of them siding with a bad ATM pair do not confirm it."""
     strikes = [23700.0 + 50.0 * step for step in range(13)]
     chain = [
-        _unpriced(strike)
-        if 0 < abs(strike - 24000.0) <= 100.0
-        else _pair(strike, forward=25200.0, put=300.0)
+        _pair(strike, forward=24030.0 if abs(strike - 24000.0) <= 100.0 else 24990.0, put=300.0)
         for strike in strikes
     ]
-    chain[6] = _pair(24000.0, forward=24030.0, put=190.0)
+    chain[6] = _pair(24000.0, forward=24990.0, put=190.0)
 
     assert _forward_from_chain(chain, 24000.0, 24000.0) == pytest.approx(24030.0)
+
+
+def test_stale_strikes_around_a_fresh_atm_pair_do_not_displace_it():
+    """A stock gaps up 4%: the ATM pair has traded, the strikes around it still hold yesterday's prices."""
+    chain = [
+        _pair(1000.0, forward=1001.0, put=5.0),
+        _pair(1020.0, forward=1004.0, put=10.0),
+        _pair(1040.0, forward=1041.5, put=24.0),
+        _pair(1060.0, forward=1003.0, put=65.0),
+        _pair(1080.0, forward=1002.0, put=82.0),
+    ]
+
+    assert _forward_from_chain(chain, 1040.0, 1040.0) == pytest.approx(1041.5)
 
 
 def test_unpriced_atm_pair_falls_back_to_the_underlying():
