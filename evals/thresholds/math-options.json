@@ -161,7 +161,7 @@
     },
     {
       "id": "vol-surface",
-      "issue": "#677: services/vol_surface_service.py:238 passes the underlying LTP as the forward for every expiry",
+      "issue": "#677: services/vol_surface_service.py:240 passes the underlying LTP as the forward for every expiry",
       "reason": "Every expiry is priced off spot, so the surface bends between puts and calls and with tenor."
     },
     {
