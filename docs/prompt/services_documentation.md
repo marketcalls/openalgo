@@ -377,7 +377,8 @@ already fetched. It costs no extra broker requests and is not bound by the
 50-symbol cap that `get_multi_option_greeks` enforces, so prefer it over a second
 Greeks call whenever a whole chain is involved. The response also carries
 `expiry_ts`, `server_ts` and `forward_price`; the forward comes from the ATM call
-and put via put-call parity, not from spot.
+and put via put-call parity, not from spot. An ATM pair more than 2% away from
+the median parity forward of the strikes around it is replaced by that median.
 
 ## Payload rules
 

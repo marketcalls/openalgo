@@ -1107,7 +1107,8 @@ for row in chain["chain"]:
 ```
 
 Greeks use Black-76 and are priced off the forward, which the service derives from
-the ATM call and put via put-call parity and reports as `forward_price`. Vega is per
+the ATM call and put via put-call parity, checks against the strikes around them,
+and reports as `forward_price`. Vega is per
 1% change in volatility and theta is per calendar day, matching `optiongreeks`. A leg
 whose Greeks are not computable simply omits the fields.
 
