@@ -132,6 +132,7 @@ SPEC = EngineSpec(
                 "<tool_use_error>Error: No such tool available: {name}. {name} is still listed "
                 "for this conversation</tool_use_error>",
             ),
+            prefix="mcp__{server}__",
             # The client tools of Anthropic's tool schema (bash, computer use,
             # the text editor, memory), which a client may run under these names.
             never=frozenset(

@@ -80,6 +80,55 @@ describe('ToolTimeline', () => {
     expect(screen.queryByText(/Failed/)).toBeNull()
   })
 
+  it("shows a call the engine had no tool by that name for as a grey step that looked up the tool's name", () => {
+    render(
+      <ToolTimeline
+        tools={[
+          {
+            id: 'a',
+            name: 'read_ui_guide',
+            args: { topic: 'openui' },
+            ok: false,
+            misnamed: true,
+            result: 'Nothing ran: Claude Code calls this tool mcp__oa_1a2b3c4d__read_ui_guide.',
+            duration: 0,
+          },
+          { id: 'b', name: 'read_ui_guide', args: { topic: 'openui' }, ok: true },
+        ]}
+      />
+    )
+    const button = screen.getByLabelText("Looked up the tool's name · Nothing ran · Tool details")
+    expect(button).not.toHaveClass('text-destructive')
+    expect(button).toHaveClass('text-muted-foreground')
+    const step = openStep(/Looked up the tool's name/)
+    expect(within(step).getByText('Nothing ran')).not.toHaveClass('text-destructive')
+    expect(within(step).getByText('read_ui_guide')).toBeInTheDocument()
+    expect(
+      within(step).getByText(/calls this tool mcp__oa_1a2b3c4d__read_ui_guide/)
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/Failed/)).toBeNull()
+  })
+
+  it("keeps a refused call red when the engine's refusal was not its exact answer", () => {
+    render(
+      <ToolTimeline
+        tools={[
+          {
+            id: 'a',
+            name: 'read_ui_guide',
+            args: {},
+            ok: false,
+            result:
+              '<tool_use_error>Error: No such tool available: read_ui_guide. done</tool_use_error>',
+          },
+        ]}
+      />
+    )
+    expect(screen.getByLabelText('Read ui guide · Failed · Tool details')).toHaveClass(
+      'text-destructive'
+    )
+  })
+
   it('keeps a wrong call red when the schema had arrived', () => {
     render(<ToolTimeline tools={[{ id: 'a', name: 'get_depth', args: {}, ok: false }]} />)
     expect(screen.getByLabelText('Get depth · Failed · Tool details')).toHaveClass(

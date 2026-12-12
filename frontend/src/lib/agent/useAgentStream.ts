@@ -614,6 +614,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
             started.result = frame.result
             started.duration = frame.duration
             if (frame.loaded) started.loaded = true
+            if (frame.misnamed) started.misnamed = true
           } else {
             draft.tools = [
               ...draft.tools,
@@ -624,6 +625,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
                 result: frame.result,
                 duration: frame.duration,
                 ...(frame.loaded ? { loaded: true } : {}),
+                ...(frame.misnamed ? { misnamed: true } : {}),
               },
             ]
           }

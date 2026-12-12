@@ -20,7 +20,8 @@ from agent_engines_harness import scratch_agent_db
 
 from services.agent import builder, prompts, switches, tool_directory
 from services.agent import tools as agent_tools
-from services.agent.engines import bridge_tools
+from services.agent.engines import bridge_host, bridge_tools
+from services.agent.engines.claude import SPEC as CLAUDE_SPEC
 from services.agent.tools import ToolContext
 
 PROMPT_CEILINGS = {"chat": 18_000, "chart": 19_500, "voice": 18_500}
@@ -99,13 +100,23 @@ def test_the_engine_prompt_stays_under_its_ceiling(surface: str) -> None:
         told = switches_off(surface, every)
         told.pop("trading_enabled")
         variants.append(told)
+    missing = CLAUDE_SPEC.confinement.missing_tools
+    assert missing is not None
+    prefixes = ("", missing.prefix.format(server=bridge_host.bridge_name(1)))
     size = max(
         len(
             prompts.build_engine_system_prompt(
-                surface=surface, read_tools=True, analyzer_mode=analyzer, web=web, **variant
+                surface=surface,
+                read_tools=True,
+                analyzer_mode=analyzer,
+                web=web,
+                tool_prefix=prefix,
+                **variant,
             )
         )
-        for variant, analyzer, web in itertools.product(variants, (False, True), (False, True))
+        for variant, analyzer, web, prefix in itertools.product(
+            variants, (False, True), (False, True), prefixes
+        )
     )
     without_tools = len(prompts.build_engine_system_prompt())
 

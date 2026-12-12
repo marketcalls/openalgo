@@ -5,6 +5,7 @@ import {
   groupToolSteps,
   humanizeToolName,
   isLoadedStep,
+  isMisnamedStep,
   toolStepLabel,
   toolStepName,
 } from './toolStepLabel'
@@ -121,5 +122,14 @@ describe('isLoadedStep', () => {
     expect(isLoadedStep({ ok: false })).toBe(false)
     expect(isLoadedStep({ ok: true, loaded: true })).toBe(false)
     expect(isLoadedStep({ loaded: true })).toBe(false)
+  })
+})
+
+describe('isMisnamedStep', () => {
+  it('is a call the engine had no tool by that name for, never a success or a plain failure', () => {
+    expect(isMisnamedStep({ ok: false, misnamed: true })).toBe(true)
+    expect(isMisnamedStep({ ok: false })).toBe(false)
+    expect(isMisnamedStep({ ok: true, misnamed: true })).toBe(false)
+    expect(isMisnamedStep({ misnamed: true })).toBe(false)
   })
 })
