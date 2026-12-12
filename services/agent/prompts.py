@@ -1701,6 +1701,17 @@ def called_in_full(section: PromptSection, prefix: str) -> PromptSection:
     return section if body == section.body else replace(section, body=body)
 
 
+#: The ``ToolContext.extras`` key of what the engine's tool list puts before each
+#: OpenAlgo tool's name. Absent on an API-model run, whose tools keep their own names.
+TOOL_PREFIX_KEY = "tool_prefix"
+
+
+def name_as_called(extras: Mapping[str, Any], tool: str) -> str:
+    """``tool`` named as the run's model calls it: in full on an engine whose tool list
+    prefixes it (:data:`TOOL_PREFIX_KEY`), bare otherwise."""
+    return f"{extras.get(TOOL_PREFIX_KEY) or ''}{tool}"
+
+
 #: Said to an engine turn that has its own web search and page reading.
 ENGINE_WEB_LINE = (
     "- Beside OpenAlgo's tools you have your own web search and page reading, for news, "

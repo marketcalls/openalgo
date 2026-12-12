@@ -805,6 +805,7 @@ def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -
             ask_trader=ask_trader,
             defer_tools=bool(spec.confinement.lookup_tools),
             engine_defers=spec.confinement.defers_mcp_tools,
+            tool_prefix=missing.prefix if missing is not None else "",
         )
     except bridge_host.BridgeUnavailable as exc:
         raise EngineRefusal(exc.sentence, status=500, kind=ErrorKind.INTERNAL) from None

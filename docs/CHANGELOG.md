@@ -19,7 +19,7 @@ fix, live in [docs/releases](releases/).
   Code off, as before.
 - **Fewer of those calls.** Claude Code's prompt now names the guide tools
   and the skill tools it is told to call first by the full names in its tool
-  list.
+  list, and a long skill page names the call for its next page the same way.
 - **A grey step stays grey after a reload.** A "Loaded the tool's details"
   step came back red when the chat was opened again; it now stays grey.
 

@@ -186,6 +186,14 @@ def _context(chat: int, surface: str = SURFACE_CHAT, **fields: Any) -> ToolConte
     )
 
 
+def _tool_payload(block: str) -> dict[str, Any]:
+    """The JSON inside a ``<tool_result>`` block."""
+    lines = block.strip().splitlines()
+    assert lines[0].startswith("<tool_result") and lines[-1] == "</tool_result>"
+    payload: dict[str, Any] = json.loads("\n".join(lines[1:-1]))
+    return payload
+
+
 def api_toolkits(context: ToolContext) -> list[Any]:
     """The toolkits agno is handed for one run, through the tool factory as
     ``build_agent`` wires it."""
@@ -655,6 +663,43 @@ class TestFirstCall:
             prompt.split()
         )
         assert bare == []
+
+    def test_a_skill_page_names_the_next_call_as_the_model_calls_it(
+        self, chat: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from services.agent.engines import chat as engine_chat
+        from services.agent.skills import loader, registry
+        from services.agent.skills.registry import SkillSpec
+        from services.agent.tools.skills import SkillsToolkit
+
+        skill = tmp_path / "skills" / "long" / "SKILL.md"
+        skill.parent.mkdir(parents=True)
+        steps = "".join(f"Step {index}: check the level.\n" for index in range(2000))
+        skill.write_text(f"---\nname: long\ndescription: A long skill.\n---\n{steps}", "utf-8")
+        monkeypatch.setattr(loader, "REPO_ROOT", tmp_path)
+        spec = SkillSpec(
+            name="long", folder="skills/long", surfaces=frozenset({SURFACE_CHAT}), agent_notes=""
+        )
+        monkeypatch.setattr(registry, "SKILLS", (spec,))
+        tool = prompts.SKILL_INSTRUCTIONS_TOOL
+
+        tools = engine_chat.open_tools(_context(chat), CLAUDE_SPEC)
+        client = StdioMcpClient.from_entry(tools.bridge.mcp_server)
+        try:
+            client.initialize()
+            result = client.call_tool(tool, {"skill_name": "long"})
+        finally:
+            client.close()
+            tools.bridge.close()
+        on_engine = _tool_payload(result["content"][0]["text"])
+        on_api = _tool_payload(SkillsToolkit(_context(chat)).get_skill_instructions("long"))
+
+        assert tools.tool_prefix == f"mcp__{tools.bridge.name}__"
+        for page, called in ((on_engine, f"{tools.tool_prefix}{tool}"), (on_api, tool)):
+            assert page["next_offset"] is not None
+            assert page["note"].endswith(
+                f"Call {called} again with offset={page['next_offset']} to read the next page."
+            )
 
     def test_the_schema_answer_teaches_the_call_and_runs_nothing(self, chat: int) -> None:
         engine = ClaudeChat(chat)
