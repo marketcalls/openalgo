@@ -1155,7 +1155,11 @@ option chain and Greeks, the payoff, combined premium, price and open interest
 charts and the two skill tools; and `show_setting`, which the session section
 names when a switch is off. Expiries, option symbols, depth and `stream_quotes`
 stay behind the lookup: a first call made without it is grey, not red (below).
-With
+Beside the chart (`always_loaded("chart")`) the core tools carry the chart
+tools a question there calls first, `read_chart`, `analyse_chart`,
+`find_patterns`, `draw_levels` and `draw_zone`, and the option and skill tools
+go by name with `draw_trendline` and `clear_drawings`, so Claude Code's chart
+listing stays near the chat's. With
 `defer_tools`, the bridge's `tools/list` marks every other toolkit tool with
 `_meta: {"anthropic/alwaysLoad": false}`; extra tools, such as the Test's
 report tool, are always whole. Claude Code 2.1.337 honours the mark only on a

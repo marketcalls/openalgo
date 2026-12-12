@@ -1348,14 +1348,15 @@ tool executes, so an approved call reaches it on resume like any other.
   same rule, 19,000, 20,000 and 19,500; the engine's, 17,930, stays under
   18,000. The never-hand-back rule costs every prompt about 150, and the line
   telling an engine to call OpenAlgo's tools by their listed names about 100.
-  Set again when the trading panel became the built-in
-  bot with every chat toolkit, engines included: the chart prompt 18,893 (the
-  OpenUI pointer joined it) and its tool definitions, now behind the tool
-  directory as the chat's are; the engine prompt on the chart 19,384. In CI's
-  Python 3.12 shape, with the views and the Inbox in: tool definitions on the
-  chart 77,422; Claude Code on the chart 28,427 (the chart tools the panel's
-  starting prompts use are sent whole, `draw_trendline` and `clear_drawings`
-  by name) and Codex 100,714.
+  Set again when the trading panel became the built-in bot with every chat
+  toolkit, engines included: the chart prompt 19,379 with orders off and the
+  switch named (the OpenUI pointer joined it, and its own line on orders being
+  off gave way to the switch), 19,454 with every switch it can have off; its
+  tool definitions, now behind the tool directory as the chat's are; the engine
+  prompt on the chart 19,922. In CI's Python 3.12 shape: tool definitions on
+  the chart 74,799; Claude Code on the chart 28,751 (the chart tools a question
+  there calls first are sent whole; `draw_trendline`, `clear_drawings` and the
+  option and skill opening tools by name) and Codex 92,385.
 
 **A long thread is condensed, not cut off** (`services/agent/compaction.py`).
 Agno replays at most `DEFAULT_NUM_HISTORY_RUNS` runs, so without a summary the
