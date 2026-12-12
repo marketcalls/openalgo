@@ -59,6 +59,9 @@ fix, live in [docs/releases](releases/).
   page, in the chat and in the /trading Assistant panel. Telegram and WhatsApp
   get the same as one line with the link. The agent never turns a switch on
   itself, and with orders on every order still asks you first.
+- **A switch card opens the chat's own bot.** On a chat opened fresh, in a new
+  tab or after a reload, the card's button now opens that chat's bot at the
+  switch, not the built-in bot's settings.
 - **The agent does the work.** It uses a live card for a live feed, a routine
   for a check every minute, a connector or a chart, and never asks you to run
   a script, open a terminal or install something to do what a tool does.

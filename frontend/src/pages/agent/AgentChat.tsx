@@ -777,9 +777,10 @@ export default function AgentChat() {
     )
   })
 
+  const routeChatShown = routeId === null || conversationId === routeId
   useEffect(() => {
-    if (routeSettings !== null) openSettings(routeSettings)
-  }, [routeSettings])
+    if (routeSettings !== null && routeChatShown) openSettings(routeSettings)
+  }, [routeSettings, routeChatShown])
 
   // A new chat's first answer gives it an id; the address takes it without a
   // second history entry.
