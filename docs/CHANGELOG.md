@@ -1360,9 +1360,9 @@ changes in the app.
   times the open interest in underlying units. NFO and BFO open interest
   arrives in units already, and it was multiplied by the lot size again, so
   every bar, row and total of the GEX Dashboard, and of the agent's gamma
-  exposure chart, read 75 times too large on NIFTY and by each contract's own
-  lot size elsewhere. They now read gamma times the open interest, so each
-  figure is smaller by the lot size.
+  exposure chart, read the lot size too large (65 times on NIFTY today). They
+  now read gamma times the open interest, so each figure is smaller by the
+  lot size.
 - **MCX is counted as before.** MCX open interest arrives in lots (a GOLDM
   chain reads 391 with a lot of 10), so the lot size times the figure is its
   open interest in units, which is what the page already used.

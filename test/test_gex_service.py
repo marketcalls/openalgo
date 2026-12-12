@@ -5,9 +5,9 @@ rate 0, and from open interest converted to units by hand.
 """
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta, tzinfo
 from math import erf, exp, log, pi, sqrt
-from typing import Any
+from typing import Any, Self
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -66,6 +66,10 @@ class Market:
     @property
     def atm_strike(self) -> int:
         return self.strikes[len(self.strikes) // 2]
+
+    @property
+    def expires(self) -> datetime:
+        return self.now + timedelta(days=365 * self.years)
 
     def rows(self) -> list[dict[str, Any]]:
         rows = []
@@ -140,8 +144,9 @@ MARKETS = pytest.mark.parametrize("market", [NIFTY, SENSEX, CRUDEOIL], ids=lambd
 def _clock_at(moment: datetime) -> type[datetime]:
     class Clock(datetime):
         @classmethod
-        def now(cls, tz: Any = None) -> datetime:
-            return moment.astimezone(tz) if tz is not None else moment.replace(tzinfo=None)
+        def now(cls, tz: tzinfo | None = None) -> Self:
+            stamp = moment.astimezone(tz) if tz is not None else moment.replace(tzinfo=None)
+            return cls.combine(stamp.date(), stamp.timetz())
 
     return Clock
 
@@ -152,23 +157,27 @@ def _gex(
     rows: list[dict[str, Any]] | None = None,
     exchange: str | None = None,
     names_the_atm_strike: bool = True,
+    asked_as: tuple[str, str] | None = None,
 ) -> dict[str, Any]:
+    """The GEX of a market, asked for by (underlying, expiry) when that is not its name and expiry."""
     chain = {
         "status": "success",
         "underlying": market.name,
         "underlying_ltp": market.underlying_ltp,
         "atm_strike": market.atm_strike if names_the_atm_strike else None,
         "expiry_date": market.expiry,
+        "expiry_ts": int(market.expires.timestamp()),
         "chain": market.rows() if rows is None else rows,
     }
+    underlying, expiry_date = asked_as or (market.name, market.expiry)
     monkeypatch.setattr(gex_service, "get_option_chain", lambda **_: (True, chain, 200))
     monkeypatch.setattr(gex_service, "_get_nearest_futures_price", lambda **_: market.forward)
     monkeypatch.setattr(greeks_service, "datetime", _clock_at(market.now))
 
     ok, response, status = gex_service.get_gex_data(
-        underlying=market.name,
+        underlying=underlying,
         exchange=exchange or market.exchange,
-        expiry_date=market.expiry,
+        expiry_date=expiry_date,
         api_key="key",
     )
 
@@ -240,7 +249,22 @@ def test_an_index_asked_for_by_its_cash_exchange_is_counted_as_its_option_exchan
     assert atm["ce_gex"] == pytest.approx(gamma * 600000, abs=_gex_within(600000))
 
 
-def test_a_far_expiry_keeps_the_carry_its_atm_pair_shows(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_expiry_carried_in_the_underlying_needs_none_in_the_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The agent's gamma exposure chart asks for NIFTY30DEC26FUT with an empty expiry."""
+    response = _gex(monkeypatch, NIFTY, asked_as=("NIFTY30DEC26FUT", ""))
+
+    assert [row["strike"] for row in response["chain"]] == list(NIFTY.strikes)
+    for row in response["chain"]:
+        flat = _gamma(NIFTY.forward, row["strike"], NIFTY.years, NIFTY.volatility)
+        assert row["ce_gamma"] == pytest.approx(flat, abs=GAMMA_IS_REPORTED_TO)
+
+
+@pytest.mark.parametrize("asked_as", [None, ("NIFTY30DEC27FUT", "")], ids=["expiry", "embedded"])
+def test_a_far_expiry_keeps_the_carry_its_atm_pair_shows(
+    monkeypatch: pytest.MonkeyPatch, asked_as: tuple[str, str] | None
+) -> None:
     """A year out the ATM pair sits 5.5% over the index. Strikes last traded lower do not replace it."""
     a_year_out = Market(
         name="NIFTY",
@@ -265,11 +289,28 @@ def test_a_far_expiry_keeps_the_carry_its_atm_pair_shows(monkeypatch: pytest.Mon
             row["ce"]["ltp"] = _call(stale_forward, row["strike"], 1.0, 0.15)
             row["pe"]["ltp"] = _put(stale_forward, row["strike"], 1.0, 0.15)
 
-    response = _gex(monkeypatch, a_year_out, rows=rows)
+    response = _gex(monkeypatch, a_year_out, rows=rows, asked_as=asked_as)
 
     atm = response["chain"][2]
     assert atm["ce_gamma"] == pytest.approx(
         _gamma(25320.0, 24000, 1.0, 0.15), abs=GAMMA_IS_REPORTED_TO
+    )
+
+
+def test_a_week_out_the_same_premium_on_the_atm_pair_is_not_carry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """5.5% over the index is a year of carry, not a week's: the strikes around it are believed."""
+    rows = NIFTY.rows()
+    atm = rows[2]
+    atm["ce"]["ltp"] = _call(25320.0, 24000, A_WEEK, 0.15)
+    atm["pe"]["ltp"] = _put(25320.0, 24000, A_WEEK, 0.15)
+
+    response = _gex(monkeypatch, NIFTY, rows=rows)
+
+    beside = response["chain"][3]
+    assert beside["ce_gamma"] == pytest.approx(
+        _gamma(NIFTY.forward, 24100, A_WEEK, 0.15), abs=GAMMA_IS_REPORTED_TO
     )
 
 

@@ -6,12 +6,13 @@ GEX = gamma * open interest in underlying units
 Net GEX = Call GEX - Put GEX
 """
 
+from datetime import UTC, datetime
 from typing import Any
 
 from services.oi_tracker_service import _get_nearest_futures_price
 from services.oi_units import oi_units
 from services.option_chain_service import _forward_from_chain, get_option_chain
-from services.option_greeks_service import calculate_greeks, get_expiry_datetime
+from services.option_greeks_service import calculate_greeks
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -66,11 +67,12 @@ def get_gex_data(
 
         forward_price = spot_price
         if atm_strike is not None:
+            expiry_ts = chain_response.get("expiry_ts")
             forward_price = _forward_from_chain(
                 full_chain,
                 atm_strike,
                 spot_price,
-                expiry_dt=get_expiry_datetime(expiry_date, options_exchange),
+                expiry_dt=datetime.fromtimestamp(expiry_ts, tz=UTC) if expiry_ts else None,
             )
 
         lot_size = None
