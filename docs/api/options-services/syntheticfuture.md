@@ -43,7 +43,8 @@ curl -X POST http://127.0.0.1:5000/api/v1/syntheticfuture \
   "underlying_ltp": 25910.05,
   "expiry": "25AUG26",
   "atm_strike": 25900.0,
-  "synthetic_future_price": 25980.05
+  "synthetic_future_price": 25980.05,
+  "forward_source": "atm_pair"
 }
 ```
 
@@ -66,6 +67,7 @@ curl -X POST http://127.0.0.1:5000/api/v1/syntheticfuture \
 | expiry | string | Expiry date |
 | atm_strike | number | ATM strike used for calculation |
 | synthetic_future_price | number | Calculated synthetic futures price |
+| forward_source | string | Where the price came from: `atm_pair` (the ATM call and put, which agree with the underlying or with most of the strikes around them), `atm_pair_unconfirmed` (the ATM call and put, away from the underlying with too few priced strikes around them to confirm or outvote them) or `strikes_around_atm` (most of the strikes around the ATM pair agree with one another and not with it, or it has no traded price, and their median is the price) |
 
 ## Formula
 
@@ -77,6 +79,35 @@ Where:
 - Strike Price = ATM strike
 - Call Premium = LTP of ATM Call
 - Put Premium = LTP of ATM Put
+
+### The ATM pair is checked before it is returned
+
+Every Greek of the expiry is priced off this number, so one stale or wrong
+price in the ATM pair moves all of them. The pair is replaced only on evidence
+that it is wrong, by the same rule as the [option chain](optionchain.md):
+
+- A price no more than 2% below the underlying LTP, or 2% plus 10% a year of
+  carry for the time left to expiry above it, is returned as it is, from the
+  same two quotes as before.
+- One further away is a far expiry's carry, an MCX month quoted beside another
+  month's future, or a bad quote, so the call and put of the two strikes either
+  side are quoted as well (one more multiquote request). When most of the
+  priced pairs, the ATM pair counted, agree with one another within 2% and not
+  with the ATM pair, their median is returned and `forward_source` is
+  `strikes_around_atm`.
+- Anything short of that, a lone ATM pair, a tie or a failed quote of the
+  strikes around it included, returns the ATM pair's own price: too little to
+  judge it by is never a reason to replace it. `forward_source` is
+  `atm_pair_unconfirmed` unless most of the priced pairs agree with it.
+- An ATM call or put with no traded price (an LTP of 0) is never read as a
+  price of zero. The two strikes either side are quoted, and when two or more
+  of them agree with one another within 2% and are most of those priced, their
+  median is returned and `forward_source` is `strikes_around_atm`, provided it
+  sits no more than 2% below the underlying LTP or 2% plus carry above it: an
+  untraded ATM leg marks a thin chain, where the strikes around it may all
+  hold an old price. Otherwise the request is refused with a 404 whose body
+  carries `underlying_ltp`, the price the ATM strike was found from (spot, or
+  the near-month future on MCX and CDS).
 
 ## Understanding Synthetic Futures
 
