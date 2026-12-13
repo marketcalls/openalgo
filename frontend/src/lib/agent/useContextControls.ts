@@ -61,14 +61,21 @@ export function useContextControls({
   const [open, setOpen] = useState(false)
   const [compacting, setCompacting] = useState(false)
   const [startingFresh, setStartingFresh] = useState(false)
-  const [note, setNote] = useState<string | null>(null)
+  const [said, setSaid] = useState<{ chat: number | null; text: string | null }>({
+    chat: conversationId,
+    text: null,
+  })
+  const note = said.chat === conversationId ? said.text : null
   const working = compacting || startingFresh
 
   const chat = useRef(conversationId)
   useEffect(() => {
     chat.current = conversationId
-    setNote(null)
   }, [conversationId])
+  const setNote = useCallback(
+    (text: string | null) => setSaid({ chat: conversationId, text }),
+    [conversationId]
+  )
 
   const settle = useCallback(
     (asked: number, call: Promise<ChatMessage>, failed: string) =>
@@ -79,7 +86,8 @@ export function useContextControls({
           setOpen(false)
         })
         .catch((cause) => {
-          if (chat.current === asked) setNote(agentErrorMessage(cause, failed))
+          if (chat.current === asked)
+            setSaid({ chat: asked, text: agentErrorMessage(cause, failed) })
         }),
     [onDivider]
   )
@@ -104,7 +112,7 @@ export function useContextControls({
       compactConversation(conversationId, modelId),
       'Could not summarize this chat'
     ).finally(() => setCompacting(false))
-  }, [conversationId, modelId, refusal, settle, working])
+  }, [conversationId, modelId, refusal, setNote, settle, working])
 
   const begin = useCallback(() => {
     if (working) return
@@ -118,7 +126,7 @@ export function useContextControls({
     void settle(conversationId, startFresh(conversationId), 'Could not start fresh').finally(() =>
       setStartingFresh(false)
     )
-  }, [conversationId, refusal, settle, working])
+  }, [conversationId, refusal, setNote, settle, working])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -142,7 +150,7 @@ export function useContextControls({
       compact()
       return null
     },
-    [compact, refusal]
+    [compact, refusal, setNote]
   )
 
   return {
