@@ -24,6 +24,7 @@ from services.option_symbol_service import (
     find_atm_strike_from_actual,
     get_available_strikes,
     get_option_exchange,
+    no_underlying_future_message,
     resolve_underlying_quote,
 )
 from services.quotes_service import get_quotes
@@ -66,7 +67,8 @@ def calculate_time_to_expiry_at(candle_time, expiry):
         expiry: datetime of option expiry (naive, IST)
 
     Returns:
-        Tuple of (time_in_years, time_in_days)
+        Tuple of (time_in_years, time_in_days): the time left to the expiry
+        cut-off, or (0.0, 0.0) at and after it.
     """
     if expiry <= candle_time:
         return 0.0, 0.0
@@ -74,11 +76,6 @@ def calculate_time_to_expiry_at(candle_time, expiry):
     time_delta = expiry - candle_time
     days_to_expiry = time_delta.total_seconds() / (60 * 60 * 24)
     years_to_expiry = days_to_expiry / 365.0
-
-    # Minimum threshold to avoid numerical issues
-    if years_to_expiry < 0.0001:
-        years_to_expiry = 0.0001
-        days_to_expiry = years_to_expiry * 365.0
 
     return years_to_expiry, days_to_expiry
 
@@ -191,18 +188,18 @@ def get_iv_chart_data(
                 )
             underlying_quote_symbol = _perp[0]["symbol"]
         elif exchange.upper() in NO_SPOT_EXCHANGES:
-            # MCX and the currency segments have no tradable spot: the near-month
-            # future is the pricing reference. Without this the quote is fetched
-            # for a symbol that does not exist and the tool renders empty.
-            _resolved = resolve_underlying_quote(base_symbol, exchange.upper())
+            # MCX and the currency segments have no tradable spot: the future
+            # this expiry's options are written on is the pricing reference.
+            # Without this the quote is fetched for a symbol that does not
+            # exist and the tool renders empty.
+            _resolved = resolve_underlying_quote(base_symbol, exchange.upper(), expiry=expiry_date)
             if _resolved is None:
                 return (
                     False,
                     {
                         "status": "error",
-                        "message": (
-                            f"No unexpired futures found for {base_symbol} on "
-                            f"{exchange.upper()}"
+                        "message": no_underlying_future_message(
+                            base_symbol, exchange, expiry_date
                         ),
                     },
                     404,
@@ -504,18 +501,18 @@ def get_default_symbols(underlying, exchange, expiry_date, api_key):
                 )
             underlying_quote_symbol = _perp[0]["symbol"]
         elif exchange.upper() in NO_SPOT_EXCHANGES:
-            # MCX and the currency segments have no tradable spot: the near-month
-            # future is the pricing reference. Without this the quote is fetched
-            # for a symbol that does not exist and the tool renders empty.
-            _resolved = resolve_underlying_quote(base_symbol, exchange.upper())
+            # MCX and the currency segments have no tradable spot: the future
+            # this expiry's options are written on is the pricing reference.
+            # Without this the quote is fetched for a symbol that does not
+            # exist and the tool renders empty.
+            _resolved = resolve_underlying_quote(base_symbol, exchange.upper(), expiry=expiry_date)
             if _resolved is None:
                 return (
                     False,
                     {
                         "status": "error",
-                        "message": (
-                            f"No unexpired futures found for {base_symbol} on "
-                            f"{exchange.upper()}"
+                        "message": no_underlying_future_message(
+                            base_symbol, exchange, expiry_date
                         ),
                     },
                     404,
