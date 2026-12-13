@@ -19,6 +19,7 @@ import type {
 } from '@/api/agent'
 import { SETUP_JOBS } from '@/lib/agent/setup'
 import type { AgentFrame, AgentStreamRequest } from '@/lib/agent/stream'
+import { builtinBot } from '@/test/botFixtures'
 import { listing, modelRow } from '@/test/engineFixtures'
 import { transferResult, transferReview } from '@/test/transferFixtures'
 import AgentChat from './AgentChat'
@@ -130,7 +131,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   listCatalogModels: async () => ({ available: false, provider: null, data: [] }),
   getSettings: async () => ({ data: { trading_enabled: false } }),
   getVoiceConfig: async () => ({ data: {} }),
-  listBots: async () => ({ bots: api.bots, builtin: { id: null, name: 'OpenAlgo' }, toolkits: [] }),
+  listBots: async () => ({ bots: api.bots, builtin: builtinBot(), toolkits: [] }),
   createBot: async (values: BotValues) => {
     if (api.refuseCreate) throw new Error(api.refuseCreate)
     api.created.push(values)
