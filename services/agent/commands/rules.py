@@ -21,6 +21,11 @@ from services.agent.commands.levels import MODEL_KINDS
 from services.agent.commands.runner import MAX_COMMAND_CHARS
 from services.agent.safety.audit import redact_secrets
 
+#: SECURITY: Unicode's bidirectional controls reorder how text is shown, so a
+#: card holding one could show a command other than the one that runs.
+BIDI_CONTROLS = frozenset(
+    "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+)
 HOLDS_SECRET = (
     "This command holds what looks like a key or password, so it cannot be saved. Approve it "
     "once instead."
@@ -35,6 +40,8 @@ def command_refusal(command: object) -> str | None:
         return f"A command may be at most {MAX_COMMAND_CHARS} characters."
     if "\x00" in command:
         return "A command cannot hold a NUL character."
+    if any(char in BIDI_CONTROLS for char in command):
+        return "A command cannot hold characters that change the order text is shown in."
     return None
 
 

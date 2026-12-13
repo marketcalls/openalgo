@@ -20,15 +20,24 @@ fix, live in [docs/releases](releases/).
   commands, per bot, model kind and folder, with no prefixes or wildcards);
   Approve for me (the engine's own reviewer on Claude Code 2.1.345 and Codex
   0.174.0 or later, which asks you when it cannot decide; an older engine and
-  an API model ask you); Full access, which is where the switch starts. A chat can use another level than its bot.
+  an API model ask you); Full access, a second choice with its own warning.
+  Turning commands on always starts at Ask for approval. A chat can use
+  another level than its bot. Voice never runs commands, on any model.
 - **Every model kind.** Claude Code gets its Bash tool, with the level as its
-  permission mode and its questions sent to you as cards. Codex gets its shell
+  permission mode and its questions sent to you as cards. Below Full access it
+  asks about every command whatever allow rules your own Claude Code settings
+  hold, and it never reads a project or local settings file, so a file a
+  command writes cannot give it allow rules or hooks. Codex gets its shell
   with a matching sandbox and approval policy, and starts in the bot's work
-  folder. An API model gets a `run_command` tool that runs in PowerShell on
+  folder; at Ask for approval it runs the commands it counts as read-only
+  without asking, which the level says, and a turn does not start while
+  Codex would load project settings for the work folder. An API model gets a `run_command` tool that runs in PowerShell on
   Windows and bash or sh elsewhere, streams its output into the step, stops
-  after a time limit, caps its output, and kills the whole process tree on
+  after a time limit, caps its output at 1 MB and its memory at 2 GB, hides
+  secret-shaped values in its output, and kills the whole process tree on
   Stop. Grok and other ACP engines do not run commands.
-- **A work folder per bot**, under the data folder and changeable. Its `.home`
+- **A work folder per bot**, in your user's data folder, outside OpenAlgo's
+  own folder, and changeable to any folder that is not inside OpenAlgo's. Its `.home`
   keeps the bot's home between commands; temporary files last one run. A
   command's environment carries none of OpenAlgo's own settings (API keys,
   the pepper, broker keys, database URLs).
@@ -40,8 +49,11 @@ fix, live in [docs/releases](releases/).
   order without the order card (see SECURITY.md).
 - **Orders still ask.** OpenAlgo's order tools raise the order card at every
   level, and a routine that may trade alone never runs commands.
-- **Approvals everywhere.** A command card shows the command, its folder and
-  the bot, with Approve once, Always allow this command and Deny, in the chat,
+- **Approvals everywhere.** A command card shows the command with numbered
+  lines, its length, and any invisible or reordering character as a marked
+  code (a command holding one of the reordering kind is refused), its folder
+  and the bot, and says that Always allow trusts files the bot can change,
+  with Approve once, Always allow this command and Deny, in the chat,
   the /trading panel, the Inbox (where a routine's run waits on it until it
   expires), Telegram (three buttons) and WhatsApp (reply approve, always or
   deny). Each card is answered once.

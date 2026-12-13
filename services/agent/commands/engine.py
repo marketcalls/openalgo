@@ -20,7 +20,7 @@ from typing import Any
 
 from database import agent_commands_db
 from database.agent_commands_db import CommandRun
-from services.agent.commands import asking
+from services.agent.commands import asking, rules
 from services.agent.commands.levels import ASK, AUTO, CLAUDE_CODE, CODEX, CommandGrant
 from services.agent.engines import approvals, discovery
 from services.agent.engines.approvals import Decision, Source
@@ -166,8 +166,20 @@ class EngineCommands:
             duration_ms=int((time.monotonic() - running.started) * 1000),
         )
 
-    def refused(self, command: str) -> None:
-        """A command the turn refused without asking anyone."""
+    def unfit(self, key: str, command: str) -> str | None:
+        """Why the CLI may not run ``command`` at all, as an API model's command would be
+        refused, recorded as refused; None when it may be asked for."""
+        refusal = rules.command_refusal(command)
+        if refusal is not None:
+            self.refused(command, key)
+        return refusal
+
+    def refused(self, command: str, key: str | None = None) -> None:
+        """A command the turn refused without asking anyone; its call ``key``, once it
+        ends, records nothing more."""
+        if key is not None:
+            with self._lock:
+                self._denied.add(key)
         self._record(command, DENIED, "refused")
 
     def close(self, source: str) -> None:

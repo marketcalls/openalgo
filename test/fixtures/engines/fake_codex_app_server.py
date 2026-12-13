@@ -79,6 +79,11 @@ when none were named, and always on ``thread/resume``, as Codex does).
   ``test-web-tools`` (``web_search`` and ``web__run`` too),
   ``test-silent``, ``test-read``, ``test-fetch`` (straight to the address,
   past any proxy) and ``test-shell``.
+- ``trusted``: the folders the operator trusts as projects. ``config/read``
+  with ``includeLayers`` lists a project layer for each ``.codex`` folder from
+  its ``cwd`` up to the project's root (the nearest folder holding ``.git``,
+  else the ``cwd``), with a ``disabledReason`` unless that root is trusted, as
+  codex-cli 0.174.0 does.
 
 A resumed thread reports the usage it carried before the turn, as Codex does.
 Thread ids are kept in ``$HOME/.oa-fake/codex-threads.json``.
@@ -222,6 +227,33 @@ def toml_value(raw: str) -> object:
     if raw.startswith("{"):
         return {match.group(1): json.loads(match.group(2)) for match in BARE_PAIR.finditer(raw)}
     return raw
+
+
+def project_layers(cwd: object, trusted: object) -> list[dict]:
+    """``config/read`` layers for ``cwd`` as codex-cli 0.174.0 lists them."""
+    if not isinstance(cwd, str) or not cwd:
+        return []
+    here = os.path.abspath(cwd)
+    chain = [here]
+    while os.path.dirname(chain[-1]) != chain[-1]:
+        chain.append(os.path.dirname(chain[-1]))
+    root = next((folder for folder in chain if os.path.exists(os.path.join(folder, ".git"))), here)
+    names = {os.path.normcase(os.path.abspath(str(path))) for path in trusted or []}
+    loaded = os.path.normcase(root) in names
+    layers: list[dict] = []
+    for folder in chain:
+        dot = os.path.join(folder, ".codex")
+        if os.path.isdir(dot):
+            layer: dict = {"name": {"type": "project", "dotCodexFolder": dot}}
+            if not loaded:
+                layer["disabledReason"] = (
+                    "To load project-local config, hooks, and exec policies, add "
+                    f"{root.lower()} as a trusted project."
+                )
+            layers.append(layer)
+        if folder == root:
+            break
+    return [*layers, {"name": {"type": "user", "file": "config.toml", "profile": None}}]
 
 
 def effective_config(argv: list[str], settings: dict) -> dict:
@@ -875,13 +907,10 @@ def serve(session: Session, mode: str) -> int:
                     }
                 )
                 continue
-            send(
-                {
-                    "jsonrpc": "2.0",
-                    "id": request_id,
-                    "result": {"config": session.config, "origins": {"model": {"name": "user"}}},
-                }
-            )
+            result: dict = {"config": session.config, "origins": {"model": {"name": "user"}}}
+            if params.get("includeLayers") is True:
+                result["layers"] = project_layers(params.get("cwd"), settings.get("trusted"))
+            send({"jsonrpc": "2.0", "id": request_id, "result": result})
         elif method in ("thread/start", "thread/resume"):
             if session.config is None:
                 session.config = effective_config(session.argv, settings)

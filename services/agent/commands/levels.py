@@ -17,6 +17,10 @@ Approve for me            as Ask: no reviewer         permission mode ``auto``; 
 Full access               runs every command          ``bypassPermissions``         ``never``,
                                                                                     ``danger-full-access``
 ========================  ==========================  ===========================  ==========================
+
+Below Full access Claude Code also has an ask rule for its shell tools, so no
+allow rule of the operator's runs a command unasked. Codex at ``untrusted``
+runs the commands it counts as read-only without asking (codex-cli 0.174.0).
 """
 
 from __future__ import annotations

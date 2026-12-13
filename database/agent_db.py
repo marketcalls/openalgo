@@ -378,10 +378,10 @@ class _BotProfile:
     #: Whether its runs may run commands on this computer; off for every bot until the
     #: trader turns it on (``services.agent.commands.settings``).
     commands_on = Column(Boolean, nullable=False, default=False, server_default=false())
-    #: One of COMMAND_LEVELS, the level it starts at once commands are on; any other
-    #: stored value is read as ``ask``.
-    command_level = Column(String(8), nullable=False, default="full", server_default="full")
-    #: The folder its commands run in; None is its own folder under the data volume.
+    #: One of COMMAND_LEVELS; turning commands on sets ``ask``, and any other stored
+    #: value is read as ``ask``.
+    command_level = Column(String(8), nullable=False, default="ask", server_default="ask")
+    #: The folder its commands run in; None is its own folder in this user's data folder.
     command_folder = Column(Text, nullable=True)
 
     created_at = Column(

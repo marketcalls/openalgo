@@ -147,10 +147,10 @@ def test_a_run_adds_every_part_with_commands_off_and_keeps_every_row(old_db: Pat
     assert _kept(old_db) == before
     assert _rows(
         old_db, "SELECT commands_on, command_level, command_folder FROM ag_bot ORDER BY id"
-    ) == [(0, "full", None), (0, "full", None)]
+    ) == [(0, "ask", None), (0, "ask", None)]
     assert _rows(
         old_db, "SELECT commands_on, command_level, command_folder FROM ag_builtin_bot"
-    ) == [(0, "full", None)]
+    ) == [(0, "ask", None)]
     assert _rows(old_db, "SELECT command_level FROM ag_conversation") == [(None,)] * 3
     engine = create_db_engine(_url(old_db))
     try:

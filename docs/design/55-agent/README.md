@@ -4187,9 +4187,11 @@ A bot can run commands on the computer OpenAlgo runs on
   (`Switch.BOT_COMMANDS`) and can show the settings card that opens the
   Commands page, on an API model, Claude Code and Codex. Grok and other ACP
   engines, and voice turns, are not told, since turning it on gives them
-  nothing.
-- **Levels.** Ask for approval, Approve for me, Full access (where the switch
-  starts), plus the saved exact commands of "Always allow this command" (per
+  nothing: a voice turn runs no command on any model, since a command is read
+  and approved on a screen.
+- **Levels.** Ask for approval (where the switch starts, each time it is
+  turned on), Approve for me, Full access (a second choice, with its warning),
+  plus the saved exact commands of "Always allow this command" (per
   bot, model kind and folder; no prefixes or wildcards; a command holding a
   secret cannot be saved). A chat may set its own level; it cannot turn
   commands on. A run that may place orders without asking (a trading
@@ -4197,34 +4199,67 @@ A bot can run commands on the computer OpenAlgo runs on
 - **Every model kind.** An API model gets the `run_command` tool. Claude Code
   gets its Bash tool with the level as `--permission-mode` (`default`,
   `auto`, `bypassPermissions`), `--add-dir` for the work folder and, below
-  Full access, its questions on the stdio prompt tool. Codex gets its shell
-  feature with the level's approval policy and sandbox: `untrusted` and
-  `on-request` with `workspace-write` below Full access, which writes only in
-  the work folder, `never` with `danger-full-access` at Full access.
+  Full access, its questions on the stdio prompt tool and a `permissions.ask`
+  rule for Bash and PowerShell in its `--settings` file. Claude Code 2.1.346
+  weighs deny over ask over allow across every settings file, so the trader's
+  own allow rules never run a command without the card, and every turn has
+  `--setting-sources user`, so no project or local settings file (allow
+  rules, `env`, `apiKeyHelper`, hooks) a command writes in a folder the turn
+  works in is read. Codex gets its shell feature with the level's approval
+  policy and sandbox: `untrusted` and `on-request` with `workspace-write`
+  below Full access, which writes only in the work folder, `never` with
+  `danger-full-access` at Full access. At `untrusted`, Codex itself runs the
+  commands it counts as read-only without asking, which the Ask hint names.
+  Its `config/read` for the work folder asks for the layers, and a turn does
+  not start while a project layer is loaded (a `.codex` folder in a project
+  the trader trusted in Codex, whose config, hooks and exec policy a command
+  could write). A Claude Code or Codex command an API model's could not run
+  (over 8,000 characters, a NUL, or a character that reorders how text is
+  shown) is refused without a card.
 - **The card.** A command waiting for the trader is an engine request of kind
   `command`, whatever model asked: one card naming the command whole, its
-  folder, the bot and the model kind, answered once through
+  folder, the bot and the model kind (numbered lines, a line and character
+  count, and every invisible or reordering character written as a marked
+  code), answered once through
   `POST /api/chat/<run_id>/requests/<request_id>` (`remember` saves it). It is
   an Inbox item like any engine request, opened when the card opens and
   settled however it ends, so the chat, the /trading panel, the Inbox,
   Telegram and WhatsApp show and answer the same card. A turn started without
   the trader waits on it until it expires; Stop denies it.
-- **The work folder.** Each bot has its own under `db/agent_workspaces/`, with
-  a `.home` kept between commands; the trader can choose another, never
-  OpenAlgo's own folder, a folder holding it, or a whole drive.
+- **The work folder.** Each bot has its own in the user's data folder
+  (`%LOCALAPPDATA%\OpenAlgo\agent_workspaces` on Windows,
+  `~/.local/share/openalgo/agent_workspaces` elsewhere, inside the container
+  in Docker), with a `.home` kept between commands; the trader can choose
+  another, never inside OpenAlgo's own folder, a folder holding it, or a whole
+  drive, so a relative path from it does not reach `.env` or the database. A
+  stored folder inside OpenAlgo's folder runs no command.
 - **What confines an API model's command.** Its environment is an allow list
   (the path, the system's own variables and the locale, with the home and
   temporary folders pointed into the work folder), so none of OpenAlgo's
   settings reach it. It has a time limit (120 seconds unless the model asks,
-  5 to 900), a 1 MB output cap, at most 64 processes, and its whole process
-  tree (a Job Object on Windows, a process group elsewhere) is killed on Stop,
-  on the limit and when OpenAlgo stops. On Linux with bubblewrap, after a
+  5 to 900), a 1 MB output cap, a 2 GB memory cap (its tree's resident memory
+  weighed while it runs; the Job Object's committed memory on Windows;
+  `RLIMIT_DATA` elsewhere, not `RLIMIT_AS`, which Node and Go tools do not
+  start under), at most 64 processes on Windows or 512 more tasks of its user
+  elsewhere (`RLIMIT_NPROC`), and its whole process tree (a Job Object on
+  Windows, a process group elsewhere) is killed on Stop, on the limit and when
+  OpenAlgo stops. Its output, live and in its result, has secret-shaped values
+  replaced, as an engine's command output does. Nothing caps how much it
+  writes in the work folder. On Linux with bubblewrap, after a
   self-check at start, it runs in a box that hides OpenAlgo's folder; a box
   that fails its check refuses commands. Nothing blocks the network.
 - **What confines an engine's command.** The engine's own shell runs it, in
   the work folder, with the CLI's environment, itself an allow list; Codex
   keeps its default excludes, which leave out variables named like a key, a
-  secret or a token. OpenAlgo does not box an engine's shell.
+  secret or a token. OpenAlgo does not box an engine's shell, and Stop does not
+  reach a process such a command started to outlive it (`Start-Process`,
+  `nohup`, `setsid`).
+- **What the Commands page says.** Besides the warning and the box state: Stop
+  and an engine's own children, that Always allow trusts files the bot can
+  change (a saved `git status` runs what `.home/.gitconfig` names; the card
+  says so too), that a command that is not boxed can read the vault key
+  (Credential Manager, the Keychain or its file), and that disk use is not
+  capped.
 - **The record.** Every command run or refused is an `ag_command_run` row,
   shown in the bot's details.
 

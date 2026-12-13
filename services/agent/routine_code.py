@@ -309,21 +309,6 @@ def _run_in(folder: Path, seconds: int, handed: Mapping[str, Any], started: floa
     )
 
 
-def _user_tasks() -> int:
-    """What ``RLIMIT_NPROC`` counts for the OS user now: its processes, on Linux their threads."""
-    if sys.platform == "win32":
-        return 0
-    user = os.getuid()
-    threads = sys.platform.startswith("linux")
-    count = 0
-    for process in psutil.process_iter(["uids", "num_threads"]):
-        uids = process.info.get("uids")
-        if uids is None or uids.real != user:
-            continue
-        count += (process.info.get("num_threads") or 1) if threads else 1
-    return count
-
-
 def _environment(folder: Path, marker: str) -> dict[str, str]:
     env = {name: os.environ[name] for name in PASSED_ENV if name in os.environ}
     env.update({name: os.environ.get(name) or THREADS_UNSET for name in THREAD_ENV})
@@ -347,7 +332,7 @@ def _spawn(
         str(seconds),
         str(MEMORY_MB),
         str(FILES_OPEN),
-        str(PROCESSES + _user_tasks()),
+        str(PROCESSES + process_tree.user_tasks()),
     ]
     extra: dict[str, Any] = {}
     if sys.platform == "win32":
@@ -523,4 +508,4 @@ def stop_all() -> None:
 
 
 def _job_for(pid: int) -> int | None:
-    return process_tree.job_for(pid, PROCESSES)
+    return process_tree.job_for(pid, PROCESSES, None)

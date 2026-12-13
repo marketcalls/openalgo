@@ -133,6 +133,21 @@ class ProcessTree:
         return self.process.poll() is not None
 
 
+def user_tasks() -> int:
+    """What ``RLIMIT_NPROC`` counts for the OS user now: its processes, on Linux their threads."""
+    if sys.platform == "win32":
+        return 0
+    user = os.getuid()
+    threads = sys.platform.startswith("linux")
+    count = 0
+    for process in psutil.process_iter(["uids", "num_threads"]):
+        uids = process.info.get("uids")
+        if uids is None or uids.real != user:
+            continue
+        count += (process.info.get("num_threads") or 1) if threads else 1
+    return count
+
+
 def marked(marker_env: str, marker: str) -> list[psutil.Process]:
     """The user's processes whose environment carries ``marker``; none on Windows, where the job holds them."""
     if sys.platform == "win32":
@@ -155,7 +170,7 @@ def marked(marker_env: str, marker: str) -> list[psutil.Process]:
 #: suspended until it is in its job; zero elsewhere, where a new session is used.
 SPAWN_FLAGS = 0
 
-job_for: Callable[[int, int], int | None]
+job_for: Callable[[int, int, int | None], int | None]
 end_job: Callable[[int], None]
 
 if sys.platform == "win32":
@@ -168,6 +183,7 @@ if sys.platform == "win32":
     )
     _JOB_KILL_ON_CLOSE = 0x2000
     _JOB_ACTIVE_PROCESSES = 0x0008
+    _JOB_MEMORY = 0x0200
     _JOB_EXTENDED_LIMITS = 9
     _PROCESS_SET_QUOTA = 0x0100
     _PROCESS_TERMINATE = 0x0001
@@ -224,15 +240,20 @@ if sys.platform == "win32":
     _kernel32.CloseHandle.restype = wintypes.BOOL
     _kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
 
-    def _windows_job_for(pid: int, processes: int) -> int | None:
-        """A Job Object holding process ``pid``, which kills all it holds when closed and
-        lets it run at most ``processes`` at once; None when not made."""
+    def _windows_job_for(pid: int, processes: int, memory_bytes: int | None = None) -> int | None:
+        """A Job Object holding process ``pid``, which kills all it holds when closed, lets
+        it run at most ``processes`` at once and, with ``memory_bytes``, commit at most
+        that much memory together; None when not made."""
         job = _kernel32.CreateJobObjectW(None, None)
         if not job:
             logger.warning("Could not make a Job Object for process %s", pid)
             return None
         limits = _ExtendedLimits()
-        limits.BasicLimitInformation.LimitFlags = _JOB_KILL_ON_CLOSE | _JOB_ACTIVE_PROCESSES
+        flags = _JOB_KILL_ON_CLOSE | _JOB_ACTIVE_PROCESSES
+        if memory_bytes is not None:
+            flags |= _JOB_MEMORY
+            limits.JobMemoryLimit = memory_bytes
+        limits.BasicLimitInformation.LimitFlags = flags
         limits.BasicLimitInformation.ActiveProcessLimit = processes
         process = _kernel32.OpenProcess(_PROCESS_SET_QUOTA | _PROCESS_TERMINATE, False, pid)
         try:
@@ -264,7 +285,7 @@ if sys.platform == "win32":
 else:
     CREATE_SUSPENDED = 0
 
-    def _no_job(pid: int, processes: int) -> int | None:
+    def _no_job(pid: int, processes: int, memory_bytes: int | None = None) -> int | None:
         return None
 
     def _no_end(job: int) -> None:

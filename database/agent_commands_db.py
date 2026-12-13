@@ -31,7 +31,7 @@ from utils.logging import get_logger
 logger = get_logger(__name__)
 
 #: The level a bot starts at once the trader turns commands on.
-START_LEVEL = "full"
+START_LEVEL = "ask"
 #: The level a stored value outside COMMAND_LEVELS is read as.
 UNKNOWN_LEVEL = "ask"
 MAX_RULES_PER_BOT = 200

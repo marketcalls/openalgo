@@ -95,6 +95,11 @@ MCP_FILE = "mcp.json"
 #: tool search on and no such flag, 2.1.337 defers every tool of the server.
 ALWAYS_LOAD = "alwaysLoad"
 SETTINGS_FILE = "settings.json"
+#: ``--setting-sources``: the operator's own settings, and no project or local
+#: settings file. SECURITY: Claude Code 2.1.346 reads those from the folders a
+#: turn works in, where a command can write one with allow rules, ``env``,
+#: ``apiKeyHelper`` or hooks for the next turn.
+USER_SETTINGS_ONLY = "user"
 SYSTEM_FILE = "system.md"
 
 #: The composer's efforts Claude Code takes as ``--effort``. ``off`` sends none.
@@ -191,13 +196,24 @@ _CONTROLS = re.compile(r"[\x00-\x1f\x7f]+")
 _SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 
 
-def settings_for(spec: EngineSpec, env: Mapping[str, str], *, web: bool = False) -> dict[str, Any]:
+def settings_for(
+    spec: EngineSpec,
+    env: Mapping[str, str],
+    *,
+    web: bool = False,
+    asks: Sequence[str] = (),
+) -> dict[str, Any]:
     """``settings.json``: hooks off, and the operator's personal instructions left out.
 
     With ``web``, its ``env`` holds the proxy variables of ``env``, which name
     the turn's egress guard: Claude Code 2.1.337 applies a settings ``env``
     over its own environment, and ``--settings`` comes before the operator's
     settings files.
+
+    ``asks`` are ``permissions.ask`` rules. SECURITY: Claude Code 2.1.346 weighs
+    deny over ask over allow across every settings file it loads, so an ask
+    rule for the shell tools sends each command to the permission prompt
+    whatever allow rules the operator's own settings hold.
     """
     folders = [procs.user_home(env) / ".claude"]
     config_dir = env.get(spec.home_env) if spec.home_env else None
@@ -216,6 +232,8 @@ def settings_for(spec: EngineSpec, env: Mapping[str, str], *, web: bool = False)
     if web:
         names = (*egress.PROXY_VARIABLES, *(name.lower() for name in egress.PROXY_VARIABLES))
         settings["env"] = {name: env.get(name, "") for name in (*names, *egress.NO_PROXY_VARIABLES)}
+    if asks:
+        settings["permissions"] = {"ask": list(asks)}
     return settings
 
 
@@ -258,6 +276,8 @@ def turn_args(
         "--tools",
         ",".join((*lookup_tools, *web_tools, *command_tools)),
         *(() if request.compact else ("--disable-slash-commands",)),
+        "--setting-sources",
+        USER_SETTINGS_ONLY,
         "--include-hook-events",
         "--strict-mcp-config",
         "--mcp-config",
@@ -615,10 +635,11 @@ class ClaudeStream:
         bridge = self._bridge
         servers = {} if bridge is None else {bridge.name: self._server_entry(bridge)}
         write_private(run_folder / MCP_FILE, json.dumps({"mcpServers": servers}))
-        write_private(
-            run_folder / SETTINGS_FILE,
-            json.dumps(settings_for(self._spec, env, web=bool(self._web))),
+        commands = None if self._commands is None else self._commands.commands
+        settings = settings_for(
+            self._spec, env, web=bool(self._web), asks=claude_turn.ask_rules(commands)
         )
+        write_private(run_folder / SETTINGS_FILE, json.dumps(settings))
         write_private(run_folder / SYSTEM_FILE, self._request.system_prompt)
         self._launched_at = time.monotonic()
         return turn_args(

@@ -107,6 +107,32 @@ describe('a command card', () => {
     expect(client.post).toHaveBeenCalledWith(ROUTE, { decision: 'deny' })
   })
 
+  it('counts and numbers the lines, so no tail passes unseen', () => {
+    const command = `echo one\n\n\n${'x'.repeat(10)}`
+    renderCard(<EngineRequestCard item={commandRequest({ command })} live />)
+
+    expect(screen.getByText('4 lines, 21 characters')).toBeInTheDocument()
+    const lines = document.querySelectorAll('[data-command-line]')
+    expect(lines).toHaveLength(4)
+    expect(lines[3]?.textContent).toBe(`4${'x'.repeat(10)}`)
+  })
+
+  it('writes characters that hide or reorder text as marked codes', () => {
+    const command = 'echo \u001b[2Ksafe \u202Ercs.exe\rrm -rf x'
+    renderCard(<EngineRequestCard item={commandRequest({ command })} live />)
+
+    const marked = [...document.querySelectorAll('mark')].map((mark) => mark.textContent)
+    expect(marked).toEqual(['\\x1b', '\\u202e', '\\r'])
+    expect(screen.getByText(/invisible or change how text is shown/)).toBeInTheDocument()
+  })
+
+  it('says what Always allow trusts', () => {
+    const note = 'Always allow saves the exact command, not what it does.'
+    renderCard(<EngineRequestCard item={commandRequest({ save_note: note })} live />)
+
+    expect(screen.getByText(note)).toBeInTheDocument()
+  })
+
   it('a stored command card reads back as a command', () => {
     const read = readEngineRequest({ ...commandRequest().request })
 

@@ -924,12 +924,15 @@ class CodexStream:
             return Step(
                 send=[
                     self._line({"jsonrpc": "2.0", "method": "initialized"}),
-                    self._ask(
-                        "config/read", {"cwd": self._cwd, "includeLayers": False}, START_TIMEOUT_S
-                    ),
+                    self._ask("config/read", self._config_query(), START_TIMEOUT_S),
                 ]
             )
         if method == "config/read":
+            if self._commands is not None:
+                found = codex_turn.trusted_project(result.get("layers"))
+                if found is not None:
+                    logger.warning(f"{self._spec.title} loads the project settings in {found}")
+                    return self._refuse(codex_turn.project_trusted(self._spec.title, found))
             return self._configured(ConfigFacts.read(result.get("config"), self._bridge_name))
         if method in ("thread/start", "thread/resume"):
             return self._thread_ready(result)
@@ -947,6 +950,13 @@ class CodexStream:
             )
         self._answer_items = set()
         return Step([Steered(content=text)])
+
+    def _config_query(self) -> dict[str, Any]:
+        """``config/read`` for the folder the turn works in; a turn with commands also asks
+        for the layers, to see whether Codex loads a project's settings there."""
+        if self._commands is None:
+            return {"cwd": self._cwd, "includeLayers": False}
+        return {"cwd": self._commands.commands.grant.folder, "includeLayers": True}
 
     @property
     def _bridge_name(self) -> str | None:

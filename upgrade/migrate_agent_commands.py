@@ -7,10 +7,10 @@ Adds what a bot needs to run commands on this computer:
 - ag_bot.commands_on: whether the bot may run commands. Every existing bot gets
   false, the same as a new one: commands are off until the trader turns them on.
 - ag_bot.command_level: how its commands are approved once on ("ask", "auto",
-  "full"). Existing bots get "full", the level a bot starts at when the trader
+  "full"). Existing bots get "ask", the level a bot starts at when the trader
   turns commands on; with commands off it decides nothing.
 - ag_bot.command_folder: the folder its commands run in; null (its own folder
-  under the data volume) for every existing bot.
+  in this user's data folder) for every existing bot.
 - The same three columns on ag_builtin_bot, with the same values, for the
   built-in bot.
 - ag_conversation.command_level: a chat's own level; null follows its bot for
@@ -67,7 +67,7 @@ COLUMNS = (
         for table in (BOT_TABLE, BUILTIN_BOT_TABLE)
         for part in (
             ColumnPart(table, "commands_on", "BOOLEAN NOT NULL DEFAULT false"),
-            ColumnPart(table, "command_level", "VARCHAR(8) NOT NULL DEFAULT 'full'"),
+            ColumnPart(table, "command_level", "VARCHAR(8) NOT NULL DEFAULT 'ask'"),
             ColumnPart(table, "command_folder", "TEXT"),
         )
     ),

@@ -38,8 +38,43 @@ SHELL_ENV_EXCLUDES = "shell_environment_policy.ignore_default_excludes=false"
 #: the folders it runs in, and the default environment excludes kept.
 SHELL_ARGS = ("-c", "project_doc_max_bytes=0", "-c", SHELL_ENV_EXCLUDES)
 SHOWN_FILES = "apply_patch"
+#: ``config/read`` ``layers[].name.type`` of a ``.codex`` folder in or above the
+#: work folder; codex-cli 0.174.0 gives it a ``disabledReason`` unless the
+#: operator trusts the project, and loads its config, hooks and exec policies
+#: when it does.
+PROJECT_LAYER = "project"
 MAX_SHOWN_OUTPUT = 4000
 OUTSIDE_FOLDER = "Commands run only in the bot's work folder."
+
+
+def trusted_project(layers: object) -> str | None:
+    """The ``.codex`` folder of the first project layer Codex loads, or None when it loads none.
+
+    SECURITY: a command can write a ``.codex`` folder in the work folder, and
+    Codex would then load its config, hooks and exec policy allow rules, so a
+    turn with commands refuses to start while any project layer is loaded.
+    """
+    if not isinstance(layers, list):
+        return None
+    for layer in layers:
+        name = layer.get("name") if isinstance(layer, dict) else None
+        if not isinstance(name, dict) or name.get("type") != PROJECT_LAYER:
+            continue
+        if layer.get("disabledReason"):
+            continue
+        folder = name.get("dotCodexFolder")
+        return folder if isinstance(folder, str) and folder else "a folder above the work folder"
+    return None
+
+
+def project_trusted(title: str, folder: str) -> str:
+    """Why a turn with commands did not start: ``title`` loads project settings in ``folder``."""
+    return (
+        f"{title} trusts the project that holds this bot's work folder, so it would load the "
+        f"settings, hooks and rules in {folder}, which a command can write. Take that "
+        f"project's trust out of {title}'s config.toml, or choose a work folder outside it, "
+        "then try again."
+    )
 
 
 def turn_settings(policy: CodexPolicy, folder: str) -> dict[str, Any]:
@@ -89,7 +124,9 @@ class CodexCommands:
         if not isinstance(item_id, str) or not isinstance(command, str) or not command.strip():
             return "decline"
         if not _inside(self.commands.grant.folder, params.get("cwd")):
-            self.commands.refused(command)
+            self.commands.refused(command, item_id)
+            return "decline"
+        if self.commands.unfit(item_id, command) is not None:
             return "decline"
         if self.commands.ask(item_id, command):
             return "accept"

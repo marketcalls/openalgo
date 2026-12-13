@@ -1,16 +1,18 @@
 """A bot's command switch, level and working folder, and the grant one turn runs under.
 
 Commands are off for every bot, the built-in bot included, until the trader
-turns them on; the level then starts at Full access. A chat may run at its own
-level (``ag_conversation.command_level``), and follows its bot's when it has
-none; the bot's switch is the master, so a chat never runs commands for a bot
-that has them off.
+turns them on; turning them on starts at Ask for approval, and Full access is a
+second choice of its own. A chat may run at its own level
+(``ag_conversation.command_level``), and follows its bot's when it has none;
+the bot's switch is the master, so a chat never runs commands for a bot that
+has them off. Only a surface that shows the approval card runs commands: never
+voice.
 
-The working folder is the bot's own under the data volume
-(``db/agent_workspaces/<bot>``, the ``openalgo_db`` volume in Docker) unless the
-trader names another. A folder the trader names is absolute, not inside
-OpenAlgo's folder (its own ``db/agent_workspaces`` aside) and does not contain
-it; it is compared and saved exactly as written.
+The working folder is the bot's own under this user's data folder
+(:func:`workspaces_root`) unless the trader names another. SECURITY: every
+working folder is outside OpenAlgo's folder and does not contain it, so a
+relative path from it does not reach ``.env`` or the database. A folder the
+trader names is absolute, and is compared and saved exactly as written.
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from database import agent_commands_db, agent_db
 from database.agent_commands_db import StoredCommands
 from services.agent.commands import sandbox
-from services.agent.commands.levels import BUILTIN_REF, FULL, LEVELS, CommandGrant
+from services.agent.commands.levels import ASK, BUILTIN_REF, FULL, LEVELS, CommandGrant
 from services.agent.switches import Switch
 from utils.logging import get_logger
 
@@ -38,9 +40,24 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 logger = get_logger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
-WORKSPACES = PROJECT_ROOT / "db" / "agent_workspaces"
 MAX_FOLDER_CHARS = 1024
 IS_WINDOWS = os.name == "nt"
+
+
+def workspaces_root(source: Mapping[str, str] | None = None) -> Path:
+    """Where the bots' own folders are: ``%LOCALAPPDATA%\\OpenAlgo\\agent_workspaces`` on
+    Windows, ``$XDG_DATA_HOME/openalgo/agent_workspaces`` (``~/.local/share``) elsewhere."""
+    source = os.environ if source is None else source
+    if IS_WINDOWS:
+        local = source.get("LOCALAPPDATA")
+        base = Path(local) if local else Path.home() / "AppData" / "Local"
+        return base / "OpenAlgo" / "agent_workspaces"
+    data = source.get("XDG_DATA_HOME")
+    base = Path(data) if data else Path.home() / ".local" / "share"
+    return base / "openalgo" / "agent_workspaces"
+
+
+WORKSPACES = workspaces_root()
 
 LEVEL_LABELS: Mapping[str, str] = {
     "ask": "Ask for approval",
@@ -49,7 +66,10 @@ LEVEL_LABELS: Mapping[str, str] = {
 }
 LEVEL_HINTS: Mapping[str, str] = {
     "ask": "Asks you before each command. A command you saved with Always allow runs without "
-    "asking.",
+    "asking. Codex runs the commands it counts as read-only without asking: listing and "
+    "reading files (ls, cat, head, tail, grep, rg, find, wc), git status, log, diff and show, "
+    "and their PowerShell forms. Those can read any file OpenAlgo's user can, .env and the "
+    "database included.",
     "auto": "Claude Code (2.1.345 or later) and Codex (0.174.0 or later) let their own reviewer "
     "approve routine commands and ask you about the rest. An older engine, and an API model, "
     "ask you as with Ask for approval.",
@@ -102,7 +122,26 @@ REFUSING: Mapping[str, str] = {
 CHECKING = "OpenAlgo is checking whether it can box commands on this computer."
 IN_DOCKER = (
     "Commands run inside the OpenAlgo container, which holds .env and the database. The "
-    "container does not keep a command away from them."
+    "container does not keep a command away from them. A bot's own folder is inside the "
+    "container too, so it is emptied when the container is made again."
+)
+ENGINE_CHILDREN = (
+    "Stop ends the command Claude Code or Codex is running, but not a process that command "
+    "started on its own to outlive it (Start-Process, nohup, setsid)."
+)
+ALWAYS_ALLOW_TRUSTS_FILES = (
+    "Always allow saves the exact command, not what it does: a saved git status or npm test "
+    "also runs what the bot's files tell it to, such as .home/.gitconfig or package.json, and "
+    "the bot can change those files."
+)
+VAULT_READABLE = (
+    "A command that is not boxed runs as OpenAlgo's user, so it can read the key that seals "
+    "the agent's saved keys: from Credential Manager on Windows, the Keychain on macOS, or its "
+    "file elsewhere."
+)
+DISK_NOT_CAPPED = (
+    "OpenAlgo caps a command's time, output, memory and process count, not how much it writes "
+    "in the work folder."
 )
 CHANGE_FIELDS: Mapping[str, str] = {
     "commands_on": "Commands",
@@ -117,7 +156,7 @@ def bot_key(bot_id: int | None) -> str:
 
 
 def default_folder(bot_id: int | None) -> str:
-    """A bot's own working folder under the data volume."""
+    """A bot's own working folder under :data:`WORKSPACES`."""
     return str(WORKSPACES / bot_key(bot_id))
 
 
@@ -160,10 +199,10 @@ def folder_refusal(folder: str) -> str | None:
         return "Write the folder's full path without .. in it."
     if flavour.normpath(folder) == flavour.normpath(flavour.splitdrive(folder)[0] + flavour.sep):
         return "Choose a folder, not the whole drive."
-    root, workspaces = str(PROJECT_ROOT), str(WORKSPACES)
+    root = str(PROJECT_ROOT)
     if _within(root, folder):
         return "Choose a folder outside OpenAlgo's own folder, not one that holds it."
-    if _within(folder, root) and not _within(folder, workspaces):
+    if _within(folder, root):
         return "Choose a folder outside OpenAlgo's own folder."
     return None
 
@@ -184,7 +223,13 @@ def platform_notes() -> list[str]:
         notes.append(NOT_HIDDEN)
         if status.reason == sandbox.NO_BWRAP:
             notes.append(INSTALL_BWRAP)
-    notes.append(ENGINES_NOT_BOXED)
+    notes += [
+        ENGINES_NOT_BOXED,
+        ENGINE_CHILDREN,
+        ALWAYS_ALLOW_TRUSTS_FILES,
+        VAULT_READABLE,
+        DISK_NOT_CAPPED,
+    ]
     return notes
 
 
@@ -224,6 +269,8 @@ def _checked(body: Mapping[str, Any], stored: StoredCommands) -> StoredCommands:
         if not isinstance(body["on"], bool):
             raise ValueError("on must be true or false")
         on = body["on"]
+        if on and not stored.on:
+            level = ASK
     if "level" in body:
         if body["level"] not in LEVELS:
             raise ValueError(f"level must be one of {', '.join(LEVELS)}")
@@ -298,6 +345,8 @@ def _grant(
 ) -> CommandGrant | None:
     if not stored.on:
         return None
+    if stored.folder is not None and folder_refusal(stored.folder) is not None:
+        return None
     if stored.folder is None and not _made(default_folder(bot_id)):
         return None
     own = conversation.get("command_level") if conversation is not None else None
@@ -321,12 +370,13 @@ def granted(
     """``context`` with the commands its turn may run.
 
     SECURITY: a run that may place orders without asking (``trades_alone``, a
-    trading routine's allowance) runs no command, whatever the bot's level.
+    trading routine's allowance) runs no command, whatever the bot's level, and
+    neither does a surface with no approval card (voice), whatever the model.
     Fails closed: a chat or setting that cannot be read gives no commands. A
     bot whose commands are off has :attr:`Switch.BOT_COMMANDS` named off, on a
     surface that offers commands.
     """
-    if trades_alone or not context.user_id:
+    if trades_alone or not context.user_id or not _offers_commands(context.surface):
         return replace(context, commands=None)
     level: str | None = None
     if context.conversation_id is not None and str(context.conversation_id).isdigit():
@@ -343,8 +393,6 @@ def granted(
     except agent_commands_db.BotNotFound:
         return replace(context, commands=None)
     if not stored.on:
-        if not _offers_commands(context.surface):
-            return replace(context, commands=None)
         off = context.switches_off | {Switch.BOT_COMMANDS.value}
         return replace(context, commands=None, switches_off=off)
     grant = _grant(bot_id, bot_name, stored, {"command_level": level})

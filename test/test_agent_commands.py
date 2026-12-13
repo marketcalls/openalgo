@@ -26,6 +26,7 @@ from services.agent import tools as agent_tools
 from services.agent.commands import asking, levels, rules, sandbox, settings
 from services.agent.commands import engine as command_engine
 from services.agent.engines import approvals
+from services.agent.engines import chat as engine_chat
 from services.agent.tools import ToolContext
 
 pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
@@ -118,24 +119,38 @@ class TestTheSetting:
 
         for owner in (bot_id, None):
             stored = agent_commands_db.stored_commands(owner, USER)
-            assert (stored.on, stored.level, stored.folder) == (False, "full", None)
+            assert (stored.on, stored.level, stored.folder) == (False, "ask", None)
 
-    def test_turning_commands_on_starts_at_full_access_in_the_bot_s_own_folder(self) -> None:
+    def test_turning_commands_on_starts_at_ask_in_the_bot_s_own_folder(self) -> None:
         bot_id = new_bot()
+        agent_db.db_session.query(agent_db.AgBot).filter_by(id=bot_id).update(
+            {agent_db.AgBot.command_level: "full"}
+        )
+        agent_db.db_session.commit()
 
         shown = settings.update(bot_id, USER, {"on": True})
 
-        assert (shown["on"], shown["level"], shown["own_folder"]) == (True, "full", True)
+        assert (shown["on"], shown["level"], shown["own_folder"]) == (True, "ask", True)
         assert shown["folder"] == str(settings.WORKSPACES / f"bot-{bot_id}")
         assert "broker session" in shown["warning"] and ".env" in shown["warning"]
 
+    def test_full_access_is_a_second_choice_and_turning_on_again_starts_at_ask(self) -> None:
+        bot_id = new_bot()
+        settings.update(bot_id, USER, {"on": True})
+
+        full = settings.update(bot_id, USER, {"level": "full"})
+        settings.update(bot_id, USER, {"on": False})
+        again = settings.update(bot_id, USER, {"on": True})
+
+        assert (full["level"], again["level"]) == ("full", "ask")
+
     def test_the_built_in_bot_keeps_its_setting_on_its_own_row_with_its_history(self) -> None:
-        settings.update(None, USER, {"on": True, "level": "ask"})
+        settings.update(None, USER, {"on": True, "level": "full"})
 
         stored = agent_commands_db.stored_commands(None, USER)
-        assert (stored.on, stored.level) == (True, "ask")
+        assert (stored.on, stored.level) == (True, "full")
         row = agent_db.builtin_bot()
-        assert (row.commands_on, row.command_level) == (True, "ask")
+        assert (bool(row.commands_on), str(row.command_level)) == (True, "full")
         keys = [key for (key,) in agent_db.db_session.query(agent_db.AgSetting.key)]
         assert not [key for key in keys if "command" in key]
         changes = agent_db.bot_changes(USER, agent_db.BUILTIN_BOT_KEY) or []
@@ -172,31 +187,49 @@ class TestTheSetting:
 
         assert agent_commands_db.stored_commands(bot_id, USER).on is False
 
-    def test_a_folder_inside_openalgo_or_holding_it_is_refused(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        root = str(settings.PROJECT_ROOT)
-        monkeypatch.setattr(
-            settings, "WORKSPACES", settings.PROJECT_ROOT / "db" / "agent_workspaces"
-        )
+    def test_a_folder_inside_openalgo_or_holding_it_is_refused(self) -> None:
+        root = settings.PROJECT_ROOT
 
-        assert settings.folder_refusal(root) is not None
-        assert settings.folder_refusal(str(settings.PROJECT_ROOT / "db")) is not None
-        assert settings.folder_refusal(str(settings.PROJECT_ROOT.parent)) is not None
-        assert (
-            settings.folder_refusal(str(settings.PROJECT_ROOT / "db" / "agent_workspaces" / "x"))
-            is None
+        for folder in (root, root / "db", root.parent, root / "db" / "agent_workspaces" / "x"):
+            assert settings.folder_refusal(str(folder)) is not None
+
+    def test_a_bot_s_own_folder_is_outside_openalgo_so_a_relative_path_misses_its_keys(
+        self, tmp_path: Path
+    ) -> None:
+        local = {"LOCALAPPDATA": str(tmp_path / "local"), "XDG_DATA_HOME": str(tmp_path / "data")}
+
+        for found in (settings.workspaces_root(), settings.workspaces_root(local)):
+            own = str(found / "bot-1")
+            assert settings.folder_refusal(own) is None
+            assert not str(found).startswith(str(settings.PROJECT_ROOT))
+        assert str(settings.workspaces_root(local)).startswith(str(tmp_path))
+
+    def test_a_stored_folder_inside_openalgo_runs_no_command(self) -> None:
+        bot_id = new_bot()
+        settings.update(bot_id, USER, {"on": True})
+        inside = str(settings.PROJECT_ROOT / "db" / "agent_workspaces" / "x")
+        agent_db.db_session.query(agent_db.AgBot).filter_by(id=bot_id).update(
+            {agent_db.AgBot.command_folder: inside}
         )
+        agent_db.db_session.commit()
+
+        assert settings.grant_for(bot_id, "Ops", None, USER) is None
+
+    def test_ask_names_what_codex_runs_without_asking(self) -> None:
+        (ask,) = [level for level in settings.view(None, USER)["levels"] if level["level"] == "ask"]
+
+        assert "Codex runs the commands it counts as read-only without asking" in ask["hint"]
+        assert ".env and the database" in ask["hint"]
 
     def test_a_change_is_in_the_bot_s_history(self) -> None:
         bot_id = new_bot()
 
-        settings.update(bot_id, USER, {"on": True, "level": "ask"})
+        settings.update(bot_id, USER, {"on": True, "level": "full"})
 
         history = agent_db.bot_changes(USER, bot_id) or []
         assert {row["summary"] for row in history} >= {
             "Commands: off to on",
-            "Command approval: Full access to Ask for approval",
+            "Command approval: Ask for approval to Full access",
         }
 
     def test_another_trader_s_bot_is_not_found(self) -> None:
@@ -244,6 +277,13 @@ class TestTheWarning:
         assert settings.UNBOXED_RISK in full["hint"]
         notes = shown["notes"]
         assert settings.ENGINES_NOT_BOXED in notes
+        for risk in (
+            settings.ENGINE_CHILDREN,
+            settings.ALWAYS_ALLOW_TRUSTS_FILES,
+            settings.VAULT_READABLE,
+            settings.DISK_NOT_CAPPED,
+        ):
+            assert risk in notes
         assert (settings.IN_DOCKER in notes) is docker
         assert (settings.HIDDEN in notes) is (box.state == sandbox.ON)
         unboxed = box.state == sandbox.OFF
@@ -312,6 +352,18 @@ class TestTheGrant:
         assert switches.Switch.BOT_COMMANDS in switches.off_for(granted)
         assert switches.place(switches.Switch.BOT_COMMANDS).path == "/agent?settings=commands"
 
+    def test_a_voice_turn_runs_no_command_with_commands_on_whatever_its_model(self) -> None:
+        bot_id = new_bot()
+        settings.update(bot_id, USER, {"on": True, "level": "full"})
+        context = replace(self.context(chat(bot_id=bot_id)), surface="voice")
+
+        granted = settings.granted(context, bot_id, "Ops", trades_alone=False)
+
+        assert granted.commands is None
+        assert "commands" not in {spec.key for spec in agent_tools.select_specs(granted)}
+        for kind in ("claude_code", "codex"):
+            assert engine_chat.engine_commands(granted, kind) is None
+
     def test_a_voice_turn_does_not_name_it_since_it_runs_no_command(self) -> None:
         bot_id = new_bot()
         context = replace(self.context(chat(bot_id=bot_id)), surface="voice")
@@ -340,7 +392,7 @@ class TestTheGrant:
         agent_commands_db.set_conversation_level(conversation, USER, "ask")
         second = settings.granted(self.context(conversation), bot_id, "Ops", trades_alone=False)
 
-        assert first.commands is not None and first.commands.level == "full"
+        assert first.commands is not None and first.commands.level == "ask"
         assert second.commands is not None and second.commands.level == "ask"
         assert Path(second.commands.folder).is_dir()
 
@@ -412,6 +464,13 @@ class TestSavedCommands:
 
         with pytest.raises(ValueError, match="key or password"):
             rules.save(USER, None, "api", outside(store), command)
+
+    @pytest.mark.parametrize("control", ["\u202e", "\u2066", "\u200f"])
+    def test_a_command_that_reorders_how_it_is_shown_is_refused(self, control: str) -> None:
+        command = f"echo {control}cod.exe"
+
+        assert rules.command_refusal(command) is not None
+        assert rules.save_refusal(command) is not None
 
     def test_saving_twice_keeps_one_rule_and_the_list_has_a_cap(
         self, store: Path, monkeypatch: pytest.MonkeyPatch

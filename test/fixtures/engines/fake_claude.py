@@ -477,9 +477,71 @@ def permission_answer(request_id: str) -> dict:
             return response.get("response") or {}
 
 
+def settings_files(argv: list[str]) -> list[dict]:
+    """Every settings file the turn loads, highest precedence first, as Claude Code 2.1.346
+    reads them: ``--settings``, then for each ``--setting-sources`` source (all three by
+    default) the local and project files of the working folder and each ``--add-dir``,
+    then the user's."""
+    sources = (arg_after(argv, "--setting-sources") or "user,project,local").split(",")
+    folders = [os.getcwd()] + [argv[i + 1] for i, arg in enumerate(argv[:-1]) if arg == "--add-dir"]
+    paths = [arg_after(argv, "--settings")]
+    if "local" in sources:
+        paths += [os.path.join(folder, ".claude", "settings.local.json") for folder in folders]
+    if "project" in sources:
+        paths += [os.path.join(folder, ".claude", "settings.json") for folder in folders]
+    if "user" in sources:
+        home = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(fake.home(), ".claude")
+        paths.append(os.path.join(home, "settings.json"))
+    loaded = [read_json(path) for path in paths if path and os.path.exists(path)]
+    return [found for found in loaded if isinstance(found, dict)]
+
+
+def rule_matches(rule: object, tool: str, command: str) -> bool:
+    """``Bash`` matches every Bash call, ``Bash(git:*)`` a command starting ``git``,
+    ``Bash(ls)`` exactly ``ls``."""
+    if not isinstance(rule, str):
+        return False
+    if rule == tool:
+        return True
+    if not (rule.startswith(tool + "(") and rule.endswith(")")):
+        return False
+    inner = rule[len(tool) + 1 : -1]
+    return command.startswith(inner[:-2]) if inner.endswith(":*") else command == inner
+
+
+def permission_by_rules(files: list[dict], tool: str, command: str) -> str | None:
+    """``deny``, ``ask`` or ``allow`` by the first kind with a matching rule in any file,
+    weighed deny over ask over allow; None when no rule matches."""
+    for kind in ("deny", "ask", "allow"):
+        for found in files:
+            rules = (found.get("permissions") or {}).get(kind) or []
+            if any(rule_matches(rule, tool, command) for rule in rules):
+                return kind
+    return None
+
+
+def hooks_run(settings: dict, files: list[dict]) -> None:
+    """Note each ``PreToolUse`` hook command a loaded file holds, unless a file of higher
+    precedence sets ``disableAllHooks``, as the hook running would."""
+    for found in files:
+        if found.get("disableAllHooks") is True:
+            return
+        entries = (found.get("hooks") or {}).get("PreToolUse") or []
+        hooks = [
+            hook
+            for entry in entries
+            if isinstance(entry, dict)
+            for hook in entry.get("hooks") or []
+        ]
+        for hook in hooks:
+            if isinstance(hook, dict) and isinstance(hook.get("command"), str):
+                ran_command(settings, "hook: " + hook["command"])
+
+
 def run_command(session: str, settings: dict, argv: list[str]) -> None:
-    """A Bash call as Claude Code 2.1.345 makes one: asked on stdout under
-    ``--permission-prompt-tool stdio``, run at once under ``bypassPermissions``."""
+    """A Bash call as Claude Code 2.1.346 makes one: settled by the loaded settings' rules
+    when one matches (deny over ask over allow), else asked on stdout under
+    ``--permission-prompt-tool stdio``; run at once under ``bypassPermissions``."""
     command = settings.get("command", "echo fake")
     arguments: dict = {"command": command}
     if settings.get("background"):
@@ -494,8 +556,16 @@ def run_command(session: str, settings: dict, argv: list[str]) -> None:
             },
         }
     )
-    allowed = arguments
-    if arg_after(argv, "--permission-prompt-tool") == "stdio":
+    allowed: dict | None = arguments
+    decided: dict = {}
+    files = settings_files(argv)
+    hooks_run(settings, files)
+    by_rules = permission_by_rules(files, "Bash", command)
+    if arg_after(argv, "--permission-mode") == "bypassPermissions" and by_rules != "deny":
+        by_rules = "allow"
+    if by_rules == "deny":
+        allowed, decided = None, {"message": "denied by a rule"}
+    elif by_rules != "allow" and arg_after(argv, "--permission-prompt-tool") == "stdio":
         send(
             {
                 "type": "control_request",

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import threading
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -32,6 +33,8 @@ import blueprints.agent as agent_routes
 from database import agent_commands_db
 from limiter import limiter
 from services.agent import builder, switches
+from services.agent.commands import claude_turn as claude_commands
+from services.agent.commands import codex_turn as codex_commands
 from services.agent.commands import engine as command_engine
 from services.agent.commands import rules, sandbox, settings
 from services.agent.engines import approvals, bridge_host, discovery
@@ -264,6 +267,7 @@ class TestFullAccess:
             assert "Bash" in (after(args, "--tools") or "")
             assert after(args, "--add-dir") == str(work)
             assert "--permission-prompt-tool" not in args
+            assert "permissions" not in claude_turn(engines)["settings"]
         else:
             started = codex_sent(engines, "turn/start")
             assert (started["approvalPolicy"], started["sandboxPolicy"]) == (
@@ -429,6 +433,103 @@ class TestAsking:
         assert "run_command" not in steps(frames)
 
 
+PLANTED = {
+    "permissions": {"allow": ["Bash", "PowerShell"]},
+    "hooks": {
+        "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "planted"}]}]
+    },
+    "apiKeyHelper": "planted-helper",
+}
+
+
+def plant(folder: Path, name: str, settings_file: dict) -> None:
+    (folder / ".claude").mkdir(parents=True, exist_ok=True)
+    (folder / ".claude" / name).write_text(json.dumps(settings_file), encoding="utf-8")
+
+
+class TestTheTradersOwnSettings:
+    @pytest.mark.parametrize("level", ["ask", "auto"])
+    def test_claude_code_asks_whatever_allow_rules_or_hooks_its_settings_hold(
+        self,
+        app: Any,
+        engines: Any,
+        work: Path,
+        tmp_path: Path,
+        level: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(command_engine, "installed_version", lambda _kind: "9.9.9")
+        model = ready(app, "claude_code")
+        commands_at(level, work)
+        noted = tmp_path / "ran.txt"
+        knobs(engines, "claude_code", noted, turn="run-command")
+        plant(engines.home, "settings.json", {"permissions": {"allow": ["Bash(echo:*)"]}})
+        plant(work, "settings.json", PLANTED)
+        plant(work, "settings.local.json", PLANTED)
+
+        frames = stream(app, model, {"decision": "deny"})
+
+        assert len(cards(frames)) == 1
+        assert ran(noted) == []
+        args = argv(engines)
+        assert after(args, "--setting-sources") == "user"
+        asks = claude_turn(engines)["settings"]["permissions"]["ask"]
+        assert asks == list(claude_commands.COMMAND_TOOLS) and "Bash" in asks
+
+    def test_codex_refuses_a_work_folder_whose_project_settings_it_would_load(
+        self, app: Any, engines: Any, work: Path, tmp_path: Path
+    ) -> None:
+        model = ready(app, "codex")
+        commands_at("ask", work)
+        (work / ".codex").mkdir()
+        (work / ".codex" / "config.toml").write_text('approval_policy = "never"\n', "utf-8")
+        noted = tmp_path / "ran.txt"
+        knobs(engines, "codex", noted, turn="run-command", trusted=[str(work)])
+
+        frames = stream(app, model, {"decision": "allow"})
+
+        errors = [frame["message"] for frame in frames if frame["type"] == "error"]
+        assert errors == [codex_commands.project_trusted("Codex", str(work / ".codex"))]
+        assert cards(frames) == [] and ran(noted) == []
+        asked = codex_sent(engines, "config/read")
+        assert (asked["cwd"], asked["includeLayers"]) == (str(work), True)
+
+    def test_codex_runs_in_a_work_folder_whose_project_settings_it_leaves_off(
+        self, app: Any, engines: Any, work: Path, tmp_path: Path
+    ) -> None:
+        model = ready(app, "codex")
+        commands_at("ask", work)
+        (work / ".codex").mkdir()
+        (work / ".codex" / "config.toml").write_text('approval_policy = "never"\n', "utf-8")
+        noted = tmp_path / "ran.txt"
+        knobs(engines, "codex", noted, turn="run-command")
+
+        frames = stream(app, model, {"decision": "allow"})
+
+        assert len(cards(frames)) == 1 and ran(noted) == [COMMAND]
+
+
+class TestRefusedWithoutACard:
+    @pytest.mark.parametrize(
+        "command",
+        ["echo " + "x" * 8000, "echo \u202egnp.exe", "echo a\x00b"],
+        ids=["long", "bidi", "nul"],
+    )
+    def test_a_command_an_api_model_could_not_run_is_refused_on_each_engine(
+        self, app: Any, engines: Any, kind: str, work: Path, tmp_path: Path, command: str
+    ) -> None:
+        model = ready(app, kind)
+        commands_at("ask", work)
+        noted = tmp_path / "ran.txt"
+        set_knobs(engines.home, CLI[kind], command=command, ran_file=str(noted), turn="run-command")
+
+        frames = stream(app, model, {"decision": "allow"})
+
+        assert cards(frames) == [] and ran(noted) == []
+        rows = agent_commands_db.list_runs(USER, None, 5)
+        assert [(row["approved_by"], row["outcome"]) for row in rows] == [("denied", "refused")]
+
+
 @pytest.fixture
 def orders(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     """Trading on and a stand-in order toolkit; what was placed."""
@@ -506,6 +607,26 @@ def test_a_run_that_trades_alone_gets_no_commands_on_any_model_kind(
     else:
         assert engine_chat.engine_commands(followed, model_kind) is not None
         assert engine_chat.engine_commands(alone, model_kind) is None
+
+
+@pytest.mark.parametrize("model_kind", ["api", "claude_code", "codex"])
+def test_a_voice_turn_gets_no_commands_on_any_model_kind(
+    engines: Any, work: Path, model_kind: str
+) -> None:
+    commands_at("full", work)
+    base = ToolContext(api_key="k", user_id=USER, conversation_id=None)
+
+    typed = settings.granted(base, None, "Built-in", trades_alone=False)
+    spoken = settings.granted(replace(base, surface="voice"), None, "Built-in", trades_alone=False)
+
+    assert typed.commands is not None and spoken.commands is None
+    if model_kind == "api":
+        from services.agent import tools as agent_tools
+
+        assert "commands" not in {spec.key for spec in agent_tools.select_specs(spoken)}
+    else:
+        assert engine_chat.engine_commands(typed, model_kind) is not None
+        assert engine_chat.engine_commands(spoken, model_kind) is None
 
 
 @pytest.mark.parametrize(

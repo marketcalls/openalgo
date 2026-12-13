@@ -22,7 +22,7 @@ from typing import Any
 
 from sqlalchemy.exc import SQLAlchemyError
 
-from services.agent.commands import rules, runner
+from services.agent.commands import rules, runner, settings
 from services.agent.commands.levels import BUILTIN_REF, CommandGrant
 from services.agent.engines import approvals, bridge_calls
 from services.agent.engines.approvals import Decision, RequestKind, Source
@@ -64,6 +64,7 @@ def card(call: CommandCall) -> dict[str, Any]:
         "level": call.grant.level,
         "may_save": refusal is None,
         "save_refusal": refusal,
+        "save_note": settings.ALWAYS_ALLOW_TRUSTS_FILES if refusal is None else None,
     }
 
 

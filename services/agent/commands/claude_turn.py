@@ -3,10 +3,12 @@
 A turn whose bot runs commands has the CLI's shell tool, ``--add-dir`` for the
 bot's work folder and the bot's level as the permission mode
 (:data:`PERMISSION_MODES`). Below Full access, ``--permission-prompt-tool
-stdio`` makes the CLI ask on stdout (``control_request`` ``can_use_tool``)
-before each command it has not allowed itself; :class:`ClaudeCommands` turns
-that request into the trader's card, or a saved command's allowance, and the
-answer goes back on stdin as a ``control_response``.
+stdio`` makes the CLI ask on stdout (``control_request`` ``can_use_tool``),
+and an ask rule for every shell tool (:func:`ask_rules`) makes it ask before
+each command, whatever allow rules the operator's own settings hold;
+:class:`ClaudeCommands` turns that request into the trader's card, or a saved
+command's allowance, and the answer goes back on stdin as a
+``control_response``.
 """
 
 from __future__ import annotations
@@ -46,6 +48,14 @@ def permission_mode(commands: EngineCommands | None) -> str:
     if commands is None:
         return DEFAULT_MODE
     return PERMISSION_MODES.get(commands.grant.level, DEFAULT_MODE)
+
+
+def ask_rules(commands: EngineCommands | None) -> tuple[str, ...]:
+    """The ``permissions.ask`` rules of a turn: every shell tool below Full access, so no
+    allow rule in the operator's own settings runs a command without the trader's card."""
+    if commands is None or commands.grant.level == FULL:
+        return ()
+    return COMMAND_TOOLS
 
 
 def command_args(commands: EngineCommands | None) -> list[str]:
@@ -110,11 +120,14 @@ class ClaudeCommands:
         command = given.get("command") if isinstance(given, dict) else None
         if not isinstance(given, dict) or not isinstance(command, str) or not command.strip():
             return [permission_answer(request_id, None, UNREADABLE_COMMAND)]
-        if given.get("run_in_background") is True:
-            self.commands.refused(command)
-            return [permission_answer(request_id, None, BACKGROUND_REFUSED)]
         call_id = asked.get("tool_use_id")
         key = call_id if isinstance(call_id, str) else request_id
+        refusal = self.commands.unfit(key, command)
+        if refusal is not None:
+            return [permission_answer(request_id, None, refusal)]
+        if given.get("run_in_background") is True:
+            self.commands.refused(command, key)
+            return [permission_answer(request_id, None, BACKGROUND_REFUSED)]
         if self.commands.ask(key, command):
             return [permission_answer(request_id, given)]
         self._asked[key] = (request_id, given)

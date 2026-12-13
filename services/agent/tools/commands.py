@@ -23,6 +23,7 @@ from services.agent.commands import asking, levels, rules, runner
 from services.agent.engines import approvals
 from services.agent.live_frames import live_of
 from services.agent.prompts import wrap_tool_result
+from services.agent.safety.audit import redact_secrets
 from services.agent.tools.base import OpenAlgoToolkit
 from utils.logging import get_logger
 
@@ -42,6 +43,8 @@ OUTCOME_REFUSED = "refused"
 STOPPED_WORDS = {
     runner.STOPPED_FOR_TIME: "It was stopped at its time limit of {seconds} seconds.",
     runner.STOPPED_FOR_OUTPUT: "It was stopped after writing more than 1 MB of output.",
+    runner.STOPPED_FOR_MEMORY: f"It was stopped after using more than {runner.MEMORY_MB} MB of "
+    "memory.",
     runner.STOPPED_BY_TRADER: "It was stopped because the trader pressed Stop.",
 }
 
@@ -137,7 +140,7 @@ class CommandsToolkit(OpenAlgoToolkit):
             lines.append(STOPPED_WORDS[result.stopped].format(seconds=seconds))
         else:
             lines.append(f"Exit code {result.exit_code}.")
-        lines.append(result.output or "(no output)")
+        lines.append(redact_secrets(result.output) or "(no output)")
         return wrap_tool_result(TOOL, "\n".join(lines), folder=call.grant.folder)
 
     def _record(

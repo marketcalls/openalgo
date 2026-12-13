@@ -183,6 +183,64 @@ class TestTheRunner:
             time.sleep(0.1)
         assert not _alive(child_pid)
 
+    def test_a_command_past_its_memory_is_stopped(
+        self, folder: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(runner, "MEMORY_MB", 1)
+        monkeypatch.setattr(runner, "MEMORY_EVERY_SECONDS", 0.0)
+
+        result = runner.run(sleep_for(60), str(folder), seconds=60, run_id="m")
+
+        assert result.stopped == runner.STOPPED_FOR_MEMORY and result.exit_code is None
+
+    def test_its_job_or_its_limits_hold_its_memory_and_its_processes(
+        self, folder: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        held: list[tuple[int, int | None]] = []
+        made = runner.process_tree.job_for
+
+        def job_for(pid: int, processes: int, memory: int | None = None) -> int | None:
+            held.append((processes, memory))
+            return made(pid, processes, memory)
+
+        monkeypatch.setattr(runner.process_tree, "job_for", job_for)
+
+        runner.run(say("x"), str(folder), seconds=30, run_id="j")
+        line = runner.limited(["sh", "-c", "true"])
+
+        assert held == [(runner.PROCESSES, runner.MEMORY_BYTES)]
+        if WINDOWS:
+            assert line == ["sh", "-c", "true"]
+        else:
+            assert line[:5] == [sys.executable, "-I", "-S", "-c", runner.LIMITS_BOOTSTRAP]
+            assert line[5] == str(runner.MEMORY_BYTES) and int(line[6]) >= runner.TASKS
+            assert line[7:] == ["sh", "-c", "true"]
+
+    @pytest.mark.skipif(not WINDOWS, reason="the Job Object's memory limit is Windows only")
+    def test_the_job_refuses_memory_past_its_limit(
+        self, folder: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        command = (
+            "try { $kept = [byte[]]::new(600MB); Write-Output 'allocated' } "
+            "catch [System.OutOfMemoryException] { Write-Output 'refused' }"
+        )
+
+        room = runner.run(command, str(folder), seconds=60, run_id="w1")
+        monkeypatch.setattr(runner, "MEMORY_BYTES", 400 * 1024 * 1024)
+        held = runner.run(command, str(folder), seconds=60, run_id="w2")
+
+        assert (room.output, held.output) == ("allocated", "refused")
+
+    @pytest.mark.skipif(WINDOWS, reason="Windows holds the limits in the Job Object")
+    def test_the_limits_reach_the_command(self, folder: Path) -> None:
+        python = sys.executable
+        read = "import resource as r; print(r.getrlimit(r.RLIMIT_DATA)[0], r.getrlimit(r.RLIMIT_NPROC)[0])"
+
+        result = runner.run(f"'{python}' -c '{read}'", str(folder), seconds=30, run_id="l")
+
+        data, tasks = result.output.split()
+        assert int(data) == runner.MEMORY_BYTES and int(tasks) >= runner.TASKS
+
     def test_a_missing_folder_runs_nothing(self, tmp_path: Path) -> None:
         result = runner.run(say("x"), str(tmp_path / "nowhere"), seconds=5, run_id="f")
 
@@ -285,6 +343,17 @@ def toolkit(level: str, folder: Path, live: LiveFrames | None) -> CommandsToolki
 
 @pytest.mark.usefixtures("store")
 class TestTheApiTool:
+    def test_a_key_the_command_prints_is_hidden_live_and_in_its_result(self, folder: Path) -> None:
+        key = "sk-" + "a1B2c3D4e5F6g7H8i9J0"
+        seen = _Answerer("allow")
+        tools = toolkit("full", folder, _Live(seen))
+
+        said = tools.run_command(say(key))
+
+        live = "".join(frame.text for frame in seen.frames if isinstance(frame, ToolOutput))
+        assert live and key not in live
+        assert key not in said and "Exit code 0." in said
+
     def test_full_access_runs_at_once_and_records_it(self, folder: Path) -> None:
         seen = _Answerer("allow")
         tools = toolkit("full", folder, _Live(seen))

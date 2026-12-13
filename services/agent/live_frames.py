@@ -20,6 +20,7 @@ from __future__ import annotations
 from typing import Any
 
 from services.agent.frames import Frame, ToolOutput
+from services.agent.safety.audit import redact_secrets
 from services.agent.tools import context_value
 from utils import real_threading
 
@@ -76,11 +77,12 @@ class LiveFrames:
         return False
 
     def output(self, text: str) -> bool:
-        """Send the running call's next piece of output."""
+        """Send the running call's next piece of output, with every secret-shaped value
+        replaced, as an engine's command output is."""
         call_id = self.call_id
         if call_id is None or not text:
             return False
-        return self.send(ToolOutput(id=call_id, text=text))
+        return self.send(ToolOutput(id=call_id, text=redact_secrets(text)))
 
 
 def live_of(context: Any) -> LiveFrames | None:

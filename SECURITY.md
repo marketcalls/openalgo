@@ -75,7 +75,34 @@ orders without asking never runs commands. Read this before you turn it on.
   refuses to run commands rather than running them unboxed. A boxed command
   can still use the network, including 127.0.0.1, but without OpenAlgo's keys.
 - **Claude Code and Codex run commands with their own shell**, which OpenAlgo
-  does not box on any computer.
+  does not box on any computer. Below Full access, OpenAlgo starts Claude Code
+  with an ask rule for Bash and PowerShell and with no project or local
+  settings, so neither your own allow rules nor a settings file a command
+  writes in the work folder runs a command without the card. A Codex turn
+  with commands does not start while Codex loads project settings for the
+  work folder (a `.codex` folder in a project you trusted in Codex).
+- **Codex runs read-only commands without asking.** At Ask for approval,
+  Codex itself runs the commands it counts as read-only (`ls`, `cat`, `head`,
+  `tail`, `grep`, `rg`, `find`, `wc`, `git status`, `log`, `diff`, `show`, and
+  their PowerShell forms) without a card. They can read any file your user
+  can, `.env` and the database included. A bot's own folder is outside
+  OpenAlgo's folder, and a folder you name may not be inside it, so a relative
+  path from the work folder does not reach them.
+- **Stop does not reach a process a Claude Code or Codex command starts to
+  outlive it** (`Start-Process`, `nohup`, `setsid`).
+- **Always allow trusts files the bot can change.** A saved command runs again
+  without asking, but what it does can follow files in the work folder: a
+  saved `git status` also runs what `.home/.gitconfig` names (for example
+  `core.fsmonitor`), and the bot can write that file.
+- **The vault key is readable by a command that is not boxed.** It runs as
+  OpenAlgo's user, so it can read the key that seals the agent's saved keys
+  from Credential Manager on Windows, the Keychain on macOS, or its file
+  elsewhere.
+- **Limits.** An API model's command is stopped past its time limit, 1 MB of
+  output or 2 GB of memory, and may start at most 64 processes (Windows) or
+  512 more tasks (elsewhere). Nothing caps how much it writes in the work
+  folder. Claude Code and Codex apply their own limits to their commands.
+- **Voice never runs commands**, on any model.
 - **Order tools still ask.** OpenAlgo's own order tools raise the order
   approval card at every command level. The risk above is a command that goes
   around them.

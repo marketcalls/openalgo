@@ -12,6 +12,13 @@ Object on Windows, a process group of its own elsewhere. :func:`stop_run`
 kills the trees of one chat turn (the trader pressed Stop), :func:`stop_all`
 every tree (OpenAlgo is stopping).
 
+Its memory is capped three ways: the tree's resident memory, weighed while it
+runs, stops it past :data:`MEMORY_MB`; on Windows its Job Object commits no
+more than that; elsewhere :data:`LIMITS_BOOTSTRAP` sets ``RLIMIT_DATA`` to it
+and ``RLIMIT_NPROC`` to the user's tasks plus :data:`TASKS` before the shell
+starts. ``RLIMIT_AS`` is left alone: V8 and Go reserve far more address space
+than they use, so Node or a Go tool would not start under it.
+
 On Linux, when the sandbox passed its self-check, the command runs inside it
 (:mod:`.sandbox`); when the self-check failed, no command runs.
 """
@@ -23,6 +30,7 @@ import os
 import secrets
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Callable
@@ -50,12 +58,30 @@ STREAMED_BYTES = 64 * 1024
 READ_BYTES = 4096
 #: Most processes a command's Job Object lets run at once.
 PROCESSES = 64
+#: Most tasks a command may add to its user's elsewhere; Linux counts each thread.
+TASKS = 512
+MEMORY_MB = 2048
+MEMORY_BYTES = MEMORY_MB * 1024 * 1024
+MEMORY_EVERY_SECONDS = 0.5
+LIMITS_BOOTSTRAP = """
+import os, resource, sys
+for name, value in ((resource.RLIMIT_DATA, int(sys.argv[1])), (resource.RLIMIT_NPROC, int(sys.argv[2]))):
+    try:
+        hard = resource.getrlimit(name)[1]
+        if hard != resource.RLIM_INFINITY:
+            value = min(value, hard)
+        resource.setrlimit(name, (value, value))
+    except (ValueError, OSError):
+        pass
+os.execvp(sys.argv[3], sys.argv[3:])
+"""
 POLL_SECONDS = 0.05
 MAX_COMMAND_CHARS = 8000
 SANDBOX_TEMP = "/tmp"
 
 STOPPED_FOR_TIME = "time"
 STOPPED_FOR_OUTPUT = "output"
+STOPPED_FOR_MEMORY = "memory"
 STOPPED_BY_TRADER = "stop"
 
 NOT_STARTED = "The shell could not start."
@@ -254,14 +280,19 @@ def _spawn(
 
 def _watch(running: _Running, output: _Output, deadline: float) -> str:
     stop = running.stop
+    weighed = 0.0
     while not running.tree.ended():
+        now = time.monotonic()
         if stop.is_set():
             return STOPPED_BY_TRADER
-        if time.monotonic() >= deadline:
+        if now >= deadline:
             return STOPPED_FOR_TIME
         if output.over.is_set():
             return STOPPED_FOR_OUTPUT
-        running.tree.weigh()
+        if now - weighed >= MEMORY_EVERY_SECONDS:
+            weighed = now
+            if running.tree.weigh() > MEMORY_MB:
+                return STOPPED_FOR_MEMORY
         real_threading.sleep(POLL_SECONDS)
     if stop.is_set():
         return STOPPED_BY_TRADER
@@ -273,6 +304,16 @@ class _Launch:
     argv: list[str]
     folder: str
     env: dict[str, str]
+
+
+def limited(argv: list[str]) -> list[str]:
+    """``argv`` started under the memory and task limits of :data:`LIMITS_BOOTSTRAP`; as it
+    is on Windows, whose Job Object holds them."""
+    if os.name == "nt":
+        return argv
+    tasks = TASKS + process_tree.user_tasks()
+    bootstrap = [sys.executable, "-I", "-S", "-c", LIMITS_BOOTSTRAP]
+    return [*bootstrap, str(MEMORY_BYTES), str(tasks), *argv]
 
 
 def _launch(command: str, folder: str, own: str) -> _Launch | str:
@@ -289,8 +330,9 @@ def _launch(command: str, folder: str, own: str) -> _Launch | str:
         return f"OpenAlgo could not make the bot's home folder {home}."
     if status.state == sandbox.ON and status.bwrap is not None:
         boxed = sandbox.wrap(status.bwrap, folder, argv, sandbox.hidden_paths())
-        return _Launch(boxed, folder, shell.environment(str(home), SANDBOX_TEMP, marker))
-    return _Launch(argv, folder, shell.environment(str(home), own, marker))
+        env = shell.environment(str(home), SANDBOX_TEMP, marker)
+        return _Launch(limited(boxed), folder, env)
+    return _Launch(limited(argv), folder, shell.environment(str(home), own, marker))
 
 
 def run(
@@ -335,7 +377,7 @@ def _run(launch: _Launch, seconds: int, run_id: str, output: _Output) -> Result:
         process,
         launch.env[shell.MARKER_ENV],
         shell.MARKER_ENV,
-        process_tree.job_for(process.pid, PROCESSES),
+        process_tree.job_for(process.pid, PROCESSES, MEMORY_BYTES),
     )
     if not tree.held:
         tree.kill()
