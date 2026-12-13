@@ -27,6 +27,9 @@ from services.agent.tools.market import IST
 
 pytestmark = pytest.mark.skipif(not agno_available(), reason="the agno package is not installed")
 
+#: The built-in bot on a new install: every toolkit and connector.
+BUILTIN = bots.Bot(id=None, name=bots.BUILTIN_NAME)
+
 FUNDS = {
     "availablecash": "1000.00",
     "collateral": "0.00",
@@ -340,7 +343,7 @@ class TestAMarketCardComesBackThroughARead:
         ],
     )
     def test_the_card_spec_comes_back(self, broker, name, args, fields):
-        answer = view_reads.read(_context(), bots.BUILTIN, name, args)
+        answer = view_reads.read(_context(), BUILTIN, name, args)
 
         assert answer.data["kind"] == name
         assert fields <= set(answer.data["spec"])
@@ -351,7 +354,7 @@ class TestAMarketCardComesBackThroughARead:
         broker.answers["get_multiquotes"] = {"status": "success", "results": []}
         broker.answers["get_symbol_info"] = {"status": "success", "data": {}}
         with pytest.raises(views.ViewRefused) as refused:
-            view_reads.read(_context(), bots.BUILTIN, "payoff", {"legs": [LEG]})
+            view_reads.read(_context(), BUILTIN, "payoff", {"legs": [LEG]})
         assert refused.value.status == 422
 
 
@@ -360,7 +363,7 @@ class TestTheHistoryRead:
 
     def _read(self, **args: Any) -> Any:
         asked = {**INFY, "interval": "5m", "start_date": "2026-12-07", "end_date": "2026-12-11"}
-        return view_reads.read(_context(), bots.BUILTIN, "history", {**asked, **args}).data
+        return view_reads.read(_context(), BUILTIN, "history", {**asked, **args}).data
 
     def test_intraday_candles_are_measured_against_the_previous_session_close(self, broker):
         data = self._read()
@@ -405,18 +408,18 @@ class TestTheHistoryRead:
 
 class TestAKeptAnswer:
     def test_it_is_never_served_across_a_mode(self, broker):
-        first = view_reads.read(_context(), bots.BUILTIN, "funds", {})
+        first = view_reads.read(_context(), BUILTIN, "funds", {})
         broker.analyze = True
-        analyzer = view_reads.read(_context(), bots.BUILTIN, "funds", {})
+        analyzer = view_reads.read(_context(), BUILTIN, "funds", {})
         broker.analyze = False
-        again = view_reads.read(_context(), bots.BUILTIN, "funds", {})
+        again = view_reads.read(_context(), BUILTIN, "funds", {})
 
         assert [first.cached, analyzer.cached, again.cached] == [False, False, True]
         assert len(_called(broker, "get_funds")) == 2
 
     def test_a_paper_bot_never_gets_the_live_answer(self, broker):
-        view_reads.read(_context(), bots.BUILTIN, "funds", {})
-        paper = view_reads.read(_context(), replace(bots.BUILTIN, paper=True), "funds", {})
+        view_reads.read(_context(), BUILTIN, "funds", {})
+        paper = view_reads.read(_context(), replace(BUILTIN, paper=True), "funds", {})
 
         assert paper.cached is False
         assert len(_called(broker, "get_funds")) == 2
@@ -428,7 +431,7 @@ class TestAKeptAnswer:
             raise OperationalError("SELECT", {}, Exception("locked"))
 
         monkeypatch.setattr(settings_db, "get_analyze_mode", unreadable)
-        answers = [view_reads.read(_context(), bots.BUILTIN, "funds", {}) for _ in range(2)]
+        answers = [view_reads.read(_context(), BUILTIN, "funds", {}) for _ in range(2)]
 
         assert [answer.cached for answer in answers] == [False, False]
         assert len(_called(broker, "get_funds")) == 2
@@ -451,7 +454,7 @@ class TestOneReadAtATime:
         answers: list[Any] = []
 
         def read() -> None:
-            answers.append(view_reads.read(_context(), bots.BUILTIN, "funds", {}))
+            answers.append(view_reads.read(_context(), BUILTIN, "funds", {}))
 
         first = threading.Thread(target=read)
         second = threading.Thread(target=read)
@@ -470,7 +473,7 @@ class TestOneReadAtATime:
         assert answers[0].data == answers[1].data
 
 
-NO_ACCOUNT = replace(bots.BUILTIN, toolkits=frozenset({"option_viz", "market", "options"}))
+NO_ACCOUNT = replace(BUILTIN, toolkits=frozenset({"option_viz", "market", "options"}))
 
 
 class TestThePositionBookNeedsTheAccountSwitch:
@@ -581,7 +584,7 @@ class TestADataToolDrawsItsCard:
         said = _said(context, tool, arguments)
 
         (card,) = _cards(drawn)
-        answer = view_reads.read(_context(), bots.BUILTIN, read, read_args)
+        answer = view_reads.read(_context(), BUILTIN, read, read_args)
         assert card.kind == snapshot_cards.SNAPSHOT_KIND
         assert card.spec["read"] == read and card.spec["args"] == read_args
         assert card.spec["data"] == answer.data
@@ -671,7 +674,7 @@ class TestADataToolDrawsItsCard:
         context, drawn = _drawing()
         record = context.extras[snapshot_cards.KEY]
 
-        answer = view_reads.read(context, bots.BUILTIN, "quotes", INFY)
+        answer = view_reads.read(context, BUILTIN, "quotes", INFY)
 
         assert answer.data["quote"]["ltp"] == 1520.5
         assert _cards(drawn) == []
@@ -785,7 +788,7 @@ class TestGetHistoryChartsItsRange:
     def test_a_view_read_of_the_range_charts_nothing(self, broker):
         context, drawn = _drawing()
 
-        answer = view_reads.read(context, bots.BUILTIN, "history", RANGE)
+        answer = view_reads.read(context, BUILTIN, "history", RANGE)
 
         assert answer.data["rows_total"] == 5
         assert _cards(drawn) == []

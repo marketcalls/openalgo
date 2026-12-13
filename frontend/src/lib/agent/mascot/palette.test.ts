@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  BUILTIN_COLOR,
   COLOR_NAMES,
   colorName,
   contrastRatio,
@@ -12,6 +11,7 @@ import {
   mix,
   readableOn,
   storedColor,
+  UNOFFERED_COLOR,
 } from './palette'
 
 describe('mascot colours', () => {
@@ -40,15 +40,15 @@ describe('mascot colours', () => {
   })
 
   it('shades steel with its own polished stops', () => {
-    expect(mascotStops(BUILTIN_COLOR)).toEqual(['#f1f4f7', '#aeb8c3', '#66717e'])
+    expect(mascotStops(UNOFFERED_COLOR)).toEqual(['#f1f4f7', '#aeb8c3', '#66717e'])
   })
 
   it('gives a new bot the first colour no other bot wears, never the built-in one', () => {
     expect(freeColor([])).toBe('green')
     expect(freeColor(['green', 'amber', null])).toBe('blue')
-    const everyColour = Object.keys(MASCOT_COLORS).filter((name) => name !== BUILTIN_COLOR)
+    const everyColour = Object.keys(MASCOT_COLORS).filter((name) => name !== UNOFFERED_COLOR)
     expect(freeColor([...everyColour, 'green', 'blue'])).toBe('red')
-    expect(freeColor(everyColour)).not.toBe(BUILTIN_COLOR)
+    expect(freeColor(everyColour)).not.toBe(UNOFFERED_COLOR)
   })
 })
 

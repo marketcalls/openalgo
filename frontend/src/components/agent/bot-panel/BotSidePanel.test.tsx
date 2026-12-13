@@ -7,12 +7,16 @@ import {
   agentQueryKeys,
   type Bot,
   type BotChange,
+  type BotRef,
   type BotValues,
+  type BuiltinBot,
   listBots,
   type Routine,
   type RoutineBotRef,
 } from '@/api/agent'
+import { botOf } from '@/lib/agent/builtinBot'
 import type { PanelView } from '@/lib/agent/panelPages'
+import { builtinBot } from '@/test/botFixtures'
 import {
   claudeSnapshot,
   codexSnapshot,
@@ -49,7 +53,8 @@ const TOOLKITS = [
 
 const server = vi.hoisted(() => ({
   bot: null as Bot | null,
-  updated: [] as Array<[number, BotValues]>,
+  builtin: null as BuiltinBot | null,
+  updated: [] as Array<[BotRef, BotValues]>,
   deleted: [] as number[],
   history: [] as BotChange[],
   refuse: false,
@@ -74,7 +79,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   listModels: async () => server.models,
   listBots: async () => ({
     bots: server.bot ? [server.bot] : [],
-    builtin: { id: null, name: 'OpenAlgo' },
+    builtin: server.builtin ?? builtinBot(),
     toolkits: TOOLKITS,
   }),
   listConversations: async () => [],
@@ -82,11 +87,15 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     server.routinesOf.push(bot)
     return server.routines
   },
-  updateBot: async (id: number, values: BotValues) => {
+  updateBot: async (ref: BotRef, values: BotValues) => {
     server.started += 1
     if (server.gate) await server.gate
     if (server.refuse) throw new Error('name is longer than 80 characters')
-    server.updated.push([id, values])
+    server.updated.push([ref, values])
+    if (ref === 'builtin') {
+      server.builtin = { ...(server.builtin ?? builtinBot()), ...values }
+      return server.builtin
+    }
     server.bot = { ...(server.bot as Bot), ...values }
     return server.bot
   },
@@ -123,6 +132,7 @@ vi.mock('@/api/agentMcp', async (importOriginal) => ({
 
 beforeEach(() => {
   server.bot = { ...DESK }
+  server.builtin = null
   server.updated = []
   server.deleted = []
   server.history = []
@@ -143,8 +153,8 @@ type Handlers = Pick<
 function Mounted({ botId, ...props }: Partial<BotSidePanelProps> & { botId: number | null }) {
   const listing = useQuery({ queryKey: agentQueryKeys.bots(), queryFn: listBots })
   const [view, setView] = useState<PanelView>({ tab: 'details', pages: [] })
-  if (!listing.data) return null
-  const bot = listing.data.bots.find((item) => item.id === botId) ?? null
+  const bot = botOf(listing.data, botId)
+  if (!listing.data || bot === null) return null
   const handlers: Handlers = {
     onClose: vi.fn(),
     onOpenMemory: vi.fn(),
@@ -540,23 +550,98 @@ describe('BotSidePanel', () => {
     expect(server.deleted).toEqual([7])
   })
 
-  it('shows the built-in bot with nothing to edit but its memory', async () => {
+  it('draws the built-in bot as the green hexagon and opens its memory', async () => {
     const user = userEvent.setup()
     const { handlers } = renderPanel({ botId: null })
 
-    expect(await screen.findByText('OpenAlgo')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Edit avatar' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Settings' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('switch')).not.toBeInTheDocument()
+    const avatar = await screen.findByRole('button', { name: 'Edit avatar' })
+    expect(avatar.querySelector('svg')).toHaveAttribute('data-mascot-shape', 'hexagon')
+    expect(screen.getByRole('button', { name: /^Job: Every chat without a bot/ })).toBeVisible()
 
     await user.click(screen.getByRole('button', { name: /Memory/ }))
     expect(handlers.onOpenMemory).toHaveBeenCalledWith({
       id: null,
       name: 'OpenAlgo',
-      color: 'steel',
+      color: 'green',
       face_color: null,
-      shape: null,
+      shape: 'hexagon',
     })
+  })
+
+  it('edits every field of the built-in bot as it does another bot', async () => {
+    const user = userEvent.setup()
+    renderPanel({ botId: null })
+
+    await user.click(await screen.findByRole('button', { name: 'Name: OpenAlgo. Edit' }))
+    await user.clear(screen.getByRole('textbox', { name: 'Name' }))
+    await user.type(screen.getByRole('textbox', { name: 'Name' }), 'Desk{Enter}')
+    await user.click(screen.getByRole('button', { name: /^Job: / }))
+    await user.type(screen.getByRole('textbox', { name: 'Job' }), 'Watches NIFTY{Enter}')
+    await user.click(screen.getByRole('switch', { name: 'May place orders' }))
+    await user.click(screen.getByRole('switch', { name: 'Trade on paper' }))
+    await user.click(screen.getByRole('button', { name: /Tools/ }))
+    await user.click(screen.getByRole('checkbox', { name: 'All tools' }))
+
+    await waitFor(() =>
+      expect(server.updated).toEqual([
+        ['builtin', { name: 'Desk' }],
+        ['builtin', { description: 'Watches NIFTY' }],
+        ['builtin', { may_trade: false }],
+        ['builtin', { paper: true }],
+        ['builtin', { toolkits: ['market', 'options'] }],
+      ])
+    )
+  })
+
+  it("picks the built-in bot's own model or the default, and says which it runs on", async () => {
+    server.models = [
+      modelRow({ id: 1, is_default: true, display_name: 'House model' }),
+      modelRow({ id: 2, display_name: 'Fast model' }),
+    ]
+    const user = userEvent.setup()
+    renderPanel({ botId: null })
+
+    const picker = await screen.findByRole('button', { name: /^Model House model/ })
+    expect(picker).toHaveTextContent('(default)')
+    expect(picker).toHaveAttribute('title', 'Follows the default model set in Agent settings')
+    await user.click(picker)
+    await user.click(screen.getByRole('menuitemradio', { name: /Fast model/ }))
+    await waitFor(() => expect(server.updated).toEqual([['builtin', { model_id: 2 }]]))
+
+    await user.click(await screen.findByRole('button', { name: /^Model Fast model/ }))
+    await user.click(screen.getByRole('menuitemradio', { name: /Use the default model/ }))
+    await waitFor(() => expect(server.updated.at(-1)).toEqual(['builtin', { model_id: null }]))
+  })
+
+  it('resets the built-in bot to the green hexagon, and another bot to its own default', async () => {
+    server.builtin = builtinBot({ color: 'purple', face_color: 'white', shape: 'star' })
+    const user = userEvent.setup()
+    renderPanel({ botId: null })
+
+    await user.click(await screen.findByRole('button', { name: 'Edit avatar' }))
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+
+    await waitFor(() =>
+      expect(server.updated).toEqual([
+        ['builtin', { color: 'green', face_color: null, shape: 'hexagon' }],
+      ])
+    )
+    const avatar = screen.getByRole('button', { name: 'Edit avatar' })
+    await waitFor(() =>
+      expect(avatar.querySelector('svg')).toHaveAttribute('data-mascot-shape', 'hexagon')
+    )
+  })
+
+  it('opens the built-in bot settings with its instructions and history, and no delete', async () => {
+    const user = userEvent.setup()
+    renderPanel({ botId: null })
+
+    await user.click(await screen.findByRole('button', { name: 'Settings' }))
+
+    expect(screen.getByRole('button', { name: /Instructions/ })).toBeVisible()
+    expect(screen.getByRole('button', { name: /History/ })).toBeVisible()
+    expect(screen.queryByRole('button', { name: /^Delete/ })).toBeNull()
+    expect(screen.getByText(/cannot be archived or deleted/)).toBeVisible()
   })
 
   it('closes once its leaving slide has played', async () => {

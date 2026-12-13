@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import type { BotListing, InboxAnswer, InboxItem, InboxView } from '@/api/agent'
 import type { UseInboxResult } from '@/lib/agent/inbox'
+import { builtinBot } from '@/test/botFixtures'
 import { InboxButton, InboxPanel } from './Inbox'
 
 const listed = vi.hoisted(() => ({ view: { rows: [], count: 0 } as InboxView }))
@@ -16,7 +17,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
 
 const BOTS = {
   bots: [{ id: 3, name: 'Desk' }],
-  builtin: { id: null, name: 'OpenAlgo' },
+  builtin: builtinBot(),
   toolkits: [],
 } as unknown as BotListing
 
