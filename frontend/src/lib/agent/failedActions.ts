@@ -1,21 +1,25 @@
 import type { ToolCall } from '@/api/agent'
 import { toolStepLabel } from './toolStepLabel'
 
+/** The block the server wraps a tool's result in for the model (`prompts.wrap_tool_result`). */
+const TOOL_RESULT_BLOCK = /^\s*<tool_result\b[^>]*>\n?([\s\S]*?)\n?<\/tool_result>\s*$/
+
 /** The refusal a call returned, as the broker or the platform worded it. */
 function refusalOf(result: unknown): string | null {
   let value = result
   if (typeof value === 'string') {
     try {
-      value = JSON.parse(value)
+      value = JSON.parse(TOOL_RESULT_BLOCK.exec(value)?.[1] ?? value)
     } catch {
       return null
     }
   }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const record = value as Record<string, unknown>
-  return record.status === 'error' && typeof record.message === 'string' && record.message
+  if (record.status !== 'error' && record.ok !== false) return null
+  return typeof record.message === 'string' && record.message
     ? record.message
-    : null
+    : 'It returned an error.'
 }
 
 export interface FailedAction {

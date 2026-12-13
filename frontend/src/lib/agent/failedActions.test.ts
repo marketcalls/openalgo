@@ -24,6 +24,24 @@ describe('failed actions', () => {
     ])
   })
 
+  it('reads the refusal inside the block a tool result comes wrapped in', () => {
+    const wrapped = [
+      '<tool_result tool="place_order" symbol="NIFTY">',
+      JSON.stringify({
+        ok: false,
+        tool: 'place_order',
+        status: 'error',
+        message: 'Margin is short by 1,200.',
+        retry: false,
+      }),
+      '</tool_result>',
+    ].join('\n')
+
+    expect(
+      failedActions([{ id: 'a', name: 'place_order', writes: true, ok: true, result: wrapped }])
+    ).toEqual([{ id: 'a', text: 'Place order did not go through. Margin is short by 1,200.' }])
+  })
+
   it.each([
     'request_mcp_action',
     'routine_manage',
