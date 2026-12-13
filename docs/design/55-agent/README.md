@@ -3796,7 +3796,9 @@ which `services/whatsapp_bot_service.py` does).
   this request waits in OpenAlgo: <link>", the link rooted at `HOST_SERVER`
   and pointing at the request's chat, or at the Inbox once the request is no
   longer held. `/stop`, `/new` and `/bots` still work, and a turn already
-  running goes on.
+  running goes on. A message that waited for the chat's turn and is taken
+  after the switch went off runs in OpenAlgo and is not answered there
+  (`chat_bridge.deliver` reads the pairing again).
 - Messages from groups, and from accounts not paired, are ignored.
 - **Markdown and tables** (`services/agent/chat_markdown.py`): the agent
   writes markdown, which neither app draws. On WhatsApp it becomes WhatsApp's

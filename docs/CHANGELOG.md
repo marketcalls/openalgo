@@ -56,7 +56,9 @@ fix, live in [docs/releases](releases/).
   bot back.
 - **Chat-app links switch off.** Each Telegram or WhatsApp link has an Answer
   switch. While it is off, a message there gets one short reply saying the bot
-  is paused here, and nothing else runs. A routine's report still goes there,
+  is paused here, and nothing else runs. A message that was waiting for the
+  bot's answer when you switched it off runs in OpenAlgo and is answered
+  there, not in the app. A routine's report still goes there,
   but a question in it is not offered there and waits in the Inbox, and no
   reply there answers it. An Approve or Deny pressed there gets
   one line saying the app is off for that bot and the request waits in
