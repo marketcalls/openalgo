@@ -6,6 +6,27 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
+## [Unreleased]
+
+### A newer OpenAlgo release shows in the header and the chat apps
+
+- **Header badge:** when GitHub has a newer OpenAlgo release, the dashboard
+  header shows `v<version> available`. Its panel has the release name and
+  date, the first few points of the notes, the steps to update this install
+  (Docker, Termux, an Ubuntu server, a git checkout or a downloaded copy) and
+  links to the release notes and the upgrade guide. **Not now** hides it until
+  the next release.
+- **Alerts:** a new **OpenAlgo updates** group on `/alerts` sends one message
+  per release to Telegram and WhatsApp, also across restarts. A channel whose
+  groups were saved before keeps them; tick the new group there.
+- **Log:** one line at start says whether the check is on, and one names a
+  newer release when it is first seen.
+- **How it checks:** at start and every 12 hours, one request to the GitHub
+  releases API that sends nothing about the install. OpenAlgo never downloads
+  or installs anything. `OPENALGO_UPDATE_CHECK = 'False'` in `.env` turns it
+  off and no request is made; a `.env` without the line keeps it on. No
+  migration is needed.
+
 ## [2.0.4.2] - 2026-12-13
 
 ### Agent Routines, Inbox and Live Views Release
