@@ -6,7 +6,139 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
-## [Unreleased]
+## [2.0.4.2] - 2026-12-13
+
+### Agent Routines, Inbox and Live Views Release
+
+78 commits since 2.0.4.1, excluding automated frontend build commits and
+including this release. Full notes:
+[version-2.0.4.2-released.md](releases/version-2.0.4.2-released.md).
+Run `cd upgrade && uv run migrate_all.py`: it runs three new migrations, for
+the Inbox and routine reports, the 15:45 F&O close and the trading panel's
+chats. No Python dependency changed. Remote MCP servers, Fyers Prime accounts
+and scripts that switch analyzer mode on a Semi-Auto account have something to
+do (Action needed below).
+
+### Highlights
+
+- The Inbox holds only what needs you, and what a routine, a watch or a
+  check-back found is reported into the bot's chat and to the chat apps you
+  choose (#2748).
+- Routines, check-backs and watches take turns in a bounded queue and never
+  crowd out your chats (#2749).
+- Cards the bot draws read OpenAlgo's own data, redraw from their pickers and
+  tick live (#2746).
+- No dead ends: engines load the F&O tools up front, a tool's first call is
+  not a failure, and an ability that is off names the switch that turns it on
+  (#2754).
+- The agent panel on /trading runs the built-in bot on its default model,
+  Claude Code and Codex included, with every agent feature (#2750).
+- Claude Code and Codex draw charts, stream quotes, build cards, set up
+  routines and save strategies; an engine can be the default model and is
+  safety-tested again by itself after an update (#2743, #2737, #2738).
+- Routines on a schedule to the minute, a webhook or an order event, as Code,
+  AI, or Check then AI, on one Automations page; a scheduled routine can trade
+  on its own once you allow it (#2671, #2681, #2692, #2726, #2732, #2736).
+- Price and order watches and check-backs (#2670, #2674, #2675).
+- Talk to your bots from Telegram and WhatsApp (#2678, #2680).
+- Connector pages with a permission for each tool, OAuth and Auto-connect
+  sign-in, and images and videos from connectors in the chat (#2691, #2698,
+  #2709, #2718).
+- Remote MCP asks you to approve new connectors and keeps order placement off
+  until you turn it on (#2734).
+- NFO and BFO close at 15:45, and an index contract at 15:30 on its expiry day
+  (#2727).
+- An order is never sent when the Semi-Auto mode cannot be read (#2702).
+- Broker fixes for Fyers, Zerodha and Select Broker.
+- Options analytics: GEX for NIFTY and SENSEX no longer reads 75 and 20
+  times too large, MCX options use their own month's future and count open
+  interest in lots, and the chain, smile, surface and IV chart price off a
+  checked forward (#2765, #2766, #2767, #2768, #2769, #2770, #2772, #2773,
+  #2774, #2775).
+- Agent fixes: Claude Code's tool steps, the charts the bot draws, and
+  report chats on Claude Code and Codex (#2762, #2763, #2764).
+
+### Action needed
+
+- **Remote MCP reachable from the internet:** a `.env` copied from an earlier
+  `.sample.env` keeps approval of new connectors off and order placement on,
+  and the startup log warns about both. Turn approval on under Admin > Remote
+  MCP.
+- **Remote MCP placing orders:** a `.env` without `MCP_OAUTH_REQUIRE_APPROVAL`
+  and `MCP_OAUTH_WRITE_SCOPE_ENABLED` now gets approval on and order placement
+  off. To let Claude or ChatGPT place orders, turn on **Allow order placement**
+  under Admin > Remote MCP and restart OpenAlgo.
+- **Fyers on Prime:** choose Prime under Broker Configuration. Until then
+  OpenAlgo paces requests for the Standard plan and streams at most 100
+  symbols.
+- **Scripts on a Semi-Auto account:** switching analyzer mode through the API
+  answers 403. Switch it from the top bar.
+### Broker fixes
+
+- Fyers: Broker Configuration offers the Standard or Prime API plan, saved
+  without ending the session. Market data, transactions and account calls are
+  each paced within the plan's per-second and per-minute limits, so a burst of
+  quotes no longer queues an order behind it. Streaming is capped at the
+  plan's symbols (100 on Standard, 5,000 on Prime), and symbols over the cap
+  are refused with a message naming the plan, the total and the count in use.
+  Large subscriptions go out in frames of at most 100 topics. A MARKET GTT leg
+  is sent as a Market order on every exchange but BFO, and the GTT book
+  reports each leg's price type (#2735).
+- Zerodha: a modify to MARKET or SL-M sends market protection, so Kite no
+  longer refuses it (#2664, #2706).
+- Select Broker: a broker session that has ended offers Login again (#2564,
+  #2682).
+
+### Security
+
+- Remote MCP: approval of new connectors is on and order placement is off by
+  default (#2734); the 2FA code on the consent screen no longer sends Deny
+  (#2712).
+- Semi-Auto mode refuses an order whose mode cannot be read, and the API can
+  no longer switch analyzer mode on a Semi-Auto account (#2520, #2702).
+- The API Key page's Regenerate and order mode change only the signed-in
+  account (#2699).
+- Connectors never reach a cloud metadata address, and the chat shows only
+  media a connector answered with, never a link the model wrote (#2698,
+  #2709, #2733).
+- A routine's webhook address stays out of the app's and nginx's logs (#2681).
+
+### Development
+
+- Math eval suites check every financial formula against an independent
+  reference, `uv run python -m evals --area math` (#2719).
+- A platform evals framework, `uv run python -m evals`, with areas,
+  thresholds, baselines and a scorecard (#2696).
+- `DESIGN.md`, the design standard, with `docs/design/current-design.md` and
+  `docs/design/ui-audit.md` (#2697).
+- The connector guide for MCP vendors matches the connector pages and per-tool
+  permissions (#2716).
+- CI: slow test jobs in parallel parts (#2739); Docker builds beside the
+  tests, and a job GitHub found no runner for is run again (#2742); security
+  scans weekly, with npm audit (#2745); 28 agent and alert test files that no
+  job listed now run (#2665); gthread gate follow-ups (#2752); lint again
+  before every push (#2661).
+
+### Dependencies
+
+- No Python dependency changed; the SDK pin stays at 2.4.1. Frontend:
+  `@openuidev/react-lang` 0.2.15 to 1.3.0, new
+  `@openuidev/intelligent-ui-library` 0.0.6 and `@openuidev/react-components`
+  0.0.6, and `@openuidev/react-ui` and `@openuidev/react-headless` removed.
+  OpenUI's install telemetry is off (`OPENUI_TELEMETRY_DISABLED=1`) in the
+  Dockerfile and the update scripts.
+
+### Contributors
+
+- **@marketcalls**: the Inbox and routine reports, the background run queue,
+  cards on real data, no dead ends, the /trading panel as the default agent,
+  routines, automations, watches and check-backs, Telegram and WhatsApp, bots,
+  connectors, Remote MCP's safe defaults, the 15:45 F&O close, the Semi-Auto
+  and API Key fixes, the options analytics fixes, the evals framework and math
+  evals, CI and the release.
+- **@Kalaiviswa**: Fyers API plans and streaming caps (#2735), Zerodha market
+  protection on a modify (#2664, #2706), and Login again for a broker session
+  that has ended (#2564, #2682).
 
 ### Agent: a routine's report never locks a chat out of Claude Code or Codex
 
