@@ -12,7 +12,10 @@ words, what the bot is doing. The phrase comes from, in this order:
 
 Each source is dropped once what it describes has passed: a tool's end clears
 the reasoning and the sentence that led to it. Every phrase is masked like any
-text the trader sees, and never carries a tool's name or its arguments as JSON.
+text the trader sees. One that names a tool (any tool OpenAlgo has, and any the
+turn has called, written with or without its underscores) or reads as code
+(braces, brackets, backticks, a call, a JSON key, an assignment) is no phrase
+at all, and the page shows its own words for the step instead.
 
 A turn starts thinking, which the page shows without being told. Status
 frames are live only. A frame that a reasoning or text delta changes
@@ -33,8 +36,8 @@ from typing import Any
 from database.agent_vault import mask
 from services.agent import events as agent_events
 from services.agent.frames import STATUS_PHRASE_MAX, Status, sse
-from services.agent.safety.audit import redact_secrets
-from services.agent.tool_phrases import tool_phrase
+from services.agent.safety.audit import REDACTED, redact_secrets
+from services.agent.tool_phrases import PHRASES, tool_phrase
 
 #: Fewest seconds between two status frames that a delta changed.
 FRAME_GAP_S = 0.4
@@ -62,15 +65,50 @@ _STRUCTURAL = frozenset(
     }
 )
 _BOLD_HEADING = re.compile(r"\*\*([^*\n]{2,120})\*\*")
-_MARKUP = re.compile(r"[*_`#>\[\]]+")
+_MARKUP = re.compile(r"[*#>]+")
+_CODE = re.compile(r"[{}\[\]`\\]|\w\(|\"\s*:|\w=|=>|->|://|</?[A-Za-z]")
+_SNAKE = re.compile(r"\b(?=\w*_)(?=\w*[a-z])\w+\b")
+_CAMEL = re.compile(r"\b[a-z]+[A-Z]\w*\b")
+_TOKEN = re.compile(r"[\w.\-]+")
+_SEPARATED = re.compile(r"[_.\-]|[a-z][A-Z]")
 _PARAGRAPHS = re.compile(r"\n\s*\n")
 _CLAUSE_END = re.compile(r"[.!?;:\n]")
 _SENTENCES = re.compile(r"(?<=[.!?])\s+|\n+")
 
 
-def words(text: str) -> str:
-    """``text`` as a status phrase: masked, no markdown, one line, sentence case, short."""
-    plain = _MARKUP.sub("", redact_secrets(mask(text)))
+def squashed(name: str) -> str:
+    """``name`` in lower case with everything but letters and digits taken out."""
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+def tool_name_forms(name: str) -> frozenset[str]:
+    """How a phrase may write ``name``: squashed, for a name built of several words.
+
+    A one-word name is a word a phrase may use in its own sense.
+    """
+    return frozenset({squashed(name)}) if _SEPARATED.search(name) else frozenset()
+
+
+#: Every tool OpenAlgo has, as :func:`squashed` writes it.
+REGISTERED_TOOLS: frozenset[str] = frozenset().union(*(tool_name_forms(name) for name in PHRASES))
+
+
+def unsafe(text: str, tools: frozenset[str] = REGISTERED_TOOLS) -> bool:
+    """Whether ``text`` names one of ``tools`` or any identifier, or reads as code."""
+    if _CODE.search(text) or _SNAKE.search(text) or _CAMEL.search(text):
+        return True
+    return any(squashed(token) in tools for token in _TOKEN.findall(text))
+
+
+def words(text: str, tools: frozenset[str] = REGISTERED_TOOLS) -> str:
+    """``text`` as a status phrase: masked, no markdown, one line, sentence case, short.
+
+    Empty when it names a tool or reads as code (:func:`unsafe`).
+    """
+    masked = redact_secrets(mask(text)).replace(REDACTED, "redacted")
+    if unsafe(masked, tools):
+        return ""
+    plain = _MARKUP.sub("", masked)
     plain = " ".join(plain.split()).strip(" .,;:")
     if not plain:
         return ""
@@ -81,7 +119,7 @@ def words(text: str) -> str:
     return plain
 
 
-def reasoning_title(text: str) -> str:
+def reasoning_title(text: str, tools: frozenset[str] = REGISTERED_TOOLS) -> str:
     """The model's own heading for what it reasons about now, or ``""``.
 
     A reasoning summary (Codex, OpenAI) opens each part with a bold heading,
@@ -90,20 +128,23 @@ def reasoning_title(text: str) -> str:
     """
     headings = _BOLD_HEADING.findall(text)
     if headings:
-        return words(headings[-1])
+        return words(headings[-1], tools)
     for paragraph in reversed([part.strip() for part in _PARAGRAPHS.split(text)]):
         end = _CLAUSE_END.search(paragraph)
         if end is not None:
-            phrase = words(paragraph[: end.start()])
+            clause = paragraph[: end.start()]
+            if unsafe(clause, tools):
+                return ""
+            phrase = words(clause, tools)
             if len(phrase) >= 3:
                 return phrase
     return ""
 
 
-def narration(text: str) -> str:
+def narration(text: str, tools: frozenset[str] = REGISTERED_TOOLS) -> str:
     """The last sentence the model wrote before a tool call, or ``""``."""
     sentences = [part for part in _SENTENCES.split(text.strip()) if part.strip()]
-    return words(sentences[-1]) if sentences else ""
+    return words(sentences[-1], tools) if sentences else ""
 
 
 class TurnStatus:
@@ -119,6 +160,7 @@ class TurnStatus:
         self._conversation_id = conversation_id
         self._clock = clock
         self._publish = publish
+        self._named: frozenset[str] = REGISTERED_TOOLS
         self._reasoning = ""
         self._title = ""
         self._text = ""
@@ -149,18 +191,22 @@ class TurnStatus:
             self._reset()
         elif kind == "reasoning":
             self._reasoning = (self._reasoning + str(frame.get("delta") or ""))[-REASONING_KEPT:]
-            self._title = reasoning_title(self._reasoning)
+            self._title = reasoning_title(self._reasoning, self._named)
             self._writing = False
         elif kind == "token":
             self._text = (self._text + str(frame.get("delta") or ""))[-NARRATION_KEPT:]
             self._title = ""
             self._writing = not self._tools
         elif kind == "tool_start":
-            self._narration = narration(self._text)
+            name, args = str(frame.get("name") or ""), frame.get("args")
+            self._name_tools(name, args)
+            self._narration = narration(self._text, self._named)
             self._text = ""
             self._writing = False
-            self._tools[str(frame.get("id") or "")] = tool_phrase(
-                str(frame.get("name") or ""), frame.get("args")
+            phrase, step = tool_phrase(name, args)
+            self._tools[str(frame.get("id") or "")] = (
+                "" if unsafe(phrase, self._named) else phrase,
+                step,
             )
         elif kind == "tool_end":
             self._tools.pop(str(frame.get("id") or ""), None)
@@ -172,6 +218,13 @@ class TurnStatus:
             self._wait(WAITING_ANSWER, ASKING)
         elif kind == "engine_request_resolved":
             self._waiting = None
+
+    def _name_tools(self, name: str, args: Any) -> None:
+        """Add the tool called, and a connector's own tool it calls, to the names never said."""
+        named = [name]
+        if isinstance(args, Mapping) and isinstance(args.get("tool"), str):
+            named.append(args["tool"])
+        self._named = self._named.union(*(tool_name_forms(each) for each in named))
 
     def _reset(self) -> None:
         self._reasoning = self._title = self._text = self._narration = ""

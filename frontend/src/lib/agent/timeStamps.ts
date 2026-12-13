@@ -5,6 +5,8 @@
  * quiet spell, and every message gives its exact time on hover or long press.
  */
 
+import { useMemo } from 'react'
+
 const IST = 'Asia/Kolkata'
 
 /** A quiet spell this long between two messages starts a new time line. */
@@ -98,4 +100,29 @@ export function stampedIds(
     previous = message.at
   }
   return stamped
+}
+
+type Written = { id: string; at: number | null }
+
+function marksOf(messages: readonly Written[]): string {
+  return messages.map(({ id, at }) => `${at ?? ''} ${id}`).join('\n')
+}
+
+function fromMarks(marks: string): Written[] {
+  if (!marks) return []
+  return marks.split('\n').map((line) => {
+    const space = line.indexOf(' ')
+    const at = line.slice(0, space)
+    return { id: line.slice(space + 1), at: at === '' ? null : Number(at) }
+  })
+}
+
+/**
+ * The ids to stamp, as {@link stampedIds} gives them. The same set while an
+ * answer streams: it is worked out again only when a message comes, goes or
+ * changes its time.
+ */
+export function useStampedIds(messages: readonly Written[]): Set<string> {
+  const marks = marksOf(messages)
+  return useMemo(() => stampedIds(fromMarks(marks)), [marks])
 }

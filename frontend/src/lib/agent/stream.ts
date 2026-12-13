@@ -101,6 +101,8 @@ export interface ToolStartFrame {
   id: string
   name: string
   args: Record<string, unknown>
+  /** The call changes something the trader owns; see `ToolCall.writes`. */
+  writes?: boolean
 }
 
 /**
@@ -122,6 +124,10 @@ export interface ToolEndFrame {
   loaded?: boolean
   /** True when the engine's CLI had no tool by the name called (`ToolCall.misnamed`). */
   misnamed?: boolean
+  /** The call did not do what it was asked; see `ToolCall.failed`. */
+  failed?: boolean
+  /** Why it did not; see `ToolCall.reason`. */
+  reason?: string | null
 }
 
 /** One chunk of the model's reasoning trace, appended like a token. */

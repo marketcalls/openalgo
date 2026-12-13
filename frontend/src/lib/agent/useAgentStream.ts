@@ -56,6 +56,7 @@ import {
   withPendingEnded,
   withResolution,
 } from './engineRequests'
+import { failureOf } from './failedActions'
 import { putTurnStatus } from './liveStatus'
 import { mergeMedia, readMedia } from './media'
 import { type AgentQuestionSet, readQuestionSet } from './questions'
@@ -615,7 +616,13 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
         case 'tool_start':
           draft.tools = [
             ...draft.tools,
-            { id: frame.id, name: frame.name, args: frame.args ?? {}, at: draft.content.length },
+            {
+              id: frame.id,
+              name: frame.name,
+              args: frame.args ?? {},
+              at: draft.content.length,
+              ...(frame.writes === true ? { writes: true } : {}),
+            },
           ]
           scheduleFlush()
           break
@@ -629,6 +636,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
             started.duration = frame.duration
             if (frame.loaded) started.loaded = true
             if (frame.misnamed) started.misnamed = true
+            Object.assign(started, failureOf(frame))
           } else {
             draft.tools = [
               ...draft.tools,
@@ -640,6 +648,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
                 duration: frame.duration,
                 ...(frame.loaded ? { loaded: true } : {}),
                 ...(frame.misnamed ? { misnamed: true } : {}),
+                ...failureOf(frame),
               },
             ]
           }

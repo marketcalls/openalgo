@@ -77,6 +77,7 @@ from database.settings_db import get_analyze_mode
 from limiter import limiter
 from services.agent import attachments as agent_attachments
 from services.agent import (
+    automation_switches,
     backup_model,
     bot_file,
     bot_history,
@@ -150,6 +151,9 @@ from services.agent.frames import (
 )
 from services.agent.providers import litellm_model_id, pdf_capable, reasoning_capable
 from services.agent.safety import audit
+from services.agent.skills import offer as skills_offer
+from services.agent.skills import switches as skill_switches
+from services.agent.skills import uploads as skill_uploads
 from services.agent.switches import Switch
 from services.agent.tools import ToolContext, snapshot_cards
 from services.agent.unattended import ChannelResume, FollowedTurn, TurnStart
@@ -3847,6 +3851,7 @@ def _skills_payload(username: str, bot_key: int):
                     "description": skill.description,
                     "body": skill.body,
                     "revision": skill.revision,
+                    "enabled": skill.enabled,
                 }
                 for skill in skills
             ]
@@ -3941,6 +3946,208 @@ def undo_bot_skill_change(bot_ref: str, change_id: int):
         return _skill_write_error(message)
     turn_context.release(username, bot_key)
     return _skills_payload(username, bot_key)
+
+
+@agent_bp.route("/api/bots/<bot_ref>/skills/<name>", methods=["PATCH"])
+@check_session_validity
+@_api_limit
+def switch_bot_skill(bot_ref: str, name: str) -> ResponseReturnValue:
+    """Turn one of a bot's learned skills on or off: ``{"enabled": bool}``."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot_key, error = _memory_owner(username, bot_ref)
+    if error:
+        return error
+    body, error = _json_body()
+    if error:
+        return error
+    enabled = body.get("enabled")
+    if not isinstance(enabled, bool):
+        return _error("enabled must be true or false", 400)
+    switched = agent_db.set_learned_skill_enabled(username, bot_key, name, enabled)
+    if switched is None:
+        return _error("Could not switch the skill", 500)
+    if not switched:
+        return _error("This bot has no skill with that name", 404)
+    turn_context.release(username, bot_key)
+    return _skills_payload(username, bot_key)
+
+
+def _skills_bot(username: str, bot_ref: str) -> tuple[bots.Bot | None, Any]:
+    """``(bot, error_response)`` for a bot named in a skills route: an id, or ``builtin``."""
+    if bot_ref == "builtin":
+        return bots.builtin(), None
+    if not bot_ref.isdigit():
+        return None, _error(agent_db.BOT_NOT_FOUND, 404)
+    try:
+        found = bots.by_id(int(bot_ref), username)
+    except bots.BotUnreadable:
+        return None, _error("Could not read the bot", 500)
+    if found is None:
+        return None, _error(agent_db.BOT_NOT_FOUND, 404)
+    return found, None
+
+
+def _skill_listing(bot: bots.Bot) -> ResponseReturnValue:
+    try:
+        return _ok({"data": skill_switches.listing(bot)})
+    except RuntimeError:
+        logger.exception("Could not list the skills of bot %s", bot.id)
+        return _error("Could not read the skills", 500)
+
+
+@agent_bp.route("/api/bots/<bot_ref>/skills-on", methods=["GET"])
+@check_session_validity
+@_api_limit
+def bot_skill_switches(bot_ref: str) -> ResponseReturnValue:
+    """Every skill, whether it is on for the bot, and what each costs a message."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot, error = _skills_bot(username, bot_ref)
+    if bot is None:
+        return error
+    return _skill_listing(bot)
+
+
+@agent_bp.route("/api/bots/<bot_ref>/skills-on", methods=["PUT"])
+@check_session_validity
+@_api_limit
+def set_bot_skill_switches(bot_ref: str) -> ResponseReturnValue:
+    """Turn on exactly the skills ``{"skills": [names]}`` names for the bot."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot, error = _skills_bot(username, bot_ref)
+    if bot is None:
+        return error
+    body, error = _json_body()
+    if error:
+        return error
+    if "skills" not in body:
+        return _error("skills is required: the names to turn on", 400)
+    try:
+        bots.set_skills(bot.id, username, body["skills"])
+    except ValueError as exc:
+        return _error(str(exc), 400)
+    turn_context.release(username, memory.owner_bot(bot.id))
+    agent_events.bots_changed()
+    refreshed, error = _skills_bot(username, bot_ref)
+    if refreshed is None:
+        return error
+    return _skill_listing(refreshed)
+
+
+#: Largest upload body: a pack unpacks to at most 1 MB, so its zip is smaller.
+MAX_SKILL_UPLOAD_BYTES = 2_000_000
+
+
+def _uploaded_pack() -> tuple[str, bytes, ResponseReturnValue | None]:
+    """``(file_name, data, error_response)`` for the pack in the request body."""
+    file_name = request.args.get("file", "")
+    declared = request.content_length
+    too_large = _error(f"A skill file is at most {MAX_SKILL_UPLOAD_BYTES // 1_000_000} MB", 413)
+    if declared is not None and declared > MAX_SKILL_UPLOAD_BYTES:
+        return "", b"", too_large
+    request.max_content_length = MAX_SKILL_UPLOAD_BYTES
+    try:
+        data = request.get_data(cache=False)
+    except RequestEntityTooLarge:
+        return "", b"", too_large
+    if not data:
+        return "", b"", _error("Choose a .zip of the skill folder, or its SKILL.md.", 400)
+    return file_name, data, None
+
+
+def _stored_upload(replacing: str | None) -> ResponseReturnValue:
+    file_name, data, error = _uploaded_pack()
+    if error:
+        return error
+    try:
+        stored = skill_switches.upload(file_name, data, replacing=replacing)
+    except skill_uploads.UploadRefused as refusal:
+        return _error(str(refusal), 400, {"kind": "input"})
+    except RuntimeError:
+        logger.exception("Could not store an uploaded skill")
+        return _error("Could not save the skill. Try again.", 500)
+    agent_events.bots_changed()
+    return _ok({"data": stored}, 200 if replacing else 201)
+
+
+@agent_bp.route("/api/skills/uploaded", methods=["POST"])
+@check_session_validity
+@_api_limit
+def upload_skill() -> ResponseReturnValue:
+    """Add a skill pack: the body is a .zip or a SKILL.md, ``?file=`` its name. Off for every bot."""
+    if not _current_user():
+        return _error("Not authenticated", 401)
+    return _stored_upload(None)
+
+
+@agent_bp.route("/api/skills/uploaded/<name>", methods=["PUT"])
+@check_session_validity
+@_api_limit
+def replace_skill(name: str) -> ResponseReturnValue:
+    """Replace an uploaded skill with the pack in the body; every bot's switch stays."""
+    if not _current_user():
+        return _error("Not authenticated", 401)
+    return _stored_upload(name)
+
+
+@agent_bp.route("/api/skills/uploaded/<name>", methods=["GET"])
+@check_session_validity
+@_api_limit
+def uploaded_skill_files(name: str) -> ResponseReturnValue:
+    """An uploaded skill with the text of each of its files."""
+    if not _current_user():
+        return _error("Not authenticated", 401)
+    try:
+        stored = agent_db.get_uploaded_skill(name)
+    except Exception:
+        logger.exception("Could not read the uploaded skill %s", name)
+        return _error("Could not read the skill", 500)
+    if stored is None:
+        return _error(agent_db.UPLOADED_SKILL_NOT_FOUND, 404)
+    return _ok({"data": stored})
+
+
+@agent_bp.route("/api/skills/uploaded/<name>/download", methods=["GET"])
+@check_session_validity
+@_api_limit
+def download_skill(name: str) -> ResponseReturnValue:
+    """An uploaded skill as a zip, one folder named after it."""
+    if not _current_user():
+        return _error("Not authenticated", 401)
+    try:
+        stored = agent_db.get_uploaded_skill(name)
+    except Exception:
+        logger.exception("Could not read the uploaded skill %s", name)
+        return _error("Could not read the skill", 500)
+    if stored is None:
+        return _error(agent_db.UPLOADED_SKILL_NOT_FOUND, 404)
+    response = Response(
+        skill_uploads.zipped(stored["files"], stored["name"]), mimetype="application/zip"
+    )
+    response.headers["Content-Disposition"] = f'attachment; filename="{stored["name"]}.zip"'
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@agent_bp.route("/api/skills/uploaded/<name>", methods=["DELETE"])
+@check_session_validity
+@_api_limit
+def delete_skill(name: str) -> ResponseReturnValue:
+    """Delete an uploaded skill; it goes off for every bot in the same write."""
+    if not _current_user():
+        return _error("Not authenticated", 401)
+    deleted = agent_db.delete_uploaded_skill(name)
+    if deleted is None:
+        return _error("Could not delete the skill", 500)
+    if not deleted:
+        return _error(agent_db.UPLOADED_SKILL_NOT_FOUND, 404)
+    agent_events.bots_changed()
+    return _ok()
 
 
 @agent_bp.route("/api/conversations", methods=["POST"])
@@ -4131,7 +4338,172 @@ def list_bot_routines(bot_ref: str):
     found, error = _listed_routines(username, bot_ref)
     if error:
         return error
-    return _ok({"data": [_routine_view(routine, username) for routine in found or []]})
+    every_bot = bot_ref == ALL_BOTS
+    bot_id = None if every_bot or bot_ref == "builtin" else int(bot_ref)
+    return _ok(
+        {
+            "data": [_routine_view(routine, username) for routine in found or []],
+            "automations": automation_switches.switches(username, bot_id, every_bot=every_bot),
+        }
+    )
+
+
+SWITCH_MUST_BE_BOOL = "{field} must be true or false"
+
+
+def _switch_body(field: str) -> tuple[bool, ResponseReturnValue | None]:
+    """``(value, error_response)`` for a body that sets one switch, true or false only."""
+    body, error = _json_body()
+    if error:
+        return False, error
+    value = body.get(field)
+    if not isinstance(value, bool):
+        return False, _error(SWITCH_MUST_BE_BOOL.format(field=field), 400)
+    return value, None
+
+
+def _bot_scope(username: str, bot_ref: str) -> tuple[int | None, bool, ResponseReturnValue | None]:
+    """``(bot_id, every_bot, error_response)`` for a bot named in a route, or ``all``."""
+    if bot_ref == ALL_BOTS:
+        return None, True, None
+    bot_id, error = _routine_bot(username, bot_ref)
+    return bot_id, False, error
+
+
+@agent_bp.route("/api/bots/<bot_ref>/automations", methods=["GET"])
+@check_session_validity
+@_api_limit
+def bot_automations(bot_ref: str) -> ResponseReturnValue:
+    """Pause all, and "Automations on" for a bot, or for every bot with ``all``."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot_id, every_bot, error = _bot_scope(username, bot_ref)
+    if error:
+        return error
+    found = automation_switches.switches(username, bot_id, every_bot=every_bot)
+    if found is None:
+        return _error("Could not read the automation switches. Reload the page to try again.", 500)
+    return _ok({"data": found})
+
+
+@agent_bp.route("/api/bots/<bot_ref>/automations", methods=["PATCH"])
+@check_session_validity
+@_api_limit
+def switch_bot_automations(bot_ref: str) -> ResponseReturnValue:
+    """Turn a bot's automations on or off: ``{"on": bool}``; each routine keeps its own switch."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    on, error = _switch_body("on")
+    if error:
+        return error
+    bot_id, error = _routine_bot(username, bot_ref)
+    if error:
+        return error
+    refusal = automation_switches.set_bot(username, bot_id, on)
+    if refusal:
+        return _error(refusal, 404 if refusal == agent_db.BOT_NOT_FOUND else 500)
+    return _ok({"data": {"on": on}})
+
+
+@agent_bp.route("/api/automations/pause", methods=["GET"])
+@check_session_validity
+@_api_limit
+def automations_pause() -> ResponseReturnValue:
+    """Whether Pause all holds every bot's automations."""
+    if not _current_user():
+        return _error("Not authenticated", 401)
+    return _ok({"data": {"paused": agent_db.automations_paused()}})
+
+
+@agent_bp.route("/api/automations/pause", methods=["PUT"])
+@check_session_validity
+@_api_limit
+def set_automations_pause() -> ResponseReturnValue:
+    """Pause every bot's automations, or resume them: ``{"paused": bool}``."""
+    if not _current_user():
+        return _error("Not authenticated", 401)
+    paused, error = _switch_body("paused")
+    if error:
+        return error
+    refusal = automation_switches.set_paused_all(paused)
+    if refusal:
+        return _error(refusal, 500)
+    return _ok({"data": {"paused": paused}})
+
+
+@agent_bp.route("/api/bots/<bot_ref>/watches", methods=["GET"])
+@check_session_validity
+@_api_limit
+def list_bot_watches(bot_ref: str) -> ResponseReturnValue:
+    """A bot's watches still on, watching or paused; every bot's with ``all``."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot_id, every_bot, error = _bot_scope(username, bot_ref)
+    if error:
+        return error
+    found = agent_db.active_watches_of(username, bot_id, every_bot=every_bot)
+    if found is None:
+        return _error("Could not read the watches. Reload the page to try again.", 500)
+    return _ok({"data": found})
+
+
+@agent_bp.route("/api/bots/<bot_ref>/check-backs", methods=["GET"])
+@check_session_validity
+@_api_limit
+def list_bot_check_backs(bot_ref: str) -> ResponseReturnValue:
+    """A bot's check-backs still to come, waiting or paused; every bot's with ``all``."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot_id, every_bot, error = _bot_scope(username, bot_ref)
+    if error:
+        return error
+    found = agent_db.active_check_backs(username, bot_id, every_bot=every_bot)
+    if found is None:
+        return _error("Could not read the check-backs. Reload the page to try again.", 500)
+    return _ok({"data": found})
+
+
+def _pause_answer(
+    row: dict | None, refusal: str | None, not_found: str, ended: str
+) -> ResponseReturnValue:
+    if row is not None:
+        return _ok({"data": row})
+    status = 404 if refusal == not_found else 409 if refusal == ended else 500
+    return _error(refusal or "Could not change it. Try again.", status)
+
+
+@agent_bp.route("/api/watches/<int:watch_id>", methods=["PATCH"])
+@check_session_validity
+@_api_limit
+def pause_watch(watch_id: int) -> ResponseReturnValue:
+    """Pause a watch, which is then not checked, or resume it: ``{"paused": bool}``."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    paused, error = _switch_body("paused")
+    if error:
+        return error
+    row, refusal = automation_switches.set_watch_paused(watch_id, username, paused)
+    return _pause_answer(row, refusal, agent_db.WATCH_NOT_FOUND, agent_db.WATCH_ENDED)
+
+
+@agent_bp.route("/api/check-backs/<int:check_back_id>", methods=["PATCH"])
+@check_session_validity
+@_api_limit
+def pause_check_back(check_back_id: int) -> ResponseReturnValue:
+    """Pause a check-back, which then does not start, or resume it: ``{"paused": bool}``."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    paused, error = _switch_body("paused")
+    if error:
+        return error
+    row, refusal = automation_switches.set_check_back_paused(check_back_id, username, paused)
+    return _pause_answer(row, refusal, agent_db.CHECK_BACK_NOT_FOUND, agent_db.CHECK_BACK_ENDED)
 
 
 @agent_bp.route("/api/routines/send-to", methods=["GET"])
@@ -4295,7 +4667,8 @@ def routine_webhook(token: str):
 
     An oversized body is refused from its declared length before it is read.
     The answer never waits for the run: 202 when it will start, 200 for a
-    delivery already taken, 409 or 429 when it was skipped.
+    delivery already taken, 409 when it was skipped or the routine is paused,
+    429 past a limit.
     """
     declared = request.content_length
     if declared is not None and declared > routine_triggers.MAX_BODY_BYTES:
@@ -4500,9 +4873,10 @@ def inbox_answer(item_id: int):
     ``{"text": str, "trading_enabled"?: bool}`` for a question, the trader's
     answer as the chat's question card writes it. The answer trades only when
     the turn that asked the question did, as its card says: ``trading_enabled``
-    may turn trading off, never on. 404 for an item not the trader's, 409 for
-    one already settled or an approval that lacks an argument, 503 when the
-    items could not be read.
+    may turn trading off, never on. ``{"turn_on": bool, "bot_id"?: int | None}``
+    for the skills offer. 404 for an item not the trader's, 409 for one already
+    settled or an approval that lacks an argument, 503 when the items could not
+    be read.
     """
     username = _current_user()
     if not username:
@@ -4532,9 +4906,37 @@ def inbox_answer(item_id: int):
                 return _error(f"An answer may be at most {MAX_MESSAGE_CHARS} characters", 400)
             asked_trading = (item.get("card") or {}).get("trading") is True
             return _answer_question(username, item, text.strip(), trading and asked_trading)
+        if item["kind"] == skills_offer.KIND:
+            return _answer_offer(username, item, body)
     except inbox.Refused as refused:
         return _error(refused.message, refused.status, {"kind": "input"})
     return _error(inbox.NOT_ANSWERED_HERE, 409, {"kind": "input"})
+
+
+def _answer_offer(username: str, item: dict, body: dict) -> ResponseReturnValue:
+    """Turn the offered skills on for the bot the trader chose, or not now; settled either way."""
+    turn_on = body.get("turn_on")
+    if not isinstance(turn_on, bool):
+        return _error("turn_on must be true or false", 400, {"kind": "input"})
+    try:
+        answer = skills_offer.planned(username, item, turn_on, body.get("bot_id"))
+    except ValueError as exc:
+        return _error(str(exc), 400, {"kind": "input"})
+    except bots.BotUnreadable:
+        return _error("Could not read the bot", 500)
+    by = "trader" if turn_on else "dismissed"
+    if not agent_db.settle_inbox_item(int(item["id"]), by, answer.outcome):
+        return _error(inbox.NOT_OPEN, 409, {"kind": "input"})
+    try:
+        skills_offer.carry_out(username, answer)
+    except ValueError as exc:
+        inbox.release(int(item["id"]))
+        return _error(str(exc), 500)
+    agent_events.inbox_changed()
+    if answer.skills:
+        turn_context.release(username, memory.owner_bot(answer.bot_id))
+        agent_events.bots_changed()
+    return _ok({"data": {"settled": True, "outcome": answer.outcome}})
 
 
 def _answer_approval(username: str, item: dict, approve: bool, note: str | None):
@@ -4748,11 +5150,15 @@ def channel_code(kind: str):
     )
 
 
+CHANNEL_SWITCHES = ("trading", "enabled")
+
+
 @agent_bp.route("/api/channels/<kind>", methods=["PATCH"])
 @check_session_validity
 @_api_limit
 def channel_update(kind: str):
-    """Change the trader's pairing in ``kind``. Body: ``{"trading": bool}``."""
+    """Change the trader's pairing in ``kind``. Body: ``{"trading": bool}``, ``{"enabled": bool}``
+    or both; ``enabled`` false pauses the pairing without unpairing it."""
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
@@ -4761,15 +5167,20 @@ def channel_update(kind: str):
     body, error = _json_body()
     if error:
         return error
-    trading = body.get("trading")
-    if not isinstance(trading, bool):
-        return _error("trading must be true or false", 400, {"kind": "input"})
-    changed = agent_channels.set_trading(username, kind, trading)
-    if changed is None:
-        return _error("Could not change the chat app", 500)
-    if not changed:
-        return _error("That chat app is not paired", 404)
-    return _ok({"trading": trading})
+    asked = {field: body[field] for field in CHANNEL_SWITCHES if field in body}
+    if not asked:
+        return _error("Send trading or enabled, true or false", 400, {"kind": "input"})
+    for field, value in asked.items():
+        if not isinstance(value, bool):
+            return _error(f"{field} must be true or false", 400, {"kind": "input"})
+    for field, value in asked.items():
+        switch = agent_channels.set_trading if field == "trading" else agent_channels.set_enabled
+        changed = switch(username, kind, value)
+        if changed is None:
+            return _error("Could not change the chat app", 500)
+        if not changed:
+            return _error("That chat app is not paired", 404)
+    return _ok(asked)
 
 
 @agent_bp.route("/api/channels/<kind>", methods=["DELETE"])
@@ -5535,6 +5946,8 @@ class _TurnRecorder:
                 "args": payload.get("args"),
                 "at": _utf16_length(self.content()),
             }
+            if payload.get("writes") is True:
+                entry["writes"] = True
             self.tools.append(entry)
             self._open[str(payload.get("id"))] = entry
             self._calls[str(payload.get("id"))] = entry
@@ -5550,6 +5963,10 @@ class _TurnRecorder:
             for neutral in ("loaded", "misnamed"):
                 if payload.get(neutral) is True:
                     entry[neutral] = True
+            if payload.get("failed") is True:
+                entry["failed"] = True
+                if isinstance(payload.get("reason"), str):
+                    entry["reason"] = payload["reason"]
         elif kind == Media.FRAME_TYPE:
             self._keep_media(payload)
         elif kind == "viz":
@@ -7197,6 +7614,7 @@ def _start_chat_turn(
             viz_sink=viz_sink,
             web_search=web_search,
         ),
+        trades_alone=allowance is not None,
     )
     context = replace(context, turn_origin=origin, switches_off=context.switches_off | switches_off)
     quick = (
@@ -7442,12 +7860,18 @@ class _TurnBot:
     #: no chart here.
     chart_away: bool = False
 
-    def scoped(self, context: ToolContext) -> ToolContext:
-        """``context`` narrowed to the bot, and marked when the bot is setting itself up."""
-        return replace(bots.scoped(context, self.bot), bot_setup=self.setup)
+    def scoped(self, context: ToolContext, *, trades_alone: bool) -> ToolContext:
+        """``context`` narrowed to the bot, and marked when the bot is setting itself up.
+
+        SECURITY: a run that places orders without asking (``trades_alone``) is
+        offered no uploaded skill.
+        """
+        return replace(
+            bots.scoped(context, self.bot, trades_alone=trades_alone), bot_setup=self.setup
+        )
 
     def sections(
-        self, conversation_id: int | None, *, trades_alone: bool = False
+        self, conversation_id: int | None, *, trades_alone: bool
     ) -> tuple[prompts.PromptSection, ...]:
         """The bot's sections of this turn's prompt, held steady while the chat is active.
 
@@ -7881,6 +8305,7 @@ def _backup_run(
             viz_sink=viz_sink,
             web_search=ask.web_search,
         ),
+        trades_alone=ask.allowance is not None,
     )
     context = replace(
         context, turn_origin=ask.origin, switches_off=context.switches_off | ask.switches_off
@@ -8091,6 +8516,7 @@ def _engine_chat_turn(
             _operator_words(ask.message, ask.origin, conversation_id),
             web_search=ask.web_search,
         ),
+        trades_alone=ask.allowance is not None,
     )
     context = replace(
         context, turn_origin=ask.origin, switches_off=context.switches_off | ask.switches_off
@@ -8325,6 +8751,7 @@ def _resume_paused_run(
             viz_sink=viz_sink,
             web_search=web_search,
         ),
+        trades_alone=unattended is not None and unattended.allowance is not None,
     )
     context = replace(
         context,

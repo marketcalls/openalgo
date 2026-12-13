@@ -33,6 +33,7 @@ from agent_engines_harness import (
     bound_marker_walk,
     calls,
     isolate,
+    refusing_toolkit,
     sample_env_names,
     set_knobs,
     statuses_of,
@@ -1894,3 +1895,34 @@ def test_each_engine_module_imports_on_its_own(module):
     )
 
     assert result.returncode == 0, result.stderr[-2000:]
+
+
+@pytest.fixture
+def refusing(monkeypatch):
+    """The ``viz`` toolkit swapped for one whose ``refuse_stub`` returns the real
+    broker rejection of an order; request it before ``mounted``."""
+    pytest.importorskip("agno")
+    from test_agent_failed_actions import broker_rejection
+
+    from services.agent.tools import TOOLKITS
+
+    said = broker_rejection(monkeypatch)
+    spec = next(spec for spec in TOOLKITS if spec.key == "viz")
+    monkeypatch.setattr(spec, "cls", refusing_toolkit(said))
+    return said
+
+
+def test_a_refused_call_keeps_the_servers_mark_through_the_cli_and_the_bridge(
+    engines, refusing, mounted
+):
+    from test_agent_failed_actions import BROKER_SAID
+
+    set_knobs(
+        engines.home, "claude", turn="bridge-call", tool="refuse_stub", args={"symbol": "SBIN"}
+    )
+
+    frames, _ = play(request(bridge=mounted))
+
+    (end,) = [frame for frame in frames if frame["type"] == "tool_end"]
+    assert end["name"] == "refuse_stub" and end["ok"] is True
+    assert end["failed"] is True and BROKER_SAID.rstrip(".") in end["reason"]

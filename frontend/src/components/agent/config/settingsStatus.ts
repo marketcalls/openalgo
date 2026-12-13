@@ -106,6 +106,7 @@ export function telegramStatus(listing: ChannelListing | undefined, failed: bool
   if (failed) return { tone: 'attention', text: 'Could not read the chat apps' }
   if (!listing) return { tone: null, text: 'Checking' }
   const paired = listing.channels.find((channel) => channel.kind === 'telegram')
+  if (paired && !paired.enabled) return { tone: 'attention', text: `Paused · ${paired.label}` }
   if (paired) return { tone: 'ready', text: `Paired · ${paired.label}` }
   if (!listing.telegram.running)
     return { tone: 'attention', text: "Not paired · Start OpenAlgo's Telegram bot first" }
@@ -119,6 +120,7 @@ export function whatsappStatus(listing: ChannelListing | undefined, failed: bool
   const { linked, yours, running } = listing.whatsapp
   const paired = listing.channels.find((channel) => channel.kind === 'whatsapp')
   if (paired && yours) {
+    if (!paired.enabled) return { tone: 'attention', text: `Paused · ${paired.label}` }
     return running
       ? { tone: 'ready', text: `On · ${paired.label}` }
       : { tone: 'attention', text: "On · OpenAlgo's WhatsApp bot is stopped" }

@@ -226,13 +226,83 @@ def test_thinking_with_no_heading_gives_its_first_finished_clause() -> None:
 
 def test_the_model_s_words_lose_their_markdown_and_secrets_and_stay_short() -> None:
     secret = "sk-" + "b" * 30
-    assert live_status.words(f"**Use** `{secret}` now.") == "Use redacted now"
+    assert live_status.words(f"**Use** {secret} now.") == "Use redacted now"
     long = live_status.words("word " * 30)
     assert len(long) <= STATUS_PHRASE_MAX and long.endswith("…")
 
 
 def test_the_sentence_before_a_tool_call_is_its_narration() -> None:
     assert live_status.narration("NIFTY is up. Let me check the chain.") == "Let me check the chain"
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        'Let me call get_quotes with {"symbols": ["NIFTY"]}.',
+        "I will run place_order for 50 NIFTY.",
+        "Let me call getquotes for NIFTY.",
+        "Calling placeorder for 50 NIFTY.",
+        "I'll use mcp__openalgo__get_option_chain on NIFTY.",
+        "Now getOptionChain for NIFTY.",
+        "Check `positions` first.",
+        "Run quotes(NIFTY) now.",
+        "Send qty=50 to the desk.",
+    ],
+)
+def test_words_that_name_a_tool_or_read_as_code_are_never_a_phrase(said: str) -> None:
+    assert live_status.reasoning_title(said) == ""
+    assert live_status.narration(said) == ""
+
+
+def test_a_symbol_keeps_its_underscore() -> None:
+    assert (
+        live_status.reasoning_title("Weighing NIFTY_FUT against BANK_NIFTY spot. Then")
+        == "Weighing NIFTY_FUT against BANK_NIFTY spot"
+    )
+
+
+def test_a_turn_whose_words_name_a_tool_shows_the_step_words_instead() -> None:
+    turn = Watched()
+
+    turn.see({"type": "reasoning", "delta": 'Let me call get_quotes with {"symbols": ...'})
+    turn.see({"type": "reasoning", "delta": "}.\n\n"})
+    assert turn.shown == ("", "thinking")
+
+    turn.see({"type": "token", "delta": "I will run place_order for 50 NIFTY."})
+    turn.see({"type": "tool_start", "id": "a", "name": "place_order", "args": {"symbol": "NIFTY"}})
+    assert turn.shown == tool_phrases.tool_phrase("place_order", {"symbol": "NIFTY"})
+
+
+def test_a_connector_tool_seen_in_the_turn_is_never_named_after() -> None:
+    turn = Watched()
+
+    turn.see(
+        {
+            "type": "tool_start",
+            "id": "a",
+            "name": "call_mcp_tool",
+            "args": {"server": "kite", "tool": "kite-holdings"},
+        }
+    )
+    turn.see({"type": "tool_end", "id": "a", "name": "call_mcp_tool", "ok": True})
+    turn.see({"type": "reasoning", "delta": "Kiteholdings again for the totals.\n\n"})
+
+    assert turn.shown == ("", "thinking")
+
+
+def test_a_tool_s_own_words_that_quote_code_fall_back_to_its_step() -> None:
+    turn = Watched()
+
+    turn.see(
+        {
+            "type": "tool_start",
+            "id": "a",
+            "name": "web_search",
+            "args": {"query": "get_quotes api"},
+        }
+    )
+
+    assert turn.shown == ("", "web")
 
 
 # ---------------------------------------------------------------------------
@@ -375,3 +445,87 @@ def test_a_stored_tool_call_keeps_where_the_answer_was_when_it_started() -> None
         recorder.observe(frame)
 
     assert [tool["at"] for tool in recorder.tools] == [19, 35]
+
+
+# ---------------------------------------------------------------------------
+# A call that changes something
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "name",
+    sorted(set(bridge_tools.gated_kinds()) | {"place_order", "request_mcp_action"}),
+)
+def test_every_call_that_waits_for_the_trader_s_approval_says_it_writes(name: str) -> None:
+    from services.agent.frames import ToolStart
+
+    assert ToolStart(id="a", name=name, args={}).to_dict()["writes"] is True
+
+
+@pytest.mark.parametrize(
+    ("name", "args", "writes"),
+    [
+        ("routine_manage", {"action": "create"}, True),
+        ("routine_manage", {"action": "pause"}, True),
+        ("routine_manage", {"action": "list"}, False),
+        ("routine_code", {}, True),
+        ("save_flow", {}, True),
+        ("get_quotes", {"symbols": []}, False),
+        ("call_mcp_tool", {"server": "kite", "tool": "holdings"}, False),
+        ("web_search", {"query": "nifty"}, False),
+        ("mcp__openalgo__cancel_order", {}, True),
+    ],
+)
+def test_a_call_says_whether_it_changes_something(name: str, args: dict, writes: bool) -> None:
+    from services.agent.frames import ToolStart
+
+    assert ToolStart(id="a", name=name, args=args).to_dict()["writes"] is writes
+
+
+def test_a_stored_call_keeps_whether_it_changes_something() -> None:
+    from blueprints.agent import _TurnRecorder
+
+    recorder = _TurnRecorder()
+    for frame in (
+        {"type": "tool_start", "id": "c1", "name": "routine_delete", "args": {}, "writes": True},
+        {"type": "tool_end", "id": "c1", "name": "routine_delete", "ok": False, "result": "x"},
+        {"type": "tool_start", "id": "c2", "name": "get_quote", "args": {}, "writes": False},
+    ):
+        recorder.observe(frame)
+
+    assert [tool.get("writes") for tool in recorder.tools] == [True, None]
+
+
+def test_a_status_frame_held_back_by_its_gap_goes_out_while_the_model_is_quiet() -> None:
+    import threading
+    import time
+
+    from services.agent import stream as agent_stream
+    from services.agent.frames import Reasoning
+
+    def start(queue: Any, stop: Any, handle: Any) -> threading.Thread:
+        def produce() -> None:
+            queue.put(Reasoning(delta="**Reading the chain**\n\n"))
+            queue.put(Reasoning(delta="**Weighing the strikes**\n\n"))
+            ends = time.monotonic() + 1.5
+            while time.monotonic() < ends and not stop.is_set():
+                time.sleep(0.01)
+            handle.finished = True
+
+        thread = threading.Thread(target=produce, daemon=True)
+        thread.start()
+        return thread
+
+    status = live_status.TurnStatus(7, publish=lambda _chat, _step: None)
+    said: list[tuple[float, str]] = []
+    began = time.monotonic()
+    for chunk in agent_stream._pump(start, lambda _handle: None, max_seconds=None):
+        if chunk.startswith("data: "):
+            frame = status.observe(json.loads(chunk[len("data: ") :]))
+        else:
+            frame = status.tick()
+        if frame is not None:
+            said.append((time.monotonic() - began, json.loads(frame[len("data: ") :])["phrase"]))
+
+    assert [phrase for _at, phrase in said] == ["Reading the chain", "Weighing the strikes"]
+    assert said[-1][0] < 1.2

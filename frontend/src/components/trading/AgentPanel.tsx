@@ -75,7 +75,7 @@ import type { FollowUp } from '@/lib/agent/followUp'
 import { hydrateMessages } from '@/lib/agent/hydrate'
 import { INBOX_PATH, inboxLabel, useInbox } from '@/lib/agent/inbox'
 import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
-import { stampedIds } from '@/lib/agent/timeStamps'
+import { useStampedIds } from '@/lib/agent/timeStamps'
 import { formatRelative } from '@/lib/agent/relativeTime'
 import { useReportChannels } from '@/lib/agent/routines'
 import { useAnsweredElsewhere } from '@/lib/agent/storedThread'
@@ -342,7 +342,7 @@ function PanelThread({
     return -1
   }, [messages])
   const answerable = !running && lastAssistantIndex === messages.length - 1
-  const stamped = useMemo(() => stampedIds(messages), [messages])
+  const stamped = useStampedIds(messages)
 
   return (
     // The one scrolling region. Positioned, because the pin reads offsetTop against it.

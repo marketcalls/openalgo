@@ -340,6 +340,26 @@ PICTURE = {
 }
 
 
+def refusing_toolkit(said):
+    """A stand-in for the ``viz`` toolkit whose ``refuse_stub`` returns ``said``, as
+    the toolkit that refused a call returned it."""
+    from services.agent.tools.base import OpenAlgoToolkit
+
+    class Refusing(OpenAlgoToolkit):
+        def __init__(self, context):
+            super().__init__(context, name="viz", tools=[self.refuse_stub])
+
+        def refuse_stub(self, symbol: str) -> str:
+            """Refuse a stub order.
+
+            Args:
+                symbol: The symbol.
+            """
+            return said
+
+    return Refusing
+
+
 def drawing_toolkit(drawn=None, hold=None):
     """A stand-in for the ``viz`` toolkit: ``plot_stub`` draws a chart (for the
     symbol ``SLOW`` it then sets the event ``drawn`` and waits for ``hold``), and

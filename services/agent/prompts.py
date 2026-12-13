@@ -119,6 +119,11 @@ ASSISTANT_NAME = "OpenAlgo Assistant"
 #: Wrapper for anything a tool returned from the platform's own service layer.
 TAG_TOOL_RESULT = "tool_result"
 
+#: The ``outcome`` on a tool result's opening tag when the call did not do what
+#: it was asked: the platform, the broker or a connector refused it, or it
+#: failed. Written by the toolkit that knows it (:func:`wrap_tool_result`).
+OUTCOME_FAILED = "failed"
+
 #: Wrapper for search results and page text, which are lower trust than
 #: platform data and are labelled separately so the model does not hand a random
 #: page the authority of the broker's own position book.
@@ -301,20 +306,47 @@ def wrap_untrusted(tag: str, text: Any, **attributes: Any) -> str:
     return f"{opening}\n{body}\n</{tag}>"
 
 
-def wrap_tool_result(tool: str, result: Any, **attributes: Any) -> str:
+def wrap_tool_result(tool: str, result: Any, *, failed: bool = False, **attributes: Any) -> str:
     """Wrap one tool result for the model, labelled with the tool that produced it.
 
     Args:
         tool: The tool's registered name, escaped into the opening tag.
         result: The tool's return value, already serialised by the toolkit
             (``OpenAlgoToolkit.to_json`` caps and normalises it).
+        failed: The call did not do what it was asked; the tag says
+            ``outcome="failed"`` (:data:`OUTCOME_FAILED`), which the chat reads
+            on every model kind (:func:`reports_failure`).
         **attributes: Extra labels, such as the symbol or exchange the result is
             about. Escaped like every other attribute.
 
     Returns:
         A ``<tool_result>`` block.
     """
-    return wrap_untrusted(TAG_TOOL_RESULT, result, tool=tool, **attributes)
+    outcome = OUTCOME_FAILED if failed else None
+    return wrap_untrusted(TAG_TOOL_RESULT, result, tool=tool, outcome=outcome, **attributes)
+
+
+_TOOL_RESULT_BLOCK = re.compile(
+    rf"\A\s*<{TAG_TOOL_RESULT}\b(?P<attributes>[^>]*)>\n?(?P<body>.*?)\n?</{TAG_TOOL_RESULT}>\s*\Z",
+    re.DOTALL,
+)
+_FAILED_OUTCOME = re.compile(rf'(?:^|\s)outcome="{OUTCOME_FAILED}"(?:\s|$)')
+
+
+def reports_failure(result: Any) -> bool:
+    """Whether ``result`` is a :func:`wrap_tool_result` block its toolkit marked failed.
+
+    Only the block's own opening tag counts: what a block wraps is neutralised
+    by :func:`wrap_untrusted`, so a result cannot mark itself.
+    """
+    found = _TOOL_RESULT_BLOCK.match(result) if isinstance(result, str) else None
+    return found is not None and _FAILED_OUTCOME.search(found["attributes"]) is not None
+
+
+def tool_result_body(result: Any) -> str | None:
+    """What a :func:`wrap_tool_result` block wraps, or None when ``result`` is not one."""
+    found = _TOOL_RESULT_BLOCK.match(result) if isinstance(result, str) else None
+    return found["body"] if found is not None else None
 
 
 def wrap_web_result(query_source: str, result: Any, **attributes: Any) -> str:
@@ -1697,6 +1729,7 @@ ENGINE_PREFIX_LINE = "- Call OpenAlgo's tools by their full names, {prefix}<name
 
 SKILL_INSTRUCTIONS_TOOL = "get_skill_instructions"
 SKILL_REFERENCE_TOOL = "get_skill_reference"
+SKILL_SETTING_TOOL = "show_skill_setting"
 
 #: The tools a prompt tells the model to call by name.
 CALLED_BY_NAME = (UI_GUIDE_TOOL, SDK_GUIDE_TOOL, SKILL_INSTRUCTIONS_TOOL, SKILL_REFERENCE_TOOL)

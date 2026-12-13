@@ -11,6 +11,7 @@ import type { MascotBeatCue, MascotState } from '@/lib/agent/mascot/motion'
 import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
 import { type MemoryBot, memoryOwner } from '@/lib/agent/memory'
 import {
+  BUILTIN_PAGES,
   PAGE_TITLES,
   PANEL_TABS,
   type PanelPage,
@@ -23,6 +24,7 @@ import { JournalTab } from './JournalTab'
 import { type PanelBot, PanelHero } from './PanelHero'
 import { ConnectorsPage, HistoryPage, InstructionsPage, SettingsPage, ToolsPage } from './pages'
 import { PageHeader, ROUND_BUTTON } from './rows'
+import { SkillsPage } from './SkillsPage'
 
 export interface BotSidePanelProps {
   /** Null shows the built-in bot. */
@@ -204,6 +206,7 @@ export function BotSidePanel({
             <PageBody
               page={page}
               bot={bot}
+              self={self}
               builtinName={builtinName}
               toolkits={toolkits}
               restored={restored}
@@ -272,14 +275,15 @@ function SaveError({ error, className }: { error: Error | null; className: strin
   )
 }
 
-/** A page is open, and it is one this bot has: the built-in bot has none. */
+/** A page is open, and it is one this bot has: the built-in bot has only its Skills. */
 function opensPage(page: PanelPage | null, bot: Bot | null): page is PanelPage {
-  return page !== null && bot !== null
+  return page !== null && (bot !== null || BUILTIN_PAGES.has(page))
 }
 
 interface PageBodyProps {
   page: PanelPage
   bot: Bot | null
+  self: MemoryBot
   builtinName: string
   toolkits: BotToolkit[]
   restored: string | null
@@ -292,6 +296,7 @@ interface PageBodyProps {
 function PageBody({
   page,
   bot,
+  self,
   builtinName,
   toolkits,
   restored,
@@ -300,6 +305,9 @@ function PageBody({
   onRestore,
   onDeleted,
 }: PageBodyProps) {
+  if (page === 'skills') {
+    return <SkillsPage key={memoryOwner(self)} owner={memoryOwner(self)} color={self.color} />
+  }
   if (bot === null) return null
   switch (page) {
     case 'settings':
