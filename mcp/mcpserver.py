@@ -1495,10 +1495,17 @@ def get_option_greeks(
                              Optional — auto-detected when omitted.
         expiry_time: Custom expiry time in HH:MM format (e.g., '19:00'). Required for
                      MCX contracts with non-standard expiry times. Exchange defaults:
-                     NFO/BFO=15:30, CDS=12:30, MCX=23:30.
+                     NFO/BFO=15:30, CDS=12:30, CRYPTO=17:30 (XAUT 21:30), MCX=the
+                     close of that day's session in the market calendar.
 
     Returns:
         JSON with greeks, implied_volatility, spot_price, strike, days_to_expiry.
+        From the expiry cut-off to the close of that day's session
+        implied_volatility is null, time_value is 0, delta is 1 or -1 for an
+        in-the-money leg that is settled by delivery (a stock option) and 0
+        otherwise, the other Greeks are 0, intrinsic_value is given and note says
+        which price decided moneyness. After that close the option has expired
+        and the call fails with "Option has expired on DD-Mon-YYYY".
     """
     try:
         params: dict[str, Any] = {

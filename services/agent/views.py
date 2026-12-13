@@ -138,15 +138,20 @@ class View:
         }
 
 
+def _property(kind: str) -> dict[str, Any]:
+    """One property of an outline: ``type`` or ``type:description``, where ``a|b`` is either type."""
+    names, colon, description = kind.partition(":")
+    types = names.split("|")
+    outline: dict[str, Any] = {"type": types[0] if len(types) == 1 else types}
+    if colon:
+        outline["description"] = description
+    return outline
+
+
 def _object(**properties: str) -> dict[str, Any]:
     return {
         "type": "object",
-        "properties": {
-            name: {"type": kind.split(":")[0], "description": kind.partition(":")[2]}
-            if ":" in kind
-            else {"type": kind}
-            for name, kind in properties.items()
-        },
+        "properties": {name: _property(kind) for name, kind in properties.items()},
     }
 
 
@@ -333,11 +338,12 @@ VIEWS: dict[str, View] = {
         View(
             "option_greeks",
             "Greeks",
-            "One option's delta, gamma, theta, vega and implied volatility.",
+            "One option's delta, gamma, theta, vega and implied volatility. Implied "
+            "volatility is null from the option's expiry cut-off, when no time value is left.",
             "options",
             "get_option_greeks",
             (_SYMBOL, _EXCHANGE),
-            _object(greeks="object:delta, gamma, theta, vega", implied_volatility="number"),
+            _object(greeks="object:delta, gamma, theta, vega", implied_volatility="number|null"),
             ("symbol",),
             ttl_s=10.0,
         ),
