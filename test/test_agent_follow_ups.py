@@ -31,8 +31,9 @@ from test_agent_steering import Scripted, answers_the_last_message, calls  # noq
 
 import blueprints.agent as agent_routes  # noqa: E402
 from database import agent_db  # noqa: E402
+from database.agent_db import ChannelAccount  # noqa: E402
 from limiter import limiter  # noqa: E402
-from services.agent import chat_bridge, follow_ups, live_turns  # noqa: E402
+from services.agent import channels, chat_bridge, follow_ups, live_turns  # noqa: E402
 from services.agent import settings as agent_settings  # noqa: E402
 from services.agent import steering as agent_steering  # noqa: E402
 from utils import stream_registry  # noqa: E402
@@ -569,6 +570,13 @@ class Said:
         return False
 
 
+def telegram_on() -> dict[str, Any]:
+    """The trader's Telegram pairing, switched on, as the channel its waiting words keep."""
+    account = ChannelAccount("telegram", "42", "42", "@trader")
+    assert channels.pair(account, channels.new_code(USER, "telegram").text).user_id == USER
+    return {"kind": "telegram", "external_id": "42", "chat_id": "42", "trading": False}
+
+
 def test_a_chat_app_message_sent_while_its_turn_runs_waits_and_is_answered_there(
     api_turn, monkeypatch
 ):
@@ -582,7 +590,7 @@ def test_a_chat_app_message_sent_while_its_turn_runs_waits_and_is_answered_there
     chat = conversation()
     response = start(client, chat, "What are my funds?")
     assert turn.tool_started.wait(WAIT)
-    channel = {"kind": "telegram", "external_id": "42", "chat_id": "42", "trading": False}
+    channel = telegram_on()
 
     with app.app_context():
         assert agent_routes.queue_channel_message(USER, chat, "And my positions?", channel)
@@ -593,6 +601,40 @@ def test_a_chat_app_message_sent_while_its_turn_runs_waits_and_is_answered_there
     response.close()
     assert wait_until(lambda: "Answering: And my positions?" in said.lines)
     assert wait_until(lambda: stored(chat)[-1] == ("assistant", "Answering: And my positions?"))
+
+
+@pytest.mark.parametrize(
+    "leave",
+    [
+        lambda: agent_db.set_channel_enabled(USER, "telegram", False),
+        lambda: agent_db.unpair_channel(USER, "telegram"),
+    ],
+    ids=["switched-off", "unpaired"],
+)
+def test_a_chat_app_message_that_waited_is_not_answered_there_once_the_app_is_off(
+    api_turn, monkeypatch, leave
+):
+    client, turn = api_turn
+    turn.script(calls("get_funds"), answers_the_last_message)
+    turn.script(answers_the_last_message)
+    app = agent_app()
+    said = Said()
+    monkeypatch.setattr(chat_bridge._connection, "app", app)
+    monkeypatch.setattr(chat_bridge, "messenger_for", lambda _channel: said)
+    chat = conversation()
+    response = start(client, chat, "What are my funds?")
+    assert turn.tool_started.wait(WAIT)
+    channel = telegram_on()
+    with app.app_context():
+        assert agent_routes.queue_channel_message(USER, chat, "And my positions?", channel)
+
+    assert leave() is True
+    turn.release.set()
+    response.get_data()
+    response.close()
+
+    assert wait_until(lambda: stored(chat)[-1] == ("assistant", "Answering: And my positions?"))
+    assert said.lines == []
 
 
 def test_a_chat_app_message_that_waited_runs_as_a_chat_apps_turn(api_turn, monkeypatch):
@@ -614,7 +656,7 @@ def test_a_chat_app_message_that_waited_runs_as_a_chat_apps_turn(api_turn, monke
     chat = conversation()
     response = start(client, chat, "What are my funds?")
     assert turn.tool_started.wait(WAIT)
-    channel = {"kind": "telegram", "external_id": "42", "chat_id": "42", "trading": False}
+    channel = telegram_on()
 
     with app.app_context():
         assert agent_routes.queue_channel_message(USER, chat, "And my positions?", channel)
@@ -644,7 +686,7 @@ def test_send_all_now_leaves_a_chat_app_s_message_to_a_turn_answered_in_the_app(
     chat = conversation()
     response = start(client, chat, "What are my funds?")
     assert turn.tool_started.wait(WAIT)
-    channel = {"kind": "telegram", "external_id": "42", "chat_id": "42", "trading": False}
+    channel = telegram_on()
     with app.app_context():
         assert agent_routes.queue_channel_message(USER, chat, "And my positions?", channel)
     follow_up(client, chat, "In INR please", "queue")

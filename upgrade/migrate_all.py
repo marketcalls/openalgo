@@ -104,11 +104,13 @@ MIGRATIONS = [
     ("migrate_broker_keys.py", "Broker Keys, Session Sign-out, Broker Login State and API Plans"),
     ("migrate_alert_channels.py", "Alert Channels (/alerts, Slack and Discord webhooks)"),
     ("migrate_agent_needs_you.py", "Agent Inbox as Needs You, Routine Results in the Bot's Chat"),
+    ("migrate_agent_skills_per_bot.py", "Agent Skills Turn On Per Bot, and Start Off"),
     ("migrate_password_reset_grants.py", "Password Reset Grants (single-use, expiring resets)"),
     ("migrate_sandbox_charges.py", "Sandbox Brokerage and Statutory Charges"),
     ("migrate_device_auth.py", "Device Sign-in (mobile and TV apps; off until Admin turns it on)"),
     ("migrate_chart_sync.py", "Chart Sync (web chart setup for devices)"),
     ("migrate_fo_close_dec_2026.py", "NFO and BFO Close at 15:45 (7 December 2026)"),
+    ("migrate_alert_openalgo_updates.py", "OpenAlgo Updates Alert Group on Saved Channels"),
 ]
 
 # Legacy migrations historically used non-zero exits for best-effort warnings,

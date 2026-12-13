@@ -27,6 +27,10 @@ import {
 } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import {
+  type UseAutomationSwitchesResult,
+  useAutomationSwitches,
+} from '@/lib/agent/automationSwitches'
 import { automationCount, botOfRoutine, groupByBot, ordered } from '@/lib/agent/automations'
 import { useRoutineCounts, useRoutines } from '@/lib/agent/routines'
 import { cn } from '@/lib/utils'
@@ -34,8 +38,10 @@ import { BotAvatar } from '../BotAvatar'
 import { AutomationEditor } from './AutomationEditor'
 import { AutomationList, type AutomationRowActions } from './AutomationList'
 import { AutomationPanel } from './AutomationPanel'
+import { BotAutomationsSwitch, PauseAllButton, PausedNotice } from './AutomationSwitches'
 import { AutomationsCalendar } from './AutomationsCalendar'
 import { LimitWarnings } from './LimitWarnings'
+import { WatchesAndCheckBacks } from './WatchesAndCheckBacks'
 
 const WIDE = '(min-width: 1024px)'
 const LOADING_ROWS = 3
@@ -103,6 +109,7 @@ export function AutomationsPage({
   onOpenChat,
 }: AutomationsPageProps) {
   const routines = useRoutines(bot)
+  const switches = useAutomationSwitches(bot)
   const wide = useWide()
   const [view, setView] = useState<View>('list')
   const [openId, setOpenId] = useState<number | null>(openRoutine)
@@ -135,6 +142,7 @@ export function AutomationsPage({
         bots={bots}
         view={view}
         adding={!empty}
+        switches={switches}
         onChangeBot={onChangeBot}
         onView={setView}
         onAdd={add}
@@ -147,12 +155,18 @@ export function AutomationsPage({
               view === 'list' ? 'max-w-3xl' : 'max-w-6xl'
             )}
           >
+            <PausedNotice
+              bot={bot}
+              name={bot === 'all' ? ALL_BOTS : nameOf(bots, bot)}
+              switches={switches}
+            />
             <LimitWarnings routines={listed} onEdit={edit} />
             <Body
               bot={bot}
               bots={bots}
               view={view}
               routines={routines}
+              switches={switches}
               listed={listed}
               openId={openId}
               empty={empty}
@@ -160,6 +174,11 @@ export function AutomationsPage({
               onOpen={(routine) => setOpenId(routine.id)}
               onAdd={add}
               onChangeBot={onChangeBot}
+            />
+            <WatchesAndCheckBacks
+              bot={bot}
+              nameOf={(ref) => nameOf(bots, ref)}
+              onOpenChat={onOpenChat}
             />
             <p className="text-sm text-muted-foreground">
               {bot === 'all'
@@ -280,12 +299,13 @@ interface ToolbarProps {
   bots: readonly BotChoice[]
   view: View
   adding: boolean
+  switches: UseAutomationSwitchesResult
   onChangeBot: (bot: RoutineScope) => void
   onView: (view: View) => void
   onAdd: (bot: RoutineBotRef) => void
 }
 
-function Toolbar({ bot, bots, view, adding, onChangeBot, onView, onAdd }: ToolbarProps) {
+function Toolbar({ bot, bots, view, adding, switches, onChangeBot, onView, onAdd }: ToolbarProps) {
   const shown = bots.filter((choice) => !choice.archived || choice.ref === bot)
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2 md:px-6">
@@ -321,6 +341,11 @@ function Toolbar({ bot, bots, view, adding, onChangeBot, onView, onAdd }: Toolba
           <TabsTrigger value="calendar">Calendar</TabsTrigger>
         </TabsList>
       </Tabs>
+      {bot === 'all' ? (
+        <PauseAllButton switches={switches} />
+      ) : (
+        <BotAutomationsSwitch bot={bot} name={nameOf(bots, bot)} switches={switches} />
+      )}
       {adding ? (
         <NewAutomation bot={bot} bots={bots} className="ml-auto" size="sm" onAdd={onAdd} />
       ) : null}
@@ -380,6 +405,7 @@ interface BodyProps {
   bots: readonly BotChoice[]
   view: View
   routines: Routines
+  switches: UseAutomationSwitchesResult
   listed: Routine[]
   openId: number | null
   empty: boolean
@@ -440,7 +466,7 @@ function Body(props: BodyProps) {
     actions: props.actions,
     onOpen: props.onOpen,
   }
-  if (bot === 'all') return <GroupedByBot {...rows} bots={bots} />
+  if (bot === 'all') return <GroupedByBot {...rows} bots={bots} switches={props.switches} />
   return <Rows {...rows} />
 }
 
@@ -472,8 +498,12 @@ function Rows({ listed, hooks, openId, actions, onOpen, label }: RowsProps) {
 /** Every bot's automations, each bot's under its name and mascot, in the sidebar's order. */
 function GroupedByBot({
   bots,
+  switches,
   ...rows
-}: Omit<RowsProps, 'label'> & { bots: readonly BotChoice[] }) {
+}: Omit<RowsProps, 'label'> & {
+  bots: readonly BotChoice[]
+  switches: UseAutomationSwitchesResult
+}) {
   const groups = groupByBot(
     rows.listed,
     bots.map((choice) => choice.ref)
@@ -485,18 +515,21 @@ function GroupedByBot({
         const name = choice?.name ?? UNLISTED_BOT
         return (
           <section key={String(bot)} aria-label={name} className="space-y-2">
-            <h2 className="flex min-w-0 items-center gap-2 text-sm font-medium">
-              <BotAvatar
-                color={choice?.color}
-                faceColor={choice?.faceColor}
-                shape={choice?.shape}
-                size={22}
-              />
-              <span className="truncate">{name}</span>
-              <span className="shrink-0 text-xs font-normal text-muted-foreground">
-                {automationCount(routines.length)}
-              </span>
-            </h2>
+            <div className="flex min-w-0 items-center gap-2">
+              <h2 className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium">
+                <BotAvatar
+                  color={choice?.color}
+                  faceColor={choice?.faceColor}
+                  shape={choice?.shape}
+                  size={22}
+                />
+                <span className="truncate">{name}</span>
+                <span className="shrink-0 text-xs font-normal text-muted-foreground">
+                  {automationCount(routines.length)}
+                </span>
+              </h2>
+              <BotAutomationsSwitch bot={bot} name={name} switches={switches} />
+            </div>
             <Rows {...rows} listed={routines} label={`${name}'s automations`} />
           </section>
         )

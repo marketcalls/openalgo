@@ -23,7 +23,7 @@ from database.telegram_db import (
     get_bot_config,
     get_telegram_user_by_username,
 )
-from services.alerts.formatting import BOT_REPORT, AlertMessage, build_message
+from services.alerts.formatting import NOTICE_TYPES, AlertMessage, build_message
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -42,7 +42,7 @@ def _escape_markdown(text: str) -> str:
 
 
 def render_report(message: AlertMessage) -> str:
-    """A bot report in Telegram's Markdown, with the bot's own words escaped."""
+    """A bot report or a release notice in Telegram's Markdown, every line escaped."""
     lines = (_escape_markdown(line) for line in message.lines)
     return "\n".join([f"*{_escape_markdown(message.title)}*", *lines])
 
@@ -446,7 +446,7 @@ class TelegramAlertService:
             )
 
             # Format message
-            if order_type == BOT_REPORT:
+            if order_type in NOTICE_TYPES:
                 message = render_report(build_message(order_type, order_data, response))
             else:
                 template = self.alert_templates.get(order_type, "*Order Update*\n{details}")

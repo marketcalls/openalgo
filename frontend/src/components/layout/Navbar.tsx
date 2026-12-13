@@ -20,6 +20,7 @@ import { isActiveRoute, mobileSheetItems, navItems } from '@/config/navigation'
 import { useProfileMenuItems } from '@/hooks/useProfileMenuItems'
 import { cn } from '@/lib/utils'
 import { AccountControls } from './AccountControls'
+import { UpdateBadge } from './UpdateBadge'
 
 // Desktop tab: full bar height so the current-page underline lands on the
 // navbar's bottom border. bg-primary is the foreground in Live and the violet
@@ -282,6 +283,7 @@ export function Navbar({ fluid = false }: NavbarProps = {}) {
 
         {/* Right Side: shared with the charting terminal's toolbar row. */}
         <div className="ml-auto flex items-center gap-1 2xl:gap-2">
+          <UpdateBadge />
           <AccountControls />
         </div>
       </div>

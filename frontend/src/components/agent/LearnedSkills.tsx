@@ -109,7 +109,12 @@ function SkillRow({ skill, busy, onDelete }: SkillRowProps) {
     <li className="text-xs">
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
-          <p className="break-words font-medium">{skill.name}</p>
+          <p className="break-words font-medium">
+            {skill.name}
+            {skill.enabled ? null : (
+              <span className="ml-1.5 font-normal text-muted-foreground">Off</span>
+            )}
+          </p>
           <p className="break-words text-[11px] text-muted-foreground">{skill.description}</p>
         </div>
         <Button
