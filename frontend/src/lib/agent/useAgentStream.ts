@@ -56,6 +56,7 @@ import {
   withPendingEnded,
   withResolution,
 } from './engineRequests'
+import { putTurnStatus } from './liveStatus'
 import { mergeMedia, readMedia } from './media'
 import { type AgentQuestionSet, readQuestionSet } from './questions'
 import {
@@ -659,6 +660,10 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           draft.notices = [...draft.notices, { level: frame.level, message: frame.message }]
           scheduleFlush()
           break
+        case 'status':
+          // Kept off the message list, so a frame re-renders only the line that shows it.
+          putTurnStatus(draft.id, { phrase: frame.phrase, step: frame.step })
+          break
         case 'compaction':
           onCompactionFrame(frame, draft, setMessages)
           scheduleFlush()
@@ -765,6 +770,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
         setError(cause instanceof Error ? cause.message : 'The agent stream failed')
       } finally {
         draft.streaming = false
+        putTurnStatus(draft.id, null)
         draft.engineRequests = withPendingEnded(draft.engineRequests)
         // A run discarded for another conversation no longer owns the refs:
         // the run that conversation started may already be using them.

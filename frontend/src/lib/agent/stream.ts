@@ -215,6 +215,39 @@ export interface NoticeFrame {
   message: string
 }
 
+/** The kind of step a running turn is on; a fixed word, never a symbol or query. */
+export type StatusStep =
+  | 'thinking'
+  | 'writing'
+  | 'waiting'
+  | 'asking'
+  | 'prices'
+  | 'options'
+  | 'account'
+  | 'orders'
+  | 'charts'
+  | 'analysis'
+  | 'symbols'
+  | 'web'
+  | 'connector'
+  | 'memory'
+  | 'building'
+  | 'planning'
+  | 'reading'
+  | 'working'
+
+/**
+ * What the bot is doing now, for the line under the answer. Live only.
+ *
+ * `phrase` is plain words with secrets masked, at most 60 characters, or empty
+ * when the page should use its own words for `step`.
+ */
+export interface StatusFrame {
+  type: 'status'
+  phrase: string
+  step: StatusStep
+}
+
 /**
  * What the turn has consumed so far, in tokens and money.
  *
@@ -310,6 +343,7 @@ export type AgentFrame =
   | EngineRequestFrame
   | EngineRequestResolvedFrame
   | NoticeFrame
+  | StatusFrame
   | UsageFrame
   | CompactionFrame
   | QuickModelFrame
