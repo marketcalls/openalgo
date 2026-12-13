@@ -67,10 +67,14 @@ def announce(release: Release, current: str) -> bool:
         if release.version in _announced:
             return False
         _announced.add(release.version)
-    username = _admin_username()
+    username = None
+    try:
+        username = _admin_username()
+    finally:
+        if username is None:
+            with _lock:
+                _announced.discard(release.version)
     if username is None:
-        with _lock:
-            _announced.discard(release.version)
         return False
     _store(release)
     kind = install_kind()

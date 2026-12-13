@@ -573,6 +573,18 @@ def test_with_no_admin_account_nothing_is_announced_until_one_exists(isolated, m
     assert notices.announce(_release(), CURRENT) is True
 
 
+def test_a_failed_admin_lookup_leaves_the_release_for_the_next_check(isolated, monkeypatch):
+    def broken():
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(notices, "_admin_username", broken)
+    with pytest.raises(RuntimeError):
+        notices.announce(_release(), CURRENT)
+
+    monkeypatch.setattr(notices, "_admin_username", lambda: "trader")
+    assert notices.announce(_release(), CURRENT) is True
+
+
 def test_the_alert_goes_to_the_admin_account(monkeypatch):
     import database.user_db as user_db
 
