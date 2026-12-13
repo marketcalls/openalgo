@@ -5407,6 +5407,11 @@ def _stored_kind(entry: dict[str, Any]) -> str:
     return str(entry.get("type"))
 
 
+def _utf16_length(text: str) -> int:
+    """``text``'s length as a browser counts it, in UTF-16 code units."""
+    return len(text.encode("utf-16-le")) // 2
+
+
 class _TurnRecorder:
     """Accumulates one turn's frames so it can be written to ``ag_message``.
 
@@ -5414,7 +5419,8 @@ class _TurnRecorder:
         text: The assistant's prose, concatenated from ``token`` deltas.
         tools: One entry per tool call, keyed by call id while it is open. A
             call whose answer carried media keeps its items under ``media``,
-            from the ``media`` frame addressed to it.
+            from the ``media`` frame addressed to it, and ``at`` is how much
+            of the prose came before it, where a reloaded answer splits.
         notices: The turn's non-prose frames, each keeping its own ``type``
             discriminator: ``notice``, ``usage``, ``error``, ``confirm``,
             ``engine_request``, ``engine_request_resolved``, and each ``viz``
@@ -5480,6 +5486,7 @@ class _TurnRecorder:
                 "id": payload.get("id"),
                 "name": payload.get("name"),
                 "args": payload.get("args"),
+                "at": _utf16_length(self.content()),
             }
             self.tools.append(entry)
             self._open[str(payload.get("id"))] = entry

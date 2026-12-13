@@ -359,3 +359,19 @@ def test_an_api_model_s_turn_says_what_it_does_and_stores_none_of_it(api_turn, m
     assert "account" in {step for _chat, step in pushed}
     assert all(chat_id == chat for chat_id, _step in pushed)
     assert stored(chat) == [("user", "What are my funds?"), ("assistant", "You have 50000.")]
+
+
+def test_a_stored_tool_call_keeps_where_the_answer_was_when_it_started() -> None:
+    from blueprints.agent import _TurnRecorder
+
+    recorder = _TurnRecorder()
+    for frame in (
+        {"type": "token", "delta": "Checking \U0001f4c8 funds. "},
+        {"type": "tool_start", "id": "c1", "name": "get_funds", "args": {}},
+        {"type": "tool_end", "id": "c1", "name": "get_funds", "ok": True, "result": "{}"},
+        {"type": "token", "delta": "You have enough."},
+        {"type": "tool_start", "id": "c2", "name": "get_quote", "args": {}},
+    ):
+        recorder.observe(frame)
+
+    assert [tool["at"] for tool in recorder.tools] == [19, 35]

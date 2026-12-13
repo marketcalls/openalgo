@@ -188,6 +188,8 @@ export interface AgentMessage {
   streaming: boolean
   runId: string | null
   sessionId: string | null
+  /** When it was written, in epoch milliseconds; null when a stored row did not say. */
+  at: number | null
 }
 
 let messageSeq = 0
@@ -232,6 +234,7 @@ export function createAgentMessage(
     streaming: false,
     runId: null,
     sessionId: null,
+    at: Date.now(),
     ...overrides,
   }
 }
@@ -339,6 +342,7 @@ function onSteeredFrame(
     sentMidTurn: true,
   })
   const split = answered ? [answered, question] : [question]
+  draft.at = Date.now()
   draft.content = ''
   draft.reasoning = ''
   draft.viz = []
@@ -609,7 +613,10 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           scheduleFlush()
           break
         case 'tool_start':
-          draft.tools = [...draft.tools, { id: frame.id, name: frame.name, args: frame.args ?? {} }]
+          draft.tools = [
+            ...draft.tools,
+            { id: frame.id, name: frame.name, args: frame.args ?? {}, at: draft.content.length },
+          ]
           scheduleFlush()
           break
         case 'tool_end': {

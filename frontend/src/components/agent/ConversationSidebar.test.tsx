@@ -14,7 +14,8 @@ import type {
   MessageHit,
   SearchMessagesParams,
 } from '@/api/agent'
-import { render, screen, userEvent, waitFor, within } from '@/test/test-utils'
+import { _resetLiveStatusForTests, putChatStep } from '@/lib/agent/liveStatus'
+import { act, render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import { ConversationSidebar, type ConversationSidebarProps } from './ConversationSidebar'
 
 function conversation(
@@ -121,6 +122,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
 }))
 
 beforeEach(() => {
+  _resetLiveStatusForTests()
   asked.length = 0
   answering.clear()
   waiting.clear()
@@ -357,16 +359,31 @@ describe('ConversationSidebar bots', () => {
 })
 
 describe('ConversationSidebar answering', () => {
+  it("says what a running chat's bot is doing, in plain words", async () => {
+    answering.add(2)
+    renderSidebar({ activeId: 1 })
+    const answeringRow = await screen.findByRole('button', { name: /^On GPT/ })
+
+    act(() => putChatStep(2, 'prices'))
+
+    await waitFor(() =>
+      expect(within(answeringRow).getByText('Checking prices')).toBeInTheDocument()
+    )
+  })
+
   it('leaves every chat to use while the one on screen answers, and marks those answering', async () => {
     answering.add(2)
     renderSidebar({ activeId: 1, answering: true })
 
     const answeringRow = await screen.findByRole('button', { name: /^On GPT/ })
     expect(answeringRow).toBeEnabled()
-    expect(within(answeringRow).getByText('Answering')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /^On Claude Code/ })).not.toHaveTextContent(
-      'Answering'
-    )
+    expect(within(answeringRow).getByText('Thinking')).toBeInTheDocument()
+    expect(within(answeringRow).getByTestId('working-dots')).toBeInTheDocument()
+    expect(
+      within(screen.getByRole('button', { name: /^On Claude Code/ })).queryByTestId(
+        'chat-row-status'
+      )
+    ).toBeNull()
     expect(screen.getByRole('button', { name: 'New chat' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Delete On GPT' })).toBeEnabled()
   })
@@ -378,7 +395,7 @@ describe('ConversationSidebar answering', () => {
     renderSidebar({ activeId: 1 })
 
     const answeringRow = await screen.findByRole('button', { name: /^On GPT/ })
-    expect(within(answeringRow).getByText('Answering · 2 queued')).toBeInTheDocument()
+    expect(within(answeringRow).getByText('Thinking · 2 queued')).toBeInTheDocument()
     const idleRow = screen.getByRole('button', { name: /^On Claude Code/ })
     expect(within(idleRow).getByText('1 queued')).toBeInTheDocument()
   })

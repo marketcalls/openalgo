@@ -3,6 +3,7 @@ import { useEffect } from 'react'
 import { agentQueryKeys } from '@/api/agent'
 import { type EngineKind, engineQueryKeys } from '@/api/agentEngines'
 import { useSocketContext } from '@/components/socket/SocketProvider'
+import { isStatusStep, putChatStep } from './liveStatus'
 
 /** The events `services/agent/events.py` pushes; each names what changed, never the data. */
 export const AGENT_EVENTS = {
@@ -16,6 +17,7 @@ export const AGENT_EVENTS = {
   inbox: 'agent_inbox',
   channels: 'agent_channels',
   queue: 'agent_queue',
+  status: 'agent_status',
 } as const
 
 /**
@@ -48,8 +50,16 @@ function signInKey(provider: unknown): readonly unknown[] | null {
 function listen(client: QueryClient) {
   return {
     engines: () => void client.invalidateQueries({ queryKey: engineQueryKeys.list() }),
-    conversations: () =>
-      void client.invalidateQueries({ predicate: (query) => isConversationList(query.queryKey) }),
+    conversations: (payload?: ConversationsEvent) => {
+      if (typeof payload?.conversation_id === 'number' && typeof payload.running === 'boolean') {
+        putChatStep(payload.conversation_id, null)
+      }
+      void client.invalidateQueries({ predicate: (query) => isConversationList(query.queryKey) })
+    },
+    status: (payload?: { conversation_id?: unknown; step?: unknown }) => {
+      if (typeof payload?.conversation_id !== 'number' || !isStatusStep(payload.step)) return
+      putChatStep(payload.conversation_id, payload.step)
+    },
     signIn: (payload?: { provider?: unknown }) => {
       const key = signInKey(payload?.provider)
       if (key) void client.invalidateQueries({ queryKey: key })
@@ -99,6 +109,7 @@ export function useAgentEvents(): void {
     socket.on(AGENT_EVENTS.inbox, on.inbox)
     socket.on(AGENT_EVENTS.channels, on.channels)
     socket.on(AGENT_EVENTS.queue, on.queue)
+    socket.on(AGENT_EVENTS.status, on.status)
     socket.on('connect', on.caughtUp)
     return () => {
       socket.off(AGENT_EVENTS.engines, on.engines)
@@ -111,6 +122,7 @@ export function useAgentEvents(): void {
       socket.off(AGENT_EVENTS.inbox, on.inbox)
       socket.off(AGENT_EVENTS.channels, on.channels)
       socket.off(AGENT_EVENTS.queue, on.queue)
+      socket.off(AGENT_EVENTS.status, on.status)
       socket.off('connect', on.caughtUp)
     }
   }, [socket, client])

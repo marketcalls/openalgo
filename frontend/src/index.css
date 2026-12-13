@@ -1421,9 +1421,9 @@
 .status-sheen {
   background-image: linear-gradient(
     90deg,
-    currentColor 30%,
+    var(--muted-foreground) 30%,
     var(--foreground) 50%,
-    currentColor 70%
+    var(--muted-foreground) 70%
   );
   background-size: 300% 100%;
   background-clip: text;

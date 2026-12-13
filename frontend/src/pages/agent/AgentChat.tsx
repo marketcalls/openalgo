@@ -94,6 +94,7 @@ import { ExportBotDialog } from '@/components/agent/ExportBotDialog'
 import { ImportBotDialog } from '@/components/agent/ImportBotDialog'
 import { MemoryPanel } from '@/components/agent/MemoryPanel'
 import { Message } from '@/components/agent/Message'
+import { TimeStampLine } from '@/components/agent/MessageTime'
 import { ModelPicker } from '@/components/agent/ModelPicker'
 import { QueuedMessages } from '@/components/agent/QueuedMessages'
 import { SetupCard } from '@/components/agent/SetupCard'
@@ -112,6 +113,7 @@ import { conversationPin, holdsTurns } from '@/lib/agent/engines'
 import type { FollowUp } from '@/lib/agent/followUp'
 import { hydrateCompaction, hydrateMessages } from '@/lib/agent/hydrate'
 import { BUILTIN_COLOR, freeColor } from '@/lib/agent/mascot/palette'
+import { stampedIds } from '@/lib/agent/timeStamps'
 import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
 import type { MemoryBot } from '@/lib/agent/memory'
 import { type PanelView, viewForSettings } from '@/lib/agent/panelPages'
@@ -625,6 +627,9 @@ export default function AgentChat() {
   const reportChannels = useReportChannels()
   const tradingEnabled = settings.data?.data.trading_enabled ?? false
   const showUsage = settings.data?.data.show_usage ?? false
+  const showToolCalls = settings.data?.data.show_tool_calls ?? false
+  const colorBubble = settings.data?.data.color_user_bubbles ?? true
+  const stamped = useMemo(() => stampedIds(messages), [messages])
   const followUps = useFollowUps({
     conversationId,
     running,
@@ -1029,6 +1034,9 @@ export default function AgentChat() {
                 ))}
                 {messages.map((message, index) => (
                   <Fragment key={message.id}>
+                    {message.at !== null && stamped.has(message.id) && (
+                      <TimeStampLine at={message.at} />
+                    )}
                     <Message
                       message={message}
                       mascotColor={botColor}
@@ -1044,6 +1052,8 @@ export default function AgentChat() {
                       }
                       busy={running}
                       showUsage={showUsage}
+                      showToolCalls={showToolCalls}
+                      colorBubble={colorBubble}
                     />
                     {(linesByAnchor.get(index + 1) ?? []).map((line) => (
                       <SpokenLine key={line.id} line={line} agentName={voiceName} />

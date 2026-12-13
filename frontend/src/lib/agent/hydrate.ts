@@ -63,6 +63,7 @@ import { readMedia } from './media'
 import { isMessageOrigin } from './openings'
 import { type AgentQuestionSet, readQuestionSet } from './questions'
 import { type AgentReport, readReport } from './reports'
+import { writtenAt } from './timeStamps'
 import {
   type AgentBackup,
   type AgentCompaction,
@@ -173,7 +174,10 @@ function toCompactedBy(value: unknown): CompactionBy {
 /** A stored `compaction` row: a summary of the turns before it, OpenAlgo's or an engine's. */
 export function hydrateCompaction(row: ChatMessage): AgentMessage {
   const meta = (row.notices ?? []).find((entry) => entry?.type === 'compaction')
-  return compactionMessage(row.id, toCompactedBy(meta?.by), toText(row.content))
+  return {
+    ...compactionMessage(row.id, toCompactedBy(meta?.by), toText(row.content)),
+    at: writtenAt(row.created_at),
+  }
 }
 
 /**
@@ -201,6 +205,7 @@ function toTools(stored: ChatMessage['tools']): ToolCall[] {
       ...(entry.loaded === true ? { loaded: true } : {}),
       ...(entry.misnamed === true ? { misnamed: true } : {}),
       ...(media.length > 0 ? { media } : {}),
+      ...(typeof entry.at === 'number' && entry.at >= 0 ? { at: entry.at } : {}),
     })
   }
   return tools
@@ -374,6 +379,7 @@ function hydrateMessage(row: ChatMessage, offers: (runId: string) => boolean): A
     streaming: false,
     runId: pending?.runId ?? null,
     sessionId: pending?.sessionId ?? null,
+    at: writtenAt(row.created_at),
   })
 }
 
