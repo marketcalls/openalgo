@@ -1150,7 +1150,8 @@ turn can take (`services/agent/follow_ups.py`, one decision for every route):
   with the usual approvals; API turns the server starts open no steering inbox
   at all. Nor is a chat app's waiting message steered into the page's answer,
   Steer all included: it waits for a turn answered in its app, with that
-  pairing's switches.
+  pairing's switches. While such a turn runs the page offers Queue and Stop
+  and send, never Steer.
 - **What a turn cannot take waits, and says why** (`held`). A message with
   files waits for the next turn unless the turn is Claude Code's and every file
   is a picture (`files`); while the turn waits on the trader (an approval, or a
@@ -1181,8 +1182,9 @@ turn can take (`services/agent/follow_ups.py`, one decision for every route):
   text, its switches (web search, trading, reasoning effort), its files and
   the surface it was sent on (the /trading panel's `chart`, else `chat`); the
   model is the chat's when it is sent. A panel message keeps the chart it was
-  sent beside (`chart_context`); a group sent together runs beside the newest
-  one, and the chart never keeps messages apart. A panel message steered in
+  sent beside (`chart_context`). Messages beside different charts (symbol,
+  exchange and interval) are never sent together; a group beside one chart
+  runs with its newest reading. A panel message steered in
   reaches the bot with that chart as its RIGHT NOW bullet, which the stored row
   and the `steered` frame leave out.
 - **A chat app's message runs as the app's turn.** One a Telegram or WhatsApp
@@ -1220,7 +1222,10 @@ chat's queue changed.
   reply reflects it; usage adds every run. A follow-on run that pauses for
   approval names itself in its `confirm` frame, so the approval resumes that
   run. A Stop that lands before the follow-on run has reported its id ends it
-  at its first event. A turn that asked the trader a question or paused takes
+  at its first event. An approval resumes the run as its turn's question
+  built it (`_turn_question_row`): a message taken in mid-turn stores no run
+  options, so it never turns a Sandbox run Live or gives back a switch the
+  question had off. A turn that asked the trader a question or paused takes
   nothing more in.
 - **Claude Code and Codex** take it as their own terminals do.
   `POST /conversations/<id>/queue/<queued_id>/steer` (`{"all": true}` for
