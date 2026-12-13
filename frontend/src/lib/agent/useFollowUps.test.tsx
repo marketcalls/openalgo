@@ -1,6 +1,51 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { act, renderHook } from '@/test/test-utils'
-import { useAnswerAfterTurn } from './useFollowUps'
+import { createAgentMessage } from './useAgentStream'
+import { useAnswerAfterTurn, useFollowUps } from './useFollowUps'
+
+vi.mock('@/components/socket/SocketProvider', async () => {
+  const { testSocket } = await import('@/test/fakeSocket')
+  return { useSocketContext: () => ({ socket: testSocket, playAlertSound: () => {} }) }
+})
+
+vi.mock('@/api/agent', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/agent')>()),
+  listQueued: vi.fn(async () => []),
+}))
+
+function steersWhileRunning(origin: 'routine' | null): boolean {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  )
+  const messages = [
+    createAgentMessage('user', 'Check the NIFTY breakout', { origin }),
+    createAgentMessage('assistant', '', { streaming: true }),
+  ]
+  const { result } = renderHook(
+    () =>
+      useFollowUps({
+        conversationId: 7,
+        running: true,
+        messages,
+        reopen: vi.fn(),
+        tradingEnabled: false,
+        effort: 'off',
+        followUpDefault: 'steer',
+      }),
+    { wrapper }
+  )
+  return result.current.steers
+}
+
+describe('useFollowUps', () => {
+  it("offers to steer the trader's own turn, and only to queue beside a routine's run", () => {
+    expect(steersWhileRunning(null)).toBe(true)
+    expect(steersWhileRunning('routine')).toBe(false)
+  })
+})
 
 describe('useAnswerAfterTurn', () => {
   it('sends a card answer at once when no turn runs', () => {

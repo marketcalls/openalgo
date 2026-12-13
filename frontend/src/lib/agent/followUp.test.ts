@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { followUpChoices, parseFollowUpDefault, resolveFollowUp, waitsOnTrader } from './followUp'
+import {
+  followUpChoices,
+  parseFollowUpDefault,
+  resolveFollowUp,
+  serverStartedTurn,
+  waitsOnTrader,
+} from './followUp'
 
 describe('resolveFollowUp', () => {
   it('is an ordinary send while nothing runs', () => {
@@ -70,5 +76,25 @@ describe('waitsOnTrader', () => {
       engineRequests: [{ outcome: { status: 'pending' } }],
     }
     expect(waitsOnTrader([asked, ended])).toBe(false)
+  })
+})
+
+describe('serverStartedTurn', () => {
+  const asked = (origin: string | null, sentMidTurn = false) => ({
+    role: 'user',
+    origin,
+    sentMidTurn,
+  })
+  const answer = { role: 'assistant', origin: null, sentMidTurn: false }
+
+  it("is true while the newest turn is a routine's run or a check-back", () => {
+    expect(serverStartedTurn([asked(null), answer, asked('routine'), answer])).toBe(true)
+    expect(serverStartedTurn([asked('check_back')])).toBe(true)
+  })
+
+  it("is false for the trader's own turn, whatever was steered into it", () => {
+    expect(serverStartedTurn([asked('routine'), answer, asked(null), answer])).toBe(false)
+    expect(serverStartedTurn([asked(null), asked('routine', true)])).toBe(false)
+    expect(serverStartedTurn([])).toBe(false)
   })
 })

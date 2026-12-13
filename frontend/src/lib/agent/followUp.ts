@@ -89,6 +89,25 @@ export function followUpSendLabel(followUp: FollowUp, name: string): string {
   return `Send when ${who} is done`
 }
 
+interface AskedTurn {
+  role: string
+  origin: unknown
+  sentMidTurn: boolean
+}
+
+/**
+ * The chat's newest turn was started by the server, a routine's run or a
+ * check-back: its question is a message the trader did not type. Such a turn
+ * takes no message in, so one sent while it runs waits for a turn of its own.
+ */
+export function serverStartedTurn(messages: readonly AskedTurn[]): boolean {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]
+    if (message.role === 'user' && !message.sentMidTurn) return message.origin != null
+  }
+  return false
+}
+
 interface WaitingTurn {
   role: string
   streaming: boolean

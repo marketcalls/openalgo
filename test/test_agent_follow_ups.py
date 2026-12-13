@@ -716,9 +716,10 @@ def test_a_panel_message_steered_in_brings_the_chart_it_was_sent_beside(api_turn
     ]
 
 
-def test_panel_messages_that_waited_run_beside_the_newest_chart_they_were_sent_with(api_turn):
+def test_panel_messages_that_waited_beside_different_charts_run_each_beside_its_own(api_turn):
     client, turn = api_turn
     turn.script(calls("get_funds"), answers_the_last_message)
+    turn.script(answers_the_last_message)
     turn.script(answers_the_last_message)
     chat = panel_chat()
     response = start_on_the_chart(client, chat, "What are my funds?")
@@ -730,7 +731,23 @@ def test_panel_messages_that_waited_run_beside_the_newest_chart_they_were_sent_w
     turn.release.set()
     response.get_data()
     response.close()
-    assert wait_until(lambda: len(turn.models) == 2 and ended(chat) and len(stored(chat)) == 4)
-    role, told = turn.models[1].seen[0][-1]
-    assert role == "user" and told.startswith("And this one?\n\nWith its options\n\nRIGHT NOW\n")
-    assert "symbol: INFY" in told and "symbol: SBIN" not in told
+    assert wait_until(lambda: len(turn.models) == 3 and ended(chat) and len(stored(chat)) == 6)
+    told = [model.seen[0][-1][1] for model in turn.models[1:]]
+    assert told[0].startswith("And this one?\n\nRIGHT NOW\n")
+    assert "symbol: SBIN" in told[0] and "symbol: INFY" not in told[0]
+    assert told[1].startswith("With its options\n\nRIGHT NOW\n")
+    assert "symbol: INFY" in told[1] and "symbol: SBIN" not in told[1]
+
+
+def test_panel_messages_beside_one_chart_run_together_with_its_newest_reading(store):
+    chat = conversation()
+    queue(chat, "And this one?", {"surface": "chart", "chart_context": {**CHART_SBIN, "ltp": 801}})
+    queue(
+        chat, "With its options", {"surface": "chart", "chart_context": {**CHART_SBIN, "ltp": 802}}
+    )
+    queue(chat, "And INFY?", {"surface": "chart", "chart_context": CHART_INFY})
+
+    group = agent_db.take_queued_group(chat)
+
+    assert [item["content"] for item in group] == ["And this one?", "With its options"]
+    assert contents(chat) == ["And INFY?"]

@@ -67,18 +67,23 @@ fix, live in [docs/releases](releases/).
   from the /trading panel runs on the chart surface when its turn comes, and
   one queued in the Agent chat on the chat surface. A panel message, queued
   or steered in, brings the chart it was sent beside, so after a symbol
-  switch the bot reads the chart the message is about.
+  switch the bot reads the chart the message is about. Messages that waited
+  beside different charts run one by one, each beside its own.
 - **Only your own chat takes your words.** A message never joins a turn the
   server started, such as a routine's run or a check-back: it waits and runs
   as your own turn, with your approvals, so it can never ride a trading
-  routine's own order allowance. A Telegram or WhatsApp message is never
+  routine's own order allowance. While such a run answers, the box offers to
+  send your message after it rather than to steer. A Telegram or WhatsApp message is never
   steered into the page's answer either: Send all now leaves it waiting, to
   be answered in its app. A spoken message sent while the chat answers is
   refused as before, so the voice trading switch still decides.
 - **Approving an order asked for mid-answer works.** When an answer carried on
   with a message sent while it wrote, and the bot then asked to place an
   order, approving that card now places it. Stop also ends such an answer
-  however early it is pressed.
+  however early it is pressed. The approval keeps how the question was
+  asked, whatever was steered in: a question asked in the Sandbox still
+  places its order in the Sandbox after the bot is switched to Live, and web
+  search stays off when the question had it off.
 
 ## [2.0.4.2] - 2026-12-13
 

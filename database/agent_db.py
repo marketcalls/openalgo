@@ -155,9 +155,13 @@ MESSAGE_ROLES = ("user", "assistant", "system", "tool", "compaction")
 #: The origin of the message an AI routine's run opens its chat with: the run's task,
 #: which the run's own turn answers.
 ROUTINE_ORIGIN = "routine"
-#: A queued panel message's option holding the chart it was sent beside; the
-#: newest of a group's goes with it, so it never keeps messages apart.
+#: A queued panel message's option holding the chart it was sent beside.
+#: Messages beside different charts never run together; a group beside one
+#: chart runs with the newest reading of it.
 QUEUED_CHART_FIELD = "chart_context"
+
+#: What makes two readings of a chart the same chart.
+_CHART_IDENTITY = ("symbol", "exchange", "interval")
 #: The origin of the message a Code routine's run opens its chat with: what its code
 #: printed, which no model wrote and no turn answers.
 CODE_RUN_ORIGIN = "code_run"
@@ -6945,7 +6949,9 @@ def _coalesce_key(row: AgQueuedMessage) -> str | None:
     options = dict(row.options or {})
     if options.get("attachments"):
         return None
-    options.pop(QUEUED_CHART_FIELD, None)
+    chart = options.pop(QUEUED_CHART_FIELD, None)
+    if isinstance(chart, dict):
+        options[QUEUED_CHART_FIELD] = [chart.get(name) for name in _CHART_IDENTITY]
     return json.dumps(options, sort_keys=True, default=str)
 
 
