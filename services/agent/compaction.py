@@ -8,6 +8,11 @@ model: a ``compaction`` row in ``ag_message``. Every later turn carries the
 summary in its system prompt (:func:`summary_section`) and replays only the
 runs from the first turn the summary kept (:func:`history_for`).
 
+A fresh start (:func:`start_fresh`) is a ``compaction`` row with no summary,
+marked :data:`BY_FRESH`: the turns after it replay nothing from above it, a
+summary written before it is not carried, and a later fold reads only what
+followed it. Nothing is deleted.
+
 The fold after a turn runs on its own thread while the operator reads the
 answer. The next turn of that conversation waits for it (:func:`wait_for`), so
 no run is replayed and summarised at once. Engines condense their own sessions
@@ -21,11 +26,11 @@ and that it approves nothing.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from database import agent_db
+from database import agent_db, agent_engines_db
 from services.agent import usage_ledger
 from services.agent.prompts import PromptSection
 from utils import real_threading
@@ -59,6 +64,7 @@ MAX_SUMMARY_CHARS = 6_000
 
 BY_AUTO = "auto"
 BY_HAND = "manual"
+BY_FRESH = "fresh"
 
 SUMMARY_INSTRUCTIONS = """\
 You keep the running summary of a conversation between a trader (the operator) \
@@ -146,6 +152,19 @@ def _meta(row: Mapping[str, Any]) -> dict[str, Any]:
     return {}
 
 
+def is_fresh_start(row: Mapping[str, Any] | None) -> bool:
+    """Whether ``row`` is a fresh start's divider."""
+    return row is not None and row.get("role") == "compaction" and _meta(row).get("by") == BY_FRESH
+
+
+def since_fresh_start[Row: Mapping[str, Any]](rows: Sequence[Row]) -> list[Row]:
+    """The rows after the newest fresh start, oldest first; all of them without one."""
+    for index in range(len(rows) - 1, -1, -1):
+        if is_fresh_start(rows[index]):
+            return list(rows[index + 1 :])
+    return list(rows)
+
+
 def _run_ids(rows: Iterable[Mapping[str, Any]]) -> list[str]:
     """The distinct agno runs the assistant rows record, in order."""
     seen: dict[str, None] = {}
@@ -173,6 +192,11 @@ def history_for(conversation_id: int) -> History:
     replays its last :data:`HISTORY_RUNS` runs, as it always has.
     """
     fold = agent_db.latest_compaction(conversation_id)
+    if is_fresh_start(fold):
+        rows = agent_db.turn_rows(conversation_id, from_id=_first_kept(fold))
+        return History(
+            runs=min(HISTORY_RUNS, len(_run_ids(rows))), fold_id=int(fold["id"]), by=BY_FRESH
+        )
     if fold is None or not str(fold.get("content") or "").strip():
         return History()
     rows = agent_db.turn_rows(conversation_id, from_id=_first_kept(fold))
@@ -548,9 +572,12 @@ def fold_now(conversation_id: int, model_id: int | str | None) -> tuple[dict | N
     return None, "failed"
 
 
-#: Why the operator's request to compact now is refused.
+#: Why the operator's request to compact now, or to start fresh, is refused.
 REFUSED_AWAITING_APPROVAL = "awaiting_approval"
 REFUSED_TOO_SHORT = "too_short"
+REFUSED_EMPTY = "empty"
+REFUSED_FRESH_ALREADY = "fresh_already"
+REFUSED_BUSY = "busy"
 
 
 def refusal_by_hand(conversation_id: int) -> str | None:
@@ -562,3 +589,52 @@ def refusal_by_hand(conversation_id: int) -> str | None:
     if sum(1 for row in rows if row["role"] == "user") <= KEEP_BY_HAND:
         return REFUSED_TOO_SHORT
     return None
+
+
+def _fresh_refusal(conversation_id: int) -> str | None:
+    rows = agent_db.turn_rows(conversation_id)
+    since = since_fresh_start(rows)
+    if not any(row["role"] in ("user", "assistant") for row in since):
+        return REFUSED_FRESH_ALREADY if len(since) < len(rows) else REFUSED_EMPTY
+    if _paused(since):
+        return REFUSED_AWAITING_APPROVAL
+    return None
+
+
+def start_fresh(conversation_id: int) -> tuple[dict | None, str]:
+    """Start the conversation on a new session for its model, in the same chat.
+
+    The engine's session is forgotten first
+    (:func:`~database.agent_engines_db.forget_session`), so a divider never
+    stands above a session the engine still resumes; then the divider is
+    stored. Memory, learned skills and every message stay. Holds
+    the conversation's fold slot meanwhile, so no summary is written across it.
+
+    Returns:
+        ``(row, "")``: the stored divider; or None with
+        :data:`REFUSED_BUSY` (a summary is being written),
+        :data:`REFUSED_EMPTY`, :data:`REFUSED_FRESH_ALREADY`,
+        :data:`REFUSED_AWAITING_APPROVAL` or ``failed``.
+
+    Raises:
+        SQLAlchemyError: The engine session could not be forgotten; no divider
+            was stored.
+    """
+    if _folds.claim(conversation_id) is None:
+        return None, REFUSED_BUSY
+    try:
+        refusal = _fresh_refusal(conversation_id)
+        if refusal is not None:
+            return None, refusal
+        agent_engines_db.forget_session(conversation_id)
+        row, error = agent_db.add_message(
+            conversation_id, "compaction", "", notices=[{"type": "compaction", "by": BY_FRESH}]
+        )
+        if row is None:
+            logger.warning(
+                f"Could not store the fresh start of conversation {conversation_id}: {error}"
+            )
+            return None, "failed"
+        return row, ""
+    finally:
+        _folds.release(conversation_id)

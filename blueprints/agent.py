@@ -67,6 +67,7 @@ from flask import (
     session,
 )
 from flask.typing import ResponseReturnValue
+from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.exceptions import RequestEntityTooLarge
 
 from database import agent_db, agent_engines_db
@@ -5286,6 +5287,52 @@ def compact_conversation(conversation_id: int):
         502,
         {"kind": "provider"},
     )
+
+
+FRESH_REFUSALS = {
+    compaction.REFUSED_EMPTY: "There is nothing to start fresh from: this chat is still empty.",
+    compaction.REFUSED_FRESH_ALREADY: "This chat already starts fresh here.",
+    compaction.REFUSED_AWAITING_APPROVAL: (
+        "Answer the order waiting for your approval first, then start fresh."
+    ),
+}
+STOP_BEFORE_FRESH = "Stop the answer first, then start fresh."
+FRESH_SUMMARY_BUSY = "A summary of this chat is being written. Start fresh once it is done."
+#: How long a fresh start waits for a turn that is just registering.
+FRESH_CLAIM_WAIT_S = 2.0
+
+
+@agent_bp.route("/api/conversations/<int:conversation_id>/fresh-start", methods=["POST"])
+@check_session_validity
+@_api_limit
+def start_fresh(conversation_id: int):
+    """Start the chat on a new session for its model, and answer the divider.
+
+    The model no longer reads anything above the divider: an API model replays
+    no run from before it and carries no summary written before it, and an
+    engine starts a new session. Every message stays, and so do the bot's
+    memory and learned skills. Refused while a turn runs, while an order waits
+    for approval and while a summary is being written.
+    """
+    username, _row, error = _resolve_conversation(conversation_id)
+    if error:
+        return error
+    with live_turns.while_idle(conversation_id, username, timeout=FRESH_CLAIM_WAIT_S) as idle:
+        if not idle:
+            return _error(STOP_BEFORE_FRESH, 409, {"kind": "busy"})
+        try:
+            row, reason = compaction.start_fresh(conversation_id)
+        except SQLAlchemyError:
+            logger.exception("Could not start conversation %s fresh", conversation_id)
+            return _error("Could not start fresh. Try again.", 500)
+    if row is not None:
+        return _ok({"data": row})
+    if reason == compaction.REFUSED_BUSY:
+        return _error(FRESH_SUMMARY_BUSY, 409, {"kind": "busy"})
+    refusal = FRESH_REFUSALS.get(reason)
+    if refusal is not None:
+        return _error(refusal, 409, {"kind": "input"})
+    return _error("Could not start fresh. Try again.", 500)
 
 
 def _compact_engine_chat(conversation_id: int, engine_kind: str, model_id: Any):
