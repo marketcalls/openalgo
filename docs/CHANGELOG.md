@@ -8,6 +8,30 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: see what the bot is doing, and when
+
+- **A live line under the answer.** While a bot works, its mascot appears and
+  turns into dots in its colour beside a phrase of what it is doing, in plain
+  words: what it is thinking about, the sentence it just wrote, or what its
+  step does ("Checking prices for NIFTY"), never a tool's name. On API models,
+  Claude Code and Codex, in the Agent chat and the /trading Assistant panel.
+- **The sidebar shows it too.** A chat whose bot works shows the bot's dots and
+  what kind of step it is on, such as "Searching the web".
+- **Tool calls are hidden by default.** A chat shows the live line and then
+  the answer. Approvals, questions, charts, errors and refused orders still
+  show. Agent settings, Behaviour, "Show tool calls" brings back every step
+  and the reasoning, for looking into what a bot did.
+- **What the bot says around a step stands apart.** The sentence a bot wrote
+  before a step and its reply after it read as two messages, live and after a
+  reload.
+- **Times in the chat.** A line such as "Today 3:19 PM" shows above the first
+  message, on a new day and after 15 quiet minutes, in IST. Hover over a
+  message, or press and hold it on a phone, for its exact time to the second.
+  In the /trading panel too.
+- **Your messages in the bot's colour.** Your messages wear a shade of the
+  colour of the bot you talk to, with text kept easy to read. Agent settings,
+  Behaviour, "Your messages in the bot's colour" turns it off.
+
 ### Agent: send messages while the bot works, on every model
 
 - **Steer the running turn.** A message sent while the bot answers now goes

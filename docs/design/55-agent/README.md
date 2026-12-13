@@ -1249,6 +1249,62 @@ chat's queue changed.
   a page opened later show the same thread, and a page that rejoins skips the
   rows it loaded.
 
+### What the bot is doing, and when
+
+While a turn runs, one line under the answer says what the bot is doing in
+plain words, on every model kind and on both the chat page and the /trading
+panel. It is never a tool's name.
+
+- **The status frame.** `{type: "status", phrase, step}` is live only
+  (`services/agent/live_status.py`). `phrase` comes, in order, from the
+  model's heading or first clause of its reasoning, the sentence it wrote just
+  before the tool that runs, a wait the server knows of (an approval, an
+  answer), the running tool in the trader's words
+  (`services/agent/tool_phrases.py`, one entry per tool, tested for every
+  tool a bot can run), else empty for the page's own words. `step` is one of
+  a fixed list of kinds (`prices`, `orders`, `web`, ...). Phrases are masked
+  like any text the trader sees and at most 60 characters. A frame a delta
+  changed waits at least 0.4 seconds after the one before; a step that starts
+  or ends goes out at once.
+- **The line.** The bot's mascot stands for 0.9 seconds, then becomes three
+  dots pulsing in its colour beside the phrase (`TurnStatusLine.tsx`). With
+  no phrase it says Thinking and, after a while, a few other words for the
+  same. Each turn's status lives outside the page's state
+  (`lib/agent/liveStatus.ts`), so a frame re-renders that line and nothing
+  else. With reduced motion the dots are still and the phrase does not
+  shimmer.
+- **The sidebar.** `agent_status` `{conversation_id, step}` says the kind of
+  step only: a tool or a wait at once, a return to thinking or writing at
+  most once a second. A running chat's row shows its bot's dots and fixed
+  words for the step ("Checking prices"), never the phrase; the row clears
+  when `agent_conversations` says the turn started or ended.
+- **Tool calls are hidden unless asked for.** `show_tool_calls` (Agent
+  settings, Behaviour, "Show tool calls") is off by default. Off, an answer
+  shows its status line while it runs and then the answer: no tool steps and
+  no reasoning. Approval cards, questions, charts and views, errors and
+  refused orders (an order tool that failed or returned a refusal, as
+  "Place order did not go through." and the broker's words) show either way.
+  On, the tool timeline shows as before, finished steps folded into one line
+  per run.
+- **What the bot said around a step stands as its own message.** A tool call
+  keeps `at`, how much of the answer's text came before it, in UTF-16 code
+  units as a browser counts; the live page reads it off the stream and a
+  stored answer keeps it in its `tools` column. The answer splits there, so
+  the sentence before a step and the reply after it read as two messages.
+- **Time lines.** A line in IST ("Today 3:19 PM", "Yesterday 9:05 AM",
+  "Tue 8 Dec 3:19 PM") shows above the first message of a chat, the first of
+  each new IST day and the first after 15 quiet minutes
+  (`lib/agent/timeStamps.ts`). Every message gives its exact time, to the
+  second, as its title on hover and under it for four seconds after a long
+  press on a touch screen. A live message is stamped when the page makes it,
+  a stored one by its `created_at`.
+- **The trader's messages in the bot's colour.** `color_user_bubbles`, on by
+  default ("Your messages in the bot's colour"), draws the trader's bubble as
+  a gradient of the bot's colour towards the bottom left, with white or dark
+  text, whichever reads better. Where the colour itself reads below 4.5 to 1
+  against that text, the gradient starts at the nearest shade that does, so
+  both ends pass (`lib/agent/userBubble.ts`, tested for every colour).
+
 ## Tools
 
 ### The base
@@ -4611,6 +4667,7 @@ route stays the one source of truth and nothing sensitive crosses the socket.
 | `agent_channels` | `{}` | a chat app is paired, turned on or off, or its trading switch changes | the Chat apps settings |
 | `agent_routines` | `{}` | a routine is made, changed or deleted, or a run starts, fails, is missed or skipped | every bot's routines |
 | `agent_queue` | `{conversation_id}` | a message there waits, is steered, taken in, held, deleted or sent | that chat's queue and every chat list |
+| `agent_status` | `{conversation_id, step}` | a running turn there starts a step of another kind | that chat's sidebar row |
 
 `services/agent/events.py` publishes them with `emit_from_any_thread`, so the
 real threads that run turns, checks and sign-ins can send them, and a failed
