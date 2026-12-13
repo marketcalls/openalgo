@@ -1002,7 +1002,7 @@ def test_inside_docker_an_engine_is_switched_on_and_answers_as_anywhere(
     client, monkeypatch, engines
 ):
     monkeypatch.setattr(discovery, "in_docker", lambda: True)
-    discovery.reset_state()
+    refresh()
 
     model = (switch_on(client), add_model(client))[1]
     status, _response, text = send(client, model["id"])

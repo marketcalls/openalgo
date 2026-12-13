@@ -292,7 +292,8 @@ def test_the_listing_has_the_engine_snapshot_shape(client, engines):
 
     listing = checked(client)
 
-    assert set(listing) == {"engines", "refreshing", "run_as", "command_shell"}
+    assert set(listing) == {"engines", "refreshing", "run_as", "command_shell", "docker"}
+    assert listing["docker"] is None
     assert listing["command_shell"] == ("powershell" if IS_WINDOWS else "sh")
     assert listing["refreshing"] is False
     assert listing["run_as"] is None or set(listing["run_as"]) == {"user", "home"}
