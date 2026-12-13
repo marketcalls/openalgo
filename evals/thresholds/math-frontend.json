@@ -107,11 +107,6 @@
       "reason": "A P&L hard-gate failure shown on the positions page: a partly closed live position loses its realized P&L the moment a tick arrives (BUY 100 at 100, SELL 50 at 110, mark 120 shows 1000, not 1500)."
     },
     {
-      "id": "frontend-black76-iv-above-500-percent",
-      "issue": "no issue yet: frontend/src/lib/optionGreeks.ts:50 MAX_VOL = 5.0 and the bisection returns the bracket edge",
-      "reason": "An IV above 500 percent reads exactly 500 with Greeks priced at 500, the same cap the server has."
-    },
-    {
       "id": "frontend-indian-format",
       "issue": "no issue yet: frontend/src/lib/trading/format.ts:65 keeps the minus sign of a value that rounds to zero",
       "reason": "-0.004 at 2 decimals reads -0.00, -0.001 percent reads -0.00%, and -0.4 at 0 decimals reads -0."

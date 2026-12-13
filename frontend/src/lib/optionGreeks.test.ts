@@ -440,6 +440,38 @@ describe('legGreeks fallbacks', () => {
   })
 })
 
+/**
+ * Expected values from Black-76 written with math.erfc in Python, and its
+ * volatility found by bisection over sigma * sqrt(t): not from this module.
+ */
+describe('implied volatility above 500 percent', () => {
+  const F = 24000
+  const twoDays = 2 / 365
+  const oneSecond = 1 / (365 * 86400)
+
+  it('solves a call two days out at 600 percent and prices its Greeks there', () => {
+    const g = legGreeks('c', F, 26400, twoDays, 0, 3328.4919055857445)
+    expectClose(g?.iv ?? Number.NaN, 600, 1e-7, 'iv')
+    expectClose(g?.delta ?? Number.NaN, 0.502982075865889, 1e-7, 'delta')
+    expectClose(g?.gamma ?? Number.NaN, 3.742543654292068e-5, 1e-7, 'gamma')
+    expectClose(g?.theta ?? Number.NaN, -1063.087468704114, 1e-7, 'theta')
+    expectClose(g?.vega ?? Number.NaN, 7.087249791360761, 1e-7, 'vega')
+  })
+
+  it('solves a put at 750 percent with a 6.5 percent rate', () => {
+    const sigma = impliedVolatility(3556.6056051286873, 'p', F, 21000, twoDays, 0.065)
+    expectClose(sigma ?? Number.NaN, 7.5, 1e-7, 'sigma')
+  })
+
+  it('gives a stale price one second before the cut-off its own volatility', () => {
+    const atTheMoney = legGreeks('c', F, 24000, oneSecond, 0, 10)
+    const outOfTheMoney = legGreeks('c', F, 24100, oneSecond, 0, 10)
+    expectClose(atTheMoney?.iv ?? Number.NaN, 586.5189057812988, 1e-7, 'at the money iv')
+    expectClose(outOfTheMoney?.iv ?? Number.NaN, 2491.030045156195, 1e-7, 'out of the money iv')
+    expectClose(outOfTheMoney?.delta ?? Number.NaN, 0.17485561393760266, 1e-7, 'delta')
+  })
+})
+
 describe('priceForGreeks', () => {
   it('prefers the mid when the book is two-sided', () => {
     expect(priceForGreeks(100, 99, 101)).toBe(100)

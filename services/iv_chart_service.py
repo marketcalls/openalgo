@@ -404,13 +404,14 @@ def _calculate_iv_series(df_option, df_underlying, strike, expiry_dt, flag, inte
         gamma as black_gamma,
     )
     from opengreeks.black76 import (
-        implied_volatility as black_iv,
-    )
-    from opengreeks.black76 import (
         theta as black_theta,
     )
     from opengreeks.black76 import (
         vega as black_vega,
+    )
+
+    from services.option_greeks_service import (
+        black76_implied_volatility as black_iv,
     )
 
     iv_data = []

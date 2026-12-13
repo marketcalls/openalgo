@@ -31,6 +31,7 @@ from services.option_chain_service import get_option_chain
 from services.option_greeks_service import (
     DEFAULT_INTEREST_RATES,
     _resolve_forward_price,
+    black76_implied_volatility,
     calculate_time_to_expiry,
     get_underlying_exchange,
 )
@@ -97,14 +98,13 @@ def _expiry_datetime(expiry_date: str, exchange: str) -> datetime:
     return datetime(year, month, day, hour, minute)
 
 
-def _safe_iv(black76, price: float, F: float, K: float, r: float, t: float, flag: str) -> float | None:
+def _safe_iv(price: float, F: float, K: float, r: float, t: float, flag: str) -> float | None:
     """Black-76 implied volatility (decimal), or None if it cannot be inverted."""
     if not price or price <= 0 or F <= 0 or K <= 0 or t <= 0:
         return None
     try:
-        # black76.implied_volatility(price, F, K, r, t, flag) -> decimal
-        iv = black76.implied_volatility(price, F, K, r, t, flag)
-        if iv is None or not math.isfinite(iv) or iv <= 0 or iv > 5:
+        iv = black76_implied_volatility(price, F, K, r, t, flag)
+        if iv is None or not math.isfinite(iv) or iv <= 0:
             return None
         return iv
     except Exception:
@@ -227,8 +227,8 @@ def calculate_gamma_density(
             ce_ltp = ce.get("ltp", 0) or 0
             pe_ltp = pe.get("ltp", 0) or 0
 
-            ce_iv = _safe_iv(black76, ce_ltp, F, K, r, t_years, "c")
-            pe_iv = _safe_iv(black76, pe_ltp, F, K, r, t_years, "p")
+            ce_iv = _safe_iv(ce_ltp, F, K, r, t_years, "c")
+            pe_iv = _safe_iv(pe_ltp, F, K, r, t_years, "p")
 
             side_ivs = [v for v in (ce_iv, pe_iv) if v is not None]
             strike_iv = sum(side_ivs) / len(side_ivs) if side_ivs else None

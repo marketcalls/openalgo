@@ -363,7 +363,7 @@ Cases by bug class:
 | bug class | cases | known failing |
 |---|---|---|
 | formula | 59 | 1 |
-| option-pricing-input-wrong | 52 | 7 |
+| option-pricing-input-wrong | 52 | 4 |
 | unit-scale-confusion | 14 | 8 |
 | numeric-edge-unguarded | 10 | 5 |
 | pnl-engine-divergent | 6 | 4 |
@@ -406,7 +406,6 @@ reason. Known failures, each a product bug reported to be fixed in its own PR:
 | numeric-edges-zero-cost-holding (#118, #667) | 5paisa `order_data.py:484` | divides by a zero cost |
 | frontend-live-pnl-broker (#1631, #2266) | `frontend/src/hooks/useLivePrice.ts:289` | a live broker's realized P&L is dropped on the first tick |
 | server-greeks-expiry-day (#2695) | `services/option_greeks_service.py` | a 0.0001-year floor on the time left, so IV reads wrong in the last 52 minutes before 15:30 |
-| server-black76-iv-above-500-percent, frontend-black76-iv-above-500-percent | opengreeks and `optionGreeks.ts` | IV is capped at 500 percent |
 | pcr-without-call-oi | OI tracker and GEX services | PCR reads 0 with no call OI |
 | gex-counts-oi-once | `services/gex_service.py:101` | OI already in units is multiplied by the lot size (held to the page's own definition, gamma x OI x lot) |
 | gex-prices-off-the-forward, iv-smile-prices-off-the-forward, vol-surface | GEX, IV smile and vol surface services | IV is solved off spot, not the forward |

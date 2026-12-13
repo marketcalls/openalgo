@@ -49,7 +49,13 @@ const MIN_TIME_TO_EXPIRY = 1e-8
 
 /** Volatility search bracket for the implied-volatility solver. */
 const MIN_VOL = 1e-4
-const MAX_VOL = 5.0
+/**
+ * The top of that bracket as sigma * sqrt(t), the only way volatility enters a
+ * Black-76 price. At 50 an option is worth its forward (call) or strike (put)
+ * to double precision, so every price below that bound has its volatility
+ * inside the bracket, however far above 500 percent.
+ */
+const MAX_TOTAL_VOL = 50
 
 const SQRT_2PI = Math.sqrt(2 * Math.PI)
 
@@ -163,6 +169,7 @@ export function impliedVolatility(
   const upperBound = df * (flag === 'c' ? F : K)
   if (price <= intrinsic || price >= upperBound) return null
 
+  const maxVol = MAX_TOTAL_VOL / Math.sqrt(t)
   let sigma = 0.25
   for (let i = 0; i < 20; i++) {
     const diff = black76Price(flag, F, K, t, r, sigma) - price
@@ -172,14 +179,14 @@ export function impliedVolatility(
     if (!(v > 1e-10)) break
 
     const next = sigma - diff / v
-    if (!Number.isFinite(next) || next <= MIN_VOL || next >= MAX_VOL) break
+    if (!Number.isFinite(next) || next <= MIN_VOL || next >= maxVol) break
     if (Math.abs(next - sigma) < 1e-10) return next
     sigma = next
   }
 
   // Newton did not settle; bisect, which cannot diverge given the bracket above.
   let lo = MIN_VOL
-  let hi = MAX_VOL
+  let hi = maxVol
   for (let i = 0; i < 100; i++) {
     const mid = (lo + hi) / 2
     const diff = black76Price(flag, F, K, t, r, mid) - price

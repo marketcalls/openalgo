@@ -8,6 +8,24 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Option Greeks: an IV above 500 percent is solved, not stopped at 500
+
+- **IV no longer stops at 500 percent.** The IV solver searched volatility
+  only up to 500 percent, and for any price above what 500 percent gives it
+  answered exactly 500 and priced every Greek there. A NIFTY 26400 call two
+  days out, priced at 600 percent, read IV 500.00 and delta 0.4711 where the
+  true delta is 0.5030. The option chain API and page, the Greeks API and the
+  multi-leg route (and through them GEX, IV Smile and Vol Surface), the IV
+  chart and Gamma Density all did this. Now the IV is solved however high it
+  is, and the Greeks are priced at it.
+- **A stale price near the cut-off shows how stale it is.** One second before
+  the cut-off, an at-the-money NIFTY call that last traded at 10 is worth 10
+  only at an IV of 586.52 percent, and a 24100 call at 10 only at 2491
+  percent. Both read 500 before. An IV that high on an expiry day means the
+  last price is old.
+- A price no volatility can give (at or above the forward for a call, or the
+  strike for a put) is answered as before.
+
 ### Evals: every financial formula checked against an independent reference
 
 A developer can now check OpenAlgo's numbers against references that do not

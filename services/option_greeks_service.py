@@ -8,6 +8,7 @@ which is the correct model for Indian F&O markets (NFO, BFO, MCX, CDS).
 opengreeks is a Rust reimplementation with byte-identical signatures to py_vollib.
 """
 
+import math
 import re
 from datetime import datetime
 from typing import Any
@@ -426,6 +427,34 @@ def _is_expired_option_response(response: dict[str, Any]) -> bool:
     return "option has expired" in message
 
 
+# opengreeks 0.2.0 searches volatility up to 5.0 and answers 5.0 (500 percent)
+# for any price above what that volatility gives.
+_AT_SOLVER_CAP = 5.0 - 1e-6
+# Undiscounted, a Black-76 price depends on volatility and time only through
+# sigma * sqrt(t), so the same search run over 100 years reaches a sigma *
+# sqrt(t) of 50, which puts any option at its forward (call) or strike (put)
+# to double precision.
+_WIDE_TENOR_YEARS = 100.0
+
+
+def black76_implied_volatility(
+    price: float, forward: float, strike: float, rate: float, years: float, flag: str
+) -> float:
+    """Black-76 implied volatility as a decimal, above 500 percent too.
+
+    Takes the arguments of opengreeks.black76.implied_volatility, in its
+    order, and raises what it raises.
+    """
+    from opengreeks import black76
+
+    sigma = black76.implied_volatility(price, forward, strike, rate, years, flag)
+    if sigma < _AT_SOLVER_CAP:
+        return sigma
+    undiscounted = price * math.exp(rate * years)
+    total = black76.implied_volatility(undiscounted, forward, strike, 0.0, _WIDE_TENOR_YEARS, flag)
+    return total * math.sqrt(_WIDE_TENOR_YEARS / years)
+
+
 def calculate_chain_greeks(
     strikes: list[float],
     ce_prices: list[float | None],
@@ -509,6 +538,17 @@ def calculate_chain_greeks(
                     tenor_arr[solvable_idx],
                     flag,
                 )
+                capped = solvable_idx[sigma[solvable_idx] >= _AT_SOLVER_CAP]
+                if capped.size:
+                    total = black76.implied_volatility_array(
+                        price_arr[capped] * np.exp(rate_decimal * tenor_arr[capped]),
+                        forward_arr[capped],
+                        strike_arr[capped],
+                        0.0,
+                        np.full(capped.size, _WIDE_TENOR_YEARS),
+                        flag,
+                    )
+                    sigma[capped] = total * np.sqrt(_WIDE_TENOR_YEARS / tenor_arr[capped])
             except Exception:
                 # A whole-array failure is unexpected; per-leg misses come back as NaN.
                 logger.exception("Vectorized IV solve failed for the chain")
@@ -603,7 +643,7 @@ def calculate_greeks(
 
             black_delta = black76.delta
             black_gamma = black76.gamma
-            black_iv = black76.implied_volatility
+            black_iv = black76_implied_volatility
             black_rho = black76.rho
             black_theta = black76.theta
             black_vega = black76.vega
