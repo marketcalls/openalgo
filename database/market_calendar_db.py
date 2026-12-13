@@ -32,6 +32,10 @@ logger = get_logger(__name__)
 # Cache for market timings - 1 hour TTL
 _timings_cache = LockedTTLCache(maxsize=500, ttl=3600)
 _holidays_cache = LockedTTLCache(maxsize=50, ttl=3600)
+# get_effective_session_window by (date, exchange). An edit in this process
+# clears it at once (clear_market_calendar_cache); the short life bounds how
+# long an edit made by another process goes unseen here.
+_session_windows = LockedTTLCache(maxsize=1000, ttl=60)
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 
@@ -905,6 +909,10 @@ def get_effective_session_window(
       4. TRADING_HOLIDAY row with this exchange closed -> None
       5. Weekend with no special session -> None
       6. Otherwise -> default exchange timings from MarketTiming/DEFAULT_MARKET_TIMINGS
+
+    Steps 2 to 6 are cached per (date, exchange) for a minute, and dropped with
+    the calendar's other caches when an admin edits timings or holidays. A read
+    that fails answers None and is not cached.
     """
     if not exchange:
         return None
@@ -926,54 +934,65 @@ def get_effective_session_window(
             "is_special": False,
         }
 
+    key = (query_date, exch)
     try:
-        # 2. Special session
-        special = get_special_session(query_date, exch)
-        if special:
-            return {
-                "start_ms": special["start_ms"],
-                "end_ms": special["end_ms"],
-                "is_special": True,
-            }
-
-        # 3 & 4. Trading holiday with explicit open window or closed
-        holiday = (
-            Holiday.query.filter(Holiday.holiday_date == query_date)
-            .filter(Holiday.holiday_type == "TRADING_HOLIDAY")
-            .first()
+        window = _session_windows.get_or_load(
+            key, lambda: _session_window_from_db(query_date, exch, midnight_ms)
         )
-        if holiday:
-            ex_row = HolidayExchange.query.filter(
-                HolidayExchange.holiday_id == holiday.id,
-                HolidayExchange.exchange_code == exch,
-            ).first()
-            if ex_row:
-                if not ex_row.is_open:
-                    return None
-                if ex_row.start_time is not None and ex_row.end_time is not None:
-                    return {
-                        "start_ms": int(ex_row.start_time),
-                        "end_ms": int(ex_row.end_time),
-                        "is_special": True,
-                    }
-            # Exchange not listed on this holiday row -> treat as open with default timings
-
-        # 5. Weekend with no special session
-        if query_date.weekday() >= 5:
-            return None
-
-        # 6. Default timings
-        timings = _get_timing_offsets().get(exch, DEFAULT_MARKET_TIMINGS.get(exch, {}))
-        if not timings:
-            return None
-        return {
-            "start_ms": midnight_ms + timings["start_offset"],
-            "end_ms": midnight_ms + timings["end_offset"],
-            "is_special": False,
-        }
     except Exception as e:
         logger.debug(f"get_effective_session_window failed for {query_date} {exch}: {e}")
         return None
+    return None if window is None else dict(window)
+
+
+def _session_window_from_db(
+    query_date: date, exch: str, midnight_ms: int
+) -> dict[str, Any] | None:
+    """Steps 2-6 of get_effective_session_window. Raises when the database cannot be read."""
+    # 2. Special session
+    special = get_special_session(query_date, exch)
+    if special:
+        return {
+            "start_ms": special["start_ms"],
+            "end_ms": special["end_ms"],
+            "is_special": True,
+        }
+
+    # 3 & 4. Trading holiday with explicit open window or closed
+    holiday = (
+        Holiday.query.filter(Holiday.holiday_date == query_date)
+        .filter(Holiday.holiday_type == "TRADING_HOLIDAY")
+        .first()
+    )
+    if holiday:
+        ex_row = HolidayExchange.query.filter(
+            HolidayExchange.holiday_id == holiday.id,
+            HolidayExchange.exchange_code == exch,
+        ).first()
+        if ex_row:
+            if not ex_row.is_open:
+                return None
+            if ex_row.start_time is not None and ex_row.end_time is not None:
+                return {
+                    "start_ms": int(ex_row.start_time),
+                    "end_ms": int(ex_row.end_time),
+                    "is_special": True,
+                }
+        # Exchange not listed on this holiday row -> treat as open with default timings
+
+    # 5. Weekend with no special session
+    if query_date.weekday() >= 5:
+        return None
+
+    # 6. Default timings
+    timings = _get_timing_offsets().get(exch, DEFAULT_MARKET_TIMINGS.get(exch, {}))
+    if not timings:
+        return None
+    return {
+        "start_ms": midnight_ms + timings["start_offset"],
+        "end_ms": midnight_ms + timings["end_offset"],
+        "is_special": False,
+    }
 
 
 def is_market_holiday(query_date: date, exchange: str = None) -> bool:
@@ -1030,6 +1049,7 @@ def clear_market_calendar_cache():
     """Clear all market calendar caches"""
     _timings_cache.clear()
     _holidays_cache.clear()
+    _session_windows.clear()
     logger.info("Market calendar cache cleared")
 
 
