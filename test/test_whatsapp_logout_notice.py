@@ -25,6 +25,7 @@ from services import whatsapp_logout_notice as notice
 from services.agent import events, inbox
 from services.alerts import router, settings
 from services.alerts.categories import ALERTS_STOPPED, CATEGORY_BY_TOPIC, CATEGORY_IDS
+from services.alerts.channels.base import AlertChannel
 from services.alerts.formatting import (
     WHATSAPP_LOGGED_OUT,
     WHATSAPP_LOGGED_OUT_TITLE,
@@ -173,8 +174,14 @@ def telegram_sent(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return sent
 
 
+def _telegram() -> AlertChannel:
+    channel = get_channel("telegram")
+    assert channel is not None
+    return channel
+
+
 def test_telegram_sends_it_to_the_trader_while_the_bot_runs(telegram_sent):
-    get_channel("telegram").deliver(_alert())
+    _telegram().deliver(_alert())
 
     (message,) = telegram_sent
     assert message.startswith(f"*{WHATSAPP_LOGGED_OUT_TITLE}*\n")
@@ -187,7 +194,7 @@ def test_telegram_sends_nothing_while_its_bot_is_stopped(telegram_sent, monkeypa
 
     monkeypatch.setattr(telegram.telegram_alert_service, "is_bot_active", lambda: False)
 
-    get_channel("telegram").deliver(_alert())
+    _telegram().deliver(_alert())
 
     assert telegram_sent == []
 
