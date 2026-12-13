@@ -109,6 +109,8 @@ import { StopTurnButton } from './StopTurnButton'
 
 /** The textarea stops growing here and scrolls inside itself. */
 const MAX_HEIGHT_PX = 200
+/** Keys that type nothing on their own, so dictation keeps listening through them. */
+const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'])
 
 /** Everything a turn carries besides its text. */
 export interface ComposerTurn {
@@ -157,6 +159,8 @@ export interface ComposerProps {
   controls?: ReactNode
   /** The context ring, beside the send control on every surface. */
   contextControl?: ReactNode
+  /** A key this chat's box takes before typing, such as Ctrl+Shift+K; true when taken. */
+  onShortcut?: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean
   /**
    * Whether a turn sent from here can reach an order tool.
    *
@@ -194,6 +198,7 @@ export function Composer({
   running,
   controls,
   contextControl,
+  onShortcut,
   canOrder = true,
   disabled = false,
   modelId = null,
@@ -251,6 +256,9 @@ export function Composer({
       setHasText(filled)
     }
   }, [resize])
+
+  const dictation = useDictation({ box: textareaRef, onWrite: handleInput })
+  const haltDictation = dictation.halt
 
   /**
    * Take files from a pick, a drop or a paste.
@@ -319,6 +327,7 @@ export function Composer({
       if (!element || disabled || (running && !onFollowUp)) return
       const text = element.value.trim()
       if (!text) return
+      haltDictation()
       const command = attachmentsRef.current.length === 0 ? composerCommand(text) : null
       if (onCommand && command) {
         const refusal = onCommand(command)
@@ -341,7 +350,17 @@ export function Composer({
       if (running && choice) onFollowUp?.(text, { attachments: carried, webSearch }, choice)
       else onSend(text, { attachments: carried, webSearch })
     },
-    [disabled, followUpFor, onCommand, onFollowUp, onSend, resize, running, webSearch]
+    [
+      disabled,
+      followUpFor,
+      haltDictation,
+      onCommand,
+      onFollowUp,
+      onSend,
+      resize,
+      running,
+      webSearch,
+    ]
   )
 
   useEffect(
@@ -365,13 +384,18 @@ export function Composer({
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLTextAreaElement>) => {
+      if (!MODIFIER_KEYS.has(event.key)) haltDictation()
+      if (onShortcut?.(event)) {
+        event.preventDefault()
+        return
+      }
       if (event.key !== 'Enter' || event.shiftKey) return
       // An open IME composition owns this Enter: it commits the candidate.
       if (event.nativeEvent.isComposing) return
       event.preventDefault()
       submit(followUpFor(isAlternateSend(event)))
     },
-    [followUpFor, submit]
+    [followUpFor, haltDictation, onShortcut, submit]
   )
 
   /**
@@ -454,8 +478,6 @@ export function Composer({
       )
     }
   }, [addFiles, onCaptureChart])
-
-  const dictation = useDictation({ box: textareaRef, onWrite: handleInput })
 
   const enterDoes = followUpFor(false)
 

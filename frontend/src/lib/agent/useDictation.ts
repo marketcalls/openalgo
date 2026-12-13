@@ -2,8 +2,8 @@
  * Dictation into the composer box with the browser's own speech recognition.
  *
  * What is heard is written after what the box held when dictation began; it
- * never sends. Typing in the box while dictating stops it and keeps what was
- * typed.
+ * never sends. A key pressed in the box, or a send, stops it at once
+ * (`halt`), and nothing heard after that reaches the box.
  */
 
 import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
@@ -61,6 +61,8 @@ export interface Dictation {
   listening: boolean
   error: string | null
   toggle: () => void
+  /** Stops listening now; what was heard stays in the box and nothing later is written. */
+  halt: () => void
 }
 
 export function useDictation({
@@ -81,6 +83,14 @@ export function useDictation({
     recognizer.current?.stop()
   }, [])
 
+  const halt = useCallback(() => {
+    const recognition = recognizer.current
+    if (!recognition) return
+    recognizer.current = null
+    recognition.abort()
+    setListening(false)
+  }, [])
+
   const start = useCallback(() => {
     const Recognition = speechRecognition()
     const element = box.current
@@ -94,7 +104,7 @@ export function useDictation({
     recognition.lang = document.documentElement.lang || navigator.language || 'en-IN'
     recognition.onresult = (event) => {
       const current = box.current
-      if (!current) return
+      if (!current || recognizer.current !== recognition) return
       if (current.value !== written.current) {
         recognition.abort()
         return
@@ -112,6 +122,7 @@ export function useDictation({
     }
     recognition.onerror = (event) => setError(refusalOf(event.error))
     recognition.onend = () => {
+      if (recognizer.current !== recognition) return
       recognizer.current = null
       setListening(false)
     }
@@ -134,5 +145,5 @@ export function useDictation({
 
   useEffect(() => () => recognizer.current?.abort(), [])
 
-  return { supported, listening, error, toggle }
+  return { supported, listening, error, toggle, halt }
 }

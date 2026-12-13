@@ -7,11 +7,13 @@ import {
   isStartFreshKey,
   NOTHING_TO_START_FRESH,
   STOP_BEFORE_FRESH,
+  undoableFreshStart,
   useContextControls,
 } from './useContextControls'
 
 const calls: Array<[string, number, unknown]> = []
 let refusal: string | null = null
+const UNDO_GONE = 'This fresh start can no longer be undone: a message came after it.'
 
 function divider(by: string, id = 70): ChatMessage {
   return {
@@ -37,6 +39,10 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     if (refusal) throw { response: { data: { message: refusal } } }
     return divider('fresh')
   },
+  undoFreshStart: async (conversationId: number, messageId: number) => {
+    calls.push(['undo', conversationId, messageId])
+    if (refusal) throw { response: { data: { message: refusal } } }
+  },
 }))
 
 afterEach(() => {
@@ -58,6 +64,7 @@ const ANSWERED = [
 
 function controls(overrides: Partial<Parameters<typeof useContextControls>[0]> = {}) {
   const onDivider = vi.fn()
+  const onUndone = vi.fn()
   const hook = renderHook(
     (props: Partial<Parameters<typeof useContextControls>[0]>) =>
       useContextControls({
@@ -66,17 +73,25 @@ function controls(overrides: Partial<Parameters<typeof useContextControls>[0]> =
         running: false,
         modelId: 7,
         onDivider,
+        onUndone,
         ...props,
       }),
     { initialProps: overrides }
   )
-  return { ...hook, onDivider }
+  return { ...hook, onDivider, onUndone }
 }
 
-function press(init: KeyboardEventInit) {
+const KEYS = { key: 'k', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false }
+
+function press(
+  result: { current: ReturnType<typeof useContextControls> },
+  keys: Partial<typeof KEYS>
+) {
+  let taken = false
   act(() => {
-    window.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, ...init }))
+    taken = result.current.shortcut({ ...KEYS, ...keys })
   })
+  return taken
 }
 
 describe('the context controls', () => {
@@ -97,12 +112,12 @@ describe('the context controls', () => {
     expect(onDivider.mock.calls[0][0].compaction).toEqual({ by: 'manual', summary: 'The summary.' })
   })
 
-  it('start fresh on Ctrl+Shift+K and on Cmd+Shift+K, and put its divider in the thread', async () => {
-    const { onDivider } = controls()
+  it('start fresh on Ctrl+Shift+K and on Cmd+Shift+K in the box, and put its divider in the thread', async () => {
+    const { result, onDivider } = controls()
 
-    press({ key: 'K', ctrlKey: true, shiftKey: true })
+    expect(press(result, { key: 'K', ctrlKey: true, shiftKey: true })).toBe(true)
     await waitFor(() => expect(onDivider).toHaveBeenCalledOnce())
-    press({ key: 'k', metaKey: true, shiftKey: true })
+    press(result, { metaKey: true, shiftKey: true })
     await waitFor(() => expect(onDivider).toHaveBeenCalledTimes(2))
 
     expect(calls).toEqual([
@@ -123,10 +138,28 @@ describe('the context controls', () => {
     ).toBe(false)
   })
 
+  it('leave Ctrl+Shift+K pressed anywhere else to the browser', () => {
+    const { result } = controls()
+    const event = new KeyboardEvent('keydown', {
+      key: 'K',
+      ctrlKey: true,
+      shiftKey: true,
+      cancelable: true,
+    })
+
+    act(() => {
+      window.dispatchEvent(event)
+    })
+
+    expect(event.defaultPrevented).toBe(false)
+    expect(calls).toEqual([])
+    expect(result.current.open).toBe(false)
+  })
+
   it('say why they cannot while the bot answers, and open the ring to say it', () => {
     const { result } = controls({ running: true })
 
-    press({ key: 'k', ctrlKey: true, shiftKey: true })
+    press(result, { ctrlKey: true, shiftKey: true })
 
     expect(result.current.note).toBe(STOP_BEFORE_FRESH)
     expect(result.current.open).toBe(true)
@@ -151,8 +184,48 @@ describe('the context controls', () => {
     act(() => result.current.startFresh())
 
     await waitFor(() => expect(result.current.note).toBe(refusal))
+    expect(result.current.open).toBe(true)
     expect(onDivider).not.toHaveBeenCalled()
     expect(result.current.startingFresh).toBe(false)
+  })
+
+  it('undo a fresh start and take its divider out, or say why not', async () => {
+    const { result, onUndone } = controls()
+
+    act(() => result.current.undoFreshStart('stored-70'))
+    await waitFor(() => expect(onUndone).toHaveBeenCalledWith('stored-70'))
+    expect(calls).toEqual([['undo', 41, 70]])
+
+    refusal = UNDO_GONE
+    act(() => result.current.undoFreshStart('stored-70'))
+    await waitFor(() => expect(result.current.note).toBe(UNDO_GONE))
+    expect(result.current.open).toBe(true)
+    expect(onUndone).toHaveBeenCalledOnce()
+  })
+
+  it('offer the undo on the newest fresh start only, and not while the bot answers', () => {
+    const fresh = createAgentMessage('compaction', '', {
+      id: 'stored-70',
+      compaction: { by: 'fresh', summary: '' },
+    })
+    const summary = createAgentMessage('compaction', 'The summary.', {
+      id: 'stored-71',
+      compaction: { by: 'manual', summary: 'The summary.' },
+    })
+
+    expect(undoableFreshStart([...ANSWERED, fresh], false)).toBe('stored-70')
+    expect(undoableFreshStart([...ANSWERED, fresh], true)).toBeNull()
+    expect(undoableFreshStart([fresh, ...ANSWERED], false)).toBeNull()
+    expect(undoableFreshStart([...ANSWERED, summary], false)).toBeNull()
+  })
+
+  it("read the tokens against the picked model's window once it differs", () => {
+    const { result, rerender } = controls()
+    expect(result.current.reading).toEqual({ tokens: 150_000, window: 200_000, percent: 75 })
+
+    rerender({ modelWindow: 1_000_000 })
+
+    expect(result.current.reading).toEqual({ tokens: 150_000, window: 1_000_000, percent: 15 })
   })
 
   it('open the ring on /context and compact on /compact, or say why not', async () => {

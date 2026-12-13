@@ -1,5 +1,5 @@
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { compactionMessage, createAgentMessage } from '@/lib/agent/useAgentStream'
 import { render, screen } from '@/test/test-utils'
 import {
@@ -9,6 +9,7 @@ import {
   ENGINE_COMPACTION_TITLE,
   FRESH_START_HINT,
   FRESH_START_TITLE,
+  UNDO_FRESH_START,
 } from './CompactionNote'
 import { Message } from './Message'
 
@@ -64,6 +65,15 @@ describe('the fresh start divider', () => {
     expect(divider).toHaveTextContent(`${FRESH_START_TITLE} · ${FRESH_START_HINT}`)
     expect(screen.queryByRole('button')).toBeNull()
     expect(screen.queryByTestId('compaction-divider')).toBeNull()
+  })
+
+  it('offers Undo where the chat offers it', async () => {
+    const onUndo = vi.fn()
+    render(<Message message={compactionMessage(9, 'fresh', '')} onUndoFreshStart={onUndo} />)
+
+    await userEvent.click(screen.getByRole('button', { name: UNDO_FRESH_START }))
+
+    expect(onUndo).toHaveBeenCalledWith('stored-9')
   })
 })
 

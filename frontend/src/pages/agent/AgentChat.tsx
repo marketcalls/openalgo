@@ -113,6 +113,7 @@ import type { FollowUp } from '@/lib/agent/followUp'
 import { hydrateMessages } from '@/lib/agent/hydrate'
 import { freeColor } from '@/lib/agent/mascot/palette'
 import { useStampedIds } from '@/lib/agent/timeStamps'
+import { useModelWindow } from '@/lib/agent/useModelWindow'
 import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
 import type { MemoryBot } from '@/lib/agent/memory'
 import { type PanelView, viewForSettings } from '@/lib/agent/panelPages'
@@ -120,7 +121,7 @@ import { useReportChannels } from '@/lib/agent/routines'
 import { offersSetup } from '@/lib/agent/setup'
 import { useAnsweredElsewhere } from '@/lib/agent/storedThread'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
-import { useContextControls } from '@/lib/agent/useContextControls'
+import { undoableFreshStart, useContextControls } from '@/lib/agent/useContextControls'
 import { useAnswerAfterTurn, useFollowUps } from '@/lib/agent/useFollowUps'
 import { useLastPick } from '@/lib/agent/useModelChoice'
 import { useThreadEngine } from '@/lib/agent/useThreadEngine'
@@ -244,6 +245,7 @@ export default function AgentChat() {
     reset,
     setConversation,
     appendCompaction,
+    removeCompaction,
   } = useAgentStream({
     surface: 'chat',
     // Null follows the chat's bot, which the server resolves; the last pick is
@@ -424,14 +426,18 @@ export default function AgentChat() {
   // The composer and the sidebar wait for a compaction or a fresh start, so the
   // next question is read after it and its divider lands in the chat it was
   // asked for.
+  const modelWindow = useModelWindow(modelId)
   const context = useContextControls({
     conversationId,
     messages,
     running,
     modelId: chatModel,
+    modelWindow,
     onDivider: appendCompaction,
+    onUndone: removeCompaction,
   })
   const compacting = context.compacting || context.startingFresh
+  const undoable = undoableFreshStart(messages, running)
 
   usePinNewestQuestion(threadRef, messages)
   const [foundMessage, setFoundMessage] = useState<number | null>(null)
@@ -1008,6 +1014,9 @@ export default function AgentChat() {
                       onConfirm={handleConfirm}
                       onEdit={message.role === 'user' ? handleEdit : undefined}
                       onRetry={message.id === retryableId ? handleRetry : undefined}
+                      onUndoFreshStart={
+                        message.id === undoable ? context.undoFreshStart : undefined
+                      }
                       onAnswer={
                         answerable && message.role === 'assistant' && index === messages.length - 1
                           ? handleAnswer
@@ -1098,6 +1107,7 @@ export default function AgentChat() {
                 botColor={drawn.color}
                 onCommand={context.handleCommand}
                 contextControl={<ContextRing controls={context} />}
+                onShortcut={context.shortcut}
                 running={running}
                 disabled={compacting}
                 // The same row the picker is showing, so the attach control and

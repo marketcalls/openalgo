@@ -41,14 +41,18 @@ fix, live in [docs/releases](releases/).
   and the /trading Assistant panel: it fills as the model's context fills, and
   its popover gives the share used and the tokens of the model's real window,
   on API models, Claude Code and Codex alike. Where a model's window is not
-  known it gives the tokens and says so. Compact context is there too, and
-  `/context` opens it.
-- **Start fresh.** Ctrl+Shift+K, or Start fresh in the ring, gives the chat a
-  new session for its model under a "Fresh start" line: the bot no longer reads
-  what is above it, and nothing is deleted. Memory and learned skills stay.
+  known it gives the tokens and says so. After you pick another model it reads
+  against that model's window. Compact context is there too, and `/context`
+  opens it; when the chat cannot compact or start fresh, the ring opens and
+  says why.
+- **Start fresh.** Ctrl+Shift+K in the message box, or Start fresh in the ring,
+  gives the chat new sessions under a "Fresh start" line: the bot no longer
+  reads what is above it, even after you stop an answer or it fails, and
+  nothing is deleted. Memory and learned skills stay. Undo on the line puts the
+  chat back as it was, until you send the next message.
 - **Dictation.** The microphone in the composer fills the box with what you
   say, in browsers that take dictation; it never sends on its own, and it works
-  while the bot answers.
+  while the bot answers. Typing or sending stops it at once.
 
 ### Agent: the built-in bot is a bot like any other, and wears the green hexagon
 

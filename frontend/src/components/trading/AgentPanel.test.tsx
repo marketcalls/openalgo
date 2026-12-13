@@ -24,6 +24,7 @@ import type {
 } from '@/api/agent'
 import type { EngineSnapshot } from '@/api/agentEngines'
 import type { FollowUpPayload } from '@/api/agentFollowUps'
+import { UNDO_FRESH_START } from '@/components/agent/CompactionNote'
 import { COMPACT_CONTEXT, NO_READING } from '@/components/agent/ContextRing'
 import { mascotFill } from '@/lib/agent/mascot/palette'
 import type { ChartContext } from '@/lib/trading/chartContract'
@@ -143,6 +144,9 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   startFresh: async (conversationId: number) => {
     contextCalls.push(['fresh', conversationId, null])
     return divider(conversationId, 'fresh')
+  },
+  undoFreshStart: async (conversationId: number, messageId: number) => {
+    contextCalls.push(['undo', conversationId, messageId])
   },
 }))
 
@@ -753,13 +757,23 @@ describe('AgentPanel context ring', () => {
     expect(box()).toHaveValue('')
   })
 
-  it("starts the panel's chat fresh on Ctrl+Shift+K, with its divider", async () => {
+  it("starts the panel's chat fresh on Ctrl+Shift+K in its box, and undoes it from the divider", async () => {
     await opened()
 
+    act(() => (document.activeElement as HTMLElement | null)?.blur())
+    await userEvent.keyboard('{Control>}{Shift>}K{/Shift}{/Control}')
+    expect(contextCalls).toEqual([])
+    await userEvent.click(screen.getByLabelText('Message the agent'))
     await userEvent.keyboard('{Control>}{Shift>}K{/Shift}{/Control}')
 
-    expect(await screen.findByTestId('fresh-start-divider')).toBeInTheDocument()
+    const divider = await screen.findByTestId('fresh-start-divider')
     expect(contextCalls).toEqual([['fresh', 7, null]])
+    await userEvent.click(within(divider).getByRole('button', { name: UNDO_FRESH_START }))
+    await waitFor(() => expect(screen.queryByTestId('fresh-start-divider')).toBeNull())
+    expect(contextCalls).toEqual([
+      ['fresh', 7, null],
+      ['undo', 7, expect.any(Number)],
+    ])
   })
 
   it("compacts the panel's chat on the model it runs on", async () => {

@@ -507,6 +507,8 @@ export interface MessageProps {
    * on the newest message, so a card nothing has been said after.
    */
   onAnswer?: (text: string) => void
+  /** Undo this fresh start. Offered only while no message follows it and nothing runs. */
+  onUndoFreshStart?: (dividerId: string) => void
   /** True while any turn is streaming. Editing mid-run would race the answer. */
   busy?: boolean
   /** Whether the turn's tokens and cost show under it: the `show_usage` agent setting. */
@@ -538,6 +540,7 @@ export const Message = memo(function Message({
   onEdit,
   onRetry,
   onAnswer,
+  onUndoFreshStart,
   busy = false,
   showUsage = false,
   mascotColor = BUILTIN_LOOK.color,
@@ -576,6 +579,7 @@ export const Message = memo(function Message({
         id={message.id}
         summary={message.compaction?.summary ?? message.content}
         by={message.compaction?.by}
+        onUndo={onUndoFreshStart}
         className={className}
       />
     )

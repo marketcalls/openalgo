@@ -192,6 +192,8 @@ export interface AgentModel {
   supports_vision: boolean
   /** Whether the model reads a PDF, as LiteLLM says; absent on an engine row. */
   supports_pdf?: boolean
+  /** The model's input window from the catalogue; absent on an engine row, null when unknown. */
+  context_window?: number | null
   tools_unreliable: boolean
   /** Naive UTC ISO string, or null when the model has never been tested. */
   last_tested_at: string | null
@@ -1829,6 +1831,13 @@ export async function startFresh(conversationId: number): Promise<ChatMessage> {
     {}
   )
   return response.data.data
+}
+
+/** Remove the chat's fresh start `messageId` and give back what it replaced, while no message follows it. */
+export async function undoFreshStart(conversationId: number, messageId: number): Promise<void> {
+  await webClient.post(`${AGENT_API_BASE}/conversations/${conversationId}/fresh-start/undo`, {
+    message_id: messageId,
+  })
 }
 
 /**

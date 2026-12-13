@@ -7376,8 +7376,9 @@ def _with_resolved_capabilities(payload: Any) -> Any:
         payload: One serialised model dict, or a list of them.
 
     Returns:
-        The same shape, with ``supports_reasoning`` resolved and
-        ``supports_pdf``, which has no column, added.
+        The same shape, with ``supports_reasoning`` resolved, and
+        ``supports_pdf`` and ``context_window`` (the catalogue's input window,
+        or None), which have no column, added.
     """
     if isinstance(payload, list):
         return [_with_resolved_capabilities(item) for item in payload]
@@ -7397,7 +7398,12 @@ def _with_resolved_capabilities(payload: Any) -> Any:
         logger.exception("Could not resolve reasoning support for %s/%s", kind, name)
         return payload
 
-    return {**payload, "supports_reasoning": resolved, "supports_pdf": reads_pdf}
+    return {
+        **payload,
+        "supports_reasoning": resolved,
+        "supports_pdf": reads_pdf,
+        "context_window": catalog.input_window(litellm_id),
+    }
 
 
 def _analyzer_mode() -> bool:

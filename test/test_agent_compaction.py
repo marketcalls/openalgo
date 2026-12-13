@@ -445,6 +445,33 @@ def model_call(input_tokens: int, output_tokens: int) -> Event:
     )
 
 
+class TestModelWindow:
+    def test_a_listed_api_model_carries_the_window_its_turns_are_measured_against(
+        self, monkeypatch
+    ):
+        asked: list[str] = []
+
+        def window(model: str) -> int:
+            asked.append(model)
+            return 200_000
+
+        monkeypatch.setattr(agent_routes.catalog, "input_window", window)
+
+        row = agent_routes._with_resolved_capabilities(
+            {"provider_kind": "openai", "model_name": "gpt-test"}
+        )
+
+        assert row["context_window"] == 200_000
+        assert asked == ["openai/gpt-test"]
+
+    def test_an_engine_row_carries_none(self):
+        row = agent_routes._with_resolved_capabilities(
+            {"provider_kind": agent_routes.ENGINE_PROVIDER_KIND, "model_name": "claude_code"}
+        )
+
+        assert "context_window" not in row
+
+
 class TestContextMeasure:
     def usage(self, monkeypatch, window: int | None, *events: Event) -> Usage:
         monkeypatch.setattr(agent_stream, "input_window", lambda _model: window)

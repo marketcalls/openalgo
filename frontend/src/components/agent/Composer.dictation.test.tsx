@@ -102,6 +102,39 @@ describe('dictation', () => {
     expect(screen.getByRole('button', { name: 'Dictate into the message' })).toBeInTheDocument()
   })
 
+  it('stops on the first key pressed in the box, before the browser hears anything more', async () => {
+    const user = userEvent.setup()
+    renderComposer(<Composer onSend={() => {}} onStop={() => {}} running={false} />)
+
+    await user.click(screen.getByRole('button', { name: 'Dictate into the message' }))
+    const recognition = FakeRecognition.last as FakeRecognition
+    recognition.hear(['buy one lot', false])
+    await user.type(box(), '{Shift}')
+    expect(recognition.aborted).toBe(false)
+    await user.type(box(), '{Backspace}')
+
+    expect(recognition.aborted).toBe(true)
+    recognition.hear(['buy one lot of BANKNIFTY', true])
+    expect(box()).toHaveValue('buy one lo')
+    expect(screen.getByRole('button', { name: 'Dictate into the message' })).toBeInTheDocument()
+  })
+
+  it('never writes into a box the message was already sent from', async () => {
+    const user = userEvent.setup()
+    const onSend = vi.fn()
+    renderComposer(<Composer onSend={onSend} onStop={() => {}} running={false} />)
+
+    await user.click(screen.getByRole('button', { name: 'Dictate into the message' }))
+    const recognition = FakeRecognition.last as FakeRecognition
+    recognition.hear(['sell NIFTY', true])
+    await user.click(screen.getByRole('button', { name: 'Send the message' }))
+
+    expect(onSend).toHaveBeenCalledOnce()
+    expect(recognition.aborted).toBe(true)
+    recognition.hear(['sell NIFTY at market', true])
+    expect(box()).toHaveValue('')
+  })
+
   it('takes dictation while the bot works, into a message that waits for Enter', async () => {
     const user = userEvent.setup()
     const onFollowUp = vi.fn()

@@ -1577,7 +1577,11 @@ start of a long chat silently falls out of the model's context.
   prompt section `earlier_conversation` (pinned, so over the budget a reference
   section goes first; order 90, after the stable sections and before the
   volatile ones, so the provider's prompt cache still covers them) and replays only the runs recorded from the first kept message,
-  at most the window. The first turn after a summary opens its stream with a
+  at most the window. Only the kept runs agno would replay are counted
+  (`compaction._replayable`): agno 3.0.5 passes over a run it stored as
+  cancelled, failed, paused or regenerated (`HISTORY_SKIP_STATUSES`) and takes
+  the run before instead, so a stopped or failed turn after the summary would
+  otherwise pull a folded run back into the window. The first turn after a summary opens its stream with a
   `compaction` frame so the chat can show the divider before the question.
 - *What it is.* The model's own account of a transcript that holds tool
   results and web text. The prompt that writes it and the section that carries
@@ -1611,9 +1615,13 @@ to a warning from 50% and to danger from 80%, where an API chat is condensed
 after the turn. Its popover gives the share and "N of W tokens"; with no
 window known it gives the tokens and says there is no share; a summary or a
 fresh start newer than the answer leaves no reading until the next answer
-measures again. The popover holds Compact context (the compaction above, the
-engine's own for an engine chat; the server's sentence when it cannot, such
-as an engine that has not answered yet) and Start fresh.
+measures again. After a switch of model the tokens are read against the
+picked model's window, the models list's `context_window` (the catalog's, for
+an API model), and the answer's own window only when the list has none; an
+engine's window is known once it answers. The popover holds Compact context
+(the compaction above, the engine's own for an engine chat) and Start fresh;
+when either is refused or fails, the popover opens with the server's sentence,
+such as an engine that has not answered yet.
 
 - *API models.* The last model call agno reports; the window is the catalog's
   `max_input_tokens` (`catalog.input_window`).
@@ -1631,22 +1639,36 @@ as an engine that has not answered yet) and Start fresh.
   `/compact`.
 
 **Start fresh** (`compaction.start_fresh`, `POST
-/agent/api/conversations/<id>/fresh-start`, Ctrl+Shift+K or Start fresh in the
-ring) gives the chat a new session for its model, in the same chat. It stores a
-`compaction` row with no text and the notice `by: "fresh"`, which the chat
-shows as a "Fresh start" divider. From it on, an API model replays no run from
-above it and carries no summary written before it, a later summary reads only
-what followed it, a backup model reads the chat from it, and an engine starts a
-new session: its session id is cleared and its generation raised
-(`agent_engines_db.forget_session`) before the divider is stored, so a turn
-that ran across it cannot bring the old session back. Nothing is deleted;
-memory and learned skills stay. It is refused while a turn runs (under
-`live_turns.while_idle`), while an order waits for approval, while a summary
-is being written, in an empty chat and twice in a row.
+/agent/api/conversations/<id>/fresh-start`, Ctrl+Shift+K in the chat's message
+box or Start fresh in the ring) gives the chat new sessions, in the same chat.
+In one commit (`agent_db.forget_chat_sessions`) the conversation's agno session
+id is cleared, so the next API turn opens a new agno session that holds no run
+from above, and the engine's session id is cleared and its generation raised,
+so a turn that ran across it cannot bring the old session back. Only then is a
+`compaction` row with no text and the notice `by: "fresh"` stored, which the
+chat shows as a "Fresh start" divider. Above it nothing reaches the model
+however the turns after it end (stopped, failed or held for an approval),
+because the session they replay from never held it. A summary written before
+it is not carried, a later summary reads only what followed it, and a backup
+model reads the chat from it. Nothing is deleted; memory and learned skills
+stay. It is refused while a turn runs (under `live_turns.while_idle`), while
+an order waits for approval, while a summary is being written, in an empty
+chat and twice in a row. The shortcut is the message box's own, so the
+browser keeps Ctrl+Shift+K everywhere else on the page.
+
+*Undo* (`compaction.undo_fresh_start`, `POST
+/agent/api/conversations/<id>/fresh-start/undo` with `message_id`) is offered on
+the divider while it is the chat's newest message and nothing runs. In one
+commit it deletes the divider and gives the chat back both sessions it
+replaced, raising the engine generation again. The server keeps what a fresh
+start replaced in memory, for the newest fresh start of each chat, so an undo
+is refused (409, with the reason) once a message follows, after OpenAlgo
+restarts, while a turn runs and while a summary is being written.
 
 **Dictation** (`lib/agent/useDictation.ts`) writes what the browser's speech
 recognition hears into the composer box, after what the box held; it never
-sends, and typing in the box stops it. It works while a turn runs, into a
+sends. A key pressed in the box (other than a modifier) or a send stops it at
+once, and nothing the browser hears after that is written. It works while a turn runs, into a
 message that waits for Enter like any other. A browser without speech
 recognition shows the microphone off with a sentence saying so.
 
