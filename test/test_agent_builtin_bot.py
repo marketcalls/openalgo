@@ -179,11 +179,22 @@ class TestTheRow:
 
         assert bots.builtin().model_id is None
 
-    def test_a_deleted_skill_goes_off_for_the_built_in_bot(self) -> None:
-        stored(skills=["openscript", "flow-builder"])
+    def test_an_uploaded_skill_renamed_or_deleted_follows_on_the_built_in_bot(self) -> None:
+        skill_md = "---\nname: option-plan\ndescription: Use when planning.\n---\nSize first.\n"
+        pack = agent_db.UploadedPack(
+            name="option-plan",
+            description="Use when planning.",
+            files={"SKILL.md": skill_md},
+            sha256="0" * 64,
+            size=len(skill_md),
+        )
+        assert agent_db.store_uploaded_skill(pack, replacing=False)[1] is None
+        stored(skills=["flow-builder", "option-plan"])
 
-        assert agent_db.turn_skill_off_everywhere("openscript")
+        assert agent_db.rename_uploaded_skill("option-plan", "option-plan-uploaded") is None
+        assert bots.builtin().skills == frozenset({"flow-builder", "option-plan-uploaded"})
 
+        assert agent_db.delete_uploaded_skill("option-plan-uploaded") is True
         assert bots.builtin().skills == frozenset({"flow-builder"})
 
     def test_the_built_in_bot_on_paper_counts_as_a_paper_bot(self) -> None:

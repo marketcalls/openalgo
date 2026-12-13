@@ -4,14 +4,17 @@ Each waiting call is held under a random token that its buttons carry. A press
 is taken once, and only for the trader the call belongs to.
 
 A routine's report that asks, sent to a chat app, is held for that app's next
-message from the trader, which answers it in the chat the report is in.
+message from the trader, which answers it in the chat the report is in. A
+pairing switched off (:func:`answers`) is never asked and answers nothing.
 """
 
 from __future__ import annotations
 
 import secrets
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 LIFE_SECONDS = 24 * 3600.0
 LIMIT = 64
@@ -41,6 +44,11 @@ class Waiting:
 
 
 _held: dict[str, tuple[Waiting, float]] = {}
+
+
+def answers(link: Mapping[str, Any]) -> bool:
+    """Whether a chat-app pairing answers: its switch (``enabled``) is on."""
+    return link.get("enabled") is True
 
 
 def hold(waiting: Waiting, now: float | None = None) -> str:

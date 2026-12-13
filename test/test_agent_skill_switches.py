@@ -408,6 +408,54 @@ class TestLearnedSkillSwitch:
 
         assert section is not None and "trade-plan" in section.body
 
+    def off_then_deleted(self) -> Any:
+        from services.agent import memory
+
+        kit = self.kit()
+        kit.skill_manage(
+            "create", name="trade-plan", description="Use when planning a trade", body="- x"
+        )
+        agent_db.set_learned_skill_enabled(USER, memory.BUILTIN_BOT, "trade-plan", False)
+        assert "Deleted the skill trade-plan." in kit.skill_manage("delete", name="trade-plan")
+        return kit
+
+    def test_a_skill_deleted_while_off_and_made_again_stays_off(self) -> None:
+        kit = self.off_then_deleted()
+
+        kit.skill_manage(
+            "create", name="trade-plan", description="Use when planning a trade", body="- y"
+        )
+
+        (stored,) = learned()
+        assert (stored.body, stored.enabled) == ("- y", False)
+
+    def test_undoing_the_delete_of_an_off_skill_brings_it_back_off(self) -> None:
+        from services.agent import memory
+
+        self.off_then_deleted()
+        (latest, *_rest) = agent_db.skill_changes(USER, memory.BUILTIN_BOT) or []
+
+        assert agent_db.undo_skill_change(USER, memory.BUILTIN_BOT, latest["id"]) == (True, None)
+
+        (stored,) = learned()
+        assert (stored.body, stored.enabled) == ("- x", False)
+
+    def test_switching_a_skill_off_leaves_its_latest_change_undoable(self) -> None:
+        from services.agent import memory
+
+        kit = self.kit()
+        kit.skill_manage(
+            "create", name="trade-plan", description="Use when planning a trade", body="- x"
+        )
+        kit.skill_manage("patch", name="trade-plan", old_text="- x", new_text="- y")
+        agent_db.set_learned_skill_enabled(USER, memory.BUILTIN_BOT, "trade-plan", False)
+        (latest, *_rest) = agent_db.skill_changes(USER, memory.BUILTIN_BOT) or []
+
+        assert agent_db.undo_skill_change(USER, memory.BUILTIN_BOT, latest["id"]) == (True, None)
+
+        (stored,) = learned()
+        assert (stored.body, stored.enabled) == ("- x", False)
+
     def test_an_unknown_name_is_not_switched(self) -> None:
         from services.agent import memory
 

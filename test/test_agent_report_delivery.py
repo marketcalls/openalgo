@@ -65,9 +65,9 @@ def send_now(report: Outgoing, names: list[str]) -> dict[str, str]:
     outcomes: dict[str, str] = {}
     ended = report_delivery._ended
 
-    def keep(name: str, outcome: str, queued: Outgoing) -> None:
+    def keep(name: str, outcome: str, queued: Outgoing, asks_here: bool = False) -> None:
         outcomes[name] = outcome
-        ended(name, outcome, queued)
+        ended(name, outcome, queued, asks_here)
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(report_delivery, "_ended", keep)

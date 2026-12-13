@@ -55,11 +55,15 @@ fix, live in [docs/releases](releases/).
   .oscript); a pack with a script or any other file is refused with the files
   named, and so is one over 1 MB, over 50 files, or with a file over 200 kB.
   An uploaded skill arrives off for every bot, and you can view its files,
-  download, replace (each bot keeps its switch) or delete it. Nothing a skill
-  says can widen what a bot may do, and a routine that trades without asking
-  never reads an uploaded skill.
+  download, replace (each bot keeps its switch) or delete it. Keys and tokens
+  in it are masked before it is kept, as in a skill a bot learns. Nothing a
+  skill says can widen what a bot may do, and a routine that trades without
+  asking never reads an uploaded skill. If a later OpenAlgo ships a skill
+  under the name of one you uploaded, yours is renamed with "-uploaded" at
+  the end, and each bot that had it on keeps it on.
 - **Skills a bot learned have switches too.** An off one is kept, and can be
-  changed or deleted, but the bot does not read it.
+  changed or deleted, but the bot does not read it. It stays off when the
+  bot deletes it and writes it again, and when you undo its delete.
 - **The Trading page's assistant follows the built-in bot.** It offers a
   skill only when the built-in bot has it on.
 - **Automations on, per bot, and Pause all.** A bot's Automations page has an
@@ -76,7 +80,9 @@ fix, live in [docs/releases](releases/).
   bot back.
 - **Chat-app links switch off.** Each Telegram or WhatsApp link has an Answer
   switch. While it is off, a message there gets one short reply saying the bot
-  is paused here, and nothing else runs. An Approve or Deny pressed there gets
+  is paused here, and nothing else runs. A routine's report still goes there,
+  but a question in it is not offered there and waits in the Inbox, and no
+  reply there answers it. An Approve or Deny pressed there gets
   one line saying the app is off for that bot and the request waits in
   OpenAlgo, with a link to it.
 
