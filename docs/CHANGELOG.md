@@ -8,6 +8,32 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Market calendar: MCX and NCO close at 23:30 while the US is on daylight saving time
+
+- **The calendar follows the season.** MCX and NSE commodity derivatives (NCO)
+  trade to 23:30 from the Indian trading day after US daylight saving time
+  starts (second Sunday of March) and to 23:55 from the trading day after it
+  ends (first Sunday of November), as SEBI and MCX set it. The calendar had
+  23:55 for every date, so for eight months a year flows, /python strategies,
+  the agent's routines, the sandbox and the Greeks counted 25 minutes that do
+  not trade. Evening sessions on an equity holiday end at 23:30 in summer too;
+  a special session keeps its published hours, and an earlier close an admin
+  set on Market Timings still holds.
+- **The sandbox squares MCX off before a summer close.** MIS positions on MCX
+  go at the configured time or ten minutes before that day's close, whichever
+  comes first (23:20 in summer with the default 23:30), and MIS orders are
+  refused from then. MCX and NCO futures and options settle at that day's close
+  in the calendar (NCO settled at 15:30 before).
+- **Greeks on an MCX expiry day** use the 23:30 cut-off in summer without
+  setting it by hand under Admin, Market Timings.
+- **Strategies.** A new strategy on the MCX tab exits at 23:15 by default (it
+  was 23:25, after a broker's summer square-off at 23:20). The python-strategy
+  kit (1.0.2) treats an MCX daily bar as forming until 23:30 or 23:55 by the
+  season; `kit_sync.py --write` brings an existing strategy up to it.
+- **Upgrading:** the app stores the summer close at startup;
+  `upgrade/migrate_mcx_summer_close.py` (in `migrate_all.py`) does the same and
+  reports with `--status`.
+
 ### Agent: see what the bot is doing, and when
 
 - **A live line under the answer.** While a bot works, its mascot appears and

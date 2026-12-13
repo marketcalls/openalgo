@@ -107,7 +107,8 @@ curl -X POST http://127.0.0.1:5000/api/v1/market/timings \
 | BFO | 09:15 | 15:45 |
 | CDS | 09:00 | 17:00 |
 | BCD | 09:00 | 17:00 |
-| MCX | 09:00 | 23:30 |
+| MCX | 09:00 | 23:55, or 23:30 while the US is on daylight saving time |
+| NCO | 09:00 | 23:55, or 23:30 while the US is on daylight saving time |
 
 ## Notes
 
@@ -115,7 +116,7 @@ curl -X POST http://127.0.0.1:5000/api/v1/market/timings \
 - Times are returned as **epoch milliseconds**
 - Returns **empty array** for weekends and full holidays
 - For **special sessions** (e.g., Muhurat trading), returns only the special session timings
-- MCX has extended trading hours into the night
+- MCX has extended trading hours into the night. MCX and NCO close at 23:30 from the Indian trading day after US daylight saving time starts (second Sunday of March) and at 23:55 from the trading day after it ends (first Sunday of November), SEBI circular SEBI/HO/CDMRD/DMP/CIR/P/2018/146. The response carries the close in force on the date asked for, on an evening session after an NSE holiday too
 - NFO and BFO close at 15:45 from 7 December 2026 (15:40 before). An index future or option stops at 15:30 on its own expiry day; this endpoint states the exchange close, not that contract cutoff
 
 ## Converting Epoch to Readable Time

@@ -371,6 +371,10 @@ export default function MarketTimingsPage() {
               <h4 className="font-semibold text-foreground mb-2">Commodity Market (MCX)</h4>
               <ul className="list-disc list-inside space-y-1">
                 <li>Normal market: 09:00 - 23:55</li>
+                <li>
+                  09:00 - 23:30 while the US is on daylight saving time (second Sunday of March to
+                  first Sunday of November), applied by the calendar on its own
+                </li>
                 <li>Extended trading into late evening</li>
               </ul>
             </div>

@@ -663,8 +663,9 @@ export default function PythonStrategyGuide() {
               </p>
               <p className="text-muted-foreground">
                 On 14-Apr-2026 (Ambedkar Jayanti), MCX has a partial holiday with an evening session
-                17:00&ndash;23:55. The effective window becomes <strong>17:00&ndash;23:55</strong>{' '}
-                (the intersection). You don't need to change the schedule for partial holidays.
+                17:00&ndash;23:30 (MCX closes at 23:30 while the US is on daylight saving time). The
+                effective window becomes <strong>17:00&ndash;23:30</strong> (the intersection). You
+                don't need to change the schedule for partial holidays or for the summer close.
               </p>
             </div>
           </div>
@@ -693,7 +694,7 @@ export default function PythonStrategyGuide() {
                   <tr className="border-b">
                     <td className="py-2 pr-3">MCX</td>
                     <td className="py-2">
-                      Open 17:00&ndash;23:55. MCX strategies auto-start at 17:00
+                      Open 17:00&ndash;23:30. MCX strategies auto-start at 17:00
                     </td>
                   </tr>
                   <tr className="border-b">

@@ -220,7 +220,7 @@ export default function SchedulePythonStrategy() {
               <p className="text-xs text-muted-foreground">
                 {isCrypto
                   ? 'CRYPTO trades 24/7. Run the strategy around the clock, or limit it to set hours.'
-                  : 'Drives holiday awareness for this strategy. Each exchange has its own holiday list and per-date session timings (e.g. on 14-Apr-2026 NSE/BSE are closed but MCX runs 17:00-23:55 per the calendar DB). SPECIAL_SESSION entries also override weekend rejects (e.g. Sunday Muhurat).'}
+                  : 'Drives holiday awareness for this strategy. Each exchange has its own holiday list and per-date session timings (e.g. on 14-Apr-2026 NSE/BSE are closed but MCX runs 17:00-23:30 per the calendar DB). SPECIAL_SESSION entries also override weekend rejects (e.g. Sunday Muhurat).'}
               </p>
             </div>
 

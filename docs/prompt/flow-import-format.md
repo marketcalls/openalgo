@@ -561,9 +561,9 @@ Fires on a clock schedule.
 | `marketHoursOnly` | boolean | **`false` when the key is absent** | Skip runs outside the trading window. The editor writes `true` into every new schedule node, so a workflow built there is gated. A hand-written or imported JSON that omits the key **runs around the clock**: set it explicitly. |
 | `marketHoursStart` | `"HH:MM"` | `"09:15"` | Start of the window. |
 | `marketHoursEnd` | `"HH:MM"` | `"15:15"` | End of the window. |
-| `marketHoursExchange` | exchange code | `"NSE"` | Which calendar to read. MCX runs to 23:55 and CRYPTO never closes, so this matters for anything but equity. |
+| `marketHoursExchange` | exchange code | `"NSE"` | Which calendar to read. MCX runs to 23:55 (23:30 while the US is on daylight saving time) and CRYPTO never closes, so this matters for anything but equity. |
 | `marketHoursOnly` | boolean | **`false` when the key is absent** | Skip runs outside the trading window. The editor writes `true` into every new schedule node, so a workflow built there is gated. A hand-written or imported JSON that omits the key **runs around the clock**: set it explicitly. |
-| `marketHoursExchange` | string | `"NSE"` | Which exchange calendar sets the window. `MCX` runs to 23:55, `CRYPTO` never closes. |
+| `marketHoursExchange` | string | `"NSE"` | Which exchange calendar sets the window. `MCX` runs to 23:55 (23:30 while the US is on daylight saving time), `CRYPTO` never closes. |
 | `marketHoursStart` | `"HH:MM"` | exchange open | Narrows or widens the start. Omit to use the exchange's own open. |
 | `marketHoursEnd` | `"HH:MM"` | exchange close | Narrows or widens the end. Omit to use the exchange's own close. |
 

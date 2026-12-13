@@ -661,14 +661,16 @@ export function segmentSuitsExchange(segment: Segment, exchange: string | null |
 
 /**
  * Intraday window per tab. NSE and BSE trade 09:15-15:30, so 09:35-15:15 skips
- * the opening auction and exits before a broker's MIS square-off. MCX runs to
- * 23:30 in winter, so its window closes at 23:25.
+ * the opening auction and exits before a broker's MIS square-off. MCX closes at
+ * 23:30 while the US is on daylight saving time and at 23:55 otherwise, and
+ * brokers square intraday positions off ten minutes before the close, so its
+ * window closes at 23:15 all year.
  */
 export const TAB_INTRADAY_DEFAULTS: Record<UniverseTab, { entry: string; exit: string }> = {
   weekly_monthly: { entry: '09:35', exit: '15:15' },
   monthly_only: { entry: '09:35', exit: '15:15' },
   stocks_fno: { entry: '09:35', exit: '15:15' },
-  mcx: { entry: '09:00', exit: '23:25' },
+  mcx: { entry: '09:00', exit: '23:15' },
 }
 
 export const MAX_LEGS = 10
