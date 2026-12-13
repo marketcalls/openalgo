@@ -7934,7 +7934,9 @@ def _turn_bot(username: str, body: dict, surface: str):
     ``bot_id``; only the chat surface opens one under a bot. The chart surface
     is the built-in bot's: it opens and continues only that bot's chats, and
     resolves its model as a chat turn does. A turn on the voice surface in a
-    bot's chat still runs as that bot and within its limits.
+    bot's chat still runs as that bot and within its limits, and on the model
+    the request names, else the chat's own, else its bot's; never on the last
+    pick, as no engine answers a spoken question.
     """
     conversation = None
     raw_id = body.get("conversation_id")
@@ -7967,7 +7969,10 @@ def _turn_bot(username: str, body: dict, surface: str):
     if bot.archived:
         return None, _archived(bot)
     if surface not in tools_module.CHAT_SURFACES:
-        return _TurnBot(bot, body.get("model_id")), None
+        asked = body.get("model_id")
+        return _TurnBot(
+            bot, bots.model_for(bot, conversation) if asked in (None, "") else asked
+        ), None
     setup, error = _setup_of(bot, conversation, asked_setup)
     if error:
         return None, error

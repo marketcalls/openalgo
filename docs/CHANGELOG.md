@@ -8,6 +8,18 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: a spoken question and the Trading page's Assistant run on the bot's model
+
+- **Voice follows the chat's model.** A spoken question runs on the model a
+  typed one in that chat would: the chat's own, else its bot's, else the
+  default. It ran on the default model whatever the bot was set to, the
+  built-in bot included. A bot on Claude Code or Codex answers that engines
+  take typed questions only, instead of answering on another model.
+- **The Assistant follows the built-in bot as it is now.** The panel on
+  `/trading` lets the server pick the built-in bot's model at each turn, so a
+  model changed in the bot's panel takes effect in an open chat, and a model
+  the page read earlier never becomes that chat's own.
+
 ### Agent: the built-in bot is a bot like any other, and wears the green hexagon
 
 - **Change the built-in bot like your own bots.** Its panel edits its name,

@@ -489,7 +489,9 @@ export function AgentPanel({
     setConversation,
   } = useAgentStream({
     surface: 'chart',
-    modelId,
+    // Null follows the built-in bot, which the server resolves; the last pick is
+    // sent only when neither the bot nor the default names a model.
+    modelId: chatModel ?? pick,
     reasoningEffort: effort === 'off' ? null : effort,
     // The server ANDs this with the operator's own trading setting, and every
     // order tool pauses the run for the approval card before reaching a broker.
