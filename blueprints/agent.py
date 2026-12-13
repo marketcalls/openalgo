@@ -5056,7 +5056,7 @@ def steer_queued_message(conversation_id: int, queued_id: int):
 )
 @check_session_validity
 @_api_limit
-def restart_with_queued_message(conversation_id: int, queued_id: int):
+def restart_with_queued_message(conversation_id: int, queued_id: int) -> ResponseReturnValue:
     """Stop the running answer and the work it started, then send a waiting message, or every
     waiting one when ``all``, as the next turn."""
     username, _row, error = _resolve_conversation(conversation_id)
@@ -5955,12 +5955,16 @@ def _drain_queue(conversation_id: int, username: str) -> bool:
             else _surface_of_chat(conversation_id, username)
         ),
     }
+    switches_off: frozenset[str] = frozenset()
+    if isinstance(channel, Mapping):
+        body[CHAT_APP_FIELD] = True
+        switches_off = _chat_app_switches_off(bool(channel.get("trading")))
 
     def start(ticket: stream_registry.StreamTicket):
         api_key, error = _preconditions_for(username, api_model=False)
         if error:
             return error
-        return _start_chat_turn(ticket, username, api_key, body)
+        return _start_chat_turn(ticket, username, api_key, body, switches_off=switches_off)
 
     try:
         response = _with_stream_slot(start)
@@ -6073,7 +6077,6 @@ def start_channel_turn(
     frames come back still followed, so a call that waits on the trader keeps
     the turn going until the app answers it or closes them.
     """
-    off = frozenset() if trading else frozenset({Switch.CHAT_APP_TRADING.value})
     return _followed(
         _start_server_turn(
             user_id,
@@ -6081,9 +6084,14 @@ def start_channel_turn(
             message,
             {"trading_enabled": trading, CHAT_APP_FIELD: True},
             None,
-            off,
+            _chat_app_switches_off(trading),
         )
     )
+
+
+def _chat_app_switches_off(trading: bool) -> frozenset[str]:
+    """The switch that keeps orders off in a chat app's turn, when it does."""
+    return frozenset() if trading else frozenset({Switch.CHAT_APP_TRADING.value})
 
 
 def queue_channel_message(

@@ -35,7 +35,13 @@ fix, live in [docs/releases](releases/).
   again in its place, and a second tab sending into a running chat steers or
   queues instead of starting a second answer.
 - **Telegram and WhatsApp.** A message sent while that chat's turn runs waits
-  and is answered in the app once the turn ends, instead of being refused.
+  and is answered in the app once the turn ends, instead of being refused. It
+  runs as that app's turn, so orders stay off unless the pairing allows them.
+  A reply to a report's question sent while that chat is busy is still turned
+  away with "busy", and the question stays open for the next message.
+- **Waiting messages keep their surface.** A message queued from the /trading
+  panel runs on the chart surface when its turn comes, and one queued in the
+  Agent chat on the chat surface.
 
 ## [2.0.4.2] - 2026-12-13
 

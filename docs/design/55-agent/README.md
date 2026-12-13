@@ -1162,8 +1162,15 @@ turn can take (`services/agent/follow_ups.py`, one decision for every route):
   joined by a blank line. A message with files runs on its own. Messages a
   Stop and send left go first, together.
 - **Sent as typed, on the chat's model then.** A waiting message keeps its
-  text, its switches (web search, trading, reasoning effort) and its files;
-  the model is the chat's when it is sent.
+  text, its switches (web search, trading, reasoning effort), its files and
+  the surface it was sent on (the /trading panel's `chart`, else `chat`); the
+  model is the chat's when it is sent.
+- **A chat app's message runs as the app's turn.** One a Telegram or WhatsApp
+  chat sent while its turn ran keeps the pairing (`channel`) and runs as a
+  chat app turn: no data cards, orders off unless the pairing may trade
+  (`chat_app_trading`), the answer sent back to the app. A reply to a
+  report's question is never queued: a busy chat says so and the question
+  stays open for the next message.
 - **Queued while nothing runs, sent at once**, unless the turn that just ended
   waits on the trader's answer; `started` in the reply says it was sent.
 - **One that cannot start goes back in its place**, for the trader to send or

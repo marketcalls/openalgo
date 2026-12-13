@@ -1057,6 +1057,26 @@ class TestReportQuestions:
         chat_bridge.answer(account(), "Yes, buy 1", Messages())
         assert bridge.started[-1][1] == main
 
+    def test_an_answer_sent_while_the_reports_chat_answers_is_never_queued_as_a_message(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paired()
+        _main, item_id = self.asked(monkeypatch)
+        monkeypatch.setattr(live_turns, "busy", lambda *_args: True)
+        queued: list[str] = []
+
+        def keep(_user_id: str, _conversation_id: int, words: str, _channel: Any) -> bool:
+            queued.append(words)
+            return True
+
+        monkeypatch.setattr(chat_bridge._connection, "queue", keep)
+        app = Messages()
+
+        chat_bridge.answer(account(), "Yes, buy 1", app)
+
+        assert (queued, app.said) == ([], [chat_bridge.BUSY])
+        assert agent_db.get_inbox_item(USER, item_id)["state"] == agent_db.INBOX_OPEN
+
     def test_a_reply_before_the_report_reaches_its_busy_chat_says_so_and_answers_later(
         self, bridge: Any, monkeypatch: pytest.MonkeyPatch
     ) -> None:

@@ -571,3 +571,39 @@ def test_a_chat_app_message_sent_while_its_turn_runs_waits_and_is_answered_there
     response.close()
     assert wait_until(lambda: "Answering: And my positions?" in said.lines)
     assert stored(chat)[-1] == ("assistant", "Answering: And my positions?")
+
+
+def test_a_chat_app_message_that_waited_runs_as_a_chat_apps_turn(api_turn, monkeypatch):
+    client, turn = api_turn
+    turn.script(calls("get_funds"), answers_the_last_message)
+    turn.script(answers_the_last_message)
+    app = agent_app()
+    said = Said()
+    monkeypatch.setattr(chat_bridge._connection, "app", app)
+    monkeypatch.setattr(chat_bridge, "messenger_for", lambda _channel: said)
+    started: list[tuple[dict, frozenset[str]]] = []
+    start_turn = agent_routes._start_chat_turn
+
+    def noted(ticket: Any, username: str, api_key: str, body: dict, **kwargs: Any) -> Any:
+        started.append((dict(body), kwargs.get("switches_off", frozenset())))
+        return start_turn(ticket, username, api_key, body, **kwargs)
+
+    monkeypatch.setattr(agent_routes, "_start_chat_turn", noted)
+    chat = conversation()
+    response = start(client, chat, "What are my funds?")
+    assert turn.tool_started.wait(WAIT)
+    channel = {"kind": "telegram", "external_id": "42", "chat_id": "42", "trading": False}
+
+    with app.app_context():
+        assert agent_routes.queue_channel_message(USER, chat, "And my positions?", channel)
+    turn.release.set()
+    response.get_data()
+    response.close()
+
+    assert wait_until(lambda: "Answering: And my positions?" in said.lines)
+    (body, switches_off), *_ = [
+        entry for entry in started if entry[0]["message"] != "What are my funds?"
+    ]
+    assert body[agent_routes.CHAT_APP_FIELD] is True
+    assert "channel" not in body
+    assert switches_off == frozenset({agent_routes.Switch.CHAT_APP_TRADING.value})
