@@ -35,13 +35,13 @@ That's the entire setup. No bot token, no developer account, no external service
 
 #### Keep the Number's SIM in the Phone (India, from 1 January 2027)
 
-From 1 January 2027, a rule of India's Department of Telecommunications (DoT) binds messaging apps to the SIM: the phone the WhatsApp account runs on must hold the SIM of that account's number. OpenAlgo is a linked device of that account, so:
+From 1 January 2027, a rule of India's Department of Telecommunications (DoT) binds messaging apps to the SIM, as the Press Information Bureau release of 12 December 2026 on the DoT's SIM-binding directions announced: the phone the WhatsApp account runs on must hold the SIM of that account's number. OpenAlgo is a linked device of that account, so:
 
 * Keep the paired number's SIM in the phone WhatsApp runs on. A dual-SIM phone may show a prompt asking which SIM the account belongs to.
 * If WhatsApp logs that phone's account out, its linked devices are dropped with it, OpenAlgo included.
 * WhatsApp may also log a linked device out on its own. It has not published when it does.
 
-Either way OpenAlgo tells you once: an item in the Agent's Inbox, and a message on your other alert channels that are switched on (Telegram while its bot runs, Slack, Discord), with the link to `/whatsapp`. Pair the device again there; that closes the Inbox item.
+Either way OpenAlgo tells you once: an item in the Agent's Inbox, and a message on your other alert channels that are switched on (Telegram while its bot runs, Slack, Discord), with the link to `/whatsapp`. Pair the device again there; that closes the Inbox item, and so does unlinking the device.
 
 #### 2. (Optional) Generate an OpenAlgo API Key
 
@@ -420,7 +420,7 @@ Per-user notification toggles (`order_notifications`, `trade_notifications`, `pn
 10. **Logged out by WhatsApp**: wars reports whatsapp-rust's `LoggedOut` event through `on_disconnect`
 
    * WhatsApp does not take a logged-out device back, so the stored session is cleared (`whatsapp_db.clear_rejected_session`) and the device shows as not paired. The server log, the `/whatsapp` page, `/api/v1/whatsapp/notify` and Flow's WhatsApp node all say the device was logged out and must be paired again.
-   * The trader is told unasked, once per logout (`services/whatsapp_logout_notice.py`): an Inbox item of kind `channel`, and a `whatsapp.logged_out` event that every other alert channel that is on delivers, whatever its event groups. The owner is read before the session is cleared, and the admin stands in for a pairing that names nobody. An open item means the logout was already announced; a new pairing settles it.
+   * The trader is told unasked, once per logout (`services/whatsapp_logout_notice.py`): an Inbox item of kind `channel`, and a `whatsapp.logged_out` event that every other alert channel that is on delivers, whatever its event groups. The owner is read before the session is cleared, and the admin stands in for a pairing that names nobody. An open item means the logout was already announced; a new pairing or an unlink settles it, and a pairing that finishes while a logout is handled wins (`_logout_lock`). An item opened before the logged-out device was paired (`paired_at`) is of an earlier logout whose settle was lost: it is settled then and does not count, so a failed settle hides no later logout.
 
 #### Event Flow
 

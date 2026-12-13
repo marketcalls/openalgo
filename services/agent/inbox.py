@@ -554,11 +554,21 @@ def engine_passed(engine_kind: str) -> None:
         events.inbox_changed()
 
 
-def channel_stopped(user_id: str, channel: str, subject: str, text: str, link: str) -> bool | None:
+def channel_stopped(
+    user_id: str,
+    channel: str,
+    subject: str,
+    text: str,
+    link: str,
+    *,
+    since: datetime | None = None,
+) -> bool | None:
     """Open the item of an alert channel that stopped, unless one is open. Never raises.
 
     It pings no channel as a needs-you item: the caller sends its own alert,
-    which reaches every channel that is on, whatever its groups.
+    which reaches every channel that is on, whatever its groups. An item
+    opened before ``since``, when the channel was last set up, is of an
+    earlier stop and does not count.
 
     Returns:
         True when it opened, False when one was already open, None when it
@@ -576,6 +586,7 @@ def channel_stopped(user_id: str, channel: str, subject: str, text: str, link: s
                 card={"fix": link, "channel": channel},
                 request_id=f"channel:{channel}",
             ),
+            since=since,
         )
     except Exception:
         logger.exception("Could not open the inbox item of the %s channel", channel)
@@ -587,10 +598,15 @@ def channel_stopped(user_id: str, channel: str, subject: str, text: str, link: s
     return opened
 
 
-def channel_back(channel: str, outcome: str) -> None:
-    """Settle the item of an alert channel that works again."""
+def channel_back(channel: str, outcome: str, *, before: datetime | None = None) -> None:
+    """Settle the item of an alert channel that works again; with ``before``, only one
+    opened before then."""
     if agent_db.settle_inbox_items(
-        "resolved", outcome, kinds=("channel",), request_id=f"channel:{channel}"
+        "resolved",
+        outcome,
+        kinds=("channel",),
+        request_id=f"channel:{channel}",
+        created_before=before,
     ):
         events.inbox_changed()
 

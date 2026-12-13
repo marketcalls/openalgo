@@ -65,9 +65,9 @@ trader's linked account; Slack; Discord), with the address of the `/whatsapp`
 page where the device is paired again. It is not an event group and cannot be
 unticked, since nobody would choose not to hear that their alerts stopped, and
 WhatsApp itself is never asked to carry it. It is sent once per logout: pairing
-the device again closes the Inbox item, and only a logout after that is
-announced again. It goes to the trader who paired the device, or to the admin
-when the pairing names nobody.
+the device again, or unlinking it, closes the Inbox item, and only a logout
+after that is announced again. It goes to the trader who paired the device, or
+to the admin when the pairing names nobody.
 
 What a routine found is not an alert: it reports into the bot's chat, and to
 the channels the routine chose under "Also send to" on the Automations page.

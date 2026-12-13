@@ -19,8 +19,9 @@ fix, live in [docs/releases](releases/).
 - **Not a group.** The message goes whatever event groups a channel has
   ticked on `/alerts`, since it says the alerts themselves stopped. A channel
   switched off stays silent, and WhatsApp is never asked to carry it.
-- **Once per logout.** Pairing the device again closes the Inbox item; only a
-  later logout is announced again.
+- **Once per logout.** Pairing the device again, or unlinking it, closes the
+  Inbox item; only a later logout is announced again, even when that closing
+  could not be stored.
 - **SIM rule.** The WhatsApp guide says what India's SIM binding rule means
   from 1 January 2027: the phone must hold the paired number's SIM, and a
   logged-out phone account drops OpenAlgo with it.

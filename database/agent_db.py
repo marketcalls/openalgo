@@ -5329,8 +5329,11 @@ def refresh_failure_item(
     return open_inbox_item(user_id, bot_id, None, item), True
 
 
-def open_inbox_item_once(user_id: str, item: NewInboxItem) -> tuple[int | None, bool]:
-    """Open an item unless one of its kind and ``request_id`` is open for the trader.
+def open_inbox_item_once(
+    user_id: str, item: NewInboxItem, *, since: datetime | None = None
+) -> tuple[int | None, bool]:
+    """Open an item unless one of its kind and ``request_id`` is open for the trader,
+    opened at or after ``since`` when given.
 
     Returns:
         ``(id, opened)``: the open item, and whether it is new. ``(None, False)``
@@ -5339,18 +5342,15 @@ def open_inbox_item_once(user_id: str, item: NewInboxItem) -> tuple[int | None, 
     if not item.request_id:
         raise ValueError("An item opened once is named by its request_id")
     try:
-        open_id = (
-            db_session.query(AgInbox.id)
-            .filter(
-                AgInbox.user_id == user_id,
-                AgInbox.kind == item.kind,
-                AgInbox.request_id == item.request_id,
-                AgInbox.state == INBOX_OPEN,
-            )
-            .order_by(AgInbox.id.desc())
-            .limit(1)
-            .scalar()
+        query = db_session.query(AgInbox.id).filter(
+            AgInbox.user_id == user_id,
+            AgInbox.kind == item.kind,
+            AgInbox.request_id == item.request_id,
+            AgInbox.state == INBOX_OPEN,
         )
+        if since is not None:
+            query = query.filter(AgInbox.created_at >= since)
+        open_id = query.order_by(AgInbox.id.desc()).limit(1).scalar()
         db_session.rollback()
     except Exception:
         db_session.rollback()
@@ -5458,6 +5458,7 @@ def settle_inbox_items(
     run_id: str | None = None,
     request_id: str | None = None,
     link: str | None = None,
+    created_before: datetime | None = None,
 ) -> list[int]:
     """Settle every open item that matches; the ids settled."""
     if by not in INBOX_SETTLERS:
@@ -5478,6 +5479,8 @@ def settle_inbox_items(
             query = query.filter(AgInbox.request_id == request_id)
         if link is not None:
             query = query.filter(AgInbox.link == link)
+        if created_before is not None:
+            query = query.filter(AgInbox.created_at < created_before)
         ids = [int(item_id) for (item_id,) in query.all()]
         if not ids:
             db_session.rollback()
