@@ -204,6 +204,7 @@ PHRASES: Mapping[str, ToolWords] = {
     "routine_manage": _tool(BUILDING, "Working on a routine"),
     "routine_code": _tool(BUILDING, "Writing a routine's code"),
     "routine_resume": _tool(BUILDING, "Resuming a routine"),
+    "routine_delete": _tool(BUILDING, "Deleting a routine"),
     # Indicators
     "list_indicators": _tool(ANALYSIS, "Looking through indicators"),
     "describe_indicator": _tool(ANALYSIS, "Reading about an indicator"),
@@ -232,6 +233,7 @@ PHRASES: Mapping[str, ToolWords] = {
     "read_ui_guide": _tool(READING, "Reading how to draw a view"),
     "describe_tools": _tool(READING, "Looking through its tools"),
     "call_tool": _tool("working", "Working on it"),
+    "show_setting": _tool(READING, "Finding the setting for that"),
     # Views and charts
     "render_ui": _tool(CHARTS, "Drawing a view"),
     "plot_combined_premium": _sym(

@@ -306,7 +306,7 @@ def test_deltas_send_one_frame_a_gap_and_a_step_goes_out_at_once() -> None:
     assert turn.sent[-1] == ("", "thinking")
 
 
-def test_the_sidebar_hears_only_the_kind_of_step_at_most_once_a_second() -> None:
+def test_the_sidebar_hears_a_tool_at_once_and_a_return_to_thinking_at_most_once_a_second() -> None:
     turn = Watched()
 
     turn.see({"type": "tool_start", "id": "a", "name": "get_quote", "args": {"symbol": "NIFTY"}})
@@ -316,7 +316,7 @@ def test_the_sidebar_hears_only_the_kind_of_step_at_most_once_a_second() -> None
     )
     turn.see({"type": "tool_end", "id": "b", "ok": True}, after=1.0)
 
-    assert turn.pushed == [(7, "prices"), (7, "thinking")]
+    assert turn.pushed == [(7, "prices"), (7, "web"), (7, "thinking")]
     assert all(step in STATUS_STEPS for _chat, step in turn.pushed)
 
 

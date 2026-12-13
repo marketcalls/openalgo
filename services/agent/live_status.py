@@ -17,8 +17,9 @@ text the trader sees, and never carries a tool's name or its arguments as JSON.
 A turn starts thinking, which the page shows without being told. Status
 frames are live only. A frame that a reasoning or text delta changes
 waits at least :data:`FRAME_GAP_S` after the one before; a step that starts or
-ends goes out at once. The sidebar hears only the kind of step, at most once a
-:data:`SIDEBAR_GAP_S`.
+ends goes out at once. The sidebar hears only the kind of step: a tool or a
+wait at once, since it can last minutes with no frame after it, and a return
+to thinking or writing at most once a :data:`SIDEBAR_GAP_S`.
 """
 
 from __future__ import annotations
@@ -205,12 +206,14 @@ class TurnStatus:
         if status != self._sent and (structural or now - self._sent_at >= FRAME_GAP_S):
             self._sent, self._sent_at = status, now
             frame = sse(Status(phrase=status[0], step=status[1]))
-        self._push(now)
+        self._push(now, at_once=structural)
         return frame
 
-    def _push(self, now: float) -> None:
+    def _push(self, now: float, *, at_once: bool) -> None:
         step = self._sent[1]
-        if step == self._pushed or now - self._pushed_at < SIDEBAR_GAP_S:
+        if step == self._pushed:
+            return
+        if (not at_once or step in (THINKING, WRITING)) and now - self._pushed_at < SIDEBAR_GAP_S:
             return
         self._pushed, self._pushed_at = step, now
         (self._publish or agent_events.status_changed)(self._conversation_id, step)
