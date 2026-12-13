@@ -3,6 +3,7 @@
 
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { cn } from '@/lib/utils'
+import { fmtPrice } from '@/lib/trading/format'
 
 export interface DepthLevel {
   price: number
@@ -18,6 +19,7 @@ export interface MarketDepthPanelProps {
   isExpanded: boolean
   onToggle: () => void
   maxLevels?: number
+  tickSize?: number
 }
 
 // Individual depth level row with gradient bar
@@ -26,11 +28,13 @@ function DepthRow({
   quantity,
   maxQty,
   side,
+  tickSize,
 }: {
   price: number
   quantity: number
   maxQty: number
   side: 'buy' | 'sell'
+  tickSize?: number
 }) {
   const pct = maxQty > 0 ? Math.min((quantity / maxQty) * 100, 100) : 0
 
@@ -53,7 +57,7 @@ function DepthRow({
           side === 'buy' ? 'text-emerald-400' : 'text-rose-400'
         )}
       >
-        {price.toFixed(2)}
+        {fmtPrice(price, tickSize, price)}
       </span>
       <span className="relative z-10 font-mono text-xs text-muted-foreground">
         {quantity.toLocaleString()}
@@ -67,6 +71,7 @@ export function MarketDepthPanel({
   isExpanded,
   onToggle,
   maxLevels = 5,
+  tickSize,
 }: MarketDepthPanelProps) {
   const buyLevels = depth?.buy?.slice(0, maxLevels) ?? []
   const sellLevels = depth?.sell?.slice(0, maxLevels) ?? []
@@ -113,6 +118,7 @@ export function MarketDepthPanel({
                       quantity={level.quantity}
                       maxQty={maxQty}
                       side="buy"
+                      tickSize={tickSize}
                     />
                   ))
                 ) : (
@@ -131,6 +137,7 @@ export function MarketDepthPanel({
                       quantity={level.quantity}
                       maxQty={maxQty}
                       side="sell"
+                      tickSize={tickSize}
                     />
                   ))
                 ) : (

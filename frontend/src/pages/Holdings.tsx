@@ -28,6 +28,7 @@ import { PlaceOrderDialog } from '@/components/trading'
 import { calculateLiveStats, useLivePrice } from '@/hooks/useLivePrice'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
 import { usePageVisibility } from '@/hooks/usePageVisibility'
+import { fmtPrice } from '@/lib/trading/format'
 import { cn, makeFormatCurrency, sanitizeCSV } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { onModeChange } from '@/stores/themeStore'
@@ -41,17 +42,20 @@ function formatPercent(value: number): string {
 
 // Which holding the order dialog is currently acting on, and in which
 // direction. Add buys more of the same scrip; Exit sells the full holding.
+type HoldingWithTick = Holding & { tick_size?: number }
+
 interface HoldingOrderIntent {
   symbol: string
   exchange: string
   action: 'BUY' | 'SELL'
   quantity: number
+  tickSize?: number
 }
 
 export default function Holdings() {
   const { apiKey, user } = useAuthStore()
   const formatCurrency = useMemo(() => makeFormatCurrency(user?.broker), [user?.broker])
-  const [holdings, setHoldings] = useState<Holding[]>([])
+  const [holdings, setHoldings] = useState<HoldingWithTick[]>([])
   const [stats, setStats] = useState<HoldingsStats | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [isRefreshing, setIsRefreshing] = useState(false)
@@ -368,11 +372,17 @@ export default function Holdings() {
                       <TableCell className="text-right font-mono">{holding.quantity}</TableCell>
                       <TableCell className="text-right font-mono">
                         {holding.average_price !== undefined
-                          ? formatCurrency(holding.average_price)
+                          ? fmtPrice(
+                              holding.average_price,
+                              holding.tick_size,
+                              holding.average_price
+                            )
                           : '-'}
                       </TableCell>
                       <TableCell className="text-right font-mono">
-                        {holding.ltp !== undefined ? formatCurrency(holding.ltp) : '-'}
+                        {holding.ltp !== undefined
+                          ? fmtPrice(holding.ltp, holding.tick_size, holding.ltp)
+                          : '-'}
                       </TableCell>
                       <TableCell>
                         <Badge variant="secondary">{holding.product}</Badge>
@@ -412,6 +422,7 @@ export default function Holdings() {
                                 exchange: holding.exchange,
                                 action: 'BUY',
                                 quantity: holding.quantity,
+                                tickSize: holding.tick_size,
                               })
                             }
                           >
@@ -427,6 +438,7 @@ export default function Holdings() {
                                 exchange: holding.exchange,
                                 action: 'SELL',
                                 quantity: holding.quantity,
+                                tickSize: holding.tick_size,
                               })
                             }
                           >
@@ -487,6 +499,7 @@ export default function Holdings() {
         exchange={orderIntent?.exchange ?? ''}
         action={orderIntent?.action ?? 'BUY'}
         quantity={orderIntent?.quantity}
+        tickSize={orderIntent?.tickSize}
         product="CNC"
         priceType="MARKET"
         strategy="Holdings"

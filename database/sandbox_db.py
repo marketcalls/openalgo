@@ -78,14 +78,14 @@ class SandboxOrders(Base):
     exchange = Column(String(20), nullable=False, index=True)
     action = Column(String(10), nullable=False)  # BUY or SELL
     quantity = Column(Integer, nullable=False)
-    price = Column(DECIMAL(10, 2), nullable=True)  # Null for market orders
-    trigger_price = Column(DECIMAL(10, 2), nullable=True)  # For SL and SL-M orders
+    price = Column(DECIMAL(24, 12), nullable=True)  # Instrument price; preserve fractional ticks
+    trigger_price = Column(DECIMAL(24, 12), nullable=True)  # Instrument price for SL and SL-M orders
     price_type = Column(String(20), nullable=False)  # MARKET, LIMIT, SL, SL-M
     product = Column(String(20), nullable=False)  # CNC, NRML, MIS
     order_status = Column(
         String(20), nullable=False, default="open", index=True
     )  # open, trigger pending, complete, cancelled, rejected
-    average_price = Column(DECIMAL(10, 2), nullable=True)  # Filled price
+    average_price = Column(DECIMAL(24, 12), nullable=True)  # Filled instrument price
     filled_quantity = Column(Integer, default=0)  # Always 0 or quantity (no partial fills)
     pending_quantity = Column(Integer, nullable=False)  # Remaining quantity
     rejection_reason = Column(Text, nullable=True)
@@ -128,7 +128,7 @@ class SandboxTrades(Base):
     exchange = Column(String(20), nullable=False, index=True)
     action = Column(String(10), nullable=False)  # BUY or SELL
     quantity = Column(Integer, nullable=False)
-    price = Column(DECIMAL(10, 2), nullable=False)  # Execution price
+    price = Column(DECIMAL(24, 12), nullable=False)  # Execution instrument price
     product = Column(String(20), nullable=False)  # CNC, NRML, MIS
     strategy = Column(String(100), nullable=True)
     trade_timestamp = Column(DateTime, nullable=False, default=func.now())
@@ -162,10 +162,10 @@ class SandboxPositions(Base):
     exchange = Column(String(20), nullable=False, index=True)
     product = Column(String(20), nullable=False)  # CNC, NRML, MIS
     quantity = Column(Integer, nullable=False)  # Net quantity (can be negative for short)
-    average_price = Column(DECIMAL(10, 2), nullable=False)  # Average entry price
+    average_price = Column(DECIMAL(24, 12), nullable=False)  # Average entry instrument price
 
     # MTM tracking
-    ltp = Column(DECIMAL(10, 2), nullable=True)  # Last traded price
+    ltp = Column(DECIMAL(24, 12), nullable=True)  # Last traded instrument price
     pnl = Column(
         DECIMAL(10, 2), default=0.00
     )  # Current P&L (unrealized for open, realized for closed)
@@ -337,7 +337,7 @@ class SandboxGTT(Base):
 
     # Snapshot of the instrument's LTP at the time the GTT was placed. Kept for
     # broker parity (Kite's /gtt/triggers echoes it back) and monitor diagnostics.
-    last_price = Column(DECIMAL(10, 2), nullable=False)
+    last_price = Column(DECIMAL(24, 12), nullable=False)  # Instrument price; preserve fractional ticks
 
     # active -> triggered | cancelled | expired | rejected
     gtt_status = Column(String(20), nullable=False, default="active", index=True)
@@ -399,7 +399,7 @@ class SandboxGTTLeg(Base):
     # with the parent GTT's ``trigger_values`` list.
     leg_number = Column(Integer, nullable=False)
 
-    trigger_price = Column(DECIMAL(10, 2), nullable=False)
+    trigger_price = Column(DECIMAL(24, 12), nullable=False)  # Instrument price; preserve fractional ticks
 
     # Which way the market must move to fire this leg: "below" when the trigger
     # sits under the LTP at placement (triggerprice_sl - SELL stop-loss, BUY the
@@ -411,7 +411,7 @@ class SandboxGTTLeg(Base):
 
     action = Column(String(10), nullable=False)  # BUY | SELL
     quantity = Column(Integer, nullable=False)
-    price = Column(DECIMAL(10, 2), nullable=False)
+    price = Column(DECIMAL(24, 12), nullable=False)  # Instrument price; preserve fractional ticks
     pricetype = Column(String(10), nullable=False, default="LIMIT")
     product = Column(String(10), nullable=False)  # CNC | NRML | MIS
 
@@ -466,6 +466,7 @@ def init_db():
     _migrate_add_gtt_trigger_direction()
     _migrate_add_order_gtt_leg_id()
     _migrate_add_charge_columns()
+    _migrate_instrument_price_precision()
 
     # Initialize default configuration
     init_default_config()
@@ -605,6 +606,104 @@ def _migrate_add_gtt_trigger_direction():
             )
     except Exception as e:
         logger.exception(f"Could not add sandbox_gtt_legs.trigger_direction: {e}")
+
+
+#: Only instrument-price columns are widened. Monetary values (trade value,
+#: charges, P&L, balances and margin) deliberately retain their existing
+#: currency precision and integer capacity.
+INSTRUMENT_PRICE_COLUMNS = {
+    "sandbox_orders": ("price", "trigger_price", "average_price"),
+    "sandbox_trades": ("price",),
+    "sandbox_positions": ("average_price", "ltp"),
+    "sandbox_gtt": ("last_price",),
+    "sandbox_gtt_legs": ("trigger_price", "price"),
+}
+
+
+def _migrate_instrument_price_precision():
+    """Widen stored order, trade, position and GTT instrument prices to DECIMAL(24, 12).
+
+    PostgreSQL and MySQL/MariaDB require explicit ALTER statements for existing
+    tables. SQLite does not enforce DECIMAL precision/scale in its storage
+    engine; SQLAlchemy's updated column type supplies the 12-place Decimal
+    result conversion, so no table rebuild is needed there. Any failure on a
+    backend that requires DDL is fatal: startup must not continue with a schema
+    that silently truncates fractional instrument prices.
+    """
+    from sqlalchemy import inspect, text
+
+    target_precision = 24
+    target_scale = 12
+    dialect = engine.dialect.name.lower()
+
+    if dialect not in {"sqlite", "postgresql", "mysql", "mariadb"}:
+        raise RuntimeError(
+            f"Unsupported sandbox database backend for instrument-price migration: {dialect}"
+        )
+
+    try:
+        with engine.begin() as conn:
+            inspector = inspect(conn)
+            for table, columns in INSTRUMENT_PRICE_COLUMNS.items():
+                if not inspector.has_table(table):
+                    # create_all() normally creates these tables immediately
+                    # before this migration. A genuinely absent table has no
+                    # existing data to migrate.
+                    continue
+
+                existing_columns = {
+                    column["name"]: column for column in inspector.get_columns(table)
+                }
+                for column_name in columns:
+                    column = existing_columns.get(column_name)
+                    if column is None:
+                        raise RuntimeError(
+                            f"Required instrument-price column {table}.{column_name} is missing"
+                        )
+
+                    current_type = column["type"]
+                    current_precision = getattr(current_type, "precision", None)
+                    current_scale = getattr(current_type, "scale", None)
+                    if (
+                        current_precision is not None
+                        and current_scale is not None
+                        and current_precision >= target_precision
+                        and current_scale >= target_scale
+                    ):
+                        continue
+
+                    if dialect == "sqlite":
+                        # SQLite stores NUMERIC values without enforcing the
+                        # declared scale. ORM metadata above now deserializes
+                        # them at 12 places; existing stored values are not
+                        # rewritten or rounded by this no-op migration.
+                        continue
+
+                    if dialect == "postgresql":
+                        conn.execute(
+                            text(
+                                f"ALTER TABLE {table} ALTER COLUMN {column_name} "
+                                f"TYPE NUMERIC({target_precision}, {target_scale}) "
+                                f"USING {column_name}::NUMERIC({target_precision}, {target_scale})"
+                            )
+                        )
+                    else:  # MySQL and MariaDB
+                        nullable = "NULL" if column.get("nullable", True) else "NOT NULL"
+                        conn.execute(
+                            text(
+                                f"ALTER TABLE {table} MODIFY COLUMN {column_name} "
+                                f"DECIMAL({target_precision}, {target_scale}) {nullable}"
+                            )
+                        )
+                    logger.info(
+                        f"Upgraded {table}.{column_name} to "
+                        f"DECIMAL({target_precision}, {target_scale})"
+                    )
+    except Exception as exc:
+        logger.exception("Sandbox instrument-price precision migration failed")
+        raise RuntimeError(
+            "Sandbox instrument-price precision migration failed; refusing to continue startup"
+        ) from exc
 
 
 def init_default_config():

@@ -1,14 +1,30 @@
 import importlib
+import math
 from typing import Any
 
 from database.auth_db import Auth, db_session, get_auth_token_broker, verify_api_key
-from database.token_db import get_token
+from database.token_db import get_symbol_info, get_token
 from services.broker_busy import BrokerBusyError, broker_busy_result
 from utils.constants import VALID_EXCHANGES
 from utils.logging import get_logger
 
 # Initialize logger
 logger = get_logger(__name__)
+
+
+
+def _get_tick_size(symbol: str, exchange: str) -> float | None:
+    """Return authoritative token-master tick metadata without altering prices."""
+    try:
+        symbol_info = get_symbol_info(symbol, exchange.upper())
+        tick_size = getattr(symbol_info, "tick_size", None) if symbol_info else None
+        if tick_size is None:
+            return None
+        tick_size = float(tick_size)
+        return tick_size if tick_size > 0 and math.isfinite(tick_size) else None
+    except Exception as error:
+        logger.warning(f"Could not resolve tick size for {exchange}:{symbol}: {error}")
+        return None
 
 
 def validate_symbol_exchange(symbol: str, exchange: str) -> tuple[bool, str | None]:
@@ -111,7 +127,12 @@ def get_depth_with_auth(
         if depth is None:
             return False, {"status": "error", "message": "Failed to fetch market depth"}, 500
 
-        return True, {"status": "success", "data": depth}, 200
+        tick_size = _get_tick_size(symbol, exchange)
+        response_data = dict(depth) if isinstance(depth, dict) else depth
+        if isinstance(response_data, dict) and tick_size is not None:
+            response_data["tick_size"] = tick_size
+
+        return True, {"status": "success", "data": response_data}, 200
     except BrokerBusyError as e:
         return broker_busy_result(e, f"Depth request for {exchange}:{symbol}")
     except Exception as e:

@@ -5,6 +5,8 @@ export interface OptionChainResponse {
   underlying_symbol: string
   underlying_exchange: string
   underlying_ltp: number
+  /** Tick size from the token master for the exact underlying quote instrument. */
+  underlying_tick_size?: number | null
   underlying_prev_close: number
   expiry_date: string
   /** Expiry instant as epoch seconds, carrying the exchange's cut-off time */
@@ -75,7 +77,7 @@ export interface OptionData {
   volume: number
   oi: number
   lotsize: number
-  tick_size: number
+  tick_size?: number | null
   /**
    * Greeks. Undefined when not computable for this leg (no quote, expired
    * chain), which the UI renders as a dash rather than a zero. A leg priced at

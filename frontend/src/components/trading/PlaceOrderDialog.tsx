@@ -23,6 +23,7 @@ import {
 } from '@/components/ui/select'
 import { useLiveQuote } from '@/hooks/useLiveQuote'
 import { cn } from '@/lib/utils'
+import { snapTick } from '@/lib/trading/format'
 import { useAuthStore } from '@/stores/authStore'
 import { showToast } from '@/utils/toast'
 import { MarketDepthPanel } from './MarketDepthPanel'
@@ -56,7 +57,7 @@ export interface PlaceOrderDialogProps {
   action?: 'BUY' | 'SELL'
   quantity?: number
   lotSize?: number
-  tickSize?: number
+  tickSize?: number | null
   product?: 'MIS' | 'NRML' | 'CNC'
   priceType?: 'MARKET' | 'LIMIT' | 'SL' | 'SL-M'
   /**
@@ -110,17 +111,14 @@ export function lotsFor(quantity: number | undefined, lotSize: number): number {
 
 // Tick size validation helpers
 function roundToTick(price: number, tickSize: number): number {
-  if (tickSize <= 0) return price
-  // Use toFixed to avoid floating point precision issues (e.g., 140.95000000000002)
-  return Number((Math.round(price / tickSize) * tickSize).toFixed(2))
+  return snapTick(price, tickSize)
 }
 
 function adjustPrice(price: number, tickSize: number, direction: 'up' | 'down'): number {
   const rounded = roundToTick(price, tickSize)
-  if (direction === 'up') {
-    return Number((rounded + tickSize).toFixed(2))
-  }
-  return Math.max(0, Number((rounded - tickSize).toFixed(2)))
+  if (!(tickSize > 0)) return rounded
+  const next = direction === 'up' ? rounded + tickSize : rounded - tickSize
+  return snapTick(Math.max(0, next), tickSize)
 }
 
 // Check if exchange is F&O/Commodity/Currency (uses NRML/MIS)
@@ -139,7 +137,7 @@ export function PlaceOrderDialog({
   action: initialAction = 'BUY',
   quantity: initialQuantity,
   lotSize = 1,
-  tickSize = 0.05,
+  tickSize,
   product: initialProduct = 'NRML',
   priceType: initialPriceType = 'MARKET',
   price: initialPrice,
@@ -188,6 +186,13 @@ export function PlaceOrderDialog({
     useQuotesFallback: true,
     useDepthFallback: true,
   })
+  const metadataTickSize = liveData.tick_size
+  const effectiveTickSize =
+    Number.isFinite(tickSize) && (tickSize ?? 0) > 0
+      ? (tickSize as number)
+      : Number.isFinite(metadataTickSize) && (metadataTickSize ?? 0) > 0
+        ? (metadataTickSize as number)
+        : 0
 
   // Reset the form when the dialog opens, or when its values change while it
   // is open. Done during render rather than in an effect, so the dialog never
@@ -201,6 +206,7 @@ export function PlaceOrderDialog({
     initialProduct,
     initialPrice,
     initialTriggerPrice,
+    tickSize,
     exchange,
   }
   // Null until the first render, so a dialog mounted already open is reset too:
@@ -256,6 +262,7 @@ export function PlaceOrderDialog({
     bidSize: liveData.bidSize,
     askSize: liveData.askSize,
     depth: liveData.depth,
+    tick_size: effectiveTickSize || null,
   }
 
   const displayChange = mergedData.change
@@ -264,7 +271,7 @@ export function PlaceOrderDialog({
   // Set price to LTP when switching to LIMIT and LTP is available. During
   // render, so the box never shows 0 first; it settles at once because the
   // price it writes is never 0.
-  const ltpPrice = mergedData.ltp ? roundToTick(mergedData.ltp, tickSize) : 0
+  const ltpPrice = mergedData.ltp ? roundToTick(mergedData.ltp, effectiveTickSize) : 0
   if (formPriceType !== 'MARKET' && formPrice === 0 && ltpPrice !== 0) setFormPrice(ltpPrice)
 
   // Validation - determine which price fields are needed:
@@ -408,6 +415,7 @@ export function PlaceOrderDialog({
         <div className="space-y-4 py-2">
           {/* Quote Header - merged WebSocket + REST data */}
           <QuoteHeader
+            tickSize={effectiveTickSize}
             exchange={exchange_}
             ltp={mergedData.ltp}
             prevClose={mergedData.close}
@@ -422,6 +430,7 @@ export function PlaceOrderDialog({
 
           {/* Market Depth Panel - only from WebSocket */}
           <MarketDepthPanel
+            tickSize={effectiveTickSize}
             depth={mergedData.depth}
             isExpanded={isDepthExpanded}
             onToggle={() => setIsDepthExpanded(!isDepthExpanded)}
@@ -569,7 +578,7 @@ export function PlaceOrderDialog({
                   variant="outline"
                   size="sm"
                   className="px-2"
-                  onClick={() => setFormPrice(adjustPrice(formPrice, tickSize, 'down'))}
+                  onClick={() => setFormPrice(adjustPrice(formPrice, effectiveTickSize, 'down'))}
                 >
                   -
                 </Button>
@@ -577,9 +586,9 @@ export function PlaceOrderDialog({
                   type="number"
                   value={formPrice}
                   onChange={(e) => setFormPrice(parseFloat(e.target.value) || 0)}
-                  onBlur={() => setFormPrice(roundToTick(formPrice, tickSize))}
+                  onBlur={() => setFormPrice(roundToTick(formPrice, effectiveTickSize))}
                   className="flex-1 text-center"
-                  step={tickSize}
+                  step={effectiveTickSize || "any"}
                   min={0}
                 />
                 <Button
@@ -587,12 +596,12 @@ export function PlaceOrderDialog({
                   variant="outline"
                   size="sm"
                   className="px-2"
-                  onClick={() => setFormPrice(adjustPrice(formPrice, tickSize, 'up'))}
+                  onClick={() => setFormPrice(adjustPrice(formPrice, effectiveTickSize, 'up'))}
                 >
                   +
                 </Button>
               </div>
-              <p className="text-[10px] text-muted-foreground">Tick size: {tickSize}</p>
+              <p className="text-[10px] text-muted-foreground">{effectiveTickSize > 0 ? `Tick size: ${effectiveTickSize}` : 'Tick size unavailable'}</p>
             </div>
           )}
 
@@ -607,7 +616,7 @@ export function PlaceOrderDialog({
                   size="sm"
                   className="px-2"
                   onClick={() =>
-                    setFormTriggerPrice(adjustPrice(formTriggerPrice, tickSize, 'down'))
+                    setFormTriggerPrice(adjustPrice(formTriggerPrice, effectiveTickSize, 'down'))
                   }
                 >
                   -
@@ -616,9 +625,9 @@ export function PlaceOrderDialog({
                   type="number"
                   value={formTriggerPrice}
                   onChange={(e) => setFormTriggerPrice(parseFloat(e.target.value) || 0)}
-                  onBlur={() => setFormTriggerPrice(roundToTick(formTriggerPrice, tickSize))}
+                  onBlur={() => setFormTriggerPrice(roundToTick(formTriggerPrice, effectiveTickSize))}
                   className="flex-1 text-center"
-                  step={tickSize}
+                  step={effectiveTickSize || "any"}
                   min={0}
                 />
                 <Button
@@ -626,7 +635,7 @@ export function PlaceOrderDialog({
                   variant="outline"
                   size="sm"
                   className="px-2"
-                  onClick={() => setFormTriggerPrice(adjustPrice(formTriggerPrice, tickSize, 'up'))}
+                  onClick={() => setFormTriggerPrice(adjustPrice(formTriggerPrice, effectiveTickSize, 'up'))}
                 >
                   +
                 </Button>

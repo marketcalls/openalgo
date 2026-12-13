@@ -19,6 +19,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import type { DockOrder } from './blotter'
+import { snapTick } from '@/lib/trading/format'
 
 export interface ModifyValues {
   quantity: number
@@ -123,9 +124,10 @@ export function ModifyOrderDialog({ order, onOpenChange, onSubmit }: Props) {
                 id="dock-modify-price"
                 type="number"
                 min={0}
-                step="any"
+                step={order?.tick_size || 'any'}
                 value={values.price}
                 onChange={(e) => setValues((v) => ({ ...v, price: Number(e.target.value) }))}
+                onBlur={() => setValues((v) => ({ ...v, price: snapTick(v.price, order?.tick_size) }))}
                 className="h-8 text-right tabular-nums"
               />
             </div>
@@ -137,10 +139,16 @@ export function ModifyOrderDialog({ order, onOpenChange, onSubmit }: Props) {
                 id="dock-modify-trigger"
                 type="number"
                 min={0}
-                step="any"
+                step={order?.tick_size || 'any'}
                 value={values.trigger_price}
                 onChange={(e) =>
                   setValues((v) => ({ ...v, trigger_price: Number(e.target.value) }))
+                }
+                onBlur={() =>
+                  setValues((v) => ({
+                    ...v,
+                    trigger_price: snapTick(v.trigger_price, order?.tick_size),
+                  }))
                 }
                 className="h-8 text-right tabular-nums"
               />

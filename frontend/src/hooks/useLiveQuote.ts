@@ -47,6 +47,8 @@ export interface LiveQuoteData {
   bidSize?: number
   askSize?: number
   depth?: NormalizedDepth
+  /** Authoritative instrument tick from REST quote/depth metadata, when available. */
+  tick_size?: number | null
 }
 
 /**
@@ -317,6 +319,7 @@ export function useLiveQuote(
       bidSize,
       askSize,
       depth,
+      tick_size: restQuotes?.tick_size ?? restDepth?.tick_size ?? null,
     }
   }, [wsData, restQuotes, restDepth, restDepthNormalized])
 

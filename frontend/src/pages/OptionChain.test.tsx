@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@/test/test-utils'
 import type { OptionChainResponse, OptionData, OptionStrike } from '@/types/option-chain'
-import OptionChain from './OptionChain'
+import OptionChain, { formatOptionChainPrice } from './OptionChain'
 
 /**
  * The PCR card of the option chain page, worked from the chain it is served.
@@ -110,5 +110,31 @@ describe('Option chain PCR', () => {
 
     expect(screen.getByText('PCR: -')).toBeInTheDocument()
     expect(screen.queryByText('PCR: 0.00')).not.toBeInTheDocument()
+  })
+})
+
+describe('formatOptionChainPrice', () => {
+  it('uses the option contract tick size for fractional prices', () => {
+    expect(formatOptionChainPrice(0.000123, 0.000001)).toBe('0.000123')
+    expect(formatOptionChainPrice(0.049934, 0.000001)).toBe('0.049934')
+  })
+
+  it('retains the existing two-decimal display for ordinary option ticks', () => {
+    expect(formatOptionChainPrice(125.5, 0.05)).toBe('125.50')
+  })
+
+  it('does not substitute a default tick when metadata is absent or invalid', () => {
+    expect(formatOptionChainPrice(0.049934, 0)).toBe('0.049934')
+    expect(formatOptionChainPrice(0.049934, null)).toBe('0.049934')
+  })
+
+  it('does not impose a guessed tick size on underlying prices without metadata', () => {
+    expect(formatOptionChainPrice(0.000123)).toBe('0.000123')
+    expect(formatOptionChainPrice(24250.5)).toBe('24250.5')
+  })
+
+  it('keeps the existing empty-value display', () => {
+    expect(formatOptionChainPrice(undefined, 0.000001)).toBe('0.00')
+    expect(formatOptionChainPrice(Number.NaN, 0.000001)).toBe('0.00')
   })
 })

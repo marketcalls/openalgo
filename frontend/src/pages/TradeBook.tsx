@@ -41,6 +41,7 @@ import { onModeChange } from '@/stores/themeStore'
 import type { Trade } from '@/types/trading'
 import { showToast } from '@/utils/toast'
 
+import { fmtPrice } from '@/lib/trading/format'
 interface FilterState {
   action: string[]
   exchange: string[]
@@ -588,7 +589,7 @@ export default function TradeBook() {
                         </TableCell>
                         <TableCell className="text-right font-mono">{trade.quantity}</TableCell>
                         <TableCell className="text-right font-mono">
-                          {formatCurrency(trade.average_price)}
+                          {fmtPrice(trade.average_price, trade.tick_size, trade.average_price)}
                         </TableCell>
                         <TableCell className="text-right font-mono">
                           {formatCurrency(trade.trade_value)}

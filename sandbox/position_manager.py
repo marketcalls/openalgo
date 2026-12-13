@@ -1184,8 +1184,8 @@ class PositionManager:
                         "exchange": trade.exchange,
                         "action": trade.action,
                         "quantity": trade.quantity,
-                        "average_price": round(price, 2),  # Round to 2 decimal places
-                        "price": round(price, 2),  # Round to 2 decimal places
+                        "average_price": price,  # Preserve full instrument-price precision
+                        "price": price,  # Preserve full instrument-price precision
                         "trade_value": trade_value,  # Trade value already rounded above
                         "product": trade.product,
                         "strategy": trade.strategy or "",

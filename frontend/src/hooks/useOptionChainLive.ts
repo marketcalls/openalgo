@@ -1,20 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { SymbolData } from '@/lib/MarketDataManager'
 import { chainGreeks, forwardFromParity, priceForGreeks, yearsToExpiry } from '@/lib/optionGreeks'
+import { snapTick } from '@/lib/trading/format'
 import type { ForwardSource, OptionChainResponse, OptionStrike } from '@/types/option-chain'
 import { useMarketData } from './useMarketData'
 import { useOptionChainPolling } from './useOptionChainPolling'
 
-// Round price to nearest tick size (e.g., 0.05 for options)
-// Fixes broker WebSocket data that may not be aligned to tick size
+// Apply only the contract's published tick. snapTick preserves the original
+// market price when tick metadata is absent or invalid.
 function roundToTickSize(
   price: number | undefined,
-  tickSize: number | undefined
+  tickSize: number | null | undefined
 ): number | undefined {
   if (price === undefined || price === null) return undefined
-  if (!tickSize || tickSize <= 0) return price
-  // Round to nearest tick and fix floating point precision
-  return Number((Math.round(price / tickSize) * tickSize).toFixed(2))
+  return snapTick(price, tickSize)
 }
 
 /**

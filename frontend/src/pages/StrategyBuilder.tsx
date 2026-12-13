@@ -1123,7 +1123,7 @@ export default function StrategyBuilder() {
           referenceUnderlying: chain.underlying_ltp,
           forwardPrice: chain.forward_price ?? undefined,
           expiryTs: chain.expiry_ts ?? null,
-          tickSize: contract.tick_size,
+          tickSize: contract.tick_size ?? undefined,
           lotSize: contract.lotsize,
         }
         if (

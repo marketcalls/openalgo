@@ -37,7 +37,7 @@ import {
   TH_NUM,
   toneClass,
 } from './cells'
-import { fmt2, signed, signedQty } from './format'
+import { price, signed, signedQty } from './format'
 
 interface Props {
   positions: DockPosition[]
@@ -108,8 +108,8 @@ export function PositionsTable({ positions, activeSymbol, onPick, onClose, isLoa
                 <td className={cn(TD_NUM, 'font-medium', open && toneClass(p.quantity))}>
                   {signedQty(p.quantity)}
                 </td>
-                <td className={TD_NUM}>{fmt2(p.average_price)}</td>
-                <td className={TD_NUM}>{p.ltp ? fmt2(p.ltp) : '-'}</td>
+                <td className={TD_NUM}>{price(p.average_price, p.tick_size)}</td>
+                <td className={TD_NUM}>{p.ltp ? price(p.ltp, p.tick_size) : '-'}</td>
                 <td className={cn(TD_NUM, 'font-medium', toneClass(p.pnl))}>{signed(p.pnl)}</td>
                 <td className={cn(TD, 'text-right')}>
                   {open && (

@@ -19,7 +19,7 @@ import {
   TH,
   TH_NUM,
 } from './cells'
-import { fmt2, formatTime } from './format'
+import { fmt2, price, formatTime } from './format'
 
 interface Props {
   trades: DockTrade[]
@@ -84,7 +84,7 @@ export function TradesTable({ trades, activeSymbol, onPick, isLoading }: Props) 
               <td className={cn(TD, 'font-medium', sideClass(t.action))}>{t.action}</td>
               <td className={cn(TD, 'text-muted-foreground')}>{t.product}</td>
               <td className={TD_NUM}>{t.quantity}</td>
-              <td className={TD_NUM}>{fmt2(t.average_price)}</td>
+              <td className={TD_NUM}>{price(t.average_price, t.tick_size)}</td>
               <td className={TD_NUM}>{fmt2(t.trade_value)}</td>
             </tr>
           )

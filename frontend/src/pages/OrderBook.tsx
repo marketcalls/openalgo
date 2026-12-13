@@ -53,6 +53,7 @@ import {
 } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { type OrderEventType, useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
+import { shownDecimals, snapTick } from '@/lib/trading/format'
 // Note: AlertDialog still used for Cancel All Orders
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import { keyedRows } from '@/lib/rowKeys'
@@ -67,6 +68,19 @@ type SortKey = 'timestamp' | 'symbol' | 'action' | 'order_status' | 'price'
 interface SortConfig {
   key: SortKey
   direction: 'asc' | 'desc'
+}
+
+type OrderWithTickSize = Order & { tick_size?: number | null }
+type QuotesWithTickSize = QuotesData & { tick_size?: number | null }
+
+function validTickSize(value: unknown): number {
+  const tick = Number(value)
+  return Number.isFinite(tick) && tick > 0 ? tick : 0
+}
+
+function priceDecimalsForTickSize(value: unknown, referencePrice: number): number {
+  const tick = validTickSize(value)
+  return shownDecimals(tick > 0 ? tick : undefined, referencePrice)
 }
 
 // Fixed: Defined outside component to prevent effect dependency churn and repeated socket re-subscriptions
@@ -207,6 +221,11 @@ export default function OrderBook() {
     pricetype: 'MARKET' as string,
     product: 'MIS' as string,
   })
+  const orderTickSize = validTickSize((modifyingOrder as OrderWithTickSize | null)?.tick_size)
+  const quoteTickSize = validTickSize((quotes as QuotesWithTickSize | null)?.tick_size)
+  const modifyTickSize = orderTickSize || quoteTickSize
+  const snapModifyPrice = (price: number) =>
+    modifyTickSize > 0 ? snapTick(price, modifyTickSize, 0) : price
 
   // Filter and Sort orders
   const sortedAndFilteredOrders = useMemo(() => {
@@ -392,8 +411,8 @@ export default function OrderBook() {
         product: modifyingOrder.product,
         pricetype: pt,
         quantity: modifyForm.quantity,
-        ...(sendsPrice && { price: modifyForm.price }),
-        ...(sendsTrigger && { trigger_price: modifyForm.trigger_price }),
+        ...(sendsPrice && { price: snapModifyPrice(modifyForm.price) }),
+        ...(sendsTrigger && { trigger_price: snapModifyPrice(modifyForm.trigger_price) }),
       })
       if (response.status === 'success') {
         showToast.success(`Order modified: ${modifyingOrder.orderid}`, 'orders')
@@ -782,10 +801,22 @@ export default function OrderBook() {
                                 {order.quantity}
                               </TableCell>
                               <TableCell className="text-right font-mono">
-                                {formatCurrency(order.price)}
+                                {formatCurrency(
+                                  order.price,
+                                  priceDecimalsForTickSize(
+                                    (order as OrderWithTickSize).tick_size,
+                                    order.price
+                                  )
+                                )}
                               </TableCell>
                               <TableCell className="text-right font-mono">
-                                {formatCurrency(order.trigger_price)}
+                                {formatCurrency(
+                                  order.trigger_price,
+                                  priceDecimalsForTickSize(
+                                    (order as OrderWithTickSize).tick_size,
+                                    order.trigger_price
+                                  )
+                                )}
                               </TableCell>
                               <TableCell>
                                 <Badge variant="secondary">{order.pricetype}</Badge>
@@ -908,31 +939,66 @@ export default function OrderBook() {
               <div className="grid grid-cols-4 gap-4 text-sm">
                 <div>
                   <div className="text-muted-foreground text-xs">LTP</div>
-                  <div className="font-mono font-semibold">{formatCurrency(quotes.ltp)}</div>
+                  <div className="font-mono font-semibold">
+                    {formatCurrency(
+                      quotes.ltp,
+                      priceDecimalsForTickSize(modifyTickSize, quotes.ltp)
+                    )}
+                  </div>
                 </div>
                 <div>
                   <div className="text-muted-foreground text-xs">Bid</div>
-                  <div className="font-mono text-green-600">{formatCurrency(quotes.bid)}</div>
+                  <div className="font-mono text-green-600">
+                    {formatCurrency(
+                      quotes.bid,
+                      priceDecimalsForTickSize(modifyTickSize, quotes.bid)
+                    )}
+                  </div>
                 </div>
                 <div>
                   <div className="text-muted-foreground text-xs">Ask</div>
-                  <div className="font-mono text-red-600">{formatCurrency(quotes.ask)}</div>
+                  <div className="font-mono text-red-600">
+                    {formatCurrency(
+                      quotes.ask,
+                      priceDecimalsForTickSize(modifyTickSize, quotes.ask)
+                    )}
+                  </div>
                 </div>
                 <div>
                   <div className="text-muted-foreground text-xs">Prev Close</div>
-                  <div className="font-mono">{formatCurrency(quotes.prev_close)}</div>
+                  <div className="font-mono">
+                    {formatCurrency(
+                      quotes.prev_close,
+                      priceDecimalsForTickSize(modifyTickSize, quotes.prev_close)
+                    )}
+                  </div>
                 </div>
                 <div>
                   <div className="text-muted-foreground text-xs">Open</div>
-                  <div className="font-mono">{formatCurrency(quotes.open)}</div>
+                  <div className="font-mono">
+                    {formatCurrency(
+                      quotes.open,
+                      priceDecimalsForTickSize(modifyTickSize, quotes.open)
+                    )}
+                  </div>
                 </div>
                 <div>
                   <div className="text-muted-foreground text-xs">High</div>
-                  <div className="font-mono text-green-600">{formatCurrency(quotes.high)}</div>
+                  <div className="font-mono text-green-600">
+                    {formatCurrency(
+                      quotes.high,
+                      priceDecimalsForTickSize(modifyTickSize, quotes.high)
+                    )}
+                  </div>
                 </div>
                 <div>
                   <div className="text-muted-foreground text-xs">Low</div>
-                  <div className="font-mono text-red-600">{formatCurrency(quotes.low)}</div>
+                  <div className="font-mono text-red-600">
+                    {formatCurrency(
+                      quotes.low,
+                      priceDecimalsForTickSize(modifyTickSize, quotes.low)
+                    )}
+                  </div>
                 </div>
                 <div>
                   <div className="text-muted-foreground text-xs">Volume</div>
@@ -977,11 +1043,18 @@ export default function OrderBook() {
                 </Label>
                 <Input
                   id="price"
-                  type="number"
-                  step="0.05"
+                  type={modifyTickSize > 0 ? 'number' : 'text'}
+                  inputMode="decimal"
+                  step={modifyTickSize > 0 ? modifyTickSize : undefined}
                   value={modifyForm.price}
                   onChange={(e) =>
                     setModifyForm({ ...modifyForm, price: parseFloat(e.target.value) || 0 })
+                  }
+                  onBlur={() =>
+                    setModifyForm((prev) => ({
+                      ...prev,
+                      price: snapModifyPrice(prev.price),
+                    }))
                   }
                   className="col-span-3"
                 />
@@ -995,11 +1068,18 @@ export default function OrderBook() {
                 </Label>
                 <Input
                   id="trigger_price"
-                  type="number"
-                  step="0.05"
+                  type={modifyTickSize > 0 ? 'number' : 'text'}
+                  inputMode="decimal"
+                  step={modifyTickSize > 0 ? modifyTickSize : undefined}
                   value={modifyForm.trigger_price}
                   onChange={(e) =>
                     setModifyForm({ ...modifyForm, trigger_price: parseFloat(e.target.value) || 0 })
+                  }
+                  onBlur={() =>
+                    setModifyForm((prev) => ({
+                      ...prev,
+                      trigger_price: snapModifyPrice(prev.trigger_price),
+                    }))
                   }
                   className="col-span-3"
                 />

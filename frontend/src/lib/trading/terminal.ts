@@ -961,24 +961,18 @@ export function productOptionsFor(exchange: string): string[] {
 export function usesLots(exchange: string): boolean {
   return DERIVATIVE_EXCHANGES.has(exchange)
 }
-const QUOTE_ONLY = new Set(['NSE_INDEX', 'BSE_INDEX', 'MCX_INDEX', 'GLOBAL_INDEX'])
 
+const QUOTE_ONLY = new Set(['NSE_INDEX', 'BSE_INDEX', 'MCX_INDEX', 'GLOBAL_INDEX'])
 /**
- * The tick to format an instrument's prices with.
- *
- * An index has no real tick: nothing trades it, so whatever the master
- * contract carries is just what the feed supplied. NIFTY and BANKNIFTY come
- * through at 0.0005 and SENSEX at 0.0001, and precision derived from those put
- * four decimals on the price axis, so NIFTY read 24175.6500. Quote-only
- * exchanges are pinned to 0.05 instead, which is paise, the way every other
- * instrument on screen reads.
- *
- * Deliberately not a blanket clamp on fine ticks: currency pairs on CDS quote
- * in four decimals for real, and USDINR must keep them.
+ * Tradeable instruments use authoritative tick metadata; missing metadata
+ * stays unknown. Quote-only indexes retain their existing display convention.
  */
 export function resolveTick(exchange: string, tickSize: unknown): number {
+  // Quote-only index instruments retain the native paise display convention;
+  // this is not used as an order-entry tick because indexes are not tradeable.
   if (QUOTE_ONLY.has(exchange)) return 0.05
-  return Number(tickSize) || 0.05
+  const value = Number(tickSize)
+  return Number.isFinite(value) && value > 0 ? value : 0
 }
 
 /** Persist each study instance, including its visibility and pane placement. */
@@ -1791,7 +1785,10 @@ export class TradingTerminal {
   private boxOf(): number {
     const c = this.rawBars.length ? this.rawBars[this.rawBars.length - 1].close : 100
     const t = this.tick()
-    return Math.max(t, Number((Math.round((c * 0.0015) / t) * t).toFixed(this.dp())))
+    // Preserve the chart's percentage-based transform size when tick metadata
+    // is unavailable; this is a chart box size, not an invented trading tick.
+    if (!(t > 0)) return Math.abs(c * 0.0015)
+    return Math.max(t, snapTick(c * 0.0015, t))
   }
 
   /**
@@ -2668,7 +2665,6 @@ export class TradingTerminal {
     })
     this.cb.onBrandingChange?.(this.brandingLink())
     const cfg = CHART_TYPES[this.ctype] || CHART_TYPES.candlestick
-    const dp = this.dp()
     const style: SeriesStyle = cfg.baseline
       ? { baseValue: this.rawBars.reduce((s, b) => s + b.close, 0) / (this.rawBars.length || 1) }
       : {}
@@ -2689,7 +2685,7 @@ export class TradingTerminal {
     const priceSeries = (transform: SeriesTransformSpec | null) =>
       this.chart!.addSeries(cfg.series as SeriesType, {
         style,
-        priceFormat: { type: 'custom', formatter: (p: number) => p.toFixed(dp) },
+        priceFormat: { type: 'custom', formatter: (p: number) => this.fmt(p) },
         ...(transform ? { transform } : {}),
       })
     try {
@@ -2701,7 +2697,7 @@ export class TradingTerminal {
     }
     // Tell the engine the instrument's tick. Without it the price scale treats
     // `minMove: 0` as "infer precision from the visible range", so RELIANCE at a
-    // 0.05 tick renders a decimal short, drawings snap to an invented grid, and
+    // Missing metadata can leave the axis precision range-derived, drawings unsnapped, and
     // an indicator asking `ctx.tickSize` is told nobody knows. The value is the
     // same one this host already formats and snaps orders with.
     const tick = this.tick()
