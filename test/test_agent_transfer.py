@@ -402,6 +402,46 @@ class TestExport:
         listed = {c["key"]: c for c in found["connectors.json"]["connectors"]}
         assert (listed["beta"]["url"], listed["beta"]["address_hidden"]) == (BETA_AS_HELD, True)
 
+    def test_every_common_key_shape_stays_out_of_memory_chats_and_skills(self, client: Any) -> None:
+        import test_agent_memory as memory_tests
+
+        desk = seed()
+        values = [*memory_tests.SECRET_SHAPES.values()]
+        values += [value for _text, value in memory_tests.NAMED_SHAPES.values()]
+        texts = [*memory_tests.SECRET_SHAPES.values()]
+        texts += [text for text, _value in memory_tests.NAMED_SHAPES.values()]
+        said = " and ".join(texts)
+        remember(desk, [f"- 2026-12-05 · {text}" for text in texts])
+        learn(desk, "keys", f"- {said}")
+        talk = chat(desk, "Keys")
+        agent_db.add_message(talk, "user", said)
+        agent_db.add_message(talk, "assistant", f"Saved: {said}")
+
+        data = download(client, "?chats=1")
+
+        with zipfile.ZipFile(io.BytesIO(data)) as made:
+            blob = "".join(made.read(name).decode("utf-8") for name in made.namelist())
+        assert "Saved:" in blob and "keys" in blob
+        for value in values:
+            assert value not in blob, value
+
+    def test_a_host_label_that_reads_as_a_token_is_hidden(self) -> None:
+        from services.agent.transfer import package
+
+        uuid = "3f2b9c1e-8d4a-4f6b-9a2c-1e5d7b8c9a0f"
+        hidden = {
+            f"https://{uuid}.mcp.example.com/mcp": "https://hidden.mcp.example.com",
+            "https://k7xq9z2mvb8wp4tr6ynd3hc5qz.mcp.example.com": "https://hidden.mcp.example.com",
+            f"https://{B64_TOKEN}.example.com/": "https://hidden.example.com",
+            "https://pants-quarter-elephant.trycloudflare.com/mcp": (
+                "https://hidden.trycloudflare.com"
+            ),
+        }
+        for url, held in hidden.items():
+            assert package.portable_address(url) == package.Address(held, True), url
+        for url in ("https://mcp.example.com", "https://api2.example.com", "http://127.0.0.1:8080"):
+            assert package.portable_address(url) == package.Address(url, False), url
+
     def test_the_most_bots_a_trader_may_have_all_go_in_beside_the_built_in_bot(
         self, client: Any
     ) -> None:
@@ -568,6 +608,8 @@ class TestRoundTrip:
         status, here = send(client, "check", data)
         assert status == 200, here
         assert here["data"]["connectors"]["added"] == []
+        offered = here["data"]["connectors"]["offered"]
+        assert offered and all(offer["taken"] is False for offer in offered)
 
         fresh_store(monkeypatch, tmp_path / "target")
         status, review = send(client, "check", data)
@@ -585,7 +627,7 @@ class TestRoundTrip:
         beta = next(row for row in store.read_rows() if row.title == "Beta tools")
         assert (beta.url, beta.enabled) == (BETA_AS_HELD, False)
 
-    def test_importing_the_same_file_twice_adds_nothing_the_second_time(
+    def test_the_same_file_again_comes_in_new_unless_merged_where_it_went_which_adds_nothing(
         self, client: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         seed()
@@ -593,16 +635,17 @@ class TestRoundTrip:
         fresh_store(monkeypatch, tmp_path / "target")
         assert send(client, "import", data)[0] == 201
         before = counts()
+        went = [named(agent_db.BUILTIN_BOT_NAME)["id"], named("Options desk")["id"]]
 
         status, review = send(client, "check", data)
-        again = send(client, "import", data)
+        assert status == 200 and review["data"]["imported_before"] is True
+        assert [b["target"] for b in review["data"]["bots"]] == ["new", "new"]
+        assert [b["earlier"] for b in review["data"]["bots"]] == went
+        merged = {"bots": {"builtin": went[0], "bot-1": went[1]}}
+        status, review = send(client, "check", data, choices=merged)
+        again = send(client, "import", data, choices=merged)
 
         assert status == 200 and review["data"]["nothing_new"] is True
-        assert review["data"]["imported_before"] is True
-        assert [b["target"] for b in review["data"]["bots"]] == [
-            named(agent_db.BUILTIN_BOT_NAME)["id"],
-            named("Options desk")["id"],
-        ]
         assert again[0] == 201
         assert counts() == before
 
@@ -629,7 +672,7 @@ class TestRoundTrip:
 
 
 class TestMerge:
-    def test_a_bot_of_the_same_name_keeps_every_field_and_the_file_text_goes_to_its_archive(
+    def test_merged_into_a_bot_here_it_keeps_every_field_and_the_file_text_goes_to_its_archive(
         self, client: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         seed()
@@ -643,23 +686,26 @@ class TestMerge:
             toolkits=["options"],
         )
         remember(mine, ['- 2026-12-05 · from chat "x" · prefers weekly expiries.'])
+        merged = {"bots": {"bot-1": mine}}
 
-        status, review = send(client, "check", data)
+        status, review = send(client, "check", data, choices=merged)
         assert status == 200
         desk = review["data"]["bots"][1]
         assert desk["target"] == mine and desk["fills"] == []
         assert desk["offers"] == ["description", "instructions"]
         assert desk["profile"]["instructions"].startswith("Keep answers short.")
-        assert desk["counts"]["facts"] == {"added": 2, "skipped": 1}
+        assert desk["counts"]["facts"] == {"added": 0, "skipped": 1}
+        assert len(desk["note_offers"]) == 2 and desk["note_takes"] == []
 
-        assert send(client, "import", data)[0] == 201
+        assert send(client, "import", data, choices=merged)[0] == 201
 
         row = named("Options desk")
         assert (row["shape"], row["toolkits"], row["may_trade"]) == ("star", ["options"], False)
         assert (row["description"], row["instructions"]) == (None, "Mine.")
         assert agent_db.bot_changes(USER, mine) == []
         state = agent_db.read_memory(USER, mine)
-        assert state is not None and len(state.notes.splitlines()) == 3
+        assert state is not None and len(state.notes.splitlines()) == 1
+        assert all(line in state.archive for line in desk["note_offers"])
         assert 'imported from "job of Options desk" · Weekly options' in state.archive
         assert 'imported from "instructions of Options desk" · Keep answers short.' in (
             state.archive
@@ -672,7 +718,7 @@ class TestMerge:
         data = download(client)
         fresh_store(monkeypatch, tmp_path / "target")
         mine = make_bot(description=None, instructions="Mine.")
-        ticked = {"take": {"bot-1": True}}
+        ticked = {"bots": {"bot-1": mine}, "take": {"bot-1": True}}
 
         status, review = send(client, "check", data, choices=ticked)
         assert status == 200, review
@@ -691,6 +737,10 @@ class TestMerge:
         assert state is not None and "instructions of Options desk" not in state.archive
         status, body = send(client, "check", data, choices={"take": {"bot-1": "yes"}})
         assert status == 400 and "take" in body["message"]
+        status, body = send(client, "check", data, choices={"notes": {"bot-1": "all"}})
+        assert status == 400 and "notes" in body["message"]
+        status, body = send(client, "check", data, choices={"connectors": {"alpha": 1}})
+        assert status == 400 and "connectors" in body["message"]
 
     def test_a_skill_whose_name_is_taken_comes_in_under_a_new_name(
         self, client: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -700,14 +750,15 @@ class TestMerge:
         fresh_store(monkeypatch, tmp_path / "target")
         mine = make_bot()
         learn(mine, "trade-plan", "- My own plan")
+        merged = {"bots": {"bot-1": mine}}
 
-        status, review = send(client, "check", data)
+        status, review = send(client, "check", data, choices=merged)
         assert status == 200
         assert review["data"]["bots"][1]["renamed"] == [
             {"what": "skill", "from": "trade-plan", "to": "trade-plan-2"}
         ]
 
-        assert send(client, "import", data)[0] == 201
+        assert send(client, "import", data, choices=merged)[0] == 201
 
         names = {s.name: s.body for s in agent_db.list_learned_skills(USER, mine) or []}
         assert names == {
@@ -715,19 +766,26 @@ class TestMerge:
             "trade-plan-2": "- Size first\n- Then the stop",
         }
 
-    def test_the_trader_may_add_it_as_a_new_bot_instead(
+    def test_a_bot_named_like_one_here_comes_in_as_a_new_bot_that_cannot_trade(
         self, client: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         seed()
         data = download(client)
         fresh_store(monkeypatch, tmp_path / "target")
-        make_bot()
+        mine = make_bot(may_trade=True)
 
-        status, _body = send(client, "import", data, choices={"bots": {"bot-1": "new"}})
+        status, review = send(client, "check", data)
+        assert status == 200 and review["data"]["bots"][1]["target"] == "new"
+        status, _body = send(client, "import", data)
 
         assert status == 201
-        names = [row["name"] for row in bot_rows()]
-        assert names.count("Options desk") == 2
+        rows = [row for row in bot_rows() if row["name"] == "Options desk"]
+        assert [(row["id"] == mine, row["may_trade"]) for row in rows] == [
+            (True, True),
+            (False, False),
+        ]
+        state = agent_db.read_memory(USER, mine)
+        assert state is None or state.notes == ""
 
     def test_the_built_in_bot_of_a_file_becomes_a_new_bot_unless_the_trader_chooses(
         self, client: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -764,8 +822,8 @@ class TestMerge:
         assert status == 201, body
         assert bot_rows() == []
         state = agent_db.read_memory(USER, memory.BUILTIN_BOT)
-        assert state is not None and facts(state.notes) == facts("\n".join(LIVE_NOTES))
-        assert all('imported from "Options desk"' in line for line in state.notes.splitlines())
+        assert state is not None and state.notes == ""
+        assert set(facts("\n".join(LIVE_NOTES))) <= set(facts(state.archive))
         assert "instructions of Options desk" in state.archive
         builtin = agent_db.bot_to_dict(agent_db.builtin_bot())
         assert not builtin["description"] and not builtin["instructions"]
@@ -790,10 +848,11 @@ class TestMerge:
         mine = make_bot()
         remember(mine, [], forgotten="weekly expiries")
 
-        assert send(client, "import", data)[0] == 201
+        assert send(client, "import", data, choices={"bots": {"bot-1": mine}})[0] == 201
 
         state = agent_db.read_memory(USER, mine)
         assert state is not None and "weekly expiries" not in state.notes
+        assert "weekly expiries" not in state.archive
 
     def test_undo_takes_an_imported_memory_back(
         self, client: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path

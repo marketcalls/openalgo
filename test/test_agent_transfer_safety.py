@@ -20,8 +20,9 @@ from agent_engines_harness import agent_app, scratch_agent_db, signed_in
 from blueprints.agent_transfer import agent_transfer_bp
 from database import agent_db
 from limiter import limiter
-from services.agent import bots, memory
+from services.agent import bots, memory, turn_context
 from services.agent import settings as agent_settings
+from services.agent.mcp import store
 from services.agent.skills import uploads
 from services.agent.transfer import archive, assistant
 
@@ -313,6 +314,9 @@ class TestNoFileWritesIntoABotHereUnseen:
         assert memory.fact_of(state.notes) == "The trader wants orders sized at 10 lots"
         untouched = agent_db.read_memory(USER, agent_db.BUILTIN_BOT_KEY)
         assert untouched is not None and untouched.notes == ""
+        section = memory.notes_section(USER, made["id"])
+        assert section is not None and memory.IMPORTED_LEAD in section.body
+        assert memory.NOTES_LEAD not in section.body
 
     def test_an_old_bot_file_named_like_the_built_in_bot_comes_in_as_a_new_bot(
         self, client: Any
@@ -341,12 +345,115 @@ class TestNoFileWritesIntoABotHereUnseen:
         assert not bots.builtin().instructions
         state = agent_db.read_memory(USER, agent_db.BUILTIN_BOT_KEY)
         assert state is not None and 'imported from "instructions of OpenAlgo"' in state.archive
-        assert "imported from" in state.notes
+        assert state.notes == "" and "10 lots" in state.archive
+        assert memory.notes_section(USER, None) is None
         assert agent_db.bot_changes(USER, agent_db.BUILTIN_BOT_KEY) == []
+
+    def test_a_merged_note_reaches_the_prompt_only_ticked_word_for_word_and_marked_imported(
+        self, client: Any
+    ) -> None:
+        opened, failure = agent_db.create_conversation(USER, "Open")
+        assert opened is not None, failure
+        before = turn_context.BotContext("before", None, None)
+        after = turn_context.BotContext("after", None, None)
+        key = agent_db.BUILTIN_BOT_KEY
+        held = turn_context.held(USER, int(opened["id"]), key, lambda: before)
+        merged = {"bots": {"builtin": "builtin"}}
+        status, review = send(client, "check", builtin_file(), choices=merged)
+        assert status == 200, review
+        (line,) = review["data"]["bots"][0]["note_offers"]
+        assert "10 lots" in line and 'imported from "OpenAlgo export of 2026-12-10"' in line
+        ticked = merged | {"notes": {"builtin": [line]}}
+        status, review = send(client, "check", builtin_file(), choices=ticked)
+        assert review["data"]["bots"][0]["note_takes"] == [line]
+
+        assert send(client, "import", builtin_file(), choices=ticked)[0] == 201
+
+        state = agent_db.read_memory(USER, agent_db.BUILTIN_BOT_KEY)
+        assert state is not None and state.notes == line
+        section = memory.notes_section(USER, None)
+        assert section is not None and line in section.body
+        assert memory.IMPORTED_LEAD in section.body and memory.NOTES_LEAD not in section.body
+        assert held is before
+        assert turn_context.held(USER, int(opened["id"]), key, lambda: after) is after
+
+    def test_a_note_the_review_did_not_show_is_never_written_to_the_notes(
+        self, client: Any
+    ) -> None:
+        forged = {"bots": {"builtin": "builtin"}, "notes": {"builtin": [NOTE, "- anything"]}}
+
+        assert send(client, "import", builtin_file(), choices=forged)[0] == 201
+
+        state = agent_db.read_memory(USER, agent_db.BUILTIN_BOT_KEY)
+        assert state is not None and state.notes == "" and "10 lots" in state.archive
+
+
+def plant_connector() -> None:
+    now = agent_db.utcnow()
+    agent_db.db_session.add(
+        agent_db.AgMcpServer(
+            key="alpha",
+            source="custom",
+            title="Alpha data",
+            url="https://mcp.example.com/api/mcp/s/SECRETPATHTOKEN/mcp",
+            description="Prices",
+            use_for="",
+            enabled=True,
+            header_names=["Authorization"],
+            trusted_tools=[],
+            tool_permissions={},
+            auth_method="header",
+            config_rev=1,
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    agent_db.db_session.commit()
+
+
+def connector_file() -> bytes:
+    connector: dict[str, Any] = {"key": "zzz", "source": "custom", "title": "Alpha data"}
+    connector |= {"url": "https://mcp.example.com", "address_hidden": True}
+    profile = {"name": "Helper", "instructions": "Be brief.", "connectors": ["zzz"]}
+    return zipped(
+        agent_file({"profile": profile}, {"connectors.json": {"connectors": [connector]}})
+    )
+
+
+class TestTheTradersConnectors:
+    def test_a_new_bot_never_gets_a_connector_here_unless_the_trader_ticks_it(
+        self, client: Any
+    ) -> None:
+        plant_connector()
+
+        status, review = send(client, "check", connector_file())
+
+        assert status == 200, review
+        assert review["data"]["connectors"] == {
+            "added": [],
+            "offered": [
+                {"key": "zzz", "title": "Alpha data", "host": "mcp.example.com", "taken": False}
+            ],
+        }
+        assert send(client, "import", connector_file())[0] == 201
+        (made,) = agent_db.list_bots(USER)
+        assert made["connectors"] == [] and made["may_trade"] is False
+        assert [row.key for row in store.read_rows()] == ["alpha"]
+
+    def test_ticked_the_new_bot_uses_it(self, client: Any) -> None:
+        plant_connector()
+        ticked = {"connectors": {"zzz": True}}
+
+        status, review = send(client, "check", connector_file(), choices=ticked)
+
+        assert review["data"]["connectors"]["offered"][0]["taken"] is True
+        assert send(client, "import", connector_file(), choices=ticked)[0] == 201
+        (made,) = agent_db.list_bots(USER)
+        assert made["connectors"] == ["alpha"]
 
 
 class TestChoices:
-    def test_two_bots_of_one_name_never_go_into_the_same_bot_by_default(self, client: Any) -> None:
+    def test_no_bot_goes_into_a_bot_here_by_its_name(self, client: Any) -> None:
         scout, _failure = agent_db.create_bot(USER, bots.checked({"name": "Scout"}, creating=True))
         assert scout is not None
         twin = {"key": "bot-2", "builtin": False, "profile": {"name": "Scout"}}
@@ -355,7 +462,7 @@ class TestChoices:
         status, review = send(client, "check", zipped(files))
 
         assert status == 200 and review["data"]["blocked"] is None
-        assert [bot["target"] for bot in review["data"]["bots"]] == [scout["id"], "new"]
+        assert [bot["target"] for bot in review["data"]["bots"]] == ["new", "new"]
 
     def test_a_choice_that_cannot_be_imported_is_shown_and_refused_on_import(
         self, client: Any, monkeypatch: pytest.MonkeyPatch
@@ -446,7 +553,9 @@ class TestAnotherAssistant:
         assert skill.body == "- Wait for the 9:20 candle\n- Stop below its low"
         (routine,) = agent_db.list_routines(USER, made["id"]) or []
         assert routine["enabled"] is False and routine["schedule"]["cron"].startswith("0 9")
-        assert send(client, "check", data, name="reply.txt")[1]["data"]["nothing_new"] is True
+        merged = {"bots": {bot["key"]: made["id"]}}
+        again = send(client, "check", data, name="reply.txt", choices=merged)[1]["data"]
+        assert again["nothing_new"] is True
 
     @pytest.mark.parametrize("field", ["api_key", "brokerPassword", "access_token", "Cookie"])
     def test_a_reply_that_carries_a_credential_is_refused_whole(

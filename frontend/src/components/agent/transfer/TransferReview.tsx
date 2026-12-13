@@ -52,6 +52,15 @@ export function TransferReviewView({ review, choices, onChoices }: TransferRevie
     onChoices({ ...choices, bots: { ...(choices.bots ?? {}), [key]: target } })
   const take = (key: string, taken: boolean) =>
     onChoices({ ...choices, take: { ...(choices.take ?? {}), [key]: taken } })
+  const takeNote = (key: string, line: string, taken: boolean) => {
+    const ticked = (choices.notes?.[key] ?? []).filter((item) => item !== line)
+    onChoices({
+      ...choices,
+      notes: { ...(choices.notes ?? {}), [key]: taken ? [...ticked, line] : ticked },
+    })
+  }
+  const useConnector = (key: string, taken: boolean) =>
+    onChoices({ ...choices, connectors: { ...(choices.connectors ?? {}), [key]: taken } })
 
   return (
     <div className="space-y-4 text-sm">
@@ -61,7 +70,8 @@ export function TransferReviewView({ review, choices, onChoices }: TransferRevie
         </p>
         {review.imported_before ? (
           <p className="text-xs text-muted-foreground">
-            You imported this file before. What is already here is skipped.
+            You imported this file before. Each bot still comes in as a new bot unless you choose
+            the bot it went into, where only what is new is added.
           </p>
         ) : null}
         {review.nothing_new ? (
@@ -78,11 +88,12 @@ export function TransferReviewView({ review, choices, onChoices }: TransferRevie
           onTarget={(target) => choose(bot.key, target)}
           taken={choices.take?.[bot.key] === true}
           onTake={(taken) => take(bot.key, taken)}
+          onTakeNote={(line, taken) => takeNote(bot.key, line, taken)}
         />
       ))}
 
       <PackReview review={review} />
-      <ConnectorReview review={review} />
+      <ConnectorReview review={review} onUse={useConnector} />
       <SettingsReview review={review} choices={choices} onChoices={onChoices} />
 
       {review.notes.length > 0 ? (
@@ -110,12 +121,15 @@ function BotReview({
   onTarget,
   taken,
   onTake,
+  onTakeNote,
 }: {
   bot: TransferBotReview
   onTarget: (target: TransferTarget) => void
   taken: boolean
   onTake: (taken: boolean) => void
+  onTakeNote: (line: string, taken: boolean) => void
 }) {
+  const earlier = bot.targets.find((option) => bot.earlier !== null && option.value === bot.earlier)
   const selectId = useId()
   const lines = COUNT_ORDER.map((kind) => countLine(kind, bot.counts[kind])).filter(
     (line): line is string => line !== null
@@ -161,6 +175,9 @@ function BotReview({
           </SelectContent>
         </Select>
       </div>
+      {earlier && bot.target !== bot.earlier ? (
+        <p className="text-xs text-muted-foreground">Last time it went into {earlier.label}.</p>
+      ) : null}
       {lines.length > 0 ? (
         <ul className="space-y-0.5 text-xs">
           {lines.map((line) => (
@@ -176,6 +193,7 @@ function BotReview({
       {bot.target !== 'new' && bot.offers.length > 0 ? (
         <TakeOffer bot={bot} taken={taken} onTake={onTake} />
       ) : null}
+      {bot.note_offers.length > 0 ? <NoteOffers bot={bot} onTakeNote={onTakeNote} /> : null}
       {bot.renamed.map((rename) => (
         <p key={`${rename.what}-${rename.from}`} className="text-xs">
           The {rename.what} {rename.from} is already taken here, so it comes in as {rename.to}.
@@ -243,6 +261,38 @@ function TakeOffer({
   )
 }
 
+function NoteOffers({
+  bot,
+  onTakeNote,
+}: {
+  bot: TransferBotReview
+  onTakeNote: (line: string, taken: boolean) => void
+}) {
+  const groupId = useId()
+  const takes = new Set(bot.note_takes)
+  return (
+    <fieldset className="space-y-1.5 text-xs">
+      <legend className="text-muted-foreground">
+        The file's notes go to {bot.target_name}'s memory archive. Tick one to add it to its notes,
+        which it reads in every chat.
+      </legend>
+      {bot.note_offers.map((line, index) => (
+        <div key={line} className="flex items-start gap-2.5">
+          <Checkbox
+            id={`${groupId}-${index}`}
+            checked={takes.has(line)}
+            onCheckedChange={(checked) => onTakeNote(line, checked === true)}
+            className="mt-0.5"
+          />
+          <label htmlFor={`${groupId}-${index}`} className="whitespace-pre-wrap break-words">
+            {line}
+          </label>
+        </div>
+      ))}
+    </fieldset>
+  )
+}
+
 function PackReview({ review }: { review: TransferReview }) {
   const { added, skipped, renamed } = review.packs
   if (added.length + skipped.length === 0) return null
@@ -266,9 +316,16 @@ function PackReview({ review }: { review: TransferReview }) {
   )
 }
 
-function ConnectorReview({ review }: { review: TransferReview }) {
-  const { added, skipped } = review.connectors
-  if (added.length + skipped.length === 0) return null
+function ConnectorReview({
+  review,
+  onUse,
+}: {
+  review: TransferReview
+  onUse: (key: string, taken: boolean) => void
+}) {
+  const groupId = useId()
+  const { added, offered } = review.connectors
+  if (added.length + offered.length === 0) return null
   return (
     <section aria-label="Connectors" className="space-y-1 text-xs">
       <h3 className="font-medium">Connectors</h3>
@@ -278,9 +335,23 @@ function ConnectorReview({ review }: { review: TransferReview }) {
           without its key, switched off, and needs a test before the agent uses it.
         </p>
       ) : null}
-      {skipped.length > 0 ? (
-        <p className="text-muted-foreground">Already here: {skipped.join(', ')}.</p>
-      ) : null}
+      {offered.map((offer, index) => (
+        <div key={offer.key} className="flex items-start gap-2.5">
+          <Checkbox
+            id={`${groupId}-${index}`}
+            checked={offer.taken}
+            onCheckedChange={(checked) => onUse(offer.key, checked === true)}
+            className="mt-0.5"
+          />
+          <label htmlFor={`${groupId}-${index}`} className="leading-5">
+            Use your connector {offer.title}
+            {offer.host ? ` (${offer.host})` : ''}
+            <span className="block text-muted-foreground">
+              The new bots of this file get it, with its address and key, only if you tick it.
+            </span>
+          </label>
+        </div>
+      ))}
     </section>
   )
 }

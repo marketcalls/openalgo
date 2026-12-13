@@ -26,6 +26,7 @@ unintended order caused by one.
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from contextlib import contextmanager
@@ -104,13 +105,38 @@ _SAFE_KEY_NAMES: frozenset[str] = frozenset(
 )
 
 # Value shapes that are secrets whatever the argument is called: a provider key,
-# a bearer token, or a long pure-hex string, which is what every generated key in
-# this project looks like (`secrets.token_hex(32)`).
+# a bearer token, a long pure-hex string, which is what every generated key in
+# this project looks like (`secrets.token_hex(32)`), and the published prefixes
+# of the common services' keys: a JWT, GitHub (`ghp_` and kin, `github_pat_`),
+# AWS (`AKIA`, `ASIA`), Slack (`xox?-`), Google (`AIza`), GitLab (`glpat-`).
 _SECRET_VALUE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}"),
     re.compile(r"\bBearer\s+[A-Za-z0-9._\-]{16,}", re.IGNORECASE),
     re.compile(r"^[0-9a-f]{32,}$", re.IGNORECASE),
+    re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"),
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"),
+    re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
+    re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}"),
+    re.compile(r"\bAIza[0-9A-Za-z_-]{35}"),
+    re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}"),
 )
+# A password in an address, ``scheme://user:password@host``: the password goes.
+_ADDRESS_PASSWORD = re.compile(r"(://[^/\s:@]+:)[^/\s@]+@")
+# ``name=value`` or ``"name": "value"`` where the name says it holds a secret. A
+# name that is not a secret's, such as an instrument token, keeps a value of all
+# digits or all letters, which a symbol or an instrument's number is and a key
+# seldom is.
+_NAMED_SECRET = re.compile(
+    r"(?i)\b([A-Za-z0-9_.-]*(?:api[_-]?key|access[_-]?key|secret|token|password|passwd"
+    r"|passphrase)[A-Za-z0-9_.-]*)([\"']?\s*[=:]\s*[\"']?)([^\s\"'&,;]{6,})"
+)
+# A run of 32 or more base64 or base64url characters that mixes upper case, lower
+# case and several digits with high entropy, as a random key does and a word, a
+# name or a path does not.
+_LONG_RUN = re.compile(r"[A-Za-z0-9+_-]{32,}={0,2}")
+_RANDOM_BITS_PER_CHAR = 4.2
+_RANDOM_DIGITS = 3
 
 # Bounds. An audit row is a record, not a transcript: a tool that was handed a
 # 200KB payload must not put 200KB into the database on every call.
@@ -134,11 +160,39 @@ def is_secret_key(key: str) -> bool:
     return any(marker in lowered for marker in _SECRET_KEY_MARKERS)
 
 
+def _bits_per_char(text: str) -> float:
+    counts: dict[str, int] = {}
+    for char in text:
+        counts[char] = counts.get(char, 0) + 1
+    size = len(text)
+    return -sum(count / size * math.log2(count / size) for count in counts.values())
+
+
+def _random_run(match: re.Match[str]) -> str:
+    run = match.group(0)
+    mixed = (
+        any(char.isupper() for char in run)
+        and any(char.islower() for char in run)
+        and sum(char.isdigit() for char in run) >= _RANDOM_DIGITS
+    )
+    return REDACTED if mixed and _bits_per_char(run) >= _RANDOM_BITS_PER_CHAR else run
+
+
+def _named_secret(match: re.Match[str]) -> str:
+    name, joint, value = match.groups()
+    mixed = any(char.isalpha() for char in value) and any(char.isdigit() for char in value)
+    if name.lower() in _SAFE_KEY_NAMES and not mixed:
+        return match.group(0)
+    return f"{name}{joint}{REDACTED}"
+
+
 def redact_secrets(value: str) -> str:
     """``value`` with every secret-shaped substring replaced, at its full length."""
     for pattern in _SECRET_VALUE_PATTERNS:
         value = pattern.sub(REDACTED, value)
-    return value
+    value = _ADDRESS_PASSWORD.sub(lambda found: f"{found.group(1)}{REDACTED}@", value)
+    value = _NAMED_SECRET.sub(_named_secret, value)
+    return _LONG_RUN.sub(_random_run, value)
 
 
 def _redact_text(value: str) -> str:

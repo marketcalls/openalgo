@@ -8,6 +8,7 @@ and every field already passed the rule the same thing made here keeps.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -48,6 +49,28 @@ def masked(text: str) -> str:
     return agent_vault.mask(memory.mask(text))
 
 
+#: What stands for a host label that reads as a token.
+HIDDEN_LABEL = "hidden"
+TOKEN_LABEL_CHARS = 8
+TOKEN_LABEL_DIGITS = 3
+LONG_LABEL_CHARS = 16
+#: Services that give each tunnel a made-up name under their own domain.
+TUNNEL_DOMAINS = frozenset(
+    {
+        "trycloudflare.com",
+        "ngrok.io",
+        "ngrok-free.app",
+        "ngrok.app",
+        "loca.lt",
+        "serveo.net",
+        "localhost.run",
+        "lhr.life",
+        "pinggy.link",
+    }
+)
+_UUID_LABEL = re.compile(r"[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}", re.I)
+
+
 @dataclass(frozen=True)
 class Address:
     """An address as a file holds it.
@@ -61,12 +84,40 @@ class Address:
     hidden: bool
 
 
+def _token_label(label: str) -> bool:
+    """Whether a host's label reads as a token: a UUID, a run of letters mixed with several
+    digits, or a value the export masks anywhere."""
+    if _UUID_LABEL.fullmatch(label):
+        return True
+    letters = sum(char.isalpha() for char in label)
+    digits = sum(char.isdigit() for char in label)
+    if len(label) >= TOKEN_LABEL_CHARS and letters and digits >= TOKEN_LABEL_DIGITS:
+        return True
+    if len(label) >= LONG_LABEL_CHARS and letters and digits:
+        return True
+    return masked(label) != label
+
+
+def _host_kept(host: str) -> tuple[str, bool]:
+    """``host`` with every label before its registrable domain that reads as a token, and
+    every one a tunnel service names, replaced by :data:`HIDDEN_LABEL`; and whether one was."""
+    labels = host.split(".")
+    if len(labels) <= 2 or all(label.isdigit() for label in labels):
+        return host, False
+    domain = ".".join(labels[-2:]).lower()
+    tunnel = domain in TUNNEL_DOMAINS
+    kept = [HIDDEN_LABEL if tunnel or _token_label(label) else label for label in labels[:-2]]
+    return ".".join([*kept, *labels[-2:]]), kept != labels[:-2]
+
+
 def portable_address(url: str) -> Address:
-    """``url`` as a file holds it: its scheme, host and port, nothing after them.
+    """``url`` as a file holds it: its scheme, host and port, nothing after them, and no label
+    of its host that reads as a token.
 
     Security invariant: any part of an address after its host may be the
     credential (a token in its query, a key as a segment of its path, however
-    encoded), and nothing tells which, so none of it leaves.
+    encoded), and nothing tells which, so none of it leaves; nor does a host
+    label made for one address (a UUID, a random run, a tunnel's name).
     """
     text = url.strip()
     try:
@@ -78,12 +129,14 @@ def portable_address(url: str) -> Address:
     if not parts.scheme or not host:
         return Address("", bool(text))
     if ":" in host:
-        host = f"[{host}]"
+        host, renamed = f"[{host}]", False
+    else:
+        host, renamed = _host_kept(host)
     kept = f"{parts.scheme}://{host}:{port}" if port else f"{parts.scheme}://{host}"
     if masked(kept) != kept:
         return Address("", True)
     rest = parts.username or parts.password or parts.query or parts.fragment
-    return Address(kept, bool(rest or parts.path.strip("/")))
+    return Address(kept, bool(renamed or rest or parts.path.strip("/")))
 
 
 @dataclass(frozen=True)

@@ -4,21 +4,28 @@ The review shows a :class:`Plan`; the import works out the same plan again in it
 own transaction and writes it, so what the trader read is what is stored, or,
 when the agent changed in between, nothing is.
 
-Merge rules: a bot merged into one here keeps its own name, look, tools, model
-and switches, and gains only what it lacks. Something already here (the same
-fact, skill, routine, watch, call or chat) is skipped, so a file imported twice
-adds nothing the second time. A skill whose name is taken by a different skill
-comes in under a new name. A fact the trader told a bot to forget never comes
-back.
+Security invariant: nothing from a file reaches a bot here (its prompt, tools,
+connectors or switches) unless the trader saw that exact item on the review and
+ticked it. Every bot of a file goes into a new bot, which never trades, unless
+the trader chose a bot here for it.
+
+Merge rules: a bot merged into one here keeps its own name, look, tools, model,
+connectors and switches. Its notes gain only the file's entries the trader
+ticked; the others go to its memory archive, which no turn reads unasked.
+Something already here (the same fact, skill, routine, watch, call or chat) is
+skipped, so a file merged twice into the same bot adds nothing the second time.
+A skill whose name is taken by a different skill comes in under a new name. A
+fact the trader told a bot to forget never comes back.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 from database import agent_db, agent_transfer_db
 from services.agent import bots, learned_skills, memory
@@ -55,6 +62,12 @@ class BotPlan:
         offered: The file's job and instructions a merge may write, each different from the
             bot's here; the review shows them word for word.
         fill: What the merge writes: ``offered`` when the trader ticked it, else nothing.
+        notes: The entries written to the bot's notes, which every turn reads: all of the
+            file's for a new bot, only those the trader ticked for a bot here.
+        offered_notes: For a bot here, each of the file's entries it does not hold yet, as it
+            would be written; the review shows each one, and an unticked one goes to the
+            archive.
+        archive: The entries written to the bot's memory archive, which no turn reads unasked.
         skills: Each learned skill under the name it takes here, with its name in the file.
         skipped: How many of each kind were already here, by kind.
         renamed: ``{"what", "from", "to"}`` for each thing that took a new name.
@@ -67,6 +80,7 @@ class BotPlan:
     offered: dict[str, Any] = field(default_factory=dict)
     fill: dict[str, Any] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
+    offered_notes: list[str] = field(default_factory=list)
     archive: list[str] = field(default_factory=list)
     skills: list[tuple[package.LearnedSkill, str]] = field(default_factory=list)
     routines: list[package.Routine] = field(default_factory=list)
@@ -90,12 +104,42 @@ class BotPlan:
         self.skipped[what] = self.skipped.get(what, 0) + count
 
 
+@dataclass(frozen=True)
+class Ticked:
+    """What the trader ticked for one bot of the file that merges into a bot here.
+
+    Attributes:
+        take: The file's job and instructions, as the review showed them.
+        notes: The file's notes for its notes, each by the text the review showed.
+    """
+
+    take: bool = False
+    notes: Collection[str] = ()
+
+
+NOTHING_TICKED = Ticked()
+
+
+@dataclass(frozen=True)
+class ConnectorOffer:
+    """One of the trader's connectors that a file's connector is, offered unticked."""
+
+    key: str
+    here: str
+    title: str
+    host: str
+    taken: bool
+
+
 @dataclass
 class Plan:
     """A whole import.
 
     Attributes:
-        connector_keys: Each connector key in the file, as the key it has here.
+        connector_keys: Each connector key in the file, as the key it has here: a connector
+            the import adds, or one of the trader's that the trader ticked.
+        connector_offers: Each of the trader's connectors a file's connector is, which a new
+            bot of the file gets only when ticked.
         settings: The file's settings that differ from these, offered or not.
         apply_settings: Whether the offered ones are applied.
         earlier: The id of the earlier import of this same file, if any.
@@ -109,8 +153,8 @@ class Plan:
     packs_skipped: list[str] = field(default_factory=list)
     packs_renamed: list[dict[str, str]] = field(default_factory=list)
     connectors: list[Connector] = field(default_factory=list)
-    connectors_skipped: list[str] = field(default_factory=list)
     connector_keys: dict[str, str] = field(default_factory=dict)
+    connector_offers: list[ConnectorOffer] = field(default_factory=list)
     settings: list[settings_policy.SettingChoice] = field(default_factory=list)
     apply_settings: bool = False
     earlier: int | None = None
@@ -140,24 +184,14 @@ def _bot_named(here: Here, bot_id: int) -> dict[str, Any] | None:
     return next((row for row in here.bots if row["id"] == bot_id), None)
 
 
-def default_target(bot: package.Bot, here: Here) -> Target:
-    """Where a bot goes unless the trader says otherwise: the bot an earlier import of this file
-    went into; else, for a bot that is not the file's built-in bot, one of the same name; else
-    a new bot, which never trades.
-
-    Security invariant: a file's built-in bot, and a bot named like the built-in bot here,
-    never go into the built-in bot by default, since that bot may place orders.
-    """
+def earlier_target(bot: package.Bot, here: Here) -> Target | None:
+    """The bot an earlier import of this same file put ``bot`` into, if it is still here."""
     earlier = here.earlier_bots.get(bot.key)
     if earlier == memory.BUILTIN_BOT:
         return BUILTIN
     if earlier is not None and _bot_named(here, earlier) is not None:
         return earlier
-    if bot.builtin:
-        return NEW
-    wanted = bot.name.casefold().strip()
-    same = [row["id"] for row in here.bots if str(row["name"]).casefold().strip() == wanted]
-    return same[0] if same else NEW
+    return None
 
 
 def _chosen(raw: Any, here: Here) -> Target:
@@ -176,20 +210,14 @@ class Targets:
     blocked: str | None
 
 
-def _defaults(pkg: package.Package, chosen: Mapping[str, Target], here: Here) -> dict[str, Target]:
-    """The default target of each bot the trader left to it, never one another bot takes."""
-    taken = {target for target in chosen.values() if target != NEW}
-    found: dict[str, Target] = {}
-    for bot in sorted(pkg.bots, key=lambda bot: not bot.builtin):
-        if bot.key in chosen:
-            continue
-        target = default_target(bot, here)
-        if target in taken:
-            target = NEW
-        if target != NEW:
-            taken.add(target)
-        found[bot.key] = target
-    return found
+def _defaults(pkg: package.Package, chosen: Mapping[str, Target]) -> dict[str, Target]:
+    """Each bot the trader left to the default: a new bot, which never trades.
+
+    Security invariant: no bot of a file goes into a bot here unless the trader chose it, by
+    name, an earlier import or anything else, since a bot here may place orders and reads its
+    notes every turn.
+    """
+    return {bot.key: NEW for bot in pkg.bots if bot.key not in chosen}
 
 
 def _blocked(found: Mapping[str, Target], here: Here) -> str | None:
@@ -216,7 +244,7 @@ def targets(pkg: package.Package, choices: Mapping[str, Any], here: Here) -> Tar
         for bot in pkg.bots
         if choices.get(bot.key) is not None
     }
-    found = {**chosen, **_defaults(pkg, chosen, here)}
+    found = {**chosen, **_defaults(pkg, chosen)}
     ordered = {bot.key: found[bot.key] for bot in pkg.bots}
     return Targets(ordered, _blocked(ordered, here))
 
@@ -272,18 +300,36 @@ def _profile_lines(plan: BotPlan, today: date) -> list[str]:
     return lines
 
 
-def _memory(plan: BotPlan, state: agent_db.MemoryState, today: date, where: str) -> None:
-    """The file's notes and archive, each line marked as imported from ``where``."""
+def _memory(
+    plan: BotPlan,
+    state: agent_db.MemoryState,
+    today: date,
+    where: str,
+    ticked: Collection[str] = (),
+) -> None:
+    """The file's notes and archive, each line marked as imported from ``where``.
+
+    A new bot's notes are the file's. For a bot here, each new note is offered, and only a
+    ``ticked`` one, by the text the review showed, goes into its notes; the rest go to its
+    archive.
+    """
     phrases = memory.forgotten(state)
     lines = [line for line in (state.notes + "\n" + state.archive).splitlines() if line.strip()]
     known = [memory.fact_of(line) for line in lines]
+    unticked: list[str] = []
     for line in plan.source.notes:
         fact = memory.fact_of(line)
         if memory.names_forgotten(line, phrases) or any(memory.same_fact(fact, k) for k in known):
             plan.skip("facts")
             continue
         known.append(fact)
-        plan.notes.append(memory.imported_line(line, where, today))
+        entry = memory.imported_line(line, where, today)
+        if plan.target == NEW:
+            plan.notes.append(entry)
+            continue
+        plan.offered_notes.append(entry)
+        (plan.notes if entry in ticked else unticked).append(entry)
+    plan.archive += unticked
     archived = [memory.imported_line(line, where, today) for line in plan.source.archive]
     for line in [*archived, *_profile_lines(plan, today)]:
         fact = memory.fact_of(line)
@@ -400,10 +446,10 @@ def bot_plan(
     connector_keys: Mapping[str, str],
     *,
     where: str,
-    take: bool = False,
+    ticked: Ticked = NOTHING_TICKED,
 ) -> BotPlan:
-    """What ``bot`` of the file ``where`` brings to ``target``; ``take`` when the trader ticked
-    the file's job and instructions for the bot it merges into.
+    """What ``bot`` of the file ``where`` brings to ``target``, with what the trader ticked
+    for the bot it merges into.
 
     Raises:
         SQLAlchemyError: The agent's store could not be read.
@@ -425,7 +471,7 @@ def bot_plan(
         BUILTIN if target == BUILTIN else int(target),
         str(row["name"]),
         offered=offered,
-        fill=dict(offered) if take else {},
+        fill=dict(offered) if ticked.take else {},
     )
     state = agent_db.read_memory(here.user_id, plan.bot_key)
     stored_skills = agent_db.list_learned_skills(here.user_id, plan.bot_key)
@@ -435,7 +481,7 @@ def bot_plan(
         raise FileRefused("The agent's store could not be read. Try again.")
     assert state is not None and stored_skills is not None
     assert stored_routines is not None and stored_watches is not None
-    _memory(plan, state, here.today, where)
+    _memory(plan, state, here.today, where, ticked.notes)
     _skills(plan, stored_skills)
     _routines(plan, stored_routines)
     _watches(plan, stored_watches)
@@ -483,19 +529,38 @@ def _known(connector: Connector, places: Mapping[str, list[tuple[str, str]]]) ->
     return here[0][0] if here and not connector.address_hidden else None
 
 
-def _connectors(plan: Plan, rows: Sequence[store.ConnectorRow]) -> None:
+def _host(url: str) -> str:
+    return urlsplit(url).hostname or ""
+
+
+def _offer(plan: Plan, connector: Connector, row: store.ConnectorRow, ticked: bool) -> None:
+    """Offer the trader's own connector ``row`` for the file's ``connector``.
+
+    Security invariant: a connector here holds the trader's address and key, so no bot of a
+    file gets one unless the trader ticked it on the review, which names it and its host.
+    """
+    plan.connector_offers.append(
+        ConnectorOffer(connector.key, row.key, row.title or row.key, _host(row.url), ticked)
+    )
+    if ticked:
+        plan.connector_keys[connector.key] = row.key
+
+
+def _connectors(
+    plan: Plan, rows: Sequence[store.ConnectorRow], ticked: Collection[str] = ()
+) -> None:
     places: dict[str, list[tuple[str, str]]] = {}
     for row in rows:
         if row.source == registry.SOURCE_CUSTOM:
             places.setdefault(_normal_url(row.url), []).append(
                 (row.key, row.title.casefold().strip())
             )
-    keys = {row.key for row in rows}
+    by_key = {row.key: row for row in rows}
     room = store.MAX_CUSTOM - sum(len(found) for found in places.values())
     for connector in plan.package.connectors:
         if connector.source != registry.SOURCE_CUSTOM:
-            if connector.key in keys:
-                plan.connector_keys[connector.key] = connector.key
+            if connector.key in by_key:
+                _offer(plan, connector, by_key[connector.key], connector.key in ticked)
             else:
                 plan.said.append(
                     f"The connector {connector.title or connector.key} comes with a module "
@@ -504,8 +569,7 @@ def _connectors(plan: Plan, rows: Sequence[store.ConnectorRow]) -> None:
             continue
         known = _known(connector, places)
         if known is not None:
-            plan.connector_keys[connector.key] = known
-            plan.connectors_skipped.append(connector.title or connector.key)
+            _offer(plan, connector, by_key[known], connector.key in ticked)
             continue
         if not _usable_url(connector.url) or room <= 0:
             plan.said.append(
@@ -551,6 +615,25 @@ def here_now(user_id: str, sha256: str, today: date, now: datetime) -> Here:
     )
 
 
+def _ticked_notes(raw: Any) -> dict[str, frozenset[str]]:
+    """The file's notes the trader ticked, by bot key, as the review showed them."""
+    raw = raw or {}
+    if not isinstance(raw, dict) or any(
+        not isinstance(lines, list) or any(not isinstance(line, str) for line in lines)
+        for lines in raw.values()
+    ):
+        raise ChoiceRefused("notes is a list of the ticked lines for each bot of the file.")
+    return {str(key): frozenset(lines) for key, lines in raw.items()}
+
+
+def _ticked_connectors(raw: Any) -> frozenset[str]:
+    """The file's connectors for which the trader ticked one of theirs."""
+    raw = raw or {}
+    if not isinstance(raw, dict) or any(not isinstance(v, bool) for v in raw.values()):
+        raise ChoiceRefused("connectors is true or false for each connector of the file.")
+    return frozenset(str(key) for key, taken in raw.items() if taken)
+
+
 def planned(pkg: package.Package, choices: Mapping[str, Any], here: Here) -> Plan:
     """The whole import of ``pkg`` with the trader's ``choices``.
 
@@ -568,9 +651,10 @@ def planned(pkg: package.Package, choices: Mapping[str, Any], here: Here) -> Pla
     apply_settings = choices.get("settings", False)
     if not isinstance(apply_settings, bool):
         raise ChoiceRefused("settings is true or false.")
+    notes = _ticked_notes(choices.get("notes"))
     plan = Plan(pkg, [], apply_settings=apply_settings, earlier=here.earlier)
     plan.said += list(pkg.left_out)
-    _connectors(plan, store.read_rows())
+    _connectors(plan, store.read_rows(), _ticked_connectors(choices.get("connectors")))
     stored_packs = agent_db.list_uploaded_skills(files=True)
     if stored_packs is None:
         raise FileRefused("The agent's store could not be read. Try again.")
@@ -584,7 +668,7 @@ def planned(pkg: package.Package, choices: Mapping[str, Any], here: Here) -> Pla
             here,
             plan.connector_keys,
             where=pkg.label,
-            take=take.get(bot.key) is True,
+            ticked=Ticked(take.get(bot.key) is True, notes.get(bot.key, ())),
         )
         for bot in pkg.bots
     ]
@@ -620,6 +704,9 @@ def _bot_view(bot: BotPlan, here: Here) -> dict[str, Any]:
         "targets": options,
         "offers": [name for name in TAKE_FIELDS if name in bot.offered],
         "fills": [name for name in TAKE_FIELDS if name in bot.fill],
+        "note_offers": bot.offered_notes,
+        "note_takes": [line for line in bot.offered_notes if line in bot.notes],
+        "earlier": earlier_target(bot.source, here),
         "switches": bot.source.switches,
         "counts": _counts(bot),
         "archive_lines": len(bot.archive),
@@ -666,7 +753,10 @@ def view(plan: Plan, here: Here) -> dict[str, Any]:
         },
         "connectors": {
             "added": [c.title or c.key for c in plan.connectors],
-            "skipped": plan.connectors_skipped,
+            "offered": [
+                {"key": offer.key, "title": offer.title, "host": offer.host, "taken": offer.taken}
+                for offer in plan.connector_offers
+            ],
         },
         "settings": [
             {

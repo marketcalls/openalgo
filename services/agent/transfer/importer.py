@@ -32,7 +32,7 @@ from database.agent_db import (
     AgUploadedSkill,
     AgWatch,
 )
-from services.agent import bot_history, memory
+from services.agent import bot_history, memory, turn_context
 from services.agent import events as agent_events
 from services.agent import settings as agent_settings
 from services.agent.mcp import registry, store
@@ -422,7 +422,9 @@ def _write(user_id: str, work: plan.Plan) -> Done:
     )
 
 
-def _announce(done: Done) -> None:
+def _announce(user_id: str, done: Done) -> None:
+    for entry in done.bots:
+        turn_context.release(user_id, memory.owner_bot(entry["bot_id"]))
     if done.settings:
         agent_db.forget_cached_settings(done.settings)
         agent_settings.invalidate_cache()
@@ -455,7 +457,7 @@ def run(user_id: str, work: plan.Plan) -> Done:
         session.rollback()
         logger.exception("Could not write an agent import for %s", user_id)
         raise ImportFailed(FAILED) from None
-    _announce(done)
+    _announce(user_id, done)
     return done
 
 

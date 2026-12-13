@@ -36,11 +36,14 @@ def bot_document(**bot: Any) -> dict:
     return {"format": bot_file.FORMAT, "version": 1, "bot": {"name": "Scout", **bot}}
 
 
-def post_file(client: Any, path: str, document: Any) -> tuple[int, Any]:
+def post_file(client: Any, path: str, document: Any, choices: Any = None) -> tuple[int, Any]:
     raw = document if isinstance(document, bytes) else json.dumps(document).encode()
+    query = {"file": "scout.openalgo-bot.json"}
+    if choices is not None:
+        query["choices"] = json.dumps(choices)
     response = client.post(
         f"{API}/{path}",
-        query_string={"file": "scout.openalgo-bot.json"},
+        query_string=query,
         data=raw,
         content_type="application/octet-stream",
     )
@@ -90,13 +93,18 @@ class TestImport:
         (noted,) = agent_db.memory_changes(USER, made["id"]) or []
         assert noted["actor"] == "person" and noted["summary"] == "Imported from Options desk"
 
-    def test_importing_it_again_adds_nothing(self, client: Any) -> None:
+    def test_imported_again_into_the_bot_it_made_it_adds_nothing(self, client: Any) -> None:
         assert post_file(client, "import", EARLIER_EXPORT)[0] == 201
+        (made,) = agent_db.list_bots(USER)
 
         status, review = post_file(client, "check", EARLIER_EXPORT)
+        (shown,) = review["data"]["bots"]
+        assert status == 200 and (shown["target"], shown["earlier"]) == ("new", made["id"])
+        merged = {"bots": {shown["key"]: made["id"]}}
+        status, review = post_file(client, "check", EARLIER_EXPORT, merged)
 
         assert status == 200 and review["data"]["nothing_new"] is True
-        assert post_file(client, "import", EARLIER_EXPORT)[0] == 201
+        assert post_file(client, "import", EARLIER_EXPORT, merged)[0] == 201
         assert len(agent_db.list_bots(USER)) == 1
 
     def test_fields_a_file_should_not_carry_are_dropped(self, client: Any) -> None:

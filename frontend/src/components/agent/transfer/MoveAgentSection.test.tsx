@@ -68,7 +68,7 @@ vi.mock('@/api/agentTransfer', async (importOriginal) => ({
         skipped: [],
         renamed: [{ what: 'uploaded skill', from: 'swing-scan', to: 'swing-scan-2' }],
       },
-      connectors: { added: ['Screener'], skipped: [] },
+      connectors: { added: ['Screener'], offered: [] },
       settings: [
         { key: 'max_order_value', value: '20000', here: '50000', offered: true, reason: '' },
         {

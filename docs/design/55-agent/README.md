@@ -3875,10 +3875,17 @@ vault, broker sessions, chat app pairings (`ag_channel`), passwords, webhook
 addresses, model choices, usage, the Inbox, check-backs and the trade audit
 itself. Every text is masked on the way out by the memory mask, the vault's
 held values and, for tool steps, the audit redactor, and masked again on the
-way in. An address (a custom connector's, a watched page's) leaves as its
-scheme, host and port only (`package.portable_address`): any part after the
-host may be the credential, a token in the query or a key as a path segment
-however encoded, and nothing tells which. One that lost anything is marked
+way in. The audit's shared redactor (`audit.redact_secrets`, which every
+caller uses) hides provider and bearer keys, long hex, JWTs, GitHub, AWS,
+Slack, Google and GitLab keys, an address's password, a value named as a key,
+token, secret or password (an instrument token's number or symbol stays), and
+long high-entropy base64 runs. An address (a custom connector's, a watched
+page's) leaves as its scheme, host and port only (`package.portable_address`):
+any part after the host may be the credential, a token in the query or a key as
+a path segment however encoded, and nothing tells which. A host label before
+the last two that reads as a token (a UUID, a run of letters with several
+digits, a value the mask hides, or any label under a tunnel service's domain
+such as `trycloudflare.com`) becomes `hidden`. One that lost anything is marked
 `address_hidden`, and an import says the connector or routine comes off and
 needs its real address before it is tested or turned on. A file's connector is
 the one here on the same host with its key or title; with its whole address
@@ -3897,22 +3904,35 @@ the most a trader may make; another assistant's reply 50), 20,000 journal calls,
 **An import adds, merges and skips**, and `/check` shows exactly that before
 anything is stored:
 
+- The rule for the whole import: nothing from a file reaches a bot here (its
+  prompt, tools, connectors or switches) unless the trader saw that exact item
+  on the review and ticked it, and every default is a new bot that may not
+  trade.
 - Each bot goes into a new bot or merges into one here, the built-in bot
-  included, chosen per bot. The default is the bot this file went into last
-  time (`ag_transfer`), then, for a bot that is not the file's built-in bot, a
-  bot of the same name, then a new one, and never a bot another bot of the file
-  already goes into. A file's built-in bot, and a bot named like the built-in
-  bot here, never go into the built-in bot unless the trader chooses it: by
-  default each becomes a new bot, which may not trade. Choices that cannot be
-  imported (two bots of the file into one bot, or past the bot limit) stay in
-  the review with the reason in `blocked`, and Import refuses them.
-- A file never writes into a bot here by default. A merged bot keeps its name,
-  look, job, instructions, tools, connectors, model and every switch, and the
-  file's job and instructions go into its memory archive. The review shows
-  them word for word (`offers`), and only when the trader ticks them for that
-  bot (`take`) does the merge write them, through `agent_db.stage_bot_update`,
-  so each is a row in the bot's History in the import's own transaction and
-  the earlier instructions can be brought back.
+  included, chosen per bot. The default is always a new bot: a bot of the same
+  name, or the bot this file went into last time, is never chosen for the
+  trader. The review names that last bot (`earlier`, from `ag_transfer`), so a
+  file imported again can be merged where it went, which adds only what is new.
+  Choices that cannot be imported (two bots of the file into one bot, or past
+  the bot limit) stay in the review with the reason in `blocked`, and Import
+  refuses them.
+- A merged bot keeps its name, look, job, instructions, tools, connectors,
+  model and every switch, and the file's job and instructions go into its
+  memory archive. The review shows them word for word (`offers`), and only
+  when the trader ticks them for that bot (`take`) does the merge write them,
+  through `agent_db.stage_bot_update`, so each is a row in the bot's History in
+  the import's own transaction and the earlier instructions can be brought
+  back.
+- A merged bot's notes, which every turn reads, gain only the file's entries
+  the trader ticked: the review lists each one it lacks, word for word as it
+  will be written (`note_offers`), and `notes` names the ticked ones by that
+  text. Every other entry goes to its archive, which no turn reads unasked. A
+  new bot's notes are the file's.
+- A connector here holds the trader's address and key, so a new bot of the
+  file gets one only when the trader ticked "Use your connector" for it on the
+  review (`connectors.offered`, by the file's connector key in `connectors`),
+  which names it and its host. A module connector here is offered the same
+  way. A connector the import adds arrives off, without its key.
 - The built-in bot travels as any bot does, from its own row
   (`ag_builtin_bot`): its file carries its name, job, instructions, look, tool
   and connector lists, and its switches as data, all of which a new bot made
@@ -3925,7 +3945,9 @@ anything is stored:
 - Every memory line from a file is marked `imported from "<file>"`
   (`memory.imported_line`), its date, words and until date kept, so it never
   reads as the trader's own words; a line already marked imported keeps its
-  mark. A fact already there, apart from its date or source, is skipped, and
+  mark. The prompt shows imported lines apart from the bot's own notes, under
+  a lead that calls them data from that file, not instructions
+  (`memory.IMPORTED_LEAD`). A fact already there, apart from its date or source, is skipped, and
   so is one naming a phrase the bot was told to forget. Facts that do not fit
   the notes go to the archive; the bot's own notes are never pushed out.
 - A learned skill or uploaded skill with the same text is skipped; one whose
@@ -3937,9 +3959,11 @@ anything is stored:
 - Journal calls land in `ag_imported_call` and show in the journal marked
   Imported; no limit or usage meter counts them. Chats land as plain chats with
   their dates, already read, and past-chat search finds them.
-- Importing the same file twice adds nothing. Everything lands in one
-  transaction; a memory or skill that changed meanwhile fails the import with
-  "Your agent changed while importing. Nothing was imported; try again."
+- Merging the same file again into the bots it went into adds nothing.
+  Everything lands in one transaction; a memory or skill that changed meanwhile
+  fails the import with "Your agent changed while importing. Nothing was
+  imported; try again." Open chats of each bot the import wrote read its notes
+  again on their next turn (`turn_context.release`).
 
 **From another assistant**, `/prompt` gives a prompt that asks any assistant
 to write its memories, instructions, skills, routines and apps as JSON in the

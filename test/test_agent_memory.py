@@ -18,6 +18,7 @@ from agno.exceptions import RetryAgentRun
 from database import agent_db
 from database.agent_db import MemoryState
 from services.agent import bots, builder, memory, prompts
+from services.agent.safety import audit
 from services.agent.tools import ToolContext, engine_keys
 from services.agent.tools.memory import MemoryToolkit
 
@@ -27,6 +28,56 @@ routes = bot_tests.routes
 USER = bot_tests.USER
 API = bot_tests.API
 TODAY = date(2026, 12, 7)
+
+
+#: One of each key shape the shared redaction hides, made up for these tests and
+#: put together here, so no whole key-shaped literal sits in the source.
+SECRET_SHAPES = {
+    "jwt": ".".join(
+        ["eyJ" + "hbGciOiJIUzI1NiJ9", "eyJ" + "zdWIiOiIxMjM0NTY3ODkwIn0", "dozjgN" * 4]
+    ),
+    "base64": "OTc4ZGM2YjEtNzQ4Ny00YzBk" + "LWE1YWYtNDM5ZjQwMDAx",
+    "github": "gh" + "p_" + "16C7e42F292c6912E7710c838347Ae178B4a",
+    "github_pat": "github" + "_pat_" + "11ABCDEFG0123456789_abcdefghijKLMNOP",
+    "aws": "AK" + "IA" + "IOSFODNN7EXAMPLE",
+    "slack": "xo" + "xb-" + "-".join(["1" * 12, "2" * 13, "AbCdEfGhIjKlMnOp"]),
+    "google": "AI" + "za" + "SyD-9tSrke72PouQMnMX-a7eZSW0jkFMBWY",
+    "gitlab": "gl" + "pat-" + "abcdefghij1234567890",
+}
+NAMED_SHAPES = {
+    "address password": ("https://trader:hunter2pass@broker.example.com/login", "hunter2pass"),
+    "apikey value": ("https://data.example.com/feed?apikey=qwertyuiop123456&s=1", "qwertyuiop"),
+    "password value": ("password: Hunter2Hunter2!", "Hunter2Hunter2"),
+    "secret in json": ('{"client_secret": "abcDEF123456"}', "abcDEF123456"),
+}
+KEPT = (
+    "instrument_token=256265",
+    "token: BANKNIFTY",
+    "max_tokens=4096",
+    "The NIFTY 50 rose 1.2% to 24310 today",
+    "reliance_industries_quarterly_results_2026_Q3",
+    "MyVeryLongClassNameForSomething1",
+    "C:/Users/trader/AppData/Local/OpenAlgo/agent_workspaces/bot-3",
+)
+
+
+@pytest.mark.parametrize("shape", sorted(SECRET_SHAPES))
+def test_every_common_key_shape_is_redacted(shape: str) -> None:
+    value = SECRET_SHAPES[shape]
+
+    assert value not in audit.redact_secrets(f"the key is {value} here")
+
+
+@pytest.mark.parametrize("shape", sorted(NAMED_SHAPES))
+def test_a_value_named_as_a_secret_is_redacted(shape: str) -> None:
+    text, value = NAMED_SHAPES[shape]
+
+    assert value not in audit.redact_secrets(text)
+
+
+@pytest.mark.parametrize("text", KEPT)
+def test_ordinary_text_is_kept(text: str) -> None:
+    assert audit.redact_secrets(text) == text
 
 
 def apply(state: MemoryState, action: str, **values: Any) -> memory.Written:

@@ -89,6 +89,14 @@ export interface TransferChoices {
    * the bot's own and puts the file's in its memory archive.
    */
   take?: Record<string, boolean>
+  /**
+   * By the bot's key in the file: the file's notes, each as the review shows it
+   * in `note_offers`, to write into the notes of the bot it merges into. The
+   * others go to that bot's memory archive.
+   */
+  notes?: Record<string, string[]>
+  /** By the connector's key in the file: give the new bots the trader's own connector. */
+  connectors?: Record<string, boolean>
   /** Apply the file's settings that keep the agent as safe or safer. */
   settings?: boolean
 }
@@ -135,12 +143,27 @@ export interface TransferBotReview {
   offers: TransferTakeField[]
   /** What the merge writes: `offers` once the trader ticks them, else none. */
   fills: TransferTakeField[]
+  /** For a merge, each of the file's notes the bot lacks, as it would be written. */
+  note_offers: string[]
+  /** The ones of `note_offers` ticked for its notes; the rest go to its archive. */
+  note_takes: string[]
+  /** The bot an earlier import of this same file put it into, if still here. */
+  earlier: TransferTarget | null
   /** The file's switches, shown as data; an import never applies them. */
   switches: Record<string, unknown>
   counts: Record<TransferCountKind, TransferCount>
   archive_lines: number
   renamed: TransferRename[]
   notes: string[]
+}
+
+/** One of the trader's connectors a file's connector is; a new bot gets it only when ticked. */
+export interface TransferConnectorOffer {
+  /** The connector's key in the file. */
+  key: string
+  title: string
+  host: string
+  taken: boolean
 }
 
 export interface TransferSettingReview {
@@ -160,7 +183,7 @@ export interface TransferReview {
   imported_before: boolean
   bots: TransferBotReview[]
   packs: { added: string[]; skipped: string[]; renamed: TransferRename[] }
-  connectors: { added: string[]; skipped: string[] }
+  connectors: { added: string[]; offered: TransferConnectorOffer[] }
   settings: TransferSettingReview[]
   notes: string[]
   nothing_new: boolean
