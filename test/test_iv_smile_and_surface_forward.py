@@ -80,7 +80,7 @@ NIFTY_SPOT = 24000.0
 NEAR = Expiry("NIFTY", "30DEC26", forward=24060.0, years=7 / 365, volatility=0.15)
 FAR = Expiry("NIFTY", "23DEC27", forward=25320.0, years=1.0, volatility=0.15)
 
-MCX_NOW = datetime(2026, 12, 9, 23, 30, tzinfo=IST)
+MCX_NOW = datetime(2026, 12, 9, 23, 55, tzinfo=IST)
 CRUDE_STRIKES = tuple(float(strike) for strike in range(9000, 10050, 50))
 CRUDE = Expiry("CRUDEOIL", "16DEC26", forward=9460.0, years=7 / 365, volatility=0.35)
 CRUDE_NEAR_FUTURE = 9522.0
