@@ -2514,10 +2514,16 @@ def _engine_listing(settings: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]
         for row in data["engines"]
     ]
     run_as = {"user": ctx.run_as, "home": ctx.home} if ctx.run_as else None
+    docker = (
+        {"container": ctx.container, "volume": engine_discovery.DOCKER_HOME_VOLUME}
+        if ctx.container
+        else None
+    )
     return {
         "engines": engines,
         "refreshing": bool(data["refreshing"]),
         "run_as": run_as,
+        "docker": docker,
         "command_shell": ctx.shell,
     }
 

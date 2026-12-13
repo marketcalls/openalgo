@@ -19,6 +19,7 @@ from services.agent.engines.spec import (
     SignIn,
     StatusCheck,
     npm,
+    script,
 )
 from services.agent.engines.status import parse_codex_login_status
 
@@ -76,6 +77,7 @@ SPEC = EngineSpec(
     install=Install(
         steps={"posix": npm("@openai/codex"), "win32": npm("@openai/codex")},
         docs_url="https://github.com/openai/codex",
+        native=script("https://chatgpt.com/codex/install.sh", "sh"),
     ),
     sign_in=SignIn(
         kind="device",

@@ -384,8 +384,11 @@ def test_grok_build_is_unavailable_on_windows(client, monkeypatch, engines):
     assert login_calls(engines.home, "grok") == []
 
 
-def test_docker_has_no_engines_and_starts_nothing(client, monkeypatch, engines):
+def test_inside_docker_the_listing_says_where_commands_run_and_codex_signs_in(
+    client, monkeypatch, engines
+):
     monkeypatch.setattr(discovery, "in_docker", lambda: True)
+    set_knobs(engines.home, "codex", status="out", login="approve")
 
     listing = checked(client)
     put_status, put_body = ask(
@@ -393,13 +396,20 @@ def test_docker_has_no_engines_and_starts_nothing(client, monkeypatch, engines):
     )
     sign_in_status, sign_in_body = ask(client, "post", f"{ENGINES}/codex/sign-in", {})
 
-    for row in listing["engines"]:
-        assert row["available"] is False
-        assert row["unavailable_reason"] == discovery.DOCKER_REASON
-    assert (put_status, put_body["message"]) == (400, discovery.DOCKER_REASON)
-    assert (sign_in_status, sign_in_body["message"]) == (400, discovery.DOCKER_REASON)
-    assert all(calls(engines.home, cli) == [] for cli in ("claude", "codex", "grok"))
-    assert agent_db.engine_settings() == {}
+    assert listing["docker"] == {"container": "openalgo-web", "volume": "openalgo_home"}
+    assert listing["run_as"] is None
+    rows = {row["kind"]: row for row in listing["engines"]}
+    for kind in ("claude_code", "codex"):
+        assert rows[kind]["available"] is True and rows[kind]["unavailable_reason"] is None
+    assert put_status == 200, put_body
+    assert sign_in_status == 200, sign_in_body
+    assert flow_until(client, "codex", ("pending",))["user_code"] == CODEX_CODE
+    assert login_calls(engines.home, "codex")
+    assert wait_until(lambda: not discovery._in_flight, timeout=90)
+
+
+def test_outside_docker_the_listing_names_no_container(client, engines):
+    assert checked(client)["docker"] is None
 
 
 def test_a_version_that_times_out_reads_installed_with_no_version(client, monkeypatch, engines):

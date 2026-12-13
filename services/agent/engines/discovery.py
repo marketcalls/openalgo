@@ -17,7 +17,6 @@ Everything here that starts a process runs on the ``engine-probe`` thread
 waits on a probe and returns::
 
     {
-      "available": bool,          # False in the Docker image: no engine runs there
       "refreshing": bool,         # a refresh is running; poll again in 2 s
       "checked_at": str | None,   # ISO 8601 UTC of the snapshot shown
       "engines": [                # every spec, in engines.md order
@@ -96,6 +95,7 @@ from services.agent.engines.procs import (
 )
 from services.agent.engines.spec import (
     EngineSpec,
+    InstallStep,
     all_specs,
     at_least,
     current_platform,
@@ -833,10 +833,11 @@ def probe_engine(
     )
 
 
-DOCKER_REASON = (
-    "Engines do not run inside OpenAlgo's Docker image. Install OpenAlgo directly on the "
-    "machine to use them."
-)
+#: The container ``docker-compose.yaml`` and ``install-docker.sh`` run OpenAlgo
+#: in, and the volume they keep its home on: an engine installed there, and the
+#: trader's sign-in to it, outlive an image update.
+DOCKER_CONTAINER = "openalgo-web"
+DOCKER_HOME_VOLUME = "openalgo_home"
 
 
 @dataclass(frozen=True)
@@ -883,20 +884,13 @@ def unavailable_reason(spec: EngineSpec, platform: str | None = None) -> str | N
 def never_runs_here(spec: EngineSpec, platform: str | None = None) -> str | None:
     """Why ``spec`` cannot run on this server whatever is installed, or None.
 
-    Known without a probe: inside Docker, or on a platform with no vendor installer.
+    Known without a probe: on a platform with no vendor installer.
     """
-    if in_docker():
-        return DOCKER_REASON
     return unavailable_reason(spec, platform)
 
 
 def _probe_all(cli_paths: Mapping[str, str], rescan: bool, forced: bool) -> tuple[EngineState, ...]:
     specs = all_specs()
-    if in_docker():
-        return tuple(
-            EngineState(spec.kind, installed=None, available=False, reason=DOCKER_REASON)
-            for spec in specs
-        )
     dirs = search_path(rebuild=rescan)
     states = []
     for spec in specs:
@@ -1056,11 +1050,14 @@ class CommandContext:
     """Who will run a shown command. ``home`` is the ``HOME`` OpenAlgo runs
     with, on POSIX. ``run_as`` is set when the process user is not the person
     at the keyboard, and every command then starts
-    ``sudo -u <run_as> env HOME=<home>``."""
+    ``sudo -u <run_as> env HOME=<home>``. ``container`` is set inside OpenAlgo's
+    Docker image: the person types the command on the machine that runs Docker,
+    and it starts ``docker exec -it <container>``."""
 
     platform: str
     run_as: str | None = None
     home: str | None = None
+    container: str | None = None
 
     @property
     def shell(self) -> str:
@@ -1074,10 +1071,13 @@ def command_context(
     """The server prefix applies on POSIX when the browser is on another machine,
     when OpenAlgo runs as a systemd service, or when its ``HOME`` is not its
     account's own (``install.sh`` sets ``HOME=$OPENALGO_PATH/tmp``)."""
+    source = os.environ if source is None else source
+    if in_docker():
+        home = source.get("HOME") or str(Path.home())
+        return CommandContext("linux", home=home, container=DOCKER_CONTAINER)
     platform = current_platform()
     if platform == "win32":
         return CommandContext(platform)
-    source = os.environ if source is None else source
     home = source.get("HOME") or str(Path.home())
     user = source.get("USER") or source.get("LOGNAME") or ""
     account_home: str | None = None
@@ -1112,6 +1112,8 @@ def _join(words: list[str], platform: str) -> str:
 
 
 def _prefix(ctx: CommandContext) -> list[str]:
+    if ctx.container is not None:
+        return ["docker", "exec", "-it", ctx.container]
     if ctx.run_as is None:
         return []
     return ["sudo", "-u", ctx.run_as, "env", f"HOME={ctx.home}"]
@@ -1144,14 +1146,30 @@ def _program_command(ctx: CommandContext, path: str, args: Iterable[str]) -> str
     return shlex.join([*_prefix(ctx), path, *args])
 
 
-def install_command(spec: EngineSpec, ctx: CommandContext) -> tuple[str | None, str | None]:
-    """``(command, note)``: the vendor's install command, per user on a server,
-    or None with a note where the vendor has none for this platform."""
+def _install_step(spec: EngineSpec, ctx: CommandContext) -> InstallStep | None:
+    """The step that installs ``spec`` where ``ctx`` runs it: in a container
+    with no Node.js, a script step or the vendor's ``native`` one."""
     step = spec.install.step_for(ctx.platform)
+    if ctx.container is None or (step is not None and step.method == "script"):
+        return step
+    return spec.install.native
+
+
+def install_command(spec: EngineSpec, ctx: CommandContext) -> tuple[str | None, str | None]:
+    """``(command, note)``: the vendor's install command, per user on a server
+    and inside the container in Docker, or None with a note where the vendor
+    has none for this system."""
+    step = _install_step(spec, ctx)
     if step is None:
+        if ctx.container is not None and spec.install.step_for(ctx.platform) is not None:
+            return None, (
+                f"{spec.title} installs with Node.js, which OpenAlgo's Docker image does not have."
+            )
         return None, spec.install.unavailable or f"{spec.title} has no installer for this system."
     if step.method == "npm":
         return _npm_install(step.package or "", ctx), None
+    if ctx.container is not None:
+        return _join([*_prefix(ctx), step.shell, "-c", step.text], ctx.platform), None
     if ctx.run_as is None:
         return step.text, None
     pipe_to = _join([*_prefix(ctx), step.shell], ctx.platform)
@@ -1179,7 +1197,7 @@ def update_command(
     """
     if in_place and spec.install.update_args and path:
         return _program_command(ctx, path, spec.install.update_args)
-    step = spec.install.step_for(ctx.platform)
+    step = _install_step(spec, ctx)
     if step is None:
         return None
     if step.method == "npm":
@@ -1288,7 +1306,6 @@ def engine_rows(
     by_kind = {state.kind: state for state in snap.states}
     rows = [_row(spec, by_kind.get(spec.kind), ctx) for spec in all_specs()]
     return {
-        "available": not in_docker(),
         "refreshing": snap.refreshing,
         "checked_at": _iso(snap.checked_at),
         "engines": rows,
