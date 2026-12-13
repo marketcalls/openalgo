@@ -67,9 +67,6 @@ FLIP_GRID_POINTS = 241
 
 _SECONDS_PER_YEAR = 365.0 * 86400.0
 
-# Matches calculate_time_to_expiry(): below about an hour Black-76 is unstable.
-_MIN_YEARS = 0.0001
-
 
 def _round(value: float, digits: int = 2) -> float:
     return round(float(value), digits)
@@ -338,7 +335,7 @@ def get_strike_profile(
                                 (
                                     float(strike),
                                     float(forward),
-                                    max(years, _MIN_YEARS),
+                                    years,
                                     leg["iv"] / 100.0,
                                     float(leg["oi"]),
                                     sign,

@@ -16,6 +16,7 @@ export interface VolSurfaceData {
 
 export interface VolSurfaceResponse {
   status: 'success' | 'error'
+  /** The error, or on success the expiries the surface leaves out and why. */
   message?: string
   data?: VolSurfaceData
 }

@@ -295,7 +295,15 @@ _JSON_TYPES: dict[str, type | tuple[type, ...]] = {
     "integer": int,
     "number": (int, float),
     "boolean": bool,
+    "null": type(None),
 }
+
+
+def _is_a(value: Any, kind: str) -> bool:
+    """Whether a value is of one JSON type; a boolean is not a number."""
+    if isinstance(value, bool):
+        return kind == "boolean"
+    return isinstance(value, _JSON_TYPES[kind])
 
 
 class TestEveryServerReadAnswersItsOutline:
@@ -313,10 +321,10 @@ class TestEveryServerReadAnswersItsOutline:
         assert isinstance(data, dict)
         for field, schema in view.output["properties"].items():
             assert field in data, f"{name} answers no {field}; it answers {sorted(data)}"
-            kind = _JSON_TYPES[schema["type"]]
-            assert isinstance(data[field], kind) and not (
-                isinstance(data[field], bool) and schema["type"] != "boolean"
-            ), f"{name}.{field} is {data[field]!r}, not {schema['type']}"
+            kinds = schema["type"] if isinstance(schema["type"], list) else [schema["type"]]
+            assert any(_is_a(data[field], kind) for kind in kinds), (
+                f"{name}.{field} is {data[field]!r}, not {schema['type']}"
+            )
 
 
 class TestAMarketCardComesBackThroughARead:

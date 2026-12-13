@@ -67,7 +67,8 @@ underlying — NFO→NIFTY, BFO→SENSEX, MCX→CRUDEOIL, CDS→USDINR.
 ### 3.3 Live tickers
 - CE, PE, and underlying panels show LTP, change %, and an **OHLC range bar**
   (L→H with Open `○` and LTP `▲` markers). Underlying subscribes on its index/spot
-  exchange (e.g. NIFTY→`NSE_INDEX`) or the current-month future for MCX/CDS.
+  exchange (e.g. NIFTY on `NSE_INDEX`), or for MCX/CDS on the future the selected
+  expiry's options are written on.
 
 ### 3.4 Position book
 - Per-(symbol,exchange,product) rows: Side, Net Qty, LTP, **SL · TP · TSL**, Realized/

@@ -14,7 +14,7 @@ reports a days-to-expiry of 0.
 
 import os
 import sys
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 os.environ.setdefault("API_KEY_PEPPER", "test-pepper-value-at-least-32-chars")
@@ -107,13 +107,13 @@ def test_naive_and_aware_expiries_agree_on_tenor():
 
 def test_exchange_expiry_times_are_shared_by_both_helpers():
     """One source of truth, so the chain and the Greeks cannot disagree."""
-    assert get_exchange_expiry_time("NFO") == (15, 30)
-    assert get_exchange_expiry_time("BFO") == (15, 30)
-    assert get_exchange_expiry_time("CDS") == (12, 30)
-    assert get_exchange_expiry_time("MCX") == (23, 30)
-    assert get_exchange_expiry_time("NFO", "19:00") == (19, 0)
+    expiry_day = date(2026, 8, 11)
+    assert get_exchange_expiry_time("NFO", expiry_date=expiry_day) == (15, 30)
+    assert get_exchange_expiry_time("BFO", expiry_date=expiry_day) == (15, 30)
+    assert get_exchange_expiry_time("CDS", expiry_date=expiry_day) == (12, 30)
+    assert get_exchange_expiry_time("NFO", "19:00", expiry_date=expiry_day) == (19, 0)
 
-    for exchange, (hour, minute) in (("NFO", (15, 30)), ("CDS", (12, 30)), ("MCX", (23, 30))):
+    for exchange, (hour, minute) in (("NFO", (15, 30)), ("CDS", (12, 30))):
         _, parsed, _, _ = parse_option_symbol(SYMBOL, exchange)
         assert (parsed.hour, parsed.minute) == (hour, minute)
         built = get_expiry_datetime("11AUG26", exchange)

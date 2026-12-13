@@ -1172,6 +1172,9 @@ class VizToolkit(OpenAlgoToolkit):
         payload = response.get("data") if isinstance(response, Mapping) else None
         if not isinstance(payload, Mapping):
             payload = response if isinstance(response, Mapping) else {}
+        left_out = response.get("message") if isinstance(response, Mapping) else None
+        if left_out:
+            notices.append(str(left_out))
 
         strikes = payload.get("strikes")
         surface = payload.get("surface")

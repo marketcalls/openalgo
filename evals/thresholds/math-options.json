@@ -130,13 +130,8 @@
   ],
   "known_failures": [
     {
-      "id": "server-greeks-expiry-day",
-      "issue": "#2695; services/option_greeks_service.py calculate_time_to_expiry (line 369) floors time at 0.0001 years",
-      "reason": "In the last 52 minutes before the 15:30 settlement cut-off the server prices with 0.0001 years instead of the time left, so IV reads wrong for a 15 percent option ten minutes out; the option chain page solves with the real time and disagrees."
-    },
-    {
       "id": "pcr-without-call-oi",
-      "issue": "no issue yet: services/oi_tracker_service.py:177 and services/gex_service.py:157 return 0 for no call OI",
+      "issue": "no issue yet: services/oi_tracker_service.py:186 and services/gex_service.py:157 return 0 for no call OI",
       "reason": "PCR is undefined with no call OI and is shown as 0."
     },
     {
@@ -156,13 +151,8 @@
     },
     {
       "id": "vol-surface",
-      "issue": "#677: services/vol_surface_service.py:224 passes the underlying LTP as the forward for every expiry",
+      "issue": "#677: services/vol_surface_service.py:257 passes the underlying LTP as the forward for every expiry",
       "reason": "Every expiry is priced off spot, so the surface bends between puts and calls and with tenor."
-    },
-    {
-      "id": "option-underlying-contract-month",
-      "issue": "#2255: services/option_symbol_service.py:140 and :228 take no option expiry",
-      "reason": "An MCX option is priced against the soonest future, not its own contract month."
     }
   ]
 }
