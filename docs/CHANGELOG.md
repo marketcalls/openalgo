@@ -39,9 +39,22 @@ fix, live in [docs/releases](releases/).
   runs as that app's turn, so orders stay off unless the pairing allows them.
   A reply to a report's question sent while that chat is busy is still turned
   away with "busy", and the question stays open for the next message.
-- **Waiting messages keep their surface.** A message queued from the /trading
-  panel runs on the chart surface when its turn comes, and one queued in the
-  Agent chat on the chat surface.
+- **Waiting messages keep their surface and their chart.** A message queued
+  from the /trading panel runs on the chart surface when its turn comes, and
+  one queued in the Agent chat on the chat surface. A panel message, queued
+  or steered in, brings the chart it was sent beside, so after a symbol
+  switch the bot reads the chart the message is about.
+- **Only your own chat takes your words.** A message never joins a turn the
+  server started, such as a routine's run or a check-back: it waits and runs
+  as your own turn, with your approvals, so it can never ride a trading
+  routine's own order allowance. A Telegram or WhatsApp message is never
+  steered into the page's answer either: Send all now leaves it waiting, to
+  be answered in its app. A spoken message sent while the chat answers is
+  refused as before, so the voice trading switch still decides.
+- **Approving an order asked for mid-answer works.** When an answer carried on
+  with a message sent while it wrote, and the bot then asked to place an
+  order, approving that card now places it. Stop also ends such an answer
+  however early it is pressed.
 
 ## [2.0.4.2] - 2026-12-13
 

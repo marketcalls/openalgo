@@ -1143,6 +1143,14 @@ turn can take (`services/agent/follow_ups.py`, one decision for every route):
   so far and the rest of the answer, with `sent_mid_turn` set on its row. The
   chat shows "sent mid-turn" under it, live and after a reload. While the bot
   works, Stop wears that bot's colour, with a mark dark or white by contrast.
+- **Only the trader's own turns take their words.** A turn the server started
+  (a routine's run, a check-back) is never steered: a trading routine's run
+  approves orders from its own allowance, so a message steered into it would
+  place one with no card. The message waits and runs as the trader's own turn
+  with the usual approvals; API turns the server starts open no steering inbox
+  at all. Nor is a chat app's waiting message steered into the page's answer,
+  Steer all included: it waits for a turn answered in its app, with that
+  pairing's switches.
 - **What a turn cannot take waits, and says why** (`held`). A message with
   files waits for the next turn unless the turn is Claude Code's and every file
   is a picture (`files`); while the turn waits on the trader (an approval, or a
@@ -1161,6 +1169,9 @@ turn can take (`services/agent/follow_ups.py`, one decision for every route):
   goes the way a new turn does, refused by the chat's pin or its running
   answer, or for the stored answer, run once it is stored.
   `POST /conversations/<id>/queue` without `follow_up` queues, as before.
+  Only a send on a chat surface (`chat`, `chart`) goes this way: a voice send
+  into a busy chat is refused with 409 as a new turn is, so a spoken order
+  never runs past the voice trading switch as a chat's.
 - **Sent together when they are close.** When an answer ends, the oldest
   waiting message and the ones after it with the same switches, each within
   120 seconds of the one before, are one message to the bot, their texts
@@ -1169,7 +1180,11 @@ turn can take (`services/agent/follow_ups.py`, one decision for every route):
 - **Sent as typed, on the chat's model then.** A waiting message keeps its
   text, its switches (web search, trading, reasoning effort), its files and
   the surface it was sent on (the /trading panel's `chart`, else `chat`); the
-  model is the chat's when it is sent.
+  model is the chat's when it is sent. A panel message keeps the chart it was
+  sent beside (`chart_context`); a group sent together runs beside the newest
+  one, and the chart never keeps messages apart. A panel message steered in
+  reaches the bot with that chart as its RIGHT NOW bullet, which the stored row
+  and the `steered` frame leave out.
 - **A chat app's message runs as the app's turn.** One a Telegram or WhatsApp
   chat sent while its turn ran keeps the pairing (`channel`) and runs as a
   chat app turn: no data cards, orders off unless the pairing may trade
@@ -1202,8 +1217,11 @@ chat's queue changed.
   messages as a user message, which agno then stores in the session like any
   other. A message that arrives while the answer is being written is taken in
   by a follow-on run in the same turn, with no `done` between them, so the
-  reply reflects it; usage adds every run. A turn that asked the trader a
-  question or paused takes nothing more in.
+  reply reflects it; usage adds every run. A follow-on run that pauses for
+  approval names itself in its `confirm` frame, so the approval resumes that
+  run. A Stop that lands before the follow-on run has reported its id ends it
+  at its first event. A turn that asked the trader a question or paused takes
+  nothing more in.
 - **Claude Code and Codex** take it as their own terminals do.
   `POST /conversations/<id>/queue/<queued_id>/steer` (`{"all": true}` for
   every waiting message) hands it to the run; `steered` false leaves it
