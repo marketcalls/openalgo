@@ -365,9 +365,9 @@ Cases by bug class:
 | bug class | cases | known failing |
 |---|---|---|
 | formula | 59 | 1 |
-| option-pricing-input-wrong | 52 | 3 |
-| unit-scale-confusion | 14 | 8 |
-| numeric-edge-unguarded | 10 | 4 |
+| option-pricing-input-wrong | 52 | 0 |
+| unit-scale-confusion | 14 | 7 |
+| numeric-edge-unguarded | 10 | 3 |
 | pnl-engine-divergent | 6 | 4 |
 | margin-computation-wrong | 2 | 1 |
 | harness | 2 | 0 |
