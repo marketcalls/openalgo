@@ -349,10 +349,11 @@ def test_a_week_out_the_same_ratio_is_not_taken_and_the_chart_reads_as_before(mo
 
 
 def test_an_mcx_month_under_the_future_it_is_charted_beside_reads_flat(monkeypatch):
+    """In December MCX closes at 23:55, and its options expire then."""
     market = ChartMarket(
         "CRUDEOIL",
         "16DEC26",
-        datetime(2026, 12, 16, 23, 30, tzinfo=IST),
+        datetime(2026, 12, 16, 23, 55, tzinfo=IST),
         strike=9500.0,
         volatility=0.35,
         times=_every_five_minutes(datetime(2026, 12, 9, 9, 0, tzinfo=IST), 24),
