@@ -244,7 +244,7 @@ def manage(where: memory.Where, request: Request) -> str:
         planned = _PLANS[request.action](skills, request)
         if planned.expected_revision < 0:
             return planned.reply
-        stored, error = agent_db.write_learned_skill(
+        stored, message = agent_db.write_learned_skill(
             where.user_id,
             key,
             planned.name,
@@ -255,11 +255,16 @@ def manage(where: memory.Where, request: Request) -> str:
             conversation_id=where.conversation_id,
             most=MAX_SKILLS,
         )
+        if stored and message == agent_db.SKILL_STORED_OFF:
+            return (
+                f"{planned.reply} It starts off: the trader switched off the skill of this name "
+                "you deleted. Tell them they can turn it on in your Skills settings."
+            )
         if stored:
             return planned.reply
-        if error == agent_db.SKILLS_FULL:
+        if message == agent_db.SKILLS_FULL:
             raise SkillRefusal(f"You keep {MAX_SKILLS} skills, the most there may be.")
-        if error != agent_db.SKILL_CHANGED:
+        if message != agent_db.SKILL_CHANGED:
             raise SkillRefusal("The skill could not be saved: tell the trader nothing changed.")
     raise SkillRefusal("The skill kept changing while this was saved: try once more.")
 

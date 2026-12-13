@@ -117,7 +117,7 @@ def upload(file_name: str, data: bytes, *, replacing: str | None = None) -> dict
         UploadRefused: The pack breaks a rule, its name is taken, or the
             replace names another skill.
     """
-    pack = checked_pack(file_name, data)
+    pack = checked_pack(file_name, data, replacing=replacing)
     before = None
     if replacing is not None:
         if pack.name != replacing:

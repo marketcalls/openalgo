@@ -2292,8 +2292,10 @@ bring the order tools: `SkillSpec` refuses `orders` when it is built, and only
 **Learned skills switch too.** Each skill a bot learned has its own switch on
 the Skills page. An off one is not in the index and cannot be read, and stays
 editable and deletable in Memory. A new learned skill starts on, unless the
-latest change to its name deleted it while it was off; its history keeps
-`enabled` false for an off skill, so an Undo of that delete brings it back off.
+latest change to its name is the bot deleting it while it was off; then it
+starts off and the bot's reply says so (`agent_db.SKILL_STORED_OFF`). The
+trader's own delete clears that. Its history keeps `enabled` false for an off
+skill, so an Undo of a delete brings it back off.
 
 **The upgrade asks once.** `skills/offer.py:settle_install` runs from the
 migration and at app start. It claims the `skills_offer` setting by inserting
@@ -2325,8 +2327,10 @@ its name is taken off every bot's switches in the same commit, so a name a
 deleted skill left on is not on for it, and a delete is one commit with
 turning it off everywhere (`agent_db._with_switches_everywhere`). A name is one
 skill: when a release ships a skill under the name of one uploaded, the app's
-start renames the uploaded one to `<name>-uploaded`, every bot's switch
-following it (`catalog.settle_uploaded_names`). The Skills page labels it Uploaded, shows its cost, and lets the
+start renames the uploaded one to `<name>-uploaded`, the `name` in its
+`SKILL.md` too, every bot's switch following it
+(`catalog.settle_uploaded_names`). Replace on a renamed skill takes a pack under
+either name and keeps the new one (`uploads.renamed_from`). The Skills page labels it Uploaded, shows its cost, and lets the
 trader view its files, download it, replace it (each bot keeps its switch, and
 the page says whether the content changed) or delete it after confirming
 (which turns it off everywhere). Its instructions and pages are read through

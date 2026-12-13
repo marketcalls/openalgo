@@ -225,6 +225,19 @@ class TestAPackIsChecked:
         assert "Upload a .zip of the skill folder" in refused("skill.pdf", b"%PDF")
 
 
+@pytest.mark.parametrize(
+    ("name", "number"),
+    [("backtesting", 1), ("backtesting", 3), ("a" * 64, 1), ("a" * 60 + "-b", 2)],
+)
+def test_a_renamed_upload_is_known_by_the_name_it_had(name: str, number: int) -> None:
+    new_name = uploads.renamed(name, number)
+
+    assert len(new_name) <= uploads.MAX_NAME_CHARS
+    assert uploads.renamed_from(new_name, name)
+    assert not uploads.renamed_from(new_name, "other")
+    assert not uploads.renamed_from(name, name)
+
+
 @pytest.mark.usefixtures("store")
 class TestAStoredSkill:
     def upload(self, text: str = SKILL_MD, **extra: str) -> dict[str, Any]:
@@ -377,7 +390,62 @@ class TestAStoredSkill:
         assert agent_db.get_uploaded_skill("option-plan") is None
         renamed = agent_db.get_uploaded_skill("option-plan-uploaded")
         assert renamed is not None and "Size from the stop first." in renamed["files"]["SKILL.md"]
+        assert "\nname: option-plan-uploaded\n" in renamed["files"]["SKILL.md"]
+        assert renamed["sha256"] == uploads.digest(renamed["files"])
         assert catalog.settle_uploaded_names() == []
+
+    def shipped_and_renamed(self, monkeypatch: pytest.MonkeyPatch) -> int:
+        self.upload()
+        desk = new_bot()
+        bots.set_skills(desk, USER, ["option-plan"])
+        shipped = registry.builtin_names() | {"option-plan"}
+        monkeypatch.setattr(registry, "builtin_names", lambda: shipped)
+        assert catalog.settle_uploaded_names() == ["option-plan-uploaded"]
+        return desk
+
+    def test_a_renamed_upload_is_replaced_by_its_old_pack_and_keeps_its_new_name(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        desk = self.shipped_and_renamed(monkeypatch)
+
+        replaced = switches.upload(
+            "p.zip",
+            pack({"SKILL.md": SKILL_MD + "\nName the expiry.\n"}),
+            replacing="option-plan-uploaded",
+        )
+
+        assert (replaced["name"], replaced["changed"]) == ("option-plan-uploaded", True)
+        stored = agent_db.get_uploaded_skill("option-plan-uploaded")
+        assert stored is not None
+        assert "\nname: option-plan-uploaded\n" in stored["files"]["SKILL.md"]
+        assert "Name the expiry." in stored["files"]["SKILL.md"]
+        assert agent_db.get_uploaded_skill("option-plan") is None
+        assert skills_of(desk) == {"option-plan-uploaded"}
+        with pytest.raises(UploadRefused, match="comes with OpenAlgo"):
+            switches.upload("p.zip", pack({"SKILL.md": SKILL_MD}))
+
+    def test_a_renamed_upload_is_replaced_by_its_own_download(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self.shipped_and_renamed(monkeypatch)
+        stored = agent_db.get_uploaded_skill("option-plan-uploaded")
+        assert stored is not None
+        download = uploads.zipped(stored["files"], stored["name"])
+
+        replaced = switches.upload("p.zip", download, replacing="option-plan-uploaded")
+
+        assert (replaced["name"], replaced["changed"]) == ("option-plan-uploaded", False)
+        with pytest.raises(UploadRefused, match="already uploaded"):
+            switches.upload("p.zip", download)
+
+    def test_only_the_name_an_upload_was_renamed_from_replaces_it(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self.shipped_and_renamed(monkeypatch)
+        other = SKILL_MD.replace("name: option-plan", "name: option")
+
+        with pytest.raises(UploadRefused, match="not option-plan-uploaded"):
+            switches.upload("p.zip", pack({"SKILL.md": other}), replacing="option-plan-uploaded")
 
     def test_a_delete_turns_it_off_everywhere(self) -> None:
         self.upload()
