@@ -48,6 +48,12 @@ class BridgeMount(Protocol):
         ``arguments``; every other call's frames stay. Never blocks."""
         ...
 
+    def take_declined(self, tool: str, arguments: object) -> bool:
+        """Whether the finished call of ``tool`` with ``arguments`` ran nothing
+        because the trader declined it, it expired, or the turn moved on while it
+        waited. Answers once per such call. Never blocks."""
+        ...
+
     def attach(self, run_id: str, engine_kind: str) -> None:
         """Name the turn the bridge serves, so a gated call can ask the trader."""
         ...

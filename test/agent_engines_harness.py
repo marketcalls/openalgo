@@ -18,6 +18,7 @@ import re
 import shlex
 import stat
 import sys
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -358,6 +359,40 @@ def refusing_toolkit(said):
             return said
 
     return Refusing
+
+
+def decline_when_asked(timeout: float = 30.0) -> threading.Thread:
+    """Declines, as the trader would from the card, the first approval a call opens."""
+    from services.agent.engines import approvals
+
+    def decline() -> None:
+        if wait_until(lambda: bool(approvals.pending()), timeout):
+            (waiting,) = approvals.pending()
+            approvals.answer(
+                waiting.run_id, waiting.request_id, user_id=waiting.user_id, allow=False
+            )
+
+    thread = threading.Thread(target=decline, name="trader-declines", daemon=True)
+    thread.start()
+    return thread
+
+
+def asking_session():
+    """A bridge session for conversation 1 whose orders wait for the trader. Use
+    with ``test_agent_engines_approvals``'s ``switches`` and ``placed``."""
+    from services.agent.engines import bridge_host
+    from services.agent.tools import ToolContext
+
+    return bridge_host.open_session(
+        ToolContext(
+            api_key="k",
+            conversation_id=1,
+            user_id="trader",
+            trading_enabled=True,
+            web_search_enabled=False,
+        ),
+        ask_trader=True,
+    )
 
 
 def drawing_toolkit(drawn=None, hold=None):

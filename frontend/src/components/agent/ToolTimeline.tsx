@@ -30,8 +30,10 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import {
+  DECLINED_STEP_STATUS,
   describeRun,
   groupToolSteps,
+  isDeclinedStep,
   isLoadedStep,
   isMisnamedStep,
   LOADED_STEP_LABEL,
@@ -173,8 +175,14 @@ function neutralLabel(tool: ToolCall): string | null {
   return null
 }
 
+/** A call that ran nothing and did not fail: neutral, whatever its `ok`. */
+function ranNothing(tool: ToolCall): boolean {
+  return neutralLabel(tool) !== null || isDeclinedStep(tool)
+}
+
 function stepStatus(tool: ToolCall, live: boolean): string {
   if (tool.ok === undefined) return live ? 'Running' : 'No result'
+  if (isDeclinedStep(tool)) return DECLINED_STEP_STATUS
   if (neutralLabel(tool) !== null) return 'Nothing ran'
   return tool.ok ? 'Completed' : 'Failed'
 }
@@ -182,6 +190,7 @@ function stepStatus(tool: ToolCall, live: boolean): string {
 function StatusIcon({ tool, live }: { tool: ToolCall; live: boolean }) {
   if (isLoadedStep(tool)) return <BookOpen className="h-3.5 w-3.5" aria-hidden />
   if (isMisnamedStep(tool)) return <Search className="h-3.5 w-3.5" aria-hidden />
+  if (isDeclinedStep(tool)) return <Circle className="h-3.5 w-3.5" aria-hidden />
   if (tool.ok === undefined) {
     return live ? (
       <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
@@ -197,8 +206,7 @@ function StatusIcon({ tool, live }: { tool: ToolCall; live: boolean }) {
 
 function statusLine(tool: ToolCall, live: boolean): string {
   const status = stepStatus(tool, live)
-  const duration =
-    tool.ok === undefined || neutralLabel(tool) !== null ? '' : formatDuration(tool.duration)
+  const duration = tool.ok === undefined || ranNothing(tool) ? '' : formatDuration(tool.duration)
   return duration ? `${status} in ${duration}` : status
 }
 
@@ -212,7 +220,7 @@ function stepLabel(tool: ToolCall): string {
 }
 
 function failedStep(tool: ToolCall): boolean {
-  return tool.ok === false && neutralLabel(tool) === null
+  return tool.ok === false && !ranNothing(tool)
 }
 
 function StepResult({ tool, live }: StepProps) {
@@ -274,6 +282,7 @@ function sameStep(a: StepProps, b: StepProps): boolean {
     a.tool.name === b.tool.name &&
     a.tool.ok === b.tool.ok &&
     a.tool.misnamed === b.tool.misnamed &&
+    a.tool.declined === b.tool.declined &&
     a.tool.loaded === b.tool.loaded &&
     a.tool.duration === b.tool.duration &&
     a.tool.args === b.tool.args &&

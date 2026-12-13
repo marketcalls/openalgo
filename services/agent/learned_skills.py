@@ -29,6 +29,7 @@ logger = get_logger(__name__)
 
 TOOL = "skill_manage"
 ACTIONS = ("read", "create", "patch", "delete")
+READ_ACTIONS = frozenset({"read"})
 INDEX_KEY = "learned_skills"
 MAX_SKILLS = 30
 MAX_NAME_CHARS = 64

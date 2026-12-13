@@ -68,6 +68,31 @@ def broker_rejection(monkeypatch: pytest.MonkeyPatch) -> str:
     return kit.place_order(symbol="SBIN", exchange="NSE", action="BUY", quantity=1, product="MIS")
 
 
+CONNECTOR_SAID = "The connector reported an error."
+
+
+def connector_failure(chars: int) -> str:
+    """What ``request_mcp_action`` returns when the connector refuses the action with
+    a ``server_message`` of ``chars`` characters, as ``McpToolkit`` wraps it."""
+    from services.agent.tools.base import dumps_capped
+
+    payload = {
+        "ok": False,
+        "server": "github",
+        "tool": "create_issue",
+        "error": -32000,
+        "message": CONNECTOR_SAID,
+        "server_message": ("Validation Failed: field 'labels' " * (chars // 30 + 1))[:chars],
+    }
+    return prompts.wrap_tool_result(
+        "request_mcp_action",
+        dumps_capped(payload, MAX_JSON_CHARS),
+        failed=True,
+        server="github",
+        mcp_tool="create_issue",
+    )
+
+
 def _said(result: str) -> str:
     body = prompts.tool_result_body(result)
     assert body is not None
@@ -162,6 +187,38 @@ class TestTheStep:
 
         assert end.failed is failed and end.reason is None
 
+    @pytest.mark.parametrize("chars", [1999, 5000])
+    def test_a_long_failure_keeps_its_mark_and_its_reason(self, chars):
+        from services.agent.safety.audit import redact
+
+        result = connector_failure(chars)
+
+        end = _api_end(result)
+
+        assert len(redact(result)) < len(result)
+        assert end.failed is True and end.reason == CONNECTOR_SAID
+        assert prompts.reports_failure(redact(result))
+
+    def test_a_failed_call_s_reason_has_its_secrets_masked(self):
+        said = prompts.wrap_tool_result(
+            "save_flow",
+            json.dumps({"ok": False, "error": "Key sk-abcdefabcdefabcdefabcdef was refused."}),
+            failed=True,
+        )
+
+        end = ToolEnd(id="c", name="save_flow", ok=True, result=said)
+
+        assert end.reason is not None and "abcdefabcdef" not in end.reason
+
+    @pytest.mark.parametrize("ok", [False, True])
+    def test_a_declined_call_is_not_a_failure(self, ok):
+        said = "The trader declined this request, so no order was sent to the broker."
+
+        end = ToolEnd(id="c", name="place_order", ok=ok, result=said, declined=True)
+
+        assert end.failed is False and end.reason is None
+        assert end.to_dict()["declined"] is True
+
     def test_a_long_reason_is_cut_to_a_sentence_the_chat_can_show(self):
         from services.agent.write_actions import MAX_REASON_CHARS
 
@@ -184,3 +241,48 @@ class TestTheStep:
 
         (stored,) = recorder.tools
         assert stored["failed"] is True and stored["reason"] == end.reason
+
+
+class TestTheBotsOwnChanges:
+    @pytest.mark.parametrize(
+        ("name", "args", "writes"),
+        [
+            ("memory_update", {"action": "append"}, True),
+            ("memory_update", {"action": "forget"}, True),
+            ("skill_manage", {"action": "create"}, True),
+            ("skill_manage", {"action": "delete"}, True),
+            ("skill_manage", {"action": "read"}, False),
+            ("profile_update", {"name": "Ravi"}, True),
+            ("mcp__openalgo__memory_update", {"action": "remove"}, True),
+            ("memory_search", {"query": "NIFTY"}, False),
+        ],
+    )
+    def test_a_change_to_the_bots_memory_skills_or_profile_writes(self, name, args, writes):
+        from services.agent.write_actions import writes as changes
+
+        assert changes(name, args) is writes
+
+    @pytest.mark.parametrize(
+        ("call", "said"),
+        [
+            (
+                lambda kit: kit.memory_update("append", "Trades NIFTY only"),
+                "This chat has no trader, so there is no memory to change.",
+            ),
+            (
+                lambda kit: kit.skill_manage("create", "option-plan"),
+                "This chat has no trader to keep skills for.",
+            ),
+            (
+                lambda kit: kit.profile_update(name="Ravi"),
+                "This chat has no trader, so there is no profile to change.",
+            ),
+        ],
+    )
+    def test_a_refused_change_is_marked_failed_in_its_own_words(self, call, said):
+        from services.agent.tools.memory import MemoryToolkit
+
+        result = call(MemoryToolkit(ToolContext(api_key="k", conversation_id=1)))
+
+        end = ToolEnd(id="c", name="memory_update", ok=True, result=result)
+        assert end.failed is True and end.reason == said

@@ -5913,7 +5913,7 @@ class _TurnRecorder:
             entry["ok"] = payload.get("ok")
             entry["result"] = payload.get("result")
             entry["duration"] = payload.get("duration")
-            for neutral in ("loaded", "misnamed"):
+            for neutral in ("loaded", "misnamed", "declined"):
                 if payload.get(neutral) is True:
                     entry[neutral] = True
             if payload.get("failed") is True:

@@ -1273,17 +1273,24 @@ class CodexStream:
         )
         content = _content_text(item)
         loaded = not ok and call_id not in self._not_offered and is_details_answer(content)
+        bridged = str(call_id) in self._arguments
+        arguments = self._arguments.pop(str(call_id), None)
+        said = content if loaded else _tool_text(item)
         frames.append(
             ToolEnd(
                 id=str(call_id),
                 name=name,
                 ok=ok,
-                result=redact(content if loaded else _tool_text(item)),
+                result=redact(said),
                 duration=round(time.monotonic() - began, 3),
                 loaded=loaded,
+                declined=not ok
+                and bridged
+                and self._bridge is not None
+                and self._bridge.take_declined(name, arguments),
+                raw=said,
             )
         )
-        arguments = self._arguments.pop(str(call_id), None)
         if ok and self._bridge is not None:
             own = self._bridge.take_frames(name, arguments)
             frames.extend(for_call(own, str(call_id)))

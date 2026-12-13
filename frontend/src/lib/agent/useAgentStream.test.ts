@@ -88,6 +88,39 @@ describe('useAgentStream usage', () => {
 })
 
 describe('useAgentStream steps', () => {
+  it('keeps a call the trader declined as declined, started or not, and never failed', async () => {
+    const answer = await answerWith([
+      { type: 'tool_start', id: 'a', name: 'place_order', args: {}, writes: true },
+      {
+        type: 'tool_end',
+        id: 'a',
+        name: 'place_order',
+        ok: false,
+        result: 'x',
+        duration: 61,
+        declined: true,
+        failed: false,
+        reason: null,
+      },
+      {
+        type: 'tool_end',
+        id: 'b',
+        name: 'request_mcp_action',
+        ok: false,
+        result: 'x',
+        duration: 1,
+        declined: true,
+        failed: false,
+        reason: null,
+      },
+    ])
+
+    expect(answer?.tools.map((tool) => [tool.id, tool.declined, tool.failed])).toEqual([
+      ['a', true, undefined],
+      ['b', true, undefined],
+    ])
+  })
+
   it('keeps whether a call failed and why, as the server said, started or not', async () => {
     const answer = await answerWith([
       { type: 'tool_start', id: 'a', name: 'place_order', args: {}, writes: true },

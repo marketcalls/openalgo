@@ -124,6 +124,8 @@ export interface ToolEndFrame {
   loaded?: boolean
   /** True when the engine's CLI had no tool by the name called (`ToolCall.misnamed`). */
   misnamed?: boolean
+  /** True when the trader declined the call or it expired (`ToolCall.declined`). */
+  declined?: boolean
   /** The call did not do what it was asked; see `ToolCall.failed`. */
   failed?: boolean
   /** Why it did not; see `ToolCall.reason`. */

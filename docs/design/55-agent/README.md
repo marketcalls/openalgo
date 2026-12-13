@@ -1280,10 +1280,12 @@ panel. It is never a tool's name.
   a fixed list of kinds (`prices`, `orders`, `web`, ...). Phrases are masked
   like any text the trader sees and at most 60 characters. A phrase that
   names a tool (any tool OpenAlgo has, and any the turn has called, written
-  with or without its underscores, or any identifier written in snake or camel
-  case) or reads as code (braces, brackets, backticks, a call, a JSON key, an
-  assignment) is dropped, and the page shows its words for the step; a symbol
-  such as `NIFTY_FUT` keeps its underscore. A frame a delta changed waits at
+  with its underscores, without them or with spaces for them, or any
+  identifier written in snake or camel case) or reads as code (braces,
+  brackets, backticks, a call, a JSON key, an assignment, `key: value`
+  arguments) is dropped, and the page shows its words for the step; a symbol
+  such as `NIFTY_FUT` keeps its underscore. A reasoning heading taken from a
+  paragraph is dropped when anything in that paragraph is. A frame a delta changed waits at
   least 0.4 seconds after the one before; a step that starts or ends goes out
   at once. A frame held back that way goes out with the heartbeat the stream
   sends half a second after its last frame.
@@ -1309,15 +1311,27 @@ panel. It is never a tool's name.
   the server's word, `writes` on each `tool_start` frame and stored call
   (`services/agent/write_actions.py`): every call that waits for the trader's
   approval (orders, a connector's action, a routine's code, resume and delete,
-  the strategy, OpenScript and Flow saves) and a routine made, changed, paused
-  or resumed, on every model kind. Which calls failed is the server's word too,
-  `failed` and `reason` on each `tool_end` frame and stored call: a call that
-  raised or that the engine reported as an error, or one whose toolkit marked
-  its result `outcome="failed"` (`prompts.wrap_tool_result`). Every order
-  refusal and broker rejection, every save, connector and routine refusal is
-  marked where it is written, so the mark holds when the result's JSON is cut
-  to its size cap, and it reaches the chat the same way through an API model's
-  stream and through each engine's MCP result. The browser reads no result.
+  the strategy, OpenScript and Flow saves), a routine made, changed, paused
+  or resumed, and a change to the bot's memory, skills, name or description,
+  on every model kind. A connector's tool set to Allow runs through
+  `call_mcp_tool` whether it reads or writes, and only the connector's listing
+  says which, so it is not counted. Which calls failed is the server's word
+  too, `failed` and `reason` on each `tool_end` frame and stored call: a call
+  that raised or that the engine reported as an error, or one whose toolkit
+  marked its result `outcome="failed"` (`prompts.wrap_tool_result`). Every
+  order refusal and broker rejection, every save, connector, routine, memory,
+  skill and profile refusal is marked where it is written. The opening tag
+  alone carries the mark, and `failed` and `reason` are read from the result
+  before the stream masks it and cuts it to 2,000 characters
+  (`ToolEnd.raw`), so a long result keeps both; a reason has its secrets
+  masked. It reaches the chat the same way through an API model's stream and
+  through each engine's MCP result. The browser reads no result. A call whose
+  approval the trader declined, that expired, or that the turn moved past while
+  it waited ran nothing by the trader's choice: the bridge remembers it
+  (`BridgeSession.take_declined`), its `tool_end` says `declined` and never
+  `failed`, and the chat shows only the card's own answer. An API model's
+  declined call has no step at all (agno 3.0.5 adds the refusal to the
+  model's messages without a tool event), so both show the same.
   On, the tool timeline shows as before, finished steps folded into one line
   per run.
 - **What the bot said around a step stands as its own message.** A tool call

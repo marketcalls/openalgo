@@ -24,8 +24,10 @@ from typing import Any
 import pytest
 from agent_engines_harness import (
     PICTURE,
+    asking_session,
     bound_marker_walk,
     calls,
+    decline_when_asked,
     drawing_toolkit,
     isolate,
     refusing_toolkit,
@@ -34,6 +36,7 @@ from agent_engines_harness import (
     statuses_of,
     wait_until,
 )
+from test_agent_engines_approvals import placed, switches  # noqa: F401
 
 from services.agent import stream as agent_stream
 from services.agent.engines import bridge_host, codex_stream, confinement, discovery, procs
@@ -93,6 +96,9 @@ class StubBridge:
 
     def take_frames(self, tool: str, arguments: object) -> list[Any]:
         return []
+
+    def take_declined(self, tool: str, arguments: object) -> bool:
+        return False
 
     def attach(self, run_id: str, engine_kind: str) -> None:
         pass
@@ -1123,3 +1129,33 @@ def test_a_refused_call_keeps_the_servers_mark_through_the_cli_and_the_bridge(
     (end,) = [frame for frame in frames if frame["type"] == "tool_end"]
     assert end["name"] == "refuse_stub" and end["ok"] is True
     assert end["failed"] is True and BROKER_SAID.rstrip(".") in end["reason"]
+
+
+@pytest.fixture
+def asking(engines, switches, placed):  # noqa: F811
+    """A bridge session whose orders wait for the trader, the order toolkit stubbed."""
+    from services.agent.engines import approvals, bridge_host
+
+    approvals.reset_state()
+    bridge_host.stop()
+    session = asking_session()
+    yield session
+    session.close()
+    bridge_host.stop()
+    approvals.reset_state()
+
+
+def test_a_declined_order_is_the_traders_choice_not_a_failure(engines, asking, placed):  # noqa: F811
+    from test_agent_engines_approvals import ORDER
+
+    set_knobs(engines.home, "codex", turn="bridge-call", tool="place_order", args=ORDER)
+    trader = decline_when_asked()
+
+    frames, _ = play(request(bridge=asking))
+    trader.join(30)
+
+    resolved = [frame for frame in frames if frame["type"] == "engine_request_resolved"]
+    assert [(frame["decision"], frame["source"]) for frame in resolved] == [("deny", "user")]
+    (end,) = [frame for frame in frames if frame["type"] == "tool_end"]
+    assert end["name"] == "place_order" and end["ok"] is False and placed == []
+    assert end["declined"] is True and end["failed"] is False and end["reason"] is None

@@ -326,6 +326,7 @@ def wrap_tool_result(tool: str, result: Any, *, failed: bool = False, **attribut
     return wrap_untrusted(TAG_TOOL_RESULT, result, tool=tool, outcome=outcome, **attributes)
 
 
+_TOOL_RESULT_OPENING = re.compile(rf"\A\s*<{TAG_TOOL_RESULT}\b(?P<attributes>[^>]*)>")
 _TOOL_RESULT_BLOCK = re.compile(
     rf"\A\s*<{TAG_TOOL_RESULT}\b(?P<attributes>[^>]*)>\n?(?P<body>.*?)\n?</{TAG_TOOL_RESULT}>\s*\Z",
     re.DOTALL,
@@ -337,9 +338,10 @@ def reports_failure(result: Any) -> bool:
     """Whether ``result`` is a :func:`wrap_tool_result` block its toolkit marked failed.
 
     Only the block's own opening tag counts: what a block wraps is neutralised
-    by :func:`wrap_untrusted`, so a result cannot mark itself.
+    by :func:`wrap_untrusted`, so a result cannot mark itself. The tag alone
+    decides, so a block cut short keeps its mark.
     """
-    found = _TOOL_RESULT_BLOCK.match(result) if isinstance(result, str) else None
+    found = _TOOL_RESULT_OPENING.match(result) if isinstance(result, str) else None
     return found is not None and _FAILED_OUTCOME.search(found["attributes"]) is not None
 
 

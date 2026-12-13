@@ -29,6 +29,20 @@ export function isMisnamedStep(tool: Pick<ToolCall, 'ok' | 'misnamed'>): boolean
   return tool.ok === false && tool.misnamed === true
 }
 
+/** What a step whose approval the trader declined, or that expired, says for its status. */
+export const DECLINED_STEP_STATUS = 'Not approved'
+
+/**
+ * Whether a finished call ran nothing because the trader declined it, it
+ * expired, or the turn moved on while it waited. The trader's choice, never a
+ * failure: the card says what happened.
+ *
+ * @param tool - The call's outcome fields.
+ */
+export function isDeclinedStep(tool: Pick<ToolCall, 'ok' | 'declined'>): boolean {
+  return tool.ok === false && tool.declined === true
+}
+
 /** Tools whose own names read badly, by the name each engine gives them. */
 const STEP_WORDS: Record<string, string> = {
   web_search: 'Search the web',

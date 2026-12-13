@@ -874,6 +874,12 @@ export interface ToolCall {
    * ran. `ok` is false; the step is neutral, not failed.
    */
   misnamed?: boolean
+  /**
+   * The trader declined the call's approval, it expired, or the turn moved on
+   * while it waited: nothing ran. `ok` is false; the step is neutral, not
+   * failed, as the card already says what happened.
+   */
+  declined?: boolean
   /** JSON safe and length capped by the server. */
   result?: unknown
   /**
@@ -884,7 +890,7 @@ export interface ToolCall {
   /**
    * The call did not do what it was asked, as the server read it on every model
    * kind: it raised, the engine reported an error, or the platform, the broker
-   * or a connector refused it. Never set on a `loaded` or `misnamed` step.
+   * or a connector refused it. Never set on a `loaded`, `misnamed` or `declined` step.
    */
   failed?: boolean
   /** Why a failed call did not go through, in its result's own words, when it gives them. */

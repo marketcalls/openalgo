@@ -3,8 +3,13 @@
 Every call that waits for the trader's approval
 (:func:`services.agent.engines.bridge_tools.gated_kinds`: an order, a
 connector's action, a routine's code, resume and delete, and the strategy,
-OpenScript and Flow saves) and a routine made, changed, paused or resumed.
-The chat shows such a call that failed even while it hides tool steps.
+OpenScript and Flow saves); a routine made, changed, paused or resumed; and a
+change to the bot's memory, skills, name or description. The chat shows such a
+call that failed even while it hides tool steps.
+
+A connector's tool the trader set to Allow runs through ``call_mcp_tool``
+whether it reads or writes, and only the connector's listing tells which, so
+those calls are not counted here.
 
 A call failed when it raised, when the engine reported it as an error, or
 when its toolkit marked its result failed (``prompts.wrap_tool_result``),
@@ -30,21 +35,35 @@ def _approved() -> frozenset[str]:
     return frozenset(gated_kinds())
 
 
+@cache
+def _own_writes() -> Mapping[str, frozenset[str]]:
+    """The tools that change the bot's routines, memory, skills or profile, each
+    with its actions that only read."""
+    from services.agent import bot_profile, learned_skills, memory
+    from services.agent.tools import routines
+
+    return {
+        routines.TOOL: routines.READ_ACTIONS,
+        memory.TOOL: frozenset(),
+        learned_skills.TOOL: learned_skills.READ_ACTIONS,
+        bot_profile.TOOL: frozenset(),
+    }
+
+
 def writes(name: str, args: Any) -> bool:
     """Whether a call of ``name`` with ``args`` changes something the trader owns.
 
     ``name`` may carry the ``mcp__<server>__`` prefix an engine calls OpenAlgo's
     tools by.
     """
-    from services.agent.tools import routines
-
     bare = _CONNECTOR_PREFIX.sub("", name)
     if bare in _approved():
         return True
-    if bare != routines.TOOL:
+    reads = _own_writes().get(bare)
+    if reads is None:
         return False
     action = args.get("action") if isinstance(args, Mapping) else None
-    return str(action or "").strip().lower() not in routines.READ_ACTIONS
+    return str(action or "").strip().lower() not in reads
 
 
 #: The longest reason the chat shows for a call that did not go through.
@@ -84,7 +103,9 @@ def failure_reason(result: Any) -> str | None:
 
 
 def _sentence(text: str) -> str | None:
-    words = " ".join(text.split())
+    from services.agent.safety.audit import redact_secrets
+
+    words = " ".join(redact_secrets(text).split())
     if len(words) > MAX_REASON_CHARS:
         words = words[: MAX_REASON_CHARS - 3].rstrip() + "..."
     return words or None
