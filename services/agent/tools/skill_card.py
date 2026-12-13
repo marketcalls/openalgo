@@ -8,7 +8,8 @@ here turns a skill on; only the trader does, on that page.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import re
+from typing import TYPE_CHECKING, Any
 
 from services.agent.prompts import wrap_tool_result
 from services.agent.tools.base import OpenAlgoToolkit
@@ -23,6 +24,7 @@ TOOL = "show_skill_setting"
 SKILL_SWITCH = "skill"
 
 _NO_SINK = no_sink_message("settings card")
+_SKILLS_PATH = re.compile(r"/agent\?(?:bot=\d+&)?settings=skills")
 
 
 def skills_path(bot_id: int | None) -> str:
@@ -41,6 +43,25 @@ def card_spec(name: str, title: str, bot_id: int | None, bot_name: str) -> dict[
         "where": f"{bot_name}'s Skills settings",
         "path": skills_path(bot_id),
     }
+
+
+def chat_app_line(spec: Any) -> str | None:
+    """The card as one line a chat app sends, with the Skills page's whole address.
+
+    None for a spec that is not a skill's card, or whose button would open any
+    page but a bot's Skills settings.
+    """
+    if not isinstance(spec, dict) or spec.get("switch") != SKILL_SWITCH:
+        return None
+    ability, name, where, path = (spec.get(key) for key in ("ability", "name", "where", "path"))
+    words = (ability, name, where)
+    if not all(isinstance(word, str) and word.strip() for word in words):
+        return None
+    if not isinstance(path, str) or _SKILLS_PATH.fullmatch(path) is None:
+        return None
+    from utils.config import build_external_url
+
+    return f'{ability} is off. Turn on "{name}" in {where}: {build_external_url(path)}'
 
 
 class SkillCardToolkit(OpenAlgoToolkit):

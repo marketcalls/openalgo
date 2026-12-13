@@ -26,7 +26,7 @@ from database.agent_db import ChannelAccount
 from services.agent import bots, channel_approvals, inbox, live_turns, media_store, switches
 from services.agent.channel_approvals import Waiting
 from services.agent.engines import approvals as engine_approvals
-from services.agent.tools import flow_gen, openscript_gen, strategy_gen
+from services.agent.tools import flow_gen, openscript_gen, skill_card, strategy_gen
 from services.agent.tools.mcp import CONNECTOR_CARD, MCP_ACTION_TOOL
 from services.agent.tools.orders import MUTATING_TOOLS
 from services.agent.tools.routines import CODE_TOOL, DELETE_TOOL, RESUME_TOOL
@@ -414,7 +414,8 @@ def read(frames: Iterable[dict[str, Any]], messenger: Messenger, turn: Turn) -> 
         elif kind == "media":
             reading.media.extend(ready_media(frame))
         elif kind == "viz" and frame.get("kind") == switches.SETTING_CARD:
-            line = switches.chat_app_line(frame.get("spec"))
+            spec = frame.get("spec")
+            line = switches.chat_app_line(spec) or skill_card.chat_app_line(spec)
             if line is not None:
                 reading.settings.append(line)
         elif kind == "ui" or (kind == "viz" and frame.get("kind") != CONNECTOR_CARD):

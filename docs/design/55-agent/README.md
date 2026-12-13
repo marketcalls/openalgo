@@ -2266,11 +2266,13 @@ section names the off skills, nothing more ("Off for you: openscript,
 flow-builder. Asked for one, call show_skill_setting with its name. Only the
 trader turns skills on."), and `show_skill_setting` (the `skill_card`
 toolkit) draws the shared `setting_off` card with a button to that bot's Skills
-page, so asking for an off skill is never a dead end. The bot never turns a
-skill on itself. `get_skill_instructions` refuses an off skill by name.
+page, so asking for an off skill is never a dead end. A chat app gets the card
+as one line with the page's whole address (`skill_card.chat_app_line`, which
+sends nothing for a card whose button opens any other page). The bot never
+turns a skill on itself. `get_skill_instructions` refuses an off skill by name.
 
 The /trading Assistant panel runs the built-in bot, so the chart surface lists
-OpenScript only when the built-in bot has it on.
+a skill only when the built-in bot has it on.
 
 **A skill can bring its own tools.** `SkillSpec.toolkits` names the toolkits a
 skill brings: turning it on for a bot offers them to that bot, and turning it

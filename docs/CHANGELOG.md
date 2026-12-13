@@ -16,8 +16,9 @@ fix, live in [docs/releases](releases/).
   what the skill is for, and about how many tokens it adds a message. A bot
   with no skill on carries no skills guidance and no skill tools at all.
 - **Asking for a skill that is off is not a dead end.** The bot says which
-  skill is off for it and shows a card with a button to its Skills page. It
-  never turns a skill on itself.
+  skill is off for it and shows a card with a button to its Skills page; on
+  Telegram or WhatsApp the card is one line with the page's link. It never
+  turns a skill on itself.
 - **Upgrading asks once.** An install that was in use gets one Inbox item:
   "Skills are now turned on per bot. Turn on OpenScript and Flow for a bot?",
   answered right there with a bot picker, Turn on or Not now. It never comes
@@ -32,8 +33,8 @@ fix, live in [docs/releases](releases/).
   never reads an uploaded skill.
 - **Skills a bot learned have switches too.** An off one is kept, and can be
   changed or deleted, but the bot does not read it.
-- **The Trading page's assistant follows the built-in bot.** It offers the
-  OpenScript skill only when the built-in bot has it on.
+- **The Trading page's assistant follows the built-in bot.** It offers a
+  skill only when the built-in bot has it on.
 - **Automations on, per bot, and Pause all.** A bot's Automations page has an
   Automations on switch, and All bots has Pause all. Either holds the bot's
   routines, check-backs and price watches, and keeps each one's own switch. A
