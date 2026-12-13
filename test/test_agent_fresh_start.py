@@ -8,7 +8,9 @@ answering real agno runs through the chat route.
 
 from __future__ import annotations
 
+import json
 import threading
+import time
 import types
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -408,6 +410,161 @@ class TestWhatTheModelReceives:
 
 
 STOPPED = "the question you stopped"
+
+
+def stored(conversation_id: int) -> bool:
+    """Whether the chat's turn has stored its answer, within 10 s."""
+    deadline = time.monotonic() + 10
+    while live_turns.running(conversation_id, USER) is not None:
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.05)
+    return True
+
+
+def held_for_approval_then_checked_back(conversation_id: int) -> None:
+    """An order waits in the Inbox, and a check-back answered in the chat since."""
+    agent_db.update_conversation(conversation_id, USER, agno_session_id="old-session")
+    agent_db.add_message(conversation_id, "user", ABOVE)
+    agent_db.add_message(
+        conversation_id,
+        "assistant",
+        "waiting for your approval",
+        notices=[{"type": "confirm", "tool": "place_order"}, {"type": "run", "run_id": "held"}],
+    )
+    agent_db.add_message(conversation_id, "user", "check back", origin="check_back")
+    agent_db.add_message(
+        conversation_id, "assistant", "checked back", notices=[{"type": "run", "run_id": "cb"}]
+    )
+    opened = agent_db.open_inbox_item(
+        USER,
+        None,
+        conversation_id,
+        agent_db.NewInboxItem(
+            kind="approval",
+            origin="chat",
+            subject="Sell NIFTY",
+            text="Sell 1 lot of NIFTY.",
+            card={"source": "api", "session_id": "old-session", "run_id": "held"},
+        ),
+    )
+    assert opened is not None
+
+
+@pytest.mark.usefixtures("store")
+class TestAHeldApproval:
+    def test_a_fresh_start_waits_for_every_approval_open_in_the_chat(self):
+        conversation_id = conversation()
+        held_for_approval_then_checked_back(conversation_id)
+
+        row, reason = compaction.start_fresh(conversation_id)
+
+        assert row is None and reason == compaction.REFUSED_AWAITING_APPROVAL
+        assert agent_db.agno_session_of(conversation_id) == "old-session"
+
+    def test_one_resumed_after_a_fresh_start_never_binds_the_session_it_left(
+        self,
+        routes,  # noqa: F811
+        monkeypatch,
+    ):
+        conversation_id = conversation()
+        held_for_approval_then_checked_back(conversation_id)
+        monkeypatch.setattr(agent_db, "has_open_approval", lambda _conversation_id: False)
+        divider, reason = compaction.start_fresh(conversation_id)
+        assert divider is not None, reason
+
+        def stream_continue(_agent, **kwargs):
+            start = {"type": "start", "run_id": "held", "session_id": kwargs["session_id"]}
+            yield f"data: {json.dumps(start)}\n\n"
+            yield 'data: {"type": "done", "reason": "stop"}\n\n'
+
+        monkeypatch.setattr(agent_routes.agent_stream, "stream_continue", stream_continue)
+        response = routes.client.post(
+            f"{API}/chat/confirm",
+            json={
+                "run_id": "held",
+                "session_id": "old-session",
+                "conversation_id": conversation_id,
+                "decisions": [{"id": "call-1", "approved": False, "tool": "place_order"}],
+            },
+        )
+
+        assert response.status_code == 200, response.get_data(as_text=True)
+        assert stored(conversation_id)
+        assert agent_db.agno_session_of(conversation_id) is None
+
+
+def start_fresh_while_built(turns, monkeypatch, conversation_id: int) -> list[tuple[int, Any]]:
+    """Another tab presses Start fresh while the chat's next turn is being built."""
+    built = agent_routes.builder.build_agent
+    landed: list[tuple[int, Any]] = []
+
+    def build_while_another_tab_starts_fresh(context, **kwargs):
+        if not landed:
+            other_tab = threading.Thread(
+                target=lambda: landed.append(TestRoute().post(turns.routes, conversation_id))
+            )
+            other_tab.start()
+            other_tab.join(10)
+        return built(context, **kwargs)
+
+    monkeypatch.setattr(agent_routes.builder, "build_agent", build_while_another_tab_starts_fresh)
+    return landed
+
+
+@pytest.mark.usefixtures("store")
+class TestATurnReadingAsItLands:
+    def test_the_fresh_start_waits_for_the_turn_that_reads_the_chat(self, turns, monkeypatch):
+        conversation_id = conversation()
+        ask(turns.routes, conversation_id, ABOVE)
+        landed = start_fresh_while_built(turns, monkeypatch, conversation_id)
+
+        ask(turns.routes, conversation_id, "racing question")
+
+        assert landed[0][0] == 409 and landed[0][1]["message"] == agent_routes.STOP_BEFORE_FRESH
+        assert not compaction.is_fresh_start(agent_db.latest_compaction(conversation_id))
+        assert stored(conversation_id)
+        assert not live_turns.starting(conversation_id)
+
+    def test_a_turn_refused_after_it_began_reading_leaves_start_fresh_free(
+        self, turns, monkeypatch
+    ):
+        conversation_id = conversation()
+        ask(turns.routes, conversation_id, ABOVE)
+
+        def cannot_build(_context, **_kwargs):
+            raise agent_routes.builder.AgentBuildError("The model is not set up.")
+
+        monkeypatch.setattr(agent_routes.builder, "build_agent", cannot_build)
+        refused = turns.routes.client.post(
+            f"{API}/chat/stream", json={"conversation_id": conversation_id, "message": "again"}
+        )
+
+        assert refused.status_code == 409, refused.get_data(as_text=True)
+        assert not live_turns.starting(conversation_id)
+        assert TestRoute().post(turns.routes, conversation_id)[0] == 200
+
+    def test_a_turn_crossed_by_one_keeps_neither_its_answer_nor_its_session(
+        self, turns, monkeypatch
+    ):
+        conversation_id = conversation()
+        ask(turns.routes, conversation_id, ABOVE)
+        old_session = agent_db.agno_session_of(conversation_id)
+        monkeypatch.setattr(live_turns, "starting", lambda _conversation_id: False)
+        landed = start_fresh_while_built(turns, monkeypatch, conversation_id)
+
+        ask(turns.routes, conversation_id, "racing question")
+        assert stored(conversation_id)
+        ask(turns.routes, conversation_id, "the next question")
+
+        assert landed[0][0] == 200, landed
+        assert agent_db.agno_session_of(conversation_id) not in (None, old_session)
+        assert ABOVE not in turns.heard.seen[-1]
+        assert [row["content"] for row in agent_db.list_messages(conversation_id)][-3:] == [
+            "racing question",
+            "the next question",
+            "noted",
+        ]
 
 
 @pytest.mark.usefixtures("store")

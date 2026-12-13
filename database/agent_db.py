@@ -5674,6 +5674,26 @@ def inbox_of(user_id: str) -> InboxListing | None:
         return None
 
 
+def has_open_approval(conversation_id: int) -> bool:
+    """Whether a call in this chat still waits in the Inbox for the trader's
+    approval. True when it cannot be read."""
+    try:
+        return (
+            db_session.query(AgInbox.id)
+            .filter(
+                AgInbox.conversation_id == conversation_id,
+                AgInbox.kind == "approval",
+                AgInbox.state == INBOX_OPEN,
+            )
+            .first()
+            is not None
+        )
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the open approvals of chat %s", conversation_id)
+        return True
+
+
 def open_items_in(conversation_id: int, user_id: str) -> list[dict]:
     """The open items of one chat, oldest first: what its cards may still be answered on."""
     try:

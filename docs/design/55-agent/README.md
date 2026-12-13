@@ -1657,10 +1657,19 @@ the trader stopped still stores its answer and binds its session as it ends,
 so the fresh start holds the chat (`live_turns.while_settled`) until every
 turn that began there has stored its answer, a stopped one a newer turn
 replaced included, for up to 10 s, and then says the stopped answer is still
-being saved: every turn that began before the divider is written above it. Nothing is deleted; memory and learned skills
-stay. It is refused while a turn runs (under `live_turns.while_idle`), while
-an order waits for approval, while a summary is being written, in an empty
-chat and twice in a row. The shortcut is the message box's own, so the
+being saved: every turn that began before the divider is written above it.
+The divider's notice names the agno session it left (`retired`), and
+`_persist_turn` never binds the chat to a retired session, so an approval
+resumed from the Inbox cannot bring the old session back. From when a turn
+begins reading the chat until it runs or is refused, it holds a mark
+(`live_turns.Readings`, released when `_start_chat_turn` returns) and a fresh
+start is refused with "Stop the answer first". The turn also notes the chat's
+newest fresh start; should one land before the turn ends, its answer and
+session are not kept (an engine turn is refused at its claim). Nothing is
+deleted; memory and learned skills stay. It is refused while a turn runs,
+while an order waits for approval (the last answer paused, or any approval of
+the chat still open in the Inbox, whatever answered since), while a summary
+is being written, in an empty chat and twice in a row. The shortcut is the message box's own, so the
 browser keeps Ctrl+Shift+K everywhere else on the page.
 
 *Undo* (`compaction.undo_fresh_start`, `POST

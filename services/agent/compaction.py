@@ -658,9 +658,20 @@ def _fresh_refusal(conversation_id: int) -> str | None:
     since = since_fresh_start(rows)
     if not any(row["role"] in ("user", "assistant") for row in since):
         return REFUSED_FRESH_ALREADY if len(since) < len(rows) else REFUSED_EMPTY
-    if _paused(since):
+    if _paused(since) or agent_db.has_open_approval(conversation_id):
         return REFUSED_AWAITING_APPROVAL
     return None
+
+
+def retired(conversation_id: int, session_id: str) -> bool:
+    """Whether a fresh start of this chat left the agno session ``session_id``
+    behind: no turn binds the chat to it again. True when it cannot be read."""
+    try:
+        rows = agent_db.compactions(conversation_id)
+    except Exception:
+        logger.exception(f"Could not read the fresh starts of conversation {conversation_id}")
+        return True
+    return any(is_fresh_start(row) and _meta(row).get("retired") == session_id for row in rows)
 
 
 def start_fresh(conversation_id: int) -> tuple[dict | None, str]:
@@ -689,9 +700,10 @@ def start_fresh(conversation_id: int) -> tuple[dict | None, str]:
         if refusal is not None:
             return None, refusal
         had = agent_db.forget_chat_sessions(conversation_id)
-        row, error = agent_db.add_message(
-            conversation_id, "compaction", "", notices=[{"type": "compaction", "by": BY_FRESH}]
-        )
+        notice: dict[str, Any] = {"type": "compaction", "by": BY_FRESH}
+        if had.agno_session_id:
+            notice["retired"] = had.agno_session_id
+        row, error = agent_db.add_message(conversation_id, "compaction", "", notices=[notice])
         if row is None:
             logger.warning(
                 f"Could not store the fresh start of conversation {conversation_id}: {error}"

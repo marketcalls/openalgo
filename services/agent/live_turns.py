@@ -422,6 +422,8 @@ _turns: dict[int, LiveTurn] = {}
 #: Each conversation's turns whose answer may not be stored yet, a stopped one
 #: a newer turn replaced in ``_turns`` included (:func:`while_settled`).
 _unstored: dict[int, list[LiveTurn]] = {}
+#: Each conversation's turns reading the chat before they register (:class:`Readings`).
+_reading: dict[int, set[object]] = {}
 _registry_lock = real_threading.Lock()
 #: One per conversation, held while a turn registers there and while what may
 #: only be written between turns is (:func:`while_idle`).
@@ -514,6 +516,57 @@ def _unstored_turns(conversation_id: int) -> list[LiveTurn]:
     return kept
 
 
+class Readings:
+    """The chats a turn being started reads before it registers, from :func:`readings`."""
+
+    def __init__(self) -> None:
+        self._taken: list[tuple[int, object]] = []
+
+    def take(self, conversation_id: int) -> object:
+        """Note that the turn begins reading the chat it will answer in; its mark for :func:`begin`.
+
+        Taken under the conversation's claim, so a fresh start (:func:`while_settled`)
+        either ends before the turn reads the chat or sees it reading and refuses.
+        """
+        mark = object()
+        with _claims.hold(conversation_id), _registry_lock:
+            _reading.setdefault(conversation_id, set()).add(mark)
+        self._taken.append((conversation_id, mark))
+        return mark
+
+    def release(self) -> None:
+        with _registry_lock:
+            for conversation_id, mark in self._taken:
+                _stop_reading(conversation_id, mark)
+        self._taken.clear()
+
+
+@contextmanager
+def readings() -> Iterator[Readings]:
+    """Marks for a turn being started, each cleared by :func:`begin` or when this ends."""
+    taken = Readings()
+    try:
+        yield taken
+    finally:
+        taken.release()
+
+
+def starting(conversation_id: int) -> bool:
+    """Whether a turn reads the chat and has not registered yet (:class:`Readings`)."""
+    with _registry_lock:
+        return bool(_reading.get(conversation_id))
+
+
+def _stop_reading(conversation_id: int, mark: object) -> None:
+    """Takes ``_registry_lock`` held."""
+    marks = _reading.get(conversation_id)
+    if marks is None:
+        return
+    marks.discard(mark)
+    if not marks:
+        del _reading[conversation_id]
+
+
 @contextmanager
 def while_settled(conversation_id: int, user_id: str, timeout: float) -> Iterator[bool]:
     """Whether no turn runs in a conversation and every stopped one has stored its answer,
@@ -526,7 +579,7 @@ def while_settled(conversation_id: int, user_id: str, timeout: float) -> Iterato
     """
     deadline = time.monotonic() + timeout
     with _claims.try_hold(conversation_id, timeout=timeout) as held:
-        if not held or busy(conversation_id, user_id):
+        if not held or busy(conversation_id, user_id) or starting(conversation_id):
             yield False
             return
         with _registry_lock:
@@ -581,6 +634,7 @@ def begin(
     waits_unwatched: bool = False,
     cancel: Callable[[str | None], None] | None = None,
     background: bool = False,
+    read_mark: object | None = None,
 ) -> LiveTurn:
     """Register a turn in a conversation, to be driven with :meth:`LiveTurn.drive`.
 
@@ -592,12 +646,15 @@ def begin(
             see :class:`LiveTurn`.
         cancel: Stops the run at once when it is abandoned; see :class:`LiveTurn`.
         background: The server started it on its own; see :class:`LiveTurn`.
+        read_mark: The turn's mark from :meth:`Readings.take`, which it clears.
     """
     turn = LiveTurn(conversation_id, user_id, keep_unwatched, cancel, waits_unwatched, background)
     with _claims.hold(conversation_id), _registry_lock:
         _purge(time.monotonic())
         _turns[conversation_id] = turn
         _unstored[conversation_id] = [*_unstored_turns(conversation_id), turn]
+        if read_mark is not None:
+            _stop_reading(conversation_id, read_mark)
     events.turn_started(conversation_id)
     return turn
 
@@ -620,3 +677,4 @@ def _reset_for_tests() -> None:
     with _registry_lock:
         _turns.clear()
         _unstored.clear()
+        _reading.clear()

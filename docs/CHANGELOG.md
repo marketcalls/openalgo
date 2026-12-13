@@ -49,8 +49,11 @@ fix, live in [docs/releases](releases/).
   gives the chat new sessions under a "Fresh start" line: the bot no longer
   reads what is above it, routine reports included, even after you stop an
   answer or it fails, and nothing is deleted. Memory and learned skills
-  stay. Undo on the line puts the chat back as it was, until you send the
-  next message.
+  stay. It waits while an order of the chat waits for your approval in the
+  Inbox, and while a message is on its way into the chat from another tab, a
+  chat app or a check-back; an approval answered later never brings the old
+  session back. Undo on the line puts the chat back as it was, until you send
+  the next message.
 - **Dictation.** The microphone in the composer fills the box with what you
   say, in browsers that take dictation; it never sends on its own, and it works
   while the bot answers. Typing or sending stops it at once.
