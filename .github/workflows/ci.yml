@@ -957,6 +957,29 @@ jobs:
           '
           echo "[smoke] $SUFFIX OK"
 
+      # The engines' safety Test inside the image, natively on each leg:
+      # Claude Code's confinement and canaries, the egress and process
+      # checks, and Codex's Test, with the fake Claude Code CLI and fake Codex
+      # app server from test/fixtures/engines. The first command fails unless
+      # OpenAlgo sees itself inside Docker (/.dockerenv), so the tests below
+      # run with engines on as a Docker install has them.
+      - name: Engine safety tests inside the image
+        if: github.event_name == 'pull_request'
+        run: |
+          IMAGE="openalgo-ci:${{ matrix.suffix }}"
+          docker run --rm --entrypoint /app/.venv/bin/python "$IMAGE" -c '
+          from utils.install_kind import in_docker
+          assert in_docker(), "OpenAlgo does not see itself inside Docker"
+          print("in_docker() is true")
+          '
+          docker run --rm --entrypoint /app/.venv/bin/python "$IMAGE" -m pytest \
+            test/test_agent_engines_confinement.py \
+            test/test_agent_engines_egress.py \
+            test/test_agent_engines_procs.py \
+            test/test_agent_engines_codex.py::test_the_safety_test_runs_codex_through_the_same_runner \
+            test/test_agent_engines_chat.py::test_inside_docker_an_engine_is_switched_on_and_answers_as_anywhere \
+            -q -o addopts= -p no:cacheprovider --basetemp=/tmp/pytest --timeout 600 -rfEs
+
       # Export the per-arch digest so the docker-manifest job can pick it
       # up and assemble the final manifest list.
       - name: Export digest
