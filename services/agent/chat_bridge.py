@@ -23,11 +23,11 @@ from flask import Flask
 
 from database import agent_db
 from database.agent_db import ChannelAccount
-from services.agent import bots, channel_approvals, inbox, live_turns, media_store
+from services.agent import bots, channel_approvals, inbox, live_turns, media_store, switches
 from services.agent.channel_approvals import Waiting
 from services.agent.engines import approvals as engine_approvals
-from services.agent.tools import flow_gen, openscript_gen, strategy_gen
-from services.agent.tools.mcp import MCP_ACTION_TOOL
+from services.agent.tools import flow_gen, openscript_gen, skill_card, strategy_gen
+from services.agent.tools.mcp import CONNECTOR_CARD, MCP_ACTION_TOOL
 from services.agent.tools.orders import MUTATING_TOOLS
 from services.agent.tools.routines import CODE_TOOL, DELETE_TOOL, RESUME_TOOL
 from services.agent.unattended import (
@@ -36,6 +36,7 @@ from services.agent.unattended import (
     ChannelTurnStarter,
     FollowedTurn,
 )
+from utils.config import build_external_url
 from utils.db_sessions import session_cleanup
 from utils.logging import get_logger
 from utils.runtime import spawn_background
@@ -49,10 +50,17 @@ ARGS_CHARS = 1500
 MAX_MEDIA_SENT = 4
 
 BUSY = "Your bot is still answering. Wait for its answer, or send /stop to stop it."
+QUESTION_NOT_OPEN = (
+    "That report is still waiting for its chat in OpenAlgo to finish a reply, so its question "
+    "is not open yet. Send your answer again in a minute."
+)
 NOT_CONNECTED = "OpenAlgo is still starting. Send it again in a moment."
 NO_ANSWER = "The bot ended without an answer."
+DRAWN = "This answer also has a chart or view, which shows in OpenAlgo's chat."
 FAILED = "OpenAlgo could not answer this message. Try again in a moment."
 PAUSED_HERE = "{bot} is paused here. Turn it back on in OpenAlgo, Agent settings, Chat apps."
+OFF_HERE = "{app} is off for {bot}, so this request waits in OpenAlgo: {url}"
+APP_NAMES = {"telegram": "Telegram", "whatsapp": "WhatsApp"}
 ASKS = "Your bot asks to:\n{what}\n\nApprove it?"
 LACKS = (
     "Your bot asks to:\n{what}\n\nIt lacks {missing}, so it cannot be approved. "
@@ -123,6 +131,19 @@ def paused_here(bot_name: str) -> str:
     return PAUSED_HERE.format(bot=bot_name)
 
 
+def off_here(link: dict[str, Any], token: str) -> str:
+    """The one line an Approve or Deny pressed in a pairing switched off gets: where its
+    request waits, its chat when the request is still held, else the Inbox."""
+    user_id = str(link["user_id"])
+    waiting = channel_approvals.peek(token, user_id)
+    path = "/agent/inbox" if waiting is None else f"/agent/c/{waiting.conversation_id}"
+    return OFF_HERE.format(
+        app=APP_NAMES.get(str(link.get("kind")), "This chat app"),
+        bot=bots.name_of(link.get("bot_id"), user_id),
+        url=build_external_url(path),
+    )
+
+
 def _answers(link: dict[str, Any]) -> bool:
     return link.get("enabled") is True
 
@@ -133,9 +154,11 @@ class Reading:
 
     text: list[str] = field(default_factory=list)
     questions: list[str] = field(default_factory=list)
+    settings: list[str] = field(default_factory=list)
     media: list[str] = field(default_factory=list)
     error: str | None = None
     told: bool = False
+    drawn: bool = False
 
     def flush(self, messenger: Messenger) -> None:
         """Send the words so far, so what comes next reads after them."""
@@ -147,7 +170,9 @@ class Reading:
 
     def answer(self) -> str | None:
         """What is left to send at the turn's end: None when it was all sent already."""
-        parts = ["".join(self.text).strip(), *self.questions]
+        parts = ["".join(self.text).strip(), *self.questions, *dict.fromkeys(self.settings)]
+        if self.drawn:
+            parts.append(DRAWN)
         if self.error:
             parts.append(self.error)
         said = "\n\n".join(part for part in parts if part)
@@ -388,6 +413,13 @@ def read(frames: Iterable[dict[str, Any]], messenger: Messenger, turn: Turn) -> 
             offer(frame, turn, messenger)
         elif kind == "media":
             reading.media.extend(ready_media(frame))
+        elif kind == "viz" and frame.get("kind") == switches.SETTING_CARD:
+            spec = frame.get("spec")
+            line = switches.chat_app_line(spec) or skill_card.chat_app_line(spec)
+            if line is not None:
+                reading.settings.append(line)
+        elif kind == "ui" or (kind == "viz" and frame.get("kind") != CONNECTOR_CARD):
+            reading.drawn = True
         elif kind == "error":
             reading.error = str(frame.get("message") or FAILED)
         elif kind == "done":
@@ -533,26 +565,55 @@ class _Answering:
 
     turn: Turn
     item_id: int
-    request_id: str
+    held: channel_approvals.HeldQuestion
+
+
+class _NotOpenYet(Exception):
+    """The report that asks is still waiting for its chat, so its question is not open yet."""
+
+
+def _coming_question(request_id: str, user_id: str) -> agent_db.ComingQuestion | None:
+    run_id = request_id.removeprefix(inbox.REPORT_REQUEST)
+    return agent_db.coming_question(int(run_id), user_id) if run_id.isdigit() else None
 
 
 def _answering(account: ChannelAccount) -> _Answering | None:
     """The report's question this message answers, claimed; None when it answers none.
 
-    The answer passes the Inbox's own checks, and may trade only when both the
-    pairing and the question's turn allow it.
+    Only a pairing that talks to the report's bot answers it; for any other the
+    question stays held for the next message. The answer passes the Inbox's own
+    checks, and may trade only when both the pairing and the question's turn
+    allow it.
+
+    Raises:
+        _NotOpenYet: The report has not reached its chat yet; the question stays held.
     """
     link = agent_db.channel_link(account.kind, account.external_id, account.chat_id)
     if link is None:
         return None
     user_id = str(link["user_id"])
-    request_id = channel_approvals.take_question(account.kind, user_id)
-    if request_id is None:
+    held = channel_approvals.take_question(account.kind, user_id)
+    if held is None:
         return None
     try:
-        found = agent_db.inbox_item_of(user_id, request_id=request_id)
-        if found is None or found["kind"] != "question" or found.get("conversation_id") is None:
+        found = agent_db.inbox_item_of(user_id, request_id=held.request_id)
+    except agent_db.InboxUnreadable:
+        channel_approvals.give_back_question(account.kind, user_id, held)
+        return None
+    if found is None:
+        coming = _coming_question(held.request_id, user_id)
+        if coming is None:
             return None
+        channel_approvals.give_back_question(account.kind, user_id, held)
+        if coming.bot_id != link.get("bot_id"):
+            return None
+        raise _NotOpenYet
+    if found.get("bot_id") != link.get("bot_id"):
+        channel_approvals.give_back_question(account.kind, user_id, held)
+        return None
+    if found["kind"] != "question" or found.get("conversation_id") is None:
+        return None
+    try:
         item = inbox.check(user_id, int(found["id"]))
     except (agent_db.InboxUnreadable, inbox.Refused):
         return None
@@ -560,13 +621,13 @@ def _answering(account: ChannelAccount) -> _Answering | None:
         return None
     trading = bool(link.get("trading")) and (item.get("card") or {}).get("trading") is True
     turn = Turn(user_id, int(item["conversation_id"]), trading)
-    return _Answering(turn, int(item["id"]), request_id)
+    return _Answering(turn, int(item["id"]), held)
 
 
 def _not_answered(answering: _Answering | None, kind: str) -> None:
     if answering is not None:
         inbox.release(answering.item_id)
-        channel_approvals.hold_question(kind, answering.turn.user_id, answering.request_id)
+        channel_approvals.give_back_question(kind, answering.turn.user_id, answering.held)
 
 
 def answer(account: ChannelAccount, words: str, messenger: Messenger) -> None:
@@ -581,7 +642,11 @@ def answer(account: ChannelAccount, words: str, messenger: Messenger) -> None:
         return
     answering = None
     try:
-        answering = _answering(account)
+        try:
+            answering = _answering(account)
+        except _NotOpenYet:
+            messenger.say(QUESTION_NOT_OPEN)
+            return
         turn = answering.turn if answering is not None else _turn_of(account, words)
         if turn is None:
             return
@@ -635,10 +700,11 @@ def decide(link: dict[str, Any], token: str, approve: bool, messenger: Messenger
     on. A paused API run is resumed, and followed to its answer. A refusal says
     why; one that may pass, such as a store that could not be read or a stream
     slot still taken, keeps the buttons for another press. A pairing switched off
-    answers nothing, so its request waits for OpenAlgo's own page.
+    answers no call: it says where the request waits in OpenAlgo, with a link, and
+    keeps the buttons.
     """
     if not _answers(link):
-        return paused_here(bots.name_of(link.get("bot_id"), str(link["user_id"])))
+        return off_here(link, token)
     waiting = channel_approvals.take(token, str(link["user_id"]))
     if waiting is None or (approve and not waiting.can_approve):
         return ENDED

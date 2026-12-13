@@ -409,7 +409,7 @@ class TestScope:
 
         keys = {spec.key for spec in agent_tools.select_specs(bots.scoped(context(), bot))}
 
-        assert keys == {"market", "symbols", bots.ORDERS_TOOLKIT, bots.SKILL_CARD_TOOLKIT}
+        assert keys == {"market", "symbols", *bots.ALWAYS_OFFERED, bots.SKILL_CARD_TOOLKIT}
 
     def test_may_trade_alone_decides_the_order_tools(self) -> None:
         with pytest.raises(ValueError, match="does not exist: orders"):
@@ -654,7 +654,7 @@ class TestRoutes:
         assert asked.toolkits == {
             "market",
             "options",
-            bots.ORDERS_TOOLKIT,
+            *bots.ALWAYS_OFFERED,
             bots.SKILL_CARD_TOOLKIT,
         }
         assert asked.trading_enabled is False
@@ -855,7 +855,7 @@ class TestRoutes:
         response.get_data()
         ((asked, kwargs),) = routes.built
         assert kwargs["model_id"] == model_id
-        assert asked.toolkits == {"market", bots.ORDERS_TOOLKIT, bots.SKILL_CARD_TOOLKIT}
+        assert asked.toolkits == {"market", *bots.ALWAYS_OFFERED, bots.SKILL_CARD_TOOLKIT}
         assert asked.turn_origin is None
 
     def test_an_approval_resumes_a_routine_s_turn_as_the_routine_s(
@@ -904,7 +904,7 @@ class TestRoutes:
         ((asked, kwargs),) = routes.built
         assert asked.bot_id == bot["id"]
         assert asked.paper is True
-        assert asked.toolkits == {"market", bots.ORDERS_TOOLKIT}
+        assert asked.toolkits == {"market", *bots.ALWAYS_OFFERED}
         (section,) = [s for s in kwargs["extra_sections"] if s.key == bots.SECTION_KEY]
         assert "Watch the open" in section.body
 
@@ -1007,7 +1007,7 @@ class TestEngineRoute:
         assert seen["context"].toolkits == {
             "market",
             "options",
-            bots.ORDERS_TOOLKIT,
+            *bots.ALWAYS_OFFERED,
             bots.SKILL_CARD_TOOLKIT,
         }
         assert seen["context"].web_search_enabled is False

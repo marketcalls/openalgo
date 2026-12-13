@@ -16,8 +16,11 @@ be compared across expiries:
         Delta-weighted notional of the open interest, in rupees crore. Put
         delta is already negative, so no sign is imposed.
 
-OI is the broker's open interest in units (quantity), the same figure every
-other OI tool divides by the lot size to show lots.
+OI is the open interest in the units the price is quoted in. NFO and BFO
+publish it in those units; MCX publishes lots, which services/oi_units.py
+converts by each contract's price units per lot. CDS, BCD, NCDEX and CRYPTO
+figures, whose unit is not known, are used as published. The cells carry the
+open interest as published.
 
 Raw rupee values are not like for like across expiries on their own: a
 near-dated strike carries far more gamma than the same strike weeks out, so a
@@ -46,6 +49,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from services.broker_busy import is_broker_busy
+from services.oi_units import contract_expiry, units_per_oi
 from services.option_chain_service import get_option_chain
 from utils.logging import get_logger
 
@@ -67,15 +71,14 @@ FLIP_GRID_POINTS = 241
 
 _SECONDS_PER_YEAR = 365.0 * 86400.0
 
-# Matches calculate_time_to_expiry(): below about an hour Black-76 is unstable.
-_MIN_YEARS = 0.0001
-
 
 def _round(value: float, digits: int = 2) -> float:
     return round(float(value), digits)
 
 
-def _leg_exposure(leg: dict[str, Any] | None, spot: float, sign: float) -> dict[str, Any]:
+def _leg_exposure(
+    leg: dict[str, Any] | None, spot: float, sign: float, units_per_contract: float
+) -> dict[str, Any]:
     """
     GEX and DEX contributed by one option leg.
 
@@ -83,21 +86,25 @@ def _leg_exposure(leg: dict[str, Any] | None, spot: float, sign: float) -> dict[
         leg: Chain leg (ce or pe) with oi and, when computable, gamma and delta
         spot: Underlying price
         sign: +1 for calls, -1 for puts (GEX dealer convention)
+        units_per_contract: Price units one count of the leg's open interest holds
 
     Returns:
-        Dict with oi, gex, dex, iv and whether the Greeks were available
+        Dict with oi as published, oi in price units, gex, dex, iv and whether
+        the Greeks were available
     """
     if not leg:
-        return {"oi": 0, "gex": 0.0, "dex": 0.0, "iv": 0.0, "priced": False}
+        return {"oi": 0, "units": 0.0, "gex": 0.0, "dex": 0.0, "iv": 0.0, "priced": False}
 
     oi = leg.get("oi") or 0
+    units = oi * units_per_contract
     has_greeks = "gamma" in leg and "delta" in leg
     gamma = leg.get("gamma") or 0.0
     delta = leg.get("delta") or 0.0
-    gex = sign * gamma * oi * spot * spot * 0.01 / CRORE
-    dex = delta * oi * spot / CRORE
+    gex = sign * gamma * units * spot * spot * 0.01 / CRORE
+    dex = delta * units * spot / CRORE
     return {
         "oi": oi,
+        "units": units,
         "gex": gex,
         "dex": dex,
         "iv": leg.get("implied_volatility") or 0.0,
@@ -301,6 +308,20 @@ def get_strike_profile(
             forward = chain_response.get("forward_price") or spot
             expiry_ts = chain_response.get("expiry_ts")
 
+            lot_size = None
+            for row in chain_response.get("chain", []):
+                leg = row.get("ce") or row.get("pe") or {}
+                if leg.get("lotsize"):
+                    lot_size = leg["lotsize"]
+                    break
+            per_contract = units_per_oi(
+                exchange,
+                lot_size or 1,
+                underlying=chain_response.get("underlying", underlying),
+                expiry=contract_expiry(chain_response.get("expiry_date")),
+                if_unit_unknown=1,
+            )
+
             rows: dict[float, dict[str, Any]] = {}
             total_gex = 0.0
             total_dex = 0.0
@@ -308,8 +329,8 @@ def get_strike_profile(
                 strike = row.get("strike")
                 if not isinstance(strike, (int, float)) or strike <= 0:
                     continue
-                ce = _leg_exposure(row.get("ce"), spot, 1.0)
-                pe = _leg_exposure(row.get("pe"), spot, -1.0)
+                ce = _leg_exposure(row.get("ce"), spot, 1.0, per_contract)
+                pe = _leg_exposure(row.get("pe"), spot, -1.0, per_contract)
                 gex = ce["gex"] + pe["gex"]
                 dex = ce["dex"] + pe["dex"]
                 # Open interest with no Greeks to weight it is unknown, not zero.
@@ -338,19 +359,12 @@ def get_strike_profile(
                                 (
                                     float(strike),
                                     float(forward),
-                                    max(years, _MIN_YEARS),
+                                    years,
                                     leg["iv"] / 100.0,
-                                    float(leg["oi"]),
+                                    float(leg["units"]),
                                     sign,
                                 )
                             )
-
-            lot_size = None
-            for row in chain_response.get("chain", []):
-                leg = row.get("ce") or row.get("pe") or {}
-                if leg.get("lotsize"):
-                    lot_size = leg["lotsize"]
-                    break
 
             expiries_out.append(
                 {

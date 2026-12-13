@@ -107,7 +107,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from services.agent import page_reader, prompts
+from services.agent import page_reader, prompts, web_sources
 from services.agent.tools import context_value
 from services.agent.tools.base import OpenAlgoToolkit, call_on_hub, dumps_capped
 from utils import real_threading
@@ -591,23 +591,7 @@ class FetchUrlCheck:
     reason: str = ""
 
 
-def url_key(url: str) -> str:
-    """A form of a URL that two spellings of one page share.
-
-    Args:
-        url: An absolute http or https URL.
-
-    Returns:
-        ``host/path?query`` in lower case without scheme, ``www.``, fragment or
-        a trailing slash.
-    """
-    parts = urlsplit(url.strip())
-    host = (parts.hostname or "").lower()
-    if host.startswith("www."):
-        host = host[4:]
-    path = parts.path.rstrip("/")
-    query = f"?{parts.query}" if parts.query else ""
-    return f"{host}{path}{query}".lower()
+url_key = web_sources.url_key
 
 
 def _blocked_host(host: str) -> str:
@@ -2137,6 +2121,7 @@ class WebSearchToolkit(OpenAlgoToolkit):
         # returned (the only ones web_fetch accepts besides the operator's own)
         # and the pages already read, so reading on with offset is free.
         self._seen_urls: dict[str, str] = {}
+        self._turn_pages = web_sources.log_of(context)
         self._pages: dict[str, ProviderOutcome] = {}
         # Preferred sources whose page could not be read during this run. They
         # are skipped from then on, so one blocked site costs one failed call
@@ -2245,6 +2230,12 @@ class WebSearchToolkit(OpenAlgoToolkit):
         exact = url.strip().split("#", 1)[0]
         if exact:
             self._seen_urls[url_key(exact)] = exact
+            self._note_pages([exact])
+
+    def _note_pages(self, urls: list[str]) -> None:
+        """Record pages this turn returned or opened, so a view may cite them."""
+        if self._turn_pages is not None:
+            self._turn_pages.note(urls)
 
     def _live_preferred_sources(self) -> list[str]:
         """The preferred sources that have not failed during this run.
@@ -2561,6 +2552,7 @@ class WebSearchToolkit(OpenAlgoToolkit):
             )
 
         self.budget.record()
+        self._note_pages([str(row.get("url") or "") for row in outcome.citations])
         payload = {
             "ok": True,
             "provider": PROVIDER_PERPLEXITY,
@@ -2703,6 +2695,7 @@ class WebSearchToolkit(OpenAlgoToolkit):
             return self.to_json(payload)
 
         self.budget.record()
+        self._note_pages([check.url, outcome.final_url or ""])
         if len(self._pages) < MAX_PAGES_PER_RUN:
             self._pages[url_key(check.url)] = ProviderOutcome(
                 ok=True,

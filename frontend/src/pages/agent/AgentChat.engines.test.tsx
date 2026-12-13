@@ -17,6 +17,7 @@ import { ENGINE_COMPACTION_HINT, ENGINE_COMPACTION_TITLE } from '@/components/ag
 import { COMPACT_NOW } from '@/components/agent/ContextReading'
 import type { AgentFrame, AgentStreamRequest } from '@/lib/agent/stream'
 import { builtinBot } from '@/test/botFixtures'
+import * as candleCharts from '@/test/candleChartHarness'
 import { claudeSnapshot, engineModelRow, listing, modelRow } from '@/test/engineFixtures'
 import { fireEvent, render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import AgentChat from './AgentChat'
@@ -27,34 +28,7 @@ const sent: Record<string, unknown>[] = []
 const compacted: Array<[number, unknown]> = []
 let openedModel: number | null = null
 
-const charts = vi.hoisted(() => {
-  const drawn: Array<{ host: HTMLElement; bars: unknown[] }> = []
-  const createChart = (host: HTMLElement) => {
-    const chart = { host, bars: [] as unknown[] }
-    drawn.push(chart)
-    return {
-      addSeries: () => ({
-        setData: (bars: unknown[]) => {
-          if (chart.bars.length === 0) chart.bars = bars
-        },
-        priceScale: () => ({ setOptions: () => {} }),
-      }),
-      primaryBars: () => chart.bars,
-      fitContent: () => {},
-      timeScale: { barSpacing: 6, setBarSpacing: () => {} },
-      addIndicator: () => {},
-      destroy: () => {},
-    }
-  }
-  return { drawn, createChart }
-})
-
-vi.mock('openalgo-charts', () => ({
-  createChart: charts.createChart,
-  isValidTimezone: () => false,
-  lightTheme: {},
-  darkTheme: {},
-}))
+vi.mock('openalgo-charts', () => import('@/test/candleChartHarness'))
 
 vi.mock('openalgo-charts/transform', () => ({}))
 
@@ -239,14 +213,16 @@ beforeEach(() => {
   sent.length = 0
   compacted.length = 0
   openedModel = null
-  charts.drawn.length = 0
+  candleCharts.resetCharts()
   localStorage.clear()
 })
 
 /** The chart a `candles` visualization drew, by the instrument it names. */
 async function drawnChart(symbol: string) {
   const figure = await screen.findByRole('figure', { name: new RegExp(symbol) })
-  await waitFor(() => expect(charts.drawn.some((chart) => figure.contains(chart.host))).toBe(true))
+  await waitFor(() =>
+    expect(candleCharts.charts.some((chart) => figure.contains(chart.host))).toBe(true)
+  )
   return figure
 }
 

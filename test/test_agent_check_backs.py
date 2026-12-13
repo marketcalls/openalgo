@@ -184,6 +184,19 @@ class TestTool:
         (row,) = agent_db.check_backs_of(chat, USER) or []
         assert row["send_to"] == ["telegram", "slack"]
 
+    def test_a_chat_keeps_a_chosen_channel_that_stopped_being_set_up(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(report_delivery, "set_up", lambda name: name != "slack")
+        chat = conversation()
+        due = stored(chat, due=NOW + timedelta(days=1), options={"send_to": ["slack"]})
+
+        reply = toolkit(chat).check_back(change=due, send_to=["telegram", "slack"])
+
+        assert "also sent to Telegram and Slack" in reply
+        (row,) = agent_db.check_backs_of(chat, USER) or []
+        assert row["send_to"] == ["telegram", "slack"]
+
     def test_an_unknown_channel_is_refused_and_says_which(self) -> None:
         chat = conversation()
 
@@ -222,15 +235,14 @@ class TestTool:
     def test_a_turn_with_no_chat_sets_nothing(self) -> None:
         assert "no chat to come back to" in toolkit(None).check_back(note="x", in_minutes=5)
 
-    def test_it_is_offered_on_the_chat_surface_only(self) -> None:
-        keys = {kit.name for kit in build_toolkits(ToolContext(api_key="k", conversation_id=1))}
-        chart = {
-            kit.name
-            for kit in build_toolkits(ToolContext(api_key="k", conversation_id=1, surface="chart"))
-        }
+    def test_it_is_offered_on_the_typed_surfaces_only(self) -> None:
+        def names(surface: str) -> set[str]:
+            context = ToolContext(api_key="k", conversation_id=1, surface=surface)
+            return {kit.name for kit in build_toolkits(context)}
 
-        assert check_backs.TOOLKIT in keys
-        assert check_backs.TOOLKIT not in chart
+        assert check_backs.TOOLKIT in names("chat")
+        assert check_backs.TOOLKIT in names("chart")
+        assert check_backs.TOOLKIT not in names("voice")
 
 
 @pytest.mark.usefixtures("store")
@@ -337,7 +349,7 @@ class TestClock:
         def broken(*_args: Any) -> int:
             raise RuntimeError("boom")
 
-        monkeypatch.setattr(check_backs, "run_due", broken)
+        monkeypatch.setattr(check_backs, "due_work", broken)
 
         clock.tick(Starter(), NOW)
 

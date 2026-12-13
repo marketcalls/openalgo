@@ -724,12 +724,20 @@ export interface Conversation {
   bot_id: number | null
   /** Its own model, or null when it follows its bot's. */
   model_id: number | null
+  /** Where it was opened when not the Agent page: `trading` for the panel beside the chart. */
+  opened_on?: 'trading' | null
   /**
    * Whether an answer is still being written in it, on the server, whether or
    * not a page is following it. Set by the list and the detail routes; a
    * detail that says so has the question stored and not the answer yet.
    */
   running?: boolean
+  /**
+   * Whether a model was asked or answered in it, counting messages older than
+   * the ones the detail holds. Set by the detail route only. A routine's
+   * report and a routine run's opener are no turn.
+   */
+  has_turns?: boolean
   created_at: string
   updated_at: string
 }
@@ -865,6 +873,17 @@ export interface ToolCall {
   args?: Record<string, unknown>
   /** False when the call raised or returned an error. */
   ok?: boolean
+  /**
+   * The call was made before the model had the tool's schema: nothing ran and
+   * the result is that schema. `ok` is false; the step is neutral, not failed.
+   */
+  loaded?: boolean
+  /**
+   * The engine's CLI refused the call with exactly its own answer for a tool it
+   * does not have, such as an OpenAlgo tool called without its prefix: nothing
+   * ran. `ok` is false; the step is neutral, not failed.
+   */
+  misnamed?: boolean
   /** JSON safe and length capped by the server. */
   result?: unknown
   /** Wall clock seconds, or null when the call was not measured. */
@@ -1067,7 +1086,14 @@ export type MessageNotice =
   | { type: 'attachments'; items: StoredAttachment[] }
   | { type: 'error'; message: string; kind: ErrorKind }
   | { type: 'confirm'; run_id: string; session_id: string; requirements: ConfirmRequirement[] }
-  | { type: 'ui'; content: string }
+  | {
+      type: 'ui'
+      content: string
+      view?: string
+      state?: Record<string, unknown>
+      /** The cited page addresses the server accepted for the view's `WebSources`. */
+      pages?: string[]
+    }
   | { type: 'viz'; kind: string; spec: Record<string, unknown>; title: string; source: string }
   | ({ type: 'usage' } & Usage)
   | ({ type: 'engine_request' } & EngineRequest)
@@ -1110,8 +1136,11 @@ export interface ChatMessage {
   created_at: string
 }
 
-/** Who wrote a user row the trader did not type: a check-back's, a routine's or a watch's opening. */
-export type MessageOrigin = 'check_back' | 'routine' | 'watch'
+/**
+ * Who wrote a user row the trader did not type: a check-back's, an AI routine
+ * run's or a watch's opening, or what a Code routine's run printed (`code_run`).
+ */
+export type MessageOrigin = 'check_back' | 'code_run' | 'routine' | 'watch'
 
 export interface ConversationDetail {
   conversation: Conversation
@@ -1592,6 +1621,8 @@ export interface ListConversationsParams {
   limit?: number
   /** One bot's chats: its id, or `builtin`. Absent lists every bot's. */
   bot_id?: BotRef
+  /** Only the chats opened there: `trading` lists the panel's. */
+  opened_on?: 'trading'
 }
 
 /**
@@ -2308,6 +2339,14 @@ export interface RoutineRun {
   created_at: string
 }
 
+/** What a routine's run waits for: a free background slot, or the trader's approval. */
+export interface RoutineQueued {
+  /** How many runs wait ahead of it for a slot; null while its running turn waits on the trader. */
+  ahead: number | null
+  /** "Waiting for a free slot (N ahead)", or "Waiting for your approval in the Inbox". */
+  line: string
+}
+
 export interface Routine {
   id: number
   bot_id: number | null
@@ -2371,6 +2410,8 @@ export interface Routine {
    * webhook or event routine, or one that runs more often than every 15 minutes.
    */
   reports_apart: boolean
+  /** What its run waits for, a free background slot or your approval; null when it waits for neither. */
+  queued: RoutineQueued | null
   /** The fields the Automations page's last change replaced, which undo puts back; null for none. */
   undo: string[] | null
   last_run: RoutineRun | null

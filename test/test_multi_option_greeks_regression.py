@@ -83,7 +83,8 @@ def test_multi_option_greeks_converts_expired_legs_to_zero_greeks(monkeypatch):
     assert response["status"] == "success"
     assert response["summary"] == {"total": 2, "success": 2, "failed": 0}
     assert all(item["status"] == "success" for item in response["data"])
-    assert all(item["implied_volatility"] == 0 for item in response["data"])
+    assert all(item["implied_volatility"] is None for item in response["data"])
+    assert all(item["time_value"] == 0 for item in response["data"])
     assert all(item["greeks"] == {"delta": 0, "gamma": 0, "theta": 0, "vega": 0, "rho": 0} for item in response["data"])
     assert all("expired" in item["note"] for item in response["data"])
 

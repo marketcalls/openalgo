@@ -1419,6 +1419,7 @@ def _runtime_info():
         "thread_pool": None,
         "thread_budget": None,
         "streams": None,
+        "agent_background_runs": None,
         "websocket_proxy_mode": None,
         "websocket_proxy": None,
         "http_pool": None,
@@ -1453,6 +1454,12 @@ def _runtime_info():
         info["streams"] = stream_registry.snapshot()
     except Exception:
         pass
+    try:
+        from services.agent import run_queue
+
+        info["agent_background_runs"] = run_queue.status()
+    except Exception:
+        logger.exception("Could not read the agent's background runs")
     try:
         info["websocket_proxy_mode"] = _proxy_mode_hint()
     except Exception:

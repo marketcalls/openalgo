@@ -20,7 +20,7 @@ interface WatchesProps {
   /** The alert channels set up now, which "Also send to" offers. */
   channels?: readonly ReportChannel[]
   /** Change where a watching one's answer also goes; no menu without it. */
-  onSendTo?: (item: Watch, sendTo: ReportChannel[]) => void
+  onSendTo?: (item: Watch, channel: ReportChannel, on: boolean) => void
   className?: string
 }
 
@@ -46,7 +46,7 @@ function WatchRow({ item, botName, onCancel, channels = NO_CHANNELS, onSendTo }:
           subject={item.note}
           chosen={item.send_to}
           setUp={channels}
-          onChange={(sendTo) => onSendTo(item, sendTo)}
+          onToggle={(channel, on) => onSendTo(item, channel, on)}
         />
       ) : null}
       <Button

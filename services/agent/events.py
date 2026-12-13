@@ -21,7 +21,8 @@ The events, and what each payload holds:
 - ``agent_watches`` ``{"conversation_id": int}``: a watch in that
   conversation was set, cancelled, fired or ended.
 - ``agent_routines`` ``{}``: a routine was made, changed or deleted, or one of
-  its runs started, failed, was missed or was skipped.
+  its runs started, failed, was missed or was skipped, or began to wait for a
+  free background slot, moved up in that line or stopped waiting.
 - ``agent_inbox`` ``{}``: a line reached the inbox, or lines were read or
   cleared.
 - ``agent_channels`` ``{}``: a chat app was paired or unpaired.

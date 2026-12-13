@@ -9,7 +9,7 @@ registry around it.
 from __future__ import annotations
 
 import re
-from collections.abc import MutableMapping
+from collections.abc import Iterable, MutableMapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -55,6 +55,11 @@ class BridgeMount(Protocol):
     def take_live_frames(self) -> list[Frame]:
         """The ``engine_request`` and ``engine_request_resolved`` frames not yet taken.
         Never blocks."""
+        ...
+
+    def note_web(self, urls: Iterable[str]) -> None:
+        """Record pages the engine's own web steps returned or opened this turn, so
+        ``render_ui`` may cite them. Never blocks."""
         ...
 
     def close(self, source: str = "turn_end") -> None:
@@ -124,6 +129,9 @@ class TurnRequest:
         compact: The turn only condenses the session it resumes, at the
             trader's request: no question, no tools, and ``message`` unused.
             The engine's own command for it is the only thing sent.
+        background: The server started the turn on its own (a routine's run,
+            a check-back, a safety Test after an update), so it takes a
+            background engine slot, never one of the trader's (``engines.run``).
 
     Raises:
         ValueError: A model or session id that could be read as a flag, or a
@@ -145,6 +153,7 @@ class TurnRequest:
     bridge: BridgeMount | None = None
     web: bool = False
     compact: bool = False
+    background: bool = False
 
     def __post_init__(self) -> None:
         if self.model is not None and not _MODEL_ID.fullmatch(self.model):

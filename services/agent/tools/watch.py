@@ -69,14 +69,12 @@ class WatchToolkit(OpenAlgoToolkit):
             note: What to do when it gets there, in a few words.
             days: How long to watch, 1 to 30 days; 7 when not given.
             cancel: The number of a watch you set here, to drop it.
-            send_to: Also send your answer when it is met to these: telegram,
-                whatsapp, slack, discord; [] for none. Left out, it goes to the
-                chat apps the trader talks to this bot from. Only when the trader asks.
-            change: The number of a watch you set here, price or order, to change
-                only its send_to.
+            send_to: As check_back's.
+            change: A watch's number here, price or order, to change only its
+                send_to.
 
         Returns:
-            What is watched, what was dropped, or where its answer now goes.
+            What is watched, or what was dropped or changed.
         """
         if not self.user_id or not isinstance(self.conversation_id, int):
             return self._reply(NO_CHAT)
