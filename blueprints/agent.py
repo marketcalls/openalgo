@@ -3938,7 +3938,7 @@ def undo_bot_skill_change(bot_ref: str, change_id: int):
 @agent_bp.route("/api/bots/<bot_ref>/skills/<name>", methods=["PATCH"])
 @check_session_validity
 @_api_limit
-def switch_bot_skill(bot_ref: str, name: str):
+def switch_bot_skill(bot_ref: str, name: str) -> ResponseReturnValue:
     """Turn one of a bot's learned skills on or off: ``{"enabled": bool}``."""
     username = _current_user()
     if not username:
@@ -3961,7 +3961,7 @@ def switch_bot_skill(bot_ref: str, name: str):
     return _skills_payload(username, bot_key)
 
 
-def _skills_bot(username: str, bot_ref: str):
+def _skills_bot(username: str, bot_ref: str) -> tuple[bots.Bot | None, Any]:
     """``(bot, error_response)`` for a bot named in a skills route: an id, or ``builtin``."""
     if bot_ref == "builtin":
         return bots.builtin(), None
@@ -3976,7 +3976,7 @@ def _skills_bot(username: str, bot_ref: str):
     return found, None
 
 
-def _skill_listing(bot: bots.Bot):
+def _skill_listing(bot: bots.Bot) -> ResponseReturnValue:
     try:
         return _ok({"data": skill_switches.listing(bot)})
     except RuntimeError:
@@ -3987,13 +3987,13 @@ def _skill_listing(bot: bots.Bot):
 @agent_bp.route("/api/bots/<bot_ref>/skills-on", methods=["GET"])
 @check_session_validity
 @_api_limit
-def bot_skill_switches(bot_ref: str):
+def bot_skill_switches(bot_ref: str) -> ResponseReturnValue:
     """Every skill, whether it is on for the bot, and what each costs a message."""
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
     bot, error = _skills_bot(username, bot_ref)
-    if error:
+    if bot is None:
         return error
     return _skill_listing(bot)
 
@@ -4001,13 +4001,13 @@ def bot_skill_switches(bot_ref: str):
 @agent_bp.route("/api/bots/<bot_ref>/skills-on", methods=["PUT"])
 @check_session_validity
 @_api_limit
-def set_bot_skill_switches(bot_ref: str):
+def set_bot_skill_switches(bot_ref: str) -> ResponseReturnValue:
     """Turn on exactly the skills ``{"skills": [names]}`` names for the bot."""
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
     bot, error = _skills_bot(username, bot_ref)
-    if error:
+    if bot is None:
         return error
     body, error = _json_body()
     if error:
@@ -4021,7 +4021,7 @@ def set_bot_skill_switches(bot_ref: str):
     turn_context.release(username, memory.owner_bot(bot.id))
     agent_events.bots_changed()
     refreshed, error = _skills_bot(username, bot_ref)
-    if error:
+    if refreshed is None:
         return error
     return _skill_listing(refreshed)
 
@@ -4030,7 +4030,7 @@ def set_bot_skill_switches(bot_ref: str):
 MAX_SKILL_UPLOAD_BYTES = 2_000_000
 
 
-def _uploaded_pack():
+def _uploaded_pack() -> tuple[str, bytes, ResponseReturnValue | None]:
     """``(file_name, data, error_response)`` for the pack in the request body."""
     file_name = request.args.get("file", "")
     declared = request.content_length
@@ -4047,7 +4047,7 @@ def _uploaded_pack():
     return file_name, data, None
 
 
-def _stored_upload(replacing: str | None):
+def _stored_upload(replacing: str | None) -> ResponseReturnValue:
     file_name, data, error = _uploaded_pack()
     if error:
         return error
@@ -4065,7 +4065,7 @@ def _stored_upload(replacing: str | None):
 @agent_bp.route("/api/skills/uploaded", methods=["POST"])
 @check_session_validity
 @_api_limit
-def upload_skill():
+def upload_skill() -> ResponseReturnValue:
     """Add a skill pack: the body is a .zip or a SKILL.md, ``?file=`` its name. Off for every bot."""
     if not _current_user():
         return _error("Not authenticated", 401)
@@ -4075,7 +4075,7 @@ def upload_skill():
 @agent_bp.route("/api/skills/uploaded/<name>", methods=["PUT"])
 @check_session_validity
 @_api_limit
-def replace_skill(name: str):
+def replace_skill(name: str) -> ResponseReturnValue:
     """Replace an uploaded skill with the pack in the body; every bot's switch stays."""
     if not _current_user():
         return _error("Not authenticated", 401)
@@ -4085,7 +4085,7 @@ def replace_skill(name: str):
 @agent_bp.route("/api/skills/uploaded/<name>", methods=["GET"])
 @check_session_validity
 @_api_limit
-def uploaded_skill_files(name: str):
+def uploaded_skill_files(name: str) -> ResponseReturnValue:
     """An uploaded skill with the text of each of its files."""
     if not _current_user():
         return _error("Not authenticated", 401)
@@ -4102,7 +4102,7 @@ def uploaded_skill_files(name: str):
 @agent_bp.route("/api/skills/uploaded/<name>/download", methods=["GET"])
 @check_session_validity
 @_api_limit
-def download_skill(name: str):
+def download_skill(name: str) -> ResponseReturnValue:
     """An uploaded skill as a zip, one folder named after it."""
     if not _current_user():
         return _error("Not authenticated", 401)
@@ -4124,7 +4124,7 @@ def download_skill(name: str):
 @agent_bp.route("/api/skills/uploaded/<name>", methods=["DELETE"])
 @check_session_validity
 @_api_limit
-def delete_skill(name: str):
+def delete_skill(name: str) -> ResponseReturnValue:
     """Delete an uploaded skill; it goes off for every bot in the same write."""
     if not _current_user():
         return _error("Not authenticated", 401)
@@ -4338,18 +4338,18 @@ def list_bot_routines(bot_ref: str):
 SWITCH_MUST_BE_BOOL = "{field} must be true or false"
 
 
-def _switch_body(field: str):
+def _switch_body(field: str) -> tuple[bool, ResponseReturnValue | None]:
     """``(value, error_response)`` for a body that sets one switch, true or false only."""
     body, error = _json_body()
     if error:
-        return None, error
+        return False, error
     value = body.get(field)
     if not isinstance(value, bool):
-        return None, _error(SWITCH_MUST_BE_BOOL.format(field=field), 400)
+        return False, _error(SWITCH_MUST_BE_BOOL.format(field=field), 400)
     return value, None
 
 
-def _bot_scope(username: str, bot_ref: str):
+def _bot_scope(username: str, bot_ref: str) -> tuple[int | None, bool, ResponseReturnValue | None]:
     """``(bot_id, every_bot, error_response)`` for a bot named in a route, or ``all``."""
     if bot_ref == ALL_BOTS:
         return None, True, None
@@ -4360,7 +4360,7 @@ def _bot_scope(username: str, bot_ref: str):
 @agent_bp.route("/api/bots/<bot_ref>/automations", methods=["GET"])
 @check_session_validity
 @_api_limit
-def bot_automations(bot_ref: str):
+def bot_automations(bot_ref: str) -> ResponseReturnValue:
     """Pause all, and "Automations on" for a bot, or for every bot with ``all``."""
     username = _current_user()
     if not username:
@@ -4377,7 +4377,7 @@ def bot_automations(bot_ref: str):
 @agent_bp.route("/api/bots/<bot_ref>/automations", methods=["PATCH"])
 @check_session_validity
 @_api_limit
-def switch_bot_automations(bot_ref: str):
+def switch_bot_automations(bot_ref: str) -> ResponseReturnValue:
     """Turn a bot's automations on or off: ``{"on": bool}``; each routine keeps its own switch."""
     username = _current_user()
     if not username:
@@ -4397,7 +4397,7 @@ def switch_bot_automations(bot_ref: str):
 @agent_bp.route("/api/automations/pause", methods=["GET"])
 @check_session_validity
 @_api_limit
-def automations_pause():
+def automations_pause() -> ResponseReturnValue:
     """Whether Pause all holds every bot's automations."""
     if not _current_user():
         return _error("Not authenticated", 401)
@@ -4407,7 +4407,7 @@ def automations_pause():
 @agent_bp.route("/api/automations/pause", methods=["PUT"])
 @check_session_validity
 @_api_limit
-def set_automations_pause():
+def set_automations_pause() -> ResponseReturnValue:
     """Pause every bot's automations, or resume them: ``{"paused": bool}``."""
     if not _current_user():
         return _error("Not authenticated", 401)
@@ -4423,7 +4423,7 @@ def set_automations_pause():
 @agent_bp.route("/api/bots/<bot_ref>/watches", methods=["GET"])
 @check_session_validity
 @_api_limit
-def list_bot_watches(bot_ref: str):
+def list_bot_watches(bot_ref: str) -> ResponseReturnValue:
     """A bot's watches still on, watching or paused; every bot's with ``all``."""
     username = _current_user()
     if not username:
@@ -4440,7 +4440,7 @@ def list_bot_watches(bot_ref: str):
 @agent_bp.route("/api/bots/<bot_ref>/check-backs", methods=["GET"])
 @check_session_validity
 @_api_limit
-def list_bot_check_backs(bot_ref: str):
+def list_bot_check_backs(bot_ref: str) -> ResponseReturnValue:
     """A bot's check-backs still to come, waiting or paused; every bot's with ``all``."""
     username = _current_user()
     if not username:
@@ -4454,7 +4454,9 @@ def list_bot_check_backs(bot_ref: str):
     return _ok({"data": found})
 
 
-def _pause_answer(row: dict | None, refusal: str | None, not_found: str, ended: str):
+def _pause_answer(
+    row: dict | None, refusal: str | None, not_found: str, ended: str
+) -> ResponseReturnValue:
     if row is not None:
         return _ok({"data": row})
     status = 404 if refusal == not_found else 409 if refusal == ended else 500
@@ -4464,7 +4466,7 @@ def _pause_answer(row: dict | None, refusal: str | None, not_found: str, ended: 
 @agent_bp.route("/api/watches/<int:watch_id>", methods=["PATCH"])
 @check_session_validity
 @_api_limit
-def pause_watch(watch_id: int):
+def pause_watch(watch_id: int) -> ResponseReturnValue:
     """Pause a watch, which is then not checked, or resume it: ``{"paused": bool}``."""
     username = _current_user()
     if not username:
@@ -4479,7 +4481,7 @@ def pause_watch(watch_id: int):
 @agent_bp.route("/api/check-backs/<int:check_back_id>", methods=["PATCH"])
 @check_session_validity
 @_api_limit
-def pause_check_back(check_back_id: int):
+def pause_check_back(check_back_id: int) -> ResponseReturnValue:
     """Pause a check-back, which then does not start, or resume it: ``{"paused": bool}``."""
     username = _current_user()
     if not username:
@@ -4898,7 +4900,7 @@ def inbox_answer(item_id: int):
     return _error(inbox.NOT_ANSWERED_HERE, 409, {"kind": "input"})
 
 
-def _answer_offer(username: str, item: dict, body: dict):
+def _answer_offer(username: str, item: dict, body: dict) -> ResponseReturnValue:
     """Turn the offered skills on for the bot the trader chose, or not now; settled either way."""
     turn_on = body.get("turn_on")
     if not isinstance(turn_on, bool):

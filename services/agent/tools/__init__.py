@@ -905,7 +905,7 @@ def select_specs(context: Any, *, only: Collection[str] | None = None) -> list[T
     allowed = getattr(context, "toolkits", None)
     from services.agent.skills.registry import brought_toolkits
 
-    brought = getattr(context, "skill_toolkits", frozenset())
+    brought: Collection[str] = getattr(context, "skill_toolkits", frozenset())
     selected = [
         spec
         for spec in TOOLKITS
