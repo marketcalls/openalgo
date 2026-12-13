@@ -773,6 +773,8 @@ export interface Bot {
   reasoning_effort: ReasoningEffort | null
   toolkits: string[] | null
   connectors: string[] | null
+  /** The skills turned on for it; empty for none. Every skill starts off. */
+  skills: string[] | null
   may_trade: boolean
   /**
    * Its orders and account reads go to the sandbox whatever the platform's
@@ -1857,10 +1859,13 @@ export async function steerQueued(conversationId: number, queuedId: number): Pro
 export interface CheckBack {
   id: number
   conversation_id: number
+  /** The bot of its chat; null for the built-in bot. */
+  bot_id: number | null
   note: string
   /** UTC ISO. */
   due_at: string
-  status: 'pending' | 'starting' | 'failed'
+  /** A paused one does not start, even once due; resumed, it starts on the next check. */
+  status: 'pending' | 'paused' | 'starting' | 'failed'
   /** Why a failed one failed. */
   outcome: string | null
   created_at: string
@@ -1873,6 +1878,8 @@ export interface CheckBack {
 export interface Watch {
   id: number
   conversation_id: number
+  /** The bot of its chat; null for the built-in bot. */
+  bot_id: number | null
   symbol: string
   exchange: string
   /** Set on an order watch, which its order's update ends rather than a price. */
@@ -1881,7 +1888,8 @@ export interface Watch {
   condition: 'above' | 'below' | 'order'
   level: number
   note: string
-  status: 'watching' | 'expired'
+  /** A paused one is not checked, and still ends at `expires_at`. */
+  status: 'watching' | 'paused' | 'expired'
   /** The price when it was set; null when it could not be read then. */
   set_price: number | null
   last_price: number | null
@@ -1893,18 +1901,19 @@ export interface Watch {
 }
 
 /**
- * Where an item came from: a server-started turn, an engine's safety test, or
- * `chat` for a chat the trader asked in.
+ * Where an item came from: a server-started turn, an engine's safety test,
+ * `chat` for a chat the trader asked in, or `setup` for an upgrade's question.
  */
-export type InboxOrigin = MessageOrigin | 'engine' | 'chat'
+export type InboxOrigin = MessageOrigin | 'engine' | 'chat' | 'setup'
 
 /**
  * What waits on the trader: `approval` (a call), `question` (a bot's
  * question), `sign_in` (a connector a run waits on), `failed` (a routine or
- * check-back that could not run, one per failure streak) or `engine` (an
- * engine a failed re-test switched off).
+ * check-back that could not run, one per failure streak), `engine` (an
+ * engine a failed re-test switched off) or `offer` (skills to turn on for a
+ * bot, once, after an upgrade turned every skill off).
  */
-export type InboxKind = 'approval' | 'question' | 'sign_in' | 'failed' | 'engine'
+export type InboxKind = 'approval' | 'question' | 'sign_in' | 'failed' | 'engine' | 'offer'
 
 /** One call of an API run's approval, as its `confirm` card showed it. */
 export interface InboxRequirement {
@@ -1945,6 +1954,9 @@ export interface InboxCard {
   run?: number
   /** The page that fixes a failure, an engine or a sign-in. */
   fix?: string
+  /** An offer's subject: the skills to turn on, by name and title. */
+  offer?: 'skills'
+  skills?: { name: string; title: string }[]
 }
 
 /** One thing that waits on the trader. Every surface reads the same item. */
@@ -1984,6 +1996,7 @@ export interface InboxView {
 export type InboxAnswer =
   | { decision: 'approve' | 'reject'; note?: string }
   | { text: string; trading_enabled?: boolean }
+  | { turn_on: boolean; bot_id?: number | null }
 
 export async function getInbox(): Promise<InboxView> {
   const response = await webClient.get<{ data: InboxView }>(`${AGENT_API_BASE}/inbox`)
@@ -2009,6 +2022,8 @@ export interface ChatChannel {
   conversation_id: number | null
   /** Whether turns started from the app may use the order tools. Off until turned on. */
   trading: boolean
+  /** Off keeps the pairing, and each message gets one line saying the bot is paused there. */
+  enabled: boolean
   created_at: string
 }
 
@@ -2053,6 +2068,14 @@ export async function setChannelTrading(
   trading: boolean
 ): Promise<void> {
   await webClient.patch(`${AGENT_API_BASE}/channels/${kind}`, { trading })
+}
+
+/** Let the app's pairing answer, or pause it there without unpairing. */
+export async function setChannelEnabled(
+  kind: ChatChannel['kind'],
+  enabled: boolean
+): Promise<void> {
+  await webClient.patch(`${AGENT_API_BASE}/channels/${kind}`, { enabled })
 }
 
 export async function unpairChannel(kind: ChatChannel['kind']): Promise<void> {
@@ -2106,6 +2129,63 @@ export async function cancelCheckBack(conversationId: number, checkBackId: numbe
   await webClient.delete(
     `${AGENT_API_BASE}/conversations/${conversationId}/check-backs/${checkBackId}`
   )
+}
+
+/** A bot's watches still on, watching or paused; every bot's for `all`. */
+export async function listBotWatches(scope: RoutineScope): Promise<Watch[]> {
+  const response = await webClient.get<{ data: Watch[] }>(`${AGENT_API_BASE}/bots/${scope}/watches`)
+  return response.data.data ?? []
+}
+
+/** A bot's check-backs still to come, waiting or paused; every bot's for `all`. */
+export async function listBotCheckBacks(scope: RoutineScope): Promise<CheckBack[]> {
+  const response = await webClient.get<{ data: CheckBack[] }>(
+    `${AGENT_API_BASE}/bots/${scope}/check-backs`
+  )
+  return response.data.data ?? []
+}
+
+/** Pause a watch, which is then not checked, or resume it. It still ends at its time. */
+export async function setWatchPaused(id: number, paused: boolean): Promise<Watch> {
+  const response = await webClient.patch<{ data: Watch }>(`${AGENT_API_BASE}/watches/${id}`, {
+    paused,
+  })
+  return response.data.data
+}
+
+/** Pause a check-back, or resume it; one that came due while paused starts once resumed. */
+export async function setCheckBackPaused(id: number, paused: boolean): Promise<CheckBack> {
+  const response = await webClient.patch<{ data: CheckBack }>(
+    `${AGENT_API_BASE}/check-backs/${id}`,
+    { paused }
+  )
+  return response.data.data
+}
+
+/**
+ * Whether automations run: Pause all, and each bot's "Automations on" by its
+ * ref (`builtin` or the bot's id as text), for the bots of a scope.
+ */
+export interface AutomationSwitches {
+  paused_all: boolean
+  on: Record<string, boolean>
+}
+
+export async function getAutomationSwitches(scope: RoutineScope): Promise<AutomationSwitches> {
+  const response = await webClient.get<{ data: AutomationSwitches }>(
+    `${AGENT_API_BASE}/bots/${scope}/automations`
+  )
+  return response.data.data
+}
+
+/** Turn a bot's automations on or off; each routine keeps its own switch. */
+export async function setBotAutomations(bot: RoutineBotRef, on: boolean): Promise<void> {
+  await webClient.patch(`${AGENT_API_BASE}/bots/${bot}/automations`, { on })
+}
+
+/** Pause, or resume, every bot's automations; each bot and routine keeps its own switch. */
+export async function setAutomationsPaused(paused: boolean): Promise<void> {
+  await webClient.put(`${AGENT_API_BASE}/automations/pause`, { paused })
 }
 
 export type RoutineKind = 'once' | 'daily' | 'interval' | 'cron'
@@ -2633,6 +2713,8 @@ export interface LearnedSkill {
   body: string
   /** Its write count, named when the trader deletes it. */
   revision: number
+  /** Off keeps it out of the bot's prompt; it can still be changed or deleted. */
+  enabled: boolean
 }
 
 /** One write to a bot's skills. Only the latest can be undone. */
@@ -2922,6 +3004,12 @@ export const agentQueryKeys = {
   routineRuns: (id: number) => [...agentQueryKeys.routines(), 'runs', id] as const,
   routineCalendar: (scope: RoutineScope, start: string, days: number) =>
     [...agentQueryKeys.routines(), 'calendar', scope, start, days] as const,
+  automationSwitches: (scope: RoutineScope) =>
+    [...agentQueryKeys.routines(), 'switches', scope] as const,
+  activeWatches: () => [...agentQueryKeys.all, 'active-watches'] as const,
+  botWatches: (scope: RoutineScope) => [...agentQueryKeys.activeWatches(), scope] as const,
+  activeCheckBacks: () => [...agentQueryKeys.all, 'active-check-backs'] as const,
+  botCheckBacks: (scope: RoutineScope) => [...agentQueryKeys.activeCheckBacks(), scope] as const,
   schedulePreview: (schedule: string) =>
     [...agentQueryKeys.all, 'schedule-preview', schedule] as const,
 }

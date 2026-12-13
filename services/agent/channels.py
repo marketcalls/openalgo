@@ -165,6 +165,17 @@ def set_trading(user_id: str, kind: str, trading: bool) -> bool | None:
     return changed
 
 
+def set_enabled(user_id: str, kind: str, enabled: bool) -> bool | None:
+    """Let the pairing with ``kind`` answer, or pause it: whether there was one, None on failure.
+
+    Off keeps the pairing; each message then gets one line saying the bot is paused there.
+    """
+    changed = agent_db.set_channel_enabled(user_id, kind, enabled)
+    if changed:
+        events.channels_changed()
+    return changed
+
+
 def unpair_account(kind: str, external_id: str) -> str | None:
     """Remove an account's pairing, as asked from the app: the trader it had, or None."""
     user_id = agent_db.unpair_account(kind, external_id)

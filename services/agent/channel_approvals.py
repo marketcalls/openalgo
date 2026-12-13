@@ -4,14 +4,17 @@ Each waiting call is held under a random token that its buttons carry. A press
 is taken once, and only for the trader the call belongs to.
 
 A routine's report that asks, sent to a chat app, is held for that app's next
-message from the trader, which answers it in the chat the report is in.
+message from the trader, which answers it in the chat the report is in. A
+pairing switched off (:func:`answers`) is never asked and answers nothing.
 """
 
 from __future__ import annotations
 
 import secrets
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 LIFE_SECONDS = 24 * 3600.0
 LIMIT = 64
@@ -43,6 +46,11 @@ class Waiting:
 _held: dict[str, tuple[Waiting, float]] = {}
 
 
+def answers(link: Mapping[str, Any]) -> bool:
+    """Whether a chat-app pairing answers: its switch (``enabled``) is on."""
+    return link.get("enabled") is True
+
+
 def hold(waiting: Waiting, now: float | None = None) -> str:
     """Hold ``waiting`` for its buttons: the token they carry."""
     now = time.monotonic() if now is None else now
@@ -55,6 +63,15 @@ def hold(waiting: Waiting, now: float | None = None) -> str:
     token = secrets.token_urlsafe(TOKEN_BYTES)
     _held[token] = (waiting, now)
     return token
+
+
+def peek(token: str, user_id: str, now: float | None = None) -> Waiting | None:
+    """The call a press would answer, left held, and only for its own trader; None otherwise."""
+    now = time.monotonic() if now is None else now
+    entry = _held.get(token)
+    if entry is None or entry[0].user_id != user_id or now - entry[1] >= LIFE_SECONDS:
+        return None
+    return entry[0]
 
 
 def take(token: str, user_id: str, now: float | None = None) -> Waiting | None:
