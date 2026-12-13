@@ -4883,14 +4883,27 @@ class _FollowedUp:
 def _steer_target(
     conversation_id: int, username: str
 ) -> tuple[live_turns.LiveTurn | None, bool, bool]:
-    """The turn running in a chat that a message could join: ``(turn, can_steer, steers_images)``."""
+    """The turn running in a chat that a message could join: ``(turn, can_steer, steers_images)``.
+
+    A turn the server started, a routine's run or a check-back, never takes
+    the trader's words: a trading routine's run approves orders from its own
+    allowance, so words steered into it would place orders with no approval.
+    """
     turn = live_turns.running(conversation_id, username)
     if turn is None or turn.stopping:
         return None, False, False
+    if turn.background:
+        return turn, False, False
     run_id = turn.run_id or ""
     if run_id and engine_run.is_engine_run(run_id):
         return turn, True, engine_run.steers_images(run_id)
     return turn, agent_steering.accepts(conversation_id), False
+
+
+def _steering_for(conversation_id: int, *, background: bool) -> agent_steering.Steering | None:
+    """What carries the trader's messages into an API turn as it runs; none for the server's own
+    turns (:func:`_steer_target`)."""
+    return None if background else agent_steering.open_turn(conversation_id)
 
 
 def _steer_into(turn: live_turns.LiveTurn, text: str, files: list[Any]) -> bool:
@@ -7161,7 +7174,7 @@ def _start_chat_turn(
         model=_model_id_of(agent),
         tool_frames=viz_sink_module.frame_hook(viz_sink),
         user_message_id=user_message_id,
-        steering=agent_steering.open_turn(conversation_id),
+        steering=_steering_for(conversation_id, background=origin is not None),
     )
 
     return _stream_response(
@@ -7779,7 +7792,7 @@ def _backup_run(
             model=_model_id_of(agent),
             tool_frames=viz_sink_module.frame_hook(viz_sink),
             user_message_id=user_message_id,
-            steering=agent_steering.open_turn(conversation_id),
+            steering=_steering_for(conversation_id, background=ask.origin is not None),
         )
 
     return stream
@@ -8256,7 +8269,7 @@ def _resume_paused_run(
                 model=_model_id_of(agent),
                 tool_frames=viz_sink_module.frame_hook(viz_sink),
                 shown_cards=_shown_cards(conversation_id, run_id, decisions),
-                steering=agent_steering.open_turn(conversation_id),
+                steering=_steering_for(conversation_id, background=unattended is not None),
             ),
         )
 
