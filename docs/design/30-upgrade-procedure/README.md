@@ -4,7 +4,7 @@
 
 OpenAlgo checks GitHub for its latest release when it starts and every 12 hours after (`services/update_check`). When a newer release is out:
 
-- the dashboard header shows a `v<version> available` badge (`Update` on narrow screens). Its panel lists the release name and date, the first few points of the release notes as plain text, the steps to update this install, and links to the release notes and the [upgrade guide](https://docs.openalgo.in/installation-guidelines/getting-started/upgrade). **Not now** hides it until the next release;
+- the dashboard header shows a `v<version> available` badge (`Update` on phones, an arrow icon from md to 2xl where the tabs need the room). Its panel lists the release name and date, the first few points of the release notes as plain text, the steps to update this install, and links to the release notes and the [upgrade guide](https://docs.openalgo.in/installation-guidelines/getting-started/upgrade). **Not now** hides it until the next release;
 - the log says so once per start;
 - the alert channels send one message per release, in the **OpenAlgo updates** group on `/alerts` (see [alerts](../../alerts.md)).
 
