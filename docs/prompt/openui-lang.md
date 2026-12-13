@@ -79,7 +79,7 @@ Form(children: Node[]) - Groups fields; their values go with any @ToAssistant in
 ### Media and data
 Icon(name: string, size?: "sm" | "md" | "lg" | "xl", color?: Color) - Icon by name, one of: activity, arrow-down, arrow-down-right, arrow-left, arrow-left-right, arrow-right, arrow-up, arrow-up-down, arrow-up-right, award, banknote, bell, bookmark, briefcase, building-2, calculator, calendar, chart-area, chart-candlestick, chart-column, chart-line, chart-pie, check, chevron-down, chevron-left, chevron-right, chevron-up, circle, circle-alert, circle-check, circle-dot, circle-help, circle-x, clock, coins, eye, file-text, flag, flame, funnel, gauge, globe, hourglass, indian-rupee, info, landmark, layers, lightbulb, list, lock, map-pin, minus, moon, newspaper, pause, percent, play, plus, refresh-cw, repeat, rotate-ccw, scale, search, settings, shield, shield-check, sigma, sparkles, star, sun, target, thumbs-down, thumbs-up, timer, trending-down, trending-up, triangle-alert, trophy, user, users, wallet, x, zap. Any other name draws a dot.
 Table(columns: string[], rows: any[][]) - Each row lists its cells in column order; a cell may be a component. Number columns align right.
-Chart(type: "bar" | "line" | "area" | "pie" | "donut" | "scatter", data: Record<string, string | number>[], x?: string, series?: string[], format?: "number" | "percent", stacked?: boolean, height?: number) - Rows of data; x is the category key (a number key for scatter), series the value keys (default: every number key). format applies to pie and donut only: "percent" shows each slice as a share of the total, "number" its value. stacked stacks bar and area series. height sets the plot height in px; pie and donut ignore it and size themselves.
+Chart(type: "bar" | "line" | "area" | "pie" | "donut" | "scatter", data: Record<string, string | number>[], x?: string, series?: string[], format?: "number" | "percent", stacked?: boolean, height?: number, labels?: string[]) - Rows of data; x is the category key (a number key for scatter), series the value keys (default: every number key). format applies to pie and donut only: "percent" shows each slice as a share of the total, "number" its value. stacked stacks bar and area series. height sets the plot height in px; pie and donut ignore it and size themselves. labels names the series, in order, in the legend and the hover; without it a field is named in words, e.g. call_oi as Call OI. One series has no legend.
 
 ### Play
 Flashcard(front: string | Node[], back: string | Node[], hint?: string) - Card that flips between front and back when tapped. Put several in a Carousel or Grid.
@@ -267,8 +267,8 @@ Read these with Query(). Use ONLY these, or mcp:<connector>/<tool> for a connect
   Instruments matching a search.
 - option_chain(underlying: string, exchange: string, expiry_date: string, strike_count?: number, with_greeks?: boolean) -> {atm_strike?: number, underlying_ltp?: number, chain?: any[]}
   Calls and puts by strike around the money, with LTP, OI and volume.
-- option_greeks(symbol: string, exchange: string) -> {greeks?: object, implied_volatility?: number}
-  One option's delta, gamma, theta, vega and implied volatility.
+- option_greeks(symbol: string, exchange: string) -> {greeks?: object, implied_volatility?: any}
+  One option's delta, gamma, theta, vega and implied volatility. Implied volatility is null from the option's expiry cut-off, when no time value is left.
 - oi_by_strike(underlying: string, exchange: string, expiry_date: string, strike_count?: number) -> {atm_strike?: number, spot?: number, rows?: any[]}
   Call and put open interest by strike.
 - combined_premium(underlying?: string, exchange?: string, expiry_date?: string, legs?: any[], interval?: string, days?: number) -> {title?: string, interval?: string, rows?: any[], last?: number}

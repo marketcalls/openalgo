@@ -64,6 +64,7 @@ import {
   contractPriceKey,
   type ListedOptionChainResponse,
   parseFinitePrice,
+  positionLegGreeks,
   resolveOptionContract,
 } from '@/lib/strategyContracts'
 import {
@@ -1094,15 +1095,7 @@ export default function StrategyBuilder() {
       const snapshot = leg.exchange
         ? liveContractsByKey.get(contractPriceKey(leg.exchange, leg.symbol))
         : undefined
-      const contract = snapshot?.contract
-      greeks[leg.id] = {
-        legId: leg.id,
-        iv: contract?.implied_volatility ?? (leg.iv > 0 ? leg.iv : null),
-        delta: contract?.delta ?? leg.marketGreeks?.delta ?? null,
-        gamma: contract?.gamma ?? leg.marketGreeks?.gamma ?? null,
-        theta: contract?.theta ?? leg.marketGreeks?.theta ?? null,
-        vega: contract?.vega ?? leg.marketGreeks?.vega ?? null,
-      }
+      greeks[leg.id] = positionLegGreeks(leg, snapshot?.contract)
     }
     return greeks
   }, [legs, liveContractsByKey])

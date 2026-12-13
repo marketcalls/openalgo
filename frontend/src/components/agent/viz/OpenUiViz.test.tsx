@@ -114,17 +114,11 @@ function resolve(value: string, vars: Record<string, string>): string {
   return comma < 0 ? '' : resolve(text.slice(comma + 1, end), vars)
 }
 
-/** The `fill` of the first chart tick label, from the stylesheet react-components wrote. */
+/** The `fill` of the first value tick label of a chart. */
 function tickFill(container: HTMLElement): string {
-  const tick = container.querySelector('[class*="chart-y-tick"]')
-  if (!tick) throw new Error('no chart tick')
-  const sheet = document.getElementById('openui-styles')?.textContent ?? ''
-  for (const item of tick.classList) {
-    const rule = sheet.match(new RegExp(`\\.${item}\\{([^}]*)\\}`))
-    const fill = rule?.[1].match(/fill:\s*([^;]+)/)
-    if (fill) return fill[1]
-  }
-  throw new Error('no fill rule for the tick')
+  const fill = container.querySelector('[data-axis="y"]')?.getAttribute('fill')
+  if (!fill) throw new Error('no chart tick')
+  return fill
 }
 
 /** OpenAlgo's page background in each theme (`src/index.css`). */
@@ -410,6 +404,27 @@ describe('a view on real data', () => {
     expect(container.textContent).not.toMatch(/\d/)
   })
 
+  it('leaves the implied volatility of a settled leg empty, and still shows its delta', async () => {
+    answer({
+      option_greeks: () => ({
+        greeks: { delta: 1, gamma: 0, theta: 0, vega: 0 },
+        implied_volatility: null,
+      }),
+    })
+
+    view(
+      [
+        'root = Col([Title("Greeks", "md"), t])',
+        'g = Query("option_greeks", {symbol: "RELIANCE29DEC261300CE", exchange: "NFO"}, {})',
+        't = Table(["Greek", "Value"], [["IV", @Format(g.implied_volatility, "percent")], ["Raw IV", g.implied_volatility], ["Delta", @Format(g.greeks.delta, "number", 2)]])',
+      ].join('\n')
+    )
+
+    expect((await screen.findByText('1.00')).closest('tr')?.textContent).toBe('Delta1.00')
+    expect(screen.getByText('IV').closest('tr')?.textContent).toBe('IV')
+    expect(screen.getByText('Raw IV').closest('tr')?.textContent).toBe('Raw IV')
+  })
+
   it('says the numbers were typed when the markup holds them, and not for a label', async () => {
     const typed = view('root = Col([c])\nc = Chart("bar", [{k: "A", v: 24500}], "k", ["v"])')
     expect(await screen.findByText('Numbers typed by the assistant')).toBeInTheDocument()
@@ -527,7 +542,7 @@ describe('a view on real data', () => {
         'chart = Chart("line", h.candles, "timestamp", ["close"])',
       ].join('\n')
     )
-    await waitFor(() => expect(container.querySelector('.openui-line-chart')).not.toBeNull())
+    await waitFor(() => expect(container.querySelector('[data-chart="line"]')).not.toBeNull())
     expect(reads('history')).toHaveLength(1)
 
     await user.click(screen.getByRole('combobox'))
@@ -539,7 +554,7 @@ describe('a view on real data', () => {
         { symbol: 'NIFTY', exchange: 'NSE_INDEX', interval: '1h' },
       ])
     )
-    expect(container.querySelector('.openui-line-chart')).not.toBeNull()
+    expect(container.querySelector('[data-chart="line"]')).not.toBeNull()
   })
 
   it('switches the chart type through a $variable without a new read', async () => {
@@ -562,12 +577,12 @@ describe('a view on real data', () => {
         'chart = Chart($kind, h.candles, "timestamp", ["close"])',
       ].join('\n')
     )
-    await waitFor(() => expect(container.querySelector('.openui-line-chart')).not.toBeNull())
+    await waitFor(() => expect(container.querySelector('[data-chart="line"]')).not.toBeNull())
 
     await user.click(screen.getByRole('radio', { name: 'bar' }))
 
-    await waitFor(() => expect(container.querySelector('.openui-bar-chart')).not.toBeNull())
-    expect(container.querySelector('.openui-line-chart')).toBeNull()
+    await waitFor(() => expect(container.querySelector('[data-chart="bar"]')).not.toBeNull())
+    expect(container.querySelector('[data-chart="line"]')).toBeNull()
     expect(reads('history')).toHaveLength(1)
   })
 

@@ -13,6 +13,8 @@
 # part after the colon as `brsymbol` and the Vortex exchange as `brexchange`,
 # so the ticker is rebuilt as f"{brexchange[:3]}:{brsymbol}".
 
+from utils.mcx_contracts import MCX_QUOTATION_MULTIPLIERS
+
 # Vortex exchange -> OpenAlgo exchange for tradable (non-index) rows.
 VORTEX_TO_OA_EXCHANGE = {
     "NSE_EQ": "NSE",
@@ -169,7 +171,7 @@ def oa_exchange_for(vortex_exchange):
 # --- Quantity units -----------------------------------------------------
 #
 # OpenAlgo's convention is units everywhere (CRUDEOIL lot 100 -> one lot is
-# quantity 100), see broker/zerodha/mapping/mcx_contract_size.py.
+# quantity 100), see utils/mcx_contracts.py.
 #
 # Vortex: "For NSE_FO, if you want to trade 2 lots and lot size is 50, you
 # should pass 100. In all other exchanges, you should pass just the number of
@@ -182,28 +184,6 @@ def oa_exchange_for(vortex_exchange):
 # SENSEX FUT (lot 20) priced quantity 20 as one lot, while MCX CRUDEOIL FUT
 # (lot 100) priced quantity 1 as one lot.
 _LOT_DENOMINATED = {"MCX_FO"}
-
-
-# MCX contracts whose price is quoted per a smaller unit than they trade in:
-# value = lots x price x multiplier. Any root not listed is quoted in the unit
-# it trades in, so its lot size is the multiplier (CRUDEOIL: 100 barrels quoted
-# per barrel). Same table as broker/zerodha/mapping/mcx_contract_size.py
-# (contract size / quotation unit); keep the two in step.
-MCX_QUOTATION_MULTIPLIERS = {
-    "GOLD": 100,  # 1 kg / 10 g
-    "GOLDM": 10,  # 100 g / 10 g
-    "GOLDGUINEA": 1,  # 8 g / 8 g
-    "GOLDTEN": 1,  # 10 g / 10 g
-    "SILVER100": 10,  # 100 g / 10 g
-    "ZINC": 5000,  # 5 MT / kg
-    "ZINCMINI": 1000,  # 1 MT / kg
-    "LEAD": 5000,  # 5 MT / kg
-    "LEADMINI": 1000,  # 1 MT / kg
-    "ALUMINIUM": 5000,  # 5 MT / kg
-    "ALUMINI": 1000,  # 1 MT / kg
-    "KAPAS": 200,  # 4,000 kg / 20 kg
-    "COTTONOIL": 500,  # 5,000 kg / 10 kg
-}
 
 
 def trade_value(units, price, oa_exchange, underlying, lotsize):

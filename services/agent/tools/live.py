@@ -895,7 +895,7 @@ class LiveToolkit(OpenAlgoToolkit):
         if not chosen.needs_width and as_number(width) not in (None, 1):
             notices.append(f"A {name} has no out of the money leg, so 'width' was not used.")
 
-        spot_symbol, spot_exchange = self._spot_instrument(base, venue)
+        spot_symbol, spot_exchange = self._spot_instrument(base, venue, settled)
         spot = self._spot_price(spot_symbol, spot_exchange)
 
         ladder = self.service_call(
@@ -982,10 +982,10 @@ class LiveToolkit(OpenAlgoToolkit):
 
         combo_base = str(first.get("base") or "")
         combo_venue = str(first.get("underlying_exchange") or "")
-        spot_symbol, spot_exchange = self._spot_instrument(combo_base, combo_venue)
+        settled = str(first.get("expiry") or "")
+        spot_symbol, spot_exchange = self._spot_instrument(combo_base, combo_venue, settled)
         spot = self._spot_price(spot_symbol, spot_exchange, required=False)
 
-        settled = str(first.get("expiry") or "")
         interval = None
         atm_strike = None
         if spot is not None and settled and combo_base:
@@ -1016,34 +1016,41 @@ class LiveToolkit(OpenAlgoToolkit):
 
     # -- tool two: resolution ------------------------------------------------
 
-    def _spot_instrument(self, base: str, venue: str) -> tuple[str, str]:
+    def _spot_instrument(self, base: str, venue: str, expiry: str) -> tuple[str, str]:
         """The instrument the underlying is actually quoted on.
 
         A commodity or a currency has no spot instrument, so its reference
-        price is the near month future, which is what the option chain, the IV
-        surface and the straddle charts already use. That mapping belongs to
-        ``option_symbol_service`` and is read from there rather than repeated.
+        price is the future the options of this expiry are written on, which
+        is what the option chain, the IV surface and the straddle charts use.
+        That mapping belongs to ``option_symbol_service`` and is read from
+        there rather than repeated.
 
         Args:
             base: The underlying.
             venue: The underlying's exchange.
+            expiry: The expiry of the options, in DDMMMYY form; empty when the
+                legs carry none, which reads the near month future.
 
         Returns:
             The symbol and exchange to quote and to subscribe for spot.
 
         Raises:
-            RetryAgentRun: If a no-spot exchange lists no unexpired future.
+            RetryAgentRun: If a no-spot exchange lists no future to quote.
         """
         if venue not in NO_SPOT_EXCHANGES:
             return base, venue
 
-        resolved = resolve_underlying_quote(base, venue)
+        resolved = resolve_underlying_quote(base, venue, expiry=expiry)
         if not resolved:
+            listed = (
+                f"no futures contract expiring on or after {expiry}"
+                if expiry
+                else "no unexpired futures contract"
+            )
             invalid_argument(
                 "underlying",
-                f"{base} has no unexpired futures contract on {venue}, and {venue} lists no "
-                "spot instrument",
-                "Check the underlying, or re-download the master contract.",
+                f"{base} has {listed} on {venue}, and {venue} lists no spot instrument",
+                "Check the underlying and the expiry, or re-download the master contract.",
             )
         return resolved[0], resolved[1]
 

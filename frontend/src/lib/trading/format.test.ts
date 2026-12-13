@@ -8,6 +8,7 @@ import {
   formatDateTimeIst,
   formatIndian,
   formatPercent,
+  formatRatio,
   formatStrike,
   PLOTLY_INDIAN_LOCALE,
   quoteTick,
@@ -109,6 +110,19 @@ describe('formatPercent', () => {
 
   it('writes nothing for a missing value rather than a bare percent sign', () => {
     expect(formatPercent(null, 2)).toBe('')
+  })
+})
+
+describe('formatRatio', () => {
+  it('writes a ratio to two decimals, and a ratio of zero as zero', () => {
+    expect(formatRatio(0.53)).toBe('0.53')
+    expect(formatRatio(1.1)).toBe('1.10')
+    expect(formatRatio(0)).toBe('0.00')
+  })
+
+  it('writes a dash for a ratio with nothing to divide by', () => {
+    expect(formatRatio(null)).toBe('-')
+    expect(formatRatio(undefined)).toBe('-')
   })
 })
 
