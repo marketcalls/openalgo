@@ -78,6 +78,24 @@ fix, live in [docs/releases](releases/).
   settles them at 17:30 IST, and XAUT options at 21:30 IST, and the Greeks
   API, the option chain and Gamma Density now use those times.
 
+### Option chain, OI Tracker, OI Range, Max Pain and GEX Dashboard: no call open interest reads as a dash, not a PCR of 0
+
+- **A put-call ratio of 0 was shown where there is no ratio.** PCR is put open
+  interest over call open interest. With no call open interest the division
+  has no answer, but the pages showed 0.00, which reads as a book of calls
+  with not one put. The ratio is now `null` in the response and a dash on the
+  page. The volume ratio does the same when there is no call volume. The
+  option chain page's PCR card and OI Range, which work the ratio out in the
+  browser, follow the same rule.
+- **The /trading option chain panel** used its own ratio and showed a dash
+  for any 0, so calls with no puts read the same as no call open interest. It
+  now reads 0.00 for calls with no puts and a dash only with no call open
+  interest.
+- **Unchanged:** any expiry with call open interest reads as before, and calls
+  with no puts still read 0.00, which is what that book is. The agent's gamma
+  exposure chart already said "PCR unknown" for a missing ratio and now says
+  it here too.
+
 ### Evals: every financial formula checked against an independent reference
 
 A developer can now check OpenAlgo's numbers against references that do not
@@ -1401,6 +1419,37 @@ changes in the app.
 - **"Use {bot}'s model"** stays the first row, and **Manage models** opens the
   model settings.
 
+### IV Smile and Vol Surface: IV is solved off each expiry's forward
+
+- **The smile showed a skew the market did not have.** Both pages solved
+  every IV with the underlying price as the Black-76 forward. A future
+  trading over spot then made every call read too high a volatility and every
+  put too low: on a chain priced at a flat 15% with the future 60 points over
+  an index at 24,000, a week from expiry, the smile read calls up to 20.7% and
+  a skew of -2.37. It now reads 15% at every strike and a skew of 0.
+- **The surface bent with tenor.** The further the expiry, the more carry its
+  forward holds over spot, so far expiries bent the most. Each expiry is now
+  priced off its own forward.
+- **Where the forward comes from.** The expiry's own ATM call and put by
+  put-call parity (`strike + call - put`), checked the way the option chain's
+  is (below), and the underlying price only when they give none. The surface
+  asks for the calls and puts of the ATM strike and the two listed strikes
+  either side, shown or not, in the multiquote request it already made for
+  that expiry. A broker with no bulk quote endpoint answers that request one
+  symbol at a time, so it makes 5 to 7 more quote calls an expiry.
+- **Each expiry says which forward it was priced off.** The smile's response,
+  and each row of the surface's `expiries`, carry `forward_price` and
+  `forward_source` (`atm_pair`, `atm_pair_unconfirmed`, `strikes_around_atm`
+  or `underlying`), as the option chain does. A row read off the underlying,
+  because no pair near the money is priced, says so instead of passing for a
+  step in the term structure.
+- **Each expiry reads its own out-of-the-money legs.** The surface reads puts
+  below the ATM strike and calls at and above it. It split every expiry at the
+  first expiry's ATM strike, so an MCX month whose future sat below the first
+  month's was read from in-the-money puts between the two. Each expiry is now
+  split at its own ATM strike, found from its own future.
+- **Not changed:** which strikes and expiries are shown and the spot marker.
+
 ### Options: an ATM quote the strikes around it contradict no longer sets every Greek
 
 - **The forward is checked before a chain is priced off it.** Every IV and
@@ -1456,6 +1505,31 @@ changes in the app.
   over the underlying, so an honest MCX month more than 2% under the future
   it is quoted beside is put to the strikes around it; they confirm it, or
   leave it standing, unless most of them agree on another number.
+
+### GEX Dashboard: open interest is counted once, and gamma is priced off the forward
+
+- **Net GEX on NSE and BSE options was the lot size too large.** GEX is gamma
+  times the open interest in underlying units. NFO and BFO open interest
+  arrives in units already, and it was multiplied by the lot size again, so
+  every bar, row and total of the GEX Dashboard, and of the agent's gamma
+  exposure chart, read the lot size too large (65 times on NIFTY today). They
+  now read gamma times the open interest, so each figure is smaller by the
+  lot size.
+- **MCX is counted as before.** MCX open interest arrives in lots (a GOLDM
+  chain reads 391 with a lot of 10), so the lot size times the figure is its
+  open interest in units, which is what the page already used.
+- **Gamma is solved off the expiry's forward.** Each strike's IV and gamma
+  were solved with the underlying price as the Black-76 forward. An index
+  future trades above spot, so calls read too high a volatility, puts too low,
+  and the gamma of both was off. The dashboard now uses the forward the
+  chain's own calls and puts imply, checked the way the option chain's is
+  (above), and falls back to the underlying price only when the chain gives
+  none.
+- **The axis reads** `Net GEX (gamma x open interest in units)`.
+- **Not changed:** the open interest, lot size, PCR and OI walls the page
+  shows.
+- **Not checked:** what a CRYPTO open interest figure counts. It is read as
+  before, the lot size times the figure.
 
 ### Tools: Indian number and time formats on the options pages
 

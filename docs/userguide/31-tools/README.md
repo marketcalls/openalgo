@@ -57,7 +57,7 @@ Historical Greeks charts for ATM options.
 Open Interest analysis built for intraday decision-making.
 
 - Side-by-side **CE/PE OI bars** across strikes
-- **PCR (Put-Call Ratio)** overlay
+- **PCR (Put-Call Ratio)** overlay, shown as a dash when the expiry has no call OI to divide by
 - **ATM strike marker** that follows spot in real time
 - Identify OI walls and shifts in positioning
 
@@ -94,6 +94,7 @@ Simulated intraday ATM straddle P&L with automation.
 - Live-built surface from your broker's option chain data
 - Rotate, zoom, and inspect IV across the entire surface
 - Quickly spot skew, term structure, and volatility arbitrage zones
+- Each expiry is priced off its own forward, the one its ATM call and put imply, so a far expiry's carry does not show up as a bend in the surface
 
 ### 10. GEX Dashboard (`/gex`)
 
@@ -124,6 +125,7 @@ Implied Volatility smile curve with skew analysis.
 - **ATM IV** marker
 - Skew measurement between OTM puts and OTM calls
 - Per-expiry toggle
+- IV is solved off the expiry's forward, the one its ATM call and put imply, so a future trading over spot does not show up as skew
 
 ### 13. OI Profile (`/oiprofile`)
 

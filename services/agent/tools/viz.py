@@ -1014,11 +1014,12 @@ class VizToolkit(OpenAlgoToolkit):
     def plot_gamma_exposure(self, underlying: str, exchange: str, expiry_date: str) -> str:
         """Draw net gamma exposure by strike for one expiry.
 
-        GEX is gamma times open interest times lot size, called minus put, so a
-        positive bar is a strike where dealers are long gamma and tend to damp
-        movement, and a negative one is where they are short it and tend to
-        amplify. Reach for it when the operator asks about gamma, GEX, dealer
-        positioning, pinning, or where price is likely to be held or accelerated.
+        GEX is gamma times the open interest in underlying units, calls minus
+        puts, so a positive bar is a strike where dealers are long gamma and
+        tend to damp movement, and a negative one is where they are short it and
+        tend to amplify. Reach for it when the operator asks about gamma, GEX,
+        dealer positioning, pinning, or where price is likely to be held or
+        accelerated.
 
         This one is slow: it prices the Greeks of every listed strike around
         ATM, so it costs a full chain fetch plus an inversion per leg. Ask for it
