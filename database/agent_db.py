@@ -4209,18 +4209,16 @@ def forget_chat_sessions(conversation_id: int) -> ChatSessions:
         SQLAlchemyError: The write failed; it is rolled back.
     """
     try:
-        conversation = db_session.get(AgConversation, conversation_id)
         engine = (
             db_session.query(AgEngineSession)
             .filter(AgEngineSession.conversation_id == conversation_id)
             .one_or_none()
         )
         had = ChatSessions(
-            agno_session_id=conversation.agno_session_id if conversation is not None else None,
+            agno_session_id=agno_session_of(conversation_id),
             engine_session_id=engine.engine_session_id if engine is not None else None,
         )
-        if conversation is not None:
-            conversation.agno_session_id = None
+        _bind_agno_session(conversation_id, None)
         if engine is not None:
             engine.engine_session_id = None
             engine.generation = engine.generation + 1
@@ -4277,9 +4275,7 @@ def restore_chat_sessions(conversation_id: int, had: ChatSessions) -> None:
 
 
 def _put_sessions_back(conversation_id: int, had: ChatSessions) -> None:
-    conversation = db_session.get(AgConversation, conversation_id)
-    if conversation is not None:
-        conversation.agno_session_id = had.agno_session_id
+    _bind_agno_session(conversation_id, had.agno_session_id)
     engine = (
         db_session.query(AgEngineSession)
         .filter(AgEngineSession.conversation_id == conversation_id)
@@ -4293,8 +4289,18 @@ def _put_sessions_back(conversation_id: int, had: ChatSessions) -> None:
 
 def agno_session_of(conversation_id: int) -> str | None:
     """The agno session the chat's API-model turns resume, or None."""
-    row = db_session.get(AgConversation, conversation_id)
-    return row.agno_session_id if row is not None else None
+    found = (
+        db_session.query(AgConversation.agno_session_id)
+        .filter(AgConversation.id == conversation_id)
+        .scalar()
+    )
+    return str(found) if found else None
+
+
+def _bind_agno_session(conversation_id: int, session_id: str | None) -> None:
+    db_session.query(AgConversation).filter(AgConversation.id == conversation_id).update(
+        {AgConversation.agno_session_id: session_id}
+    )
 
 
 # ---------------------------------------------------------------------------
