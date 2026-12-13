@@ -198,6 +198,8 @@ function toTools(stored: ChatMessage['tools']): ToolCall[] {
       ok: typeof entry.ok === 'boolean' ? entry.ok : undefined,
       result: entry.result,
       duration: toMeasure(entry.duration),
+      ...(entry.loaded === true ? { loaded: true } : {}),
+      ...(entry.misnamed === true ? { misnamed: true } : {}),
       ...(media.length > 0 ? { media } : {}),
     })
   }

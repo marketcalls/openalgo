@@ -234,11 +234,20 @@ class MissingTools:
     its one answer is exactly one of ``refusals`` for that name, each with
     ``{name}`` where the name goes. Any other answer, or any progress line
     for the call, is a breach.
+
+    ``prefix`` is what the CLI's tool list puts before a bridge tool's name,
+    with ``{server}`` where the bridge's name goes. The prompt writes the tools
+    it tells the model to call with it, so the first call is not a bare name.
     """
 
     shape: re.Pattern[str]
     refusals: tuple[str, ...]
+    prefix: str
     never: frozenset[str] = frozenset()
+
+    def full_name(self, tool: str, server: str) -> str:
+        """``tool`` as the CLI's tool list names it on the bridge ``server``."""
+        return self.prefix.format(server=server) + tool
 
     def holds(self, name: str) -> bool:
         """Whether ``name`` may be read as a tool the CLI does not have."""

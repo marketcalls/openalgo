@@ -27,7 +27,7 @@ from __future__ import annotations
 import sys
 from typing import TYPE_CHECKING, Any
 
-from services.agent.prompts import wrap_tool_result
+from services.agent.prompts import name_as_called, wrap_tool_result
 from services.agent.skills import registry
 from services.agent.skills.loader import LoadedSkill, SkillError, load_skill, read_reference
 from services.agent.tools.base import OpenAlgoToolkit, dumps_capped
@@ -235,8 +235,9 @@ class SkillsToolkit(OpenAlgoToolkit):
             }
             if end < total:
                 payload["note"] = (
-                    f"This is characters {offset} to {end} of {total}. Call {tool} again with "
-                    f"offset={end} to read the next page."
+                    f"This is characters {offset} to {end} of {total}. Call "
+                    f"{name_as_called(self.context.extras, tool)} again with offset={end} to "
+                    "read the next page."
                 )
             measured = len(dumps_capped(payload, limit=sys.maxsize))
             if measured <= budget or size <= 1:

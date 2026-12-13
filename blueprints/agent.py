@@ -5242,8 +5242,9 @@ class _TurnRecorder:
             entry["ok"] = payload.get("ok")
             entry["result"] = payload.get("result")
             entry["duration"] = payload.get("duration")
-            if payload.get("loaded") is True:
-                entry["loaded"] = True
+            for neutral in ("loaded", "misnamed"):
+                if payload.get(neutral) is True:
+                    entry[neutral] = True
         elif kind == Media.FRAME_TYPE:
             self._keep_media(payload)
         elif kind == "viz":
