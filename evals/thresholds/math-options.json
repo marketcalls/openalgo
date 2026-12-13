@@ -141,7 +141,7 @@
     },
     {
       "id": "pcr-without-call-oi",
-      "issue": "no issue yet: services/oi_tracker_service.py:177 and services/gex_service.py:157 return 0 for no call OI",
+      "issue": "no issue yet: services/oi_tracker_service.py:186 and services/gex_service.py:157 return 0 for no call OI",
       "reason": "PCR is undefined with no call OI and is shown as 0."
     },
     {
@@ -153,11 +153,6 @@
       "id": "gex-prices-off-the-forward",
       "issue": "#677, #2230: services/gex_service.py:95 and :118 pass the underlying LTP as the Black-76 forward",
       "reason": "GEX solves IV and gamma off spot, not the per-expiry forward the option chain uses."
-    },
-    {
-      "id": "option-underlying-contract-month",
-      "issue": "#2255: services/option_symbol_service.py:140 and :228 take no option expiry",
-      "reason": "An MCX option is priced against the soonest future, not its own contract month."
     }
   ]
 }

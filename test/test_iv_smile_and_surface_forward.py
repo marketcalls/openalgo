@@ -195,10 +195,12 @@ class SurfaceMarket:
         self.last_traded_off: dict[float, Expiry] = {}
         self.requests: list[list[str]] = []
         self.underlying_quotes = 0
+        self.future_ltp: dict[str, float] = {}
 
-    def quotes(self, **_: Any) -> tuple[bool, dict[str, Any], int]:
+    def quotes(self, symbol: str, **_: Any) -> tuple[bool, dict[str, Any], int]:
         self.underlying_quotes += 1
-        return True, {"status": "success", "data": {"ltp": self.underlying_ltp}}, 200
+        ltp = self.future_ltp.get(symbol, self.underlying_ltp)
+        return True, {"status": "success", "data": {"ltp": ltp}}, 200
 
     def multiquotes(
         self, symbols: list[dict[str, str]], api_key: str
@@ -363,7 +365,9 @@ def test_an_expiry_priced_off_the_underlying_says_so_beside_one_priced_off_its_p
 
 def test_an_mcx_surface_reads_each_month_off_its_own_forward(monkeypatch):
     monkeypatch.setattr(
-        surface_service, "resolve_underlying_quote", lambda *_: ("CRUDEOIL18DEC26FUT", "MCX")
+        surface_service,
+        "resolve_underlying_quote",
+        lambda *_, **__: ("CRUDEOIL18DEC26FUT", "MCX"),
     )
     later = Expiry("CRUDEOIL", "15JAN27", forward=9580.0, years=37 / 365, volatility=0.35)
     market = SurfaceMarket(CRUDE_NEAR_FUTURE, CRUDE_STRIKES, CRUDE, later)
@@ -372,3 +376,58 @@ def test_an_mcx_surface_reads_each_month_off_its_own_forward(monkeypatch):
 
     for row in data["surface"]:
         assert row == pytest.approx([35.0] * 9, abs=IV_IS_REPORTED_TO)
+
+
+def test_each_mcx_month_is_read_off_its_own_future(monkeypatch):
+    """December's future is 9300 and February's 9050. February's ATM pair is unpriced, and the
+    strikes around it agree on 9050: its own future vouches for that, December's does not."""
+    december = Expiry("CRUDEOIL", "16DEC26", forward=9300.0, years=7 / 365, volatility=0.35)
+    february = Expiry("CRUDEOIL", "16FEB27", forward=9050.0, years=69 / 365, volatility=0.35)
+    futures = {
+        december.code: ("CRUDEOIL18DEC26FUT", "MCX"),
+        february.code: ("CRUDEOIL18FEB27FUT", "MCX"),
+    }
+    monkeypatch.setattr(
+        surface_service,
+        "resolve_underlying_quote",
+        lambda base, exchange, expiry=None: futures[expiry],
+    )
+    strikes = tuple(float(strike) for strike in range(8500, 10050, 50))
+    market = SurfaceMarket(december.forward, strikes, december, february)
+    market.future_ltp = {"CRUDEOIL18DEC26FUT": 9300.0, "CRUDEOIL18FEB27FUT": 9050.0}
+    market.unpriced.update({february.symbol(9050.0, "CE"), february.symbol(9050.0, "PE")})
+
+    data = market.surface(monkeypatch, exchange="MCX", now=MCX_NOW)
+
+    assert data["surface"][1] == pytest.approx([35.0] * len(data["strikes"]), abs=IV_IS_REPORTED_TO)
+    assert data["expiries"][1]["forward_source"] == "strikes_around_atm"
+    assert data["expiries"][1]["forward_price"] == pytest.approx(9050.0, abs=1e-3)
+
+
+def test_each_mcx_month_reads_the_legs_out_of_the_money_at_its_own_atm(monkeypatch):
+    """December's future is 9450 and January's 9300. From 9300 to 9400 January's calls are out of
+    the money and its puts in it, and the puts there have not traded: January reads its calls."""
+    december = Expiry("CRUDEOIL", "16DEC26", forward=9450.0, years=7 / 365, volatility=0.35)
+    january = Expiry("CRUDEOIL", "15JAN27", forward=9300.0, years=37 / 365, volatility=0.35)
+    futures = {
+        december.code: ("CRUDEOIL18DEC26FUT", "MCX"),
+        january.code: ("CRUDEOIL19JAN27FUT", "MCX"),
+    }
+    monkeypatch.setattr(
+        surface_service,
+        "resolve_underlying_quote",
+        lambda base, exchange, expiry=None: futures[expiry],
+    )
+    market = SurfaceMarket(december.forward, CRUDE_STRIKES, december, january)
+    market.future_ltp = {"CRUDEOIL18DEC26FUT": 9450.0, "CRUDEOIL19JAN27FUT": 9300.0}
+    market.unpriced.update({january.symbol(9350.0, "PE"), january.symbol(9400.0, "PE")})
+
+    data = market.surface(monkeypatch, exchange="MCX", now=MCX_NOW)
+
+    assert data["strikes"] == [9250.0, 9300.0, 9350.0, 9400.0, 9450.0, 9500.0]
+    assert data["surface"][1] == pytest.approx([35.0] * 6, abs=IV_IS_REPORTED_TO)
+    january_asks = market.requests[1]
+    assert {january.symbol(strike, "CE") for strike in (9300.0, 9350.0, 9400.0)} <= set(
+        january_asks
+    )
+    assert january.symbol(9250.0, "PE") in january_asks

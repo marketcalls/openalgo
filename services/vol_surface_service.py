@@ -4,7 +4,8 @@ Computes a 3D implied volatility surface across strikes and expiries
 at the current instant using live option chain quotes + Black-76 IV calculation.
 Each expiry is priced off its own forward, the one its ATM call and put imply.
 
-Uses OTM convention: CE IV for strikes >= ATM, PE IV for strikes < ATM.
+Uses OTM convention: CE IV for strikes >= ATM, PE IV for strikes < ATM, where ATM
+is each expiry's own, found from that expiry's reference price.
 """
 
 from typing import Any
@@ -23,6 +24,7 @@ from services.option_symbol_service import (
     find_atm_strike_from_actual,
     get_available_strikes,
     get_option_exchange,
+    no_underlying_future_message,
     resolve_underlying_quote,
 )
 from services.parity_forward import STRIKES_EACH_SIDE
@@ -67,6 +69,17 @@ def _strikes_the_forward_reads(listed: list[float], atm: float) -> list[float]:
     return listed[max(0, at - STRIKES_EACH_SIDE) : at + STRIKES_EACH_SIDE + 1]
 
 
+def _surface_leg(strike: float, atm: float) -> str:
+    """The out-of-the-money leg the surface reads at a strike: the call at and above ATM, the put below."""
+    return "CE" if strike >= atm else "PE"
+
+
+def _left_out_note(left_out: dict[str, str]) -> str:
+    """The sentence shown when the surface covers only some of the expiries asked for."""
+    expiries = ", ".join(f"{expiry} ({reason})" for expiry, reason in left_out.items())
+    return f"The surface leaves out {expiries}."
+
+
 def get_vol_surface_data(
     underlying: str,
     exchange: str,
@@ -94,6 +107,7 @@ def get_vol_surface_data(
         base_symbol = underlying.upper()
         quote_exchange = _get_quote_exchange(base_symbol, exchange)
         options_exchange = get_option_exchange(quote_exchange)
+        left_out: dict[str, str] = {}
         # CRYPTO: look up the canonical perpetual symbol from cache (e.g. BTC → BTCUSDFUT)
         if exchange.upper() in CRYPTO_EXCHANGES:
             _perp = fno_search_symbols(
@@ -105,47 +119,70 @@ def get_vol_surface_data(
                     {"status": "error", "message": f"No perpetual futures found for {base_symbol} on {exchange}"},
                     404,
                 )
-            underlying_quote_symbol = _perp[0]["symbol"]
+            references = dict.fromkeys(expiry_dates, (_perp[0]["symbol"], quote_exchange))
         elif exchange.upper() in NO_SPOT_EXCHANGES:
-            # MCX and the currency segments have no tradable spot: the near-month
-            # future is the pricing reference. Without this the quote is fetched
-            # for a symbol that does not exist and the tool renders empty.
-            _resolved = resolve_underlying_quote(base_symbol, exchange.upper())
-            if _resolved is None:
+            # MCX and the currency segments have no tradable spot: each expiry is
+            # priced against the future its options are written on, so two
+            # expiries can have two references. Without a future the quote is
+            # fetched for a symbol that does not exist and the tool renders empty.
+            references = {}
+            for expiry in expiry_dates:
+                _resolved = resolve_underlying_quote(base_symbol, exchange.upper(), expiry=expiry)
+                if _resolved is None:
+                    left_out[expiry] = f"no {base_symbol} futures contract expires on or after it"
+                    continue
+                references[expiry] = _resolved
+            if not references:
                 return (
                     False,
                     {
                         "status": "error",
-                        "message": (
-                            f"No unexpired futures found for {base_symbol} on "
-                            f"{exchange.upper()}"
+                        "message": no_underlying_future_message(
+                            base_symbol, exchange, expiry_dates[0]
                         ),
                     },
                     404,
                 )
-            underlying_quote_symbol, quote_exchange = _resolved
         else:
-            underlying_quote_symbol = base_symbol
+            references = dict.fromkeys(expiry_dates, (base_symbol, quote_exchange))
         # Symbol builder: CRYPTO canonical format vs Indian FNO suffix format
         _build_sym = construct_crypto_option_symbol if exchange.upper() in CRYPTO_EXCHANGES else construct_option_symbol
 
-        # Step 1: Fetch underlying LTP once
-        success, quote_response, status_code = get_quotes(
-            symbol=underlying_quote_symbol, exchange=quote_exchange, api_key=api_key
-        )
-        if not success:
-            return False, {
-                "status": "error",
-                "message": f"Failed to fetch LTP for {base_symbol}: {quote_response.get('message', '')}",
-            }, status_code
+        # Step 1: Fetch the LTP of each reference once
+        reference_ltp = {}
+        unpriced = []
+        for reference_symbol, reference_exchange in dict.fromkeys(references.values()):
+            success, quote_response, status_code = get_quotes(
+                symbol=reference_symbol, exchange=reference_exchange, api_key=api_key
+            )
+            if not success:
+                unpriced.append((False, {
+                    "status": "error",
+                    "message": f"Failed to fetch LTP for {base_symbol}: {quote_response.get('message', '')}",
+                }, status_code))
+                continue
 
-        underlying_ltp = quote_response.get("data", {}).get("ltp")
-        if not underlying_ltp:
-            return False, {"status": "error", "message": f"No LTP for {base_symbol}"}, 500
+            ltp = quote_response.get("data", {}).get("ltp")
+            if not ltp:
+                unpriced.append(
+                    (False, {"status": "error", "message": f"No LTP for {base_symbol}"}, 500)
+                )
+                continue
+            reference_ltp[(reference_symbol, reference_exchange)] = ltp
+
+        if not reference_ltp:
+            return unpriced[0]
 
         # Step 2: For each expiry, get strikes and find ATM
         expiry_strike_data = []
         for expiry in expiry_dates:
+            if expiry not in references:
+                continue
+            underlying_ltp = reference_ltp.get(references[expiry])
+            if underlying_ltp is None:
+                left_out[expiry] = f"{references[expiry][0]} returned no price"
+                continue
+
             strikes = get_available_strikes(base_symbol, expiry, "CE", options_exchange)
             if not strikes:
                 logger.warning(f"No strikes found for {base_symbol} expiry {expiry}, skipping")
@@ -180,6 +217,7 @@ def get_vol_surface_data(
             common_strikes = sorted(expiry_strike_data[0]["strikes"])
 
         atm_strike = expiry_strike_data[0]["atm"]
+        underlying_ltp = expiry_strike_data[0]["underlying_ltp"]
 
         # Step 4: For each expiry, fetch option LTPs and compute IV
         surface = []  # surface[expiry_idx][strike_idx] = IV
@@ -193,14 +231,8 @@ def get_vol_surface_data(
             symbol_map = {}  # symbol -> (strike, option_type)
 
             for strike in common_strikes:
-                if strike >= atm_strike:
-                    # Use CE for ATM and above
-                    sym = _build_sym(base_symbol, expiry, strike, "CE")
-                    opt_type = "CE"
-                else:
-                    # Use PE below ATM
-                    sym = _build_sym(base_symbol, expiry, strike, "PE")
-                    opt_type = "PE"
+                opt_type = _surface_leg(strike, ed["atm"])
+                sym = _build_sym(base_symbol, expiry, strike, opt_type)
 
                 symbols_to_fetch.append({"symbol": sym, "exchange": options_exchange})
                 symbol_map[sym] = (strike, opt_type)
@@ -242,10 +274,7 @@ def get_vol_surface_data(
             # Compute IV for each strike
             iv_row = []
             for strike in common_strikes:
-                if strike >= atm_strike:
-                    sym = _build_sym(base_symbol, expiry, strike, "CE")
-                else:
-                    sym = _build_sym(base_symbol, expiry, strike, "PE")
+                sym = _build_sym(base_symbol, expiry, strike, _surface_leg(strike, ed["atm"]))
 
                 option_ltp = quotes_map.get(sym, 0)
 
@@ -285,7 +314,7 @@ def get_vol_surface_data(
                 "forward_source": forward_source,
             })
 
-        return True, {
+        response = {
             "status": "success",
             "data": {
                 "underlying": base_symbol,
@@ -295,7 +324,10 @@ def get_vol_surface_data(
                 "expiries": expiry_info,
                 "surface": surface,
             },
-        }, 200
+        }
+        if left_out:
+            response["message"] = _left_out_note(left_out)
+        return True, response, 200
 
     except Exception as e:
         logger.exception(f"Error computing vol surface: {e}")

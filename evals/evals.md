@@ -410,7 +410,6 @@ reason. Known failures, each a product bug reported to be fixed in its own PR:
 | pcr-without-call-oi | OI tracker and GEX services | PCR reads 0 with no call OI |
 | gex-counts-oi-once | `services/gex_service.py:101` | OI already in units is multiplied by the lot size (held to the page's own definition, gamma x OI x lot) |
 | gex-prices-off-the-forward | GEX service | IV is solved off spot, not the forward |
-| option-underlying-contract-month (#2255) | `services/option_symbol_service.py` | an MCX option is priced off the soonest future, not its own month |
 | portfolio-drawdown-all-loss, portfolio-drawdown-first-day-loss | `portfolio/analytics.py:150`, `portfolio/compare.py:79` | openstatz `max_drawdown` is handed a price curve it reads as returns, so a loss on every day reads 0 |
 | frontend-indian-format | `frontend/src/lib/trading/format.ts:65` | negative zero prints as -0.00 |
 | frontend-tick-snap-below-paise | `frontend/src/lib/trading/format.ts:19` | a tick over 1 percent of the price falls back to 0.05 |
