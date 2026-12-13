@@ -105,6 +105,7 @@ from database.whatsapp_db import (
     save_session_blob,
     update_bot_config,
 )
+from services import whatsapp_logout_notice as logout_notice
 from utils.db_sessions import remove_all_scoped_sessions
 from utils.logging import get_logger
 from utils.shared_executors import get_executor
@@ -836,6 +837,7 @@ class WhatsAppBotService:
                 self._pair_state["paired_at"] = datetime.utcnow().isoformat()
                 self._is_paired = True
                 self._logged_out = False
+            logout_notice.paired_again()
 
             # Emit BOTH events. whatsapp_paired carries the identity; the
             # status event re-broadcasts the full pair_state for any client
@@ -1523,7 +1525,9 @@ class WhatsAppBotService:
         stops reconnecting after that: the device cannot come back without a
         new pairing. So its session is cleared from the database rather than
         left marked paired, where every restart restored it only to be logged
-        out again, and every surface says to pair again.
+        out again, and every surface says to pair again. The trader is told
+        once, through the Inbox and the other alert channels; the owner is
+        read before the clear forgets who paired.
         """
         if gen is not None:
             gen.logged_out = True
@@ -1535,6 +1539,7 @@ class WhatsAppBotService:
             logger.info("WhatsApp logged out an earlier connection; the current one is unaffected")
             return
 
+        owner = get_bot_config().get("owner_username")
         cleared = gen is not None and gen.saved is not None and clear_rejected_session(gen.saved)
         if not cleared and gen is not None and gen.saved is not None:
             stored = load_session_blob()
@@ -1544,11 +1549,14 @@ class WhatsAppBotService:
                 logger.info("WhatsApp logged out a session that a new pairing has replaced")
                 return
         with self._lock:
+            first = not self._logged_out
             self._logged_out = True
             if cleared:
                 self._is_paired = False
         logger.warning(LOGGED_OUT_MESSAGE)
         self._emit("whatsapp_status", self.status_payload())
+        if first:
+            logout_notice.tell_trader(owner)
 
     def _on_connected(self, gen: _BotGeneration | None) -> None:
         """whatsapp-rust logged in. Runs on the bot thread.

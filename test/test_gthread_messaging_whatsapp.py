@@ -175,6 +175,7 @@ class FakeStore:
                 return False
             self.blob = None
             self.config["is_paired"] = False
+            self.config["owner_username"] = None
             return True
 
 
@@ -184,7 +185,22 @@ def store():
 
 
 @pytest.fixture
-def make_service(monkeypatch, store):
+def notices(monkeypatch):
+    """What the service asked the logout notice to do."""
+    calls: list = []
+    monkeypatch.setattr(
+        wbs,
+        "logout_notice",
+        types.SimpleNamespace(
+            tell_trader=lambda owner: calls.append(("told", owner)),
+            paired_again=lambda: calls.append(("paired",)),
+        ),
+    )
+    return calls
+
+
+@pytest.fixture
+def make_service(monkeypatch, store, notices):
     FakeWhatsApp.created = []
     FakeWhatsApp.connect_delay = 0.2
     FakeWhatsApp.atexit_log = None
@@ -597,6 +613,56 @@ def test_a_logout_of_a_replaced_session_leaves_the_new_pairing_alone(make_servic
     time.sleep(0.2)
     assert store.blob == snapshot("a newer pairing")
     assert svc.unavailable_reason() is None
+
+
+def test_a_logout_tells_the_trader_once(make_service, store, notices):
+    """An unattended server stopped WhatsApp alerts without telling anybody."""
+    svc = make_service(first_save_seconds=60, save_interval_seconds=300)
+    assert svc.start_bot() == (True, "Bot started")
+    client = FakeWhatsApp.created[0]
+
+    client.on_disconnect_cb()
+    client.on_disconnect_cb()
+    assert _wait(lambda: store.blob is None)
+    assert _wait(lambda: len(store.cleared) == 2)
+    time.sleep(0.2)
+
+    assert notices == [("told", "admin")], "the owner is read before the logout clears it"
+
+
+def test_a_logout_of_a_replaced_session_tells_nobody(make_service, store, notices):
+    svc = make_service(first_save_seconds=60, save_interval_seconds=300)
+    assert svc.start_bot() == (True, "Bot started")
+    store.blob = snapshot("a newer pairing")
+
+    FakeWhatsApp.created[0].on_disconnect_cb()
+    assert _wait(lambda: store.cleared == [START])
+    time.sleep(0.2)
+
+    assert notices == []
+
+
+def test_pairing_again_settles_the_logout_notice(make_service, notices, monkeypatch):
+    svc = make_service()
+    monkeypatch.setattr(wbs, "save_session_blob", lambda **fields: True)
+    monkeypatch.setattr(svc, "start_bot", lambda: (True, "Bot started"))
+    monkeypatch.setattr(svc, "_cleanup_pair_temp", lambda: None)
+
+    svc._finalize_pair(FakeWhatsApp(snapshot("paired again")), "pair.db", 1, "admin")
+
+    assert svc.get_pair_state()["status"] == "paired"
+    assert notices == [("paired",)]
+
+
+def test_a_pairing_that_could_not_be_saved_settles_nothing(make_service, notices, monkeypatch):
+    svc = make_service()
+    monkeypatch.setattr(wbs, "save_session_blob", lambda **fields: False)
+    monkeypatch.setattr(svc, "_cleanup_pair_temp", lambda: None)
+
+    svc._finalize_pair(FakeWhatsApp(snapshot("paired again")), "pair.db", 1, "admin")
+
+    assert svc.get_pair_state()["status"] == "failed"
+    assert notices == []
 
 
 def test_flow_reports_the_logout(make_service, store, monkeypatch):
