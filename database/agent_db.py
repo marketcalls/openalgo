@@ -91,7 +91,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import Mapped, mapped_column, scoped_session, sessionmaker
+from sqlalchemy.orm import Mapped, Query, mapped_column, scoped_session, sessionmaker
 
 from database import agent_vault
 from database.agent_vault import SecretUnreadable, VaultUnavailable
@@ -3918,14 +3918,15 @@ def delete_messages(conversation_id: int) -> int:
 # ---------------------------------------------------------------------------
 
 
-def _queued_files(options: Mapping[str, Any] | None) -> list[dict]:
-    files = (options or {}).get("attachments")
-    if not isinstance(files, list):
-        return []
+def _queued_attachments(options: object) -> list[Mapping[str, Any]]:
+    files = options.get("attachments") if isinstance(options, Mapping) else None
+    return [item for item in files if isinstance(item, Mapping)] if isinstance(files, list) else []
+
+
+def _queued_files(options: object) -> list[dict]:
     return [
         {"name": str(item.get("name") or ""), "kind": str(item.get("kind") or "")}
-        for item in files
-        if isinstance(item, Mapping)
+        for item in _queued_attachments(options)
     ]
 
 
@@ -3945,7 +3946,7 @@ def queued_to_dict(row: AgQueuedMessage) -> dict:
     }
 
 
-def _queued_in(conversation_id: int):
+def _queued_in(conversation_id: int) -> Query[AgQueuedMessage]:
     return (
         db_session.query(AgQueuedMessage)
         .filter(AgQueuedMessage.conversation_id == conversation_id)
@@ -3971,12 +3972,7 @@ def queued_attachments(conversation_id: int, queued_ids: Sequence[int]) -> list[
     except Exception:
         logger.exception("Could not read the files of conversation %s's queue", conversation_id)
         return []
-    return [
-        dict(item)
-        for row in rows
-        for item in (row.options or {}).get("attachments") or []
-        if isinstance(item, Mapping)
-    ]
+    return [dict(item) for row in rows for item in _queued_attachments(row.options)]
 
 
 def queued_counts(conversation_ids: Iterable[int]) -> dict[int, int]:
@@ -6901,18 +6897,18 @@ def settle_steered(conversation_id: int, content: str) -> list[int]:
         rows = _queued_in(conversation_id).filter(AgQueuedMessage.steer_group.is_not(None)).all()
         groups: dict[str, list[AgQueuedMessage]] = {}
         for row in rows:
-            groups.setdefault(row.steer_group, []).append(row)
+            groups.setdefault(str(row.steer_group), []).append(row)
         if not groups:
             return []
         chosen = next(
             (
                 members
                 for members in groups.values()
-                if steer_text(member.content or "" for member in members) == content
+                if steer_text(str(member.content or "") for member in members) == content
             ),
             next(iter(groups.values())),
         )
-        ids = [row.id for row in chosen]
+        ids = [int(row.id) for row in chosen]
         db_session.query(AgQueuedMessage).filter(AgQueuedMessage.id.in_(ids)).delete(
             synchronize_session=False
         )
