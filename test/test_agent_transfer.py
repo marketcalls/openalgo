@@ -580,7 +580,7 @@ class TestMerge:
         assert status == 400 and "same bot" in body["message"]
         assert [row["id"] for row in bot_rows()] == [mine]
 
-    def test_a_bot_of_a_file_may_merge_into_the_built_in_bot(
+    def test_a_bot_of_a_file_may_merge_into_the_built_in_bot_and_fill_its_empty_fields(
         self, client: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         desk = seed()
@@ -593,8 +593,15 @@ class TestMerge:
         assert bot_rows() == []
         state = agent_db.read_memory(USER, memory.BUILTIN_BOT)
         assert state is not None and LIVE_NOTES[0] in state.notes
-        assert "Keep answers short." in state.archive
-        assert bots.builtin_name() == bots.BUILTIN_NAME
+        assert "Keep answers short." not in state.archive
+        builtin = agent_db.bot_to_dict(agent_db.builtin_bot())
+        assert builtin["instructions"].startswith("Keep answers short.")
+        assert HEX_KEY not in builtin["instructions"]
+        assert (builtin["name"], builtin["color"], builtin["shape"]) == (
+            agent_db.BUILTIN_BOT_NAME,
+            agent_db.BUILTIN_BOT_LOOK["color"],
+            agent_db.BUILTIN_BOT_LOOK["shape"],
+        )
 
     def test_a_fact_the_trader_told_the_bot_to_forget_never_comes_back(
         self, client: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
