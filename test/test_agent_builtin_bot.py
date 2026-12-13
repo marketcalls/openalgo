@@ -10,6 +10,7 @@ from __future__ import annotations
 import sys
 import types
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -191,7 +192,8 @@ class TestTheRow:
         assert agent_db.store_uploaded_skill(pack, replacing=False)[1] is None
         stored(skills=["flow-builder", "option-plan"])
 
-        assert agent_db.rename_uploaded_skill("option-plan", "option-plan-uploaded") is None
+        renamed = replace(pack, name="option-plan-uploaded")
+        assert agent_db.rename_uploaded_skill("option-plan", renamed) is None
         assert bots.builtin().skills == frozenset({"flow-builder", "option-plan-uploaded"})
 
         assert agent_db.delete_uploaded_skill("option-plan-uploaded") is True
