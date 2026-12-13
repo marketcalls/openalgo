@@ -50,8 +50,10 @@ and links to the release notes and the upgrade guide. It is sent once per
 release, even across restarts, to the admin account: Telegram to its linked
 account, WhatsApp to the paired device when the admin is its owner. It waits a
 couple of minutes after OpenAlgo starts, so the chat apps are connected first.
-A channel nobody has changed at `/alerts` receives it; a channel whose groups
-were saved before this group existed has it unticked until you tick it.
+A channel nobody has changed at `/alerts` receives it. On a channel whose
+groups were saved before this group existed, `upgrade/migrate_alert_openalgo_updates.py`
+(part of `migrate_all.py`) ticks it once when the channel is on; a channel that
+is off is left alone, and a group you untick afterwards stays unticked.
 `OPENALGO_UPDATE_CHECK = 'False'` in `.env` stops the check itself, and with it
 the alert and the header badge (see
 [the upgrade procedure](design/30-upgrade-procedure/README.md)).

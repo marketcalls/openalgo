@@ -17,15 +17,23 @@ fix, live in [docs/releases](releases/).
   links to the release notes and the upgrade guide. **Not now** hides it until
   the next release.
 - **Alerts:** a new **OpenAlgo updates** group on `/alerts` sends one message
-  per release to Telegram and WhatsApp, also across restarts. A channel whose
-  groups were saved before keeps them; tick the new group there.
+  per release to Telegram and WhatsApp, also across restarts.
 - **Log:** one line at start says whether the check is on, and one names a
   newer release when it is first seen.
 - **How it checks:** at start and every 12 hours, one request to the GitHub
   releases API that sends nothing about the install. OpenAlgo never downloads
   or installs anything. `OPENALGO_UPDATE_CHECK = 'False'` in `.env` turns it
-  off and no request is made; a `.env` without the line keeps it on. No
-  migration is needed.
+  off and no request is made; a `.env` without the line keeps it on.
+
+#### Upgrade
+
+- Run `cd upgrade && uv run migrate_all.py` (Docker does it on start). Its new
+  `migrate_alert_openalgo_updates.py` ticks the OpenAlgo updates group once on
+  every alert channel that is on and whose groups were saved before the group
+  existed, so existing installs hear about releases too. A channel that is
+  off, or saved since, is left alone, and a group you untick afterwards stays
+  unticked: each channel offered the group is recorded in the new
+  `alert_channel_offers` table.
 
 ## [2.0.4.2] - 2026-12-13
 
