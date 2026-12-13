@@ -48,11 +48,30 @@ fix, live in [docs/releases](releases/).
 - **Start fresh.** Ctrl+Shift+K in the message box, or Start fresh in the ring,
   gives the chat new sessions under a "Fresh start" line: the bot no longer
   reads what is above it, routine reports included, even after you stop an
-  answer or it fails, and nothing is deleted. Memory and learned skills stay. Undo on the line puts the
-  chat back as it was, until you send the next message.
+  answer or it fails, and nothing is deleted. Memory and learned skills
+  stay. Undo on the line puts the chat back as it was, until you send the
+  next message.
 - **Dictation.** The microphone in the composer fills the box with what you
   say, in browsers that take dictation; it never sends on its own, and it works
   while the bot answers. Typing or sending stops it at once.
+
+### WhatsApp: a logout by WhatsApp is announced on your other channels
+
+- **Told unasked, once.** When WhatsApp logs out the linked device OpenAlgo
+  sends from, the Agent's Inbox shows it and every other alert channel that is
+  switched on gets one message (Telegram while its bot runs, Slack, Discord),
+  with the link to `/whatsapp` where the device is paired again. Before, it
+  reached only the server log, the `/whatsapp` page, the send API and Flow,
+  so an unattended server stopped WhatsApp alerts without a word.
+- **Not a group.** The message goes whatever event groups a channel has
+  ticked on `/alerts`, since it says the alerts themselves stopped. A channel
+  switched off stays silent, and WhatsApp is never asked to carry it.
+- **Once per logout.** Pairing the device again, or unlinking it, closes the
+  Inbox item; only a later logout is announced again, even when that closing
+  could not be stored.
+- **SIM rule.** The WhatsApp guide says what India's SIM binding rule means
+  from 1 January 2027: the phone must hold the paired number's SIM, and a
+  logged-out phone account drops OpenAlgo with it.
 
 ### Agent: the built-in bot is a bot like any other, and wears the green hexagon
 
