@@ -6,7 +6,7 @@
 import { Gauge, RotateCcw, Shrink } from 'lucide-react'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import {
-  CONTEXT_SHOW_PERCENT,
+  CONTEXT_DANGER_PERCENT,
   CONTEXT_WARNING_PERCENT,
   type ContextReading,
 } from '@/lib/agent/context'
@@ -39,8 +39,8 @@ const TONE_FILL: Record<Tone, string> = {
 }
 
 function toneOf(percent: number): Tone {
-  if (percent < CONTEXT_SHOW_PERCENT) return 'quiet'
-  return percent < CONTEXT_WARNING_PERCENT ? 'warning' : 'danger'
+  if (percent < CONTEXT_WARNING_PERCENT) return 'quiet'
+  return percent < CONTEXT_DANGER_PERCENT ? 'warning' : 'danger'
 }
 
 const tokenCount = new Intl.NumberFormat('en-US', {

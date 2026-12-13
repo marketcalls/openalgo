@@ -1,3 +1,5 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { ReactElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SpeechRecognitionLike, SpeechResultsLike } from '@/lib/agent/useDictation'
 import { MIC_REFUSED, NO_DICTATION } from '@/lib/agent/useDictation'
@@ -49,6 +51,11 @@ class FakeRecognition implements SpeechRecognitionLike {
   }
 }
 
+function renderComposer(node: ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(<QueryClientProvider client={client}>{node}</QueryClientProvider>)
+}
+
 function box(): HTMLTextAreaElement {
   return screen.getByLabelText('Message the agent') as HTMLTextAreaElement
 }
@@ -64,7 +71,7 @@ describe('dictation', () => {
   it('writes what it hears after what the box held, and never sends', async () => {
     const user = userEvent.setup()
     const onSend = vi.fn()
-    render(<Composer onSend={onSend} onStop={() => {}} running={false} />)
+    renderComposer(<Composer onSend={onSend} onStop={() => {}} running={false} />)
     await user.type(box(), 'Check NIFTY')
 
     await user.click(screen.getByRole('button', { name: 'Dictate into the message' }))
@@ -82,7 +89,7 @@ describe('dictation', () => {
 
   it('stops when the trader types into the box, keeping what was typed', async () => {
     const user = userEvent.setup()
-    render(<Composer onSend={() => {}} onStop={() => {}} running={false} />)
+    renderComposer(<Composer onSend={() => {}} onStop={() => {}} running={false} />)
 
     await user.click(screen.getByRole('button', { name: 'Dictate into the message' }))
     const recognition = FakeRecognition.last as FakeRecognition
@@ -98,7 +105,7 @@ describe('dictation', () => {
   it('takes dictation while the bot works, into a message that waits for Enter', async () => {
     const user = userEvent.setup()
     const onFollowUp = vi.fn()
-    render(
+    renderComposer(
       <Composer
         onSend={() => {}}
         onStop={() => {}}
@@ -124,7 +131,7 @@ describe('dictation', () => {
 
   it('says when the browser was not allowed the microphone', async () => {
     const user = userEvent.setup()
-    render(<Composer onSend={() => {}} onStop={() => {}} running={false} />)
+    renderComposer(<Composer onSend={() => {}} onStop={() => {}} running={false} />)
 
     await user.click(screen.getByRole('button', { name: 'Dictate into the message' }))
     act(() => (FakeRecognition.last as FakeRecognition).onerror?.({ error: 'not-allowed' }))
@@ -135,7 +142,7 @@ describe('dictation', () => {
 
 describe('dictation in a browser without speech recognition', () => {
   it('cannot be started, and says so', () => {
-    render(<Composer onSend={() => {}} onStop={() => {}} running={false} />)
+    renderComposer(<Composer onSend={() => {}} onStop={() => {}} running={false} />)
 
     const mic = screen.getByRole('button', { name: 'Dictate into the message' })
     expect(mic).toBeDisabled()

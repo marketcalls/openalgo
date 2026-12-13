@@ -158,9 +158,15 @@ describe('the context controls', () => {
   it('open the ring on /context and compact on /compact, or say why not', async () => {
     const { result, rerender, onDivider } = controls()
 
-    expect(act(() => result.current.handleCommand('context'))).toBeNull()
+    const said: Array<string | null> = []
+    act(() => {
+      said.push(result.current.handleCommand('context'))
+    })
     expect(result.current.open).toBe(true)
-    expect(act(() => result.current.handleCommand('compact'))).toBeNull()
+    act(() => {
+      said.push(result.current.handleCommand('compact'))
+    })
+    expect(said).toEqual([null, null])
     await waitFor(() => expect(onDivider).toHaveBeenCalledOnce())
 
     rerender({ running: true })

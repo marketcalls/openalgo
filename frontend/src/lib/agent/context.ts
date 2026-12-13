@@ -10,9 +10,9 @@
 import type { AgentMessage } from './useAgentStream'
 
 /** From this share of a known window the context ring turns to a warning. */
-export const CONTEXT_SHOW_PERCENT = 50
+export const CONTEXT_WARNING_PERCENT = 50
 /** From this share the ring turns to danger: the server condenses at this point too. */
-export const CONTEXT_WARNING_PERCENT = 80
+export const CONTEXT_DANGER_PERCENT = 80
 
 export interface ContextReading {
   tokens: number
