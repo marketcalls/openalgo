@@ -56,6 +56,8 @@ import {
   withPendingEnded,
   withResolution,
 } from './engineRequests'
+import { failureOf } from './failedActions'
+import { putTurnStatus } from './liveStatus'
 import { mergeMedia, readMedia } from './media'
 import { type AgentQuestionSet, readQuestionSet } from './questions'
 import type { AgentReport } from './reports'
@@ -187,6 +189,8 @@ export interface AgentMessage {
   streaming: boolean
   runId: string | null
   sessionId: string | null
+  /** When it was written, in epoch milliseconds; null when a stored row did not say. */
+  at: number | null
 }
 
 let messageSeq = 0
@@ -231,6 +235,7 @@ export function createAgentMessage(
     streaming: false,
     runId: null,
     sessionId: null,
+    at: Date.now(),
     ...overrides,
   }
 }
@@ -338,6 +343,7 @@ function onSteeredFrame(
     sentMidTurn: true,
   })
   const split = answered ? [answered, question] : [question]
+  draft.at = Date.now()
   draft.content = ''
   draft.reasoning = ''
   draft.viz = []
@@ -608,7 +614,16 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           scheduleFlush()
           break
         case 'tool_start':
-          draft.tools = [...draft.tools, { id: frame.id, name: frame.name, args: frame.args ?? {} }]
+          draft.tools = [
+            ...draft.tools,
+            {
+              id: frame.id,
+              name: frame.name,
+              args: frame.args ?? {},
+              at: draft.content.length,
+              ...(frame.writes === true ? { writes: true } : {}),
+            },
+          ]
           scheduleFlush()
           break
         case 'tool_end': {
@@ -621,6 +636,8 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
             started.duration = frame.duration
             if (frame.loaded) started.loaded = true
             if (frame.misnamed) started.misnamed = true
+            if (frame.declined) started.declined = true
+            Object.assign(started, failureOf(frame))
           } else {
             draft.tools = [
               ...draft.tools,
@@ -632,6 +649,8 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
                 duration: frame.duration,
                 ...(frame.loaded ? { loaded: true } : {}),
                 ...(frame.misnamed ? { misnamed: true } : {}),
+                ...(frame.declined ? { declined: true } : {}),
+                ...failureOf(frame),
               },
             ]
           }
@@ -681,6 +700,10 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
         case 'notice':
           draft.notices = [...draft.notices, { level: frame.level, message: frame.message }]
           scheduleFlush()
+          break
+        case 'status':
+          // Kept off the message list, so a frame re-renders only the line that shows it.
+          putTurnStatus(draft.id, { phrase: frame.phrase, step: frame.step })
           break
         case 'compaction':
           onCompactionFrame(frame, draft, setMessages)
@@ -788,6 +811,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
         setError(cause instanceof Error ? cause.message : 'The agent stream failed')
       } finally {
         draft.streaming = false
+        putTurnStatus(draft.id, null)
         draft.engineRequests = withPendingEnded(draft.engineRequests)
         // A run discarded for another conversation no longer owns the refs:
         // the run that conversation started may already be using them.

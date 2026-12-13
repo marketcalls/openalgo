@@ -36,7 +36,6 @@ from typing import TYPE_CHECKING, Any, NoReturn
 from zoneinfo import ZoneInfo
 
 from services import openscript_store
-from services.agent.prompts import wrap_tool_result
 from services.agent.tools.base import (
     SERVICE_BUSY_MESSAGE,
     OpenAlgoToolkit,
@@ -381,4 +380,4 @@ class OpenScriptToolkit(OpenAlgoToolkit):
         Returns:
             A ``<tool_result>`` block wrapping the capped JSON.
         """
-        return wrap_tool_result(tool, self.to_json(payload))
+        return self.wrap_result(tool, payload)

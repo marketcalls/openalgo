@@ -157,7 +157,9 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   listModels: async () => models,
   listCatalogModels: async () => ({ available: false, provider: null, data: [] }),
-  getSettings: async () => ({ data: { trading_enabled: false, show_usage: usageSetting.on } }),
+  getSettings: async () => ({
+    data: { trading_enabled: false, show_usage: usageSetting.on, show_tool_calls: true },
+  }),
   getVoiceConfig: async () => ({ data: {} }),
   listConversations: async () => [pinnedRow],
   getConversation: async () => ({
