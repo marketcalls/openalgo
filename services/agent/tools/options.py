@@ -807,8 +807,8 @@ class OptionsToolkit(OpenAlgoToolkit):
                 Required: every expiry has its own forward.
 
         Returns:
-            JSON with ``underlying``, ``underlying_ltp`` (the spot or near-month
-            reference price), ``expiry``, ``atm_strike``,
+            JSON with ``underlying``, ``underlying_ltp`` (the spot, or the
+            expiry's own future where no spot is listed), ``expiry``, ``atm_strike``,
             ``synthetic_future_price`` and ``forward_source``: ``atm_pair``,
             ``atm_pair_unconfirmed`` (away from the underlying, too few strikes
             priced to confirm it) or ``strikes_around_atm`` (the strikes around

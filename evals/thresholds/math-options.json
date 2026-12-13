@@ -141,7 +141,7 @@
     },
     {
       "id": "pcr-without-call-oi",
-      "issue": "no issue yet: services/oi_tracker_service.py:177 and services/gex_service.py:157 return 0 for no call OI",
+      "issue": "no issue yet: services/oi_tracker_service.py:186 and services/gex_service.py:157 return 0 for no call OI",
       "reason": "PCR is undefined with no call OI and is shown as 0."
     },
     {
@@ -151,13 +151,8 @@
     },
     {
       "id": "vol-surface",
-      "issue": "#677: services/vol_surface_service.py:224 passes the underlying LTP as the forward for every expiry",
+      "issue": "#677: services/vol_surface_service.py:257 passes the underlying LTP as the forward for every expiry",
       "reason": "Every expiry is priced off spot, so the surface bends between puts and calls and with tenor."
-    },
-    {
-      "id": "option-underlying-contract-month",
-      "issue": "#2255: services/option_symbol_service.py:140 and :228 take no option expiry",
-      "reason": "An MCX option is priced against the soonest future, not its own contract month."
     }
   ]
 }
