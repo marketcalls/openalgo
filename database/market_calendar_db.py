@@ -11,11 +11,22 @@ Supports:
 """
 
 import os
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 import pytz
-from sqlalchemy import BigInteger, Boolean, Column, Date, Index, Integer, String, create_engine
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Column,
+    Date,
+    Index,
+    Integer,
+    String,
+    UniqueConstraint,
+    create_engine,
+)
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import scoped_session, sessionmaker
 from sqlalchemy.pool import NullPool
@@ -86,6 +97,22 @@ DEFAULT_MARKET_TIMINGS = {
     "CRYPTO": {"start_offset": 0, "end_offset": 86399000},  # 00:00 - 23:59:59 (24/7)
 }
 
+#: The season in which MCX and NCO close at 23:30 instead of 23:55: while the
+#: US is on daylight saving time. SEBI circular SEBI/HO/CDMRD/DMP/CIR/P/2018/146
+#: (30 November 2018) lets internationally referenceable non-agricultural
+#: commodities trade to 23:30 after US daylight saving time starts in spring
+#: and to 23:55 after it ends in autumn; SEBI/HO/CDMRD/DMP/CIR/P/2017/55
+#: (13 June 2017, annexure item 6) gives an option on a commodity future the
+#: future's hours; MCX contract specifications say "9.00 a.m. to 11.30 /
+#: 11.55 p.m. Based on US daylight saving time" (for example circular
+#: MCX/TRD/241/2024 of 19 April 2024). The exchanges switch on the Indian
+#: trading day after the US does, for example 23:30 from 9 March 2026 and
+#: 23:55 from 2 November 2026 (MCX circulars 068/2026 and 550/2026).
+US_DAYLIGHT_SAVING = "us_dst"
+
+#: The close in force during US_DAYLIGHT_SAVING, as OpenAlgo seeds it.
+SEASON_CLOSES = {"MCX": 84600000, "NCO": 84600000}  # 23:30
+
 
 class Holiday(Base):
     """
@@ -135,6 +162,43 @@ class MarketTiming(Base):
     end_time = Column(String(5), nullable=False)  # HH:MM format
     start_offset = Column(BigInteger, nullable=False)  # milliseconds from midnight
     end_offset = Column(BigInteger, nullable=False)  # milliseconds from midnight
+
+
+class MarketTimingSeason(Base):
+    """An exchange's close for part of the year, which ends its session early then.
+
+    An exchange's day ends at the earlier of its regular close and this one
+    while the season lasts, so an earlier close an admin set still holds.
+    """
+
+    __tablename__ = "market_timing_seasons"
+
+    id = Column(Integer, primary_key=True)
+    exchange_code = Column(String(10), nullable=False, index=True)
+    season = Column(String(20), nullable=False)
+    end_time = Column(String(5), nullable=False)  # HH:MM format
+    end_offset = Column(BigInteger, nullable=False)  # milliseconds from midnight
+
+    __table_args__ = (UniqueConstraint("exchange_code", "season", name="uq_timing_season"),)
+
+
+def us_daylight_saving(day: date) -> bool:
+    """Whether a date falls in US daylight saving time, for the MCX and NCO close.
+
+    The US rule since 2007: from the second Sunday of March to the first
+    Sunday of November. Indian exchanges are shut on those Sundays, so the
+    first session with the new close is the next Indian trading day.
+    """
+    return _nth_sunday(day.year, 3, 2) <= day < _nth_sunday(day.year, 11, 1)
+
+
+def _nth_sunday(year: int, month: int, nth: int) -> date:
+    first = date(year, month, 1)
+    return first + timedelta(days=(6 - first.weekday()) % 7 + 7 * (nth - 1))
+
+
+def _clock_text(offset_ms: int) -> str:
+    return f"{offset_ms // 3600000:02d}:{offset_ms % 3600000 // 60000:02d}"
 
 
 def init_db():
@@ -663,6 +727,50 @@ def _stored_timing_offsets() -> dict[str, dict[str, int]]:
     }
 
 
+def _season_closes() -> dict[str, int]:
+    """The close of each exchange during US daylight saving time, as stored or as seeded."""
+    cached = _timings_cache.get("season_closes", MISSING)
+    if cached is not MISSING:
+        return cached
+    generation = _timings_cache.generation
+    try:
+        rows = MarketTimingSeason.query.filter_by(season=US_DAYLIGHT_SAVING).all()
+    except Exception as e:
+        logger.debug(f"Error fetching season closes from DB, using defaults: {e}")
+        return SEASON_CLOSES
+    closes = {row.exchange_code: row.end_offset for row in rows} if rows else SEASON_CLOSES
+    _timings_cache.fill("season_closes", closes, generation)
+    return closes
+
+
+def _season_close(exchange: str, on_date: date) -> int | None:
+    """The close that ends the exchange's session early on a date, as an offset from midnight."""
+    if not us_daylight_saving(on_date):
+        return None
+    return _season_closes().get(exchange)
+
+
+def _season_end(exchange: str, on_date: date, start_ms: int, end_ms: int, midnight_ms: int) -> int:
+    """A window's end on a date: end_ms, or the season's close when that comes first."""
+    close = _season_close(exchange, on_date)
+    if close is None:
+        return end_ms
+    cap = midnight_ms + close
+    return cap if start_ms < cap < end_ms else end_ms
+
+
+def _regular_window(
+    exchange: str, offsets: dict[str, int], on_date: date, midnight_ms: int
+) -> dict[str, Any]:
+    start_ms = midnight_ms + offsets["start_offset"]
+    end_ms = midnight_ms + offsets["end_offset"]
+    return {
+        "exchange": exchange,
+        "start_time": start_ms,
+        "end_time": _season_end(exchange, on_date, start_ms, end_ms, midnight_ms),
+    }
+
+
 def get_market_timings_for_date(query_date: date) -> list[dict[str, Any]]:
     """
     Get market timings for a specific date
@@ -689,6 +797,8 @@ def get_market_timings_for_date(query_date: date) -> list[dict[str, Any]]:
         # Calculate midnight timestamp for the date in IST
         midnight_ist = datetime.combine(query_date, datetime.min.time())
         midnight_epoch = int(midnight_ist.timestamp() * 1000)
+        # Holiday windows are stored against IST midnight whatever the server's zone.
+        holiday_midnight = int(IST.localize(midnight_ist).timestamp() * 1000)
 
         # Get timing offsets from database (or defaults if not in DB)
         timing_offsets = _get_timing_offsets()
@@ -706,10 +816,23 @@ def get_market_timings_for_date(query_date: date) -> list[dict[str, Any]]:
 
             for ex in exchanges:
                 if ex.is_open:
+                    end_time = ex.end_time
+                    if (
+                        holiday.holiday_type != "SPECIAL_SESSION"
+                        and ex.start_time is not None
+                        and ex.end_time is not None
+                    ):
+                        end_time = _season_end(
+                            ex.exchange_code,
+                            query_date,
+                            ex.start_time,
+                            ex.end_time,
+                            holiday_midnight,
+                        )
                     open_with_timings[ex.exchange_code] = {
                         "exchange": ex.exchange_code,
                         "start_time": ex.start_time,
-                        "end_time": ex.end_time,
+                        "end_time": end_time,
                     }
                 else:
                     closed_exchanges.add(ex.exchange_code)
@@ -727,11 +850,7 @@ def get_market_timings_for_date(query_date: date) -> list[dict[str, Any]]:
                     timings = timing_offsets.get(exchange, DEFAULT_MARKET_TIMINGS.get(exchange, {}))
                     if timings:
                         result.append(
-                            {
-                                "exchange": exchange,
-                                "start_time": midnight_epoch + timings["start_offset"],
-                                "end_time": midnight_epoch + timings["end_offset"],
-                            }
+                            _regular_window(exchange, timings, query_date, midnight_epoch)
                         )
                 _timings_cache.fill(cache_key, result, generation)
                 return result
@@ -769,13 +888,7 @@ def get_market_timings_for_date(query_date: date) -> list[dict[str, Any]]:
         for exchange in SUPPORTED_EXCHANGES:
             timings = timing_offsets.get(exchange, DEFAULT_MARKET_TIMINGS.get(exchange, {}))
             if timings:
-                result.append(
-                    {
-                        "exchange": exchange,
-                        "start_time": midnight_epoch + timings["start_offset"],
-                        "end_time": midnight_epoch + timings["end_offset"],
-                    }
-                )
+                result.append(_regular_window(exchange, timings, query_date, midnight_epoch))
 
         _timings_cache.fill(cache_key, result, generation)
         return result
@@ -893,7 +1006,12 @@ def get_holiday_exchange_window(
             _timings_cache.fill(cache_key, None, generation)
             return None
 
-        result = {"start_ms": int(ex_row.start_time), "end_ms": int(ex_row.end_time)}
+        start_ms = int(ex_row.start_time)
+        midnight_ms = int(IST.localize(datetime.combine(query_date, time.min)).timestamp() * 1000)
+        result = {
+            "start_ms": start_ms,
+            "end_ms": _season_end(exch, query_date, start_ms, int(ex_row.end_time), midnight_ms),
+        }
         _timings_cache.fill(cache_key, result, generation)
         return result
     except Exception as e:
@@ -919,6 +1037,9 @@ def get_effective_session_window(
       4. TRADING_HOLIDAY row with this exchange closed -> None
       5. Weekend with no special session -> None
       6. Otherwise -> default exchange timings from MarketTiming/DEFAULT_MARKET_TIMINGS
+
+    On a date in US daylight saving time, an MCX or NCO window from steps 3
+    and 6 ends at the season's close (MarketTimingSeason) when that is earlier.
 
     Steps 2 to 6 are cached per (date, exchange) for a minute, and dropped with
     the calendar's other caches when an admin edits timings or holidays. A read
@@ -983,9 +1104,11 @@ def _session_window_from_db(
             if not ex_row.is_open:
                 return None
             if ex_row.start_time is not None and ex_row.end_time is not None:
+                start_ms = int(ex_row.start_time)
+                end_ms = int(ex_row.end_time)
                 return {
-                    "start_ms": int(ex_row.start_time),
-                    "end_ms": int(ex_row.end_time),
+                    "start_ms": start_ms,
+                    "end_ms": _season_end(exch, query_date, start_ms, end_ms, midnight_ms),
                     "is_special": True,
                 }
         # Exchange not listed on this holiday row -> treat as open with default timings
@@ -998,11 +1121,8 @@ def _session_window_from_db(
     timings = _stored_timing_offsets().get(exch, DEFAULT_MARKET_TIMINGS.get(exch, {}))
     if not timings:
         return None
-    return {
-        "start_ms": midnight_ms + timings["start_offset"],
-        "end_ms": midnight_ms + timings["end_offset"],
-        "is_special": False,
-    }
+    window = _regular_window(exch, timings, query_date, midnight_ms)
+    return {"start_ms": window["start_time"], "end_ms": window["end_time"], "is_special": False}
 
 
 def is_market_holiday(query_date: date, exchange: str = None) -> bool:
@@ -1301,6 +1421,73 @@ def ensure_market_calendar_tables_exists():
     seed_market_timings()
     migrate_fo_close_dec_2026()
     migrate_muhurat_2026()
+    seed_season_closes()
+
+
+def plan_season_closes() -> list[tuple[str, str]]:
+    """What storing the US daylight saving close of MCX and NCO would do.
+
+    Returns:
+        One (exchange, action) per exchange in SEASON_CLOSES: "insert" (no
+        close stored), "current" (the close OpenAlgo seeds) or "custom" (a
+        different close stored, left alone).
+    """
+    stored = {
+        row.exchange_code: row.end_offset
+        for row in MarketTimingSeason.query.filter_by(season=US_DAYLIGHT_SAVING)
+    }
+    steps = []
+    for exchange, close in SEASON_CLOSES.items():
+        if exchange not in stored:
+            action = "insert"
+        elif stored[exchange] == close:
+            action = "current"
+        else:
+            action = "custom"
+        steps.append((exchange, action))
+    return steps
+
+
+def seed_season_closes() -> list[tuple[str, str]] | None:
+    """Store the US daylight saving close of MCX and NCO where none is stored.
+
+    Runs at startup and from upgrade/migrate_mcx_summer_close.py. A stored
+    close is never changed, and the unique (exchange, season) pair keeps two
+    processes seeding at once from storing it twice.
+
+    Returns:
+        The plan it applied, as `plan_season_closes` describes it, or None when
+        the change could not be made or another process made it first.
+    """
+    try:
+        steps = plan_season_closes()
+        added = [exchange for exchange, action in steps if action == "insert"]
+        for exchange in added:
+            close = SEASON_CLOSES[exchange]
+            db_session.add(
+                MarketTimingSeason(
+                    exchange_code=exchange,
+                    season=US_DAYLIGHT_SAVING,
+                    end_time=_clock_text(close),
+                    end_offset=close,
+                )
+            )
+        if added:
+            db_session.commit()
+            clear_market_calendar_cache()
+            logger.info(
+                f"Market Calendar DB: stored the 23:30 close of {', '.join(added)} "
+                "while the US is on daylight saving time"
+            )
+        return steps
+    except IntegrityError:
+        db_session.rollback()
+        logger.debug("Market Calendar DB: another process stored the summer close first")
+        return None
+    except Exception as e:
+        db_session.rollback()
+        logger.exception(f"Market Calendar DB: could not store the summer close: {e}")
+        return None
 
 
 def plan_fo_close_dec_2026() -> list[tuple[str, str]] | None:
@@ -1624,30 +1811,48 @@ def get_market_timing(exchange: str) -> dict[str, Any] | None:
                 "end_offset": timing.end_offset,
             }
 
-        # Fallback to default
-        if exchange.upper() in DEFAULT_MARKET_TIMINGS:
-            timing_data = DEFAULT_MARKET_TIMINGS[exchange.upper()]
-            start_offset = timing_data["start_offset"]
-            end_offset = timing_data["end_offset"]
-            start_hours = start_offset // 3600000
-            start_mins = (start_offset % 3600000) // 60000
-            end_hours = end_offset // 3600000
-            end_mins = (end_offset % 3600000) // 60000
-
-            return {
-                "id": None,
-                "exchange": exchange.upper(),
-                "start_time": f"{start_hours:02d}:{start_mins:02d}",
-                "end_time": f"{end_hours:02d}:{end_mins:02d}",
-                "start_offset": start_offset,
-                "end_offset": end_offset,
-            }
-
-        return None
+        return _default_timing(exchange.upper())
 
     except Exception as e:
         logger.exception(f"Error fetching market timing for {exchange}: {e}")
         return None
+
+
+def _default_timing(exchange: str) -> dict[str, Any] | None:
+    timing_data = DEFAULT_MARKET_TIMINGS.get(exchange)
+    if timing_data is None:
+        return None
+    return {
+        "id": None,
+        "exchange": exchange,
+        "start_time": _clock_text(timing_data["start_offset"]),
+        "end_time": _clock_text(timing_data["end_offset"]),
+        "start_offset": timing_data["start_offset"],
+        "end_offset": timing_data["end_offset"],
+    }
+
+
+def get_market_timing_on(exchange: str, on_date: date) -> dict[str, Any] | None:
+    """The exchange's regular timing as it stands on a date.
+
+    That is get_market_timing with the season's close applied: on a date in US
+    daylight saving time MCX and NCO end at 23:30 unless the regular close is
+    earlier. It ignores holidays and special sessions; for the window an
+    exchange actually trades on a date, use get_effective_session_window.
+
+    Returns:
+        The timing, or None for an exchange the calendar does not know.
+    """
+    exch = exchange.upper()
+    timing = get_market_timing(exch) or _default_timing(exch)
+    if timing is None:
+        return None
+    end_offset = _season_end(
+        exch, on_date, timing["start_offset"], timing["end_offset"], midnight_ms=0
+    )
+    if end_offset == timing["end_offset"]:
+        return timing
+    return {**timing, "end_time": _clock_text(end_offset), "end_offset": end_offset}
 
 
 def is_market_open(exchange: str = None) -> bool:
@@ -1723,7 +1928,7 @@ def get_market_hours_status() -> dict[str, Any]:
         latest_close_ms = None
 
         for exch in SUPPORTED_EXCHANGES:
-            timing = get_market_timing(exch)
+            timing = get_market_timing_on(exch, today)
             window = get_effective_session_window(today, exch)
 
             if exch in CRYPTO_EXCHANGES:
