@@ -138,16 +138,6 @@
       "id": "pcr-without-call-oi",
       "issue": "no issue yet: services/oi_tracker_service.py:186 and services/gex_service.py:157 return 0 for no call OI",
       "reason": "PCR is undefined with no call OI and is shown as 0."
-    },
-    {
-      "id": "iv-smile-prices-off-the-forward",
-      "issue": "#677, #2230: services/iv_smile_service.py:83 and :101 pass the underlying LTP as the Black-76 forward",
-      "reason": "On a flat 15 percent chain in contango the smile shows a skew of -2.37 and call IVs up to 20.7."
-    },
-    {
-      "id": "vol-surface",
-      "issue": "#677: services/vol_surface_service.py:257 passes the underlying LTP as the forward for every expiry",
-      "reason": "Every expiry is priced off spot, so the surface bends between puts and calls and with tenor."
     }
   ]
 }

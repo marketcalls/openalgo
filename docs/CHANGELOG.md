@@ -1401,6 +1401,37 @@ changes in the app.
 - **"Use {bot}'s model"** stays the first row, and **Manage models** opens the
   model settings.
 
+### IV Smile and Vol Surface: IV is solved off each expiry's forward
+
+- **The smile showed a skew the market did not have.** Both pages solved
+  every IV with the underlying price as the Black-76 forward. A future
+  trading over spot then made every call read too high a volatility and every
+  put too low: on a chain priced at a flat 15% with the future 60 points over
+  an index at 24,000, a week from expiry, the smile read calls up to 20.7% and
+  a skew of -2.37. It now reads 15% at every strike and a skew of 0.
+- **The surface bent with tenor.** The further the expiry, the more carry its
+  forward holds over spot, so far expiries bent the most. Each expiry is now
+  priced off its own forward.
+- **Where the forward comes from.** The expiry's own ATM call and put by
+  put-call parity (`strike + call - put`), checked the way the option chain's
+  is (below), and the underlying price only when they give none. The surface
+  asks for the calls and puts of the ATM strike and the two listed strikes
+  either side, shown or not, in the multiquote request it already made for
+  that expiry. A broker with no bulk quote endpoint answers that request one
+  symbol at a time, so it makes 5 to 7 more quote calls an expiry.
+- **Each expiry says which forward it was priced off.** The smile's response,
+  and each row of the surface's `expiries`, carry `forward_price` and
+  `forward_source` (`atm_pair`, `atm_pair_unconfirmed`, `strikes_around_atm`
+  or `underlying`), as the option chain does. A row read off the underlying,
+  because no pair near the money is priced, says so instead of passing for a
+  step in the term structure.
+- **Each expiry reads its own out-of-the-money legs.** The surface reads puts
+  below the ATM strike and calls at and above it. It split every expiry at the
+  first expiry's ATM strike, so an MCX month whose future sat below the first
+  month's was read from in-the-money puts between the two. Each expiry is now
+  split at its own ATM strike, found from its own future.
+- **Not changed:** which strikes and expiries are shown and the spot marker.
+
 ### Options: an ATM quote the strikes around it contradict no longer sets every Greek
 
 - **The forward is checked before a chain is priced off it.** Every IV and

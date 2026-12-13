@@ -2,14 +2,21 @@
 Volatility Surface Service
 Computes a 3D implied volatility surface across strikes and expiries
 at the current instant using live option chain quotes + Black-76 IV calculation.
+Each expiry is priced off its own forward, the one its ATM call and put imply.
 
-Uses OTM convention: CE IV for strikes >= ATM, PE IV for strikes < ATM.
+Uses OTM convention: CE IV for strikes >= ATM, PE IV for strikes < ATM, where ATM
+is each expiry's own, found from that expiry's reference price.
 """
 
 from typing import Any
 
 from database.token_db_enhanced import fno_search_symbols
-from services.option_greeks_service import calculate_greeks, parse_option_symbol
+from services.option_chain_service import _checked_forward_from_chain
+from services.option_greeks_service import (
+    calculate_greeks,
+    get_expiry_datetime,
+    parse_option_symbol,
+)
 from services.option_symbol_service import (
     NO_SPOT_EXCHANGES,
     construct_crypto_option_symbol,
@@ -20,6 +27,7 @@ from services.option_symbol_service import (
     no_underlying_future_message,
     resolve_underlying_quote,
 )
+from services.parity_forward import STRIKES_EACH_SIDE
 from services.quotes_service import get_multiquotes, get_quotes
 from utils.constants import CRYPTO_EXCHANGES, INSTRUMENT_PERPFUT
 from utils.logging import get_logger
@@ -53,6 +61,17 @@ def _get_quote_exchange(base_symbol: str, exchange: str) -> str:
     if exchange.upper() in CRYPTO_EXCHANGES:
         return exchange.upper()
     return exchange.upper()
+
+
+def _strikes_the_forward_reads(listed: list[float], atm: float) -> list[float]:
+    """The ATM strike and the listed strikes either side, whose calls and puts imply the forward."""
+    at = listed.index(atm)
+    return listed[max(0, at - STRIKES_EACH_SIDE) : at + STRIKES_EACH_SIDE + 1]
+
+
+def _surface_leg(strike: float, atm: float) -> str:
+    """The out-of-the-money leg the surface reads at a strike: the call at and above ATM, the put below."""
+    return "CE" if strike >= atm else "PE"
 
 
 def _left_out_note(left_out: dict[str, str]) -> str:
@@ -180,6 +199,7 @@ def get_vol_surface_data(
 
             expiry_strike_data.append({
                 "expiry": expiry,
+                "parity_strikes": _strikes_the_forward_reads(strikes, atm),
                 "strikes": selected,
                 "atm": atm,
                 "underlying_ltp": underlying_ltp,
@@ -211,17 +231,18 @@ def get_vol_surface_data(
             symbol_map = {}  # symbol -> (strike, option_type)
 
             for strike in common_strikes:
-                if strike >= atm_strike:
-                    # Use CE for ATM and above
-                    sym = _build_sym(base_symbol, expiry, strike, "CE")
-                    opt_type = "CE"
-                else:
-                    # Use PE below ATM
-                    sym = _build_sym(base_symbol, expiry, strike, "PE")
-                    opt_type = "PE"
+                opt_type = _surface_leg(strike, ed["atm"])
+                sym = _build_sym(base_symbol, expiry, strike, opt_type)
 
                 symbols_to_fetch.append({"symbol": sym, "exchange": options_exchange})
                 symbol_map[sym] = (strike, opt_type)
+
+            for strike in ed["parity_strikes"]:
+                for opt_type in ("CE", "PE"):
+                    sym = _build_sym(base_symbol, expiry, strike, opt_type)
+                    if sym not in symbol_map:
+                        symbols_to_fetch.append({"symbol": sym, "exchange": options_exchange})
+                        symbol_map[sym] = (strike, opt_type)
 
             # Batch fetch all LTPs
             success_q, quotes_resp, _ = get_multiquotes(
@@ -236,13 +257,24 @@ def get_vol_surface_data(
                         data = result.get("data", result)
                         quotes_map[sym] = data.get("ltp", 0)
 
+            forward_price, forward_source = _checked_forward_from_chain(
+                [
+                    {
+                        "strike": strike,
+                        "ce": {"ltp": quotes_map.get(_build_sym(base_symbol, expiry, strike, "CE"))},
+                        "pe": {"ltp": quotes_map.get(_build_sym(base_symbol, expiry, strike, "PE"))},
+                    }
+                    for strike in ed["parity_strikes"]
+                ],
+                ed["atm"],
+                ed["underlying_ltp"],
+                expiry_dt=get_expiry_datetime(expiry, options_exchange),
+            )
+
             # Compute IV for each strike
             iv_row = []
             for strike in common_strikes:
-                if strike >= atm_strike:
-                    sym = _build_sym(base_symbol, expiry, strike, "CE")
-                else:
-                    sym = _build_sym(base_symbol, expiry, strike, "PE")
+                sym = _build_sym(base_symbol, expiry, strike, _surface_leg(strike, ed["atm"]))
 
                 option_ltp = quotes_map.get(sym, 0)
 
@@ -254,7 +286,7 @@ def get_vol_surface_data(
                     ok, greeks_resp, _ = calculate_greeks(
                         option_symbol=sym,
                         exchange=options_exchange,
-                        spot_price=ed["underlying_ltp"],
+                        spot_price=forward_price,
                         option_price=option_ltp,
                     )
                     if ok and greeks_resp.get("status") == "success":
@@ -272,10 +304,15 @@ def get_vol_surface_data(
                 test_sym = _build_sym(base_symbol, expiry, common_strikes[0], "CE")
                 _, expiry_dt, _, _ = parse_option_symbol(test_sym, options_exchange)
                 from datetime import datetime
-                dte = max(0, (expiry_dt - datetime.now()).total_seconds() / 86400)
-                expiry_info.append({"date": expiry, "dte": round(dte, 1)})
+                dte = round(max(0, (expiry_dt - datetime.now()).total_seconds() / 86400), 1)
             except Exception:
-                expiry_info.append({"date": expiry, "dte": 0})
+                dte = 0
+            expiry_info.append({
+                "date": expiry,
+                "dte": dte,
+                "forward_price": forward_price,
+                "forward_source": forward_source,
+            })
 
         response = {
             "status": "success",
