@@ -124,6 +124,9 @@ class StubBridge:
         frames, self.frames = self.frames, []
         return frames
 
+    def take_declined(self, tool: str, arguments: object) -> bool:
+        return False
+
     def attach(self, run_id: str, engine_kind: str) -> None:
         pass
 

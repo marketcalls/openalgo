@@ -1361,6 +1361,82 @@
   }
 }
 
+/* The live line under a running answer: the bot's mascot steps in, then
+   becomes three working dots in its colour, beside a shimmering phrase. */
+@keyframes status-mascot-out {
+  to {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+
+@keyframes status-dots-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+
+@keyframes working-dot {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  30% {
+    opacity: 1;
+  }
+  60% {
+    opacity: 0.25;
+  }
+}
+
+@keyframes status-sheen {
+  0% {
+    background-position: 100% 0;
+  }
+  35%,
+  100% {
+    background-position: 0 0;
+  }
+}
+
+@keyframes status-phrase-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.status-mascot-out {
+  animation: status-mascot-out 240ms ease-in both;
+}
+
+.status-dots-in {
+  animation: status-dots-in 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.working-dot {
+  animation: working-dot 1.6s steps(2, jump-none) infinite;
+}
+
+.status-sheen {
+  background-image: linear-gradient(
+    90deg,
+    var(--muted-foreground) 30%,
+    var(--foreground) 50%,
+    var(--muted-foreground) 70%
+  );
+  background-size: 300% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: status-sheen 2s linear infinite;
+}
+
+.status-phrase-in {
+  animation: status-phrase-in 320ms ease-out both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .mascot-in,
   .icon-swap-in,
@@ -1368,8 +1444,23 @@
   .check-pop path,
   .menu-in,
   .side-panel,
-  .side-panel[data-leaving] {
+  .side-panel[data-leaving],
+  .status-mascot-out,
+  .status-dots-in,
+  .status-phrase-in {
     animation: none;
+  }
+
+  .working-dot {
+    animation: none;
+    opacity: 0.6;
+  }
+
+  .status-sheen {
+    animation: none;
+    background-image: none;
+    color: inherit;
+    -webkit-text-fill-color: currentColor;
   }
 
   .check-pop path {

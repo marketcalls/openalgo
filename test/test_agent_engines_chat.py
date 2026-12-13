@@ -252,9 +252,11 @@ def test_a_reply_streams_and_a_reload_shows_the_conversation(client, engines, re
 
     assert status == 200
     frames = parse(text)
-    assert kinds(frames) == ["start", "token", "token", "usage", "done"]
+    said = [frame for frame in frames if frame["type"] != "status"]
+    assert kinds(said) == ["start", "token", "token", "usage", "done"]
+    assert {frame["step"] for frame in frames if frame["type"] == "status"} <= {"writing"}
     assert "".join(frame["delta"] for frame in frames if frame["type"] == "token") == ANSWER
-    usage = frames[3]
+    usage = said[3]
     assert usage["billing"] == "engine" and usage["cost_usd"] is None
     conversation_id = frames[0]["conversation_id"]
 

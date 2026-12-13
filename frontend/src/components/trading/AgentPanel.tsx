@@ -30,6 +30,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertCircle, ExternalLink, History, Inbox as InboxIcon, SquarePen } from 'lucide-react'
 import {
+  Fragment,
   type RefObject,
   useCallback,
   useEffect,
@@ -61,6 +62,7 @@ import { CheckBacks } from '@/components/agent/CheckBacks'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { MemoryPanel } from '@/components/agent/MemoryPanel'
 import { Message } from '@/components/agent/Message'
+import { TimeStampLine } from '@/components/agent/MessageTime'
 import { ModelPicker } from '@/components/agent/ModelPicker'
 import { QueuedMessages } from '@/components/agent/QueuedMessages'
 import { Watches } from '@/components/agent/Watches'
@@ -83,6 +85,7 @@ import { hydrateMessages } from '@/lib/agent/hydrate'
 import { INBOX_PATH, inboxLabel, useInbox } from '@/lib/agent/inbox'
 import type { MemoryBot } from '@/lib/agent/memory'
 import type { PanelView } from '@/lib/agent/panelPages'
+import { useStampedIds } from '@/lib/agent/timeStamps'
 import { formatRelative } from '@/lib/agent/relativeTime'
 import { useReportChannels } from '@/lib/agent/routines'
 import { useAnsweredElsewhere } from '@/lib/agent/storedThread'
@@ -339,6 +342,8 @@ function PanelThread({
   messages,
   running,
   showUsage,
+  showToolCalls,
+  colorBubble,
   bot,
   tradingEnabled,
   onConfirm,
@@ -348,6 +353,8 @@ function PanelThread({
   messages: AgentMessage[]
   running: boolean
   showUsage: boolean
+  showToolCalls: boolean
+  colorBubble: boolean
   bot: BuiltinBot
   tradingEnabled: boolean
   onConfirm: (decisions: Record<string, boolean>) => void
@@ -360,6 +367,7 @@ function PanelThread({
     return -1
   }, [messages])
   const answerable = !running && lastAssistantIndex === messages.length - 1
+  const stamped = useStampedIds(messages)
 
   return (
     // The one scrolling region. Positioned, because the pin reads offsetTop against it.
@@ -369,17 +377,21 @@ function PanelThread({
       ) : (
         <div className="space-y-5 px-3 py-3">
           {messages.map((message, index) => (
-            <Message
-              key={message.id}
-              message={message}
-              mascotColor={bot.color}
-              mascotFace={bot.face_color}
-              mascotShape={bot.shape}
-              busy={running}
-              showUsage={showUsage}
-              onConfirm={onConfirm}
-              onAnswer={answerable && index === lastAssistantIndex ? onAnswer : undefined}
-            />
+            <Fragment key={message.id}>
+              {message.at !== null && stamped.has(message.id) && <TimeStampLine at={message.at} />}
+              <Message
+                message={message}
+                mascotColor={bot.color}
+                mascotFace={bot.face_color}
+                mascotShape={bot.shape}
+                busy={running}
+                showUsage={showUsage}
+                showToolCalls={showToolCalls}
+                colorBubble={colorBubble}
+                onConfirm={onConfirm}
+                onAnswer={answerable && index === lastAssistantIndex ? onAnswer : undefined}
+              />
+            </Fragment>
           ))}
           {/* Lets the newest question reach the top even when the answer
               under it is a line long. */}
@@ -473,6 +485,8 @@ export function AgentPanel({
   })
   const tradingEnabled = settings.data?.data.trading_enabled ?? false
   const showUsage = settings.data?.data.show_usage ?? false
+  const showToolCalls = settings.data?.data.show_tool_calls ?? false
+  const colorBubble = settings.data?.data.color_user_bubbles ?? true
 
   const { kind: threadEngine, setKind: setThreadEngine, noteTurnStarted } = useThreadEngine(modelId)
 
@@ -724,6 +738,8 @@ export function AgentPanel({
             messages={messages}
             running={running}
             showUsage={showUsage}
+            showToolCalls={showToolCalls}
+            colorBubble={colorBubble}
             bot={builtin}
             tradingEnabled={tradingEnabled}
             onConfirm={handleConfirm}
