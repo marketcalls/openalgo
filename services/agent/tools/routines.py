@@ -71,6 +71,8 @@ ONLY_CODE = (
     "change those with routine_manage."
 )
 ACTIONS = ("list", "create", "change", "pause", "resume")
+#: The ones of :data:`ACTIONS` that change nothing.
+READ_ACTIONS = frozenset({"list"})
 OTHER_BOTS_NOTE = (
     "Another bot's routine can be paused, resumed or deleted from here, never changed."
 )
@@ -158,6 +160,10 @@ class RoutinesToolkit(OpenAlgoToolkit):
     def _reply(self, text: str, tool: str = TOOL) -> str:
         return wrap_tool_result(tool, text)
 
+    def _refusal(self, text: str, tool: str = TOOL) -> str:
+        """``text`` as the result of a call that changed nothing it was asked to."""
+        return wrap_tool_result(tool, text, failed=True)
+
     def _line(self, routine: dict[str, Any]) -> str:
         state = "on" if routine["enabled"] else "paused"
         state += KIND_WORDS.get(routine.get("kind") or "ai", "")
@@ -168,9 +174,9 @@ class RoutinesToolkit(OpenAlgoToolkit):
     def _refused(self, tool: str) -> str:
         """Why the call cannot change routines here; empty when it can."""
         if not self.user_id:
-            return self._reply("This chat has no trader, so it has no routines.", tool)
+            return self._refusal("This chat has no trader, so it has no routines.", tool)
         if self.context.turn_origin is not None:
-            return self._reply("Routines change only when the trader asks in a chat.", tool)
+            return self._refusal("Routines change only when the trader asks in a chat.", tool)
         return ""
 
     def _when(self, routine: dict[str, Any]) -> str:
@@ -259,7 +265,7 @@ class RoutinesToolkit(OpenAlgoToolkit):
         if action == "delete":
             return self._reply(DELETE_ASKS.format(number=int(routine or 0)))
         if action not in ACTIONS:
-            return self._reply(f"{action!r} is not an action: {', '.join(ACTIONS)}.")
+            return self._refusal(f"{action!r} is not an action: {', '.join(ACTIONS)}.")
         if action == "list":
             return self._list()
         asked = _Asked(name, task, when or None, event, ai_runs_per_day)
@@ -267,7 +273,7 @@ class RoutinesToolkit(OpenAlgoToolkit):
             check = {"type": "url", "url": watch_url} if watch_url else None
             return self._create(asked, kind="check" if check else "ai", check=check)
         if watch_url:
-            return self._reply("A routine's page is set when it is made: make a new routine.")
+            return self._refusal("A routine's page is set when it is made: make a new routine.")
         return self._change(action, int(routine or 0), asked)
 
     def routine_code(
@@ -371,7 +377,7 @@ class RoutinesToolkit(OpenAlgoToolkit):
         number = int(routine or 0)
         stored = agent_db.get_routine(number, str(self.user_id)) if number > 0 else None
         if stored is None:
-            return self._reply(f"No routine #{number} of yours. List them first.", DELETE_TOOL)
+            return self._refusal(f"No routine #{number} of yours. List them first.", DELETE_TOOL)
         card, unshown = _delete_card(number, stored, str(self.user_id))
         _check_approved(DELETE_TOOL, card, unshown)
         deleted, error = agent_db.delete_routine(
@@ -380,7 +386,7 @@ class RoutinesToolkit(OpenAlgoToolkit):
             unchanged=lambda now: _delete_card(number, now, str(self.user_id))[0] == card,
         )
         if not deleted:
-            return self._reply(f"Not deleted. {error}.", DELETE_TOOL)
+            return self._refusal(f"Not deleted. {error}.", DELETE_TOOL)
         inbox.routine_removed(number)
         events.routines_changed()
         return self._reply(f"Deleted routine #{number}.", DELETE_TOOL)
@@ -388,7 +394,7 @@ class RoutinesToolkit(OpenAlgoToolkit):
     def _new_code(self, number: int, called: Mapping[str, Any], *, ignored: bool) -> str:
         owned = agent_db.get_routine(number, str(self.user_id)) if number else None
         if owned is None or owned["bot_id"] != self.bot_id:
-            return self._reply(f"No routine #{number} of yours. List them first.", CODE_TOOL)
+            return self._refusal(f"No routine #{number} of yours. List them first.", CODE_TOOL)
         card = _code_card(*_code_fields(called), owned)
         _check_approved(CODE_TOOL, *card)
         code, time_limit = called["code"], called["time_limit"]
@@ -398,7 +404,7 @@ class RoutinesToolkit(OpenAlgoToolkit):
         try:
             values = routines.checked(wanted, creating=False, stored=owned)
         except routines.RoutineRefusal as refusal:
-            return self._reply(f"Not saved. {refusal}", CODE_TOOL)
+            return self._refusal(f"Not saved. {refusal}", CODE_TOOL)
         changed, error = agent_db.update_routine(
             number,
             str(self.user_id),
@@ -406,7 +412,7 @@ class RoutinesToolkit(OpenAlgoToolkit):
             unchanged=lambda now: _code_card(*_code_fields(called), now) == card,
         )
         if changed is None:
-            return self._reply(f"Not saved. {error}", CODE_TOOL)
+            return self._refusal(f"Not saved. {error}", CODE_TOOL)
         events.routines_changed()
         text = f"Saved new code for {self._line(changed)}."
         if ignored:
@@ -447,9 +453,9 @@ class RoutinesToolkit(OpenAlgoToolkit):
         """Why a call may not touch another bot's routine; empty when it may."""
         bot = self._bot_names().get(stored["bot_id"], "another bot")
         if action == "resume" and routines.places_orders_unasked(stored):
-            return self._reply(OTHER_BOTS_TRADING.format(number=number, bot=bot), tool)
+            return self._refusal(OTHER_BOTS_TRADING.format(number=number, bot=bot), tool)
         if tool != TOOL or action not in ("pause", "resume") or asked.changes():
-            return self._reply(OTHER_BOTS_CHANGE.format(number=number, bot=bot), tool)
+            return self._refusal(OTHER_BOTS_CHANGE.format(number=number, bot=bot), tool)
         return ""
 
     def _with_search_words(self, values: dict[str, Any]) -> dict[str, Any]:
@@ -467,7 +473,7 @@ class RoutinesToolkit(OpenAlgoToolkit):
         tool: str = TOOL,
     ) -> str:
         if asked.schedule is not None and asked.event is not None:
-            return self._reply("Not made. Give a schedule or an event, not both.", tool)
+            return self._refusal("Not made. Give a schedule or an event, not both.", tool)
         wanted: dict[str, Any] = {
             "name": asked.name,
             "task": asked.task,
@@ -485,12 +491,12 @@ class RoutinesToolkit(OpenAlgoToolkit):
         try:
             values = routines.checked(wanted, creating=True, typed=typed)
         except routines.RoutineRefusal as refusal:
-            return self._reply(f"Not made. {refusal}", tool)
+            return self._refusal(f"Not made. {refusal}", tool)
         made, error = agent_db.create_routine(
             str(self.user_id), self.bot_id, self._with_search_words(values)
         )
         if made is None:
-            return self._reply(f"Not made. {error}", tool)
+            return self._refusal(f"Not made. {error}", tool)
         events.routines_changed()
         return self._reply(
             f"Made {self._line(made)}.{self._when(made)} The trader can change it on the Automations page.",
@@ -502,7 +508,7 @@ class RoutinesToolkit(OpenAlgoToolkit):
     ) -> str:
         owned = agent_db.get_routine(number, str(self.user_id)) if number else None
         if owned is None:
-            return self._reply(f"No routine #{number} of yours. List them first.", tool)
+            return self._refusal(f"No routine #{number} of yours. List them first.", tool)
         if owned["bot_id"] != self.bot_id:
             refused = self._other_bots_refusal(action, number, owned, asked, tool)
             if refused:
@@ -516,13 +522,13 @@ class RoutinesToolkit(OpenAlgoToolkit):
         if action in ("pause", "resume"):
             wanted["enabled"] = action == "resume"
         if not wanted:
-            return self._reply(
+            return self._refusal(
                 "Nothing to change: give a name, a task, a schedule or an event.", tool
             )
         try:
             values = routines.checked(wanted, creating=False, stored=owned)
         except routines.RoutineRefusal as refusal:
-            return self._reply(f"Not changed. {refusal}", tool)
+            return self._refusal(f"Not changed. {refusal}", tool)
         stopped = bool((owned.get("options") or {}).get("may_trade")) and any(
             field in values for field in ("task", "schedule", "ai_runs_per_day")
         )
@@ -535,7 +541,7 @@ class RoutinesToolkit(OpenAlgoToolkit):
             unchanged=(lambda now: _resume_card(number, now) == card) if approved else None,
         )
         if changed is None:
-            return self._reply(f"Not changed. {error}", tool)
+            return self._refusal(f"Not changed. {error}", tool)
         events.routines_changed()
         if stopped:
             return self._reply(

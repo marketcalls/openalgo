@@ -94,6 +94,7 @@ from services.agent import (
     inbox,
     journal,
     learned_skills,
+    live_status,
     live_turns,
     media_store,
     memory,
@@ -5738,6 +5739,11 @@ def _stored_kind(entry: dict[str, Any]) -> str:
     return str(entry.get("type"))
 
 
+def _utf16_length(text: str) -> int:
+    """``text``'s length as a browser counts it, in UTF-16 code units."""
+    return len(text.encode("utf-16-le")) // 2
+
+
 class _TurnRecorder:
     """Accumulates one turn's frames so it can be written to ``ag_message``.
 
@@ -5745,7 +5751,8 @@ class _TurnRecorder:
         text: The assistant's prose, concatenated from ``token`` deltas.
         tools: One entry per tool call, keyed by call id while it is open. A
             call whose answer carried media keeps its items under ``media``,
-            from the ``media`` frame addressed to it.
+            from the ``media`` frame addressed to it, and ``at`` is how much
+            of the prose came before it, where a reloaded answer splits.
         notices: The turn's non-prose frames, each keeping its own ``type``
             discriminator: ``notice``, ``usage``, ``error``, ``confirm``,
             ``engine_request``, ``engine_request_resolved``, and each ``viz``
@@ -5811,7 +5818,10 @@ class _TurnRecorder:
                 "id": payload.get("id"),
                 "name": payload.get("name"),
                 "args": payload.get("args"),
+                "at": _utf16_length(self.content()),
             }
+            if payload.get("writes") is True:
+                entry["writes"] = True
             self.tools.append(entry)
             self._open[str(payload.get("id"))] = entry
             self._calls[str(payload.get("id"))] = entry
@@ -5824,9 +5834,13 @@ class _TurnRecorder:
             entry["ok"] = payload.get("ok")
             entry["result"] = payload.get("result")
             entry["duration"] = payload.get("duration")
-            for neutral in ("loaded", "misnamed"):
+            for neutral in ("loaded", "misnamed", "declined"):
                 if payload.get(neutral) is True:
                     entry[neutral] = True
+            if payload.get("failed") is True:
+                entry["failed"] = True
+                if isinstance(payload.get("reason"), str):
+                    entry["reason"] = payload["reason"]
         elif kind == Media.FRAME_TYPE:
             self._keep_media(payload)
         elif kind == "viz":
@@ -5970,8 +5984,10 @@ def _record_stream(
     Yields:
         Each chunk exactly as it arrived.
     """
+    status = live_status.TurnStatus(conversation_id)
     try:
         for chunk in chunks:
+            said = None
             if chunk.startswith("data: "):
                 try:
                     payload = json.loads(chunk[6:])
@@ -5979,11 +5995,16 @@ def _record_stream(
                         chunk = _store_steer(recorder, conversation_id, payload)
                     else:
                         recorder.observe(payload)
+                    said = status.observe(payload)
                 except (ValueError, TypeError):
                     # A frame the recorder cannot read still reaches the client.
                     # The transcript is worth less than the answer.
                     logger.exception("Could not record an agent frame")
+            else:
+                said = status.tick()
             yield chunk
+            if said is not None:
+                yield said
     finally:
         try:
             _persist_turn(recorder, conversation_id, username)

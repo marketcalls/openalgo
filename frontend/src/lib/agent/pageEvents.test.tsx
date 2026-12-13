@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { agentQueryKeys } from '@/api/agent'
 import { engineQueryKeys } from '@/api/agentEngines'
 import { testSocket as socket } from '@/test/fakeSocket'
+import { _resetLiveStatusForTests, useChatStep } from './liveStatus'
 import { useAgentEvents } from './pageEvents'
 
 vi.mock('@/components/socket/SocketProvider', async () => {
@@ -196,9 +197,22 @@ describe('useAgentEvents', () => {
     )
   })
 
+  it("puts a chat's step on its sidebar row while its turn runs, and clears it once it ends", async () => {
+    _resetLiveStatusForTests()
+    mountAll()
+    const row = renderHook(() => useChatStep(7))
+
+    socket.push('agent_status', { conversation_id: 7, step: 'prices' })
+    socket.push('agent_status', { conversation_id: 7, step: 'get_quotes' })
+    await waitFor(() => expect(row.result.current).toBe('prices'))
+
+    socket.push('agent_conversations', { conversation_id: 7, running: false })
+    await waitFor(() => expect(row.result.current).toBeNull())
+  })
+
   it('stops listening when the page goes', async () => {
     const { view } = mountAll()
-    expect(socket.listeners()).toBe(11)
+    expect(socket.listeners()).toBe(12)
 
     view.unmount()
 

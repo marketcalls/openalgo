@@ -129,6 +129,10 @@ KEY_SHOW_USAGE = "show_usage"
 KEY_ENGINE_RETEST = "engine_retest"
 # What Enter does with a message sent while a bot works: steer it in, or queue it.
 KEY_FOLLOW_UP_DEFAULT = "follow_up_default"
+# Whether a chat shows each tool call a turn made, and its reasoning, as steps.
+KEY_SHOW_TOOL_CALLS = "show_tool_calls"
+# Whether the trader's own messages are drawn in the answering bot's colour.
+KEY_COLOR_USER_BUBBLES = "color_user_bubbles"
 
 
 @dataclass(frozen=True)
@@ -241,6 +245,8 @@ _SPEC: Mapping[str, _Field] = MappingProxyType(
         # the same sign-in, and only for an engine that already passed it.
         KEY_ENGINE_RETEST: _Field("bool", True),
         KEY_FOLLOW_UP_DEFAULT: _Field("enum", "steer", choices=frozenset({"steer", "queue"})),
+        KEY_SHOW_TOOL_CALLS: _Field("bool", False),
+        KEY_COLOR_USER_BUBBLES: _Field("bool", True),
     }
 )
 
