@@ -986,8 +986,11 @@ def offered(frame: dict[str, Any]) -> str:
 
 
 class TestReportQuestions:
-    def asked(self, monkeypatch: pytest.MonkeyPatch, run_id: int = 7) -> tuple[int, int]:
-        """A routine's report that asks, written into the main chat and sent to Telegram."""
+    def asked(
+        self, monkeypatch: pytest.MonkeyPatch, run_id: int = 7, sent: list[str] | None = None
+    ) -> tuple[int, int]:
+        """A routine's report that asks, written into the main chat and sent to Telegram;
+        what Telegram was sent goes into ``sent``."""
         main = agent_db.special_chat(USER, None, "main", "Main")
         assert main is not None
         item_id = inbox.report_question(
@@ -1001,7 +1004,13 @@ class TestReportQuestions:
             "Buy SBIN?",
         )
         assert item_id is not None
-        monkeypatch.setattr(report_delivery, "send_one", lambda *_args: report_delivery.DELIVERED)
+        said = [] if sent is None else sent
+
+        def send_one(_name: str, _user_id: str, text: str) -> str:
+            said.append(text)
+            return report_delivery.DELIVERED
+
+        monkeypatch.setattr(report_delivery, "send_one", send_one)
         report_delivery._queue(
             "telegram",
             report_delivery.Outgoing(

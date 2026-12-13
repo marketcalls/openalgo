@@ -51,6 +51,7 @@ from services.agent import (
 )
 from services.agent.engines import approvals, bridge_host, bridge_tools
 from services.agent.frames import ChartCommand, Question, Ui, Viz
+from services.agent.skills import registry as skill_registry
 from services.agent.tools import ToolContext, agno_available, snapshot_cards, websearch
 
 pytestmark = pytest.mark.skipif(not agno_available(), reason="the agno package is not installed")
@@ -354,7 +355,8 @@ def chat(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[int]:
 def _context(
     chat: int, sink: list[Any] | None = None, cards: bool = True, surface: str = "chat"
 ) -> ToolContext:
-    """A turn's context; ``cards`` False for a turn a chat app started."""
+    """A turn of a bot with every skill turned on; ``cards`` False for a turn a chat app
+    started."""
     extras: dict[str, Any] = {web_sources.KEY: web_sources.WebPageLog()}
     if sink is not None:
         extras[viz_sink.SINK_KEY] = sink
@@ -369,6 +371,7 @@ def _context(
         web_search_enabled=False,
         surface=surface,
         extras=extras,
+        skills=frozenset(skill_registry.builtin_names()),
     )
 
 
@@ -416,7 +419,7 @@ class ApiChat:
 
     def skills_taught(self) -> bool:
         return any(
-            section.key == "skills" for section in builder.skill_prompt_sections(self.surface)
+            section.key == "skills" for section in builder.skill_prompt_sections(self.context)
         )
 
     def read(self, tool: str, arguments: dict[str, Any]) -> str:

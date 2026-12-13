@@ -9,6 +9,7 @@ const PLAN: LearnedSkill = {
   description: 'Use when planning an options trade',
   body: '- Size from the stop first.\n- Name the expiry.',
   revision: 2,
+  enabled: true,
 }
 
 const state = vi.hoisted(() => ({

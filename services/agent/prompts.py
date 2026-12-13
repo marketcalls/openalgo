@@ -1697,6 +1697,7 @@ ENGINE_PREFIX_LINE = "- Call OpenAlgo's tools by their full names, {prefix}<name
 
 SKILL_INSTRUCTIONS_TOOL = "get_skill_instructions"
 SKILL_REFERENCE_TOOL = "get_skill_reference"
+SKILL_SETTING_TOOL = "show_skill_setting"
 
 #: The tools a prompt tells the model to call by name.
 CALLED_BY_NAME = (UI_GUIDE_TOOL, SDK_GUIDE_TOOL, SKILL_INSTRUCTIONS_TOOL, SKILL_REFERENCE_TOOL)
