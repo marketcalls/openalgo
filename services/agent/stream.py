@@ -1028,6 +1028,7 @@ class EventTranslator:
                 result=redact(result),
                 duration=self._tool_duration(call_id, execution),
                 loaded=failed and is_details_answer(result),
+                raw=result,
             )
         ]
         if not failed:

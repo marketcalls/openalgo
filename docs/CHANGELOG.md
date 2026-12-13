@@ -18,9 +18,12 @@ fix, live in [docs/releases](releases/).
 - **The sidebar shows it too.** A chat whose bot works shows the bot's dots and
   what kind of step it is on, such as "Searching the web".
 - **Tool calls are hidden by default.** A chat shows the live line and then
-  the answer. Approvals, questions, charts, errors and any order (a broker's rejection included), save,
-  routine change or connector action that failed still show. Agent settings, Behaviour, "Show tool calls" brings back every step
-  and the reasoning, for looking into what a bot did.
+  the answer. Approvals, questions, charts, errors and any order (a broker's
+  rejection included), save, routine change, connector action or change to the
+  bot's memory, skills or profile that failed still show; an approval you
+  declined, or one that expired, shows only on its card. Agent settings,
+  Behaviour, "Show tool calls" brings back every step and the reasoning, for
+  looking into what a bot did.
 - **What the bot says around a step stands apart.** The sentence a bot wrote
   before a step and its reply after it read as two messages, live and after a
   reload.
@@ -46,6 +49,33 @@ fix, live in [docs/releases](releases/).
 - **Dictation.** The microphone in the composer fills the box with what you
   say, in browsers that take dictation; it never sends on its own, and it works
   while the bot answers.
+
+### Agent: the built-in bot is a bot like any other, and wears the green hexagon
+
+- **Change the built-in bot like your own bots.** Its panel edits its name,
+  job, look, instructions, model, reasoning, tools, connectors, skills, order
+  and paper switches and Automations on, keeps every change in its History,
+  and shows its journal and memory. Its sidebar menu has Edit profile too.
+- **It is the green hexagon.** A new install, and an upgrade whose built-in
+  bot has no look yet, draws it green with a hexagon body and its face cut out.
+  Reset look in its panel brings that back; your own bots reset as before.
+- **Its look is drawn everywhere.** The sidebar, the chat header and its
+  turns, its panel, Automations and the Trading page's Assistant all draw it
+  the way you set it.
+- **The Trading page's Assistant shows it and opens it.** The header draws the
+  built-in bot with its name and opens its panel over the column. Its tools,
+  connectors, skills and switches limit the Assistant's turns, its job and
+  instructions are given to it, and its own model, an engine included, is
+  used there unless you pick another for that chat.
+- **Its model follows the default until you set one.** The panel says
+  "(default)" while it follows the model set in Agent settings, and "Use the
+  default model" goes back to it.
+- **It stays.** It cannot be archived or deleted, since every chat without a
+  bot of its own, the Trading page and voice need it.
+- **Upgrading keeps what you had.** `upgrade/migrate_agent_builtin_bot.py`
+  (run by `migrate_all.py`) moves its name, skills and Automations on switch
+  into its new row and changes nothing else. Run it with `--status` to see
+  what it would do; running it again changes nothing.
 
 ### Agent: send messages while the bot works, on every model
 

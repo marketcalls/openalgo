@@ -191,7 +191,7 @@ PHRASES: Mapping[str, ToolWords] = {
     "add_chart_indicator": _tool(CHARTS, "Adding an indicator to the chart"),
     "remove_chart_indicator": _tool(CHARTS, "Removing a chart indicator"),
     # Planning
-    "check_back": _tool(PLANNING, "Setting a time to check back"),
+    "check_back": _tool(PLANNING, "Setting a time to look again"),
     "watch_price": _sym(PLANNING, "Setting a watch on {}", "Setting a price watch"),
     "watch_order": _tool(PLANNING, "Setting a watch on an order"),
     # Building

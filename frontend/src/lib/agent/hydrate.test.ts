@@ -237,14 +237,16 @@ describe('hydrateMessages', () => {
           { id: 'a', name: 'read_ui_guide', ok: false, misnamed: true, result: 'Nothing ran.' },
           { id: 'b', name: 'get_depth', ok: false, loaded: true, result: '{}' },
           { id: 'c', name: 'get_quote', ok: false, result: 'Refused.' },
+          { id: 'd', name: 'place_order', ok: false, declined: true, result: 'Declined.' },
         ],
       }),
     ])
 
-    expect(message.tools.map((tool) => [tool.misnamed, tool.loaded])).toEqual([
-      [true, undefined],
-      [undefined, true],
-      [undefined, undefined],
+    expect(message.tools.map((tool) => [tool.misnamed, tool.loaded, tool.declined])).toEqual([
+      [true, undefined, undefined],
+      [undefined, true, undefined],
+      [undefined, undefined, undefined],
+      [undefined, undefined, true],
     ])
   })
 

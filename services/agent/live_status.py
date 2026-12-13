@@ -13,9 +13,10 @@ words, what the bot is doing. The phrase comes from, in this order:
 Each source is dropped once what it describes has passed: a tool's end clears
 the reasoning and the sentence that led to it. Every phrase is masked like any
 text the trader sees. One that names a tool (any tool OpenAlgo has, and any the
-turn has called, written with or without its underscores) or reads as code
-(braces, brackets, backticks, a call, a JSON key, an assignment) is no phrase
-at all, and the page shows its own words for the step instead.
+turn has called, written with its underscores, without them or with spaces for
+them) or reads as code (braces, brackets, backticks, a call, a JSON key, an
+assignment, ``key: value`` arguments) is no phrase at all, and the page shows
+its own words for the step instead.
 
 A turn starts thinking, which the page shows without being told. Status
 frames are live only. A frame that a reasoning or text delta changes
@@ -66,10 +67,14 @@ _STRUCTURAL = frozenset(
 )
 _BOLD_HEADING = re.compile(r"\*\*([^*\n]{2,120})\*\*")
 _MARKUP = re.compile(r"[*#>]+")
-_CODE = re.compile(r"[{}\[\]`\\]|\w\(|\"\s*:|\w=|=>|->|://|</?[A-Za-z]")
+_CODE = re.compile(r"[{}\[\]`\\]|\w\(|\"\s*:|\w\s*=\s*\S|=>|->|://|</?[A-Za-z]")
+_KEY_VALUE = re.compile(r"\b[a-z_]+\s*:\s*-?\d|\b\w+\s*:\s*[^\s,;]+\s*[,;]\s*\w+\s*:\s*\S")
 _SNAKE = re.compile(r"\b(?=\w*_)(?=\w*[a-z])\w+\b")
 _CAMEL = re.compile(r"\b[a-z]+[A-Z]\w*\b")
 _TOKEN = re.compile(r"[\w.\-]+")
+_WORD = re.compile(r"[a-z0-9]+")
+#: The most words a tool's name runs to when a phrase spells it out with spaces.
+NAME_WORDS_MAX = 5
 _SEPARATED = re.compile(r"[_.\-]|[a-z][A-Z]")
 _PARAGRAPHS = re.compile(r"\n\s*\n")
 _CLAUSE_END = re.compile(r"[.!?;:\n]")
@@ -95,9 +100,22 @@ REGISTERED_TOOLS: frozenset[str] = frozenset().union(*(tool_name_forms(name) for
 
 def unsafe(text: str, tools: frozenset[str] = REGISTERED_TOOLS) -> bool:
     """Whether ``text`` names one of ``tools`` or any identifier, or reads as code."""
-    if _CODE.search(text) or _SNAKE.search(text) or _CAMEL.search(text):
+    if _CODE.search(text) or _KEY_VALUE.search(text):
         return True
-    return any(squashed(token) in tools for token in _TOKEN.findall(text))
+    if _SNAKE.search(text) or _CAMEL.search(text):
+        return True
+    if any(squashed(token) in tools for token in _TOKEN.findall(text)):
+        return True
+    return _spells_a_tool(_WORD.findall(text.lower()), tools)
+
+
+def _spells_a_tool(said: list[str], tools: frozenset[str]) -> bool:
+    """Whether some run of words in ``said`` is a tool's name with spaces for its parts."""
+    return any(
+        "".join(said[start : start + length]) in tools
+        for length in range(2, NAME_WORDS_MAX + 1)
+        for start in range(len(said) - length + 1)
+    )
 
 
 def words(text: str, tools: frozenset[str] = REGISTERED_TOOLS) -> str:
@@ -133,7 +151,7 @@ def reasoning_title(text: str, tools: frozenset[str] = REGISTERED_TOOLS) -> str:
         end = _CLAUSE_END.search(paragraph)
         if end is not None:
             clause = paragraph[: end.start()]
-            if unsafe(clause, tools):
+            if unsafe(paragraph, tools):
                 return ""
             phrase = words(clause, tools)
             if len(phrase) >= 3:

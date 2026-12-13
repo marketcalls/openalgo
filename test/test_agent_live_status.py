@@ -117,6 +117,7 @@ def test_every_tool_a_bot_can_run_has_words_a_trader_would_use(
         assert step in STATUS_STEPS, name
         assert name not in phrase and "_" not in phrase and "{" not in phrase, (name, phrase)
         assert phrase[:1].isupper() and len(phrase) <= STATUS_PHRASE_MAX, (name, phrase)
+        assert not live_status.unsafe(phrase), (name, phrase)
 
 
 @pytest.mark.parametrize(
@@ -247,11 +248,31 @@ def test_the_sentence_before_a_tool_call_is_its_narration() -> None:
         "Check `positions` first.",
         "Run quotes(NIFTY) now.",
         "Send qty=50 to the desk.",
+        "Calling list mcp tools.",
+        "Using the request mcp action tool.",
+        "Running routine manage with action create.",
+        "Calling get quotes for NIFTY.",
+        "Then symbol: NIFTY, quantity: 50, action: BUY.",
+        "Setting quantity = 50.",
+        "Sending quantity: 50 now.",
     ],
 )
 def test_words_that_name_a_tool_or_read_as_code_are_never_a_phrase(said: str) -> None:
     assert live_status.reasoning_title(said) == ""
     assert live_status.narration(said) == ""
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "Plan: buy 50 at the open.",
+        "Waiting until 3:30 for the close.",
+        "Placing the order after the open.",
+        "Reading your order book.",
+    ],
+)
+def test_plain_words_with_a_colon_or_a_tool_s_word_stay_a_phrase(said: str) -> None:
+    assert live_status.narration(said) == said.rstrip(".")
 
 
 def test_a_symbol_keeps_its_underscore() -> None:
@@ -286,6 +307,10 @@ def test_a_connector_tool_seen_in_the_turn_is_never_named_after() -> None:
     )
     turn.see({"type": "tool_end", "id": "a", "name": "call_mcp_tool", "ok": True})
     turn.see({"type": "reasoning", "delta": "Kiteholdings again for the totals.\n\n"})
+
+    assert turn.shown == ("", "thinking")
+
+    turn.see({"type": "reasoning", "delta": "Then kite holdings once more.\n\n"})
 
     assert turn.shown == ("", "thinking")
 

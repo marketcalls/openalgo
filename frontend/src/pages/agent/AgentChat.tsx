@@ -68,6 +68,7 @@ import {
   agentQueryKeys,
   type Bot,
   type BotListing,
+  BUILTIN_REF,
   type Conversation,
   type ConversationDetail,
   createBot,
@@ -104,12 +105,13 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { freshName } from '@/lib/agent/botNames'
+import { botOf, builtinOf } from '@/lib/agent/builtinBot'
 import { useCheckBacks } from '@/lib/agent/checkBacks'
 import { prefillComposer } from '@/lib/agent/composer'
 import { conversationPin, holdsTurns } from '@/lib/agent/engines'
 import type { FollowUp } from '@/lib/agent/followUp'
 import { hydrateMessages } from '@/lib/agent/hydrate'
-import { BUILTIN_COLOR, freeColor } from '@/lib/agent/mascot/palette'
+import { freeColor } from '@/lib/agent/mascot/palette'
 import { useStampedIds } from '@/lib/agent/timeStamps'
 import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
 import type { MemoryBot } from '@/lib/agent/memory'
@@ -205,9 +207,11 @@ export default function AgentChat() {
     queryFn: listBots,
     staleTime: 30_000,
   })
-  const bot = botListing.data?.bots.find((item) => item.id === botId) ?? null
-  const botName = bot?.name ?? botListing.data?.builtin.name ?? 'OpenAlgo'
-  const botColor = bot ? bot.color : BUILTIN_COLOR
+  const builtin = builtinOf(botListing.data)
+  const bot = botOf(botListing.data, botId)
+  /** The bot drawn for the chat: the built-in bot while a deleted bot's chat is on screen. */
+  const drawn = bot ?? builtin
+  const botName = drawn.name
   const [lastPick, rememberPick] = useLastPick(
     botListing.data === undefined ? undefined : (bot?.model_id ?? null)
   )
@@ -785,10 +789,7 @@ export default function AgentChat() {
     [conversationId, moveModel, rememberPick]
   )
 
-  const panelBot =
-    panel?.botId == null
-      ? null
-      : (botListing.data?.bots.find((item) => item.id === panel.botId) ?? null)
+  const panelBot = panel === null ? null : botOf(botListing.data, panel.botId)
 
   const phone = useIsMobile()
   const modelPicker = (
@@ -819,10 +820,8 @@ export default function AgentChat() {
           onNewChat={handleNewChat}
           onSelect={handleSelectConversation}
           onFocusMessage={setFoundMessage}
-          onEditBot={(edited) => {
-            if (edited) setPanel({ botId: edited.id, tab: 'details', pages: [] })
-            else setCreatingBot(true)
-          }}
+          onEditBot={(edited) => setPanel({ botId: edited.id, tab: 'details', pages: [] })}
+          onCreateBot={() => setCreatingBot(true)}
           onOpenMemory={setMemoryOf}
           onOpenJournal={(journalBot) =>
             setPanel({ botId: journalBot.id, tab: 'journal', pages: [] })
@@ -866,7 +865,7 @@ export default function AgentChat() {
         />
         <DeleteBotDialog
           bot={deletingBot}
-          builtinName={botListing.data?.builtin.name ?? 'OpenAlgo'}
+          builtinName={builtin.name}
           onClose={() => setDeletingBot(null)}
           onDeleted={handleBotDeleted}
         />
@@ -887,9 +886,9 @@ export default function AgentChat() {
                 title={`About ${botName}`}
               >
                 <BotAvatar
-                  color={botColor}
-                  faceColor={bot?.face_color}
-                  shape={bot?.shape}
+                  color={drawn.color}
+                  faceColor={drawn.face_color}
+                  shape={drawn.shape}
                   size={28}
                   state={mascotState}
                   beat={headerBeat}
@@ -944,9 +943,9 @@ export default function AgentChat() {
             {messages.length === 0 && spokenLines.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
                 <BotAvatar
-                  color={botColor}
-                  faceColor={bot?.face_color}
-                  shape={bot?.shape}
+                  color={drawn.color}
+                  faceColor={drawn.face_color}
+                  shape={drawn.shape}
                   size={64}
                 />
                 {setupOffered ? (
@@ -1003,9 +1002,9 @@ export default function AgentChat() {
                     )}
                     <Message
                       message={message}
-                      mascotColor={botColor}
-                      mascotFace={bot?.face_color ?? null}
-                      mascotShape={bot?.shape ?? null}
+                      mascotColor={drawn.color}
+                      mascotFace={drawn.face_color}
+                      mascotShape={drawn.shape}
                       onConfirm={handleConfirm}
                       onEdit={message.role === 'user' ? handleEdit : undefined}
                       onRetry={message.id === retryableId ? handleRetry : undefined}
@@ -1096,7 +1095,7 @@ export default function AgentChat() {
                 steers={followUps.steers}
                 followUpDefault={followUps.followUpDefault}
                 botName={botName}
-                botColor={botColor}
+                botColor={drawn.color}
                 onCommand={context.handleCommand}
                 contextControl={<ContextRing controls={context} />}
                 running={running}
@@ -1128,11 +1127,11 @@ export default function AgentChat() {
             </div>
           </div>
         </div>
-        {panel !== null && (panel.botId === null || panelBot !== null) ? (
+        {panel !== null && panelBot !== null ? (
           <BotSidePanel
-            key={panel.botId ?? 'builtin'}
+            key={panel.botId ?? BUILTIN_REF}
             bot={panelBot}
-            builtinName={botListing.data?.builtin.name ?? 'OpenAlgo'}
+            builtinName={builtin.name}
             toolkits={botListing.data?.toolkits ?? []}
             surface={AGENT_SURFACES}
             activeId={conversationId}
