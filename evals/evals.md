@@ -365,9 +365,9 @@ Cases by bug class:
 | bug class | cases | known failing |
 |---|---|---|
 | formula | 59 | 1 |
-| option-pricing-input-wrong | 52 | 7 |
-| unit-scale-confusion | 14 | 8 |
-| numeric-edge-unguarded | 10 | 4 |
+| option-pricing-input-wrong | 52 | 0 |
+| unit-scale-confusion | 14 | 7 |
+| numeric-edge-unguarded | 10 | 3 |
 | pnl-engine-divergent | 6 | 4 |
 | margin-computation-wrong | 2 | 1 |
 | harness | 2 | 0 |
@@ -407,7 +407,6 @@ reason. Known failures, each a product bug reported to be fixed in its own PR:
 | margin-initial-and-final (#1620) | Zerodha `margin_data.py:189` | keeps the final total and drops the initial one |
 | numeric-edges-zero-cost-holding (#118, #667) | 5paisa `order_data.py:484` | divides by a zero cost |
 | frontend-live-pnl-broker (#1631, #2266) | `frontend/src/hooks/useLivePrice.ts:289` | a live broker's realized P&L is dropped on the first tick |
-| server-black76-iv-above-500-percent, frontend-black76-iv-above-500-percent | opengreeks and `optionGreeks.ts` | IV is capped at 500 percent |
 | portfolio-drawdown-all-loss, portfolio-drawdown-first-day-loss | `portfolio/analytics.py:150`, `portfolio/compare.py:79` | openstatz `max_drawdown` is handed a price curve it reads as returns, so a loss on every day reads 0 |
 | frontend-indian-format | `frontend/src/lib/trading/format.ts:65` | negative zero prints as -0.00 |
 | frontend-tick-snap-below-paise | `frontend/src/lib/trading/format.ts:19` | a tick over 1 percent of the price falls back to 0.05 |

@@ -74,7 +74,7 @@ function withGreeks(
         ce: row.ce
           ? {
               ...row.ce,
-              implied_volatility: ceGreeks?.iv,
+              implied_volatility: ceGreeks?.iv ?? undefined,
               delta: ceGreeks?.delta,
               gamma: ceGreeks?.gamma,
               theta: ceGreeks?.theta,
@@ -84,7 +84,7 @@ function withGreeks(
         pe: row.pe
           ? {
               ...row.pe,
-              implied_volatility: peGreeks?.iv,
+              implied_volatility: peGreeks?.iv ?? undefined,
               delta: peGreeks?.delta,
               gamma: peGreeks?.gamma,
               theta: peGreeks?.theta,
