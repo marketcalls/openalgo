@@ -1,9 +1,8 @@
 """Where a bot's command settings, saved commands and command record are kept.
 
-A bot with a row keeps its settings in ``ag_bot``; the built-in bot, which has
-none, keeps them in ``ag_setting``. Saved commands are ``ag_command_rule`` rows
-and the record is ``ag_command_run``. ``bot_id`` None is the built-in bot
-throughout.
+A bot keeps its settings on its own row, ``ag_bot`` or, for the built-in bot,
+``ag_builtin_bot``. Saved commands are ``ag_command_rule`` rows and the record
+is ``ag_command_run``. ``bot_id`` None is the built-in bot throughout.
 
 Every read that gates a command fails closed: a settings read that fails reads
 as off, and a saved-command lookup that fails matches nothing.
@@ -22,6 +21,7 @@ from database.agent_db import (
     COMMAND_LEVELS,
     AgBot,
     AgBotChange,
+    AgBuiltinBot,
     AgCommandRule,
     AgCommandRun,
     AgConversation,
@@ -95,29 +95,11 @@ def level_of(value: object) -> str:
     return value if isinstance(value, str) and value in COMMAND_LEVELS else UNKNOWN_LEVEL
 
 
-_BUILTIN_ON = "builtin_commands_on"
-_BUILTIN_LEVEL = "builtin_command_level"
-_BUILTIN_FOLDER = "builtin_command_folder"
-
-
-def builtin_commands() -> StoredCommands:
-    """The built-in bot's command settings: the one read of where they are kept."""
-    on = agent_db.get_setting(_BUILTIN_ON) == "1"
-    level = agent_db.get_setting(_BUILTIN_LEVEL)
-    folder = agent_db.get_setting(_BUILTIN_FOLDER)
-    return StoredCommands(
-        on=on, level=START_LEVEL if level is None else level_of(level), folder=folder or None
-    )
-
-
-def save_builtin_commands(stored: StoredCommands) -> bool:
-    """Store the built-in bot's command settings: the one write of where they are kept."""
-    pairs = (
-        (_BUILTIN_ON, "1" if stored.on else "0"),
-        (_BUILTIN_LEVEL, stored.level),
-        (_BUILTIN_FOLDER, stored.folder or ""),
-    )
-    return all(agent_db.set_setting(key, value) for key, value in pairs)
+def _row_of(bot_id: int | None, user_id: str) -> tuple[Any, tuple[Any, ...]]:
+    """The model and filter of bot ``bot_id``'s row, the built-in bot's for None."""
+    if bot_id is None:
+        return AgBuiltinBot, (AgBuiltinBot.id == agent_db.BUILTIN_BOT_ROW,)
+    return AgBot, (AgBot.id == bot_id, AgBot.user_id == user_id)
 
 
 def stored_commands(bot_id: int | None, user_id: str) -> StoredCommands:
@@ -126,12 +108,13 @@ def stored_commands(bot_id: int | None, user_id: str) -> StoredCommands:
     Raises:
         BotNotFound: ``bot_id`` names no bot of ``user_id``.
     """
-    if bot_id is None:
-        return builtin_commands()
+    model, where = _row_of(bot_id, user_id)
     try:
+        if bot_id is None:
+            agent_db.builtin_bot()
         row = (
-            agent_db.db_session.query(AgBot.commands_on, AgBot.command_level, AgBot.command_folder)
-            .filter_by(id=bot_id, user_id=user_id)
+            agent_db.db_session.query(model.commands_on, model.command_level, model.command_folder)
+            .filter(*where)
             .first()
         )
     except SQLAlchemyError:
@@ -146,7 +129,7 @@ def stored_commands(bot_id: int | None, user_id: str) -> StoredCommands:
 def save_commands(
     bot_id: int | None, user_id: str, stored: StoredCommands, changes: list[agent_db.BotChange]
 ) -> bool:
-    """Store a bot's command settings, with its history rows for a bot with a row.
+    """Store a bot's command settings, with its history rows.
 
     Returns:
         True when stored.
@@ -154,19 +137,20 @@ def save_commands(
     Raises:
         BotNotFound: ``bot_id`` names no bot of ``user_id``.
     """
-    if bot_id is None:
-        return save_builtin_commands(stored)
+    model, where = _row_of(bot_id, user_id)
     try:
+        if bot_id is None:
+            agent_db.builtin_bot()
         now = agent_db.utcnow()
         updated = (
-            agent_db.db_session.query(AgBot)
-            .filter_by(id=bot_id, user_id=user_id)
+            agent_db.db_session.query(model)
+            .filter(*where)
             .update(
                 {
-                    AgBot.commands_on: stored.on,
-                    AgBot.command_level: stored.level,
-                    AgBot.command_folder: stored.folder,
-                    AgBot.updated_at: now,
+                    model.commands_on: stored.on,
+                    model.command_level: stored.level,
+                    model.command_folder: stored.folder,
+                    model.updated_at: now,
                 },
                 synchronize_session=False,
             )
@@ -178,7 +162,7 @@ def save_commands(
             agent_db.db_session.add(
                 AgBotChange(
                     user_id=user_id,
-                    bot_id=bot_id,
+                    bot_id=agent_db.bot_key(bot_id),
                     at=now,
                     actor=CHANGE_ACTOR,
                     field=change.field,

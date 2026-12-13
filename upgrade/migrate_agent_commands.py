@@ -11,6 +11,8 @@ Adds what a bot needs to run commands on this computer:
   turns commands on; with commands off it decides nothing.
 - ag_bot.command_folder: the folder its commands run in; null (its own folder
   under the data volume) for every existing bot.
+- The same three columns on ag_builtin_bot, with the same values, for the
+  built-in bot.
 - ag_conversation.command_level: a chat's own level; null follows its bot for
   every existing chat.
 - ag_command_rule: the commands the trader saved with "Always allow this
@@ -18,8 +20,6 @@ Adds what a bot needs to run commands on this computer:
 
 Nothing existing is changed: the columns are added with the values above and
 the tables are new, so there is no value to preserve and nothing to backfill.
-The built-in bot keeps its command settings in ag_setting and needs no row: a
-missing setting is off.
 
 This migration is idempotent - safe to run multiple times.
 
@@ -46,6 +46,7 @@ from sqlalchemy.engine import Engine  # noqa: E402
 from sqlalchemy.exc import SQLAlchemyError  # noqa: E402
 
 BOT_TABLE = "ag_bot"
+BUILTIN_BOT_TABLE = "ag_builtin_bot"
 CONVERSATION_TABLE = "ag_conversation"
 NEW_TABLES = ("ag_command_rule", "ag_command_run")
 
@@ -61,9 +62,15 @@ class ColumnPart:
 
 
 COLUMNS = (
-    ColumnPart(BOT_TABLE, "commands_on", "BOOLEAN NOT NULL DEFAULT false"),
-    ColumnPart(BOT_TABLE, "command_level", "VARCHAR(8) NOT NULL DEFAULT 'full'"),
-    ColumnPart(BOT_TABLE, "command_folder", "TEXT"),
+    *(
+        part
+        for table in (BOT_TABLE, BUILTIN_BOT_TABLE)
+        for part in (
+            ColumnPart(table, "commands_on", "BOOLEAN NOT NULL DEFAULT false"),
+            ColumnPart(table, "command_level", "VARCHAR(8) NOT NULL DEFAULT 'full'"),
+            ColumnPart(table, "command_folder", "TEXT"),
+        )
+    ),
     ColumnPart(CONVERSATION_TABLE, "command_level", "VARCHAR(8)"),
 )
 

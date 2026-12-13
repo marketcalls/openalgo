@@ -352,7 +352,7 @@ def offer_of(frame: dict[str, Any], turn: Turn) -> Offer:
     if frame.get("type") == "engine_request":
         shown = _engine_line(frame)
         missing = [str(name) for name in frame.get("missing") or ()]
-        args = frame.get("args") if isinstance(frame.get("args"), dict) else {}
+        args = _args_of(frame)
         approvable = not missing and shown.whole
         return Offer(
             Waiting(
@@ -396,10 +396,15 @@ def offer_of(frame: dict[str, Any], turn: Turn) -> Offer:
     )
 
 
+def _args_of(frame: dict[str, Any]) -> dict[str, Any]:
+    args = frame.get("args")
+    return args if isinstance(args, dict) else {}
+
+
 def _engine_line(frame: dict[str, Any]) -> Shown:
     """What an ``engine_request`` frame asks, as the app shows it."""
     tool = str(frame.get("tool") or "")
-    args = frame.get("args") if isinstance(frame.get("args"), dict) else {}
+    args = _args_of(frame)
     if frame.get("kind") == "confirmation":
         return _call_line(tool, args)
     if frame.get("kind") == "command":

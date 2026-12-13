@@ -219,8 +219,9 @@ reached existing installs already on: see **External data (MCP)**.
 the default model), `reasoning_effort` (null: the model row's
 own), `toolkits` and `connectors` (JSON lists; null: every one), `skills`
 (JSON list of the skill names turned on; null or empty: none), `may_trade`,
-`paper`, `automations_on`, `archived`, `position`, `created_at`, `updated_at`.
-See **Bots**.
+`paper`, `automations_on`, `commands_on` (false), `command_level` (`ask`,
+`auto` or `full`), `command_folder` (null: its own), `archived`, `position`,
+`created_at`, `updated_at`. See **Bots** and **Commands**.
 
 ### `ag_builtin_bot`
 
@@ -274,7 +275,8 @@ a noticing pass read; null: none), `kind` (null for a chat the trader
 opened; `main`, the bot's chat routine results report into; `results`, a
 routine's own results chat; `run`, a routine run's own chat, which the sidebar
 leaves out), `routine_id` (the routine of a `results` or `run` chat),
-`created_at`, `updated_at`. Neither
+`command_level` (null: its bot's; see **Commands**), `created_at`,
+`updated_at`. Neither
 `bot_id` nor `model_id` is a foreign key: deleting a bot moves its chats to the built-in bot,
 and deleting a model sends the bots and chats that chose it back to the default
 in the same transaction, because SQLite hands a deleted row's id to the next
@@ -310,6 +312,16 @@ itself; `order` on an order watch), `level` (0 on an order watch), `note`,
 which its turn's opening puts before the whole `note`), `expires_at` (UTC),
 `options`, `created_at`, `ended_at`. Deleting the chat or the bot deletes its
 rows. See **Watches**.
+
+### `ag_command_rule` and `ag_command_run`
+
+`ag_command_rule`: one command the trader saved with "Always allow this
+command", indexed on `user_id` and `bot_id` (null: the built-in bot):
+`engine`, `folder`, `command` (exact), `created_at`; at most 200 a bot.
+`ag_command_run`: one row a command a bot ran or was refused, indexed on
+`user_id`, `bot_id` and `id`: `conversation_id`, `run_id`, `engine`,
+`command`, `folder`, `level`, `approved_by`, `outcome`, `exit_code`,
+`duration_ms`, `started_at`; the newest 1000 are kept a bot. See **Commands**.
 
 ### `ag_inbox`
 
@@ -4064,6 +4076,62 @@ bot back (`services/agent/order_watches.py`).
 | GET | `/conversations/<id>/watches` | the watching ones and the ones that ended unmet, oldest first |
 | DELETE | `/conversations/<id>/watches/<watch_id>` | stop one, or clear one that ended; 404 otherwise |
 | PATCH | `/conversations/<id>/watches/<watch_id>` | `{send_to}`: where a watching one's answer also goes; 400 for a channel not set up, 404 otherwise |
+
+## Commands
+
+A bot can run commands on the computer OpenAlgo runs on
+(`services/agent/commands/`, routes in `blueprints/agent_commands.py` under
+`/agent/api/commands`). It is a known open risk, written up in `SECURITY.md`.
+
+- **Off until the trader turns it on, per bot.** `commands_on` is on the bot's
+  own row, `ag_bot` or `ag_builtin_bot`, so the built-in bot, which also
+  answers the /trading Assistant panel, has the same switch. It is in the
+  bot's details under "What it may do", next to its tools, connectors and
+  order switch, and opens its Commands page; only that page changes it (the
+  bot PATCH route takes no command field). Every change is a row in the bot's
+  history. A run whose bot has it off is told the switch is off
+  (`Switch.BOT_COMMANDS`) and can show the settings card that opens the
+  Commands page, on an API model, Claude Code and Codex; Grok and other ACP
+  engines are not told, since turning it on gives them nothing.
+- **Levels.** Ask for approval, Approve for me, Full access (where the switch
+  starts), plus the saved exact commands of "Always allow this command" (per
+  bot, model kind and folder; no prefixes or wildcards; a command holding a
+  secret cannot be saved). A chat may set its own level; it cannot turn
+  commands on. A run that may place orders without asking (a trading
+  routine's allowance) runs no command at any level.
+- **Every model kind.** An API model gets the `run_command` tool. Claude Code
+  gets its Bash tool with the level as `--permission-mode` (`default`,
+  `auto`, `bypassPermissions`), `--add-dir` for the work folder and, below
+  Full access, its questions on the stdio prompt tool. Codex gets its shell
+  feature with the level's approval policy and sandbox: `untrusted` and
+  `on-request` with `workspace-write` below Full access, which writes only in
+  the work folder, `never` with `danger-full-access` at Full access.
+- **The card.** A command waiting for the trader is an engine request of kind
+  `command`, whatever model asked: one card naming the command whole, its
+  folder, the bot and the model kind, answered once through
+  `POST /api/chat/<run_id>/requests/<request_id>` (`remember` saves it). It is
+  an Inbox item like any engine request, opened when the card opens and
+  settled however it ends, so the chat, the /trading panel, the Inbox,
+  Telegram and WhatsApp show and answer the same card. A turn started without
+  the trader waits on it until it expires; Stop denies it.
+- **The work folder.** Each bot has its own under `db/agent_workspaces/`, with
+  a `.home` kept between commands; the trader can choose another, never
+  OpenAlgo's own folder, a folder holding it, or a whole drive.
+- **What confines an API model's command.** Its environment is an allow list
+  (the path, the system's own variables and the locale, with the home and
+  temporary folders pointed into the work folder), so none of OpenAlgo's
+  settings reach it. It has a time limit (120 seconds unless the model asks,
+  5 to 900), a 1 MB output cap, at most 64 processes, and its whole process
+  tree (a Job Object on Windows, a process group elsewhere) is killed on Stop,
+  on the limit and when OpenAlgo stops. On Linux with bubblewrap, after a
+  self-check at start, it runs in a box that hides OpenAlgo's folder; a box
+  that fails its check refuses commands. Nothing blocks the network.
+- **What confines an engine's command.** The engine's own shell runs it, in
+  the work folder, with the CLI's environment, itself an allow list; Codex
+  keeps its default excludes, which leave out variables named like a key, a
+  secret or a token. OpenAlgo does not box an engine's shell.
+- **The record.** Every command run or refused is an `ag_command_run` row,
+  shown in the bot's details.
 
 ## Inbox
 

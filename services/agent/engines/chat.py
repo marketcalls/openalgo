@@ -32,7 +32,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from database import agent_db, agent_engines_db
 from database.agent_db import AgProviderModel
-from services.agent import builder, prompts
+from services.agent import builder, prompts, switches
 from services.agent import settings as agent_settings
 from services.agent import stream as agent_stream
 from services.agent.attachments import Attachment, with_text_files
@@ -803,6 +803,7 @@ def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -
         EngineRefusal: 500 when the bridge could not be opened.
     """
     ask_trader = bridge_host.can_ask_trader(spec.mcp_call_timeout)
+    context = switches_named(context, spec.kind)
     missing = spec.confinement.missing_tools
     own_web = bool(spec.confinement.web_tools)
     web = own_web and bool(context.web_search_enabled)
@@ -845,6 +846,15 @@ def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -
         surface=context.surface,
         tool_prefix=missing.prefix.format(server=bridge.name) if missing is not None else "",
         commands=commands,
+    )
+
+
+def switches_named(context: ToolContext, kind: str) -> ToolContext:
+    """``context`` without the commands switch on an engine it would not turn on."""
+    if kind in COMMAND_ENGINES:
+        return context
+    return replace(
+        context, switches_off=context.switches_off - {switches.Switch.BOT_COMMANDS.value}
     )
 
 

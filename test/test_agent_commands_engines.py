@@ -31,7 +31,7 @@ from agent_engines_harness import (
 import blueprints.agent as agent_routes
 from database import agent_commands_db
 from limiter import limiter
-from services.agent import builder
+from services.agent import builder, switches
 from services.agent.commands import engine as command_engine
 from services.agent.commands import rules, sandbox, settings
 from services.agent.engines import approvals, bridge_host, discovery
@@ -503,6 +503,21 @@ def test_a_run_that_trades_alone_gets_no_commands_on_any_model_kind(
     else:
         assert engine_chat.engine_commands(followed, model_kind) is not None
         assert engine_chat.engine_commands(alone, model_kind) is None
+
+
+@pytest.mark.parametrize(
+    ("kind", "named"), [("claude_code", True), ("codex", True), ("grok", False)]
+)
+def test_the_commands_switch_is_named_only_where_turning_it_on_would_help(
+    kind: str, named: bool
+) -> None:
+    off = frozenset({switches.Switch.BOT_COMMANDS.value, switches.Switch.BOT_TRADING.value})
+    context = ToolContext(api_key="k", user_id=USER, conversation_id=None, switches_off=off)
+
+    kept = engine_chat.switches_named(context, kind).switches_off
+
+    assert (switches.Switch.BOT_COMMANDS.value in kept) is named
+    assert switches.Switch.BOT_TRADING.value in kept
 
 
 def test_an_acp_engine_never_gets_commands(engines: Any, work: Path) -> None:

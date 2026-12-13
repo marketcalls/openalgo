@@ -11,8 +11,11 @@ fix, live in [docs/releases](releases/).
 ### Agent: bots run commands, when you turn it on
 
 - **Off for every bot until you turn it on.** A bot's Commands page has the
-  switch, with a warning of what a command can reach on this computer. The
-  built-in bot, which also answers the /trading Assistant panel, is off too.
+  switch, with a warning of what a command can reach on this computer, and it
+  sits in the bot's details with its other switches. The built-in bot, which
+  also answers the /trading Assistant panel, has the same switch, off too. Ask
+  a bot with it off to run something and it says the switch is off, with a
+  button to its Commands page.
 - **Four levels.** Ask for approval; Always allow this command (saved exact
   commands, per bot, model kind and folder, with no prefixes or wildcards);
   Approve for me (the engine's own reviewer on Claude Code 2.1.345 and Codex
@@ -39,13 +42,13 @@ fix, live in [docs/releases](releases/).
   level, and a routine that may trade alone never runs commands.
 - **Approvals everywhere.** A command card shows the command, its folder and
   the bot, with Approve once, Always allow this command and Deny, in the chat,
-  the /trading panel, the Inbox (a routine waits on it), Telegram (three
-  buttons) and WhatsApp (reply approve, always or deny). Each card is answered
-  once.
+  the /trading panel, the Inbox (where a routine's run waits on it until it
+  expires), Telegram (three buttons) and WhatsApp (reply approve, always or
+  deny). Each card is answered once.
 - **A record of every command**: the bot, chat, command, folder, level, who
   approved it, the exit code and how long it took, in the bot's details.
-- **Migration.** `upgrade/migrate_agent_commands.py` adds the bot and chat
-  columns and the saved-command and record tables; it runs from
+- **Migration.** `upgrade/migrate_agent_commands.py` adds the bot, built-in
+  bot and chat columns and the saved-command and record tables; it runs from
   `migrate_all.py` and is safe to run twice.
 
 ### Agent: the built-in bot is a bot like any other, and wears the green hexagon

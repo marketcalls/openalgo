@@ -10,6 +10,7 @@ import json
 import sys
 import types
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -20,10 +21,11 @@ import blueprints.agent_commands as command_routes
 from database import agent_commands_db, agent_db
 from database.agent_commands_db import CommandRun
 from limiter import limiter
-from services.agent import bots, inbox, live_turns
+from services.agent import bots, builder, inbox, live_turns, switches
 from services.agent import tools as agent_tools
+from services.agent.commands import asking, levels, rules, sandbox, settings
 from services.agent.commands import engine as command_engine
-from services.agent.commands import levels, rules, sandbox, settings
+from services.agent.engines import approvals
 from services.agent.tools import ToolContext
 
 pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
@@ -126,12 +128,17 @@ class TestTheSetting:
         assert shown["folder"] == str(settings.WORKSPACES / f"bot-{bot_id}")
         assert "broker session" in shown["warning"] and ".env" in shown["warning"]
 
-    def test_the_built_in_bot_keeps_its_setting_in_the_settings_table(self) -> None:
+    def test_the_built_in_bot_keeps_its_setting_on_its_own_row_with_its_history(self) -> None:
         settings.update(None, USER, {"on": True, "level": "ask"})
 
         stored = agent_commands_db.stored_commands(None, USER)
-        assert stored == agent_commands_db.builtin_commands()
         assert (stored.on, stored.level) == (True, "ask")
+        row = agent_db.builtin_bot()
+        assert (row.commands_on, row.command_level) == (True, "ask")
+        keys = [key for (key,) in agent_db.db_session.query(agent_db.AgSetting.key)]
+        assert not [key for key in keys if "command" in key]
+        changes = agent_db.bot_changes(USER, agent_db.BUILTIN_BOT_KEY) or []
+        assert {change["field"] for change in changes} >= {"commands_on", "command_level"}
 
     def test_a_stored_level_outside_the_list_reads_as_ask(self) -> None:
         bot_id = new_bot()
@@ -281,6 +288,39 @@ class TestTheGrant:
         )
 
         assert granted.commands is None and granted.commands_enabled is False
+
+    def test_a_bot_with_commands_off_names_its_switch_and_its_commands_page(self) -> None:
+        bot_id = new_bot()
+
+        granted = settings.granted(
+            self.context(chat(bot_id=bot_id)), bot_id, "Ops", trades_alone=False
+        )
+
+        assert switches.Switch.BOT_COMMANDS in switches.off_for(granted)
+        assert switches.place(switches.Switch.BOT_COMMANDS, bot_id).path == (
+            f"/agent?bot={bot_id}&settings=commands"
+        )
+        told = builder.switches_told(replace(granted, bot_id=bot_id))
+        assert any('"Run commands" [bot_commands]' in line for line in told.lines)
+
+    def test_the_built_in_bot_names_it_on_the_trading_panel_too(self) -> None:
+        context = replace(self.context(None), surface="chart")
+
+        granted = settings.granted(context, None, "OpenAlgo", trades_alone=False)
+
+        assert switches.Switch.BOT_COMMANDS in switches.off_for(granted)
+        assert switches.place(switches.Switch.BOT_COMMANDS).path == "/agent?settings=commands"
+
+    def test_a_bot_with_commands_on_or_trading_alone_does_not_name_it(self) -> None:
+        bot_id = new_bot(may_trade=True)
+        context = self.context(chat(bot_id=bot_id))
+
+        alone = settings.granted(context, bot_id, "Ops", trades_alone=True)
+        settings.update(bot_id, USER, {"on": True})
+        on = settings.granted(context, bot_id, "Ops", trades_alone=False)
+
+        assert switches.Switch.BOT_COMMANDS.value not in alone.switches_off
+        assert switches.Switch.BOT_COMMANDS.value not in on.switches_off
 
     def test_a_chat_follows_its_bot_until_it_has_its_own_level(self) -> None:
         bot_id = new_bot()
@@ -528,34 +568,80 @@ def _chunk(frame: dict[str, Any]) -> str:
 
 @pytest.mark.usefixtures("store")
 class TestAnUnattendedTurn:
-    def test_a_command_card_keeps_the_turn_waiting_and_an_order_card_still_ends_it(self) -> None:
-        told: list[dict[str, Any]] = []
-        turn = live_turns.LiveTurn(5, USER, True, lambda _run: None, told.append)
+    def test_a_command_card_keeps_an_unattended_turn_waiting_as_any_card_does(self) -> None:
+        turn = live_turns.LiveTurn(5, USER, True, waits_unwatched=True)
         turn.append(_chunk({"type": "start", "run_id": "r1"}))
 
         turn.append(_chunk({"type": "engine_request", "request_id": "q1", "kind": "command"}))
-        kept = turn.abandoned
-        turn.append(_chunk({"type": "engine_request", "request_id": "q2", "kind": "order"}))
 
-        assert kept is False and turn.abandoned is True
-        assert [frame["request_id"] for frame in told] == ["q1"]
+        assert turn.abandoned is False and turn.waits_on_trader is True
 
     def test_a_followed_turn_s_command_card_is_any_other_card(self) -> None:
-        turn = live_turns.LiveTurn(5, USER, True, lambda _run: None)
+        turn = live_turns.LiveTurn(5, USER, True)
 
         turn.append(_chunk({"type": "engine_request", "request_id": "q1", "kind": "command"}))
 
         assert turn.abandoned is True
 
-    def test_the_inbox_line_names_the_command_and_its_chat(self) -> None:
+
+@pytest.mark.usefixtures("store")
+class TestTheInbox:
+    def _ask(self, conversation: int) -> approvals.PendingRequest:
+        grant = levels.CommandGrant(level="ask", folder="/x", bot_id=None, bot_name="b")
+        call = asking.CommandCall(command="git pull", engine="api", grant=grant)
+        asker = approvals.Asker(asking.session_of("r1"), "r1", USER, conversation, "api")
+        request = approvals.open_request(asker, asking.request_ask(call), asking.ended)
+        asking.opened(request)
+        return request
+
+    def test_a_command_card_is_an_inbox_item_that_shows_the_command(self) -> None:
         conversation = chat()
+        try:
+            request = self._ask(conversation)
 
-        inbox.command_waits(
-            USER, conversation, "routine", "[Routine] Pull", {"args": {"command": "git pull"}}
+            listing = agent_db.inbox_of(USER)
+            assert listing is not None
+            (item,) = listing.rows
+            assert (item["kind"], item["conversation_id"]) == ("approval", conversation)
+            assert item["request_id"] == request.request_id
+            assert item["card"]["kind"] == "command"
+            assert item["card"]["args"]["command"] == "git pull"
+        finally:
+            approvals.end_session(asking.session_of("r1"), approvals.Source.TURN_END)
+
+    def test_answering_it_settles_the_item_and_a_second_answer_is_refused(self) -> None:
+        request = self._ask(chat())
+
+        asking.answer("r1", request.request_id, user_id=USER, allow=False)
+
+        item = agent_db.inbox_item_of(USER, request_id=request.request_id)
+        assert item is not None and item["state"] == agent_db.INBOX_SETTLED
+        with pytest.raises(inbox.Refused) as refused:
+            asking.answer("r1", request.request_id, user_id=USER, allow=False)
+        assert refused.value.status == 409
+
+    def test_a_turn_that_ends_first_settles_its_item(self) -> None:
+        request = self._ask(chat())
+
+        asking.stop_turn("r1")
+
+        item = agent_db.inbox_item_of(USER, request_id=request.request_id)
+        assert item is not None and item["state"] == agent_db.INBOX_SETTLED
+
+    def test_remember_on_a_card_that_is_not_a_command_s_is_refused_as_not_found(self) -> None:
+        asker = approvals.Asker("s", "r2", USER, chat(), "codex")
+        ask = approvals.Ask(
+            kind=approvals.RequestKind.ORDER,
+            tool="place_order",
+            server=None,
+            args={},
+            summary="",
+            missing=(),
         )
-
-        listing = agent_db.inbox_of(USER)
-        assert listing is not None
-        (line,) = listing.rows
-        assert (line["kind"], line["conversation_id"]) == ("approval", conversation)
-        assert "git pull" in line["text"] and line["subject"] == "Pull"
+        request = approvals.open_request(asker, ask, lambda _decision: None)
+        try:
+            with pytest.raises(inbox.Refused) as refused:
+                asking.answer("r2", request.request_id, user_id=USER, allow=True, remember_it=True)
+            assert refused.value.status == 404
+        finally:
+            approvals.end_session("s", approvals.Source.TURN_END)

@@ -18,6 +18,7 @@ import pytest
 from agent_engines_harness import scratch_agent_db
 
 from database import agent_commands_db
+from services.agent import inbox
 from services.agent.commands import asking, levels, rules, runner, sandbox, shell
 from services.agent.engines import approvals
 from services.agent.frames import EngineRequest, EngineRequestResolved, ToolOutput
@@ -359,14 +360,14 @@ class TestTheApiTool:
                     try:
                         asking.answer(frame.run_id, frame.request_id, user_id=USER, allow=allow)
                         answers.append("answered")
-                    except approvals.AlreadyAnswered:
-                        answers.append("already")
+                    except inbox.Refused as refused:
+                        answers.append(f"refused {refused.status}")
 
             real_threading.Thread(target=both).start()
 
         toolkit("ask", folder, _Live(answer_twice)).run_command(say("once"))
 
-        assert answers == ["answered", "already"]
+        assert answers == ["answered", "refused 409"]
 
     def test_a_turn_with_no_stream_cannot_show_a_card_and_runs_nothing(self, folder: Path) -> None:
         said = toolkit("ask", folder, None).run_command(say("x"))

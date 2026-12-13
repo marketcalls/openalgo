@@ -41,7 +41,7 @@ export const PAGE_TITLES: Record<PanelPage, string> = {
  */
 export function viewForSettings(value: string | null): PanelView | null {
   if (value === 'details') return { tab: 'details', pages: [] }
-  if (value === 'tools' || value === 'connectors' || value === 'skills')
+  if (value === 'tools' || value === 'connectors' || value === 'skills' || value === 'commands')
     return { tab: 'details', pages: [value] }
   return null
 }

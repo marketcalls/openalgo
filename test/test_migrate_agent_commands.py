@@ -2,7 +2,7 @@
 
 ``upgrade/migrate_agent_commands.py`` is run against a database built from the
 agent schema with bots, chats and other rows in it, then forced back to the
-schema before commands (the four columns dropped, the two tables gone), the
+schema before commands (the seven columns dropped, the two tables gone), the
 way a trader's ``openalgo.db`` looks before the upgrade.
 """
 
@@ -18,7 +18,7 @@ import pytest
 from sqlalchemy import inspect
 from sqlalchemy.orm import Session
 
-from database.agent_db import AgBot, AgConversation, Base
+from database.agent_db import BUILTIN_BOT_ROW, AgBot, AgBuiltinBot, AgConversation, Base
 from database.engine_factory import create_db_engine
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,6 +32,9 @@ PARTS = [
     "ag_bot.commands_on",
     "ag_bot.command_level",
     "ag_bot.command_folder",
+    "ag_builtin_bot.commands_on",
+    "ag_builtin_bot.command_level",
+    "ag_builtin_bot.command_folder",
     "ag_conversation.command_level",
     "ag_command_rule",
     "ag_command_run",
@@ -59,7 +62,8 @@ def _run(database_url: str, *args: str) -> subprocess.CompletedProcess[str]:
 
 
 def _old_database(tmp_path: Path) -> Path:
-    """An install from before commands: two bots, three chats, an unrelated table."""
+    """An install from before commands: the built-in bot, two bots, three chats, an
+    unrelated table."""
     path = tmp_path / "openalgo.db"
     engine = create_db_engine(_url(path))
     try:
@@ -67,7 +71,9 @@ def _old_database(tmp_path: Path) -> Path:
         with Session(engine) as session:
             careful = AgBot(user_id="trader", name="Careful", may_trade=False, paper=True)
             trading = AgBot(user_id="trader", name="Trader", may_trade=True, paper=False)
-            session.add_all([careful, trading])
+            session.add_all(
+                [careful, trading, AgBuiltinBot(id=BUILTIN_BOT_ROW, name="Desk", may_trade=True)]
+            )
             session.flush()
             session.add_all(
                 [
@@ -80,8 +86,9 @@ def _old_database(tmp_path: Path) -> Path:
         with engine.begin() as connection:
             connection.exec_driver_sql("CREATE TABLE auth (id INTEGER PRIMARY KEY, name TEXT)")
             connection.exec_driver_sql("INSERT INTO auth VALUES (1, 'keep-me')")
-            for column in ("commands_on", "command_level", "command_folder"):
-                connection.exec_driver_sql(f"ALTER TABLE ag_bot DROP COLUMN {column}")
+            for table in ("ag_bot", "ag_builtin_bot"):
+                for column in ("commands_on", "command_level", "command_folder"):
+                    connection.exec_driver_sql(f"ALTER TABLE {table} DROP COLUMN {column}")
             connection.exec_driver_sql("ALTER TABLE ag_conversation DROP COLUMN command_level")
             connection.exec_driver_sql("DROP TABLE ag_command_rule")
             connection.exec_driver_sql("DROP TABLE ag_command_run")
@@ -102,6 +109,7 @@ def _rows(path: Path, sql: str) -> list[tuple[object, ...]]:
 def _kept(path: Path) -> dict[str, list[tuple[object, ...]]]:
     return {
         "bots": _rows(path, "SELECT id, user_id, name, may_trade, paper FROM ag_bot ORDER BY id"),
+        "built-in bot": _rows(path, "SELECT id, name, may_trade FROM ag_builtin_bot"),
         "chats": _rows(path, "SELECT id, title, bot_id FROM ag_conversation ORDER BY id"),
         "auth": _rows(path, "SELECT id, name FROM auth"),
     }
@@ -120,7 +128,7 @@ def test_the_status_lists_every_missing_part_and_changes_nothing(old_db: Path) -
     assert result.returncode == 0, result.stdout + result.stderr
     for part in PARTS:
         assert part in result.stdout
-    assert "Would add 6 part(s)." in result.stdout
+    assert f"Would add {len(PARTS)} part(s)." in result.stdout
     engine = create_db_engine(_url(old_db))
     try:
         assert migration.missing_parts(engine) == PARTS
@@ -140,6 +148,9 @@ def test_a_run_adds_every_part_with_commands_off_and_keeps_every_row(old_db: Pat
     assert _rows(
         old_db, "SELECT commands_on, command_level, command_folder FROM ag_bot ORDER BY id"
     ) == [(0, "full", None), (0, "full", None)]
+    assert _rows(
+        old_db, "SELECT commands_on, command_level, command_folder FROM ag_builtin_bot"
+    ) == [(0, "full", None)]
     assert _rows(old_db, "SELECT command_level FROM ag_conversation") == [(None,)] * 3
     engine = create_db_engine(_url(old_db))
     try:
@@ -177,6 +188,27 @@ def test_a_second_run_changes_nothing_and_succeeds(old_db: Path) -> None:
     assert _rows(old_db, "SELECT commands_on, command_level, command_folder FROM ag_bot") == chosen
 
 
+def test_an_install_without_the_built_in_bot_table_leaves_it_to_the_app(old_db: Path) -> None:
+    engine = create_db_engine(_url(old_db))
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql("DROP TABLE ag_builtin_bot")
+        assert migration.missing_parts(engine) == [
+            part for part in PARTS if not part.startswith("ag_builtin_bot.")
+        ]
+    finally:
+        engine.dispose()
+
+    result = _run(_url(old_db))
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    engine = create_db_engine(_url(old_db))
+    try:
+        assert "ag_builtin_bot" not in inspect(engine).get_table_names()
+    finally:
+        engine.dispose()
+
+
 def test_no_database_yet_creates_no_file(tmp_path: Path) -> None:
     missing = tmp_path / "nothing.db"
 
@@ -196,4 +228,7 @@ def test_migrate_all_runs_it_and_requires_it() -> None:
     scripts = [script for script, _label in migrate_all.MIGRATIONS]
     assert scripts.count("migrate_agent_commands.py") == 1
     assert scripts.index("migrate_agent_commands.py") > scripts.index("migrate_agent.py")
+    assert scripts.index("migrate_agent_commands.py") > scripts.index(
+        "migrate_agent_builtin_bot.py"
+    )
     assert "migrate_agent_commands.py" in migrate_all.REQUIRED_MIGRATIONS

@@ -29,6 +29,7 @@ from database import agent_commands_db, agent_db
 from database.agent_commands_db import StoredCommands
 from services.agent.commands import sandbox
 from services.agent.commands.levels import BUILTIN_REF, FULL, LEVELS, CommandGrant
+from services.agent.switches import Switch
 from utils.logging import get_logger
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -286,6 +287,15 @@ def grant_for(
         stored = agent_commands_db.stored_commands(bot_id, user_id)
     except agent_commands_db.BotNotFound:
         return None
+    return _grant(bot_id, bot_name, stored, conversation)
+
+
+def _grant(
+    bot_id: int | None,
+    bot_name: str,
+    stored: StoredCommands,
+    conversation: Mapping[str, Any] | None,
+) -> CommandGrant | None:
     if not stored.on:
         return None
     if stored.folder is None and not _made(default_folder(bot_id)):
@@ -304,7 +314,8 @@ def granted(
 
     SECURITY: a run that may place orders without asking (``trades_alone``, a
     trading routine's allowance) runs no command, whatever the bot's level.
-    Fails closed: a chat or setting that cannot be read gives no commands.
+    Fails closed: a chat or setting that cannot be read gives no commands. A
+    bot whose commands are off has :attr:`Switch.BOT_COMMANDS` named off.
     """
     if trades_alone or not context.user_id:
         return replace(context, commands=None)
@@ -318,5 +329,12 @@ def granted(
         if found is None:
             return replace(context, commands=None)
         level = found.level
-    grant = grant_for(bot_id, bot_name, {"command_level": level}, context.user_id)
+    try:
+        stored = agent_commands_db.stored_commands(bot_id, context.user_id)
+    except agent_commands_db.BotNotFound:
+        return replace(context, commands=None)
+    if not stored.on:
+        off = context.switches_off | {Switch.BOT_COMMANDS.value}
+        return replace(context, commands=None, switches_off=off)
+    grant = _grant(bot_id, bot_name, stored, {"command_level": level})
     return replace(context, commands=grant)
