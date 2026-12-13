@@ -1562,6 +1562,11 @@ tool executes, so an approved call reaches it on resume like any other.
   the chart 74,799; Claude Code on the chart 28,751 (the chart tools a question
   there calls first are sent whole; `draw_trendline`, `clear_drawings` and the
   option and skill opening tools by name) and Codex 92,385.
+  When a bot's commands switch came to be named, among the bot's own switches
+  in the one switches-off line (chat and chart runs have it off by default,
+  voice turns are never told): chat 17,770 and chart 19,433 with orders and
+  commands off, 18,081 and 19,508 with every switch off; the engine 17,987 on
+  the chat and 19,785 on the chart. No ceiling moved.
 
 **A long thread is condensed, not cut off** (`services/agent/compaction.py`).
 Agno replays at most `DEFAULT_NUM_HISTORY_RUNS` runs, so without a summary the

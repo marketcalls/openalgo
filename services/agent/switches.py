@@ -121,7 +121,7 @@ def place(switch: Switch, bot_id: int | None = None) -> Place:
         Switch.BOT_COMMANDS: Place(
             "Running commands on this computer for this bot",
             "Run commands",
-            "this bot's settings, Commands",
+            "this bot's settings",
             bot_page + "commands",
         ),
     }[switch]
