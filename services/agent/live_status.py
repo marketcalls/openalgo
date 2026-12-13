@@ -68,9 +68,7 @@ _STRUCTURAL = frozenset(
 _BOLD_HEADING = re.compile(r"\*\*([^*\n]{2,120})\*\*")
 _MARKUP = re.compile(r"[*#>]+")
 _CODE = re.compile(r"[{}\[\]`\\]|\w\(|\"\s*:|\w\s*=\s*\S|=>|->|://|</?[A-Za-z]")
-_KEY_VALUE = re.compile(
-    r"\b[a-z_]+\s*:\s*-?\d|\b\w+\s*:\s*[^\s,;]+\s*[,;]\s*\w+\s*:\s*\S"
-)
+_KEY_VALUE = re.compile(r"\b[a-z_]+\s*:\s*-?\d|\b\w+\s*:\s*[^\s,;]+\s*[,;]\s*\w+\s*:\s*\S")
 _SNAKE = re.compile(r"\b(?=\w*_)(?=\w*[a-z])\w+\b")
 _CAMEL = re.compile(r"\b[a-z]+[A-Z]\w*\b")
 _TOKEN = re.compile(r"[\w.\-]+")
