@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import types
 from collections.abc import Iterator
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -226,6 +227,19 @@ def _open_items(user: str = TRADER) -> list[dict]:
     return listing.rows
 
 
+def _opened_an_hour_ago(item_id: int) -> None:
+    agent_db.db_session.query(agent_db.AgInbox).filter(agent_db.AgInbox.id == item_id).update(
+        {agent_db.AgInbox.created_at: agent_db.utcnow() - timedelta(hours=1)}
+    )
+    agent_db.db_session.commit()
+
+
+def _settled(item_id: int) -> tuple[str, str | None]:
+    item = agent_db.get_inbox_item(TRADER, item_id)
+    assert item is not None
+    return item["state"], item["outcome"]
+
+
 def test_a_stopped_channel_opens_one_item_until_it_is_back(agent_store, pings):
     assert inbox.channel_stopped(
         TRADER, "whatsapp", "WhatsApp logged OpenAlgo out", "Pair.", "/whatsapp"
@@ -249,6 +263,26 @@ def test_a_stopped_channel_opens_one_item_until_it_is_back(agent_store, pings):
     assert _open_items() == []
     assert inbox.channel_stopped(TRADER, "whatsapp", "Logged out again", "Pair.", "/whatsapp")
     assert len(_open_items()) == 1
+
+
+def test_an_item_opened_before_the_channel_was_set_up_again_holds_nothing_back(agent_store, pings):
+    """An item a failed settle left open hid every later stop of the channel."""
+    assert inbox.channel_stopped(TRADER, "whatsapp", "First", "Pair.", "/whatsapp")
+    (first,) = _open_items()
+    _opened_an_hour_ago(first["id"])
+    set_up_again = agent_db.utcnow()
+
+    assert inbox.channel_stopped(
+        TRADER, "whatsapp", "Second", "Pair.", "/whatsapp", since=set_up_again
+    )
+    assert not inbox.channel_stopped(
+        TRADER, "whatsapp", "Third", "Pair.", "/whatsapp", since=set_up_again
+    )
+    inbox.channel_back("whatsapp", "You paired WhatsApp again.", before=set_up_again)
+
+    (second,) = _open_items()
+    assert second["subject"] == "Second"
+    assert _settled(first["id"]) == ("settled", "You paired WhatsApp again.")
 
 
 def test_the_item_can_be_dismissed(agent_store, pings):
@@ -284,8 +318,8 @@ def told(monkeypatch: pytest.MonkeyPatch, agent_store, pings) -> list[Any]:
 
 
 def test_a_logout_tells_the_owner_once_until_the_device_is_paired_again(told):
-    assert notice.tell_trader(TRADER) is True
-    assert notice.tell_trader(TRADER) is False, "the same logout told twice"
+    assert notice.tell_trader(TRADER, None) is True
+    assert notice.tell_trader(TRADER, None) is False, "the same logout told twice"
 
     (event,) = told
     assert isinstance(event, WhatsAppLoggedOutEvent)
@@ -296,12 +330,41 @@ def test_a_logout_tells_the_owner_once_until_the_device_is_paired_again(told):
     notice.paired_again()
 
     assert _open_items() == []
-    assert notice.tell_trader(TRADER) is True
+    assert notice.tell_trader(TRADER, None) is True
     assert len(told) == 2
 
 
+def test_a_logout_after_a_settle_that_failed_is_told_and_closes_the_earlier_item(told, monkeypatch):
+    """A re-pairing whose settle failed left the item open, and it hid the next logout."""
+    assert notice.tell_trader(TRADER, None) is True
+    (first,) = _open_items()
+    with monkeypatch.context() as failing:
+        failing.setattr(agent_db, "settle_inbox_items", lambda *_args, **_kwargs: [])
+        notice.paired_again()
+    _opened_an_hour_ago(first["id"])
+    paired_at = agent_db.utcnow()
+
+    assert notice.tell_trader(TRADER, paired_at) is True
+    assert notice.tell_trader(TRADER, paired_at) is False, "the same logout told twice"
+
+    assert len(told) == 2
+    (second,) = _open_items()
+    assert second["id"] != first["id"]
+    assert _settled(first["id"]) == ("settled", notice.PAIRED_AGAIN)
+
+
+def test_unlinking_closes_the_item(told):
+    assert notice.tell_trader(TRADER, None) is True
+    (item,) = _open_items()
+
+    notice.unlinked()
+
+    assert _open_items() == []
+    assert _settled(item["id"]) == ("settled", notice.UNLINKED)
+
+
 def test_a_pairing_with_no_owner_tells_the_admin(told):
-    assert notice.tell_trader(None) is True
+    assert notice.tell_trader(None, None) is True
 
     assert told[0].username == "admin"
     assert len(_open_items("admin")) == 1
@@ -310,22 +373,22 @@ def test_a_pairing_with_no_owner_tells_the_admin(told):
 def test_with_no_account_to_tell_nothing_is_sent(told, monkeypatch):
     monkeypatch.setattr(notice, "_admin_username", lambda: None)
 
-    assert notice.tell_trader(None) is False
+    assert notice.tell_trader(None, None) is False
     assert told == []
 
 
 def test_an_inbox_that_cannot_store_it_still_sends_the_alert(told, monkeypatch):
-    monkeypatch.setattr(inbox, "channel_stopped", lambda *args: None)
+    monkeypatch.setattr(inbox, "channel_stopped", lambda *_args, **_kwargs: None)
 
-    assert notice.tell_trader(TRADER) is True
-    assert notice.tell_trader(TRADER) is True, "better told twice than not at all"
+    assert notice.tell_trader(TRADER, None) is True
+    assert notice.tell_trader(TRADER, None) is True, "better told twice than not at all"
     assert len(told) == 2
 
 
 def test_telling_the_trader_never_raises(told, monkeypatch):
-    def broken(*_args):
+    def broken(*_args, **_kwargs):
         raise RuntimeError("boom")
 
     monkeypatch.setattr(inbox, "channel_stopped", broken)
 
-    assert notice.tell_trader(TRADER) is False
+    assert notice.tell_trader(TRADER, None) is False
