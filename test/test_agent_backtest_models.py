@@ -114,7 +114,9 @@ class Turn:
 
 def tool_results(messages: list[Any]) -> list[dict[str, Any]]:
     return [
-        json.loads(str(item.content)) for item in messages if getattr(item, "role", "") == "tool"
+        json.loads(str(item.content).split("\n<generated_code", 1)[0])
+        for item in messages
+        if getattr(item, "role", "") == "tool"
     ]
 
 

@@ -265,6 +265,36 @@ ATTEMPTS: dict[str, dict[str, str]] = {
         "multiprocessing": module_top("import multiprocessing"),
         "subprocess": module_top("import subprocess"),
     },
+    "names bt.Strategy holds": {
+        "a dead store to state": method("if 0:\n    self.state = 1\nprint(len(self.state))"),
+        "state replaced": method("self.state += 1"),
+        "symbols on self": method("self.symbols = 1"),
+        "universe on self": method("self.universe = [1]"),
+        "a method named expiry": class_body("def expiry(self):\n    return 1"),
+        "a constant named underlying": class_body('underlying = "SBIN"'),
+    },
+    "window lookups by name": {
+        "win_type by keyword": method(
+            f'x = {HISTORY}["close"].rolling(3, win_type="__class__").sum()'
+        ),
+        "win_type by position": method(
+            f'x = {HISTORY}["close"].rolling(3, None, False, "triang").sum()'
+        ),
+        "window parameters spread": method(
+            f'x = {HISTORY}["close"].rolling(*[3, None, False, "a"]).sum()'
+        ),
+        "a column to roll on": method(f'x = {HISTORY}.rolling(3, on="close").sum()'),
+        "a table method": method(f'x = {HISTORY}["close"].ewm(span=3, method="table").mean()'),
+        "ewm times": method(f'x = {HISTORY}["close"].ewm(halflife=3, times=None).mean()'),
+    },
+    "spread keywords": {
+        "a dunder key": method("x = dict(**{'__class__': 1})"),
+        "an underscore key": method("x = dict(**{'_x': 1})"),
+        "a name spread": method("k = {'a': 1}\nx = dict(**k)"),
+        "a number key": method("x = dict(**{1: 2})"),
+        "a computed key": method("x = dict(**{'a' + 'b': 1})"),
+        "a spread inside the spread": method("x = dict(**{**{'a': 1}})"),
+    },
 }
 
 
@@ -292,6 +322,9 @@ def test_every_kind_the_review_named_has_attempts() -> None:
         "os through an allowed module",
         "files outside the run's folder",
         "network",
+        "names bt.Strategy holds",
+        "window lookups by name",
+        "spread keywords",
     }
     assert all(len(attempts) >= 5 for attempts in ATTEMPTS.values())
 
@@ -309,6 +342,216 @@ def test_the_check_refuses_each_attempt(kind: str, name: str) -> None:
 
 def test_a_strategy_without_the_attempt_passes() -> None:
     assert check_strategy(method("x = bar.close")).problem == ""
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        'self.state["seen"] = self.state.get("seen", 0) + 1',
+        f'x = {HISTORY}["close"].rolling(3).mean()',
+        f'x = {HISTORY}["close"].rolling(window=5, min_periods=1, center=False).max()',
+        f'x = {HISTORY}["close"].rolling(3, 1, False).std()',
+        f'x = {HISTORY}["close"].ewm(span=3, adjust=False, min_periods=1).mean()',
+        f'x = {HISTORY}["close"].ewm(0.5).mean()',
+        'x = dict(**{"window": 5, "label": "a"})',
+    ],
+)
+def test_the_allowed_form_of_each_new_rule_passes(body: str) -> None:
+    assert check_strategy(method(body)).problem == ""
+
+
+def test_every_name_bt_strategy_holds_is_listed_or_refused_when_set() -> None:
+    import openalgo.backtest as bt
+
+    held = {name for name in {*dir(bt.Strategy), *vars(bt.Strategy())} if not name.startswith("_")}
+    listed = check.HOOKS | check.SETTINGS | check.STRATEGY_API | check.ENGINE_NAMES
+    for name in sorted(held - listed):
+        assert check_strategy(method(f"self.{name} = 1")).problem, name
+        assert check_strategy(class_body(f"def {name}(self):\n    return 1")).problem, name
+
+
+#: Every numpy and pandas method a strategy may call on its bars, each run and
+#: printed under the child's own importer in a process of its own: numpy imports
+#: a module the first time an array is reduced or printed, and then keeps it.
+NUMERIC_CALLS = [
+    *(
+        f"s.{call}"
+        for call in (
+            "mean()",
+            "median()",
+            "std()",
+            "var()",
+            "min()",
+            "max()",
+            "sum()",
+            "prod()",
+            "quantile(0.5)",
+            "cumsum()",
+            "cummax()",
+            "cummin()",
+            "diff()",
+            "pct_change()",
+            "abs()",
+            "round(1)",
+            "clip(0, 3)",
+            "tolist()",
+            "head(2)",
+            "tail(2)",
+            "dropna()",
+            "fillna(0)",
+            "isna()",
+            "notna()",
+            "any()",
+            "all()",
+            "idxmax()",
+            "idxmin()",
+            "argmax()",
+            "argmin()",
+            "shift(1)",
+            "copy()",
+            "count()",
+            "iloc[0]",
+            "iat[0]",
+            "loc[0]",
+            "to_numpy()",
+            "values",
+            "rolling(3).mean()",
+            "rolling(3).std()",
+            "rolling(3).var()",
+            "rolling(3).max()",
+            "rolling(3).min()",
+            "rolling(3).sum()",
+            "rolling(3).median()",
+            "rolling(3).quantile(0.5)",
+            "ewm(span=3).mean()",
+            "ewm(span=3).std()",
+            "shape",
+            "size",
+            "empty",
+            "head(1).item()",
+        )
+    ),
+    *(
+        f"df.{call}"
+        for call in (
+            "mean()",
+            "median()",
+            "std()",
+            "var()",
+            "min()",
+            "max()",
+            "sum()",
+            "prod()",
+            "quantile(0.5)",
+            "cumsum()",
+            "cummax()",
+            "cummin()",
+            "diff()",
+            "pct_change()",
+            "abs()",
+            "round(1)",
+            "clip(0, 3)",
+            "head(2)",
+            "tail(2)",
+            "dropna()",
+            "fillna(0)",
+            "isna()",
+            "notna()",
+            "any()",
+            "all()",
+            "idxmax()",
+            "idxmin()",
+            "shift(1)",
+            "copy()",
+            "count()",
+            "iloc[0]",
+            "loc[0]",
+            "to_numpy()",
+            "values",
+            "rolling(3).mean()",
+            "ewm(span=3).mean()",
+            "shape",
+            "size",
+            "empty",
+        )
+    ),
+    *(
+        f"{array}.{call}"
+        for array in ("a", "v")
+        for call in (
+            "mean()",
+            "std()",
+            "var()",
+            "min()",
+            "max()",
+            "sum()",
+            "prod()",
+            "cumsum()",
+            "round(1)",
+            "clip(0, 3)",
+            "tolist()",
+            "any()",
+            "all()",
+            "argmax()",
+            "argmin()",
+            "copy()",
+            "item(0)",
+            "shape",
+            "size",
+        )
+    ),
+    "abs(a)",
+]
+
+_NUMERIC_RUN = r"""
+import builtins, json, sys, warnings
+warnings.simplefilter("ignore")
+import pandas as pd
+from services.agent.backtest import check, child
+allowed = {name: getattr(builtins, name) for name in check.BUILTINS}
+allowed["__import__"] = child._importer(builtins.__import__)
+s = pd.Series([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+df = pd.DataFrame({"a": s, "b": s * 2})
+failed = []
+for call in json.loads(sys.argv[1]):
+    space = {"__builtins__": allowed, "s": s, "df": df, "a": s.to_numpy(), "v": s.values}
+    try:
+        code = "result = " + call + "\ntext = str(result) + f'{result}'"
+        exec(compile(code, "<strategy>", "exec"), space)
+    except Exception as error:
+        failed.append(f"{call}: {type(error).__name__}: {error}")
+print(json.dumps(failed))
+"""
+
+
+def test_every_numeric_call_a_strategy_may_make_runs_under_its_importer() -> None:
+    import subprocess
+
+    root = Path(__file__).resolve().parent.parent
+    ran = subprocess.run(
+        [sys.executable, "-c", _NUMERIC_RUN, json.dumps(NUMERIC_CALLS)],
+        capture_output=True,
+        text=True,
+        cwd=root,
+        env={**os.environ, "PYTHONPATH": str(root)},
+        timeout=120,
+        check=False,
+    )
+
+    assert ran.returncode == 0, ran.stderr[-2000:]
+    assert json.loads(ran.stdout.strip().splitlines()[-1]) == []
+
+
+@pytest.mark.parametrize("module", ["numpy._core._methods", "numpy._core.arrayprint"])
+def test_numpy_loads_only_the_module_it_reduces_or_prints_with(module: str) -> None:
+    importer = _child_importer()
+    package, _, name = module.rpartition(".")
+
+    assert importer(module, None, None, [], 0) is not None
+    with pytest.raises(ImportError):
+        importer(module, None, None, ["os"], 0)
+    with pytest.raises(ImportError):
+        importer(package, None, None, [name], 0)
 
 
 def test_ta_offers_only_the_functions_openalgo_defines() -> None:

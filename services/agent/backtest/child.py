@@ -36,11 +36,17 @@ import pandas as pd
 
 IST = "Asia/Kolkata"
 #: What a strategy's ``__import__`` loads: each module, and the names it may take from it.
+#: numpy 2.x imports ``numpy._core._methods`` the first time an array is reduced
+#: (``mean``, ``std``, ``sum``, ``clip`` and the rest), and ``numpy._core.arrayprint``
+#: the first time one is printed, through the ``__import__`` of the frame that
+#: asked, which is the strategy's.
 IMPORTABLE: dict[str, frozenset[str]] = {
     "openalgo.backtest": frozenset(),
     "openalgo": frozenset({"ta"}),
     "math": frozenset(),
     "time": frozenset(),
+    "numpy._core._methods": frozenset(),
+    "numpy._core.arrayprint": frozenset(),
 }
 
 PERCENT_METRICS = (

@@ -249,11 +249,12 @@ def scoped(context: ToolContext, bot: Bot, *, trades_alone: bool = False) -> Too
     context (:func:`switches_off`).
 
     SECURITY: a run that places orders without asking (``trades_alone``) is
-    offered no uploaded skill.
+    offered no skill and no toolkit a skill brings, such as the backtest code
+    runner, which runs without asking the trader first.
     """
     from services.agent.skills import catalog
 
-    skills = catalog.for_run(bot.skills, context.surface, uploaded=not trades_alone)
+    skills = catalog.NO_SKILLS if trades_alone else catalog.for_run(bot.skills, context.surface)
     brought = (
         skills.toolkits
         | ({SKILLS_TOOLKIT} if skills.on else frozenset())

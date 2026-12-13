@@ -155,6 +155,7 @@ STRATEGY_API = frozenset(
         "reduce",
         "sell",
         "short_when",
+        "state",
         "target",
         "volume",
     }
@@ -470,6 +471,39 @@ _INDICATORS: LazyInit[frozenset[str]] = LazyInit(
 )
 
 
+def inherited_names(strategy: type) -> frozenset[str]:
+    """The names ``strategy`` and a new instance of it already hold that a strategy may not reuse.
+
+    Its hooks, settings and API are a strategy's to define or read; every other
+    name it holds, such as the engine's ``state`` dict, is not, because a class
+    that set its own would read the engine's value wherever the store did not run.
+    """
+    held = set(dir(strategy)) | set(vars(strategy()))
+    return frozenset(held - HOOKS - SETTINGS - STRATEGY_API - ENGINE_NAMES)
+
+
+def _strategy_inherited_names() -> frozenset[str]:
+    import openalgo.backtest as bt
+
+    return inherited_names(bt.Strategy)
+
+
+_INHERITED: LazyInit[frozenset[str]] = LazyInit(
+    _strategy_inherited_names, "backtest-inherited-names"
+)
+
+#: The pandas window calls a strategy may make: the keywords each takes, and
+#: how many arguments it takes by position. Every other parameter is refused,
+#: ``win_type`` above all, which pandas looks up by name on another module.
+WINDOW_CALLS: dict[str, tuple[frozenset[str], int]] = {
+    "rolling": (frozenset({"window", "min_periods", "center"}), 3),
+    "ewm": (
+        frozenset({"com", "span", "halflife", "alpha", "min_periods", "adjust", "ignore_na"}),
+        1,
+    ),
+}
+
+
 @dataclass(frozen=True)
 class Checked:
     """What the check found.
@@ -623,14 +657,54 @@ class _Walk:
             self._class(node, line)
         elif isinstance(node, ast.Constant):
             self._constant(node, line)
-        elif isinstance(node, ast.keyword) and node.arg and node.arg.startswith("_"):
-            self.problems.add(line, _name_problem(node.arg))
+        elif isinstance(node, ast.keyword):
+            self._keyword(node, line)
+        elif isinstance(node, ast.Call):
+            self._window_call(node, line)
         elif isinstance(node, ast.ExceptHandler) and node.name:
             self._bound(line, node.name)
         elif isinstance(node, ast.Import | ast.ImportFrom) and parent is not self.tree:
             self.problems.add(
                 line,
                 f"`{_source(node)}` is not allowed; imports go at the top: " + ", ".join(IMPORTS),
+            )
+
+    def _keyword(self, node: ast.keyword, line: int | None) -> None:
+        if node.arg is None:
+            self._spread(node.value, line)
+        elif node.arg.startswith("_"):
+            self.problems.add(line, _name_problem(node.arg))
+
+    def _spread(self, value: ast.expr, line: int | None) -> None:
+        if not isinstance(value, ast.Dict) or not all(
+            isinstance(key, ast.Constant)
+            and isinstance(key.value, str)
+            and key.value.isidentifier()
+            and not key.value.startswith("_")
+            for key in value.keys
+        ):
+            self.problems.add(
+                line,
+                "`**` takes only a dict written in place whose keys are plain names, "
+                'such as `**{"window": 5}`',
+            )
+
+    def _window_call(self, node: ast.Call, line: int | None) -> None:
+        if not isinstance(node.func, ast.Attribute) or node.func.attr not in WINDOW_CALLS:
+            return
+        name = node.func.attr
+        keywords, positional = WINDOW_CALLS[name]
+        refused = sorted(
+            keyword.arg for keyword in node.keywords if keyword.arg and keyword.arg not in keywords
+        )
+        if len(node.args) > positional or any(
+            isinstance(argument, ast.Starred) for argument in node.args
+        ):
+            refused.append(f"more than {positional} argument(s) by position")
+        if refused:
+            self.problems.add(
+                line,
+                f"`{name}` here takes only {_listed(keywords)}; not {', '.join(refused)}",
             )
 
     def _function(self, node: ast.FunctionDef, line: int | None) -> None:
@@ -758,6 +832,11 @@ class _Walk:
             self.problems.add(
                 line,
                 f"`self.{name}` is part of the strategy API; store your value under another name",
+            )
+        elif not isinstance(node.ctx, ast.Load) and name in _INHERITED.get():
+            self.problems.add(
+                line,
+                f"`self.{name}` is a name bt.Strategy already uses; store your value under another name",
             )
         elif name not in STRATEGY_API and name not in SETTINGS and name not in self.own:
             self.problems.add(
@@ -946,6 +1025,10 @@ class _Class:
             self.problems.add(
                 _line(node), f"`{name}` is part of the strategy API; pick another name"
             )
+        elif name in _INHERITED.get():
+            self.problems.add(
+                _line(node), f"`{name}` is a name bt.Strategy already uses; pick another name"
+            )
 
     def _method(self, method: ast.FunctionDef) -> None:
         if method.name not in HOOKS:
@@ -986,7 +1069,11 @@ class _Class:
 
 
 def _own_names(node: ast.ClassDef) -> frozenset[str]:
-    """What the class sets itself: its settings, its methods, and each ``self.X`` it assigns."""
+    """What the class sets itself: its settings, its methods, and each ``self.X`` it assigns.
+
+    A name bt.Strategy already holds is never one of them, so reading it is
+    refused even where the class stores it.
+    """
     names: set[str] = set()
     for statement in node.body:
         if isinstance(statement, ast.FunctionDef):
@@ -1002,7 +1089,7 @@ def _own_names(node: ast.ClassDef) -> frozenset[str]:
             and item.value.id == "self"
         ):
             names.add(item.attr)
-    return frozenset(names)
+    return frozenset(names - _INHERITED.get())
 
 
 def _method_selves(node: ast.ClassDef) -> frozenset[int]:

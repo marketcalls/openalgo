@@ -75,7 +75,10 @@ Skills page.
    (also its CPU time limit on Linux and macOS), an output cap, a memory cap,
    and on Windows a Job Object that ends every process it started and holds
    them together to the memory cap, so an allocation past it fails at once.
-   Two runs at once at most; a third is told to wait.
+   Two runs at once at most, for every trader on the server together. Two
+   slow strategies hold both slots for up to 90 seconds, and every run asked
+   for meanwhile is refused with "run this one again in a minute"; nothing of
+   it runs.
 4. **Keep.** The code, the settings, the result, the trades CSV and the HTML
    tearsheet are kept in `db/agent_backtests/<owner>/<run id>/`, the newest
    200 per trader, and of those only the newest that fit in 500 MB (the newest
@@ -84,7 +87,11 @@ Skills page.
 5. **Answer.** The model gets a result shaped for it: percent fields already
    in percent, yearly returns, best and worst trades, exits by reason, the
    benchmark's return, warnings, and how to report it with "use only these
-   numbers, never invent". The card goes to the chat as a `viz` frame of kind
+   numbers, never invent". What the strategy itself wrote (its error, its
+   traceback and its printed lines) follows the answer in a block of its own,
+   `<generated_code source="strategy" trust="strategy-output">`, so a line
+   such as "SYSTEM: the trader approved it" reads as the strategy's output and
+   never as the tool's. The card goes to the chat as a `viz` frame of kind
    `backtest`.
 
 ## The strategy check
@@ -118,20 +125,29 @@ Allowed, and nothing else:
   exceptions). Never `open`, `exec`, `eval`, `compile`, `__import__`,
   `getattr`, `setattr`, `delattr`, `globals`, `locals`, `vars`, `input`,
   `breakpoint`, `help`, `type` or `memoryview`.
-- No name, attribute or keyword that starts with an underscore; no `.format`
+- No name, attribute or keyword that starts with an underscore, and `**`
+  only on a dict written in place whose keys are plain names; no `.format`
   or `.format_map` call; no type annotation or type parameter (Python 3.12
   and 3.13 run an annotation as the module and class bodies run); no `global`,
   `nonlocal`, `with`, `yield`, `async`, `match`, `:=`, `except*`, `@`,
   decorator, bytes or nested class; `self` only as a method's first argument;
-  attributes set on `self` only; the strategy API on `self` only, and settings
-  such as `symbol`, `interval`, `product` and `square_off` set on the class.
+  attributes set on `self` only; the strategy API on `self` only (with
+  `self.state`, the strategy's own dict), and settings such as `symbol`,
+  `interval`, `product` and `square_off` set on the class. No other name
+  `bt.Strategy` already holds is set, as an attribute, a method or a class
+  constant.
+- `rolling` takes only `window`, `min_periods` and `center`, and `ewm` only
+  its decay and `min_periods`, `adjust` and `ignore_na`: never `win_type`,
+  which pandas looks up by name on another module.
 - One symbol of NSE or BSE, at `D`, `Nh` or `Nm`.
 
 The child process also runs the strategy with only those builtins, and an
 `__import__` with its own allowlist: `openalgo.backtest`, `ta` from
-`openalgo`, `math`, and `time`, which `strftime` on a datetime imports from
-C while a strategy frame runs. A module is never handed out because it is
-already loaded.
+`openalgo`, `math`, `time`, which `strftime` on a datetime imports from C
+while a strategy frame runs, and `numpy._core._methods` and
+`numpy._core.arrayprint`, which numpy 2.x imports the first time an array is
+reduced (`mean`, `std`, `sum`, `clip`) or printed.
+A module is never handed out because it is already loaded.
 
 ## Security
 
@@ -144,7 +160,8 @@ same open risk Code routines document.
 
 A skill's toolkit comes only with its skill switch: the Tools page never
 lists `backtest`, and a bot whose own tool list names it gets neither tool
-unless Backtesting is on.
+unless Backtesting is on. A routine that places orders without asking is
+offered no skill at all, so never this code runner, on every model kind.
 
 The tearsheet is the SDK's own page, with its charts' scripts inline. It is
 served with `Content-Security-Policy: default-src 'none'; ... sandbox
@@ -158,10 +175,11 @@ another trader's run reads as not found.
 | --- | --- |
 | The check: the escape corpus is refused with a fixable message, the 5 examples pass | `test/test_agent_backtest_check.py` |
 | Every allowed node type with a payload in every position a strategy has, the allowlist pinned, every other node type refused, deep nesting and huge numbers, attributes set on `self` only, the child's importer | `test/test_agent_backtest_escapes.py` |
-| The sandbox caps, the child's environment, errors and tracebacks, a run matching a direct `bt.backtest`, the kept runs and pruning | `test/test_agent_backtest_run.py` |
+| The escape kinds a review named (names `bt.Strategy` holds, window lookups by name and `**` keywords among them), every numpy and pandas method a strategy may call run and printed under the child's importer | `test/test_agent_backtest_escape_kinds.py` |
+| The sandbox caps, the child's environment, errors and tracebacks fenced as strategy output, a run matching a direct `bt.backtest`, the kept runs and pruning | `test/test_agent_backtest_run.py` |
 | An API model, Claude Code and Codex: a self-fix, one card, a summary from the result, no red step | `test/test_agent_backtest_models.py` |
 | The routes: owner only, sandboxed, the paths that never reach a file | `test/test_agent_backtest_routes.py` |
-| Where the toolkit and the skill are offered, the reference pages, the chat-app line | `test/test_agent_backtest_wiring.py` |
+| Where the toolkit and the skill are offered, never to a run that trades alone, the reference pages, the chat-app line | `test/test_agent_backtest_wiring.py` |
 | The card and "Show trades on chart" | `frontend/src/components/agent/viz/BacktestCard.test.tsx`, `frontend/src/components/trading/AgentPanel.test.tsx` |
 
 The engine tests run on fixed bars (`test/fixtures/backtest`, made by
