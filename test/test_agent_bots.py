@@ -959,6 +959,46 @@ class TestRoutes:
         ((asked, _kwargs),) = routes.built
         assert asked.paper is True
 
+    def test_an_approval_after_a_message_steered_in_keeps_how_its_question_was_asked(
+        self, routes: Any, monkeypatch: Any
+    ) -> None:
+        bot = new_bot(toolkits=["market"], may_trade=True, paper=True)
+        chat_id = conversation(bot_id=bot["id"])
+        notices = agent_routes._run_options_notice(None, [], False, paper=True)
+        question, _failure = agent_db.add_message(chat_id, "user", "Buy one lot", notices=notices)
+        assert question is not None
+        agent_routes._store_steer(
+            agent_routes._TurnRecorder(), chat_id, {"content": "Make it NIFTY"}
+        )
+        paused = [{"type": "confirm", "tool": "place_order"}, {"type": "run", "run_id": "paused"}]
+        answer, _failure = agent_db.add_message(chat_id, "assistant", "", notices=paused)
+        assert answer is not None
+        assert [(row["content"], row["sent_mid_turn"]) for row in agent_db.list_messages(chat_id)][
+            :2
+        ] == [("Buy one lot", False), ("Make it NIFTY", True)]
+        assert call(routes, "patch", f"/bots/{bot['id']}", {"paper": False})[0] == 200
+        monkeypatch.setattr(
+            agent_routes.agent_stream, "stream_continue", lambda *_a, **_k: iter([DONE])
+        )
+
+        paused_on(chat_id)
+        response = routes.client.post(
+            f"{API}/chat/confirm",
+            json={
+                "conversation_id": chat_id,
+                "run_id": "paused",
+                "session_id": "session-1",
+                "decisions": {"call-1": True},
+                "trading_enabled": True,
+            },
+        )
+
+        assert response.status_code == 200, response.get_data(as_text=True)
+        response.get_data()
+        ((asked, _kwargs),) = routes.built
+        assert asked.paper is True
+        assert asked.web_search_enabled is False
+
 
 class TestEngineRoute:
     def test_an_engine_chat_opened_with_a_bot_is_scoped_and_taught_as_that_bot(

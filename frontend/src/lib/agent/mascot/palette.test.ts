@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import {
+  COLOR_NAMES,
   colorName,
+  contrastRatio,
   freeColor,
+  INK_ON_LIGHT,
   MASCOT_COLORS,
   mascotFill,
   mascotStops,
   mix,
+  readableOn,
   storedColor,
   UNOFFERED_COLOR,
 } from './palette'
@@ -45,5 +49,24 @@ describe('mascot colours', () => {
     const everyColour = Object.keys(MASCOT_COLORS).filter((name) => name !== UNOFFERED_COLOR)
     expect(freeColor([...everyColour, 'green', 'blue'])).toBe('red')
     expect(freeColor(everyColour)).not.toBe(UNOFFERED_COLOR)
+  })
+})
+
+describe('marks drawn on a bot colour', () => {
+  it.each(COLOR_NAMES)('stay readable on %s', (name) => {
+    const ink = readableOn(name)
+
+    expect(contrastRatio(mascotFill(name), ink)).toBeGreaterThanOrEqual(3)
+  })
+
+  it('turn dark on light colours and stay white on dark ones', () => {
+    expect(readableOn('yellow')).toBe(INK_ON_LIGHT)
+    expect(readableOn('steel')).toBe(INK_ON_LIGHT)
+    expect(readableOn('#1e3a8a')).toBe('#ffffff')
+  })
+
+  it('measure contrast the WCAG way', () => {
+    expect(contrastRatio('#ffffff', '#000000')).toBeCloseTo(21, 5)
+    expect(contrastRatio('#777777', '#777777')).toBe(1)
   })
 })

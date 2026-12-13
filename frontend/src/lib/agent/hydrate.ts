@@ -370,6 +370,7 @@ function hydrateMessage(row: ChatMessage, offers: (runId: string) => boolean): A
     questions,
     report,
     origin: isMessageOrigin(row.origin) ? row.origin : null,
+    sentMidTurn: row.sent_mid_turn === true,
     streaming: false,
     runId: pending?.runId ?? null,
     sessionId: pending?.sessionId ?? null,

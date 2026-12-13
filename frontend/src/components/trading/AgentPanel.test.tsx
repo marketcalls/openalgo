@@ -23,6 +23,8 @@ import type {
   InboxView,
 } from '@/api/agent'
 import type { EngineSnapshot } from '@/api/agentEngines'
+import type { FollowUpPayload } from '@/api/agentFollowUps'
+import { mascotFill } from '@/lib/agent/mascot/palette'
 import type { ChartContext } from '@/lib/trading/chartContract'
 import { builtinBot } from '@/test/botFixtures'
 import { claudeSnapshot, listing } from '@/test/engineFixtures'
@@ -132,6 +134,18 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   listCheckBacks: async () => checkBacks,
   listReportChannels: async () => ['telegram'],
   listWatches: async () => [],
+  listQueued: async () => [],
+}))
+
+/** Every message sent while a turn ran, as the composer posted it. */
+const followUps: { conversationId: number; payload: FollowUpPayload }[] = []
+
+vi.mock('@/api/agentFollowUps', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/agentFollowUps')>()),
+  sendFollowUp: async (conversationId: number, payload: FollowUpPayload) => {
+    followUps.push({ conversationId, payload })
+    return { data: null, queue: [], action: 'steer', held: null, started: false }
+  },
 }))
 
 function levelsChat(id: number) {
@@ -242,6 +256,7 @@ beforeEach(() => {
   aborted.length = 0
   builtin = builtinBot({ name: 'Ava' })
   saved.length = 0
+  followUps.length = 0
   localStorage.clear()
   sessionStorage.clear()
 })
@@ -1007,5 +1022,42 @@ describe("AgentPanel and the Inbox's items", () => {
 
     expect(await screen.findByText(/opened on the Agent page/)).toBeInTheDocument()
     expect(screen.queryByText('Buy one SBIN')).not.toBeInTheDocument()
+  })
+})
+
+describe('AgentPanel while the bot works', () => {
+  it('sends a message typed mid-answer into the running turn, on the chart surface', async () => {
+    builtin = builtinBot({ name: 'Ava', color: 'purple' })
+    sessionStorage.setItem('oa-trading-agent-chat', '7')
+    let answered = () => {}
+    answerHeld = new Promise<void>((resolve) => {
+      answered = resolve
+    })
+    let shown = context()
+    wrap(<AgentPanel getChartContext={() => shown} onChartCommand={vi.fn()} />)
+    expect(
+      await screen.findByText('Drawn four levels from the last year of candles.')
+    ).toBeVisible()
+    await userEvent.type(box(), 'read this chart{Enter}')
+    await waitFor(() => expect(streams).toHaveLength(1))
+
+    const stop = await screen.findByRole('button', { name: 'Stop the running turn' })
+    expect(stop).toHaveStyle({ backgroundColor: mascotFill('purple') })
+    shown = context({ symbol: 'INFY' })
+    await userEvent.type(box(), 'and mark the gap{Enter}')
+
+    await waitFor(() => expect(followUps).toHaveLength(1))
+    expect(followUps[0].conversationId).toBe(7)
+    expect(followUps[0].payload).toMatchObject({
+      message: 'and mark the gap',
+      follow_up: 'steer',
+      surface: 'chart',
+      chart_context: { symbol: 'INFY', exchange: 'NSE' },
+    })
+    expect(streams).toHaveLength(1)
+    await act(async () => {
+      answered()
+      await answerHeld
+    })
   })
 })
