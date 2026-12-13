@@ -65,15 +65,8 @@ def _bot_id(bot_key: int) -> int | None:
     return None if bot_key == memory.BUILTIN_BOT else bot_key
 
 
-def _profile(row: Mapping[str, Any] | None) -> tuple[dict[str, Any], dict[str, Any]]:
-    """A bot's profile and, as data, its switches."""
-    if row is None:
-        profile: dict[str, Any] = {"name": masked(bots.builtin_name())}
-        switches: dict[str, Any] = {
-            "skills": agent_db.builtin_bot_skills(),
-            "automations_on": agent_db.builtin_automations_on(),
-        }
-        return profile, switches
+def _profile(row: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """A bot's profile and, as data, its switches; the built-in bot's as any bot's."""
     profile = {
         field: masked(row[field]) if isinstance(row.get(field), str) else row.get(field)
         for field in ("name", "description", "instructions", "color", "face_color", "shape")
@@ -260,12 +253,17 @@ def _chats(user_id: str, bot_key: int, budget: list[int]) -> list[dict[str, Any]
 
 
 def _bot_documents(
-    user_id: str, row: Mapping[str, Any] | None, key: str, scope: Scope, budget: list[int]
+    user_id: str, row: Mapping[str, Any], key: str, scope: Scope, budget: list[int]
 ) -> dict[str, Any]:
-    bot_key = memory.BUILTIN_BOT if row is None else int(row["id"])
+    bot_key = memory.owner_bot(row["id"])
     profile, switches = _profile(row)
     documents: dict[str, Any] = {
-        "bot.json": {"key": key, "builtin": row is None, "profile": profile, "switches": switches},
+        "bot.json": {
+            "key": key,
+            "builtin": row["id"] is None,
+            "profile": profile,
+            "switches": switches,
+        },
         "skills.json": _skills(user_id, bot_key),
         "routines.json": _routines(user_id, _bot_id(bot_key)),
         "watches.json": _watches(user_id, _bot_id(bot_key)),
@@ -334,13 +332,23 @@ def _packs(only: frozenset[str] | None) -> dict[str, str]:
     }
 
 
-def _rows(user_id: str, scope: Scope) -> list[dict[str, Any] | None]:
-    """The bots an export holds: None is the built-in bot, first."""
+def _builtin(user_id: str) -> dict[str, Any]:
+    try:
+        found = bots.payload(None, user_id)
+    except bots.BotUnreadable as exc:
+        raise ExportFailed("The built-in bot could not be read, so nothing was exported.") from exc
+    if found is None:
+        raise ExportFailed("The built-in bot could not be read, so nothing was exported.")
+    return found
+
+
+def _rows(user_id: str, scope: Scope) -> list[dict[str, Any]]:
+    """The bots an export holds, the built-in bot (id None) first."""
     if scope.bot_key == memory.BUILTIN_BOT:
-        return [None]
+        return [_builtin(user_id)]
     listed = agent_db.list_bots(user_id)
     if scope.bot_key is None:
-        return [None, *listed[: package.MAX_BOTS - 1]]
+        return [_builtin(user_id), *listed[: package.MAX_BOTS - 1]]
     return [row for row in listed if row["id"] == scope.bot_key]
 
 
@@ -361,10 +369,10 @@ def _counts(entries: Mapping[str, Any], packs: int) -> dict[str, int]:
     }
 
 
-def _file_name(rows: Sequence[Mapping[str, Any] | None], scope: Scope, today: date) -> str:
+def _file_name(rows: Sequence[Mapping[str, Any]], scope: Scope, today: date) -> str:
     if scope.bot_key is None:
         return f"openalgo-agent-{today.isoformat()}.zip"
-    name = bots.builtin_name() if rows[0] is None else str(rows[0]["name"])
+    name = str(rows[0]["name"])
     slug = "-".join(re.findall(r"[a-z0-9]+", masked(name).lower()))[:40].strip("-") or "bot"
     return f"openalgo-bot-{slug}-{today.isoformat()}.zip"
 
@@ -380,24 +388,22 @@ def _zipped(entries: Mapping[str, Any]) -> bytes:
     return buffer.getvalue()
 
 
-def _reach(rows: Sequence[Mapping[str, Any] | None], scope: Scope) -> frozenset[str] | None:
+def _reach(rows: Sequence[Mapping[str, Any]], scope: Scope) -> frozenset[str] | None:
     """The connectors a one-bot file carries: its allow-list, or every connector on."""
     if scope.bot_key is None:
         return None
-    allowed = rows[0].get("connectors") if rows[0] is not None else None
+    allowed = rows[0].get("connectors")
     if allowed is not None:
         return frozenset(allowed)
     return frozenset(row.key for row in store.read_rows() if row.enabled)
 
 
-def _entries(
-    user_id: str, rows: Sequence[Mapping[str, Any] | None], scope: Scope
-) -> dict[str, Any]:
+def _entries(user_id: str, rows: Sequence[Mapping[str, Any]], scope: Scope) -> dict[str, Any]:
     budget = [package.MAX_CHATS, package.MAX_MESSAGES]
     entries: dict[str, Any] = {}
     skills_on: set[str] = set()
     for number, row in enumerate(rows):
-        key = package.BUILTIN_KEY if row is None else f"bot-{number}"
+        key = package.BUILTIN_KEY if row["id"] is None else f"bot-{number}"
         for name, document in _bot_documents(user_id, row, key, scope, budget).items():
             entries[f"bots/{key}/{name}"] = document
         skills_on.update(entries[f"bots/{key}/bot.json"]["switches"]["skills"])

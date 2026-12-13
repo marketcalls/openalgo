@@ -69,8 +69,8 @@ def _profile(raw: Any, where: str, builtin: bool) -> dict[str, Any]:
         name: f.optional_text(fields.get(name), f"{where} {name}", 6_000) for name in _PROFILE
     }
     if builtin:
-        name = profile["name"] or bots.BUILTIN_NAME
-        return {"name": " ".join(name.split())[: bots.NAME_CHARS] or bots.BUILTIN_NAME}
+        name = " ".join((profile["name"] or "").split())[: bots.NAME_CHARS]
+        profile["name"] = name or bots.BUILTIN_NAME
     known = bots.toolkit_choices()
     toolkits = f.names(fields.get("toolkits"), f"{where} toolkits", 100)
     profile["toolkits"] = None if toolkits is None else sorted(set(toolkits) & set(known))

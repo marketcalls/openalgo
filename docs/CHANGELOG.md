@@ -139,6 +139,9 @@ fix, live in [docs/releases](releases/).
   and the file's own switches are shown, never applied. Settings are applied
   only when you tick them, and only those that keep the agent as safe or
   safer. Importing the same file twice adds nothing the second time.
+- **The built-in bot moves like any bot.** Its name, job, instructions, look,
+  tools and connectors go in the file. Into a built-in bot still as it came,
+  an import brings them all; a name, look or tool list you set yourself stays.
 - **Bring your memory from another assistant.** Copy the prompt from the
   section into the assistant you are moving from, then paste its reply or
   upload it. The reply is cleaned up if the chat window mangled it, refused if

@@ -3807,6 +3807,13 @@ anything is stored:
   stay in the review with the reason in `blocked`, and Import refuses them. A
   merged bot keeps its name, look, tools, model and every switch; only an empty
   job or instructions take the file's.
+- The built-in bot travels as any bot does, from and into its own row
+  (`ag_builtin_bot`): its file carries its name, job, instructions, look, tool
+  and connector lists, and its switches as data. Merging the file's built-in bot
+  also gives it each of the file's fields that it still has as it came (the
+  name OpenAlgo, the green hexagon, every tool, every connector); a name, look or
+  list the trader set stays. A look moves whole, and only from a file whose
+  built-in bot has one. It is written in the import's own transaction.
 - Nothing imported can act until the trader turns it on: a new bot may not
   trade and has no model, learned and uploaded skills arrive off, routines
   arrive paused with trading off and no approved code, watches arrive paused,

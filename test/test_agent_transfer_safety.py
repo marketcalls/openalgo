@@ -432,7 +432,7 @@ class TestAgentSkills:
 
         stored = {pack["name"]: pack["paths"] for pack in agent_db.list_uploaded_skills() or []}
         assert stored == {"exit": ["SKILL.md"], "scan": ["SKILL.md", "notes.md"]}
-        assert agent_db.builtin_bot_skills() == []
+        assert (bots.payload(None, USER) or {})["skills"] == []
 
     def test_a_zip_of_skills_and_one_skill_md_both_import(self, client: Any) -> None:
         data = zipped({"scan/SKILL.md": SKILL.format(name="scan")})

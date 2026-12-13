@@ -20,6 +20,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from database import agent_db, agent_transfer_db
 from database.agent_db import (
     AgBot,
+    AgBuiltinBot,
     AgConversation,
     AgImportedCall,
     AgMcpServer,
@@ -65,8 +66,6 @@ class Done:
     packs: list[str]
     connectors: list[str]
     settings: list[str]
-    #: Every ``ag_setting`` key written, the built-in bot's name among them.
-    setting_rows: list[str]
 
 
 def _summary(label: str) -> str:
@@ -86,11 +85,6 @@ def _settings(work: plan.Plan) -> list[str]:
     for key, value in work.offered_settings().items():
         _put_setting(key, agent_settings.stored_text(key, value))
         written.append(key)
-    for bot in work.bots:
-        name = bot.fill.get("name") if bot.target == plan.BUILTIN else None
-        if name:
-            _put_setting(agent_db.SETTING_BUILTIN_BOT_NAME, name)
-            written.append(agent_db.SETTING_BUILTIN_BOT_NAME)
     return written
 
 
@@ -140,6 +134,22 @@ def _connectors(work: plan.Plan, label: str) -> list[str]:
     return added
 
 
+def _fill_builtin(fill: Mapping[str, Any], keys: Mapping[str, str]) -> None:
+    """Set ``fill`` on the built-in bot's row, inside the import's transaction."""
+    values = {name: value for name, value in fill.items() if name in agent_db.BUILTIN_BOT_FIELDS}
+    if not values:
+        return
+    if values.get("connectors") is not None:
+        values["connectors"] = sorted({keys[key] for key in values["connectors"] if key in keys})
+    changed = (
+        agent_db.db_session.query(AgBuiltinBot)
+        .filter(AgBuiltinBot.id == agent_db.BUILTIN_BOT_ROW)
+        .update({getattr(AgBuiltinBot, name): value for name, value in values.items()})
+    )
+    if changed != 1:
+        raise _Moved
+
+
 def _bot_row(user_id: str, bot: plan.BotPlan, keys: Mapping[str, str]) -> int | None:
     """The bot the plan writes into, made or filled; its id, None for the built-in bot."""
     if bot.values is not None:
@@ -155,6 +165,7 @@ def _bot_row(user_id: str, bot: plan.BotPlan, keys: Mapping[str, str]) -> int | 
         bot.target = int(row.id)
         return int(row.id)
     if bot.bot_id is None:
+        _fill_builtin(bot.fill, keys)
         return None
     if bot.fill:
         changed = (
@@ -428,14 +439,13 @@ def _write(user_id: str, work: plan.Plan) -> Done:
         bots,
         [pack.name for pack in work.packs],
         connectors,
-        [key for key in written_settings if key != agent_db.SETTING_BUILTIN_BOT_NAME],
         written_settings,
     )
 
 
 def _announce(done: Done) -> None:
-    if done.setting_rows:
-        agent_db.forget_cached_settings(done.setting_rows)
+    if done.settings:
+        agent_db.forget_cached_settings(done.settings)
         agent_settings.invalidate_cache()
     if done.connectors:
         registry.invalidate()
@@ -456,6 +466,7 @@ def run(user_id: str, work: plan.Plan) -> Done:
     session = agent_db.db_session
     try:
         session.rollback()
+        agent_db.builtin_bot()
         done = _write(user_id, work)
         session.commit()
     except (_Moved, IntegrityError):

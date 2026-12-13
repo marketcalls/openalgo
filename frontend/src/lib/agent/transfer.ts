@@ -56,13 +56,29 @@ const FIELD_NAMES: Record<string, string> = {
   description: 'job',
   instructions: 'instructions',
   name: 'name',
+  color: 'look',
+  face_color: 'look',
+  shape: 'look',
+  toolkits: 'tools',
+  connectors: 'connectors',
+}
+const EMPTY_FILLS = new Set(['description', 'instructions'])
+
+function listed(fields: string[]): string {
+  const named = [...new Set(fields.map((field) => FIELD_NAMES[field] ?? field))]
+  return named.length < 2 ? named.join('') : `${named.slice(0, -1).join(', ')} and ${named.at(-1)}`
 }
 
 /** What a merge brings to the bot's own fields, or null when it keeps them all. */
 export function fillLine(bot: TransferBotReview): string | null {
-  if (bot.fills.length === 0) return null
-  const named = bot.fills.map((field) => FIELD_NAMES[field] ?? field)
-  return `Fills its empty ${named.join(' and ')} from the file.`
+  const empty = bot.fills.filter((field) => EMPTY_FILLS.has(field))
+  const asMade = bot.fills.filter((field) => !EMPTY_FILLS.has(field))
+  const lines = []
+  if (empty.length > 0) lines.push(`Fills its empty ${listed(empty)} from the file.`)
+  if (asMade.length > 0) {
+    lines.push(`Takes the file's ${listed(asMade)}, where its own are still as they came.`)
+  }
+  return lines.length > 0 ? lines.join(' ') : null
 }
 
 /** The file's switches that an import leaves off, for the trader to turn on themselves. */

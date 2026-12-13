@@ -33,6 +33,15 @@ NEW = "new"
 BUILTIN = "builtin"
 Target = int | str
 FILL_FIELDS = ("description", "instructions")
+_LOOK = ("color", "face_color", "shape")
+#: The built-in bot's fields as it came, each of which it takes from the file's built-in bot
+#: while it still has it: a name or look the trader gave, or tools they narrowed, stay.
+BUILTIN_AS_MADE: dict[str, Any] = {
+    "name": agent_db.BUILTIN_BOT_NAME,
+    **agent_db.BUILTIN_BOT_LOOK,
+    "toolkits": None,
+    "connectors": None,
+}
 _COUNTED = ("facts", "skills", "routines", "watches", "calls", "chats")
 _NAME_LINE = re.compile(r"(?m)^name:[^\n]*$")
 _SHOWN_PROFILE = ("description", "instructions", "color", "face_color", "shape", "toolkits")
@@ -124,6 +133,7 @@ class Here:
 
     user_id: str
     bots: list[dict[str, Any]]
+    builtin: dict[str, Any]
     today: date
     now: datetime
     earlier_bots: dict[str, int] = field(default_factory=dict)
@@ -145,7 +155,7 @@ def default_target(bot: package.Bot, here: Here) -> Target:
     if earlier is not None and _bot_named(here, earlier) is not None:
         return earlier
     wanted = bot.name.casefold().strip()
-    if wanted == bots.builtin_name().casefold():
+    if wanted == str(here.builtin["name"]).casefold().strip():
         return BUILTIN
     same = [row["id"] for row in here.bots if str(row["name"]).casefold().strip() == wanted]
     return same[0] if same else NEW
@@ -234,18 +244,38 @@ def _new_values(bot: package.Bot, connector_keys: Mapping[str, str]) -> dict[str
     return values
 
 
-def _fill(bot: package.Bot, row: Mapping[str, Any] | None) -> dict[str, Any]:
-    """What a merge sets: each of the fields the bot here left empty, and the built-in
-    bot's name while it still has the name it came with."""
-    if row is None:
-        name = bot.name.strip()
-        keeps_default = bots.builtin_name() == bots.BUILTIN_NAME
-        return {"name": name} if bot.builtin and keeps_default and name != bots.BUILTIN_NAME else {}
-    return {
+def _as_made(bot: package.Bot, row: Mapping[str, Any]) -> dict[str, Any]:
+    """The file's built-in bot's fields where the built-in bot here still has them as it came.
+
+    A look moves whole, and only from a file whose built-in bot has one.
+    """
+    if not bot.builtin:
+        return {}
+    found = {
+        name: bot.profile[name]
+        for name in ("name", "toolkits", "connectors")
+        if row.get(name) == BUILTIN_AS_MADE[name]
+        and bot.profile.get(name) not in (None, "", row.get(name))
+    }
+    look = {name: bot.profile.get(name) for name in _LOOK}
+    as_made = all(row.get(name) == BUILTIN_AS_MADE[name] for name in _LOOK)
+    has_look = look["color"] is not None or look["shape"] is not None
+    if as_made and has_look and any(look[name] != row.get(name) for name in _LOOK):
+        found.update(look)
+    return found
+
+
+def _fill(bot: package.Bot, row: Mapping[str, Any]) -> dict[str, Any]:
+    """What a merge sets: each of the fields the bot here left empty, and for the built-in
+    bot, each field it still has as it came."""
+    filled = {
         name: bot.profile[name]
         for name in FILL_FIELDS
         if bot.profile.get(name) and not (row.get(name) or "").strip()
     }
+    if row.get("id") is None:
+        filled.update(_as_made(bot, row))
+    return filled
 
 
 def _instruction_lines(plan: BotPlan, today: date) -> list[str]:
@@ -399,14 +429,15 @@ def bot_plan(
         _watches(plan, [])
         _calls_and_chats(plan, here.user_id, merging=False)
         return plan
-    row = None if target == BUILTIN else _bot_named(here, int(target))
-    name = bots.builtin_name() if row is None else str(row["name"])
+    row = here.builtin if target == BUILTIN else _bot_named(here, int(target))
+    if row is None:
+        raise ChoiceRefused("Choose a bot you have, the built-in bot, or a new bot.")
     plan = BotPlan(
         bot,
-        BUILTIN if row is None else int(target),
-        name,
+        BUILTIN if target == BUILTIN else int(target),
+        str(row["name"]),
         fill=_fill(bot, row),
-        own_instructions=str((row or {}).get("instructions") or ""),
+        own_instructions=str(row.get("instructions") or ""),
     )
     state = agent_db.read_memory(here.user_id, plan.bot_key)
     stored_skills = agent_db.list_learned_skills(here.user_id, plan.bot_key)
@@ -500,6 +531,7 @@ def here_now(user_id: str, sha256: str, today: date, now: datetime) -> Here:
     return Here(
         user_id=user_id,
         bots=agent_db.list_bots(user_id),
+        builtin=agent_db.bot_to_dict(agent_db.builtin_bot()),
         today=today,
         now=now,
         earlier_bots=dict(earlier.bots or {}) if earlier is not None else {},
@@ -550,7 +582,7 @@ def _counts(bot: BotPlan) -> dict[str, dict[str, int]]:
 
 
 def _bot_view(bot: BotPlan, here: Here) -> dict[str, Any]:
-    options: list[dict[str, Any]] = [{"value": BUILTIN, "label": bots.builtin_name()}]
+    options: list[dict[str, Any]] = [{"value": BUILTIN, "label": str(here.builtin["name"])}]
     if not bot.source.builtin:
         options = [
             {"value": NEW, "label": "A new bot"},

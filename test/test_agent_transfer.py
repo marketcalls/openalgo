@@ -428,7 +428,7 @@ class TestRoundTrip:
         assert [s.name for s in agent_db.list_learned_skills(USER, 0) or []] == ["morning-scan"]
         (pack,) = agent_db.list_uploaded_skills() or []
         assert pack["name"] == "swing-scan"
-        assert agent_db.builtin_bot_skills() == []
+        assert (bots.payload(None, USER) or {})["skills"] == []
         (connector,) = store.read_rows()
         assert (connector.key, connector.enabled, connector.header_names) == (
             "alpha_data",
@@ -622,6 +622,100 @@ class TestMerge:
         (desk,) = bot_rows()
         (change,) = agent_db.memory_changes(USER, desk["id"]) or []
         assert change["actor"] == "person" and change["summary"].startswith("Imported from")
+
+
+BUILTIN_PROFILE = {
+    "name": "Desk",
+    "description": "Watches NIFTY",
+    "instructions": "Only options, and size first.",
+    "color": "purple",
+    "face_color": "white",
+    "shape": "star",
+    "toolkits": ["market"],
+}
+
+
+def builtin_settings() -> list[str]:
+    rows = agent_db.db_session.query(agent_db.AgSetting.key)
+    return sorted(key for (key,) in rows if key.startswith("builtin_bot"))
+
+
+def with_builtin_profile(data: bytes, profile: dict[str, Any]) -> bytes:
+    found = entries(data)
+    found["bots/builtin/bot.json"]["profile"] = profile
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, value in found.items():
+            archive.writestr(name, value if isinstance(value, bytes) else json.dumps(value))
+    return buffer.getvalue()
+
+
+class TestTheBuiltInBot:
+    def test_it_travels_with_its_whole_profile_and_its_switches_only_as_data(
+        self, client: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        seed()
+        switched = {"connectors": ["alpha"], "skills": ["swing-scan"]}
+        switched |= {"paper": True, "automations_on": False}
+        assert agent_db.update_bot(None, USER, BUILTIN_PROFILE | switched)[0] is not None
+
+        data = download(client, "?bot=builtin")
+
+        sent = entries(data)["bots/builtin/bot.json"]
+        assert sent["builtin"] is True
+        assert {field: sent["profile"][field] for field in BUILTIN_PROFILE} == BUILTIN_PROFILE
+        assert sent["profile"]["connectors"] == ["alpha"]
+        assert sent["switches"] == {
+            "may_trade": True,
+            "paper": True,
+            "automations_on": False,
+            "archived": False,
+            "skills": ["swing-scan"],
+        }
+        assert builtin_settings() == []
+
+        fresh_store(monkeypatch, tmp_path / "target")
+        status, review = send(client, "check", data)
+        assert status == 200, review
+        (shown,) = review["data"]["bots"]
+        assert shown["target_name"] == bots.BUILTIN_NAME
+        assert set(shown["fills"]) == set(BUILTIN_PROFILE) | {"connectors"}
+
+        assert send(client, "import", data)[0] == 201
+
+        here = bots.payload(None, USER) or {}
+        assert {field: here[field] for field in BUILTIN_PROFILE} == BUILTIN_PROFILE
+        assert here["connectors"] == ["alpha_data"]
+        assert (here["skills"], here["paper"], here["automations_on"]) == ([], False, True)
+        assert here["may_trade"] is True and here["model_id"] is None
+        assert builtin_settings() == []
+
+    def test_a_name_and_look_the_trader_gave_it_stay(
+        self, client: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        assert agent_db.update_bot(None, USER, BUILTIN_PROFILE)[0] is not None
+        data = download(client, "?bot=builtin")
+        fresh_store(monkeypatch, tmp_path / "target")
+        assert agent_db.update_bot(None, USER, {"name": "Mine", "color": "teal"})[0] is not None
+
+        assert send(client, "import", data)[0] == 201
+
+        here = bots.payload(None, USER) or {}
+        assert (here["name"], here["color"], here["shape"]) == ("Mine", "teal", "hexagon")
+        assert here["description"] == BUILTIN_PROFILE["description"]
+        assert here["toolkits"] == ["market"]
+
+    def test_a_file_whose_built_in_bot_has_only_a_name_leaves_its_look(
+        self, client: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        data = with_builtin_profile(download(client, "?bot=builtin"), {"name": "Desk"})
+        fresh_store(monkeypatch, tmp_path / "target")
+
+        assert send(client, "import", data)[0] == 201
+
+        here = bots.payload(None, USER) or {}
+        assert (here["name"], here["color"], here["shape"]) == ("Desk", "green", "hexagon")
+        assert builtin_settings() == []
 
 
 class TestOneTransaction:
