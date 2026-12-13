@@ -664,6 +664,7 @@ class EventTranslator:
         self._steering = steering
         self._asked = False
         self._follow_on: list[str] = []
+        self._carrying_on = False
         self._carried = _Totals()
         self._current_run = ""
 
@@ -752,7 +753,24 @@ class EventTranslator:
         if self._steering is not None and self._steering.cancelled:
             self._done_emitted = True
             return [Done(reason=DoneReason.CANCELLED)]
+        self._carrying_on = True
         return [Steered(content=text) for text in texts]
+
+    def stop_carried_on(self) -> list[Frame]:
+        """The end of a run the turn carried on into once the turn was stopped; nothing before.
+
+        A Stop that lands before that run reports its id cancels the run before
+        it, which has ended, so the run is ended here at its next event instead.
+        """
+        if (
+            not self._carrying_on
+            or self._steering is None
+            or not self._steering.cancelled
+            or self._done_emitted
+        ):
+            return []
+        self._done_emitted = True
+        return [Done(reason=DoneReason.CANCELLED)]
 
     def end_steering(self) -> None:
         """The run's thread is ending: the turn takes no more messages."""
@@ -1117,7 +1135,7 @@ class EventTranslator:
         if self._steering is not None:
             self._steering.close()
         requirements = _requirement_payloads(event, self.conversation_id)
-        run_id = self.run_id or str(getattr(event, "run_id", "") or "")
+        run_id = str(getattr(event, "run_id", "") or "") or self._current_run or self.run_id
         # Stamps the spoken approval window. Best effort and never fatal: a run
         # that cannot be registered simply cannot be approved by voice, and the
         # confirmation card on screen is unaffected.
@@ -1588,6 +1606,12 @@ def _producer(
             for event in events:
                 handle.observe(event)
                 if stop.is_set():
+                    break
+                stopped = translator.stop_carried_on()
+                if stopped:
+                    for frame in stopped:
+                        if not _offer(queue, frame, stop):
+                            return
                     break
                 for frame in translator.translate(event):
                     if not _offer(queue, frame, stop):
