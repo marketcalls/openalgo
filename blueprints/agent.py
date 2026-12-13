@@ -5699,11 +5699,7 @@ def compact_conversation(conversation_id: int):
     if folded is not None:
         return _ok({"data": folded})
     if reason == "busy":
-        return _error(
-            "A summary of this chat is already being written. Try again in a moment.",
-            409,
-            {"kind": "busy"},
-        )
+        return _error(COMPACT_BUSY, 409, {"kind": "busy"})
     return _error(
         "OpenAlgo could not summarize this chat. Try again, or start a new chat.",
         502,
@@ -5718,6 +5714,7 @@ FRESH_REFUSALS = {
         "Answer the order waiting for your approval first, then start fresh."
     ),
 }
+COMPACT_BUSY = "A summary of this chat is already being written. Try again in a moment."
 STOP_BEFORE_FRESH = "Stop the answer first, then start fresh."
 STOPPED_STILL_SAVING = "The answer you stopped is still being saved. Start fresh in a moment."
 FRESH_SUMMARY_BUSY = "A summary of this chat is being written. Start fresh once it is done."
@@ -5779,7 +5776,8 @@ def undo_fresh_start(conversation_id: int) -> ResponseReturnValue:
     """Remove the chat's fresh start and give it back the sessions it had.
 
     Body: ``{"message_id": <the divider>}``. Only while no message follows the
-    divider; refused while a turn runs or a summary is written.
+    divider; refused while a turn runs or is starting, and while a summary is
+    written (an engine's compaction included).
     """
     username, _row, error = _resolve_conversation(conversation_id)
     if error:
@@ -5789,7 +5787,7 @@ def undo_fresh_start(conversation_id: int) -> ResponseReturnValue:
     if not isinstance(message_id, int) or isinstance(message_id, bool):
         return _error("message_id must be a message id", 400)
     with live_turns.while_idle(conversation_id, username, timeout=FRESH_CLAIM_WAIT_S) as idle:
-        if not idle:
+        if not idle or live_turns.starting(conversation_id):
             return _error(UNDO_FRESH_BUSY, 409, {"kind": "busy"})
         try:
             reason = compaction.undo_fresh_start(conversation_id, message_id)
@@ -5812,15 +5810,18 @@ def _compact_engine_chat(conversation_id: int, engine_kind: str, model_id: Any):
             409,
             {"kind": "input"},
         )
-    try:
-        compacted = engine_chat.compact_now(
-            row, conversation_id, sign_in_command=_engine_sign_in_command(engine_kind)
-        )
-    except engine_chat.EngineRefusal as exc:
-        return _engine_refusal(exc)
-    except Exception:
-        logger.exception("Could not compact engine conversation %s", conversation_id)
-        return _error("Could not start the engine", 500)
+    with compaction.holding_fold(conversation_id) as held:
+        if not held:
+            return _error(COMPACT_BUSY, 409, {"kind": "busy"})
+        try:
+            compacted = engine_chat.compact_now(
+                row, conversation_id, sign_in_command=_engine_sign_in_command(engine_kind)
+            )
+        except engine_chat.EngineRefusal as exc:
+            return _engine_refusal(exc)
+        except Exception:
+            logger.exception("Could not compact engine conversation %s", conversation_id)
+            return _error("Could not start the engine", 500)
     if compacted.row is not None:
         return _ok({"data": compacted.row})
     return _error(compacted.sentence, 502, {"kind": "provider"})

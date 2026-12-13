@@ -526,6 +526,36 @@ class TestATurnReadingAsItLands:
         assert stored(conversation_id)
         assert not live_turns.starting(conversation_id)
 
+    def test_undo_waits_for_the_turn_that_reads_the_chat(self, turns, monkeypatch):
+        conversation_id = conversation()
+        ask(turns.routes, conversation_id, ABOVE)
+        old_session = agent_db.agno_session_of(conversation_id)
+        status, body = TestRoute().post(turns.routes, conversation_id)
+        assert status == 200, body
+        divider = int(body["data"]["id"])
+        built = agent_routes.builder.build_agent
+        undone: list[tuple[int, Any]] = []
+
+        def build_while_another_tab_undoes(context, **kwargs):
+            if not undone:
+                other_tab = threading.Thread(
+                    target=lambda: undone.append(
+                        TestUndoRoute().post(turns.routes, conversation_id, divider)
+                    )
+                )
+                other_tab.start()
+                other_tab.join(10)
+            return built(context, **kwargs)
+
+        monkeypatch.setattr(agent_routes.builder, "build_agent", build_while_another_tab_undoes)
+        ask(turns.routes, conversation_id, "racing question")
+
+        assert undone[0][0] == 409 and undone[0][1]["message"] == agent_routes.UNDO_FRESH_BUSY
+        assert stored(conversation_id)
+        assert agent_db.list_messages(conversation_id)[-1]["content"] == "noted"
+        assert agent_db.agno_session_of(conversation_id) not in (None, old_session)
+        assert ABOVE not in turns.heard.seen[-1]
+
     def test_a_turn_refused_after_it_began_reading_leaves_start_fresh_free(
         self, turns, monkeypatch
     ):

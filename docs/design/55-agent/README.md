@@ -1669,8 +1669,10 @@ session are not kept (an engine turn is refused at its claim). Nothing is
 deleted; memory and learned skills stay. It is refused while a turn runs,
 while an order waits for approval (the last answer paused, or any approval of
 the chat still open in the Inbox, whatever answered since), while a summary
-is being written, in an empty chat and twice in a row. The shortcut is the message box's own, so the
-browser keeps Ctrl+Shift+K everywhere else on the page.
+is being written (a Claude Code or Codex compaction holds the chat's fold
+through `compaction.holding_fold`, like an API summary), in an empty chat and
+twice in a row. The shortcut is the message box's own, so the browser keeps
+Ctrl+Shift+K everywhere else on the page.
 
 *Undo* (`compaction.undo_fresh_start`, `POST
 /agent/api/conversations/<id>/fresh-start/undo` with `message_id`) is offered on
@@ -1679,7 +1681,8 @@ commit it deletes the divider and gives the chat back both sessions it
 replaced, raising the engine generation again. The server keeps what a fresh
 start replaced in memory, for the newest fresh start of each chat, so an undo
 is refused (409, with the reason) once a message follows, after OpenAlgo
-restarts, while a turn runs and while a summary is being written.
+restarts, while a turn runs or holds its reading mark, and while a summary is
+being written.
 
 **Dictation** (`lib/agent/useDictation.ts`) writes what the browser's speech
 recognition hears into the composer box, after what the box held; it never

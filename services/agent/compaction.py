@@ -34,7 +34,8 @@ and that it approves nothing.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, TypeGuard
 
@@ -535,6 +536,20 @@ class _Folds:
 
 
 _folds = _Folds()
+
+
+@contextmanager
+def holding_fold(conversation_id: int) -> Iterator[bool]:
+    """Hold the chat's fold while its engine condenses its own session, so a
+    fresh start or its undo waits for it. False when a fold or fresh start
+    already holds it."""
+    if _folds.claim(conversation_id) is None:
+        yield False
+        return
+    try:
+        yield True
+    finally:
+        _folds.release(conversation_id)
 
 
 def folding(conversation_id: int) -> bool:

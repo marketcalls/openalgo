@@ -51,9 +51,10 @@ fix, live in [docs/releases](releases/).
   answer or it fails, and nothing is deleted. Memory and learned skills
   stay. It waits while an order of the chat waits for your approval in the
   Inbox, and while a message is on its way into the chat from another tab, a
-  chat app or a check-back; an approval answered later never brings the old
-  session back. Undo on the line puts the chat back as it was, until you send
-  the next message.
+  chat app or a check-back, or while Claude Code or Codex compacts the chat; an
+  approval answered later never brings the old session back. Undo on the line
+  puts the chat back as it was, until you send the next message, and it too
+  waits for a message on its way.
 - **Dictation.** The microphone in the composer fills the box with what you
   say, in browsers that take dictation; it never sends on its own, and it works
   while the bot answers. Typing or sending stops it at once.
