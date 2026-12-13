@@ -58,6 +58,7 @@ Open Interest analysis built for intraday decision-making.
 - **PCR (Put-Call Ratio)** overlay, shown as a dash when the expiry has no call OI to divide by
 - **ATM strike marker** that follows spot in real time
 - Identify OI walls and shifts in positioning
+- The OI bars are in lots: MCX open interest as the exchange publishes it, in lots, and NFO and BFO open interest, published in units, divided by the lot size, as is CDS, BCD, NCDEX and CRYPTO open interest, whose unit is not known
 
 ### 6. Max Pain (`/maxpain`)
 
@@ -108,6 +109,7 @@ Gamma Exposure (GEX) analysis for market-maker positioning.
 Gamma exposure (GEX) and delta exposure (DEX) for every strike of several expiries at once, as a strike by expiry heatmap.
 
 - Values are in rupees crore. **GEX** is what hedgers would trade for a 1% move in the underlying (calls positive, puts negative). **DEX** is the delta-weighted open interest (call delta x OI + put delta x OI, times spot).
+- MCX open interest arrives in lots, and each lot counts the units its price is quoted in: a GOLDM lot is 100 g quoted per 10 g, so 10; a CRUDEOIL lot is 100 barrels quoted per barrel, so 100.
 - One column per expiry, labelled with days to expiry, so a near expiry and a far one sit side by side.
 - **Peaks** marks each expiry's own largest positive and negative strike (All), only the larger of the two (Max), or none (Off). A near expiry always carries far more gamma than a far one, so the peaks are what make a level on a far expiry visible.
 - **Shade** colours cells against the whole grid (Global) or against each expiry's own largest value (Per expiry).

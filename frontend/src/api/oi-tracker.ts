@@ -1,3 +1,4 @@
+import type { OpenInterestUnit } from '@/types/option-chain'
 import { webClient } from './client'
 
 export interface OIChainItem {
@@ -21,6 +22,7 @@ export interface OIDataResponse {
   total_pe_oi?: number
   atm_strike?: number
   expiry_date?: string
+  oi_unit?: OpenInterestUnit | null
   chain?: OIChainItem[]
 }
 
