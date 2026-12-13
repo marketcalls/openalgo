@@ -471,6 +471,48 @@ def test_an_api_model_answers_a_report_only_chat_and_reads_the_reports(
     assert [m["content"] for m in agent_db.list_messages(chat)][:2] == [REPORT, QUESTION]
 
 
+def start_fresh(client: Any, chat: int) -> None:
+    response = client.post(f"/agent/api/conversations/{chat}/fresh-start")
+    assert response.status_code == 200, response.get_data(as_text=True)
+
+
+@pytest.mark.parametrize("kind", ENGINE_KINDS)
+def test_an_engine_reads_no_report_written_above_a_fresh_start(
+    client: Any, engines: Any, kind: str
+) -> None:
+    row = engine_model(client, kind)
+    last_pick(row)
+    chat = report(REPORT)
+    assert send(client, None, message=QUESTION, conversation_id=chat)[0] == 200
+    start_fresh(client, chat)
+
+    assert send(client, None, message="Anything new?", conversation_id=chat)[0] == 200
+    system, _message = engine_prompt(engines.home, kind)
+    assert REPORT not in system
+    assert reports.section(chat, USER) is None
+
+    report(LATER, at="09:25")
+    assert send(client, None, message="And now?", conversation_id=chat)[0] == 200
+    system, _message = engine_prompt(engines.home, kind)
+    assert LATER in system and REPORT not in system
+
+
+def test_an_api_model_reads_no_report_written_above_a_fresh_start(
+    client: Any, engines: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine_model(client, "claude_code")
+    built = api_answers(monkeypatch)
+    assert agent_db.set_default_model(api_model()) == (True, None)
+    chat = report(REPORT)
+    assert send(client, None, message=QUESTION, conversation_id=chat)[0] == 200
+    start_fresh(client, chat)
+    report(LATER, at="09:25")
+
+    assert send(client, None, message="And now?", conversation_id=chat)[0] == 200
+    (section,) = [s for s in built[-1]["extra_sections"] if s.key == reports.SECTION_KEY]
+    assert LATER in section.body and REPORT not in section.body
+
+
 def api_model() -> int:
     created, failure = agent_db.create_model(
         {

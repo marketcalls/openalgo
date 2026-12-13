@@ -165,6 +165,15 @@ def is_fresh_start(row: Mapping[str, Any] | None) -> TypeGuard[Mapping[str, Any]
     return row is not None and row.get("role") == "compaction" and _meta(row).get("by") == BY_FRESH
 
 
+def fresh_start_id(conversation_id: int) -> int:
+    """The newest fresh start's divider in a chat, or 0: the model reads nothing of the chat
+    written before it."""
+    return next(
+        (int(row["id"]) for row in agent_db.compactions(conversation_id) if is_fresh_start(row)),
+        0,
+    )
+
+
 def since_fresh_start[Row: Mapping[str, Any]](rows: Sequence[Row]) -> list[Row]:
     """The rows after the newest fresh start, oldest first; all of them without one."""
     for index in range(len(rows) - 1, -1, -1):

@@ -1649,8 +1649,15 @@ so a turn that ran across it cannot bring the old session back. Only then is a
 chat shows as a "Fresh start" divider. Above it nothing reaches the model
 however the turns after it end (stopped, failed or held for an approval),
 because the session they replay from never held it. A summary written before
-it is not carried, a later summary reads only what followed it, and a backup
-model reads the chat from it. Nothing is deleted; memory and learned skills
+it is not carried, a later summary reads only what followed it, a backup
+model reads the chat from it, and the routine reports a turn reads
+(`reports.section`) are only those written after it (`compaction.fresh_start_id`),
+on every model kind; when the divider cannot be read, no report is. A turn
+the trader stopped still stores its answer and binds its session as it ends,
+so the fresh start holds the chat (`live_turns.while_settled`) until every
+turn that began there has stored its answer, a stopped one a newer turn
+replaced included, for up to 10 s, and then says the stopped answer is still
+being saved: every turn that began before the divider is written above it. Nothing is deleted; memory and learned skills
 stay. It is refused while a turn runs (under `live_turns.while_idle`), while
 an order waits for approval, while a summary is being written, in an empty
 chat and twice in a row. The shortcut is the message box's own, so the

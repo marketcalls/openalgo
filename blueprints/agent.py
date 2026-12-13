@@ -5719,32 +5719,42 @@ FRESH_REFUSALS = {
     ),
 }
 STOP_BEFORE_FRESH = "Stop the answer first, then start fresh."
+STOPPED_STILL_SAVING = "The answer you stopped is still being saved. Start fresh in a moment."
 FRESH_SUMMARY_BUSY = "A summary of this chat is being written. Start fresh once it is done."
 UNDO_FRESH_GONE = "This fresh start can no longer be undone: a message came after it."
 UNDO_FRESH_BUSY = "Stop the answer first, then undo the fresh start."
 UNDO_SUMMARY_BUSY = "A summary of this chat is being written. Undo once it is done."
-#: How long a fresh start waits for a turn that is just registering.
+#: How long an undo waits for a turn that is just registering.
 FRESH_CLAIM_WAIT_S = 2.0
+#: How long a fresh start waits for a turn the trader stopped to store its answer.
+FRESH_SETTLE_WAIT_S = 10.0
 
 
 @agent_bp.route("/api/conversations/<int:conversation_id>/fresh-start", methods=["POST"])
 @check_session_validity
 @_api_limit
 def start_fresh(conversation_id: int) -> ResponseReturnValue:
-    """Start the chat on a new session for its model, and answer the divider.
+    """Start the chat on new sessions for its model, and answer the divider.
 
     The model no longer reads anything above the divider: an API model replays
-    no run from before it and carries no summary written before it, and an
-    engine starts a new session. Every message stays, and so do the bot's
-    memory and learned skills. Refused while a turn runs, while an order waits
-    for approval and while a summary is being written.
+    no run from before it and carries no summary written before it, an engine
+    starts a new session, and no report written before it is read. A turn the
+    trader stopped is waited for until it has stored its answer, so every turn
+    that began before the divider is written above it. Every message stays,
+    and so do the bot's memory and learned skills. Refused while a turn runs,
+    while an order waits for approval and while a summary is being written.
     """
     username, _row, error = _resolve_conversation(conversation_id)
     if error:
         return error
-    with live_turns.while_idle(conversation_id, username, timeout=FRESH_CLAIM_WAIT_S) as idle:
-        if not idle:
-            return _error(STOP_BEFORE_FRESH, 409, {"kind": "busy"})
+    with live_turns.while_settled(
+        conversation_id, username, timeout=FRESH_SETTLE_WAIT_S
+    ) as settled:
+        if not settled:
+            busy = live_turns.busy(conversation_id, username)
+            return _error(
+                STOP_BEFORE_FRESH if busy else STOPPED_STILL_SAVING, 409, {"kind": "busy"}
+            )
         try:
             row, reason = compaction.start_fresh(conversation_id)
         except SQLAlchemyError:

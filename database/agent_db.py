@@ -4057,6 +4057,22 @@ def last_answer(conversation_id: int) -> dict | None:
     return {"tools": row.tools or [], "notices": row.notices or []}
 
 
+def compactions(conversation_id: int) -> list[dict]:
+    """The ``compaction`` rows of a conversation, newest first."""
+    try:
+        rows = (
+            db_session.query(AgMessage)
+            .filter(AgMessage.conversation_id == conversation_id, AgMessage.role == "compaction")
+            .order_by(AgMessage.id.desc())
+            .all()
+        )
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the dividers of agent conversation %s", conversation_id)
+        raise
+    return [message_to_dict(row) for row in rows]
+
+
 def latest_compaction(conversation_id: int) -> dict | None:
     """The newest ``compaction`` row of a conversation, or None."""
     try:
@@ -7061,8 +7077,9 @@ def report_written(run_id: int, message_id: int | None) -> None:
         logger.exception("Could not keep the message of run %s", run_id)
 
 
-def reports_in(conversation_id: int, limit: int = 3) -> list[dict]:
-    """The newest reports written into a chat, newest first, with their routine's name."""
+def reports_in(conversation_id: int, limit: int = 3, *, after_message: int = 0) -> list[dict]:
+    """The newest reports written into a chat after the message ``after_message``,
+    newest first, with their routine's name."""
     try:
         rows = (
             db_session.query(AgRoutineRun, AgRoutine.name)
@@ -7071,6 +7088,7 @@ def reports_in(conversation_id: int, limit: int = 3) -> list[dict]:
                 AgRoutineRun.report_to == conversation_id,
                 AgRoutineRun.report.in_(("posted", "asked")),
                 AgRoutineRun.report_message.is_not(None),
+                AgRoutineRun.report_message > after_message,
             )
             .order_by(AgRoutineRun.finished_at.desc(), AgRoutineRun.id.desc())
             .limit(limit)

@@ -47,8 +47,8 @@ fix, live in [docs/releases](releases/).
   says why.
 - **Start fresh.** Ctrl+Shift+K in the message box, or Start fresh in the ring,
   gives the chat new sessions under a "Fresh start" line: the bot no longer
-  reads what is above it, even after you stop an answer or it fails, and
-  nothing is deleted. Memory and learned skills stay. Undo on the line puts the
+  reads what is above it, routine reports included, even after you stop an
+  answer or it fails, and nothing is deleted. Memory and learned skills stay. Undo on the line puts the
   chat back as it was, until you send the next message.
 - **Dictation.** The microphone in the composer fills the box with what you
   say, in browsers that take dictation; it never sends on its own, and it works

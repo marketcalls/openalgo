@@ -135,6 +135,7 @@ class LiveTurn:
     _abandoned: bool = field(default=False, init=False)
     _ended_told: bool = field(default=False, init=False)
     _lock: Any = field(default_factory=real_threading.Lock, init=False)
+    _stored: Any = field(default_factory=real_threading.Event, init=False)
 
     @property
     def finished(self) -> bool:
@@ -149,6 +150,7 @@ class LiveTurn:
     def mark_answered(self) -> None:
         """Note that the recorder stored the answer."""
         self._answered = True
+        self._stored.set()
         self._tell_ended()
 
     def _tell_ended(self) -> None:
@@ -242,6 +244,7 @@ class LiveTurn:
         with self._lock:
             self._finished_at = time.monotonic()
             waited = bool(self._waiting)
+        self._stored.set()
         self._tell_ended()
         if waited and self.background:
             events.routines_changed()
@@ -416,6 +419,9 @@ class Follower:
 
 
 _turns: dict[int, LiveTurn] = {}
+#: Each conversation's turns whose answer may not be stored yet, a stopped one
+#: a newer turn replaced in ``_turns`` included (:func:`while_settled`).
+_unstored: dict[int, list[LiveTurn]] = {}
 _registry_lock = real_threading.Lock()
 #: One per conversation, held while a turn registers there and while what may
 #: only be written between turns is (:func:`while_idle`).
@@ -500,6 +506,37 @@ def busy(conversation_id: int, user_id: str) -> bool:
     return turn is not None and not turn.stopping
 
 
+def _unstored_turns(conversation_id: int) -> list[LiveTurn]:
+    """The conversation's turns whose answer is not stored yet. Takes ``_registry_lock`` held."""
+    kept = [turn for turn in _unstored.pop(conversation_id, ()) if not turn.answered]
+    if kept:
+        _unstored[conversation_id] = kept
+    return kept
+
+
+@contextmanager
+def while_settled(conversation_id: int, user_id: str, timeout: float) -> Iterator[bool]:
+    """Whether no turn runs in a conversation and every stopped one has stored its answer,
+    with no turn registering there until the block ends.
+
+    For a write no turn may straddle, such as a fresh start: a turn the trader
+    stopped still stores its answer and binds its session as it ends, so this
+    waits up to ``timeout`` seconds for it. False at once while a turn runs
+    that was not asked to stop.
+    """
+    deadline = time.monotonic() + timeout
+    with _claims.try_hold(conversation_id, timeout=timeout) as held:
+        if not held or busy(conversation_id, user_id):
+            yield False
+            return
+        with _registry_lock:
+            ending = _unstored_turns(conversation_id)
+        yield all(
+            real_threading.wait_for(turn._stored, max(0.0, deadline - time.monotonic()))
+            for turn in ending
+        )
+
+
 @contextmanager
 def while_idle(conversation_id: int, user_id: str, timeout: float | None = None) -> Iterator[bool]:
     """Whether no turn runs in a conversation, with no turn registering there until the block ends.
@@ -560,6 +597,7 @@ def begin(
     with _claims.hold(conversation_id), _registry_lock:
         _purge(time.monotonic())
         _turns[conversation_id] = turn
+        _unstored[conversation_id] = [*_unstored_turns(conversation_id), turn]
     events.turn_started(conversation_id)
     return turn
 
@@ -581,3 +619,4 @@ def start(
 def _reset_for_tests() -> None:
     with _registry_lock:
         _turns.clear()
+        _unstored.clear()

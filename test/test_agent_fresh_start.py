@@ -8,6 +8,7 @@ answering real agno runs through the chat route.
 
 from __future__ import annotations
 
+import threading
 import types
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -32,7 +33,7 @@ from test_agent_compaction import (
 
 import blueprints.agent as agent_routes
 from database import agent_db, agent_engines_db
-from services.agent import backup_model, compaction
+from services.agent import backup_model, compaction, live_turns
 from services.agent import stream as agent_stream
 
 pytest.importorskip("agno")
@@ -241,11 +242,13 @@ class TestRoute:
         (built,) = routes.built
         assert built["num_history_runs"] == 0
 
-    def test_not_while_the_bot_answers(self, routes, monkeypatch):  # noqa: F811
+    def test_not_while_the_bot_answers(self, routes):  # noqa: F811
         conversation_id, _rows = chat_with(2)
-        monkeypatch.setattr(agent_routes.live_turns, "while_idle", busy)
+        turn = live_turns.begin(conversation_id, USER, keep_unwatched=True)
 
         status, body = self.post(routes, conversation_id)
+        turn.mark_answered()
+        live_turns._reset_for_tests()
 
         assert status == 409 and body["kind"] == "busy"
         assert body["message"] == "Stop the answer first, then start fresh."
@@ -289,7 +292,11 @@ class Heard(Model):
     seen: list[str] = field(default_factory=list)
 
     def _reply(self, messages: Any) -> ModelResponse:
-        self.seen.append("\n".join(message.get_content_string() for message in messages or []))
+        said = "\n".join(message.get_content_string() for message in messages or [])
+        self.seen.append(said)
+        if GATE.question and GATE.question in said:
+            GATE.entered.set()
+            assert GATE.release.wait(10)
         if self.fail:
             raise RuntimeError("provider down")
         return ModelResponse(role="assistant", content="noted")
@@ -313,10 +320,25 @@ class Heard(Model):
         return response
 
 
+@dataclass
+class Gate:
+    """Holds :class:`Heard`'s answer to ``question`` until ``release`` is set."""
+
+    question: str = ""
+    entered: threading.Event = field(default_factory=threading.Event)
+    release: threading.Event = field(default_factory=threading.Event)
+
+
+GATE = Gate()
+
+
 @pytest.fixture
 def turns(routes, monkeypatch):  # noqa: F811
     """The chat route running real agno turns on :class:`Heard`, with one session store."""
     heard = Heard()
+    monkeypatch.setattr(GATE, "question", "")
+    monkeypatch.setattr(GATE, "entered", threading.Event())
+    monkeypatch.setattr(GATE, "release", threading.Event())
     sessions = InMemoryDb()
 
     def build_agent(_context, **kwargs):
@@ -383,6 +405,58 @@ class TestWhatTheModelReceives:
         received = turns.heard.seen[-1]
         assert f"question {kept - 1}" not in received
         assert all(f"question {index}" in received for index in range(kept, kept + 4))
+
+
+STOPPED = "the question you stopped"
+
+
+@pytest.mark.usefixtures("store")
+class TestAStoppedTurn:
+    def test_a_fresh_start_waits_for_its_answer_so_nothing_of_it_is_read_after(self, turns):
+        conversation_id = conversation()
+        ask(turns.routes, conversation_id, ABOVE)
+        GATE.question = STOPPED
+        asked = threading.Thread(target=ask, args=(turns.routes, conversation_id, STOPPED))
+        asked.start()
+        assert GATE.entered.wait(10)
+        running = live_turns.running(conversation_id, USER)
+        assert running is not None
+        running.mark_stopping()
+
+        answered: list[tuple[int, Any]] = []
+        started = threading.Thread(
+            target=lambda: answered.append(TestRoute().post(turns.routes, conversation_id))
+        )
+        started.start()
+        started.join(timeout=1.0)
+        GATE.release.set()
+        asked.join(10)
+        started.join(10)
+
+        assert answered and answered[0][0] == 200, answered
+        divider = answered[0][1]["data"]
+        assert agent_db.list_messages(conversation_id)[-1]["id"] == divider["id"]
+        assert agent_db.agno_session_of(conversation_id) is None
+        GATE.question = ""
+        ask(turns.routes, conversation_id, "and after it?")
+        assert ABOVE not in turns.heard.seen[-1] and STOPPED not in turns.heard.seen[-1]
+
+    def test_it_says_so_when_the_stopped_answer_is_still_being_saved(
+        self,
+        routes,  # noqa: F811
+        monkeypatch,
+    ):
+        conversation_id, _rows = chat_with(2)
+        turn = live_turns.begin(conversation_id, USER, keep_unwatched=True)
+        turn.mark_stopping()
+        monkeypatch.setattr(agent_routes, "FRESH_SETTLE_WAIT_S", 0.2)
+
+        status, body = TestRoute().post(routes, conversation_id)
+        turn.mark_answered()
+
+        assert status == 409 and body["message"] == agent_routes.STOPPED_STILL_SAVING
+        assert not compaction.is_fresh_start(agent_db.latest_compaction(conversation_id))
+        live_turns._reset_for_tests()
 
 
 @pytest.mark.usefixtures("store")
