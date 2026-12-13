@@ -23,10 +23,20 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 #: Where install/install.sh puts OpenAlgo, one folder per instance.
 SERVER_ROOT = Path("/var/python")
 
+#: The files Docker and Podman put at the root of every container they run.
+CONTAINER_MARKERS = (Path("/.dockerenv"), Path("/run/.containerenv"))
+
 
 def in_docker() -> bool:
     """Whether OpenAlgo runs inside a Docker container."""
     return os.path.exists("/.dockerenv")
+
+
+def in_container() -> bool:
+    """Whether OpenAlgo runs in a container: Docker, Podman, or a Kubernetes pod."""
+    if os.getenv("KUBERNETES_SERVICE_HOST"):
+        return True
+    return any(marker.exists() for marker in CONTAINER_MARKERS)
 
 
 def in_termux() -> bool:
@@ -40,7 +50,7 @@ def install_kind(root: Path = REPO_ROOT, platform: str = sys.platform) -> Instal
     A container comes first: its image carries no ``.git``, and a clone built
     into an image is still updated as an image.
     """
-    if in_docker():
+    if in_container():
         return "docker"
     if in_termux():
         return "termux"

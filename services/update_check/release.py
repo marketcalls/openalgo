@@ -1,12 +1,14 @@
 """A release as GitHub's releases API describes it, read for the update check.
 
 OpenAlgo's release tags are slugs (``openalgo-agent-routines-inbox-live-views``),
-not versions. The version is in the release's name, such as ``v2.0.4.2``, and
-a release whose name carries none is treated as no update.
+not versions. The version starts the release's name, such as ``v2.0.4.2``; a
+number later in the name ("Python 3.12 support") is not the version, and a
+release whose name does not start with one is treated as no update.
 
 The release notes are Markdown written on GitHub. Only the first few points
-are kept, as plain text: they reach a page and a chat message, and neither
-ever renders them as HTML or follows a link inside them.
+are kept, as plain text with every link and address taken out: they reach a
+page and chat apps, which would turn a bare address into a link, and the only
+link sent is the release's own page.
 """
 
 from __future__ import annotations
@@ -26,12 +28,14 @@ HIGHLIGHT_CHARS = 220
 _NAME_CHARS = 120
 _BODY_CHARS = 20_000
 
-#: Two to four numbers joined by dots, optionally after a ``v``, standing alone:
-#: not inside a longer run of numbers and not glued to a word.
-_VERSION = re.compile(r"(?<![\w.])v?(\d+(?:\.\d+){1,3})(?!\w)(?!\.\d)", re.IGNORECASE)
+#: Two to four numbers joined by dots at the start, optionally after a ``v``,
+#: not followed by more numbers or glued to a word.
+_VERSION = re.compile(r"\s*v?(\d+(?:\.\d+){1,3})(?!\w)(?!\.\d)", re.IGNORECASE)
 _BULLET = re.compile(r"^[-*+]\s+(.+)$")
 _LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
 _TAG = re.compile(r"<[^>]*>")
+_ADDRESS = re.compile(r"(?:[a-z][a-z0-9+.-]*://|www\.)\S*", re.IGNORECASE)
+_SPACE_BEFORE_MARK = re.compile(r"\s+([,.;:!?)])")
 _MARKUP = ("**", "__", "`", "*")
 _RELEASE_TAG_PAGE = re.compile(re.escape(RELEASES_PAGE) + r"/tag/[\w.%-]+")
 
@@ -63,8 +67,8 @@ class Release:
 
 
 def parse_version(text: str) -> Version | None:
-    """The version a release name or version string carries, or None."""
-    match = _VERSION.search(text[:_NAME_CHARS])
+    """The version a release name or version string starts with, or None."""
+    match = _VERSION.match(text[:_NAME_CHARS])
     if match is None:
         return None
     return tuple(int(part) for part in match.group(1).split("."))
@@ -121,11 +125,11 @@ def highlights(body: str) -> tuple[str, ...]:
 
 
 def _plain(markdown: str) -> str:
-    text = _TAG.sub("", _LINK.sub(r"\1", markdown))
+    text = _ADDRESS.sub("", _TAG.sub("", _LINK.sub(r"\1", markdown)))
     for mark in _MARKUP:
         text = text.replace(mark, "")
     printable = "".join(char if char.isprintable() else " " for char in text)
-    return " ".join(printable.split())
+    return _SPACE_BEFORE_MARK.sub(r"\1", " ".join(printable.split()))
 
 
 def _clip(text: str) -> str:

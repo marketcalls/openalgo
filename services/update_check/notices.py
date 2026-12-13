@@ -5,7 +5,9 @@ alert goes through the alerts router as the "OpenAlgo updates" group, so it
 reaches Telegram, WhatsApp, Slack and Discord as the trader routes that group
 on /alerts. It is sent once per version, ever: the version announced is kept
 in ``db/update_check.json`` (on the database volume in Docker), so a restart
-does not send it again, and the next version is announced in its turn.
+does not send it again, and the next version is announced in its turn. Only
+that same version is held back: GitHub's latest release is the newest, so a
+stored version that differs is an earlier one, or one that was taken down.
 
 When that file cannot be written, the alert is still sent once per process.
 """
@@ -20,7 +22,7 @@ import uuid
 from sqlalchemy.exc import SQLAlchemyError
 
 from events.update_events import ReleaseAvailableEvent
-from services.update_check.release import Release, Version, is_newer, parse_version
+from services.update_check.release import Release, Version, format_version, parse_version
 from services.update_check.steps import INSTALL_LABELS, UPGRADE_GUIDE, step_lines, steps_for
 from utils.db_sessions import session_cleanup
 from utils.event_bus import bus
@@ -52,7 +54,7 @@ def log_once(release: Release, current: str) -> None:
 
 
 def announce(release: Release, current: str) -> bool:
-    """Send the alert for ``release`` unless it, or a later version, was announced before.
+    """Send the alert for ``release`` unless it was announced before.
 
     Nothing is sent, and nothing recorded, while the install has no admin
     account: the next check tries again.
@@ -61,7 +63,7 @@ def announce(release: Release, current: str) -> bool:
         Whether the alert was published.
     """
     stored = _stored_version()
-    if stored is not None and not is_newer(release.version, stored):
+    if stored is not None and format_version(stored) == release.label:
         return False
     with _lock:
         if release.version in _announced:

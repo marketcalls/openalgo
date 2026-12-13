@@ -7,6 +7,7 @@ recorder, so nothing reaches a real channel.
 
 from __future__ import annotations
 
+import re
 import time
 from datetime import datetime
 from types import SimpleNamespace
@@ -140,8 +141,8 @@ def _release(version: tuple[int, ...] = (2, 0, 4, 3)) -> Release:
         ("v2.0.4.2", (2, 0, 4, 2)),
         ("2.0.4.2", (2, 0, 4, 2)),
         ("V2.0.5", (2, 0, 5)),
-        ("OpenAlgo v2.0.4.3", (2, 0, 4, 3)),
-        ("Version 2.0.4.2 Released.", (2, 0, 4, 2)),
+        (" v2.0.4.3", (2, 0, 4, 3)),
+        ("v2.0.4.3: routines and the Inbox", (2, 0, 4, 3)),
     ],
 )
 def test_a_version_is_read_from_a_release_name(name, version):
@@ -159,9 +160,14 @@ def test_a_version_is_read_from_a_release_name(name, version):
         "1.2.3.4.5",
         "build-x2.0.1",
         "2.0.4.2b",
+        "OpenAlgo v2.0.4.3",
+        "Python 3.12 support, v2.0.4.3",
+        "Release 13.12.2026",
+        "Version 2.0.4.2 Released.",
     ],
 )
-def test_a_name_without_a_version_reads_as_none(name):
+def test_a_name_without_a_version_at_its_start_reads_as_none(name):
+    """Only a name that starts with the version, as every release's does, names one."""
     assert parse_version(name) is None
 
 
@@ -212,6 +218,18 @@ def test_the_highlights_are_the_first_points_as_plain_text():
         "Update alerts: the header says when a newer release is out.",
         "Faster charts: /trading draws twice as fast.",
     )
+
+
+def test_bare_links_in_the_notes_are_dropped():
+    """Chat apps turn a bare address into a link; the only link sent is the release's own."""
+    body = (
+        "- Docs at https://evil.example/x, a mirror at www.evil.example and <https://a.example>\n"
+    )
+
+    (point,) = highlights(body)
+
+    assert "://" not in point and "www." not in point and "example" not in point
+    assert point.startswith("Docs at")
 
 
 def test_markup_and_html_in_the_notes_never_survive():
@@ -423,9 +441,37 @@ def test_start_runs_one_checker_for_the_process(monkeypatch):
 @pytest.fixture
 def host(monkeypatch):
     state = SimpleNamespace(docker=False, termux=False)
-    monkeypatch.setattr(install_kind_module, "in_docker", lambda: state.docker)
+    monkeypatch.setattr(install_kind_module, "in_container", lambda: state.docker)
     monkeypatch.setattr(install_kind_module, "in_termux", lambda: state.termux)
     return state
+
+
+@pytest.fixture
+def markers(tmp_path, monkeypatch):
+    """The container marker files, moved under tmp_path, and no Kubernetes variable."""
+    docker, podman = tmp_path / ".dockerenv", tmp_path / "run" / ".containerenv"
+    monkeypatch.setattr(install_kind_module, "CONTAINER_MARKERS", (docker, podman))
+    monkeypatch.delenv("KUBERNETES_SERVICE_HOST", raising=False)
+    return SimpleNamespace(docker=docker, podman=podman)
+
+
+@pytest.mark.parametrize("engine", ["docker", "podman"])
+def test_docker_and_podman_containers_are_containers(markers, engine):
+    marker = getattr(markers, engine)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text("", encoding="utf-8")
+
+    assert install_kind_module.in_container() is True
+
+
+def test_a_kubernetes_pod_is_a_container(markers, monkeypatch):
+    monkeypatch.setenv("KUBERNETES_SERVICE_HOST", "10.96.0.1")
+
+    assert install_kind_module.in_container() is True
+
+
+def test_a_host_without_a_marker_is_not_a_container(markers):
+    assert install_kind_module.in_container() is False
 
 
 def test_each_install_is_told_apart(host, tmp_path):
@@ -556,12 +602,25 @@ def test_the_alert_names_the_release_and_how_to_update(isolated):
     assert event.guide == UPGRADE_GUIDE
 
 
-def test_an_older_release_than_one_announced_is_not_announced(isolated):
+def test_a_stored_version_that_is_not_this_release_never_blocks_it(isolated):
+    """A misread name stored 3.12 before; 2.0.4.4 and every later release are still sent."""
+    notices.STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    notices.STATE_FILE.write_text('{"announced": "3.12"}', encoding="utf-8")
+
+    assert notices.announce(_release((2, 0, 4, 4)), CURRENT) is True
+    notices._reset_for_tests()
+    assert notices.announce(_release((2, 0, 4, 5)), CURRENT) is True
+    assert [event.version for event in isolated.published] == ["2.0.4.4", "2.0.4.5"]
+
+
+def test_the_release_before_a_pulled_one_can_be_announced(isolated):
+    """GitHub's latest release is the newest; one announced above it was taken down."""
     notices.announce(_release((2, 0, 4, 4)), CURRENT)
     notices._reset_for_tests()
 
+    assert notices.announce(_release((2, 0, 4, 3)), CURRENT) is True
+    notices._reset_for_tests()
     assert notices.announce(_release((2, 0, 4, 3)), CURRENT) is False
-    assert len(isolated.published) == 1
 
 
 def test_with_no_admin_account_nothing_is_announced_until_one_exists(isolated, monkeypatch):
@@ -683,6 +742,21 @@ def test_the_message_says_what_is_new_and_how_to_update():
     assert message.lines[2].startswith("How to update (Git checkout):\n1. In the OpenAlgo folder")
     assert "    bash install/update.sh" in message.lines[2]
     assert message.lines[3:] == (f"Release notes: {TAG_PAGE}", f"Upgrade guide: {UPGRADE_GUIDE}")
+
+
+def test_the_only_links_in_the_message_are_the_release_page_and_the_guide(isolated):
+    body = "- Faster: see https://evil.example/notes and www.evil.example\n"
+    release = release_from_payload(_payload(body=body))
+    assert release is not None
+    notices.announce(release, CURRENT)
+    (event,) = isolated.published
+    alert = router.alert_for(event)
+    assert alert is not None
+
+    message = build_message(alert.api_type, alert.request_data, alert.response_data)
+
+    text = "\n".join(message.lines)
+    assert re.findall(r"(?:https?://|www\.)\S+", text) == [TAG_PAGE, UPGRADE_GUIDE]
 
 
 def test_telegram_sends_it_escaped_and_without_a_mode_banner(monkeypatch):

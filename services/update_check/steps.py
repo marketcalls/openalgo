@@ -53,7 +53,8 @@ _DOCKER = (
     ),
     UpdateStep(
         "Your .env, databases and strategies stay on their volumes, and the database "
-        "migrations run as the container starts."
+        "migrations run as the container starts. On Podman or Kubernetes, pull the new "
+        "marketcalls/openalgo image and restart the container or roll out the deployment."
     ),
 )
 
