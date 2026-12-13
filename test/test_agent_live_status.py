@@ -494,3 +494,38 @@ def test_a_stored_call_keeps_whether_it_changes_something() -> None:
         recorder.observe(frame)
 
     assert [tool.get("writes") for tool in recorder.tools] == [True, None]
+
+
+def test_a_status_frame_held_back_by_its_gap_goes_out_while_the_model_is_quiet() -> None:
+    import threading
+    import time
+
+    from services.agent import stream as agent_stream
+    from services.agent.frames import Reasoning
+
+    def start(queue: Any, stop: Any, handle: Any) -> threading.Thread:
+        def produce() -> None:
+            queue.put(Reasoning(delta="**Reading the chain**\n\n"))
+            queue.put(Reasoning(delta="**Weighing the strikes**\n\n"))
+            ends = time.monotonic() + 1.5
+            while time.monotonic() < ends and not stop.is_set():
+                time.sleep(0.01)
+            handle.finished = True
+
+        thread = threading.Thread(target=produce, daemon=True)
+        thread.start()
+        return thread
+
+    status = live_status.TurnStatus(7, publish=lambda _chat, _step: None)
+    said: list[tuple[float, str]] = []
+    began = time.monotonic()
+    for chunk in agent_stream._pump(start, lambda _handle: None, max_seconds=None):
+        if chunk.startswith("data: "):
+            frame = status.observe(json.loads(chunk[len("data: ") :]))
+        else:
+            frame = status.tick()
+        if frame is not None:
+            said.append((time.monotonic() - began, json.loads(frame[len("data: ") :])["phrase"]))
+
+    assert [phrase for _at, phrase in said] == ["Reading the chain", "Weighing the strikes"]
+    assert said[-1][0] < 1.2

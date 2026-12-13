@@ -113,7 +113,7 @@ import { conversationPin, holdsTurns } from '@/lib/agent/engines'
 import type { FollowUp } from '@/lib/agent/followUp'
 import { hydrateCompaction, hydrateMessages } from '@/lib/agent/hydrate'
 import { BUILTIN_COLOR, freeColor } from '@/lib/agent/mascot/palette'
-import { stampedIds } from '@/lib/agent/timeStamps'
+import { useStampedIds } from '@/lib/agent/timeStamps'
 import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
 import type { MemoryBot } from '@/lib/agent/memory'
 import { type PanelView, viewForSettings } from '@/lib/agent/panelPages'
@@ -629,7 +629,7 @@ export default function AgentChat() {
   const showUsage = settings.data?.data.show_usage ?? false
   const showToolCalls = settings.data?.data.show_tool_calls ?? false
   const colorBubble = settings.data?.data.color_user_bubbles ?? true
-  const stamped = useMemo(() => stampedIds(messages), [messages])
+  const stamped = useStampedIds(messages)
   const followUps = useFollowUps({
     conversationId,
     running,
