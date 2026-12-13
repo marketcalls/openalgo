@@ -36,6 +36,12 @@ _holidays_cache = LockedTTLCache(maxsize=50, ttl=3600)
 # clears it at once (clear_market_calendar_cache); the short life bounds how
 # long an edit made by another process goes unseen here.
 _session_windows = LockedTTLCache(maxsize=1000, ttl=60)
+# The last answer each (date, exchange) resolved to from the database, closed
+# included. A lookup that then fails returns it rather than None, because None
+# means "closed today" to every caller: the strategy enforcer stopped a running
+# script with "NFO closed - Holiday" on a normal Thursday (29 Oct 2026, 11:04)
+# when one lookup raised.
+_last_session_window = LockedTTLCache(maxsize=1000, ttl=86400)
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 
@@ -922,7 +928,8 @@ def get_effective_session_window(
 
     Steps 2 to 6 are cached per (date, exchange) for a minute, and dropped with
     the calendar's other caches when an admin edits timings or holidays. A read
-    that fails answers None and is not cached.
+    that fails is not cached: it answers the last window this process resolved
+    for that day, or None (closed) when it has none.
     """
     if not exchange:
         return None
@@ -949,9 +956,24 @@ def get_effective_session_window(
         window = _session_windows.get_or_load(
             key, lambda: _session_window_from_db(query_date, exch, midnight_ms)
         )
-    except Exception as e:
-        logger.debug(f"get_effective_session_window failed for {query_date} {exch}: {e}")
-        return None
+    except Exception:
+        # A failed read is not a closed market. Keep the session already known
+        # for this day; with none known, closed is still the safe answer.
+        try:
+            db_session.rollback()
+        except Exception:
+            pass
+        known = _last_session_window.get(key, MISSING)
+        logger.exception(
+            f"Market calendar lookup failed for {exch} on {query_date}; "
+            + (
+                "no earlier answer, treating as closed"
+                if known is MISSING
+                else "keeping the session already known for that day"
+            )
+        )
+        return None if known is MISSING or known is None else dict(known)
+    _last_session_window[key] = None if window is None else dict(window)
     return None if window is None else dict(window)
 
 
@@ -1060,6 +1082,7 @@ def clear_market_calendar_cache():
     _timings_cache.clear()
     _holidays_cache.clear()
     _session_windows.clear()
+    _last_session_window.clear()
     logger.info("Market calendar cache cleared")
 
 
