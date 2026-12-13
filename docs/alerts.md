@@ -19,6 +19,7 @@ channel in one place:
 | Basket, split and options orders | Orders sent together, with how many went through |
 | GTT orders | GTT orders placed, modified, cancelled, triggered or expired |
 | Needs you | What waits on you in the Agent's Inbox: an order or call to approve, a bot's question, a sign-in a run waits on, a routine that could not run, and an engine its safety test switched off |
+| OpenAlgo updates | A newer OpenAlgo release, once per version, with the steps to update this install |
 
 An order that fails on its own is never sent as an alert, on any channel: a
 script retrying a bad order would otherwise fill every chat with rejections.
@@ -41,6 +42,21 @@ API keys and tokens are masked before it leaves OpenAlgo. It has no mode
 banner, as it is not an order. Telegram sends it to the trader's own linked
 account, and WhatsApp to the paired device when the trader is its owner. A
 channel that had Bot reports ticked has Needs you ticked in its place.
+
+An OpenAlgo updates alert names the new version and the one this install
+runs, the first few points of the release notes, the steps to update this
+install (Docker, Termux, an Ubuntu server, a git checkout or a downloaded copy),
+and links to the release notes and the upgrade guide. It is sent once per
+release, even across restarts, to the admin account: Telegram to its linked
+account, WhatsApp to the paired device when the admin is its owner. It waits a
+couple of minutes after OpenAlgo starts, so the chat apps are connected first.
+A channel nobody has changed at `/alerts` receives it. On a channel whose
+groups were saved before this group existed, `upgrade/migrate_alert_openalgo_updates.py`
+(part of `migrate_all.py`) ticks it once when the channel is on; a channel that
+is off is left alone, and a group you untick afterwards stays unticked.
+`OPENALGO_UPDATE_CHECK = 'False'` in `.env` stops the check itself, and with it
+the alert and the header badge (see
+[the upgrade procedure](design/30-upgrade-procedure/README.md)).
 
 What a routine found is not an alert: it reports into the bot's chat, and to
 the channels the routine chose under "Also send to" on the Automations page.
