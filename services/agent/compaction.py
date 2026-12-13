@@ -242,9 +242,7 @@ def _replayable(conversation_id: int, run_ids: Sequence[str]) -> int:
         logger.exception(f"Could not read the agno session of conversation {conversation_id}")
         return 0
     runs = session.get("runs") if isinstance(session, dict) else None
-    statuses = {
-        run.get("run_id"): run.get("status") for run in runs or () if isinstance(run, dict)
-    }
+    statuses = {run.get("run_id"): run.get("status") for run in runs or () if isinstance(run, dict)}
     return sum(
         1
         for run_id in run_ids
