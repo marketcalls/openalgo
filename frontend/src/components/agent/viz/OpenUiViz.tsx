@@ -11,9 +11,9 @@
  * - **A view with an id arrives whole**, so it reads while the rest of the
  *   answer streams. Only the single view an older server streamed in pieces
  *   is drawn with `isStreaming`, which holds the unresolved tail back.
- * - **Drawn by the Intelligent UI library, unchanged.** Its `ThemeProvider`
- *   scopes its variables to the view and follows OpenAlgo's light or dark
- *   mode; the analyzer's theme is a dark one.
+ * - **Drawn by the Intelligent UI library**, but for Chart (`ViewChart.tsx`).
+ *   Its `ThemeProvider` scopes its variables to the view and follows
+ *   OpenAlgo's light or dark mode; the analyzer's theme is a dark one.
  * - **No URL is fetched** (`lib/agent/viewGuard.ts`).
  */
 

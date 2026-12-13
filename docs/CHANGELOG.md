@@ -22,6 +22,249 @@ fix, live in [docs/releases](releases/).
   message names what the chat runs on and offers a new chat, instead of saying
   that no model is picked.
 
+### Option Greeks: an IV above 500 percent is solved, not stopped at 500
+
+- **IV no longer stops at 500 percent.** The IV solver searched volatility
+  only up to 500 percent, and for any price above what 500 percent gives it
+  answered exactly 500 and priced every Greek there. A NIFTY 26400 call two
+  days out, priced at 600 percent, read IV 500.00 and delta 0.4711 where the
+  true delta is 0.5030. The option chain API and page, the Greeks API and the
+  multi-leg route (and through them GEX, IV Smile and Vol Surface), the IV
+  chart and Gamma Density all did this. Now the IV is solved however high it
+  is, and the Greeks are priced at it.
+- **With under a day to expiry, an IV above 500 percent is not reported.**
+  It prices a move inside hours or seconds that no listed underlying is
+  priced for, so the price behind it is a last trade from earlier. One second
+  before the cut-off, a NIFTY 24000 call that last traded at 140 with the
+  forward at 24100 would read 4,699 percent, delta 0.69 and theta -3.07
+  million a day. The leg now shows no IV, and the Greeks of a leg worth its
+  intrinsic value: delta 1 (call) or -1 (put) in the money and 0 out of it,
+  gamma, theta, vega and rho 0. So a deep in-the-money leg keeps its full
+  delta in a position: a 23000 call at 1002 with the forward at 24000, five
+  minutes out, needs 618 percent and reads delta 1, and the Strategy
+  Builder's position delta counts it. The Greeks API and the multi-leg route
+  answer `implied_volatility` null with a `note` saying why; an option chain
+  leg carries a `greeks_note` too, and the page shows a dash for the IV; the
+  IV chart draws no IV for that candle; Gamma Density counts no gamma for
+  that leg. With a day or more left the IV is reported however high it is.
+- **A price no volatility can give has no IV.** A call priced at or above its
+  forward, or a put at or above its strike, answered an HTTP 500 above the
+  bound and an IV of thousands of percent exactly at it, while the option
+  chain answered IV 0. Every path now answers it the same way: IV null, the
+  Greeks of a leg worth its intrinsic value, and a note.
+- **Known limits.** A stale price that needs a little under 500 percent still
+  reads as real: a NIFTY ATM call 10 minutes out at a stale 200 reads 479
+  percent and a theta of -14,400 a day. No IV line separates such a price
+  from a real one; only the quote's age can. A rare real ATM IV above 500
+  percent inside the last day, on a gap day in NATURALGAS for one, now reads
+  no IV with its intrinsic Greeks. The option chain API and the Greeks API
+  solve from the last traded price, not the mid.
+
+### Option Greeks: an expired leg in a basket has no time value, and MCX legs read the calendar once
+
+- **An expired leg no longer shows its last price as time value.** In the
+  multi-leg route (`/api/v1/multioptiongreeks`), a leg whose expiry session
+  had closed answered `implied_volatility` 0 and a `time_value` of its last
+  price less its intrinsic value: a stale 12.50 on an out-of-the-money call
+  read 12.50 of time value, where the same leg between the cut-off and the
+  close read none. It now answers `time_value` 0 and `implied_volatility`
+  null, as a settled leg does, and stays a success so the basket does not
+  fail. Its Greeks stay 0: the option no longer exists.
+- **MCX legs read the market calendar once per day, not once a leg.** The
+  MCX and NCO expiry cut-off is the close of that day's session in the market
+  calendar, read on every option symbol parsed: two or three database queries
+  a leg, 81 for a 40-leg MCX chain. The session window is now cached per date
+  and exchange for a minute, and an admin's edit of the market timings or
+  holidays clears it at once. A failed read is not cached, including a failed
+  read of a special session or of the timings: those readers answer "no
+  special session" and the default hours to their other callers, which would
+  have kept a Sunday Muhurat closed, or an edited MCX close at 23:55, for the
+  minute.
+
+### MCX: open interest is counted in lots, at each contract's own price units
+
+- **What was wrong.** NSE and BSE publish option open interest in units and
+  MCX publishes it in lots (the MCX bhavcopy column is "OI (Lots)"), and
+  brokers pass the figure on as it comes. The options tools read every
+  figure as units:
+  - The OI charts and top strikes of the OI Tracker, OI Range and GEX
+    Dashboard divided MCX open interest by the lot size, so 391 GOLDM lots,
+    whose lot size is 100 (grams), read 4.
+  - Strike Profile GEX and DEX, Gamma Density and the Max Pain totals valued
+    each MCX lot as one unit of the price: CRUDEOIL figures read 100 times too
+    small, GOLDM 10 times, GOLD 100 times and ZINC 5,000 times. This is why
+    Strike Profile read a Net GEX of 0.0 Cr on CRUDEOIL, CRUDEOILM,
+    NATGASMINI and NATURALGAS (#2561).
+  - The GEX Dashboard multiplied MCX lots by the lot size. That is right where
+    a contract is quoted in the unit it trades in (CRUDEOIL, SILVER,
+    NATURALGAS) and wrong where it is not: GOLDM read 10 times too large, GOLD
+    100 times and ZINC 1,000 times too small.
+- **Now** an MCX lot counts the units its price is quoted in, from the
+  exchange's contract specification: a GOLDM lot is 100 g quoted per 10 g, so
+  10; GOLD is 1 kg per 10 g, 100; ZINC is 5 MT per kg, 5,000; CRUDEOIL is 100
+  barrels per barrel, 100. Strike Profile, Gamma Density, Max Pain and GEX
+  use it, and the OI charts show MCX open interest in the lots it is published
+  in. NFO and BFO are unchanged.
+- **CDS, BCD, NCDEX and CRYPTO are unchanged in every tool.** What their open
+  interest counts has not been established, so each tool reads it as it did:
+  the OI Tracker, OI Range and GEX Dashboard charts divide it by the lot size,
+  Strike Profile, Gamma Density and the Max Pain totals use the figure as
+  published, and GEX multiplies it by the lot size. Those readings disagree
+  with one another, and stay as they are until the unit is known.
+- **One table.** The specification is `utils/mcx_contracts.py`, an exchange
+  fact rather than a broker one. The Zerodha and Rupeezy adapters, which each
+  kept a copy for valuing trades, now read it. An MCX product missing from it
+  is counted by its lot size, as the GEX Dashboard did, and the server log
+  names the product. So is MCXBULLDEX, whose contract size changed in
+  November 2026, in a chain that gives no expiry to say which size applies;
+  the log says that.
+- **API:** the OI Tracker and GEX replies carry `oi_unit`, what their open
+  interest figures count: `units` on NFO and BFO, `lots` on MCX, and `null`
+  on CDS, BCD, NCDEX and CRYPTO. The figures themselves are unchanged.
+- **Not changed:** the open interest, PCR and max pain strike the pages show.
+- **Not checked:** what CDS, BCD, NCDEX and CRYPTO open interest counts, and
+  whether every broker passes MCX open interest in lots: none of the 39
+  adapters converts it, and only Zerodha's figure has been seen.
+
+### Option Greeks: the last hour before expiry, and what a leg is after its cut-off
+
+- **IV and Greeks no longer read low near the cut-off.** On an expiry day the
+  server never priced an option with less than 0.0001 years, which is 52.56
+  minutes. Inside the last 52 minutes it kept using that figure, so a 15
+  percent option ten minutes from the cut-off read 6.54, and the option chain
+  page, which already used the real time, disagreed with it. The Greeks API,
+  the Greeks in the option chain API, the IV chart, GEX, IV Smile, Vol
+  Surface, Gamma Density and Strike Profile now use the time left. MCX, CDS
+  and crypto options are priced the same way, each to its own cut-off.
+- **After the cut-off a leg says what it has become.** From 15:30 on expiry
+  day `/api/v1/optiongreeks` used to refuse with "Option has expired",
+  `/api/v1/multioptiongreeks` returned an IV of 0 and every Greek 0, and the
+  option chain sent no Greeks. From the cut-off to the close of that day's
+  session all three now give one answer: `intrinsic_value`, `time_value` 0,
+  `implied_volatility` null (no time value is left to solve it from), zero
+  gamma, theta, vega and rho, and a delta that depends on how the contract is
+  settled. A stock option on NFO or BFO is settled by delivery of the shares,
+  so an in-the-money leg reads 1 (call) or -1 (put) and an out-of-the-money
+  leg 0. That is the position a trader is deciding to close or take delivery
+  of between 15:30 and 15:45, and it used to read 0. An index, currency or
+  crypto option is a fixed amount of cash by then, so its delta is 0 whatever
+  its moneyness. The option chain page and the Strategy Builder show the same
+  numbers, because after the cut-off they show what the server sent.
+- **Once that session has closed the contract has expired**, and the three
+  routes answer as they did before: the single-leg route refuses with "Option
+  has expired", the multi-leg route returns the leg with an IV of 0 and every
+  Greek 0, and the option chain sends no Greeks.
+- **Which price decides in or out of the money.** The server does not have the
+  exchange's settlement price, so a leg is judged against the underlying price
+  the answer used (`spot_price`, or `forward_price` in the option chain). A
+  strike that lies between that price and the settlement price can land on the
+  wrong side. The `note` in the response says so: for a strike close to
+  `spot_price`, check the exchange's settlement price.
+- **If your code reads these routes between the cut-off and the close of that
+  day's session** (15:30 to 15:45 on NFO and BFO, 12:30 to 17:00 on CDS, 17:30
+  to midnight on CRYPTO), the single-leg route now answers 200 where it
+  answered 400, `implied_volatility` is null where the multi-leg route sent
+  0, and option chain legs carry `delta`, `gamma`, `theta` and `vega` where
+  they carried none.
+- **The agent's Greeks view** now says that implied volatility can be missing
+  after the cut-off, so a view the agent draws leaves that cell empty instead
+  of being told to expect a number.
+- **The cut-off stays 15:30 for NFO and BFO, index and stock.** From 7
+  December 2026 a stock option trades to 15:45 on its expiry day, but SEBI
+  circular HO/47/11/11(3)2025-MRD-POD2/I/23843/2026 (para 4.9.1) settles
+  expiring stock and index contracts alike on the VWAP of the last 30 minutes
+  of continuous cash trading, which ends at 15:30. After that the exercise is
+  decided and the option has no time value. A 15:45 cut-off would read every
+  stock IV low on expiry day, by 18 percent at 15:00 and 37 percent at 15:20.
+  A test now holds the cut-off at 15:30 on the server and in the browser.
+- **MCX options are priced to the close of their session, not to 23:30.** An
+  MCX option is settled on the daily settlement price of its underlying
+  future on the option's expiry day, and MCX trades to 23:55 while the US is
+  on standard time. With a fixed 23:30 a contract was refused as expired with
+  25 minutes of trading left, and its IV was wrong through the evening before
+  that. The cut-off is now the close of that day's MCX session in the market
+  calendar, and NCO options follow their own session the same way. The
+  calendar holds one MCX close for the whole year, 23:55, while MCX closes at
+  23:30 when the US is on daylight saving time: from mid March to early
+  November set the MCX close to 23:30 under Admin, Market Timings. Left at
+  23:55 in those months, implied volatility on expiry day reads low, by 1.4
+  percent at 09:00, 11.5 percent at 22:00 and 47 percent at 23:20, and 23:30
+  to 23:55 is priced as if the market were open.
+- **Crypto options run to their own settlement time.** They were cut off at
+  15:30 IST like an NSE contract, so for the last two hours of every expiry
+  day a live BTC or ETH option was refused as expired. Delta Exchange India
+  settles them at 17:30 IST, and XAUT options at 21:30 IST, and the Greeks
+  API, the option chain and Gamma Density now use those times.
+
+### Option chain, OI Tracker, OI Range, Max Pain and GEX Dashboard: no call open interest reads as a dash, not a PCR of 0
+
+- **A put-call ratio of 0 was shown where there is no ratio.** PCR is put open
+  interest over call open interest. With no call open interest the division
+  has no answer, but the pages showed 0.00, which reads as a book of calls
+  with not one put. The ratio is now `null` in the response and a dash on the
+  page. The volume ratio does the same when there is no call volume. The
+  option chain page's PCR card and OI Range, which work the ratio out in the
+  browser, follow the same rule.
+- **The /trading option chain panel** used its own ratio and showed a dash
+  for any 0, so calls with no puts read the same as no call open interest. It
+  now reads 0.00 for calls with no puts and a dash only with no call open
+  interest.
+- **Unchanged:** any expiry with call open interest reads as before, and calls
+  with no puts still read 0.00, which is what that book is. The agent's gamma
+  exposure chart already said "PCR unknown" for a missing ratio and now says
+  it here too.
+
+### Evals: every financial formula checked against an independent reference
+
+A developer can now check OpenAlgo's numbers against references that do not
+come from OpenAlgo's own code. It is for people working on OpenAlgo; nothing
+changes in the app.
+
+- **What is checked**: order prices (tick rounding, the protected market
+  price) and whole lots in every split path, P&L on the same fills across the
+  strategy book, the sandbox, the P&L tracker and the positions page, sandbox
+  charges and margin, Greeks and IV on the server and in the browser, the
+  option analytics, the Strategy Builder templates, indicators, portfolio and
+  SIP figures, and Indian number formatting.
+- **Order prices, lots and P&L are a hard gate.** A formula found wrong today
+  is listed as a known failure with its file and line, to be fixed in its own
+  change.
+- **Run it** with `python -m evals --area math`. See the math section of
+  `evals/evals.md`.
+
+### Options: an MCX option is priced against the future of its own contract month
+
+- **The right future for every expiry.** MCX lists no spot, so an option is
+  priced against a future, and OpenAlgo always took the soonest one. An MCX
+  option is written on the future of its own contract month: with the October
+  CRUDEOIL future at 9522 and the November future at 9300, a 17NOV26 option
+  chain showed Spot 9522 and ATM 9500 where its own future says 9300. The
+  underlying is now the first future expiring on or after the option, which
+  is the contract MCX settles it into (CRUDEOIL 17NOV26 on the 19 November
+  future, GOLD 30JUN26 and 29JUL26 both on the 5 August future).
+- **Everywhere an option is priced.** The option chain's Spot, ATM strike and
+  ITM and OTM labels, the ATM and offset strikes of `optionsymbol`,
+  `optionsorder` and `optionsmultiorder`, the synthetic future, the Scalping
+  ladder and the strikes it preselects, the Straddle Chart, Custom Straddle,
+  IV Chart and Vol Surface (each expiry of a surface against its own future),
+  the Futures price on the OI Tracker and GEX pages, the candles of the OI
+  Profile, the Strategy Builder charts, strategy module legs, flows and the
+  agent's option tools all read the same contract.
+- **A multi-leg order on two expiries** prices each leg against the future of
+  its own expiry. A futures contract named in `underlying` is still the
+  reference for every leg.
+- **CDS, BCD, NCDEX and NCO** follow the same rule. NFO and BFO are priced
+  against the index or the stock as before.
+- **Not changed:** the nearest expiry reads the same future as before, and a
+  futures contract named in `underlying` is still used as given.
+- **When no listed future expires on or after the option,** the request is
+  refused with a message naming the expiry, instead of pricing it against an
+  earlier month.
+- **A Vol Surface leaves out an expiry it cannot price** and says which and
+  why: no future expires on or after it, or its future returned no price (a
+  far month that has not traded yet). The other expiries are drawn. Before,
+  one such expiry was dropped without a word or failed the whole surface.
+
 ### Agent: the trading panel is the OpenAlgo bot, with Claude Code and Codex
 
 - **One agent.** The agent panel beside the chart on /trading is now the
@@ -307,8 +550,22 @@ fix, live in [docs/releases](releases/).
   not 2.12).
 - **Several cards in one answer**, each kept in the order it was drawn.
 - **OpenUI's own design.** Cards are drawn with OpenUI's Intelligent UI
-  library: its charts, tables, inputs, drawings and animations as OpenUI ships
-  them. The market cards inside take the same colours.
+  library: its tables, inputs, drawings and animations as OpenUI ships them,
+  and its charts in its colours. The market cards inside take the same
+  colours.
+- **Charts that read right.** A card's chart names times on the Indian clock
+  (10:15 within a day, 15 Sep across days, and with the year once the dates
+  cross into a new one) instead of raw numbers, and shows only the date
+  labels that fit whole. A column of numbers is read as time only when its
+  name says so, so market caps stay rupees. Line and area charts fit their
+  data instead of starting at 0, while bars keep their zero line. Axes read
+  80,000, 40L and 1.5Cr, never 80K, and small prices keep the decimals that
+  tell their ticks apart; the hover shows a value as precisely as it is
+  written. Donut and pie slices are filled with their colour, and past six
+  slices the smallest fold into Other. The legend names each series in
+  words, or as the card names it, and a chart of one series has none. While
+  a picker reads again, its chart stays in place, dimmed, until the new
+  figures arrive.
 - **Readable in dark mode.** Cards follow OpenAlgo's light or dark theme,
   switch the moment you toggle it, and are dark in the analyzer. Text,
   figures, labels and chart axes now use the dark theme's light text instead
@@ -427,11 +684,10 @@ fix, live in [docs/releases](releases/).
   then it answers again. Your chats, chat apps and routines are never moved to
   another model without you. Testing an API model never takes the default
   from an engine; only choosing Default does.
-- **The chart assistant and voice still need an API model.** With an engine as
-  the default, the chart panel says so unless you picked an API model in the
-  Agent chat. "Notice lasting facts in chats" skips while an engine is the
-  default, as it does with no API model as the default. A chat on an API model
-  still answers on it, and approving an order it is waiting on still works.
+- **Voice still needs an API model.** "Notice lasting facts in chats" skips
+  while an engine is the default, as it does with no API model as the
+  default. A chat on an API model still answers on it, and approving an order
+  it is waiting on still works. Agent settings says so under the models.
 - **The model you last picked** in the Agent chat now decides only while no
   model, API or engine, is the default.
 
@@ -1294,6 +1550,118 @@ fix, live in [docs/releases](releases/).
 - **"Use {bot}'s model"** stays the first row, and **Manage models** opens the
   model settings.
 
+### IV Smile and Vol Surface: IV is solved off each expiry's forward
+
+- **The smile showed a skew the market did not have.** Both pages solved
+  every IV with the underlying price as the Black-76 forward. A future
+  trading over spot then made every call read too high a volatility and every
+  put too low: on a chain priced at a flat 15% with the future 60 points over
+  an index at 24,000, a week from expiry, the smile read calls up to 20.7% and
+  a skew of -2.37. It now reads 15% at every strike and a skew of 0.
+- **The surface bent with tenor.** The further the expiry, the more carry its
+  forward holds over spot, so far expiries bent the most. Each expiry is now
+  priced off its own forward.
+- **Where the forward comes from.** The expiry's own ATM call and put by
+  put-call parity (`strike + call - put`), checked the way the option chain's
+  is (below), and the underlying price only when they give none. The surface
+  asks for the calls and puts of the ATM strike and the two listed strikes
+  either side, shown or not, in the multiquote request it already made for
+  that expiry. A broker with no bulk quote endpoint answers that request one
+  symbol at a time, so it makes 5 to 7 more quote calls an expiry.
+- **Each expiry says which forward it was priced off.** The smile's response,
+  and each row of the surface's `expiries`, carry `forward_price` and
+  `forward_source` (`atm_pair`, `atm_pair_unconfirmed`, `strikes_around_atm`
+  or `underlying`), as the option chain does. A row read off the underlying,
+  because no pair near the money is priced, says so instead of passing for a
+  step in the term structure.
+- **Each expiry reads its own out-of-the-money legs.** The surface reads puts
+  below the ATM strike and calls at and above it. It split every expiry at the
+  first expiry's ATM strike, so an MCX month whose future sat below the first
+  month's was read from in-the-money puts between the two. Each expiry is now
+  split at its own ATM strike, found from its own future.
+- **Not changed:** which strikes and expiries are shown and the spot marker.
+
+### Options: an ATM quote the strikes around it contradict no longer sets every Greek
+
+- **The forward is checked before a chain is priced off it.** Every IV and
+  Greek of an expiry is priced off one forward, taken from the ATM call and
+  put (`strike + call - put`). When one of those two prices was stale or
+  wrong, every delta, gamma, theta, vega and IV moved with it: a CRUDEOIL
+  chain came back with a forward 4% under its own underlying price while the
+  strikes around the ATM pair all agreed on another number. The ATM pair is
+  now replaced only on evidence that it is wrong. A forward no more than 2%
+  under the underlying price, or 2% plus 10% a year of carry for the time
+  left over it, is used as before. One further away is put to the priced
+  pairs of the two strikes either side: when most of the priced pairs, the
+  ATM pair counted, agree with one another within 2% and not with it, their
+  median is the forward.
+- **One rule in three places.** The option chain API (`with_greeks`), the
+  option chain page, which reprices the chain in the browser on every tick,
+  and the synthetic future that the single and multi option Greeks, Gamma
+  Density, the agent tools and flows read all apply it, and one set of cases
+  is tested against both the server and the page.
+- **`forward_source` says which forward was used.** The option chain and
+  synthetic future responses carry it: `atm_pair` (the ATM call and put,
+  which agree with the underlying or with most of the strikes around them),
+  `atm_pair_unconfirmed` (the ATM call and put, away from the underlying with
+  too few priced strikes around them to confirm or outvote them),
+  `strikes_around_atm` (the ATM pair was outvoted, or has no price and the
+  strikes around it agree) or `underlying` (option chain only: neither the
+  ATM pair nor the strikes around it give a forward).
+- **An unpriced ATM leg is never read as zero, and the strikes around it
+  stand in.** With an ATM call or put at an LTP of 0 the synthetic future
+  returned `strike - put` or `strike + call`, and the option chain fell back
+  to the underlying price, which is a far expiry's forward only by accident.
+  Now two or more of the pairs around the ATM strike that agree with one
+  another, and are most of those priced, give their median as the forward,
+  in all three places, provided it sits no more than 2% under the underlying
+  price or 2% plus carry over it: an untraded ATM leg marks a thin chain,
+  where the strikes around it may all hold an old price. Otherwise the
+  option chain uses the underlying price as before, and the synthetic future
+  answers with a 404 that carries the underlying price it found the ATM
+  strike from. The single and multi option Greeks price off that price: on
+  MCX and CDS it is the near-month future, since neither lists a spot symbol
+  to quote.
+- **Not changed:** an ATM pair nothing contradicts is still the forward, to
+  the same number as before, from the same quotes. That holds for a lone ATM
+  pair, a tie, a far expiry carrying a year of interest and an MCX month
+  quoted beside another month's future: too little to judge a pair by is
+  never a reason to replace it.
+- **Not caught:** a wrong ATM price that moves the forward by less than the
+  allowance (2% under the underlying, 2% plus carry over it). Two days from
+  expiry that is more than twice an index's ATM straddle, so a stale ATM leg
+  inside it still moves every Greek. The check reads last traded prices on
+  the server, so strikes that all last traded before a large move can outvote
+  a fresh ATM pair the underlying does not vouch for. Carry is allowed only
+  over the underlying, so an honest MCX month more than 2% under the future
+  it is quoted beside is put to the strikes around it; they confirm it, or
+  leave it standing, unless most of them agree on another number.
+
+### GEX Dashboard: open interest is counted once, and gamma is priced off the forward
+
+- **Net GEX on NSE and BSE options was the lot size too large.** GEX is gamma
+  times the open interest in underlying units. NFO and BFO open interest
+  arrives in units already, and it was multiplied by the lot size again, so
+  every bar, row and total of the GEX Dashboard, and of the agent's gamma
+  exposure chart, read the lot size too large (65 times on NIFTY today). They
+  now read gamma times the open interest, so each figure is smaller by the
+  lot size.
+- **MCX open interest arrives in lots** (a GOLDM chain reads 391), and each
+  lot counts the units its price is quoted in (see "MCX: open interest is
+  counted in lots" above).
+- **Gamma is solved off the expiry's forward.** Each strike's IV and gamma
+  were solved with the underlying price as the Black-76 forward. An index
+  future trades above spot, so calls read too high a volatility, puts too low,
+  and the gamma of both was off. The dashboard now uses the forward the
+  chain's own calls and puts imply, checked the way the option chain's is
+  (above), and falls back to the underlying price only when the chain gives
+  none.
+- **The axis reads** `Net GEX (gamma x open interest in units)`.
+- **Not changed:** the open interest, lot size, PCR and OI walls the page
+  shows.
+- **Not checked:** what a CRYPTO open interest figure counts. It is read as
+  before, the lot size times the figure.
+
 ### Tools: Indian number and time formats on the options pages
 
 - **OI Tracker, OI Range, GEX Dashboard, Max Pain, IV Smile, Gamma Density,
@@ -1311,6 +1679,49 @@ fix, live in [docs/releases](releases/).
   format before.
 - Display only: nothing is stored or sent differently, and Strike Profile's
   Copy table still gives plain numbers for a spreadsheet.
+
+### Option Greeks chart: each candle is priced off its own forward
+
+- **The call read too high an IV and the put too low, at every candle.** The
+  Option Greeks charts (`/ivchart`) solved each candle with the underlying's
+  close as the Black-76 forward. A future trading over spot then lifted the
+  call's IV and lowered the put's: on a flat 15% market with the forward 60
+  points over an index at 24,000, a week from expiry, the call read 16.4% to
+  17.8% and the put 10.1% to 13.2% through a session. Both now read 15% at
+  every candle, and delta, gamma, theta and vega are priced off the same
+  forward.
+- **Where the forward comes from.** A candle in which the call and the put
+  both traded gives its own by put-call parity (`strike + call - put`), when
+  the underlying's close supports it by the option chain's allowance (above).
+  A candle in which either leg did not trade (no volume, or no candle at
+  all), or whose pair the underlying does not support, takes the underlying's
+  close at the median forward-to-underlying ratio of the five nearest candles
+  of the same session that gave one, the ones before it first, once three
+  candles of the session have given one. So one pair that is off cannot set
+  the ratio of the candles after it, and a stock's ex-dividend morning is not
+  priced at the day before's ratio when that day has three pairs of its own.
+  A session with fewer takes the ratio of the nearest session before it that
+  has three (after it, for the first session in the chart); with no such
+  session in the chart its candles read off the underlying, as before.
+- **Limits.** An ex-dividend day with fewer than three pairs of its own still
+  takes the day before's ratio: a RELIANCE call at 25% then reads 34.67% to
+  37.64% that morning. On daily candles each day is a session of one candle,
+  so no day has three pairs: a day with its own pair reads off it, and any
+  other day reads off the underlying, as before.
+- **Each point says which forward it used.** `forward_price` and
+  `forward_source` in every point: `atm_pair` (its own call and put),
+  `carried_ratio` (other candles' pairs) or `underlying` (no candle in the
+  chart gave one, so it reads as before). A broker that sends option candles
+  with no volume shows as `underlying` at every point.
+- **What it costs.** Finding every candle's forward took 1.56 s on one
+  session of 22,500 one-second candles with 7,500 pairs, in an independent
+  measurement. Most of that is checking each candle's call and put for a
+  pair; spreading the ratio to the quiet candles is under a tenth of a
+  second.
+- **Not changed:** the three history requests a chart makes, the strike it
+  charts, and the option and underlying prices in each point. A chart in
+  which no candle gives a forward (a leg with no history, candles that report
+  no volume) reads exactly as before.
 
 ### Tools: Indian number and date formats on the portfolio tools and Strategy Builder
 

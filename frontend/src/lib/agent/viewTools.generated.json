@@ -348,7 +348,7 @@
     {
       "name": "option_greeks",
       "label": "Greeks",
-      "description": "One option's delta, gamma, theta, vega and implied volatility.",
+      "description": "One option's delta, gamma, theta, vega and implied volatility. Implied volatility is null from the option's expiry cut-off, when no time value is left.",
       "served": "server",
       "subject": [
         "symbol"
@@ -379,7 +379,10 @@
             "description": "delta, gamma, theta, vega"
           },
           "implied_volatility": {
-            "type": "number"
+            "type": [
+              "number",
+              "null"
+            ]
           }
         }
       }
