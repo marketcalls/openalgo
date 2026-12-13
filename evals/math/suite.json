@@ -1,0 +1,52 @@
+{
+  "suites": [
+    {
+      "name": "math-orders",
+      "area": "math",
+      "tier": "hermetic",
+      "entry": "evals.math.orders:run",
+      "timeout_s": 300,
+      "why": "The arithmetic that sizes or prices an order is right: tick rounding, the market price protection band, and lots to units."
+    },
+    {
+      "name": "math-options",
+      "area": "math",
+      "tier": "hermetic",
+      "entry": "evals.math.options:run",
+      "timeout_s": 300,
+      "why": "Server Black-76 IV and Greeks, put-call parity and every option analytic match a 60-digit reference on a fixed chain."
+    },
+    {
+      "name": "math-pnl",
+      "area": "math",
+      "tier": "hermetic",
+      "entry": "evals.math.pnl:run",
+      "timeout_s": 600,
+      "why": "Every P&L surface reports the reference total for the same fills, and average price, charges and margin are right."
+    },
+    {
+      "name": "math-portfolio",
+      "area": "math",
+      "tier": "hermetic",
+      "entry": "evals.math.portfolio:run",
+      "timeout_s": 300,
+      "why": "Portfolio analytics and SIP XIRR match the reference on fixed return series and cash flows."
+    },
+    {
+      "name": "math-indicators",
+      "area": "math",
+      "tier": "hermetic",
+      "entry": "evals.math.indicators:run",
+      "timeout_s": 300,
+      "why": "SMA, EMA, RSI, ATR, Supertrend and VWAP match TradingView's definitions bar for bar, directly and through Flow."
+    },
+    {
+      "name": "math-frontend",
+      "area": "math",
+      "tier": "hermetic",
+      "entry": "evals.math.frontend:run",
+      "timeout_s": 900,
+      "why": "The browser's Black-76, Strategy Builder payoffs, Indian formatting, tick snapping and live P&L match the same reference the server is held to."
+    }
+  ]
+}

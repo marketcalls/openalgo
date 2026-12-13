@@ -484,7 +484,7 @@ class TestCodeRoutines:
         assert run["output"] == "NIFTY closed above 24000"
         assert run["duration_ms"] is not None
         [message] = agent_db.list_messages(run["conversation_id"])
-        assert (message["role"], message["origin"]) == ("user", routines.ORIGIN)
+        assert (message["role"], message["origin"]) == ("user", agent_db.CODE_RUN_ORIGIN)
         assert message["content"].endswith(
             '<outside_event source="code" trust="outside" routine="Desk">\n'
             "NIFTY closed above 24000\n</outside_event>"
@@ -801,6 +801,7 @@ class TestOrdersFromCode:
         monkeypatch.setattr(routine_keys, "issue", issue)
         return issued
 
+    @pytest.mark.usefixtures("background_starts_not_spaced")
     def test_the_run_key_carries_the_refusal(self, monkeypatch: pytest.MonkeyPatch) -> None:
         issued = self.issued(monkeypatch)
         routine_id = made("code", code=self.SCRIPT)
@@ -1016,6 +1017,7 @@ class TestPageWatch:
             runs(routine_id)[1]["outcome"] == "The page could not be read: That address is private."
         )
 
+    @pytest.mark.usefixtures("background_starts_not_spaced")
     def test_a_turn_put_off_for_a_busy_stream_sees_the_change_again(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

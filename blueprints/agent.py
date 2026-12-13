@@ -109,6 +109,7 @@ from services.agent import (
     routine_triggers,
     routine_undo,
     routines,
+    run_queue,
     spend_cap,
     turn_context,
     usage_ledger,
@@ -122,6 +123,7 @@ from services.agent import stream as agent_stream
 from services.agent import tools as tools_module
 from services.agent import viz_sink as viz_sink_module
 from services.agent import voice as agent_voice
+from services.agent import web_sources as web_sources_module
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import confinement as engine_confinement
 from services.agent.engines import discovery as engine_discovery
@@ -147,7 +149,8 @@ from services.agent.safety import audit
 from services.agent.skills import offer as skills_offer
 from services.agent.skills import switches as skill_switches
 from services.agent.skills import uploads as skill_uploads
-from services.agent.tools import ToolContext
+from services.agent.switches import Switch
+from services.agent.tools import ToolContext, snapshot_cards
 from services.agent.unattended import ChannelResume, FollowedTurn, TurnStart
 from utils import stream_registry
 from utils.logging import get_logger
@@ -176,9 +179,12 @@ AGENT_TEST_RATE_LIMIT = "12 per minute"
 #: gthread worker, where each one holds a pool thread for the whole turn, a
 #: stream over this many is refused with :data:`STREAMS_BUSY_MESSAGE`. Under
 #: eventlet and on the development server nothing is refused. A constant, like
-#: the budgets above.
+#: the budgets above. A turn the server starts on its own is counted under
+#: :data:`AGENT_BACKGROUND_KIND` instead and capped by ``run_queue``: it holds
+#: no request thread, and it never takes a slot of the trader's chats.
 MAX_CONCURRENT_STREAMS = 6
 AGENT_STREAM_KIND = "agent_stream"
+AGENT_BACKGROUND_KIND = "agent_background"
 #: A page following a turn it did not start, after a reload or a return to the chat.
 AGENT_FOLLOW_KIND = "agent_follow"
 STREAMS_BUSY_MESSAGE = (
@@ -257,13 +263,27 @@ TEST_TIMEOUT_SECONDS = 30
 MAX_TEST_ERROR_CHARS = 2000
 
 NOT_FOUND = "Conversation not found"
+REPORT_KEPT = (
+    "A routine's report was written into this chat after that message, and reports are "
+    "never removed. Reload the chat, then try again from a message after the report."
+)
 BUILTIN_BOT_PARAM = "builtin"
+#: The agent panel on /trading is the built-in bot, and asks only in its chats.
+TRADING_PANEL_BOT = (
+    "The agent panel on the trading page is the OpenAlgo bot. Open this chat on the Agent "
+    "page to ask its own bot."
+)
+NOT_A_PANEL_CHAT = (
+    "This chat was opened on the Agent page. Continue it there; the agent panel on the "
+    "trading page continues only the chats opened beside the chart."
+)
 REQUEST_NOT_FOUND = "Request not found"
 
 #: Sidecar entry the stream route writes on the user's own message so the resume
 #: route can rebuild the agent the way the original turn built it. The client's
 #: hydrator ignores a notice type it does not recognise, so this renders nothing.
 RUN_OPTIONS_NOTICE = "run_options"
+_SWITCH_VALUES = frozenset(switch.value for switch in Switch)
 
 #: How many of the operator's earlier messages in a conversation, and how many
 #: characters of them, the web tools may take words from. A follow-up such as "get
@@ -273,18 +293,23 @@ RUN_OPTIONS_NOTICE = "run_options"
 MAX_OPERATOR_HISTORY_MESSAGES = 8
 MAX_OPERATOR_HISTORY_CHARS = 4000
 
-#: How many ``viz`` charts one stored turn keeps. A chart spec is a series, not
-#: a sentence, so an unbounded count would put a data dump in a text column.
-MAX_STORED_VIZ = 4
+#: How many ``viz`` charts one stored turn keeps: as many as the turn draws live.
+MAX_STORED_VIZ = viz_sink_module.MAX_TURN_CHARTS
+
+#: How many ``render_ui`` views one stored turn keeps, each up to
+#: ``openui.MAX_MARKUP_CHARS``.
+MAX_STORED_VIEWS = 8
+
+#: How many data tool cards one stored turn keeps, each one capped tool answer.
+MAX_STORED_SNAPSHOTS = 8
+
+#: Set in the body of a turn a chat app started: its data tools draw no card,
+#: because the app cannot show one.
+CHAT_APP_FIELD = "chat_app"
 
 #: How many media items one stored turn keeps across its calls. Each is a short
 #: description and a path on this server; the bytes are in the chat's folder.
 MAX_STORED_MEDIA = 24
-
-#: How many chart-context bullets reach the prompt. The panel reads its context
-#: fresh at send time, so without a cap this is an operator-supplied prompt of
-#: unbounded length.
-MAX_RUNTIME_LINES = 10
 
 #: Refused outright as a base URL host. The cloud metadata address is the one
 #: destination an operator never means to type, and reaching it from this
@@ -3379,8 +3404,13 @@ def list_conversations():
         if not raw_bot.isdigit():
             return _error(f"bot_id must be a bot's id or {BUILTIN_BOT_PARAM}", 400)
         of_bot = agent_db.OfBot(int(raw_bot))
+    opened_on = request.args.get("opened_on")
+    if opened_on is not None and opened_on not in agent_db.OPENED_ON:
+        return _error(f"opened_on must be one of: {', '.join(agent_db.OPENED_ON)}", 400)
 
-    rows = agent_db.list_conversations(username, surface=surface, limit=limit, of_bot=of_bot)
+    rows = agent_db.list_conversations(
+        username, surface=surface, limit=limit, of_bot=of_bot, opened_on=opened_on
+    )
     running = live_turns.running_ids(username)
     return _ok({"data": [{**row, "running": row["id"] in running} for row in rows]})
 
@@ -4113,8 +4143,9 @@ def delete_skill(name: str):
 def create_conversation():
     """Open a conversation on one surface, under the bot ``bot_id`` names on chat.
 
-    Optional: ``/chat/stream`` creates one when the request names none, so the
-    first message of a new conversation is a single round trip.
+    A conversation opened on the chart surface is the built-in bot's chat, opened
+    on trading. Optional: ``/chat/stream`` creates one when the request names
+    none, so the first message of a new conversation is a single round trip.
     """
     username = _current_user()
     if not username:
@@ -4131,6 +4162,8 @@ def create_conversation():
     bot, error = _named_bot(username, body.get("bot_id"))
     if error:
         return error
+    if bot.id is not None and surface == tools_module.SURFACE_CHART:
+        return _error(TRADING_PANEL_BOT, 400)
     if bot.id is not None and surface != "chat":
         return _error("Only a chat conversation belongs to a bot", 400)
 
@@ -4149,7 +4182,8 @@ def get_conversation(conversation_id: int):
     """One conversation and its messages, oldest first.
 
     ``through`` names an older message to reach back to, as a search result
-    opens the chat on it.
+    opens the chat on it. ``has_turns`` tells whether a model was asked or
+    answered in it at all, past the newest messages sent.
     """
     username, row, error = _resolve_conversation(conversation_id)
     if error:
@@ -4167,7 +4201,11 @@ def get_conversation(conversation_id: int):
     )
     return _ok(
         {
-            "data": {**agent_db.conversation_to_dict(row, engine_kind), "running": running},
+            "data": {
+                **agent_db.conversation_to_dict(row, engine_kind),
+                "running": running,
+                "has_turns": agent_engines_db.has_turns(conversation_id),
+            },
             "messages": messages,
             "open_requests": agent_db.open_items_in(conversation_id, username),
         }
@@ -4212,6 +4250,9 @@ def _routine_view(routine: dict, username: str) -> dict:
     while it is on. ``done`` marks a one-time routine that is off after its
     time, ``waiting`` one still on after its time whose run has yet to start,
     and ``runs_per_day`` is how often a scheduled one comes due on a day it runs.
+    ``queued`` is what its run waits for: a free background slot, with how
+    many wait ahead of it, or the trader's answer to a request its running
+    turn made (``ahead`` null); null when it waits for neither.
     ``reports_apart`` marks one whose results go to its own results chat
     whatever it chose: a webhook or event routine, or one that runs more often
     than every 15 minutes.
@@ -4233,6 +4274,7 @@ def _routine_view(routine: dict, username: str) -> dict:
         "reports_apart": reports.reports_apart(routine),
         "ai_runs_today": used,
         "last_run": newest[0] if newest else None,
+        "queued": routines.waiting_line(routine["id"], username),
     }
 
 
@@ -4643,7 +4685,7 @@ def run_routine_now(routine_id: int):
         missing = message == agent_db.ROUTINE_NOT_FOUND
         return _error(message or "Could not start the run", 404 if missing else 409)
     if outcome.busy:
-        return _error(STREAMS_BUSY_MESSAGE, 429, {"kind": "busy"})
+        return _error(outcome.reason or STREAMS_BUSY_MESSAGE, 429, {"kind": "busy"})
     if not outcome.started:
         return _error(outcome.reason, 409)
     newest = agent_db.routine_runs(routine_id, username, limit=1) or []
@@ -4814,10 +4856,12 @@ def inbox_answer(item_id: int):
 
     Body: ``{"decision": "approve" | "reject", "note"?: str}`` for an approval;
     ``{"text": str, "trading_enabled"?: bool}`` for a question, the trader's
-    answer as the chat's question card writes it; ``{"turn_on": bool,
-    "bot_id"?: int | None}`` for the skills offer. 404 for an item not the
-    trader's, 409 for one already settled or an approval that lacks an
-    argument, 503 when the items could not be read.
+    answer as the chat's question card writes it. The answer trades only when
+    the turn that asked the question did, as its card says: ``trading_enabled``
+    may turn trading off, never on. ``{"turn_on": bool, "bot_id"?: int | None}``
+    for the skills offer. 404 for an item not the trader's, 409 for one already
+    settled or an approval that lacks an argument, 503 when the items could not
+    be read.
     """
     username = _current_user()
     if not username:
@@ -4845,7 +4889,8 @@ def inbox_answer(item_id: int):
                 return _error("text is the answer, and it is required", 400, {"kind": "input"})
             if len(text) > MAX_MESSAGE_CHARS:
                 return _error(f"An answer may be at most {MAX_MESSAGE_CHARS} characters", 400)
-            return _answer_question(username, item, text.strip(), trading)
+            asked_trading = (item.get("card") or {}).get("trading") is True
+            return _answer_question(username, item, text.strip(), trading and asked_trading)
         if item["kind"] == skills_offer.KIND:
             return _answer_offer(username, item, body)
     except inbox.Refused as refused:
@@ -4890,7 +4935,7 @@ def _answer_approval(username: str, item: dict, approve: bool, note: str | None)
         "run_id": item["run_id"],
         "session_id": card.get("session_id"),
         "conversation_id": item["conversation_id"],
-        "surface": _surface_of_chat(item["conversation_id"], username),
+        "surface": _asked_surface(item["conversation_id"], username),
         "decisions": [
             {
                 "id": requirement.get("tool_call_id") or requirement.get("id"),
@@ -4919,12 +4964,25 @@ def _answer_approval(username: str, item: dict, approve: bool, note: str | None)
 
 
 def _surface_of_chat(conversation_id: Any, username: str) -> str:
-    """The surface a stored conversation was asked on, which its next turn runs on too."""
+    """The surface a stored conversation is answered on."""
     try:
         row = agent_db.get_conversation(int(conversation_id), username)
     except (TypeError, ValueError):
         return "chat"
-    return str(row.surface) if row is not None and row.surface else "chat"
+    return "chat" if row is None else agent_db.answered_surface(row)
+
+
+def _asked_surface(conversation_id: Any, username: str) -> str:
+    """The surface the conversation's last turn was asked on, which its run resumes on.
+
+    A row written before turns recorded their surface falls back to where the
+    conversation is answered.
+    """
+    try:
+        last_user = _last_user_row(int(conversation_id))
+    except (TypeError, ValueError):
+        last_user = {}
+    return _run_options_of(last_user).surface or _surface_of_chat(conversation_id, username)
 
 
 def _answer_question(username: str, item: dict, text: str, trading: bool):
@@ -4934,7 +4992,10 @@ def _answer_question(username: str, item: dict, text: str, trading: bool):
     if not inbox.claim_question(item):
         return _error(inbox.NOT_OPEN, 409, {"kind": "input"})
     queued, queue_error = agent_db.queue_message(
-        conversation_id, username, text, {"trading_enabled": trading}
+        conversation_id,
+        username,
+        text,
+        {"trading_enabled": trading, "surface": _asked_surface(conversation_id, username)},
     )
     if queued is None:
         inbox.release(int(item["id"]))
@@ -5152,7 +5213,10 @@ def conversation_queue(conversation_id: int):
     effort, effort_error = _reasoning_effort_of(body)
     if effort_error:
         return _error(effort_error, 400)
-    options: dict[str, Any] = {"trading_enabled": bool(body.get("trading_enabled"))}
+    options: dict[str, Any] = {
+        "trading_enabled": bool(body.get("trading_enabled")),
+        "surface": tools_module.SURFACE_CHAT,
+    }
     if body.get("web_search") is False:
         options["web_search"] = False
     if effort is not None:
@@ -5285,6 +5349,9 @@ def truncate_conversation(conversation_id: int, message_id: int):
     cut, so a conversation that runs on an engine forgets that session instead
     and its next turn starts a new one.
 
+    A routine's report written into the chat is never removed: a truncate that
+    would reach one is refused whole, as when it arrived after the page loaded.
+
     Ownership is checked first. A conversation id is a small integer and the
     route is authenticated but not authorised by anything else, so without this
     an operator could truncate somebody else's thread by guessing.
@@ -5295,7 +5362,11 @@ def truncate_conversation(conversation_id: int, message_id: int):
         return _error(NOT_FOUND, 404)
 
     try:
-        removed = agent_db.truncate_messages_from(conversation_id, message_id)
+        removed = agent_db.truncate_messages_from(
+            conversation_id, message_id, kept_notice=reports.NOTICE
+        )
+    except agent_db.KeptMessage:
+        return _error(REPORT_KEPT, 409)
     except Exception:
         logger.exception("Could not truncate conversation %s", conversation_id)
         return _error("Could not truncate the conversation", 500)
@@ -5476,6 +5547,29 @@ def delete_conversation(conversation_id: int):
 # ---------------------------------------------------------------------------
 
 
+def _stored_view(payload: dict[str, Any]) -> dict[str, Any]:
+    """A ``ui`` frame as the turn's row keeps it: the program, its id, and the
+    pages ``render_ui`` accepted as its citations when it cites any."""
+    entry: dict[str, Any] = {
+        "type": "ui",
+        "content": str(payload.get("delta") or ""),
+        "view": str(payload.get("view") or ""),
+    }
+    cited = payload.get("pages")
+    pages = [page for page in cited if isinstance(page, str)] if isinstance(cited, list) else []
+    if pages:
+        entry["pages"] = pages
+    return entry
+
+
+def _stored_kind(entry: dict[str, Any]) -> str:
+    """The kind for a ``viz`` frame the chart cap does not count, else the frame's type."""
+    kind = entry.get("kind")
+    if entry.get("type") == "viz" and kind in viz_sink_module.UNCAPPED_KINDS:
+        return str(kind)
+    return str(entry.get("type"))
+
+
 class _TurnRecorder:
     """Accumulates one turn's frames so it can be written to ``ag_message``.
 
@@ -5486,8 +5580,8 @@ class _TurnRecorder:
             from the ``media`` frame addressed to it.
         notices: The turn's non-prose frames, each keeping its own ``type``
             discriminator: ``notice``, ``usage``, ``error``, ``confirm``,
-            ``engine_request``, ``engine_request_resolved``, each ``viz`` chart
-            and the accumulated ``ui`` markup. The column is
+            ``engine_request``, ``engine_request_resolved``, and each ``viz``
+            chart and ``ui`` view in the order they were drawn. The column is
             free-form JSON, and one ordered list of what happened beside the
             answer is what the client re-renders from.
         run_id: Agno's run id, learned from the ``start`` frame.
@@ -5503,7 +5597,6 @@ class _TurnRecorder:
     __slots__ = (
         "_calls",
         "_open",
-        "_ui",
         "_usage",
         "_viz",
         "confirm",
@@ -5527,7 +5620,6 @@ class _TurnRecorder:
         self.confirm: dict[str, Any] | None = None
         self._open: dict[str, dict[str, Any]] = {}
         self._calls: dict[str, dict[str, Any]] = {}
-        self._ui: list[str] = []
         self._usage: dict[str, Any] | None = None
         self.spent: dict[str, Any] | None = None
 
@@ -5541,7 +5633,8 @@ class _TurnRecorder:
         if kind == "token":
             self.text.append(str(payload.get("delta") or ""))
         elif kind == "ui":
-            self._ui.append(str(payload.get("delta") or ""))
+            if self._drawn("ui") < MAX_STORED_VIEWS:
+                self._viz.append(_stored_view(payload))
         elif kind == "start":
             self.run_id = str(payload.get("run_id") or "")
             self.session_id = str(payload.get("session_id") or "")
@@ -5563,6 +5656,9 @@ class _TurnRecorder:
             entry["ok"] = payload.get("ok")
             entry["result"] = payload.get("result")
             entry["duration"] = payload.get("duration")
+            for neutral in ("loaded", "misnamed"):
+                if payload.get(neutral) is True:
+                    entry[neutral] = True
         elif kind == Media.FRAME_TYPE:
             self._keep_media(payload)
         elif kind == "viz":
@@ -5570,7 +5666,9 @@ class _TurnRecorder:
             # because a chart spec is a data series rather than a sentence, and
             # this row is stored JSON: a turn that drew a dozen of them would
             # otherwise put a megabyte in one column.
-            if len(self._viz) < MAX_STORED_VIZ:
+            stored = _stored_kind(payload)
+            cap = MAX_STORED_SNAPSHOTS if stored == snapshot_cards.SNAPSHOT_KIND else MAX_STORED_VIZ
+            if self._drawn(stored) < cap:
                 self._viz.append(payload)
         elif kind == "usage":
             # Every usage frame carries the running total for the turn, so the
@@ -5589,6 +5687,10 @@ class _TurnRecorder:
             self.notices.append(payload)
         elif kind in (QuickModel.FRAME_TYPE, BackupModel.FRAME_TYPE):
             self.notices.append(payload)
+
+    def _drawn(self, kind: str) -> int:
+        """How many ``ui`` views, ``viz`` charts or data tool cards the turn keeps so far."""
+        return sum(1 for entry in self._viz if _stored_kind(entry) == kind)
 
     def _keep_media(self, payload: dict[str, Any]) -> None:
         """Put a ``media`` frame's items on the call it names, up to the turn's cap."""
@@ -5642,7 +5744,6 @@ class _TurnRecorder:
         self.tools = []
         self.notices = []
         self._viz = []
-        self._ui = []
         self._usage = None
         self._open = {}
         self._calls = {}
@@ -5651,8 +5752,6 @@ class _TurnRecorder:
         """Everything that belongs beside the prose, in the order it happened."""
         entries = list(self.notices)
         entries.extend(self._viz)
-        if self._ui:
-            entries.append({"type": "ui", "content": "".join(self._ui)})
         if self._usage is not None:
             entries.append(self._usage)
         if self.run_id:
@@ -5673,7 +5772,7 @@ class _TurnRecorder:
 
     def has_content(self) -> bool:
         """Whether the turn produced anything worth persisting."""
-        return bool(self.text or self.tools or self.notices or self._viz or self._ui or self._usage)
+        return bool(self.text or self.tools or self.notices or self._viz or self._usage)
 
 
 def _record_stream(
@@ -5733,7 +5832,9 @@ def _record_stream(
                 ticket.release()
 
 
-def _with_stream_slot(body: Callable[[stream_registry.StreamTicket], Any]):
+def _with_stream_slot(
+    body: Callable[[stream_registry.StreamTicket], Any], *, background: bool = False
+):
     """Run a streaming route's body holding one of the agent's stream slots.
 
     The slot is taken before anything else, so a refused turn builds no agent
@@ -5744,13 +5845,19 @@ def _with_stream_slot(body: Callable[[stream_registry.StreamTicket], Any]):
 
     Args:
         body: The route's work, given the slot it holds.
+        background: A turn the server started on its own, counted under
+            :data:`AGENT_BACKGROUND_KIND`, whose cap is ``run_queue``'s.
 
     Returns:
         The route's response, or 429 with :data:`STREAMS_BUSY_MESSAGE` under
         the gthread worker when :data:`MAX_CONCURRENT_STREAMS` are open.
     """
-    ticket = stream_registry.admit(
-        AGENT_STREAM_KIND, stream_registry.enforced_limit(MAX_CONCURRENT_STREAMS)
+    ticket = (
+        stream_registry.admit(AGENT_BACKGROUND_KIND)
+        if background
+        else stream_registry.admit(
+            AGENT_STREAM_KIND, stream_registry.enforced_limit(MAX_CONCURRENT_STREAMS)
+        )
     )
     if ticket is None:
         return _error(STREAMS_BUSY_MESSAGE, 429, {"kind": "busy"})
@@ -5806,32 +5913,34 @@ def _stream_response(
     """The SSE response for one turn, which the server drives to its end.
 
     The turn holds ``ticket`` until its answer is stored, and the response only
-    follows it. A chat turn goes on when the page leaves, unless it is waiting
-    on the trader to approve a call and was asked from a page or a chat app;
-    one the server started waits for an answer from the Inbox until the
-    request expires. Any other surface's turn is stopped once nobody follows
-    it, unless it was started for an answer given in the Inbox
-    (:func:`live_turns.go_on_unfollowed`).
+    follows it. A chat turn, on the Agent page or the trading panel, goes on
+    when the page leaves, unless it is waiting on the trader to approve a call
+    and was asked from a page or a chat app; one the server started waits for an
+    answer from the Inbox until the request expires. Any other surface's turn is
+    stopped once nobody follows it, unless it was started for an answer given in
+    the Inbox (:func:`live_turns.go_on_unfollowed`).
 
     Once its answer is stored, and before the turn reads as answered, what it
     leaves waiting on the trader opens in the Inbox (:func:`inbox.turn_ended`). When it ends, a routine run's turn
     reports (:func:`reports.turn_ended`), the reports held for this chat are
     written, and then the oldest question waiting in the conversation is sent.
     ``trading`` is the switch the turn was asked with, which an approval
-    answered from the Inbox resumes with.
+    answered from the Inbox resumes with. An ``unattended`` turn is the
+    server's own: its background slot (``run_queue``) is held until it ends.
     """
     allowance = unattended.allowance if unattended is not None else None
-    if allowance is not None:
-        routine_trading.answer_in(conversation_id, username, allowance)
     if unattended is not None:
         chunks = _pinged_requests(chunks, username)
     turn = live_turns.begin(
         conversation_id,
         username,
-        keep_unwatched=surface == "chat",
+        keep_unwatched=surface in tools_module.CHAT_SURFACES,
         waits_unwatched=unattended is not None,
         cancel=cancel,
+        background=unattended is not None,
     )
+    if allowance is not None:
+        routine_trading.answer_in(conversation_id, username, allowance)
     approved: list[tuple[tuple[str, str], ...]] = []
 
     def leave_items() -> None:
@@ -5877,11 +5986,16 @@ def _stream_response(
         if not approved:
             _send_next_queued(ended)
 
-    follower = turn.drive(
-        _record_stream(chunks, recorder, conversation_id, username, ticket, recorded),
-        wrap=_carried,
-        then=then,
-    )
+    try:
+        follower = turn.drive(
+            _record_stream(chunks, recorder, conversation_id, username, ticket, recorded),
+            wrap=_carried,
+            then=then,
+        )
+    except BaseException:
+        if allowance is not None:
+            routine_trading.stop_answering(conversation_id, allowance)
+        raise
     response = Response(follower, mimetype="text/event-stream")
     for header, value in SSE_HEADERS.items():
         response.headers[header] = value
@@ -5960,7 +6074,11 @@ def _resume_alone(
     unattended: _Unattended,
     calls: tuple[tuple[str, str], ...],
 ) -> bool:
-    """Resume a trading routine's run on the order calls it approved; False when it cannot."""
+    """Resume a trading routine's run on the order calls it approved; False when it cannot,
+    as when the routine was deleted, paused or stopped trading on its own since."""
+    allowance = unattended.allowance
+    if allowance is None:
+        return False
     confirm = recorder.confirm or {}
     body = {
         "run_id": str(confirm.get("run_id") or ""),
@@ -5973,13 +6091,15 @@ def _resume_alone(
     }
 
     def start(ticket: stream_registry.StreamTicket):
+        if not routine_trading.still_trades(allowance.routine_id, allowance.user_id):
+            return None
         api_key, error = _preconditions_for(username, api_model=False)
         if error:
             return error
         return _resume_paused_run(ticket, username, api_key, body, unattended=unattended)
 
     try:
-        answer = _with_stream_slot(start)
+        answer = _with_stream_slot(start, background=True)
     except Exception:
         logger.exception("Could not resume a routine's run in conversation %s", conversation_id)
         return False
@@ -6028,11 +6148,16 @@ def _drain_queue(conversation_id: int, username: str) -> bool:
     item = agent_db.take_queued(conversation_id)
     if item is None:
         return False
+    queued_on = item["options"].get("surface")
     body = {
         **item["options"],
         "message": item["content"],
         "conversation_id": conversation_id,
-        "surface": _surface_of_chat(conversation_id, username),
+        "surface": (
+            queued_on
+            if queued_on in tools_module.CHAT_SURFACES
+            else _surface_of_chat(conversation_id, username)
+        ),
     }
 
     def start(ticket: stream_registry.StreamTicket):
@@ -6065,12 +6190,12 @@ def _refused_turn(answer: Any) -> TurnStart:
 
 
 def _allowance_of(
-    options: Mapping[str, Any], origin: str | None
+    options: Mapping[str, Any], origin: str | None, user_id: str
 ) -> routine_trading.Allowance | None:
     routine_id = options.get(routine_trading.OPTION)
     if origin != routines.ORIGIN or type(routine_id) is not int:
         return None
-    return routine_trading.Allowance(routine_id)
+    return routine_trading.Allowance(routine_id, user_id)
 
 
 def _start_server_turn(
@@ -6079,10 +6204,16 @@ def _start_server_turn(
     message: str,
     options: Mapping[str, Any],
     origin: str | None,
+    switches_off: frozenset[str] = frozenset(),
 ) -> Any:
-    """Start a turn no request asked for: the streamed response, or the refusal."""
+    """Start a turn no request asked for: the streamed response, or the refusal.
+
+    A turn with an ``origin`` is the server's own, counted as background; one
+    without carries the trader's words from a chat app. ``switches_off`` names
+    the switches the starter knows keep an ability off.
+    """
     search_words = str(options.get("search_words") or "")
-    allowance = _allowance_of(options, origin)
+    allowance = _allowance_of(options, origin, user_id)
     also = report_delivery.also_send_of(options) if origin is not None else None
     body = {
         "message": message,
@@ -6090,6 +6221,7 @@ def _start_server_turn(
         "surface": "chat",
         "web_search": options.get("web_search", True) is not False,
         "trading_enabled": bool(options.get("trading_enabled", False)),
+        CHAT_APP_FIELD: options.get(CHAT_APP_FIELD) is True,
     }
 
     def start(ticket: stream_registry.StreamTicket):
@@ -6104,10 +6236,11 @@ def _start_server_turn(
             origin=origin,
             search_words=search_words,
             allowance=allowance,
+            switches_off=switches_off,
             also=also,
         )
 
-    return _with_stream_slot(start)
+    return _with_stream_slot(start, background=origin is not None)
 
 
 def start_unattended_turn(
@@ -6140,8 +6273,16 @@ def start_channel_turn(
     frames come back still followed, so a call that waits on the trader keeps
     the turn going until the app answers it or closes them.
     """
+    off = frozenset() if trading else frozenset({Switch.CHAT_APP_TRADING.value})
     return _followed(
-        _start_server_turn(user_id, conversation_id, message, {"trading_enabled": trading}, None)
+        _start_server_turn(
+            user_id,
+            conversation_id,
+            message,
+            {"trading_enabled": trading, CHAT_APP_FIELD: True},
+            None,
+            off,
+        )
     )
 
 
@@ -6160,6 +6301,7 @@ def start_channel_resume(
         "surface": "chat",
         "web_search": True,
         "trading_enabled": trading,
+        CHAT_APP_FIELD: True,
     }
 
     def start(ticket: stream_registry.StreamTicket):
@@ -6169,6 +6311,27 @@ def start_channel_resume(
         return _resume_paused_run(ticket, user_id, api_key, body)
 
     return _followed(_with_stream_slot(start))
+
+
+def background_engine(owner: run_queue.Owner) -> str | None:
+    """The engine kind a background turn of ``owner`` runs on; None for an API model.
+
+    Chosen as :func:`_turn_bot` chooses for the turn itself: the chat's own
+    model, else its bot's, else the default or the last pick. A model that
+    cannot be read answers None; the engine's own claim still holds an engine
+    turn to the background caps.
+    """
+    body: dict[str, Any] = (
+        {"bot_id": owner.bot_id}
+        if owner.conversation_id is None
+        else {"conversation_id": owner.conversation_id}
+    )
+    turn_bot, error = _turn_bot(owner.user_id, body, "chat")
+    if error is not None or turn_bot is None:
+        return None
+    row = engine_chat.engine_row(turn_bot.model_id)
+    named = engine_chat.parse_model_name(str(row.model_name or "")) if row is not None else None
+    return named.engine_kind if named is not None else None
 
 
 def _followed(answer: Any) -> FollowedTurn:
@@ -6270,7 +6433,7 @@ def _api_model_gate(surface: str, model_id: Any):
         return None
     if not _engine_chat_ready():
         return _not_configured()
-    if surface == "chat":
+    if surface in tools_module.CHAT_SURFACES:
         sentence = (
             "No model is picked yet. Make a model the default in Agent settings, and chats "
             "from your chat apps and routines run on it. Or pick an engine in the Agent "
@@ -6278,8 +6441,8 @@ def _api_model_gate(surface: str, model_id: Any):
         )
     else:
         sentence = (
-            "Engines answer only in the Agent chat. To ask here, add an API model and make it "
-            "the default."
+            "Engines answer in the Agent chat and the trading panel. To ask here, add an API "
+            "model and make it the default."
         )
     return _error(sentence, 409, {"kind": "config"})
 
@@ -6338,33 +6501,6 @@ def _reasoning_effort_of(body: dict) -> tuple[str | None, str | None]:
     if effort not in agent_db.REASONING_EFFORTS:
         return None, (f"reasoning_effort must be one of: {', '.join(agent_db.REASONING_EFFORTS)}")
     return effort, None
-
-
-def _runtime_lines(chart_context: Any) -> list[str]:
-    """Render a chart panel's context as prompt bullets.
-
-    Only scalars, only a handful, and each one short. The panel reads its
-    context fresh at send time and this is what reaches the model, so an
-    oversized payload here would be an operator-supplied prompt of unbounded
-    length.
-
-    Args:
-        chart_context: Whatever the client sent, which may be anything.
-
-    Returns:
-        At most ten ``key: value`` lines.
-    """
-    if not isinstance(chart_context, dict):
-        return []
-    lines: list[str] = []
-    for key in sorted(chart_context):
-        value = chart_context[key]
-        if not isinstance(value, str | int | float | bool):
-            continue
-        lines.append(f"{str(key)[:40]}: {str(value)[:120]}")
-        if len(lines) >= MAX_RUNTIME_LINES:
-            break
-    return lines
 
 
 def _model_id_of(agent: Any) -> str | None:
@@ -6472,6 +6608,10 @@ def _build_context(
     tool the model can still see is a tool it can still call, and an instruction
     not to would be a preference rather than a control.
 
+    A turn whose body sets :data:`CHAT_APP_FIELD` gets no data tool cards: its
+    answer goes to a chat app, which cannot show one, so the data tools neither
+    draw a card nor tell the model one is on screen.
+
     ``operator_message`` is the turn's own message from the person, and it is
     the surface's job to supply it. The web search taint boundary builds every
     outbound query from it and refuses outright when it is missing, so a route
@@ -6500,6 +6640,9 @@ def _build_context(
         extras["chart_context"] = chart_context
     if viz_sink is not None:
         extras[viz_sink_module.SINK_KEY] = viz_sink
+    extras[web_sources_module.KEY] = web_sources_module.WebPageLog()
+    if body.get(CHAT_APP_FIELD) is not True:
+        extras[snapshot_cards.KEY] = snapshot_cards.SnapshotCards()
     return ToolContext(
         api_key=api_key,
         conversation_id=conversation_id,
@@ -6509,7 +6652,23 @@ def _build_context(
         web_search_enabled=bool(web_search),
         analyzer_mode=_analyzer_mode(),
         extras=extras,
+        switches_off=(
+            frozenset({Switch.VOICE_TRADING.value})
+            if _voice_trading_off(body, surface)
+            else frozenset()
+        ),
     )
+
+
+def _voice_trading_off(body: dict, surface: str) -> bool:
+    """Whether a spoken run asked for orders and its own voice switch keeps them off."""
+    if surface != tools_module.SURFACE_VOICE or not body.get("trading_enabled"):
+        return False
+    try:
+        return not agent_settings.get_voice_config().get("voice_trading_enabled")
+    except Exception:
+        logger.exception("Could not read the voice trading switch to name it")
+        return False
 
 
 def _trading_capability(body: dict, surface: str) -> bool:
@@ -6660,6 +6819,8 @@ def _run_options_notice(
     *,
     paper: bool = False,
     search_words: str = "",
+    switches_off: frozenset[str] = frozenset(),
+    surface: str | None = None,
 ) -> list[dict[str, Any]] | None:
     """Store what a turn was built with, beside the message that opened it.
 
@@ -6690,6 +6851,10 @@ def _run_options_notice(
         files: Attachment metadata, if the turn carried any.
         paper: Whether this turn's orders go to the sandbox.
         search_words: The trader's words a server-opened turn searches with.
+        switches_off: The switches the turn's starter knew keep an ability off,
+            such as a chat app's, so a resumed run names the same ones.
+        surface: The surface the turn was asked on, which a run resumed from
+            the Inbox runs on again.
 
     Returns:
         The notices list, or None when the turn carried nothing worth
@@ -6708,6 +6873,10 @@ def _run_options_notice(
         entry["paper"] = True
     if search_words:
         entry["search_words"] = search_words
+    if switches_off:
+        entry["switches_off"] = sorted(switches_off)
+    if surface:
+        entry["surface"] = surface
 
     notices: list[dict[str, Any]] = [entry] if len(entry) > 1 else []
     if files:
@@ -6724,6 +6893,8 @@ class _RunOptions:
     web_search: bool = True
     paper: bool = False
     search_words: str = ""
+    switches_off: frozenset[str] = frozenset()
+    surface: str | None = None
 
 
 def _run_options_of(row: dict[str, Any]) -> _RunOptions:
@@ -6752,17 +6923,27 @@ def _run_options_of(row: dict[str, Any]) -> _RunOptions:
             effort = ""
         raw_lines = entry.get("runtime_lines")
         lines = (
-            [str(line)[:200] for line in raw_lines[:MAX_RUNTIME_LINES] if isinstance(line, str)]
+            [
+                str(line)[:200]
+                for line in raw_lines[: prompts.MAX_CHART_CONTEXT_LINES]
+                if isinstance(line, str)
+            ]
             if isinstance(raw_lines, list)
             else []
         )
         words = entry.get("search_words")
+        off = entry.get("switches_off")
+        asked_on = entry.get("surface")
         return _RunOptions(
             effort or None,
             tuple(lines),
             entry.get("web_search") is not False,
             entry.get("paper") is True,
             words[: routines.SEARCH_WORDS_CHARS] if isinstance(words, str) else "",
+            frozenset(value for value in off if isinstance(value, str) and value in _SWITCH_VALUES)
+            if isinstance(off, list)
+            else frozenset(),
+            asked_on if asked_on in agent_db.SURFACES else None,
         )
     return _RunOptions()
 
@@ -6890,6 +7071,7 @@ def _start_chat_turn(
     origin: str | None = None,
     search_words: str = "",
     allowance: routine_trading.Allowance | None = None,
+    switches_off: frozenset[str] = frozenset(),
     also: report_delivery.AlsoSend | None = None,
 ):
     """Start one turn from a ``/chat/stream`` body: its SSE response, or an error response.
@@ -6897,7 +7079,8 @@ def _start_chat_turn(
     ``origin`` marks a message the server wrote, such as a check-back's, and
     ``search_words`` are what the trader typed that such a turn searches with.
     ``allowance`` is a run of a routine that trades on its own; ``also``, a
-    check-back's turn whose answer also goes to other channels.
+    check-back's turn whose answer also goes to other channels. ``switches_off``
+    names the switches a server turn's starter knows keep an ability off.
     """
     message = str(body.get("message") or "").strip()
     if not message:
@@ -6946,6 +7129,7 @@ def _start_chat_turn(
                 turn_bot=turn_bot,
                 origin=origin,
                 allowance=allowance,
+                switches_off=switches_off,
                 also=also,
             ),
         )
@@ -6978,7 +7162,7 @@ def _start_chat_turn(
         agent_db.update_conversation(conversation_id, username, title=message[:80])
     history = compaction.History() if opened_here else _history_of(conversation_id, wait=True)
 
-    runtime_lines = _runtime_lines(body.get("chart_context"))
+    runtime_lines = prompts.chart_context_lines(body.get("chart_context"))
     viz_sink = viz_sink_module.new_sink()
     context = turn_bot.scoped(
         _build_context(
@@ -6993,7 +7177,7 @@ def _start_chat_turn(
         ),
         trades_alone=allowance is not None,
     )
-    context = replace(context, turn_origin=origin)
+    context = replace(context, turn_origin=origin, switches_off=context.switches_off | switches_off)
     quick = (
         None
         if turn_bot.setup
@@ -7051,6 +7235,8 @@ def _start_chat_turn(
                     agent_attachments.stored_metadata(files),
                     paper=context.paper,
                     search_words=search_words if origin is not None else "",
+                    switches_off=switches_off,
+                    surface=surface,
                 ),
             ),
         )
@@ -7065,6 +7251,8 @@ def _start_chat_turn(
     # are local counters, so the row it just created has to travel back in the
     # start frame. Without it an edit has nothing to name and fails silently.
     user_message_id = (stored_user or {}).get("id") or ""
+    if stored_user is not None and not opened_here:
+        _keep_own_model(turn_bot, conversation_id, username)
     if stored_user is not None and origin is None:
         inbox.trader_wrote(username, conversation_id)
 
@@ -7216,8 +7404,9 @@ def _then_notice(
 class _TurnBot:
     """The bot a chat turn runs as, and the model it runs on (None: the default).
 
-    ``own_model`` is the model a new chat keeps as its own: the one its first
-    request named, when that is not its bot's.
+    ``own_model`` is the model the chat keeps as its own: the one its first
+    request named, when that is not its bot's. A new chat opens with it, and a
+    stored chat keeps it once the turn is admitted (:func:`_keep_own_model`).
     """
 
     bot: bots.Bot
@@ -7227,6 +7416,9 @@ class _TurnBot:
     username: str | None = None
     #: The turn is the bot setting itself up (:mod:`services.agent.bot_setup`).
     setup: bool = False
+    #: A chat turn on the Agent page in a chat opened beside the chart, which has
+    #: no chart here.
+    chart_away: bool = False
 
     def scoped(self, context: ToolContext, *, trades_alone: bool) -> ToolContext:
         """``context`` narrowed to the bot, and marked when the bot is setting itself up.
@@ -7269,6 +7461,8 @@ class _TurnBot:
             found.append(check_backs.section(conversation_id, username))
         if bots.may_use(self.bot, watches.TOOLKIT):
             found.append(watches.section(conversation_id, username))
+        if self.chart_away:
+            found.append(prompts.CHART_AWAY_SECTION)
         found.append(reports.section(conversation_id, username))
         return tuple(section for section in found if section is not None)
 
@@ -7316,6 +7510,10 @@ def _last_pick(username: str, conversation: Mapping[str, Any] | None) -> int | N
     conversation keeps it, so a later pick of another engine does not move a
     conversation the first engine has already answered in. A default, an API
     model or an engine row, comes first.
+
+    Raises:
+        engine_chat.EngineRefusal: 409 for a conversation that runs on API models
+            or on another engine than the pick's.
     """
     if agent_db.get_default_model() is not None:
         return None
@@ -7334,12 +7532,12 @@ def _last_pick(username: str, conversation: Mapping[str, Any] | None) -> int | N
     try:
         refusal = engine_chat.move_refusal(conversation_id, picked)
     except engine_chat.EngineRefusal:
-        return None
+        raise
     except Exception:
         logger.exception("Could not read the engine of conversation %s", conversation_id)
         return None
     if refusal is not None:
-        return None
+        raise refusal
     agent_db.set_conversation_model(conversation_id, username, picked)
     return picked
 
@@ -7348,9 +7546,12 @@ def _turn_bot(username: str, body: dict, surface: str):
     """``(turn_bot, error_response)``: whose turn this is and which model it runs on.
 
     A ``model_id`` in the request wins, then the conversation's own model, then
-    its bot's, then :func:`_last_pick`. A new conversation names its bot with ``bot_id``; only the chat
-    surface opens one under a bot. A turn on another surface in a bot's chat,
-    such as a spoken question, still runs as that bot and within its limits.
+    its bot's, then :func:`_last_pick`. The model a chat's first turn names
+    becomes its own. A new conversation names its bot with
+    ``bot_id``; only the chat surface opens one under a bot. The chart surface
+    is the built-in bot's: it opens and continues only that bot's chats, and
+    resolves its model as a chat turn does. A turn on the voice surface in a
+    bot's chat still runs as that bot and within its limits.
     """
     conversation = None
     raw_id = body.get("conversation_id")
@@ -7372,26 +7573,72 @@ def _turn_bot(username: str, body: dict, surface: str):
         if error:
             return None, error
         bot = named
+    if surface == tools_module.SURFACE_CHART and bot.id is not None:
+        return None, _error(TRADING_PANEL_BOT, 400)
+    if (
+        surface == tools_module.SURFACE_CHART
+        and conversation is not None
+        and conversation.get("opened_on") != agent_db.OPENED_ON_TRADING
+    ):
+        return None, _error(NOT_A_PANEL_CHAT, 400)
     if bot.archived:
         return None, _archived(bot)
-    if surface != "chat":
+    if surface not in tools_module.CHAT_SURFACES:
         return _TurnBot(bot, body.get("model_id")), None
     setup, error = _setup_of(bot, conversation, asked_setup)
     if error:
         return None, error
+    away = (
+        surface == "chat"
+        and conversation is not None
+        and conversation.get("opened_on") == agent_db.OPENED_ON_TRADING
+    )
     asked = body.get("model_id")
     if asked in (None, ""):
         model = bots.model_for(bot, conversation)
         if model is not None:
-            return _TurnBot(bot, model, username=username, setup=setup), None
-        picked = _last_pick(username, conversation)
+            return _TurnBot(bot, model, username=username, setup=setup, chart_away=away), None
+        try:
+            picked = _last_pick(username, conversation)
+        except engine_chat.EngineRefusal as exc:
+            return None, _engine_refusal(exc)
         own = picked if conversation is None else None
-        return _TurnBot(bot, picked, own, username=username, setup=setup), None
-    own = _whole(asked) if conversation is None else None
+        return (
+            _TurnBot(bot, picked, own, username=username, setup=setup, chart_away=away),
+            None,
+        )
+    own = _whole(asked) if conversation is None or _first_turn(conversation) else None
     if own is not None:
         _remember_pick(own)
     own_model = own if own != bot.model_id else None
-    return _TurnBot(bot, asked, own_model, username=username, setup=setup), None
+    return (
+        _TurnBot(bot, asked, own_model, username=username, setup=setup, chart_away=away),
+        None,
+    )
+
+
+def _first_turn(conversation: Mapping[str, Any]) -> bool:
+    """Whether a stored chat with no model of its own has had no turn, so the model its
+    next request names becomes its own, as a new chat's first request does."""
+    if conversation.get("model_id") is not None:
+        return False
+    conversation_id = int(conversation["id"])
+    try:
+        return not agent_engines_db.has_turns(conversation_id)
+    except Exception:
+        logger.exception("Could not read the turns of conversation %s", conversation_id)
+        return False
+
+
+def _keep_own_model(turn_bot: _TurnBot, conversation_id: int, username: str) -> None:
+    """Keep the model an admitted first turn of a stored chat named as the chat's own.
+
+    Only once admitted: a refused turn, an engine failing its safety Test, for
+    one, leaves the chat on no model, so a later turn naming none does not
+    fail on it again.
+    """
+    if turn_bot.own_model is not None:
+        agent_db.set_conversation_model(conversation_id, username, turn_bot.own_model)
 
 
 def _setup_of(bot: bots.Bot, conversation: dict | None, asked: bool):
@@ -7466,6 +7713,7 @@ class _EngineAsk:
     turn_bot: _TurnBot
     origin: str | None = None
     allowance: routine_trading.Allowance | None = None
+    switches_off: frozenset[str] = frozenset()
     also: report_delivery.AlsoSend | None = None
 
 
@@ -7619,7 +7867,9 @@ def _backup_run(
         ),
         trades_alone=ask.allowance is not None,
     )
-    context = replace(context, turn_origin=ask.origin)
+    context = replace(
+        context, turn_origin=ask.origin, switches_off=context.switches_off | ask.switches_off
+    )
     history = backup_model.history_section(conversation_id, before=before)
     session_id = f"backup-{uuid.uuid4().hex}"
     agent = builder.build_agent(
@@ -7636,6 +7886,7 @@ def _backup_run(
     model_input = prompts.with_turn_context(
         agent_attachments.with_text_files(ask.message, ask.files),
         now=datetime.now(builder.IST),
+        extra_lines=prompts.chart_context_lines(body.get("chart_context")),
     )
 
     def stream(user_message_id: int | str) -> Iterator[str]:
@@ -7676,7 +7927,7 @@ def _signed_out_backup(
     opened_here = conversation is None
     if conversation is None:
         conversation, _opened, error = _open_conversation(
-            username, None, ask.message, "chat", ask.turn_bot
+            username, None, ask.message, ask.surface, ask.turn_bot
         )
         if error:
             return error
@@ -7699,7 +7950,12 @@ def _signed_out_backup(
                 ask.message,
                 origin=ask.origin,
                 notices=_run_options_notice(
-                    ask.effort, [], ask.web_search, agent_attachments.stored_metadata(ask.files)
+                    ask.effort,
+                    [],
+                    ask.web_search,
+                    agent_attachments.stored_metadata(ask.files),
+                    switches_off=ask.switches_off,
+                    surface=ask.surface,
                 ),
             ),
         )
@@ -7740,6 +7996,15 @@ def _signed_out_backup(
     )
 
 
+def _other_turn_runs(conversation_id: int, username: str) -> bool:
+    """Whether a turn no engine runs, an API model's answer, still runs in the chat.
+
+    The chat's own engine turn is the claim's to wait for or refuse, so a
+    message sent as that turn ends still waits for it.
+    """
+    return live_turns.busy(conversation_id, username) and not engine_run.holds(conversation_id)
+
+
 def _engine_chat_turn(
     ticket: stream_registry.StreamTicket,
     username: str,
@@ -7748,13 +8013,14 @@ def _engine_chat_turn(
     row: agent_db.AgProviderModel,
     ask: _EngineAsk,
 ):
-    """A chat turn on an engine row: every refusal, the bridge, the claim, then the stream.
+    """A chat or chart turn on an engine row: every refusal, the bridge, the claim, then
+    the stream.
 
-    Refused before the response opens: another surface (400 ``input``), an
+    Refused before the response opens: the voice surface (400 ``input``), an
     engine that is off, untested, changed since its safety
     Test, missing, outdated or signed out (400 ``config``), a conversation
-    that runs on something else (409), a turn already running in it (409) and
-    full engine slots (429). The turn's bridge is opened here with the chat's
+    that runs on something else (409), a turn already running in it, an API
+    model's answer among them (409), and full engine slots (429). The turn's bridge is opened here with the chat's
     read tools, and the run closes it when the turn ends. The question is
     stored once the claim holds, which waits for the previous turn's answer to
     be stored, so the transcript stays in order.
@@ -7763,7 +8029,7 @@ def _engine_chat_turn(
     raw_id = body.get("conversation_id")
     if raw_id not in (None, ""):
         conversation, _opened, error = _open_conversation(
-            username, raw_id, ask.message, "chat", ask.turn_bot
+            username, raw_id, ask.message, ask.surface, ask.turn_bot
         )
         if error:
             return error
@@ -7785,11 +8051,13 @@ def _engine_chat_turn(
     except Exception:
         logger.exception("Could not check the engine turn for model %s", row.id)
         return _error("Could not start the engine", 500)
+    if conversation is not None and _other_turn_runs(conversation.id, username):
+        return _error(engine_run.BUSY, 409, {"kind": engine_chat.ERROR_KIND_BUSY})
 
     opened_here = conversation is None
     if conversation is None:
         conversation, _opened, error = _open_conversation(
-            username, None, ask.message, "chat", ask.turn_bot
+            username, None, ask.message, ask.surface, ask.turn_bot
         )
         if error:
             return error
@@ -7803,13 +8071,15 @@ def _engine_chat_turn(
             api_key,
             body,
             conversation_id,
-            "chat",
+            ask.surface,
             _operator_words(ask.message, ask.origin, conversation_id),
             web_search=ask.web_search,
         ),
         trades_alone=ask.allowance is not None,
     )
-    context = replace(context, turn_origin=ask.origin)
+    context = replace(
+        context, turn_origin=ask.origin, switches_off=context.switches_off | ask.switches_off
+    )
     quick = (
         None
         if ask.turn_bot.setup
@@ -7844,6 +8114,8 @@ def _engine_chat_turn(
             tools=tools,
             model=quick.model if quick is not None else None,
             files=ask.files,
+            context_lines=prompts.chart_context_lines(body.get("chart_context")),
+            background=ask.origin is not None,
         )
     except engine_chat.EngineRefusal as exc:
         _discard_empty_conversation(opened_here, conversation_id, username)
@@ -7860,13 +8132,20 @@ def _engine_chat_turn(
             ask.message,
             origin=ask.origin,
             notices=_run_options_notice(
-                ask.effort, [], True, agent_attachments.stored_metadata(ask.files)
+                ask.effort,
+                [],
+                True,
+                agent_attachments.stored_metadata(ask.files),
+                switches_off=ask.switches_off,
+                surface=ask.surface,
             ),
         )
         if stored_user is None:
             run.abandon()
             _discard_empty_conversation(opened_here, conversation_id, username)
             return _error("OpenAlgo could not save your message. Try again.", 500)
+        if not opened_here:
+            _keep_own_model(ask.turn_bot, conversation_id, username)
         if ask.origin is None:
             inbox.trader_wrote(username, conversation_id)
         user_message_id = stored_user.get("id") or ""
@@ -8034,7 +8313,10 @@ def _resume_paused_run(
         trades_alone=unattended is not None and unattended.allowance is not None,
     )
     context = replace(
-        context, paper=context.paper or stored.paper, turn_origin=last_user.get("origin")
+        context,
+        paper=context.paper or stored.paper,
+        turn_origin=last_user.get("origin"),
+        switches_off=context.switches_off | stored.switches_off,
     )
     try:
         agent = builder.build_agent(

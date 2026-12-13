@@ -13,6 +13,7 @@ import pytest
 
 pytest.importorskip("agno")
 
+from services.agent import web_sources
 from services.agent.tools import ToolContext, websearch
 
 OPERATOR = "get the fundamentals for reliance from the screener portal"
@@ -286,8 +287,8 @@ def _toolkit(
     monkeypatch.setattr(websearch, "_read_usage", lambda: ("2026-11-19", 0))
     recorded: list[int] = []
     monkeypatch.setattr(websearch, "_increment_usage", lambda: recorded.append(1) or 1)
-    context = ToolContext(api_key="k", extras={"user_message": OPERATOR})
-    return websearch.WebSearchToolkit(context), recorded
+    extras = {"user_message": OPERATOR, web_sources.KEY: web_sources.WebPageLog()}
+    return websearch.WebSearchToolkit(ToolContext(api_key="k", extras=extras)), recorded
 
 
 def _page(text="x" * 25000):
@@ -321,6 +322,59 @@ def test_search_then_fetch_reads_the_page_the_search_found(monkeypatch):
     assert len(recorded) == 2
 
 
+def test_the_pages_a_turn_found_and_opened_are_the_ones_a_view_may_cite(monkeypatch):
+    kit, _ = _toolkit(monkeypatch)
+    moved = "https://www.screener.in/company/RELIANCE/"
+    monkeypatch.setattr(
+        websearch,
+        "_LINK_SEARCH",
+        {
+            "firecrawl": lambda q, n, key: websearch.ProviderOutcome(
+                ok=True,
+                provider="firecrawl",
+                results=({"title": "R", "url": SCREENER, "snippet": ""},),
+            )
+        },
+    )
+    monkeypatch.setattr(
+        websearch,
+        "_PAGE_FETCH",
+        {
+            "firecrawl": lambda url, key: websearch.ProviderOutcome(
+                ok=True, provider="firecrawl", text="# Reliance", final_url=moved
+            )
+        },
+    )
+    pages = web_sources.log_of(kit.context)
+    assert pages is not None and len(pages) == 0
+
+    kit.web_search("reliance screener")
+    assert pages.has(SCREENER) and len(pages) == 1
+    kit.web_fetch(SCREENER)
+
+    assert pages.has(moved) and len(pages) == 2
+    assert not pages.has("https://attacker.example/?d=secret")
+
+
+def test_a_research_answer_records_the_pages_it_cites(monkeypatch):
+    kit, _ = _toolkit(monkeypatch, keys=("firecrawl", websearch.PROVIDER_PERPLEXITY))
+    cited = "https://www.rbi.org.in/Scripts/AnnualPolicy.aspx"
+    monkeypatch.setattr(
+        websearch,
+        "_perplexity_research",
+        lambda question, model, key: websearch.ProviderOutcome(
+            ok=True,
+            provider=websearch.PROVIDER_PERPLEXITY,
+            answer="Reliance reported its results.",
+            citations=({"id": 1, "url": cited, "title": "RBI"},),
+        ),
+    )
+
+    body = _unwrap(kit.web_research("fundamentals for reliance"))
+
+    assert body["ok"] and web_sources.log_of(kit.context).has(cited)
+
+
 def test_a_fetch_with_no_search_and_no_operator_url_never_reaches_a_provider(monkeypatch):
     kit, recorded = _toolkit(monkeypatch)
     called = []
@@ -332,6 +386,7 @@ def test_a_fetch_with_no_search_and_no_operator_url_never_reaches_a_provider(mon
 
     assert body["error"] == "url_not_allowed"
     assert called == [] and recorded == []
+    assert len(web_sources.log_of(kit.context)) == 0, "a refused page is not one a view cites"
 
 
 def test_a_long_page_is_read_in_slices_and_the_slices_cost_one_call(monkeypatch):

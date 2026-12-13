@@ -6,7 +6,7 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
-## [2.0.4.3] - not yet released
+## [Unreleased]
 
 ### Agent: skills, automations, alerts and chat links switch on and off per bot, and skills start off
 
@@ -52,7 +52,517 @@ fix, live in [docs/releases](releases/).
   one line saying the app is off for that bot and the request waits in
   OpenAlgo, with a link to it.
 
-## [Unreleased]
+## [2.0.4.2] - 2026-12-13
+
+### Agent Routines, Inbox and Live Views Release
+
+78 commits since 2.0.4.1, excluding automated frontend build commits and
+including this release. Full notes:
+[version-2.0.4.2-released.md](releases/version-2.0.4.2-released.md).
+Run `cd upgrade && uv run migrate_all.py`: it runs three new migrations, for
+the Inbox and routine reports, the 15:45 F&O close and the trading panel's
+chats. No Python dependency changed. Remote MCP servers, Fyers Prime accounts
+and scripts that switch analyzer mode on a Semi-Auto account have something to
+do (Action needed below).
+
+### Highlights
+
+- The Inbox holds only what needs you, and what a routine, a watch or a
+  check-back found is reported into the bot's chat and to the chat apps you
+  choose (#2748).
+- Routines, check-backs and watches take turns in a bounded queue and never
+  crowd out your chats (#2749).
+- Cards the bot draws read OpenAlgo's own data, redraw from their pickers and
+  tick live (#2746).
+- No dead ends: engines load the F&O tools up front, a tool's first call is
+  not a failure, and an ability that is off names the switch that turns it on
+  (#2754).
+- The agent panel on /trading runs the built-in bot on its default model,
+  Claude Code and Codex included, with every agent feature (#2750).
+- Claude Code and Codex draw charts, stream quotes, build cards, set up
+  routines and save strategies; an engine can be the default model and is
+  safety-tested again by itself after an update (#2743, #2737, #2738).
+- Routines on a schedule to the minute, a webhook or an order event, as Code,
+  AI, or Check then AI, on one Automations page; a scheduled routine can trade
+  on its own once you allow it (#2671, #2681, #2692, #2726, #2732, #2736).
+- Price and order watches and check-backs (#2670, #2674, #2675).
+- Talk to your bots from Telegram and WhatsApp (#2678, #2680).
+- Connector pages with a permission for each tool, OAuth and Auto-connect
+  sign-in, and images and videos from connectors in the chat (#2691, #2698,
+  #2709, #2718).
+- Remote MCP asks you to approve new connectors and keeps order placement off
+  until you turn it on (#2734).
+- NFO and BFO close at 15:45, and an index contract at 15:30 on its expiry day
+  (#2727).
+- An order is never sent when the Semi-Auto mode cannot be read (#2702).
+- Broker fixes for Fyers, Zerodha and Select Broker.
+- Options analytics: GEX for NIFTY and SENSEX no longer reads 75 and 20
+  times too large, MCX options use their own month's future and count open
+  interest in lots, and the chain, smile, surface and IV chart price off a
+  checked forward (#2765, #2766, #2767, #2768, #2769, #2770, #2772, #2773,
+  #2774, #2775).
+- Agent fixes: Claude Code's tool steps, the charts the bot draws, and
+  report chats on Claude Code and Codex (#2762, #2763, #2764).
+
+### Action needed
+
+- **Remote MCP reachable from the internet:** a `.env` copied from an earlier
+  `.sample.env` keeps approval of new connectors off and order placement on,
+  and the startup log warns about both. Turn approval on under Admin > Remote
+  MCP.
+- **Remote MCP placing orders:** a `.env` without `MCP_OAUTH_REQUIRE_APPROVAL`
+  and `MCP_OAUTH_WRITE_SCOPE_ENABLED` now gets approval on and order placement
+  off. To let Claude or ChatGPT place orders, turn on **Allow order placement**
+  under Admin > Remote MCP and restart OpenAlgo.
+- **Fyers on Prime:** choose Prime under Broker Configuration. Until then
+  OpenAlgo paces requests for the Standard plan and streams at most 100
+  symbols.
+- **Scripts on a Semi-Auto account:** switching analyzer mode through the API
+  answers 403. Switch it from the top bar.
+### Broker fixes
+
+- Fyers: Broker Configuration offers the Standard or Prime API plan, saved
+  without ending the session. Market data, transactions and account calls are
+  each paced within the plan's per-second and per-minute limits, so a burst of
+  quotes no longer queues an order behind it. Streaming is capped at the
+  plan's symbols (100 on Standard, 5,000 on Prime), and symbols over the cap
+  are refused with a message naming the plan, the total and the count in use.
+  Large subscriptions go out in frames of at most 100 topics. A MARKET GTT leg
+  is sent as a Market order on every exchange but BFO, and the GTT book
+  reports each leg's price type (#2735).
+- Zerodha: a modify to MARKET or SL-M sends market protection, so Kite no
+  longer refuses it (#2664, #2706).
+- Select Broker: a broker session that has ended offers Login again (#2564,
+  #2682).
+
+### Security
+
+- Remote MCP: approval of new connectors is on and order placement is off by
+  default (#2734); the 2FA code on the consent screen no longer sends Deny
+  (#2712).
+- Semi-Auto mode refuses an order whose mode cannot be read, and the API can
+  no longer switch analyzer mode on a Semi-Auto account (#2520, #2702).
+- The API Key page's Regenerate and order mode change only the signed-in
+  account (#2699).
+- Connectors never reach a cloud metadata address, and the chat shows only
+  media a connector answered with, never a link the model wrote (#2698,
+  #2709, #2733).
+- A routine's webhook address stays out of the app's and nginx's logs (#2681).
+
+### Development
+
+- Math eval suites check every financial formula against an independent
+  reference, `uv run python -m evals --area math` (#2719).
+- A platform evals framework, `uv run python -m evals`, with areas,
+  thresholds, baselines and a scorecard (#2696).
+- `DESIGN.md`, the design standard, with `docs/design/current-design.md` and
+  `docs/design/ui-audit.md` (#2697).
+- The connector guide for MCP vendors matches the connector pages and per-tool
+  permissions (#2716).
+- CI: slow test jobs in parallel parts (#2739); Docker builds beside the
+  tests, and a job GitHub found no runner for is run again (#2742); security
+  scans weekly, with npm audit (#2745); 28 agent and alert test files that no
+  job listed now run (#2665); gthread gate follow-ups (#2752); lint again
+  before every push (#2661).
+
+### Dependencies
+
+- No Python dependency changed; the SDK pin stays at 2.4.1. Frontend:
+  `@openuidev/react-lang` 0.2.15 to 1.3.0, new
+  `@openuidev/intelligent-ui-library` 0.0.6 and `@openuidev/react-components`
+  0.0.6, and `@openuidev/react-ui` and `@openuidev/react-headless` removed.
+  OpenUI's install telemetry is off (`OPENUI_TELEMETRY_DISABLED=1`) in the
+  Dockerfile and the update scripts.
+
+### Contributors
+
+- **@marketcalls**: the Inbox and routine reports, the background run queue,
+  cards on real data, no dead ends, the /trading panel as the default agent,
+  routines, automations, watches and check-backs, Telegram and WhatsApp, bots,
+  connectors, Remote MCP's safe defaults, the 15:45 F&O close, the Semi-Auto
+  and API Key fixes, the options analytics fixes, the evals framework and math
+  evals, CI and the release.
+- **@Kalaiviswa**: Fyers API plans and streaming caps (#2735), Zerodha market
+  protection on a modify (#2664, #2706), and Login again for a broker session
+  that has ended (#2564, #2682).
+
+### Agent: a routine's report never locks a chat out of Claude Code or Codex
+
+- **Reports are not turns.** A chat that holds only routine reports, such as
+  a bot's own chat or a routine's results chat, takes any model, and so does a
+  Code routine's run chat. With Claude Code or Codex and no default model, it
+  answers on the model you picked last, and the model picker offers the
+  engines there and names that model.
+- **Every model reads the reports.** Claude Code and Codex read the newest
+  reports in the chat as information from the run, as an API model does,
+  including a report written after their last answer.
+- **The refusal says why.** When a chat cannot take the model you picked, the
+  message names what the chat runs on and offers a new chat, instead of saying
+  that no model is picked.
+
+### Option Greeks: an IV above 500 percent is solved, not stopped at 500
+
+- **IV no longer stops at 500 percent.** The IV solver searched volatility
+  only up to 500 percent, and for any price above what 500 percent gives it
+  answered exactly 500 and priced every Greek there. A NIFTY 26400 call two
+  days out, priced at 600 percent, read IV 500.00 and delta 0.4711 where the
+  true delta is 0.5030. The option chain API and page, the Greeks API and the
+  multi-leg route (and through them GEX, IV Smile and Vol Surface), the IV
+  chart and Gamma Density all did this. Now the IV is solved however high it
+  is, and the Greeks are priced at it.
+- **With under a day to expiry, an IV above 500 percent is not reported.**
+  It prices a move inside hours or seconds that no listed underlying is
+  priced for, so the price behind it is a last trade from earlier. One second
+  before the cut-off, a NIFTY 24000 call that last traded at 140 with the
+  forward at 24100 would read 4,699 percent, delta 0.69 and theta -3.07
+  million a day. The leg now shows no IV, and the Greeks of a leg worth its
+  intrinsic value: delta 1 (call) or -1 (put) in the money and 0 out of it,
+  gamma, theta, vega and rho 0. So a deep in-the-money leg keeps its full
+  delta in a position: a 23000 call at 1002 with the forward at 24000, five
+  minutes out, needs 618 percent and reads delta 1, and the Strategy
+  Builder's position delta counts it. The Greeks API and the multi-leg route
+  answer `implied_volatility` null with a `note` saying why; an option chain
+  leg carries a `greeks_note` too, and the page shows a dash for the IV; the
+  IV chart draws no IV for that candle; Gamma Density counts no gamma for
+  that leg. With a day or more left the IV is reported however high it is.
+- **A price no volatility can give has no IV.** A call priced at or above its
+  forward, or a put at or above its strike, answered an HTTP 500 above the
+  bound and an IV of thousands of percent exactly at it, while the option
+  chain answered IV 0. Every path now answers it the same way: IV null, the
+  Greeks of a leg worth its intrinsic value, and a note.
+- **Known limits.** A stale price that needs a little under 500 percent still
+  reads as real: a NIFTY ATM call 10 minutes out at a stale 200 reads 479
+  percent and a theta of -14,400 a day. No IV line separates such a price
+  from a real one; only the quote's age can. A rare real ATM IV above 500
+  percent inside the last day, on a gap day in NATURALGAS for one, now reads
+  no IV with its intrinsic Greeks. The option chain API and the Greeks API
+  solve from the last traded price, not the mid.
+
+### Option Greeks: an expired leg in a basket has no time value, and MCX legs read the calendar once
+
+- **An expired leg no longer shows its last price as time value.** In the
+  multi-leg route (`/api/v1/multioptiongreeks`), a leg whose expiry session
+  had closed answered `implied_volatility` 0 and a `time_value` of its last
+  price less its intrinsic value: a stale 12.50 on an out-of-the-money call
+  read 12.50 of time value, where the same leg between the cut-off and the
+  close read none. It now answers `time_value` 0 and `implied_volatility`
+  null, as a settled leg does, and stays a success so the basket does not
+  fail. Its Greeks stay 0: the option no longer exists.
+- **MCX legs read the market calendar once per day, not once a leg.** The
+  MCX and NCO expiry cut-off is the close of that day's session in the market
+  calendar, read on every option symbol parsed: two or three database queries
+  a leg, 81 for a 40-leg MCX chain. The session window is now cached per date
+  and exchange for a minute, and an admin's edit of the market timings or
+  holidays clears it at once. A failed read is not cached, including a failed
+  read of a special session or of the timings: those readers answer "no
+  special session" and the default hours to their other callers, which would
+  have kept a Sunday Muhurat closed, or an edited MCX close at 23:55, for the
+  minute.
+
+### MCX: open interest is counted in lots, at each contract's own price units
+
+- **What was wrong.** NSE and BSE publish option open interest in units and
+  MCX publishes it in lots (the MCX bhavcopy column is "OI (Lots)"), and
+  brokers pass the figure on as it comes. The options tools read every
+  figure as units:
+  - The OI charts and top strikes of the OI Tracker, OI Range and GEX
+    Dashboard divided MCX open interest by the lot size, so 391 GOLDM lots,
+    whose lot size is 100 (grams), read 4.
+  - Strike Profile GEX and DEX, Gamma Density and the Max Pain totals valued
+    each MCX lot as one unit of the price: CRUDEOIL figures read 100 times too
+    small, GOLDM 10 times, GOLD 100 times and ZINC 5,000 times. This is why
+    Strike Profile read a Net GEX of 0.0 Cr on CRUDEOIL, CRUDEOILM,
+    NATGASMINI and NATURALGAS (#2561).
+  - The GEX Dashboard multiplied MCX lots by the lot size. That is right where
+    a contract is quoted in the unit it trades in (CRUDEOIL, SILVER,
+    NATURALGAS) and wrong where it is not: GOLDM read 10 times too large, GOLD
+    100 times and ZINC 1,000 times too small.
+- **Now** an MCX lot counts the units its price is quoted in, from the
+  exchange's contract specification: a GOLDM lot is 100 g quoted per 10 g, so
+  10; GOLD is 1 kg per 10 g, 100; ZINC is 5 MT per kg, 5,000; CRUDEOIL is 100
+  barrels per barrel, 100. Strike Profile, Gamma Density, Max Pain and GEX
+  use it, and the OI charts show MCX open interest in the lots it is published
+  in. NFO and BFO are unchanged.
+- **CDS, BCD, NCDEX and CRYPTO are unchanged in every tool.** What their open
+  interest counts has not been established, so each tool reads it as it did:
+  the OI Tracker, OI Range and GEX Dashboard charts divide it by the lot size,
+  Strike Profile, Gamma Density and the Max Pain totals use the figure as
+  published, and GEX multiplies it by the lot size. Those readings disagree
+  with one another, and stay as they are until the unit is known.
+- **One table.** The specification is `utils/mcx_contracts.py`, an exchange
+  fact rather than a broker one. The Zerodha and Rupeezy adapters, which each
+  kept a copy for valuing trades, now read it. An MCX product missing from it
+  is counted by its lot size, as the GEX Dashboard did, and the server log
+  names the product. So is MCXBULLDEX, whose contract size changed in
+  November 2026, in a chain that gives no expiry to say which size applies;
+  the log says that.
+- **API:** the OI Tracker and GEX replies carry `oi_unit`, what their open
+  interest figures count: `units` on NFO and BFO, `lots` on MCX, and `null`
+  on CDS, BCD, NCDEX and CRYPTO. The figures themselves are unchanged.
+- **Not changed:** the open interest, PCR and max pain strike the pages show.
+- **Not checked:** what CDS, BCD, NCDEX and CRYPTO open interest counts, and
+  whether every broker passes MCX open interest in lots: none of the 39
+  adapters converts it, and only Zerodha's figure has been seen.
+
+### Option Greeks: the last hour before expiry, and what a leg is after its cut-off
+
+- **IV and Greeks no longer read low near the cut-off.** On an expiry day the
+  server never priced an option with less than 0.0001 years, which is 52.56
+  minutes. Inside the last 52 minutes it kept using that figure, so a 15
+  percent option ten minutes from the cut-off read 6.54, and the option chain
+  page, which already used the real time, disagreed with it. The Greeks API,
+  the Greeks in the option chain API, the IV chart, GEX, IV Smile, Vol
+  Surface, Gamma Density and Strike Profile now use the time left. MCX, CDS
+  and crypto options are priced the same way, each to its own cut-off.
+- **After the cut-off a leg says what it has become.** From 15:30 on expiry
+  day `/api/v1/optiongreeks` used to refuse with "Option has expired",
+  `/api/v1/multioptiongreeks` returned an IV of 0 and every Greek 0, and the
+  option chain sent no Greeks. From the cut-off to the close of that day's
+  session all three now give one answer: `intrinsic_value`, `time_value` 0,
+  `implied_volatility` null (no time value is left to solve it from), zero
+  gamma, theta, vega and rho, and a delta that depends on how the contract is
+  settled. A stock option on NFO or BFO is settled by delivery of the shares,
+  so an in-the-money leg reads 1 (call) or -1 (put) and an out-of-the-money
+  leg 0. That is the position a trader is deciding to close or take delivery
+  of between 15:30 and 15:45, and it used to read 0. An index, currency or
+  crypto option is a fixed amount of cash by then, so its delta is 0 whatever
+  its moneyness. The option chain page and the Strategy Builder show the same
+  numbers, because after the cut-off they show what the server sent.
+- **Once that session has closed the contract has expired**, and the three
+  routes answer as they did before: the single-leg route refuses with "Option
+  has expired", the multi-leg route returns the leg with an IV of 0 and every
+  Greek 0, and the option chain sends no Greeks.
+- **Which price decides in or out of the money.** The server does not have the
+  exchange's settlement price, so a leg is judged against the underlying price
+  the answer used (`spot_price`, or `forward_price` in the option chain). A
+  strike that lies between that price and the settlement price can land on the
+  wrong side. The `note` in the response says so: for a strike close to
+  `spot_price`, check the exchange's settlement price.
+- **If your code reads these routes between the cut-off and the close of that
+  day's session** (15:30 to 15:45 on NFO and BFO, 12:30 to 17:00 on CDS, 17:30
+  to midnight on CRYPTO), the single-leg route now answers 200 where it
+  answered 400, `implied_volatility` is null where the multi-leg route sent
+  0, and option chain legs carry `delta`, `gamma`, `theta` and `vega` where
+  they carried none.
+- **The agent's Greeks view** now says that implied volatility can be missing
+  after the cut-off, so a view the agent draws leaves that cell empty instead
+  of being told to expect a number.
+- **The cut-off stays 15:30 for NFO and BFO, index and stock.** From 7
+  December 2026 a stock option trades to 15:45 on its expiry day, but SEBI
+  circular HO/47/11/11(3)2025-MRD-POD2/I/23843/2026 (para 4.9.1) settles
+  expiring stock and index contracts alike on the VWAP of the last 30 minutes
+  of continuous cash trading, which ends at 15:30. After that the exercise is
+  decided and the option has no time value. A 15:45 cut-off would read every
+  stock IV low on expiry day, by 18 percent at 15:00 and 37 percent at 15:20.
+  A test now holds the cut-off at 15:30 on the server and in the browser.
+- **MCX options are priced to the close of their session, not to 23:30.** An
+  MCX option is settled on the daily settlement price of its underlying
+  future on the option's expiry day, and MCX trades to 23:55 while the US is
+  on standard time. With a fixed 23:30 a contract was refused as expired with
+  25 minutes of trading left, and its IV was wrong through the evening before
+  that. The cut-off is now the close of that day's MCX session in the market
+  calendar, and NCO options follow their own session the same way. The
+  calendar holds one MCX close for the whole year, 23:55, while MCX closes at
+  23:30 when the US is on daylight saving time: from mid March to early
+  November set the MCX close to 23:30 under Admin, Market Timings. Left at
+  23:55 in those months, implied volatility on expiry day reads low, by 1.4
+  percent at 09:00, 11.5 percent at 22:00 and 47 percent at 23:20, and 23:30
+  to 23:55 is priced as if the market were open.
+- **Crypto options run to their own settlement time.** They were cut off at
+  15:30 IST like an NSE contract, so for the last two hours of every expiry
+  day a live BTC or ETH option was refused as expired. Delta Exchange India
+  settles them at 17:30 IST, and XAUT options at 21:30 IST, and the Greeks
+  API, the option chain and Gamma Density now use those times.
+
+### Option chain, OI Tracker, OI Range, Max Pain and GEX Dashboard: no call open interest reads as a dash, not a PCR of 0
+
+- **A put-call ratio of 0 was shown where there is no ratio.** PCR is put open
+  interest over call open interest. With no call open interest the division
+  has no answer, but the pages showed 0.00, which reads as a book of calls
+  with not one put. The ratio is now `null` in the response and a dash on the
+  page. The volume ratio does the same when there is no call volume. The
+  option chain page's PCR card and OI Range, which work the ratio out in the
+  browser, follow the same rule.
+- **The /trading option chain panel** used its own ratio and showed a dash
+  for any 0, so calls with no puts read the same as no call open interest. It
+  now reads 0.00 for calls with no puts and a dash only with no call open
+  interest.
+- **Unchanged:** any expiry with call open interest reads as before, and calls
+  with no puts still read 0.00, which is what that book is. The agent's gamma
+  exposure chart already said "PCR unknown" for a missing ratio and now says
+  it here too.
+
+### Evals: every financial formula checked against an independent reference
+
+A developer can now check OpenAlgo's numbers against references that do not
+come from OpenAlgo's own code. It is for people working on OpenAlgo; nothing
+changes in the app.
+
+- **What is checked**: order prices (tick rounding, the protected market
+  price) and whole lots in every split path, P&L on the same fills across the
+  strategy book, the sandbox, the P&L tracker and the positions page, sandbox
+  charges and margin, Greeks and IV on the server and in the browser, the
+  option analytics, the Strategy Builder templates, indicators, portfolio and
+  SIP figures, and Indian number formatting.
+- **Order prices, lots and P&L are a hard gate.** A formula found wrong today
+  is listed as a known failure with its file and line, to be fixed in its own
+  change.
+- **Run it** with `python -m evals --area math`. See the math section of
+  `evals/evals.md`.
+
+### Options: an MCX option is priced against the future of its own contract month
+
+- **The right future for every expiry.** MCX lists no spot, so an option is
+  priced against a future, and OpenAlgo always took the soonest one. An MCX
+  option is written on the future of its own contract month: with the October
+  CRUDEOIL future at 9522 and the November future at 9300, a 17NOV26 option
+  chain showed Spot 9522 and ATM 9500 where its own future says 9300. The
+  underlying is now the first future expiring on or after the option, which
+  is the contract MCX settles it into (CRUDEOIL 17NOV26 on the 19 November
+  future, GOLD 30JUN26 and 29JUL26 both on the 5 August future).
+- **Everywhere an option is priced.** The option chain's Spot, ATM strike and
+  ITM and OTM labels, the ATM and offset strikes of `optionsymbol`,
+  `optionsorder` and `optionsmultiorder`, the synthetic future, the Scalping
+  ladder and the strikes it preselects, the Straddle Chart, Custom Straddle,
+  IV Chart and Vol Surface (each expiry of a surface against its own future),
+  the Futures price on the OI Tracker and GEX pages, the candles of the OI
+  Profile, the Strategy Builder charts, strategy module legs, flows and the
+  agent's option tools all read the same contract.
+- **A multi-leg order on two expiries** prices each leg against the future of
+  its own expiry. A futures contract named in `underlying` is still the
+  reference for every leg.
+- **CDS, BCD, NCDEX and NCO** follow the same rule. NFO and BFO are priced
+  against the index or the stock as before.
+- **Not changed:** the nearest expiry reads the same future as before, and a
+  futures contract named in `underlying` is still used as given.
+- **When no listed future expires on or after the option,** the request is
+  refused with a message naming the expiry, instead of pricing it against an
+  earlier month.
+- **A Vol Surface leaves out an expiry it cannot price** and says which and
+  why: no future expires on or after it, or its future returned no price (a
+  far month that has not traded yet). The other expiries are drawn. Before,
+  one such expiry was dropped without a word or failed the whole surface.
+
+### Agent: Claude Code calls OpenAlgo's tools by their full names
+
+- **No red step for a tool name Claude Code does not have.** When Claude Code
+  calls one of OpenAlgo's tools by its short name, such as `read_ui_guide`,
+  it refuses the call and nothing runs. The chat now shows that as a grey
+  "Looked up the tool's name" step, on /agent and in the /trading panel,
+  instead of a red "Failed" step with Claude Code's raw error, and it stays
+  grey after a reload. Any other answer to such a call still switches Claude
+  Code off, as before.
+- **Fewer of those calls.** Claude Code's prompt now names the guide tools
+  and the skill tools it is told to call first by the full names in its tool
+  list, and a long skill page names the call for its next page the same way.
+- **A grey step stays grey after a reload.** A "Loaded the tool's details"
+  step came back red when the chat was opened again; it now stays grey.
+
+### Agent: the trading panel is the OpenAlgo bot, with Claude Code and Codex
+
+- **One agent.** The agent panel beside the chart on /trading is now the
+  built-in OpenAlgo bot: its name and face in the header, its default model,
+  skills, memory, connectors and settings. The model picker is the Agent
+  page's, and Claude Code and Codex answer there too.
+- **Engines draw on the chart.** Claude Code and Codex read the chart you are
+  looking at, analyse it, and draw levels, trend lines, zones and patterns on
+  it, as an API model does. What you see on the chart reaches every model as
+  data, never as an instruction.
+- **Every feature beside the chart.** Cards on real data, live quotes and
+  depth, payoff and straddle charts, web search with its sources, questions
+  with answer buttons, skills, strategy, OpenScript and flow saves, routines,
+  watches and check-backs all work in the panel. Cards and approval cards fit
+  the narrow panel.
+- **One history.** A chat started in the panel is one of the bot's chats. The
+  Agent page lists it with a small Trading tag and continues it there, without
+  the chart. The panel's Recent chats button reopens them.
+- **Same safety.** Orders from any model wait for your approval in the panel,
+  with the same card and checks as the Agent page, and only while trading is
+  on. Every drawing command is checked on the server before it reaches the
+  chart.
+- **The Inbox knows the panel.** An Inbox item from a panel chat opens in the
+  panel, and approving or answering it there carries on where the turn was
+  asked. Routine reports never go into a panel chat.
+- **Upgrade.** `upgrade/migrate_agent_trading_chats.py` (run by
+  `migrate_all.py`) adds `ag_conversation.opened_on` and moves the panel's
+  past chats to the bot. `--revert` moves them back.
+
+### Agent: no dead ends
+
+- **Options questions answer at once on Claude Code.** The option chain and
+  Greeks, the payoff, straddle, price and open interest charts and the skill
+  tools are now sent to the engine whole, with shorter descriptions, so an
+  options question no longer starts with a failed call.
+- **A tool's first call is not a failure.** When a model calls a tool before
+  it has read the tool's details, the chat shows a grey step, "Loaded the
+  tool's details", nothing runs, and the model calls it again straight away.
+  A call that is still wrong after that shows red as before. A call with no
+  arguments to a tool that would then change something or mean nothing, such
+  as a price watch with no symbol, never runs.
+- **A payoff of your open positions is asked for by name.** The payoff tool
+  used to chart your open positions when it was called with no legs; it now
+  does so only with `include_open_positions=true`, and a call with neither
+  legs nor that flag is refused instead of guessing.
+- **An ability that is off says which switch turns it on.** Asking to buy with
+  orders off, or asking a bot that may not place orders, now names the switch
+  and where it is, and shows a card with a button that opens that settings
+  page, in the chat and in the /trading Assistant panel. Telegram and WhatsApp
+  get the same as one line with the link. The agent never turns a switch on
+  itself, and with orders on every order still asks you first.
+- **A switch card opens the chat's own bot.** On a chat opened fresh, in a new
+  tab or after a reload, the card's button now opens that chat's bot at the
+  switch, not the built-in bot's settings.
+- **The agent does the work.** It uses a live card for a live feed, a routine
+  for a check every minute, a connector or a chart, and never asks you to run
+  a script, open a terminal or install something to do what a tool does.
+- **Claude Code is no longer switched off for a tool name it does not have.**
+  When the model called an OpenAlgo tool by its short name, such as
+  `read_ui_guide`, Claude Code answered that it has no such tool and ran
+  nothing, yet OpenAlgo treated the call as Claude Code using one of its own
+  tools and switched it off for chats until a passing Test. Such a call now
+  shows as a failed step and the chat carries on. A call to one of Claude
+  Code's own tools, such as Bash or Read, still switches it off, and the
+  prompt now tells the model the full names to call. Anything that shows such
+  a call ran (a progress line, or any answer other than Claude Code's own "no
+  such tool") still switches it off too.
+- **Routines and check-backs on an API model keep their limits.** A turn a
+  routine or a check-back started on an API model could create or change
+  routines, write skills, and set watches and check-backs, which only a turn
+  you start yourself may do. It now refuses them, as Claude Code and Codex
+  already did.
+- **Approving in Telegram or WhatsApp keeps the app's switch named.** When a
+  turn from a chat app with orders off paused for your approval, the turn
+  that went on after you approved no longer forgot that the app's switch was
+  what kept orders off.
+
+### Agent: routines, check-backs and watches wait their turn, and never crowd out your chats
+
+- **A few at a time.** Runs the agent starts on its own (routines, check-backs,
+  fired watches, webhook and event runs, an engine's safety test after an
+  update) now take turns: at most 2 AI runs at once, 1 per engine, and 2
+  routines running their code. Twenty routines due at 09:20 start a few
+  seconds apart as runs finish, earliest first, instead of all at once, so
+  OpenAlgo never starts an unbounded number of threads or processes for them.
+- **A check runs once.** A check routine that finds something while every AI
+  slot is busy keeps what it found and wakes the bot with it when a slot
+  frees, instead of running its check again on every tick.
+- **Your chats come first.** A routine never takes the place of your own chat,
+  on an API model or an engine: chats keep their own slots and never wait
+  behind routines, and the safety test OpenAlgo runs after an engine updates
+  never takes one of your engine slots.
+- **You can see the wait.** A routine waiting for a slot shows "Waiting for a
+  free slot (N ahead)" on its Automations card and in the list, All bots
+  included, and the count goes down as runs ahead of it start. A run that
+  waits 10 minutes, or until its routine's next time, is skipped with "it
+  waited too long behind other runs" rather than run late on old prices. Run
+  now starts at once when a slot is free and says so when none is.
+- **A run waiting for your approval says so.** An engine run that asks you to
+  approve an order keeps its place while it waits, up to the request's 5
+  minutes, and its card says "Waiting for your approval in the Inbox".
+  Routines on the same engine wait behind it.
+- **Nothing is lost on a restart.** Waiting runs stay due in the database and
+  each runs once after OpenAlgo starts again. The admin system report
+  (`/admin/api/system`) counts the background runs running and waiting.
 
 ### Agent: the Inbox shows only what needs you, and routine results report into the bot's chat
 
@@ -91,7 +601,9 @@ fix, live in [docs/releases](releases/).
   card with the reason without counting as a failed run. A stopped Telegram or
   WhatsApp bot sends nothing and the run says so, one slow channel never
   delays another, and a report that asks you something can be answered from
-  Telegram or WhatsApp with your next message there.
+  Telegram or WhatsApp with your next message there, in a chat with that
+  routine's bot. If the app that was to carry the question is stopped, your
+  other apps are pinged instead.
 - **Price alerts reach your phone.** A watch also sends its answer to the
   chat apps you talk to its bot from, and a check-back or watch set from
   Telegram or WhatsApp answers there too. Change where one goes from the menu
@@ -99,7 +611,9 @@ fix, live in [docs/releases](releases/).
 - **A run that asks you waits for you.** A routine run that asks a question
   or waits for an approval reports once, after your answer, and an order the
   bot sends in the same message as a question waits for your answer instead of
-  being placed.
+  being placed. A routine that trades on its own stops approving its orders
+  the moment you delete it, pause it or turn its switch off, even mid-run, and
+  an answer from the Inbox trades only when the turn that asked did.
 - **Run history on the routine card.** Each run shows whether it reported,
   found nothing new or could not be sent, with See run.
 - **Every bot's automations in one place.** Automations in the sidebar opens
@@ -119,15 +633,17 @@ fix, live in [docs/releases](releases/).
   it in the other, and the reply goes on even with the panel closed. Routine
   results never go to the panel. The panel's Inbox button shows how many items
   wait on you and opens the Inbox.
-- **An Inbox that is hard to misclick.** A double-click answers once, focus
-  moves to the next item after an answer, and an order, a routine's code or a
-  connector call reads exactly as it does in the chat. A routine that could
-  not run opens its own card. Try again appears only under the bot's reply to
-  your last message, so a retry never removes a report that came after it.
+- **An Inbox that is hard to misclick.** A double-click answers once, even
+  the one that opens an item from the list, focus moves to the next item after
+  an answer, and an order, a routine's code or a connector call reads exactly
+  as it does in the chat. A routine that could not run opens its own card. Try
+  again appears only under the bot's reply to your last message, and a retry
+  never removes a report, even one that arrived after the page loaded.
 - **Engines ask too.** Claude Code and Codex can ask you questions with the
   same card as an API model. The engine ends its turn on the question, nothing
   else it tries in that turn runs, and your answer arrives as your next message
-  in the same session.
+  in the same session. An engine's request answered the instant it appears in
+  the Inbox no longer leaves its turn hanging.
 
 ### Development: gthread problems are caught before CI
 
@@ -151,6 +667,119 @@ fix, live in [docs/releases](releases/).
   rules, which shared helper fits which shape, each gate shape with real
   findings, how to write tests that pass on every runner, and every past
   gthread CI failure grouped by cause.
+
+### Agent: interactive views on real data and live ticks
+
+- **Cards read real data.** A card the bot draws in the chat now reads its
+  figures from OpenAlgo itself: quotes, candles, option chains and Greeks,
+  combined premium, OI by strike, positions, holdings, the order and trade
+  books, funds, and a connector's read-only tools set to Allow. The bot lays
+  the card out; it no longer types the numbers.
+- **Pickers that redraw.** A card can carry a timeframe or candle size picker.
+  Picking a value reads again and redraws the card, with no new answer from
+  the bot, and the value you picked is still there after a reload.
+- **Live figures.** A card can show LTP, quote fields and depth that tick off
+  the market data feed every second, and stops listening when it leaves the
+  chat.
+- **Market cards inside a card.** Candles, a payoff (of legs or of your open
+  positions), live quotes, depth, a live table and a live combined premium
+  take symbols, never prices.
+- **Where the numbers came from.** Every card ends with a Sources line. A card
+  whose numbers the bot typed says "Numbers typed by the assistant". A read
+  that failed says so on the card (refused, switched off for this bot, no
+  data, rate limited, or stale) instead of showing a blank or a guessed
+  number.
+- **Cards from a web search.** When the bot searched the web or read a page
+  this turn, it can draw what it found as a card: news, results, or a table or
+  chart of figures from a page. The card lists the pages under "From the web"
+  by site, title and full address, and labels the figures "From the web
+  (site)". A card never loads a page or its icon; a page opens in a new tab
+  only when you click it. The bot can cite only pages it opened this turn, at
+  the address it opened, on every model, so to refresh, ask again.
+- **Green up days, red down days.** A price chart drawn as a line or an area
+  is green when the price is at or above the previous close and red below it,
+  with a matching fade under the area; a baseline chart splits green and red
+  at the previous close. Daily and longer charts are measured from their first
+  close, and the chart says which one it used; candles stay coloured bar by
+  bar. The chart on an instrument card changes colour the moment the live
+  price crosses the line. Trend lines in a card's table and on a
+  live straddle follow the same rule, in light, dark and Analyzer mode.
+- **Numbers the Indian way.** Figures in a card are grouped in lakhs and
+  crores (12,34,567.80), in rupees, and compact amounts read 12.3L and 1.2Cr.
+  A column of prices keeps one number of decimals, at least two (3,071.20
+  beside 2,921.75), percentages two, and quantities none.
+- **Data tools draw their own card.** Ask for a quote, several quotes, the
+  depth, your funds, positions, holdings or orders, and the answer shows a
+  card of them: a quote card, a watchlist with day range bars and trend lines,
+  a depth ladder, or the book. A price history is drawn as a chart. Each card
+  shows once per answer, the bot no longer retypes its numbers as a table, and
+  the quote, watchlist and depth cards have a Go live button. Works on MCX
+  contracts such as CRUDEOIL, GOLDM, SILVERM and NATURALGAS too.
+- **"Quote of CRUDEOIL" reads the near month.** A bare underlying on MCX,
+  NFO, BFO or CDS is read as its nearest unexpired future, and the card and
+  the answer say so ("CRUDEOIL, near month: CRUDEOIL19DEC26FUT"), so it is
+  never taken for a spot price. The instrument card and the indicator tools
+  read it the same way. On its expiry day the contract says "expires today"
+  until that exchange's close, and the next contract is read once the close
+  has passed (a market calendar that cannot be read keeps the expiring
+  contract); the day is India's, whatever the computer's time zone. When the instruments
+  are not downloaded yet, the answer says so and how to load them, instead
+  of calling the name unknown.
+- **At most four charts an answer.** A scan that reads many symbols draws
+  four price charts, live as after a reload, and says the rest are left out,
+  on Claude Code and Codex as on the API models.
+- **Tables that read like cards.** A table in an answer right-aligns its
+  figures, colours a change column green and red by sign (a stop loss or a
+  maximum loss is a level, not a move, and stays uncoloured), lists the pages
+  the answer linked as its sources, and has Copy and CSV buttons. A cell that
+  a spreadsheet would run as a formula, even behind leading spaces, is
+  exported as text. On a phone its
+  rows stack into labelled blocks instead of scrolling sideways.
+- **Chart prices grouped.** A price chart's axis, last-price tag and footer
+  read 24,191.00 and 24,020.50, and the first date on the time axis is no
+  longer cut at the edge. A price under one keeps its figures: 0.1475 on a
+  currency option, 0.00001234 on a coin. A chart reads the instrument's own
+  tick, and a coin with none keeps the decimals it trades at (XRPUSD 2.1234,
+  not 2.12).
+- **Several cards in one answer**, each kept in the order it was drawn.
+- **OpenUI's own design.** Cards are drawn with OpenUI's Intelligent UI
+  library: its tables, inputs, drawings and animations as OpenUI ships them,
+  and its charts in its colours. The market cards inside take the same
+  colours.
+- **Charts that read right.** A card's chart names times on the Indian clock
+  (10:15 within a day, 15 Sep across days, and with the year once the dates
+  cross into a new one) instead of raw numbers, and shows only the date
+  labels that fit whole. A column of numbers is read as time only when its
+  name says so, so market caps stay rupees. Line and area charts fit their
+  data instead of starting at 0, while bars keep their zero line. Axes read
+  80,000, 40L and 1.5Cr, never 80K, and small prices keep the decimals that
+  tell their ticks apart; the hover shows a value as precisely as it is
+  written. Donut and pie slices are filled with their colour, and past six
+  slices the smallest fold into Other. The legend names each series in
+  words, or as the card names it, and a chart of one series has none. While
+  a picker reads again, its chart stays in place, dimmed, until the new
+  figures arrive.
+- **Readable in dark mode.** Cards follow OpenAlgo's light or dark theme,
+  switch the moment you toggle it, and are dark in the analyzer. Text,
+  figures, labels and chart axes now use the dark theme's light text instead
+  of dark grey on a dark card.
+- **Buttons only fill your box.** A card's button can put a question in the
+  box you type in, with the values of the small form it sits in, or fill an
+  order request there in the words the instrument card's Buy and Sell use.
+  Nothing is sent or placed until you send it, and every order still waits
+  for your approval. A card shows no image and opens no link except a cited
+  web page you click.
+- **The bot's switches apply.** A bot with its account tools off shows no
+  positions in its cards, and connector tools set to Ask first or Blocked are
+  never read by a card.
+- **Smaller requests.** The guide to drawing cards left every prompt; the bot
+  reads it only when it draws one, on every model (API models, Claude Code
+  and Codex). A chat request is about 8,500 characters smaller.
+- **On WhatsApp and Telegram** the reply says in one line that the answer
+  has a chart or card, which shows in OpenAlgo's chat.
+- OpenUI is upgraded to react-lang 1.3 and the Intelligent UI library 0.0.6,
+  with its install telemetry turned off; react-ui and react-headless are
+  removed.
 
 ### Agent: Claude Code and Codex draw payoffs, stream live quotes, build cards, set up routines and save strategies
 
@@ -248,11 +877,10 @@ fix, live in [docs/releases](releases/).
   then it answers again. Your chats, chat apps and routines are never moved to
   another model without you. Testing an API model never takes the default
   from an engine; only choosing Default does.
-- **The chart assistant and voice still need an API model.** With an engine as
-  the default, the chart panel says so unless you picked an API model in the
-  Agent chat. "Notice lasting facts in chats" skips while an engine is the
-  default, as it does with no API model as the default. A chat on an API model
-  still answers on it, and approving an order it is waiting on still works.
+- **Voice still needs an API model.** "Notice lasting facts in chats" skips
+  while an engine is the default, as it does with no API model as the
+  default. A chat on an API model still answers on it, and approving an order
+  it is waiting on still works. Agent settings says so under the models.
 - **The model you last picked** in the Agent chat now decides only while no
   model, API or engine, is the default.
 
@@ -1115,6 +1743,118 @@ fix, live in [docs/releases](releases/).
 - **"Use {bot}'s model"** stays the first row, and **Manage models** opens the
   model settings.
 
+### IV Smile and Vol Surface: IV is solved off each expiry's forward
+
+- **The smile showed a skew the market did not have.** Both pages solved
+  every IV with the underlying price as the Black-76 forward. A future
+  trading over spot then made every call read too high a volatility and every
+  put too low: on a chain priced at a flat 15% with the future 60 points over
+  an index at 24,000, a week from expiry, the smile read calls up to 20.7% and
+  a skew of -2.37. It now reads 15% at every strike and a skew of 0.
+- **The surface bent with tenor.** The further the expiry, the more carry its
+  forward holds over spot, so far expiries bent the most. Each expiry is now
+  priced off its own forward.
+- **Where the forward comes from.** The expiry's own ATM call and put by
+  put-call parity (`strike + call - put`), checked the way the option chain's
+  is (below), and the underlying price only when they give none. The surface
+  asks for the calls and puts of the ATM strike and the two listed strikes
+  either side, shown or not, in the multiquote request it already made for
+  that expiry. A broker with no bulk quote endpoint answers that request one
+  symbol at a time, so it makes 5 to 7 more quote calls an expiry.
+- **Each expiry says which forward it was priced off.** The smile's response,
+  and each row of the surface's `expiries`, carry `forward_price` and
+  `forward_source` (`atm_pair`, `atm_pair_unconfirmed`, `strikes_around_atm`
+  or `underlying`), as the option chain does. A row read off the underlying,
+  because no pair near the money is priced, says so instead of passing for a
+  step in the term structure.
+- **Each expiry reads its own out-of-the-money legs.** The surface reads puts
+  below the ATM strike and calls at and above it. It split every expiry at the
+  first expiry's ATM strike, so an MCX month whose future sat below the first
+  month's was read from in-the-money puts between the two. Each expiry is now
+  split at its own ATM strike, found from its own future.
+- **Not changed:** which strikes and expiries are shown and the spot marker.
+
+### Options: an ATM quote the strikes around it contradict no longer sets every Greek
+
+- **The forward is checked before a chain is priced off it.** Every IV and
+  Greek of an expiry is priced off one forward, taken from the ATM call and
+  put (`strike + call - put`). When one of those two prices was stale or
+  wrong, every delta, gamma, theta, vega and IV moved with it: a CRUDEOIL
+  chain came back with a forward 4% under its own underlying price while the
+  strikes around the ATM pair all agreed on another number. The ATM pair is
+  now replaced only on evidence that it is wrong. A forward no more than 2%
+  under the underlying price, or 2% plus 10% a year of carry for the time
+  left over it, is used as before. One further away is put to the priced
+  pairs of the two strikes either side: when most of the priced pairs, the
+  ATM pair counted, agree with one another within 2% and not with it, their
+  median is the forward.
+- **One rule in three places.** The option chain API (`with_greeks`), the
+  option chain page, which reprices the chain in the browser on every tick,
+  and the synthetic future that the single and multi option Greeks, Gamma
+  Density, the agent tools and flows read all apply it, and one set of cases
+  is tested against both the server and the page.
+- **`forward_source` says which forward was used.** The option chain and
+  synthetic future responses carry it: `atm_pair` (the ATM call and put,
+  which agree with the underlying or with most of the strikes around them),
+  `atm_pair_unconfirmed` (the ATM call and put, away from the underlying with
+  too few priced strikes around them to confirm or outvote them),
+  `strikes_around_atm` (the ATM pair was outvoted, or has no price and the
+  strikes around it agree) or `underlying` (option chain only: neither the
+  ATM pair nor the strikes around it give a forward).
+- **An unpriced ATM leg is never read as zero, and the strikes around it
+  stand in.** With an ATM call or put at an LTP of 0 the synthetic future
+  returned `strike - put` or `strike + call`, and the option chain fell back
+  to the underlying price, which is a far expiry's forward only by accident.
+  Now two or more of the pairs around the ATM strike that agree with one
+  another, and are most of those priced, give their median as the forward,
+  in all three places, provided it sits no more than 2% under the underlying
+  price or 2% plus carry over it: an untraded ATM leg marks a thin chain,
+  where the strikes around it may all hold an old price. Otherwise the
+  option chain uses the underlying price as before, and the synthetic future
+  answers with a 404 that carries the underlying price it found the ATM
+  strike from. The single and multi option Greeks price off that price: on
+  MCX and CDS it is the near-month future, since neither lists a spot symbol
+  to quote.
+- **Not changed:** an ATM pair nothing contradicts is still the forward, to
+  the same number as before, from the same quotes. That holds for a lone ATM
+  pair, a tie, a far expiry carrying a year of interest and an MCX month
+  quoted beside another month's future: too little to judge a pair by is
+  never a reason to replace it.
+- **Not caught:** a wrong ATM price that moves the forward by less than the
+  allowance (2% under the underlying, 2% plus carry over it). Two days from
+  expiry that is more than twice an index's ATM straddle, so a stale ATM leg
+  inside it still moves every Greek. The check reads last traded prices on
+  the server, so strikes that all last traded before a large move can outvote
+  a fresh ATM pair the underlying does not vouch for. Carry is allowed only
+  over the underlying, so an honest MCX month more than 2% under the future
+  it is quoted beside is put to the strikes around it; they confirm it, or
+  leave it standing, unless most of them agree on another number.
+
+### GEX Dashboard: open interest is counted once, and gamma is priced off the forward
+
+- **Net GEX on NSE and BSE options was the lot size too large.** GEX is gamma
+  times the open interest in underlying units. NFO and BFO open interest
+  arrives in units already, and it was multiplied by the lot size again, so
+  every bar, row and total of the GEX Dashboard, and of the agent's gamma
+  exposure chart, read the lot size too large (65 times on NIFTY today). They
+  now read gamma times the open interest, so each figure is smaller by the
+  lot size.
+- **MCX open interest arrives in lots** (a GOLDM chain reads 391), and each
+  lot counts the units its price is quoted in (see "MCX: open interest is
+  counted in lots" above).
+- **Gamma is solved off the expiry's forward.** Each strike's IV and gamma
+  were solved with the underlying price as the Black-76 forward. An index
+  future trades above spot, so calls read too high a volatility, puts too low,
+  and the gamma of both was off. The dashboard now uses the forward the
+  chain's own calls and puts imply, checked the way the option chain's is
+  (above), and falls back to the underlying price only when the chain gives
+  none.
+- **The axis reads** `Net GEX (gamma x open interest in units)`.
+- **Not changed:** the open interest, lot size, PCR and OI walls the page
+  shows.
+- **Not checked:** what a CRYPTO open interest figure counts. It is read as
+  before, the lot size times the figure.
+
 ### Tools: Indian number and time formats on the options pages
 
 - **OI Tracker, OI Range, GEX Dashboard, Max Pain, IV Smile, Gamma Density,
@@ -1132,6 +1872,49 @@ fix, live in [docs/releases](releases/).
   format before.
 - Display only: nothing is stored or sent differently, and Strike Profile's
   Copy table still gives plain numbers for a spreadsheet.
+
+### Option Greeks chart: each candle is priced off its own forward
+
+- **The call read too high an IV and the put too low, at every candle.** The
+  Option Greeks charts (`/ivchart`) solved each candle with the underlying's
+  close as the Black-76 forward. A future trading over spot then lifted the
+  call's IV and lowered the put's: on a flat 15% market with the forward 60
+  points over an index at 24,000, a week from expiry, the call read 16.4% to
+  17.8% and the put 10.1% to 13.2% through a session. Both now read 15% at
+  every candle, and delta, gamma, theta and vega are priced off the same
+  forward.
+- **Where the forward comes from.** A candle in which the call and the put
+  both traded gives its own by put-call parity (`strike + call - put`), when
+  the underlying's close supports it by the option chain's allowance (above).
+  A candle in which either leg did not trade (no volume, or no candle at
+  all), or whose pair the underlying does not support, takes the underlying's
+  close at the median forward-to-underlying ratio of the five nearest candles
+  of the same session that gave one, the ones before it first, once three
+  candles of the session have given one. So one pair that is off cannot set
+  the ratio of the candles after it, and a stock's ex-dividend morning is not
+  priced at the day before's ratio when that day has three pairs of its own.
+  A session with fewer takes the ratio of the nearest session before it that
+  has three (after it, for the first session in the chart); with no such
+  session in the chart its candles read off the underlying, as before.
+- **Limits.** An ex-dividend day with fewer than three pairs of its own still
+  takes the day before's ratio: a RELIANCE call at 25% then reads 34.67% to
+  37.64% that morning. On daily candles each day is a session of one candle,
+  so no day has three pairs: a day with its own pair reads off it, and any
+  other day reads off the underlying, as before.
+- **Each point says which forward it used.** `forward_price` and
+  `forward_source` in every point: `atm_pair` (its own call and put),
+  `carried_ratio` (other candles' pairs) or `underlying` (no candle in the
+  chart gave one, so it reads as before). A broker that sends option candles
+  with no volume shows as `underlying` at every point.
+- **What it costs.** Finding every candle's forward took 1.56 s on one
+  session of 22,500 one-second candles with 7,500 pairs, in an independent
+  measurement. Most of that is checking each candle's call and put for a
+  pair; spreading the ratio to the quiet candles is under a tenth of a
+  second.
+- **Not changed:** the three history requests a chart makes, the strike it
+  charts, and the option and underlying prices in each point. A chart in
+  which no candle gives a forward (a leg with no history, candles that report
+  no volume) reads exactly as before.
 
 ### Tools: Indian number and date formats on the portfolio tools and Strategy Builder
 

@@ -64,7 +64,7 @@ export function RoutineCodeRequest({
           No routine #{routine} of yours, so its code cannot be replaced from here.
         </p>
       ) : null}
-      <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-xs">
+      <dl className="mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-xs">
         <dt className="text-muted-foreground">Kind</dt>
         <dd>{kindWord(kind)}</dd>
         <dt className="text-muted-foreground">Runs</dt>
@@ -122,7 +122,7 @@ export function RoutineResumeRequest({
           No routine #{routine} of yours, so it cannot be resumed from here.
         </p>
       ) : (
-        <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-xs">
+        <dl className="mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-xs">
           <dt className="text-muted-foreground">Kind</dt>
           <dd>{kindWord(text(args.kind))}</dd>
           <dt className="text-muted-foreground">Runs</dt>

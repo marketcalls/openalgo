@@ -24,7 +24,7 @@ import pytest
 from agent_connector_fakes import connector
 from agent_engines_harness import PICTURE, drawing_toolkit, wait_until
 
-from services.agent import prompts
+from services.agent import prompts, web_sources
 from services.agent.tools import TOOLKITS, ToolContext, agno_available, engine_keys
 
 requires_agno = pytest.mark.skipif(not agno_available(), reason="the agno package is not installed")
@@ -257,6 +257,13 @@ def test_a_call_after_the_turn_closed_is_refused(bridge, quotes):
         client.close()
 
 
+def test_the_turns_page_record_is_noted_into_even_while_it_is_empty(bridge):
+    pages = web_sources.WebPageLog()
+    with bridge.open_session(_context(extras={web_sources.KEY: pages})) as session:
+        session.note_web(["https://www.nseindia.com/resources/exchange-communication-circulars"])
+    assert pages.has("https://www.nseindia.com/resources/exchange-communication-circulars")
+
+
 def _agno_functions(context):
     """agno's own parse_tools of the toolkits a run builds for ``context``, before the
     chat surface moves some behind the tool directory."""
@@ -283,9 +290,11 @@ def test_the_listed_schemas_are_agnos_own_for_the_same_context(bridge, switches)
     agno = _agno_functions(context)
     with bridge.open_session(context) as session:
         listed = {tool["name"]: tool for tool in session.listing}
-        assert set(listed) - set(agno) == {prompts.UI_GUIDE_TOOL}
+        assert set(listed) - set(agno) == set()
+        assert prompts.UI_GUIDE_TOOL in listed and prompts.UI_GUIDE_TOOL in agno
         for name, mine in agno.items():
-            if name in listed:
+            # An API run's guide covers drawing only: its live section stays in the prompt.
+            if name in listed and name != prompts.UI_GUIDE_TOOL:
                 assert listed[name]["description"] == mine["description"], name
                 assert listed[name]["inputSchema"] == mine["parameters"], name
     assert "list_mcp_tools" in session.tool_names and "web_search" in session.tool_names
@@ -316,6 +325,40 @@ def test_every_memory_tool_is_sent_whole_so_a_save_needs_no_lookup():
     toolkit = MemoryToolkit(_context())
 
     assert set(toolkit.functions) <= ALWAYS_LOADED
+
+
+def test_the_tools_an_options_question_calls_first_are_sent_whole(bridge, switches):
+    switches["mcp"] = True
+    opening = {
+        "get_option_chain",
+        "get_option_greeks",
+        "plot_open_interest",
+        "plot_combined_premium",
+        "plot_payoff",
+        "plot_price_chart",
+        "get_skill_instructions",
+        "get_skill_reference",
+    }
+    looked_up = {"get_expiry_dates", "get_option_symbol", "get_depth", "stream_quotes"}
+    with bridge.open_session(_context(), defer_tools=True) as session:
+        whole = {tool["name"] for tool in session.listing if "_meta" not in tool}
+        named = {tool["name"] for tool in session.listing if "_meta" in tool}
+
+    assert opening <= whole
+    assert looked_up <= named
+
+
+def test_beside_the_chart_the_chart_tools_are_sent_whole_and_the_option_tools_by_name(
+    bridge, switches
+):
+    switches["mcp"] = True
+    with bridge.open_session(_context(surface="chart"), defer_tools=True) as session:
+        whole = {tool["name"] for tool in session.listing if "_meta" not in tool}
+        named = {tool["name"] for tool in session.listing if "_meta" in tool}
+
+    assert {"read_chart", "analyse_chart", "find_patterns", "draw_levels", "draw_zone"} <= whole
+    assert {"get_quote", "get_history", "show_setting"} <= whole
+    assert {"get_option_chain", "plot_payoff", "draw_trendline", "clear_drawings"} <= named
 
 
 def test_no_order_tool_is_listed_even_when_the_session_asked_for_trading(bridge, switches):
@@ -465,7 +508,11 @@ def test_only_the_engine_toolkits_are_offered(bridge, switches):
     switches["trading"] = True
     context = _context(trading_enabled=True, web_search_enabled=True, skills=SKILLS_ON)
     key_of = {spec.resolve(): spec.key for spec in TOOLKITS}
-    by_key = {key_of[type(kit)]: set(kit.get_functions()) for kit in builder.run_toolkits(context)}
+    built = builder.run_toolkits(context)
+    by_key = {key_of[type(kit)]: set(kit.get_functions()) for kit in built if type(kit) in key_of}
+    assert [set(kit.get_functions()) for kit in built if type(kit) not in key_of] == [
+        {prompts.UI_GUIDE_TOOL}
+    ]
     allowed = set().union(*(names for key, names in by_key.items() if key in engine_keys()))
     others = set().union(*(names for key, names in by_key.items() if key not in engine_keys()))
     gated = set(bridge_tools.gated_kinds())
@@ -498,7 +545,7 @@ ASKING_ROUTINE_TOOLS = {"routine_code", "routine_resume", "routine_delete"}
     [
         ("chat", set(DRAWING_AND_FOLLOW_UP)),
         ("voice", {"option_viz", "live", "openui"}),
-        ("chart", {"option_viz", "live"}),
+        ("chart", set(DRAWING_AND_FOLLOW_UP)),
     ],
 )
 def test_engines_get_the_drawing_live_and_follow_up_toolkits_on_their_declared_surfaces(
@@ -767,7 +814,7 @@ def test_a_tool_that_fails_inside_openalgo_answers_an_error_not_a_traceback(brid
     def broken(symbol, exchange):
         raise KeyError("secret detail")
 
-    monkeypatch.setattr("services.agent.tools.market.normalise_pair", broken)
+    monkeypatch.setattr("services.agent.tools.market.checked_pair", broken)
     with bridge.open_session(_context()) as session:
         client = _client(session)
         try:

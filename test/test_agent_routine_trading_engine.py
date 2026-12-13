@@ -101,7 +101,13 @@ def engines(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Path]:
 
 @pytest.fixture
 def orders(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    """Trading on, a stand-in order toolkit, and the decision rows; what was placed."""
+    """Trading on, routine ``ROUTINE`` still trading on its own, a stand-in order toolkit, and
+    the decision rows; what was placed."""
+    monkeypatch.setattr(
+        routine_trading,
+        "still_trades",
+        lambda routine_id, user_id: (routine_id, user_id) == (ROUTINE, USER),
+    )
     placed: list[dict[str, Any]] = []
     decisions: list[dict[str, Any]] = []
 
@@ -300,14 +306,15 @@ def test_an_engine_run_that_asks_with_ask_trader_reports_once_after_the_answer(
         agent_db.db_session.expire_all()
         return agent_db.run_of_chat(chat)["report"]
 
-    assert wait_until(lambda: reported() == "posted", 90)
-    reports_written = [
-        row["content"]
-        for row in agent_db.list_messages(main)
-        if any(notice.get("type") == "report" for notice in row.get("notices") or ())
-    ]
-    assert reports_written == [ANSWER]
+    def reports_written() -> list[str]:
+        return [
+            row["content"]
+            for row in agent_db.list_messages(main)
+            if any(notice.get("type") == "report" for notice in row.get("notices") or ())
+        ]
 
+    assert wait_until(lambda: reported() == "posted" and bool(reports_written()), 90)
+    assert reports_written() == [ANSWER]
 
 UPLOADED = "option-plan"
 UPLOADED_CANARY = "canary-uploaded-skill-9c4"

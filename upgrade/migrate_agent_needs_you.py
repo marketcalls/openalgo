@@ -222,6 +222,11 @@ def plan(session: Session, engine: Engine) -> dict[str, Any]:
     }
 
 
+def needed(planned: Mapping[str, Any]) -> bool:
+    """Whether :func:`plan` found anything to change."""
+    return bool(planned["groups"] or planned["routines"] or planned["run_chats"] or planned["runs"])
+
+
 def apply(session: Session, planned: Mapping[str, Any]) -> None:
     """Make the changes :func:`plan` found, in one transaction."""
     from database.agent_db import AgConversation, AgRoutine, AgRoutineRun
@@ -294,6 +299,9 @@ def main() -> int:
             return 0 if args.status else 1
         with Session(engine) as session:
             planned = plan(session, engine)
+            if not needed(planned):
+                print("  Up to date. Nothing to do.")
+                return 0
             report(planned)
             if args.status:
                 return 0

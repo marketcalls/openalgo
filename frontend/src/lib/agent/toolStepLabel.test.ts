@@ -4,6 +4,8 @@ import {
   describeRun,
   groupToolSteps,
   humanizeToolName,
+  isLoadedStep,
+  isMisnamedStep,
   toolStepLabel,
   toolStepName,
 } from './toolStepLabel'
@@ -111,5 +113,23 @@ describe('groupToolSteps', () => {
       'd',
       'e',
     ])
+  })
+})
+
+describe('isLoadedStep', () => {
+  it('is a call that only loaded the schema, never a success or a plain failure', () => {
+    expect(isLoadedStep({ ok: false, loaded: true })).toBe(true)
+    expect(isLoadedStep({ ok: false })).toBe(false)
+    expect(isLoadedStep({ ok: true, loaded: true })).toBe(false)
+    expect(isLoadedStep({ loaded: true })).toBe(false)
+  })
+})
+
+describe('isMisnamedStep', () => {
+  it('is a call the engine had no tool by that name for, never a success or a plain failure', () => {
+    expect(isMisnamedStep({ ok: false, misnamed: true })).toBe(true)
+    expect(isMisnamedStep({ ok: false })).toBe(false)
+    expect(isMisnamedStep({ ok: true, misnamed: true })).toBe(false)
+    expect(isMisnamedStep({ misnamed: true })).toBe(false)
   })
 })

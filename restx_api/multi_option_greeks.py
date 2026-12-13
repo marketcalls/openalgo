@@ -71,6 +71,13 @@ class MultiOptionGreeks(Resource):
             ],
             "summary": {"total": 3, "success": 2, "failed": 1}
         }
+
+        A leg between its expiry cut-off and the close of that day's session
+        counts as a success: it carries intrinsic_value, its time_value is 0,
+        its implied_volatility is null, its delta is 1 or -1 when it is in the
+        money and settled by delivery and 0 otherwise, its other Greeks are 0,
+        and its note says why. A leg whose expiry session has closed counts as
+        a success too, with zero Greeks and a note that it has expired.
         """
         try:
             # Get request data

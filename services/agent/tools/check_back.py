@@ -41,14 +41,12 @@ class CheckBackToolkit(OpenAlgoToolkit):
             at: An IST time: HH:MM for the next one, or YYYY-MM-DD HH:MM.
             in_minutes: Minutes from now, instead of at.
             cancel: The number of a check-back you set here, to drop it.
-            send_to: Also send its answer to these: telegram, whatsapp, slack,
-                discord; [] for none. Left out, it goes back to the chat app this
-                chat is in, if any. Only when the trader asks.
-            change: The number of a check-back you set here, to change only its
-                send_to.
+            send_to: Only if asked: channels for its answer too (telegram,
+                whatsapp, slack, discord; [] none).
+            change: A check-back's number here, to change only its send_to.
 
         Returns:
-            When you come back, what was dropped, or where its answer now goes.
+            When you come back, or what was dropped or changed.
         """
         if not self.user_id or not isinstance(self.conversation_id, int):
             return self._reply("This turn has no chat to come back to.")

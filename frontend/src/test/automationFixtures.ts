@@ -72,6 +72,7 @@ export function routine(id: number, values: Partial<Routine> = {}): Routine {
     waiting: false,
     runs_per_day: 1,
     reports_apart: false,
+    queued: null,
     undo: null,
     last_run: routineRun(),
     created_at: '2026-12-01T00:00:00+00:00',

@@ -44,6 +44,12 @@ export function StatusMark({ state, className }: { state: AutomationState; class
   )
 }
 
+/** What its run waits for: a free slot behind other background runs, or your approval. */
+export function QueuedLine({ routine, className }: { routine: Routine; className?: string }) {
+  if (!routine.queued) return null
+  return <p className={cn('text-muted-foreground', className)}>{routine.queued.line}</p>
+}
+
 /** A label above its control, joined by id. */
 export function Field({
   label,

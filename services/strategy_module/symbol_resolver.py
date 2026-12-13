@@ -644,6 +644,7 @@ def resolve_underlying_ltp(
     underlying: str,
     exchange: str,
     api_key: str | None = None,
+    expiry: str | None = None,
 ) -> UnderlyingQuote:
     """The instrument an ATM strike is measured against, and its last price.
 
@@ -651,7 +652,7 @@ def resolve_underlying_ltp(
     ``option_symbol_service.resolve_underlying_quote`` already encodes it: an
     index option prices off the spot index on NSE_INDEX or BSE_INDEX, a stock
     option off the cash equity on NSE or BSE, and an MCX commodity option off
-    its nearest unexpired future, because MCX lists a CRUDEOIL19AUG26FUT and no
+    the future it is written on, because MCX lists a CRUDEOIL19AUG26FUT and no
     plain CRUDEOIL at all. The same holds for CDS, BCD, NCDEX and NCO.
 
     Args:
@@ -661,6 +662,9 @@ def resolve_underlying_ltp(
             at, because guessing needs a hardcoded list of index names and gets
             every stock that shares a prefix with one wrong.
         api_key: Optional OpenAlgo API key for ``get_quotes``.
+        expiry: The option's expiry as DDMMMYY, which on an exchange with no
+            spot picks the future of its own contract month. Without it the
+            near-month future is quoted.
 
     Returns:
         An :class:`UnderlyingQuote`. ``symbol`` and ``exchange`` are what was
@@ -686,15 +690,11 @@ def resolve_underlying_ltp(
             code="invalid_underlying_exchange",
         )
 
-    resolved = option_symbol_service.resolve_underlying_quote(base_symbol, exch)
+    resolved = option_symbol_service.resolve_underlying_quote(base_symbol, exch, expiry=expiry)
     if resolved is None:
         return UnderlyingQuote(
             ok=False,
-            error=(
-                f"No unexpired futures contract for {base_symbol} on {exch}, so there is "
-                "no reference price for the ATM strike. Check the symbol, or "
-                "re-download the master contract."
-            ),
+            error=option_symbol_service.no_underlying_future_message(base_symbol, exch, expiry),
             code="no_underlying_contract",
         )
 
@@ -1159,7 +1159,9 @@ def _resolve_options_leg(
                 )
             ltp = float(underlying_ltp)
         else:
-            quote = resolve_underlying_ltp(base_symbol, underlying_exchange, api_key)
+            quote = resolve_underlying_ltp(
+                base_symbol, underlying_exchange, api_key, expiry=expiry.expiry_symbol
+            )
             if not quote.ok:
                 return _fail_leg(
                     quote.code or "no_ltp",

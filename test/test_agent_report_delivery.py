@@ -60,6 +60,23 @@ def channels(monkeypatch: pytest.MonkeyPatch) -> dict[str, Channel]:
     return made
 
 
+def send_now(report: Outgoing, names: list[str]) -> dict[str, str]:
+    """Queue a report on each channel's own worker, as a run does, and wait for every send."""
+    outcomes: dict[str, str] = {}
+    ended = report_delivery._ended
+
+    def keep(name: str, outcome: str, queued: Outgoing) -> None:
+        outcomes[name] = outcome
+        ended(name, outcome, queued)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(report_delivery, "_ended", keep)
+        for name in names:
+            report_delivery._queue(name, report)
+        assert report_delivery.drain(10)
+    return outcomes
+
+
 @pytest.fixture
 def phones(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[tuple[Any, ...]]]:
     sent: dict[str, list[tuple[Any, ...]]] = {"telegram": [], "whatsapp": []}
@@ -198,7 +215,7 @@ class TestSending:
         routines.run_due(routine_tests.Starter(), routine_tests.NOW)
         (run,) = agent_db.routine_runs(routine_id, USER, limit=1) or []
 
-        outcomes = report_delivery.send_all(
+        outcomes = send_now(
             Outgoing(
                 run["id"], routine_id, USER, "Open check, 09:20 IST", f"Found it. Key {SECRET}"
             ),
@@ -232,7 +249,7 @@ class TestSending:
         channels["slack"].accepts = False
         channels["discord"].configured = False
 
-        outcomes = report_delivery.send_all(
+        outcomes = send_now(
             Outgoing(run["id"], routine_id, USER, "Scan", "Found it."), ["slack", "discord"]
         )
 
@@ -242,7 +259,10 @@ class TestSending:
         }
         routine = agent_db.get_routine(routine_id, USER)
         assert routine is not None
-        assert routine["delivery_error"].startswith("slack: Slack refused the message.")
+        assert routine["delivery_error"] == (
+            "slack: Slack refused the message.; discord: "
+            + report_delivery.NOT_SET_UP.format(label="Discord")
+        )
         assert routine["delivery_failed_at"] is not None
         assert routine["failures"] == 0
         (after,) = agent_db.routine_runs(routine_id, USER, limit=1) or []
@@ -250,13 +270,31 @@ class TestSending:
 
         channels["slack"].accepts = True
         channels["discord"].configured = True
-        report_delivery.send_all(
-            Outgoing(run["id"], routine_id, USER, "Scan", "Again."), ["slack", "discord"]
-        )
+        send_now(Outgoing(run["id"], routine_id, USER, "Scan", "Again."), ["slack", "discord"])
 
         routine = agent_db.get_routine(routine_id, USER)
         assert routine is not None
         assert routine["delivery_error"] is None
+
+    @pytest.mark.parametrize("first", ["slack", "discord"])
+    def test_the_delivery_error_names_channels_in_one_order_whichever_finished_first(
+        self, first: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(routines, "trading_day", lambda _day: True)
+        routine_id = routine_tests.made()
+        routines.run_due(routine_tests.Starter(), routine_tests.NOW)
+        (run,) = agent_db.routine_runs(routine_id, USER, limit=1) or []
+        failed = {"slack": "Slack refused the message.", "discord": "Discord timed out."}
+        second = "discord" if first == "slack" else "slack"
+
+        report_delivery._record(run["id"], routine_id, {first: failed[first]})
+        report_delivery._record(run["id"], routine_id, {second: failed[second]})
+
+        routine = agent_db.get_routine(routine_id, USER)
+        assert routine is not None
+        assert routine["delivery_error"] == (
+            "slack: Slack refused the message.; discord: Discord timed out."
+        )
 
     def test_a_channel_switched_off_or_with_nobody_linked_says_why(
         self,
@@ -326,7 +364,7 @@ class TestSending:
         )
         text = "x" * (room - 21) + " " + HEX + " " + "y" * 300
 
-        report_delivery.send_all(Outgoing(1, 1, USER, "Scan", text), ["slack"])
+        send_now(Outgoing(1, 1, USER, "Scan", text), ["slack"])
 
         (sent,) = channels["slack"].sent
         assert HEX[:20] not in sent
@@ -334,9 +372,7 @@ class TestSending:
     def test_telegram_gets_the_markdown_characters_escaped(
         self, channels: dict[str, Channel], phones: dict[str, list[tuple[Any, ...]]]
     ) -> None:
-        report_delivery.send_all(
-            Outgoing(1, 1, USER, "Gap_scan", "NIFTY_50 at [24,450]"), ["telegram"]
-        )
+        send_now(Outgoing(1, 1, USER, "Gap_scan", "NIFTY_50 at [24,450]"), ["telegram"])
 
         ((_chat, text),) = phones["telegram"]
         assert text == "Gap\\_scan\n\nNIFTY\\_50 at \\[24,450]"
@@ -359,7 +395,7 @@ class TestQuestions:
     def test_a_question_sent_to_a_chat_app_says_how_to_answer_it_there(
         self, channels: dict[str, Channel], phones: dict[str, list[tuple[Any, ...]]]
     ) -> None:
-        report_delivery.send_all(
+        send_now(
             Outgoing(1, 1, USER, "Gap scan", "Question: Buy SBIN?", "Buy SBIN?"),
             ["telegram", "whatsapp"],
         )
@@ -383,15 +419,40 @@ class TestQuestions:
             lambda event: pings.append(event) if isinstance(event, NeedsYouEvent) else None,
         )
 
-        report_delivery.send_all(
-            Outgoing(1, 1, USER, "Gap scan", "Question: Buy SBIN?", "Buy SBIN?"),
-            ["telegram", "whatsapp"],
+        send_to = ("telegram", "whatsapp")
+        send_now(
+            Outgoing(1, 1, USER, "Gap scan", "Question: Buy SBIN?", "Buy SBIN?", send_to=send_to),
+            list(send_to),
         )
 
         (ping,) = pings
         assert (ping.kind, ping.subject, ping.text) == ("question", "Gap scan", "Buy SBIN?")
-        assert "telegram" not in ping.skip
-        assert set(ping.skip) == set(report_delivery.CHANNELS) - {"telegram"}
+        assert set(ping.skip) == {"whatsapp"}
+
+    def test_a_question_only_a_stopped_telegram_bot_was_to_carry_pings_the_other_channels(
+        self,
+        channels: dict[str, Channel],
+        phones: dict[str, list[tuple[Any, ...]]],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(telegram_module.telegram_alert_service, "is_bot_active", lambda: False)
+        pings: list[Any] = []
+        monkeypatch.setattr(
+            inbox_module.bus,
+            "publish",
+            lambda event: pings.append(event) if isinstance(event, NeedsYouEvent) else None,
+        )
+
+        send_now(
+            Outgoing(
+                1, 1, USER, "Gap scan", "Question: Buy SBIN?", "Buy SBIN?", send_to=("telegram",)
+            ),
+            ["telegram"],
+        )
+
+        (ping,) = pings
+        assert "whatsapp" not in ping.skip
+        assert "slack" not in ping.skip
 
     def test_a_report_without_a_question_pings_nobody_when_it_fails(
         self,
@@ -403,12 +464,44 @@ class TestQuestions:
         pings: list[Any] = []
         monkeypatch.setattr(inbox_module.bus, "publish", pings.append)
 
-        report_delivery.send_all(Outgoing(1, 1, USER, "Gap scan", "All quiet."), ["telegram"])
+        send_now(Outgoing(1, 1, USER, "Gap scan", "All quiet."), ["telegram"])
 
         assert pings == []
 
 
 class TestWorkers:
+    def test_draining_waits_until_every_report_is_sent(self, channels: dict[str, Channel]) -> None:
+        routine = {"id": 1, "options": {"send_to": ["slack", "discord"]}}
+        report_delivery.deliver(1, routine, USER, "Scan", "Found it.")
+
+        assert report_delivery.drain(10) is True
+        assert channels["slack"].sent == channels["discord"].sent == ["Scan\n\nFound it."]
+
+    def test_a_store_going_away_lets_a_send_finish_and_drops_what_had_not_started(
+        self, channels: dict[str, Channel], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        release = threading.Event()
+        started = threading.Event()
+        stalled = channels["slack"]
+        sent = stalled.send_text
+
+        def stall(text: str, *, wait: bool) -> DeliveryResult:
+            started.set()
+            release.wait(30)
+            return sent(text, wait=wait)
+
+        monkeypatch.setattr(stalled, "send_text", stall)
+        routine = {"id": 1, "options": {"send_to": ["slack"]}}
+        report_delivery.deliver(1, routine, USER, "Scan", "First.")
+        report_delivery.deliver(2, routine, USER, "Scan", "Second.")
+        assert started.wait(10)
+
+        report_delivery.forget_waiting(0.05)
+        release.set()
+
+        assert report_delivery.drain(10) is True
+        assert stalled.sent == ["Scan\n\nFirst."]
+
     def test_a_stalled_channel_never_delays_the_others(
         self, channels: dict[str, Channel], monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -435,7 +528,7 @@ class TestWorkers:
     ) -> None:
         release = threading.Event()
         recorded: list[tuple[Any, ...]] = []
-        monkeypatch.setattr(agent_db, "record_sent", lambda *args: recorded.append(args))
+        monkeypatch.setattr(agent_db, "record_sent", lambda *args, **_kw: recorded.append(args))
         stalled = channels["slack"]
 
         def stall(text: str, *, wait: bool) -> DeliveryResult:

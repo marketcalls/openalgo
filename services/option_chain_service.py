@@ -56,6 +56,9 @@ from services.broker_busy import BrokerBusyError, broker_busy_result, is_broker_
 from services.option_greeks_service import (
     calculate_chain_greeks,
     calculate_time_to_expiry,
+    delta_after_cutoff,
+    exercise_delivers_underlying,
+    expiry_session_is_over,
     get_expiry_datetime,
 )
 from services.option_symbol_service import (
@@ -64,9 +67,11 @@ from services.option_symbol_service import (
     find_atm_strike_from_actual,
     get_available_strikes,
     get_option_exchange,
+    no_underlying_future_message,
     parse_underlying_symbol,
     resolve_underlying_quote,
 )
+from services.parity_forward import UNDERLYING, checked_forward
 from services.quotes_service import get_multiquotes, get_quotes, import_broker_module
 from utils.constants import CRYPTO_EXCHANGES, INSTRUMENT_PERPFUT
 from utils.logging import get_logger
@@ -234,9 +239,12 @@ def get_option_symbols_for_chain(
     return chain_symbols
 
 
-def _forward_from_chain(
-    chain: list[dict[str, Any]], atm_strike: float, underlying_ltp: float
-) -> float:
+def _checked_forward_from_chain(
+    chain: list[dict[str, Any]],
+    atm_strike: float,
+    underlying_ltp: float,
+    expiry_dt: datetime | None = None,
+) -> tuple[float, str]:
     """
     Derive the forward price from the chain's own ATM legs via put-call parity.
 
@@ -245,29 +253,70 @@ def _forward_from_chain(
     delta. The ATM call and put are already in hand, so F = K + (C - P) costs
     nothing extra.
 
-    Falls back to the underlying LTP when the ATM legs have no usable quotes.
+    Every Greek in the chain is priced off this one number, so the ATM pair is
+    checked before it is used, and replaced only when the strikes around it
+    show it is wrong: see checked_forward.
 
     Args:
         chain: Assembled chain rows
         atm_strike: ATM strike
-        underlying_ltp: Underlying spot or near-month future price
+        underlying_ltp: Underlying spot, or where no spot is listed the price of
+            the future this expiry's options are written on
+        expiry_dt: Expiry instant, for the carry a far expiry honestly holds;
+            None allows none
 
     Returns:
-        Forward price to use for the whole chain
+        (forward price for the whole chain, where it came from). The source is
+        "underlying" when the ATM legs have no usable quotes and the strikes
+        around them give no forward the underlying vouches for.
     """
-    for row in chain:
-        if row.get("strike") != atm_strike:
-            continue
-        ce = row.get("ce") or {}
-        pe = row.get("pe") or {}
-        ce_ltp = ce.get("ltp") or 0
-        pe_ltp = pe.get("ltp") or 0
-        if ce_ltp > 0 and pe_ltp > 0:
-            return round(atm_strike + ce_ltp - pe_ltp, 4)
-        break
+    years_to_expiry = calculate_time_to_expiry(expiry_dt)[0] if expiry_dt is not None else 0.0
+    checked = checked_forward(chain, atm_strike, underlying_ltp, years_to_expiry)
+    if checked is None:
+        logger.info(
+            "ATM legs unpriced and no forward from the strikes around them; "
+            "falling back to underlying LTP as the forward"
+        )
+        return underlying_ltp, UNDERLYING
+    return round(checked.price, 4), checked.source
 
-    logger.info("ATM legs unpriced; falling back to underlying LTP as the forward")
-    return underlying_ltp
+
+def _forward_from_chain(
+    chain: list[dict[str, Any]],
+    atm_strike: float,
+    underlying_ltp: float,
+    expiry_dt: datetime | None = None,
+) -> float:
+    """The forward price of _checked_forward_from_chain, for callers with no use for its source."""
+    return _checked_forward_from_chain(chain, atm_strike, underlying_ltp, expiry_dt)[0]
+
+
+def _attach_settled_greeks(
+    chain: list[dict[str, Any]], forward_price: float, delivers_underlying: bool
+) -> None:
+    """
+    Attach the Greeks of a chain whose settlement price is fixed, in place.
+
+    Delta comes from delta_after_cutoff(), judged against the chain's forward
+    because the exchange's settlement price is not known here. Gamma, theta and
+    vega are genuinely zero. No volatility is left to solve for, so
+    implied_volatility is left off.
+    """
+    if not forward_price or forward_price <= 0:
+        logger.warning("Skipping chain Greeks after the cut-off: no forward price")
+        return
+
+    for row in chain:
+        for leg_key, opt_type in (("ce", "CE"), ("pe", "PE")):
+            leg = row.get(leg_key)
+            if leg is None:
+                continue
+            leg["delta"] = delta_after_cutoff(
+                opt_type, forward_price, row["strike"], delivers_underlying
+            )
+            leg["gamma"] = 0
+            leg["theta"] = 0
+            leg["vega"] = 0
 
 
 def _attach_chain_greeks(
@@ -275,19 +324,27 @@ def _attach_chain_greeks(
     expiry_dt: datetime | None,
     forward_price: float,
     interest_rate: float | None,
+    exchange: str,
+    delivers_underlying: bool,
 ) -> None:
     """
     Attach implied_volatility and Greeks to every leg of an assembled chain, in place.
 
     One vectorized Black-76 pass over the whole ladder. Legs whose Greeks are not
     computable are left without the fields rather than filled with zeros, so a
-    caller can tell "no data" from "genuinely zero".
+    caller can tell "no data" from "genuinely zero". A leg whose IV is not reported
+    (see calculate_chain_greeks) carries implied_volatility None, its theoretical
+    Greeks and a "greeks_note" saying why. From the expiry cut-off to
+    the close of that session the legs carry the settled Greeks of
+    _attach_settled_greeks(); after it the chain has expired and carries none.
 
     Args:
         chain: Assembled chain rows, mutated in place
         expiry_dt: Expiry instant, or None if it could not be derived
         forward_price: Forward price for the chain
         interest_rate: Annualized rate percentage, or None for the default
+        exchange: The options exchange
+        delivers_underlying: From exercise_delivers_underlying()
     """
     if expiry_dt is None:
         logger.warning("Skipping chain Greeks: expiry timestamp unavailable")
@@ -295,7 +352,8 @@ def _attach_chain_greeks(
 
     time_to_expiry_years, _ = calculate_time_to_expiry(expiry_dt)
     if time_to_expiry_years <= 0:
-        logger.info("Skipping chain Greeks: option chain has expired")
+        if not expiry_session_is_over(exchange, expiry_dt):
+            _attach_settled_greeks(chain, forward_price, delivers_underlying)
         return
 
     strikes = [row["strike"] for row in chain]
@@ -311,6 +369,8 @@ def _attach_chain_greeks(
             leg = row.get(leg_key)
             if leg is None or greeks is None:
                 continue
+            if "note" in greeks:
+                leg["greeks_note"] = greeks["note"]
             leg["implied_volatility"] = greeks["iv"]
             leg["delta"] = greeks["delta"]
             leg["gamma"] = greeks["gamma"]
@@ -400,19 +460,17 @@ def get_option_chain(
             # MCX and the currency segments list no spot instrument: there is a
             # CRUDEOIL19AUG26FUT but no plain CRUDEOIL, so a spot quote returns
             # nothing and the chain comes back with no underlying price at all.
-            # The near-month future is the pricing reference instead.
+            # The future this expiry's options are written on is the pricing
+            # reference instead.
             quote_exchange = exchange.upper()
-            resolved = resolve_underlying_quote(base_symbol, quote_exchange)
+            resolved = resolve_underlying_quote(base_symbol, quote_exchange, expiry=final_expiry)
             if resolved is None:
                 return (
                     False,
                     {
                         "status": "error",
-                        "message": (
-                            f"No unexpired futures found for {base_symbol} on "
-                            f"{quote_exchange}. {quote_exchange} options are priced "
-                            "against the near-month future, which this product does "
-                            "not currently have."
+                        "message": no_underlying_future_message(
+                            base_symbol, quote_exchange, final_expiry
                         ),
                     },
                     404,
@@ -713,15 +771,25 @@ def get_option_chain(
         expiry_dt = None
         expiry_ts = None
         forward_price = None
+        forward_source = None
         try:
-            expiry_dt = get_expiry_datetime(final_expiry, options_exchange)
+            expiry_dt = get_expiry_datetime(final_expiry, options_exchange, base_symbol=base_symbol)
             expiry_ts = int(expiry_dt.timestamp())
         except ValueError:
             logger.warning(f"Could not derive expiry timestamp from {final_expiry}")
 
         if with_quotes and with_greeks:
-            forward_price = _forward_from_chain(chain, atm_strike, underlying_ltp)
-            _attach_chain_greeks(chain, expiry_dt, forward_price, interest_rate)
+            forward_price, forward_source = _checked_forward_from_chain(
+                chain, atm_strike, underlying_ltp, expiry_dt
+            )
+            _attach_chain_greeks(
+                chain,
+                expiry_dt,
+                forward_price,
+                interest_rate,
+                options_exchange,
+                exercise_delivers_underlying(base_symbol, options_exchange),
+            )
 
         return (
             True,
@@ -740,6 +808,7 @@ def get_option_chain(
                 "quotes_included": with_quotes,
                 "greeks_included": bool(with_quotes and with_greeks),
                 "forward_price": forward_price,
+                "forward_source": forward_source,
                 "chain": chain,
             },
             200,

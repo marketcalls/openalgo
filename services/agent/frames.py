@@ -220,6 +220,14 @@ class ToolEnd(Frame):
         ok: False when the call raised or returned an error.
         result: The tool's return value, already JSON-safe and length-capped.
         duration: Wall-clock seconds the call took, or None when not measured.
+        loaded: The call was made before the model had the tool's schema, so
+            nothing ran and the result is that schema
+            (:func:`~services.agent.engines.bridge_tools.details_answer`). The
+            chat shows it as a neutral step, not a failure; ``ok`` stays False.
+        misnamed: The engine's CLI refused the call, with exactly its own
+            answer for a tool it does not have (an OpenAlgo tool called without
+            its prefix, say), so nothing ran and the result says so. The chat
+            shows it as a neutral step, not a failure; ``ok`` stays False.
     """
 
     FRAME_TYPE: ClassVar[str] = "tool_end"
@@ -229,6 +237,8 @@ class ToolEnd(Frame):
     ok: bool
     result: Any = None
     duration: float | None = None
+    loaded: bool = False
+    misnamed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -246,18 +256,25 @@ class Reasoning(Frame):
 
 @dataclass(frozen=True, slots=True)
 class Ui(Frame):
-    """One chunk of OpenUI Lang markup emitted by the `render_ui` tool.
-
-    The client feeds the **whole accumulated string** to the renderer on every
-    frame, not just this delta; the renderer diffs internally.
+    """One view `render_ui` drew: a whole OpenUI Lang program.
 
     Attributes:
-        delta: The new characters only.
+        delta: The whole program.
+        view: The view's id, unique within its answer. The client keeps each
+            view as its own block and saves the view's picked values under it.
+        pages: The web pages the view's ``WebSources`` cite, each address
+            exactly as the markup writes it, in order and without repeats,
+            after ``render_ui`` checked every one against this turn's web
+            steps. Empty when the view cites none. Security invariant: the
+            browser lists and opens only these addresses, whatever else the
+            markup builds at runtime.
     """
 
     FRAME_TYPE: ClassVar[str] = "ui"
 
     delta: str
+    view: str = ""
+    pages: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -296,6 +313,11 @@ class Viz(Frame):
       once a turn per connector by `services/agent/tools/mcp.py`. Its `spec`
       is `{key, title, state, page}`: `state` is `needs_sign_in` or `expired`,
       and `page` is the connector's page in Agent settings.
+    * `setting_off` is not a chart either: it names a switch of the trader's
+      that keeps what they asked for off, sent by `show_setting`
+      (`services/agent/switches.py`). Its `spec` is
+      `{switch, ability, name, where, path}`, and `path` is the page the
+      switch is on, which the card's button opens. It changes no setting.
 
     Attributes:
         kind: Which renderer draws this. See above.

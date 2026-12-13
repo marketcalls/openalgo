@@ -69,6 +69,7 @@ class StubBridge:
     def __init__(self, name: str = "oa_1234abcd") -> None:
         self.name = name
         self.tool_names = ("get_quote",)
+        self.web: list[str] = []
 
     @property
     def allowed_tools(self) -> tuple[str, ...]:
@@ -96,6 +97,9 @@ class StubBridge:
 
     def take_live_frames(self) -> list[Any]:
         return []
+
+    def note_web(self, urls: Any) -> None:
+        self.web.extend(urls)
 
     def close(self, source: str = "turn_end") -> None:
         pass
@@ -900,6 +904,27 @@ class TestWebSearch:
         }
         assert frames[-1]["reason"] == "stop"
         assert run._guard is not None and run._guard.closed
+        assert mounted._pages.has("https://www.nseindia.com/market-data/52-week-high-equity-market")
+        assert len(mounted._pages) == 1, "a search result with a domain and no URL is not a page"
+
+    def test_a_view_may_cite_the_page_codex_opened_and_not_one_it_only_searched(
+        self, engines, mounted
+    ):
+        from agno.exceptions import RetryAgentRun
+
+        from services.agent.tools.openui import check_markup
+
+        set_knobs(engines.home, "codex", turn="web-searched")
+        play(request(bridge=mounted, web=True))
+
+        def cites(url: str) -> str:
+            return f'root = Col([s])\ns = WebSources([{{url: "{url}", title: "NSE"}}])'
+
+        opened = "https://www.nseindia.com/market-data/52-week-high-equity-market"
+        assert check_markup(cites(opened), mounted._pages).entry is not None
+        with pytest.raises(RetryAgentRun) as caught:
+            check_markup(cites("https://www.nseindia.com/"), mounted._pages)
+        assert "Open the page, then cite the address you opened" in str(caught.value)
 
     def test_codex_runs_behind_the_guard_with_live_search(self, engines, mounted):
         set_knobs(engines.home, "codex", turn="happy")
