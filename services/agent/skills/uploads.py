@@ -340,14 +340,8 @@ def checked_files(texts: Mapping[str, str]) -> UploadedPack:
         raise UploadRefused(_too_large(sum(sizes.values())))
     if SKILL_FILE not in paths:
         raise UploadRefused(f"The pack has no {SKILL_FILE} at its top.")
-    name, description = _checked_frontmatter(paths[SKILL_FILE])
-    return UploadedPack(
-        name=name,
-        description=description,
-        files=paths,
-        sha256=digest(paths),
-        size=sum(sizes.values()),
-    )
+    name, description = _checked_frontmatter(paths[SKILL_FILE], None)
+    return pack_of(name, description, paths)
 
 
 def zipped(files: Mapping[str, str], name: str) -> bytes:
