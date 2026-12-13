@@ -23,7 +23,7 @@ from database import agent_db
 from services.agent.skills import registry
 from services.agent.skills.loader import LoadedSkill, SkillError, load_skill, uploaded_skill
 from services.agent.skills.registry import SkillSpec
-from services.agent.skills.uploads import AGENT_NOTES, MAX_NAME_CHARS
+from services.agent.skills.uploads import AGENT_NOTES, UploadRefused, named, pack_of, renamed
 from services.agent.tools import SURFACE_CHART, SURFACE_CHAT
 from utils.logging import get_logger
 
@@ -36,8 +36,6 @@ CHARS_PER_TOKEN = 4
 
 UPLOADED = "uploaded"
 BUILTIN = "builtin"
-#: What an uploaded skill renamed for a skill that ships with OpenAlgo ends in.
-RENAMED_SUFFIX = "-uploaded"
 
 
 def tokens(text: str) -> int:
@@ -67,45 +65,61 @@ def _uploaded_names() -> frozenset[str]:
 
 def _free_name(name: str, taken: Collection[str]) -> str:
     number = 1
-    while True:
-        suffix = RENAMED_SUFFIX if number == 1 else f"{RENAMED_SUFFIX}-{number}"
-        candidate = f"{name[: MAX_NAME_CHARS - len(suffix)].rstrip('-')}{suffix}"
-        if candidate not in taken:
-            return candidate
+    while renamed(name, number) in taken:
         number += 1
+    return renamed(name, number)
+
+
+def _renamed_pack(name: str, new_name: str) -> agent_db.UploadedPack | None:
+    """Uploaded skill ``name`` under ``new_name``, its ``SKILL.md`` saying so when it can."""
+    stored = agent_db.get_uploaded_skill(name)
+    if stored is None:
+        return None
+    files = stored["files"]
+    try:
+        files = named(files, new_name)
+    except UploadRefused:
+        logger.warning("The SKILL.md of the uploaded skill %s still names it %s", new_name, name)
+    return pack_of(new_name, stored["description"], files)
 
 
 def settle_uploaded_names() -> list[str]:
     """Rename each uploaded skill whose name a skill that ships with OpenAlgo now has.
 
-    ``backtesting`` becomes ``backtesting-uploaded``, every bot's switch
-    following it, so the shipped skill never takes the uploaded one's place on
-    a bot that had it on, and starts off like any new skill. Never raises.
+    ``backtesting`` becomes ``backtesting-uploaded``, in its ``SKILL.md`` too,
+    every bot's switch following it, so the shipped skill never takes the
+    uploaded one's place on a bot that had it on, and starts off like any new
+    skill. Never raises.
 
     Returns:
         The new names.
     """
-    renamed: list[str] = []
+    moved: list[str] = []
     try:
         uploaded = agent_db.uploaded_skill_names()
         if uploaded is None:
-            return renamed
+            return moved
         builtin = registry.builtin_names()
         for name in sorted(builtin & frozenset(uploaded)):
-            new_name = _free_name(name, builtin | frozenset(uploaded) | frozenset(renamed))
-            refusal = agent_db.rename_uploaded_skill(name, new_name)
+            new_name = _free_name(name, builtin | frozenset(uploaded) | frozenset(moved))
+            pack = _renamed_pack(name, new_name)
+            refusal = (
+                agent_db.UPLOADED_SKILL_NOT_FOUND
+                if pack is None
+                else agent_db.rename_uploaded_skill(name, pack)
+            )
             if refusal is None:
                 logger.warning(
                     "The uploaded skill %s is now %s: a skill that ships with OpenAlgo has its name",
                     name,
                     new_name,
                 )
-                renamed.append(new_name)
+                moved.append(new_name)
             else:
                 logger.warning("The uploaded skill %s was not renamed: %s", name, refusal)
     except Exception:
         logger.exception("Could not rename the uploaded skills that ship with OpenAlgo now")
-    return renamed
+    return moved
 
 
 def known_names() -> frozenset[str]:

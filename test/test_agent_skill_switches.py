@@ -419,15 +419,49 @@ class TestLearnedSkillSwitch:
         assert "Deleted the skill trade-plan." in kit.skill_manage("delete", name="trade-plan")
         return kit
 
-    def test_a_skill_deleted_while_off_and_made_again_stays_off(self) -> None:
+    def test_a_skill_the_bot_deleted_while_off_and_made_again_stays_off_and_it_is_told(
+        self,
+    ) -> None:
         kit = self.off_then_deleted()
 
-        kit.skill_manage(
+        reply = kit.skill_manage(
             "create", name="trade-plan", description="Use when planning a trade", body="- y"
         )
 
         (stored,) = learned()
         assert (stored.body, stored.enabled) == ("- y", False)
+        assert "Saved the skill trade-plan. It starts off" in reply
+        assert "turn it on in your Skills settings" in reply
+
+    def test_after_the_traders_own_delete_a_skill_made_again_starts_on(self) -> None:
+        from services.agent import learned_skills, memory
+
+        kit = self.kit()
+        kit.skill_manage(
+            "create", name="trade-plan", description="Use when planning a trade", body="- x"
+        )
+        agent_db.set_learned_skill_enabled(USER, memory.BUILTIN_BOT, "trade-plan", False)
+        (stored,) = learned()
+        assert agent_db.write_learned_skill(
+            USER,
+            memory.BUILTIN_BOT,
+            "trade-plan",
+            None,
+            expected_revision=stored.revision,
+            actor="person",
+            summary="Deleted trade-plan",
+        ) == (True, None)
+
+        reply = kit.skill_manage(
+            "create", name="trade-plan", description="Use when planning a trade", body="- y"
+        )
+
+        assert "Saved the skill trade-plan." in reply and "starts off" not in reply
+        (made,) = learned()
+        assert (made.body, made.enabled) == ("- y", True)
+        section = learned_skills.index_section(USER, None)
+        assert section is not None and "trade-plan" in section.body
+        assert "- y" in kit.skill_manage("read", name="trade-plan")
 
     def test_undoing_the_delete_of_an_off_skill_brings_it_back_off(self) -> None:
         from services.agent import memory

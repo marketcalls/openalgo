@@ -7665,6 +7665,7 @@ def set_engine_cli_path(kind: str, cli_path: str | None) -> tuple[bool, str | No
 
 SKILL_CHANGED = "The skill changed since it was read"
 SKILLS_FULL = "This bot keeps as many skills as it may"
+SKILL_STORED_OFF = "Saved off, like the skill of this name the bot deleted while it was off"
 SKILL_CHANGE_NOT_FOUND = "That change is not in this bot's skill history"
 SKILL_NOT_LATEST = "Only the latest change can be undone"
 SKILL_ACTORS = ("bot", "person", "undo")
@@ -7728,15 +7729,15 @@ def _skill_text(skill: LearnedSkill | None) -> tuple[str, str] | None:
     return None if skill is None else (skill.description, skill.body)
 
 
-def _off_when_deleted(user_id: str, bot_id: int, name: str) -> bool:
-    """Whether skill ``name``'s latest change deleted it while the trader had it off."""
+def _bot_deleted_it_off(user_id: str, bot_id: int, name: str) -> bool:
+    """Whether skill ``name``'s latest change is the bot deleting it while the trader had it off."""
     last = (
         db_session.query(AgSkillChange)
         .filter_by(user_id=user_id, bot_id=bot_id, name=name)
         .order_by(AgSkillChange.id.desc())
         .first()
     )
-    if last is None or last.after is not None:
+    if last is None or last.after is not None or last.actor != "bot":
         return False
     deleted = _from_json(name, last.before)
     return deleted is not None and not deleted.enabled
@@ -7846,16 +7847,17 @@ def write_learned_skill(
 ) -> tuple[bool, str | None]:
     """Store ``written`` as skill ``name``, or delete it when None, with its journal row.
 
-    A skill made under the name of one deleted while the trader had it off
-    starts off too.
+    A skill the bot makes under the name of one it deleted while the trader had
+    it off starts off too; after the trader's own delete it starts on.
 
     Args:
         expected_revision: The revision the write was made from; 0 for a new skill.
         most: The most skills the bot may keep, checked when this adds one.
 
     Returns:
-        ``(stored, error)``: :data:`SKILL_CHANGED` when another write landed
-        first, :data:`SKILLS_FULL` when a new skill would pass ``most``.
+        ``(stored, message)``: stored, :data:`SKILL_STORED_OFF` for a new skill
+        that starts off; not stored, :data:`SKILL_CHANGED` when another write
+        landed first, :data:`SKILLS_FULL` when a new skill would pass ``most``.
     """
     if actor not in SKILL_ACTORS:
         raise ValueError(f"Unknown skill actor {actor!r}")
@@ -7867,7 +7869,12 @@ def write_learned_skill(
             kept = db_session.query(AgSkill).filter_by(user_id=user_id, bot_id=bot_id).count()
             if kept >= most:
                 return False, SKILLS_FULL
-        if row is None and written is not None and _off_when_deleted(user_id, bot_id, name):
+        if (
+            row is None
+            and written is not None
+            and actor == "bot"
+            and _bot_deleted_it_off(user_id, bot_id, name)
+        ):
             written = replace(written, enabled=False)
         before = _skill_json(_learned(row))
         if not _put_skill(user_id, bot_id, name, row, written):
@@ -7884,7 +7891,8 @@ def write_learned_skill(
             conversation_id=conversation_id,
         )
         db_session.commit()
-        return True, None
+        starts_off = row is None and written is not None and not written.enabled
+        return True, SKILL_STORED_OFF if starts_off else None
     except IntegrityError:
         db_session.rollback()
         return False, SKILL_CHANGED
@@ -8063,12 +8071,13 @@ def delete_uploaded_skill(name: str) -> bool | None:
     return True if refusal is None else None
 
 
-def rename_uploaded_skill(name: str, new_name: str) -> str | None:
-    """Rename an uploaded skill, every bot's switch for it following, in one write.
+def rename_uploaded_skill(name: str, renamed: UploadedPack) -> str | None:
+    """Store uploaded skill ``name`` as ``renamed``, every bot's switch following it, in
+    one write.
 
     Returns:
         None once renamed, else why not: :data:`UPLOADED_SKILL_NOT_FOUND`,
-        :data:`UPLOADED_SKILL_EXISTS` for a ``new_name`` taken, or
+        :data:`UPLOADED_SKILL_EXISTS` for a new name taken, or
         :data:`SKILL_SWITCHES_BUSY`.
 
     Raises:
@@ -8076,16 +8085,26 @@ def rename_uploaded_skill(name: str, new_name: str) -> str | None:
     """
 
     def rename() -> str | None:
-        if db_session.query(AgUploadedSkill.id).filter_by(name=new_name).first() is not None:
+        if db_session.query(AgUploadedSkill.id).filter_by(name=renamed.name).first() is not None:
             return UPLOADED_SKILL_EXISTS
         moved = (
             db_session.query(AgUploadedSkill)
             .filter_by(name=name)
-            .update({AgUploadedSkill.name: new_name}, synchronize_session=False)
+            .update(
+                {
+                    AgUploadedSkill.name: renamed.name,
+                    AgUploadedSkill.description: renamed.description,
+                    AgUploadedSkill.files: dict(renamed.files),
+                    AgUploadedSkill.sha256: renamed.sha256,
+                    AgUploadedSkill.size: renamed.size,
+                    AgUploadedSkill.revision: AgUploadedSkill.revision + 1,
+                },
+                synchronize_session=False,
+            )
         )
         return None if moved else UPLOADED_SKILL_NOT_FOUND
 
-    return _with_switches_everywhere(name, new_name, rename)
+    return _with_switches_everywhere(name, renamed.name, rename)
 
 
 #: Tries at a write over every bot's skill switches while the trader changes them too.

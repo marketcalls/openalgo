@@ -33,10 +33,13 @@ fix, live in [docs/releases](releases/).
   skill says can widen what a bot may do, and a routine that trades without
   asking never reads an uploaded skill. If a later OpenAlgo ships a skill
   under the name of one you uploaded, yours is renamed with "-uploaded" at
-  the end, and each bot that had it on keeps it on.
+  the end, in its SKILL.md too, and each bot that had it on keeps it on.
+  Replace on it takes the pack under either name and keeps the new one.
 - **Skills a bot learned have switches too.** An off one is kept, and can be
   changed or deleted, but the bot does not read it. It stays off when the
-  bot deletes it and writes it again, and when you undo its delete.
+  bot deletes it and writes it again, and the bot is told so; it stays off
+  when you undo its delete. After you delete it yourself, the bot can write
+  it again and it starts on.
 - **The Trading page's assistant follows the built-in bot.** It offers a
   skill only when the built-in bot has it on.
 - **Automations on, per bot, and Pause all.** A bot's Automations page has an
