@@ -48,8 +48,10 @@ ORDERS_TOOLKIT = "orders"
 ACCOUNT_TOOLKIT = "account"
 SKILLS_TOOLKIT = "skills"
 SKILL_CARD_TOOLKIT = "skill_card"
+#: Draws only what the turn's own reads returned, so it adds nothing a bot may reach.
+SHOW_DATA_TOOLKIT = "show_data"
 #: Offered to every bot, never listed among the tools a bot is set up with.
-ALWAYS_OFFERED = frozenset({ORDERS_TOOLKIT, SETTING_TOOLKIT})
+ALWAYS_OFFERED = frozenset({ORDERS_TOOLKIT, SETTING_TOOLKIT, SHOW_DATA_TOOLKIT})
 
 
 @dataclass(frozen=True)

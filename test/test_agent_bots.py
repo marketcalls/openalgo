@@ -522,7 +522,9 @@ class TestPromptTies:
         assert prompts.OPENALGO_SDK_SECTION.title in text
 
     def test_every_toolkit_keeps_the_prompt_as_it_was(self) -> None:
-        every = prompts.build_system_prompt(toolkits=frozenset(bots.toolkit_choices()))
+        every = prompts.build_system_prompt(
+            toolkits=frozenset(bots.toolkit_choices()) | bots.ALWAYS_OFFERED
+        )
 
         assert every == prompts.build_system_prompt()
 

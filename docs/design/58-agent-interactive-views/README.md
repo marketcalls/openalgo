@@ -580,6 +580,56 @@ reads the table once from the parsed tree:
 Links in a cell go through react-markdown's URL filter like any other link,
 so a `javascript:` address never becomes a live link.
 
+## Drawing a stored result: show_data
+
+A model that read figures asks for a view of them by name; it never types a
+figure into one. The tool (`services/agent/tools/show_data.py`) is offered to
+every bot on every surface and model kind (`bots.ALWAYS_OFFERED`).
+
+**Labels.** Every read's `<tool_result>` block is kept for the turn and its
+opening tag gains `result="r3-kqd"`: the read's place in the turn, then three
+letters drawn for the turn (`services/agent/data_results.py`). The hook that
+does it runs outermost, on the API path (`builder.tool_hooks`) and on the
+engine bridge (`bridge_tools.run_hooks`), so the label is on what each model
+kind is shown, connector and MCP reads included (`call_mcp_tool` is a bridge
+tool like any other). A failure, a tool that changes something and show_data's
+own answer get none. A turn keeps at most 100 results.
+
+**Choosing.** `show_data(shape, source, options, title)` reads the stored JSON
+as a table (`services/agent/data_shapes.py`) and the view is chosen in code:
+
+| Shape | View |
+|---|---|
+| ranking | rank bars |
+| change | diverging bars |
+| composition | donut, with a segmented bar beside it on the toggle |
+| composition_over_time | stacked bars |
+| range (before and after, low and high) | dumbbell |
+| meter (one value within its range) | meter |
+| series (one to five over time; two or more rebased to 100) | lines |
+| compare (two to four rows of figures) | compare card |
+| headline | hero number |
+| anything else, or `auto` with no single fit | styled table |
+
+A result that does not fit the shape asked for is drawn as the table, with one
+line saying why. `options` name columns (`value`, `values`), a `limit` and a
+`sort`, never a figure. The only figures computed are a series rebased to 100,
+the Other slice and a whole's total, each from the stored values. A chat app
+gets the view's table as text, grouped the Indian way.
+
+**Limits.**
+
+- A label from an earlier turn or another chat names other letters and is
+  refused with a sentence: only what this turn read is drawn. Two turns draw
+  the same three letters once in 6,859.
+- A view or page id is not a source: a saved view stores no data, it queries
+  in the browser.
+- Figures from web search, the engines' own web search included, are text, not
+  a stored result, and are never drawn: they would be figures the model typed.
+  A read whose answer is text, or one its tool cut short, is refused the same
+  way. A table in the answer may still be styled when its cells come from a
+  stored result.
+
 ## Chat apps
 
 Telegram and WhatsApp drop charts and views today. Until a later phase renders

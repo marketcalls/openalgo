@@ -1152,6 +1152,21 @@ def _effective_trading_enabled(session_flag: Any) -> bool:
         return False
 
 
+def tool_hooks(context: ToolContext) -> list[Callable[..., Any]]:
+    """The hooks every tool of an API model's run goes through, outermost first.
+
+    The turn's result recorder, when the turn keeps results, comes before the
+    argument guard, so it keeps the answer the model is shown: a refusal of
+    the call's arguments already rewritten as a named correction, a saved key
+    already masked.
+    """
+    from services.agent import data_results, tool_guard
+
+    results = data_results.results_of(context)
+    recorder = [] if results is None else [data_results.recorder(results)]
+    return [*recorder, tool_guard.argument_guard, tool_guard.asking_guard]
+
+
 def tool_factory(context: ToolContext) -> Callable[..., list[Any]]:
     """Build the callable agno calls to decide which tools a run gets.
 
@@ -1309,7 +1324,6 @@ def build_agent(
             and an HTTP status.
     """
     agent_cls, _litellm_cls, _db_cls = _require_agno()
-    from services.agent import tool_guard
 
     requested = model_id if model_id is not None else context.extras.get("model_id")
     resolved = resolve_model(requested)
@@ -1377,9 +1391,7 @@ def build_agent(
         add_history_to_context=True,
         num_history_runs=num_history_runs,
         max_tool_calls_from_history=DEFAULT_MAX_TOOL_CALLS_FROM_HISTORY,
-        # Outermost on every tool: a call whose arguments pydantic refuses comes
-        # back to the model as a named correction rather than pydantic's text.
-        tool_hooks=[tool_guard.argument_guard, tool_guard.asking_guard],
+        tool_hooks=tool_hooks(context),
         markdown=True,
         # A verbatim system message, so the anti-injection rule is first and
         # stays first. Agno composes its own message from description and

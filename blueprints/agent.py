@@ -91,6 +91,7 @@ from services.agent import (
     chatgpt_transfer,
     check_backs,
     compaction,
+    data_results,
     follow_ups,
     inbox,
     journal,
@@ -6965,6 +6966,7 @@ def _build_context(
     if viz_sink is not None:
         extras[viz_sink_module.SINK_KEY] = viz_sink
     extras[web_sources_module.KEY] = web_sources_module.WebPageLog()
+    extras[data_results.KEY] = data_results.TurnResults()
     if body.get(CHAT_APP_FIELD) is not True:
         extras[snapshot_cards.KEY] = snapshot_cards.SnapshotCards()
     return ToolContext(
