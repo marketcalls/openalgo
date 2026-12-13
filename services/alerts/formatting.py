@@ -56,9 +56,13 @@ DEFAULT_TITLE = "Order Update"
 BOT_REPORT = "botreport"
 #: The ``api_type`` of a newer OpenAlgo release, which is not an order either.
 RELEASE_NOTICE = "releasenotice"
+#: The ``api_type`` of WhatsApp logging OpenAlgo's linked device out.
+WHATSAPP_LOGGED_OUT = "whatsapploggedout"
 #: Alerts that are not about an order: no mode banner, and their words escaped.
-NOTICE_TYPES = frozenset({BOT_REPORT, RELEASE_NOTICE})
+#: OpenAlgo writes their ``request_data`` itself, so its ``skip`` can be trusted.
+NOTICE_TYPES = frozenset({BOT_REPORT, RELEASE_NOTICE, WHATSAPP_LOGGED_OUT})
 RELEASE_TITLE = "OpenAlgo Update Available"
+WHATSAPP_LOGGED_OUT_TITLE = "WhatsApp Logged Out"
 
 #: A needs-you ping's title for each kind of item.
 REPORT_TITLES: dict[str, str] = {
@@ -137,6 +141,8 @@ def build_message(
         return report_message(request, now)
     if api_type == RELEASE_NOTICE:
         return release_message(request)
+    if api_type == WHATSAPP_LOGGED_OUT:
+        return logged_out_message(request, now)
     title = TITLES.get(api_type, DEFAULT_TITLE)
     try:
         return AlertMessage(
@@ -194,6 +200,20 @@ def release_message(release: dict[str, Any]) -> AlertMessage:
     if release.get("guide"):
         lines.append(f"Upgrade guide: {release['guide']}")
     return AlertMessage(title=RELEASE_TITLE, lines=tuple(lines))
+
+
+def logged_out_message(notice: dict[str, Any], now: datetime | None = None) -> AlertMessage:
+    """WhatsApp logged OpenAlgo out, as an alert: what stopped, and where to pair again."""
+    page = notice.get("link")
+    return AlertMessage(
+        title=WHATSAPP_LOGGED_OUT_TITLE,
+        lines=(
+            "WhatsApp logged out the linked device OpenAlgo sends from, so WhatsApp alerts "
+            "and bot chats have stopped.",
+            f"Pair it again: {page}" if page else "Pair it again on the WhatsApp page in OpenAlgo.",
+            f"Time: {(now or datetime.now()).strftime('%H:%M:%S')}",
+        ),
+    )
 
 
 def _engine_report(report: dict[str, Any], time_line: str) -> AlertMessage:

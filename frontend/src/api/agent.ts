@@ -1960,16 +1960,27 @@ export interface Watch {
  * Where an item came from: a server-started turn, an engine's safety test,
  * `chat` for a chat the trader asked in, or `setup` for an upgrade's question.
  */
-export type InboxOrigin = MessageOrigin | 'engine' | 'chat' | 'setup'
+export type InboxOrigin = MessageOrigin | 'engine' | 'chat' | 'setup' | 'channel'
 
 /**
  * What waits on the trader: `approval` (a call), `question` (a bot's
  * question), `sign_in` (a connector a run waits on), `failed` (a routine or
  * check-back that could not run, one per failure streak), `engine` (an
- * engine a failed re-test switched off) or `offer` (skills to turn on for a
- * bot, once, after an upgrade turned every skill off).
+ * engine a failed re-test switched off), `offer` (skills to turn on for a
+ * bot, once, after an upgrade turned every skill off) or `channel` (an alert
+ * channel that stopped: WhatsApp logged OpenAlgo out).
  */
-export type InboxKind = 'approval' | 'question' | 'sign_in' | 'failed' | 'engine' | 'offer'
+export type InboxKind =
+  | 'approval'
+  | 'question'
+  | 'sign_in'
+  | 'failed'
+  | 'engine'
+  | 'offer'
+  | 'channel'
+
+/** The alert channel a `channel` item says stopped. */
+export type StoppedChannel = 'whatsapp'
 
 /** One call of an API run's approval, as its `confirm` card showed it. */
 export interface InboxRequirement {
@@ -2008,11 +2019,13 @@ export interface InboxCard {
   report?: string
   /** The run that asked it. */
   run?: number
-  /** The page that fixes a failure, an engine or a sign-in. */
+  /** The page that fixes a failure, an engine, a sign-in or a stopped channel. */
   fix?: string
   /** An offer's subject: the skills to turn on, by name and title. */
   offer?: 'skills'
   skills?: { name: string; title: string }[]
+  /** The alert channel that stopped, on a `channel` item. */
+  channel?: StoppedChannel
 }
 
 /** One thing that waits on the trader. Every surface reads the same item. */
