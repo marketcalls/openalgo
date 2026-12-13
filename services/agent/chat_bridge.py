@@ -715,15 +715,30 @@ def messenger_for(channel: Mapping[str, Any]) -> Messenger | None:
     return None
 
 
+def _answers_in(channel: Mapping[str, Any], user_id: str) -> bool:
+    """Whether the trader's pairing in the chat ``channel`` names answers now."""
+    try:
+        link = agent_db.channel_link(
+            str(channel.get("kind") or ""),
+            str(channel.get("external_id") or ""),
+            str(channel.get("chat_id") or ""),
+        )
+    except Exception:
+        logger.exception("Could not read the pairing a waiting message came from")
+        return False
+    return link is not None and link["user_id"] == user_id and channel_approvals.answers(link)
+
+
 def deliver(
     channel: Mapping[str, Any], user_id: str, conversation_id: int, followed: FollowedTurn
 ) -> bool:
     """Follow a turn the chat's queue started from a chat app's words, and answer there.
 
-    False when there is no app to answer in, and nothing follows the turn.
+    False when there is no app to answer in, or its pairing was switched off
+    while the words waited, and nothing follows the turn there.
     """
     messenger = messenger_for(channel)
-    if messenger is None or _connection.app is None:
+    if messenger is None or _connection.app is None or not _answers_in(channel, user_id):
         return False
     turn = Turn(user_id, conversation_id, bool(channel.get("trading")))
     run_in_app(lambda: follow(followed, messenger, turn), f"AgentChat-{channel.get('kind')}")

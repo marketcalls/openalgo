@@ -62,6 +62,10 @@ os.environ.pop("AGENT_VAULT_DIR", None)
 # httpx for the whole process.
 os.environ["AGNO_TELEMETRY"] = "false"
 
+# Importing app.py starts the update check, which asks GitHub for the latest
+# release. A test that wants it on sets the switch itself.
+os.environ["OPENALGO_UPDATE_CHECK"] = "False"
+
 # utils.broker_keys reads the .env file itself to learn which broker .env sets
 # (os.environ holds whichever broker was logged in last). Point it at a file
 # that does not exist, so no test reads the operator's broker keys and every

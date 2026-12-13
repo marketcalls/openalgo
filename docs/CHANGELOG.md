@@ -88,6 +88,33 @@ fix, live in [docs/releases](releases/).
   places its order in the Sandbox after the bot is switched to Live, and web
   search stays off when the question had it off.
 
+### A newer OpenAlgo release shows in the header and the chat apps
+
+- **Header badge:** when GitHub has a newer OpenAlgo release, the dashboard
+  header shows `v<version> available`. Its panel has the release name and
+  date, the first few points of the notes, the steps to update this install
+  (Docker, Termux, an Ubuntu server, a git checkout or a downloaded copy) and
+  links to the release notes and the upgrade guide. **Not now** hides it until
+  the next release.
+- **Alerts:** a new **OpenAlgo updates** group on `/alerts` sends one message
+  per release to Telegram and WhatsApp, also across restarts.
+- **Log:** one line at start says whether the check is on, and one names a
+  newer release when it is first seen.
+- **How it checks:** at start and every 12 hours, one request to the GitHub
+  releases API that sends nothing about the install. OpenAlgo never downloads
+  or installs anything. `OPENALGO_UPDATE_CHECK = 'False'` in `.env` turns it
+  off and no request is made; a `.env` without the line keeps it on.
+
+#### Upgrade
+
+- Run `cd upgrade && uv run migrate_all.py` (Docker does it on start). Its new
+  `migrate_alert_openalgo_updates.py` ticks the OpenAlgo updates group once on
+  every alert channel that is on and whose groups were saved before the group
+  existed, so existing installs hear about releases too. A channel that is
+  off, or saved since, is left alone, and a group you untick afterwards stays
+  unticked: each channel offered the group is recorded in the new
+  `alert_channel_offers` table.
+
 ### Agent: skills, automations, alerts and chat links switch on and off per bot, and skills start off
 
 - **Every skill starts off, for every bot.** A skill on adds its guidance to
@@ -136,7 +163,9 @@ fix, live in [docs/releases](releases/).
   bot back.
 - **Chat-app links switch off.** Each Telegram or WhatsApp link has an Answer
   switch. While it is off, a message there gets one short reply saying the bot
-  is paused here, and nothing else runs. A routine's report still goes there,
+  is paused here, and nothing else runs. A message that was waiting for the
+  bot's answer when you switched it off runs in OpenAlgo and is answered
+  there, not in the app. A routine's report still goes there,
   but a question in it is not offered there and waits in the Inbox, and no
   reply there answers it. An Approve or Deny pressed there gets
   one line saying the app is off for that bot and the request waits in
