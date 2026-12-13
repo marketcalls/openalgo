@@ -624,6 +624,64 @@ def test_option_chain_api_after_the_cutoff_tells_a_stock_series_from_an_index_on
     assert "implied_volatility" not in below["ce"]
 
 
+def test_option_chain_after_the_cutoff_judges_moneyness_against_the_checked_forward(monkeypatch):
+    """A stale ATM pair is outvoted by the strikes around it, after the cut-off as before it.
+
+    At 15:35 the legs trade at their intrinsic value against a settlement of
+    about 1312. The ATM pair still holds a call of 50, which implies 1349.95,
+    and the underlying quote reads 1300. The four strikes around the ATM one
+    imply 1311.95 or 1312.05, so the forward is their median, 1312: the 1300
+    call is in the money and the 1320 call is not. Judged against the
+    underlying the 1300 call would be at the money (delta 0), and judged
+    against the ATM pair the 1320 call would be in it (delta 1).
+    """
+    _at(monkeypatch, _ist(29, 15, 35))
+    premiums = {
+        1260.0: (52.0, 0.05),
+        1280.0: (32.0, 0.05),
+        1300.0: (50.0, 0.05),
+        1320.0: (0.05, 8.0),
+        1340.0: (0.05, 28.0),
+    }
+    quotes = {
+        f"RELIANCE29DEC26{int(strike)}{kind}": ltp
+        for strike, (call, put) in premiums.items()
+        for kind, ltp in (("CE", call), ("PE", put))
+    }
+    oc = option_chain_service
+    monkeypatch.setattr(oc, "get_quotes", lambda **k: (True, {"data": {"ltp": 1300.0}}, 200))
+    monkeypatch.setattr(oc, "get_available_strikes", lambda *a: list(premiums))
+    monkeypatch.setattr(oc, "get_option_symbols_for_chain", _chain_symbols)
+    monkeypatch.setattr(oc, "get_auth_token_broker", lambda *a, **k: (None, None, None))
+    monkeypatch.setattr(
+        oc,
+        "get_multiquotes",
+        lambda symbols, api_key=None: (
+            True,
+            {
+                "results": [
+                    {"symbol": item["symbol"], "data": {"ltp": quotes[item["symbol"]]}}
+                    for item in symbols
+                ]
+            },
+            200,
+        ),
+    )
+
+    ok, body, status = oc.get_option_chain("RELIANCE", "NSE", "29DEC26", 2, "key", with_greeks=True)
+
+    assert ok and status == 200
+    assert (body["forward_price"], body["forward_source"]) == (1312.0, "strikes_around_atm")
+    deltas = {row["strike"]: (row["ce"]["delta"], row["pe"]["delta"]) for row in body["chain"]}
+    assert deltas == {
+        1260.0: (1.0, 0.0),
+        1280.0: (1.0, 0.0),
+        1300.0: (1.0, 0.0),
+        1320.0: (0.0, -1.0),
+        1340.0: (0.0, -1.0),
+    }
+
+
 def test_xaut_option_chain_at_1800_still_has_implied_volatility(monkeypatch):
     """XAUT settles at 21:30 IST, four hours after BTC and ETH, so its chain is alive at 18:00."""
     _at(monkeypatch, _ist(18, 18, 0))
