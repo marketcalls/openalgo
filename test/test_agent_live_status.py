@@ -226,13 +226,83 @@ def test_thinking_with_no_heading_gives_its_first_finished_clause() -> None:
 
 def test_the_model_s_words_lose_their_markdown_and_secrets_and_stay_short() -> None:
     secret = "sk-" + "b" * 30
-    assert live_status.words(f"**Use** `{secret}` now.") == "Use redacted now"
+    assert live_status.words(f"**Use** {secret} now.") == "Use redacted now"
     long = live_status.words("word " * 30)
     assert len(long) <= STATUS_PHRASE_MAX and long.endswith("…")
 
 
 def test_the_sentence_before_a_tool_call_is_its_narration() -> None:
     assert live_status.narration("NIFTY is up. Let me check the chain.") == "Let me check the chain"
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        'Let me call get_quotes with {"symbols": ["NIFTY"]}.',
+        "I will run place_order for 50 NIFTY.",
+        "Let me call getquotes for NIFTY.",
+        "Calling placeorder for 50 NIFTY.",
+        "I'll use mcp__openalgo__get_option_chain on NIFTY.",
+        "Now getOptionChain for NIFTY.",
+        "Check `positions` first.",
+        "Run quotes(NIFTY) now.",
+        "Send qty=50 to the desk.",
+    ],
+)
+def test_words_that_name_a_tool_or_read_as_code_are_never_a_phrase(said: str) -> None:
+    assert live_status.reasoning_title(said) == ""
+    assert live_status.narration(said) == ""
+
+
+def test_a_symbol_keeps_its_underscore() -> None:
+    assert (
+        live_status.reasoning_title("Weighing NIFTY_FUT against BANK_NIFTY spot. Then")
+        == "Weighing NIFTY_FUT against BANK_NIFTY spot"
+    )
+
+
+def test_a_turn_whose_words_name_a_tool_shows_the_step_words_instead() -> None:
+    turn = Watched()
+
+    turn.see({"type": "reasoning", "delta": 'Let me call get_quotes with {"symbols": ...'})
+    turn.see({"type": "reasoning", "delta": "}.\n\n"})
+    assert turn.shown == ("", "thinking")
+
+    turn.see({"type": "token", "delta": "I will run place_order for 50 NIFTY."})
+    turn.see({"type": "tool_start", "id": "a", "name": "place_order", "args": {"symbol": "NIFTY"}})
+    assert turn.shown == tool_phrases.tool_phrase("place_order", {"symbol": "NIFTY"})
+
+
+def test_a_connector_tool_seen_in_the_turn_is_never_named_after() -> None:
+    turn = Watched()
+
+    turn.see(
+        {
+            "type": "tool_start",
+            "id": "a",
+            "name": "call_mcp_tool",
+            "args": {"server": "kite", "tool": "kite-holdings"},
+        }
+    )
+    turn.see({"type": "tool_end", "id": "a", "name": "call_mcp_tool", "ok": True})
+    turn.see({"type": "reasoning", "delta": "Kiteholdings again for the totals.\n\n"})
+
+    assert turn.shown == ("", "thinking")
+
+
+def test_a_tool_s_own_words_that_quote_code_fall_back_to_its_step() -> None:
+    turn = Watched()
+
+    turn.see(
+        {
+            "type": "tool_start",
+            "id": "a",
+            "name": "web_search",
+            "args": {"query": "get_quotes api"},
+        }
+    )
+
+    assert turn.shown == ("", "web")
 
 
 # ---------------------------------------------------------------------------
