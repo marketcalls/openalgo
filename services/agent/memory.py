@@ -111,6 +111,24 @@ def mask(text: str) -> str:
     return _HEX_SECRET.sub(lambda match: f"«redacted {len(match.group(0))} chars»", masked)
 
 
+#: Every line break ``str.splitlines`` knows but ``\n``. SECURITY: a note is one line, and
+#: a line holding one of these would read as two in the prompt, the second as a note of the
+#: bot's own; each is made a space wherever notes are written or read.
+LINE_BREAKS = "\r\v\f\x1c\x1d\x1e\x85\u2028\u2029"
+_SPACES_FOR_BREAKS = str.maketrans(dict.fromkeys(LINE_BREAKS, " "))
+
+
+def one_line(text: str) -> str:
+    """``text`` with every line break but ``\\n`` made a space."""
+    return text.translate(_SPACES_FOR_BREAKS)
+
+
+def note_lines(text: str) -> list[str]:
+    """The lines of notes or an archive, split at ``\\n`` alone, each with every other line
+    break made a space, so nothing inside a line starts a line of its own."""
+    return [one_line(line).rstrip() for line in text.split("\n")]
+
+
 def clean(text: str) -> str:
     """One line, secrets masked."""
     return mask(" ".join(str(text or "").split()))
@@ -167,6 +185,7 @@ def imported_line(line: str, where: str, today: date) -> str:
     keeps one it was already imported with; any other line becomes an entry of ``today``.
     """
     source = imported_source(where)
+    line = one_line(line)
     head = _DATED.match(line)
     if head is None:
         return _SEP.join([f"- {today.isoformat()}", source, clean(line)])
@@ -213,12 +232,12 @@ def same_fact(left: str, right: str) -> bool:
 def visible(notes: str, today: date) -> str:
     """What a turn is shown: every line but expired and struck entries."""
     return "\n".join(
-        line for line in notes.splitlines() if not (is_struck(line) or is_expired(line, today))
+        line for line in note_lines(notes) if not (is_struck(line) or is_expired(line, today))
     ).strip()
 
 
 def _lines(text: str) -> list[str]:
-    return [line for line in text.splitlines() if line.strip()]
+    return [line for line in note_lines(text) if line.strip()]
 
 
 def _join(lines: Sequence[str]) -> str:
@@ -537,7 +556,7 @@ def person_edit(notes: str) -> str:
     Raises:
         MemoryRefusal: The notes are over :data:`MAX_LINES` or :data:`MAX_BYTES`.
     """
-    lines = [mask(line) for line in str(notes or "").splitlines()]
+    lines = [mask(line) for line in note_lines(str(notes or ""))]
     text = _join(lines).strip("\n")
     if len(_lines(text)) > MAX_LINES:
         raise MemoryRefusal(f"Memory holds at most {MAX_LINES} lines.")
@@ -560,7 +579,7 @@ def notes_section(
     if state is None:
         logger.warning("The memory of agent bot %s could not be read for this turn", bot_id)
         return None
-    shown = [line for line in visible(state.notes, today or date.today()).splitlines() if line]
+    shown = [line for line in note_lines(visible(state.notes, today or date.today())) if line]
     own = "\n".join(line for line in shown if not is_imported(line))
     imported = "\n".join(line for line in shown if is_imported(line))
     parts = [

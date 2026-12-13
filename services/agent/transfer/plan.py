@@ -294,7 +294,7 @@ def _profile_lines(plan: BotPlan, today: date) -> list[str]:
         source = memory.imported_source(f"{_TAKE_NAMES[name]} of {plan.source.name}")
         lines += [
             f"- {today.isoformat()} · {source} · {memory.clean(line)}"
-            for line in str(plan.offered[name]).splitlines()
+            for line in memory.note_lines(str(plan.offered[name]))
             if line.strip()
         ]
     return lines
@@ -314,7 +314,7 @@ def _memory(
     archive.
     """
     phrases = memory.forgotten(state)
-    lines = [line for line in (state.notes + "\n" + state.archive).splitlines() if line.strip()]
+    lines = [line for line in memory.note_lines(f"{state.notes}\n{state.archive}") if line.strip()]
     known = [memory.fact_of(line) for line in lines]
     unticked: list[str] = []
     for line in plan.source.notes:

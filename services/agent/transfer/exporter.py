@@ -90,12 +90,12 @@ def _memory(user_id: str, bot_key: int, today: date) -> dict[str, Any]:
 
     notes = [
         masked(line)
-        for line in state.notes.splitlines()
+        for line in memory.note_lines(state.notes)
         if kept(line) and not memory.is_struck(line) and not memory.is_expired(line, today)
     ]
     return {
         "notes": notes,
-        "archive": [masked(line) for line in state.archive.splitlines() if kept(line)],
+        "archive": [masked(line) for line in memory.note_lines(state.archive) if kept(line)],
     }
 
 

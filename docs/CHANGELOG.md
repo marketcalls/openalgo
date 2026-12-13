@@ -175,7 +175,11 @@ fix, live in [docs/releases](releases/).
   Every text is masked for secrets on the way out and again on the way in.
   That now covers JWTs, GitHub, AWS, Slack, Google and GitLab keys, a password
   in an address, a value named as a key, token, secret or password, and long
-  random-looking runs, wherever the agent hides secrets. A connector's or
+  random-looking runs, wherever the agent hides secrets, while instrument
+  tokens, symbols, ISINs, order ids and page tokens stay as they are, and a
+  megabyte of any text is read in well under a tenth of a second. A line
+  break inside a file's line (such as U+2028) becomes a space, so a file's
+  line never reads as a note of your bot's own. A connector's or
   watched page's address leaves as its scheme and host only, since anything
   after the host may be a token, and a part of the host that reads as a token
   (or a tunnel's made-up name) is hidden too; the import tells you which ones

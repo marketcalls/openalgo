@@ -163,8 +163,8 @@ def _memory(user_id: str, bot: plan.BotPlan, label: str) -> None:
     state = agent_db.read_memory(user_id, bot.bot_key)
     if state is None:
         raise _Moved
-    notes = [line for line in state.notes.splitlines() if line.strip()]
-    archive = [line for line in state.archive.splitlines() if line.strip()] + bot.archive
+    notes = [line for line in memory.note_lines(state.notes) if line.strip()]
+    archive = [line for line in memory.note_lines(state.archive) if line.strip()] + bot.archive
     for line in bot.notes:
         if memory.fits("\n".join([*notes, line])):
             notes.append(line)

@@ -403,13 +403,13 @@ class TestExport:
         assert (listed["beta"]["url"], listed["beta"]["address_hidden"]) == (BETA_AS_HELD, True)
 
     def test_every_common_key_shape_stays_out_of_memory_chats_and_skills(self, client: Any) -> None:
-        import test_agent_memory as memory_tests
+        import test_agent_redaction as redaction_tests
 
         desk = seed()
-        values = [*memory_tests.SECRET_SHAPES.values()]
-        values += [value for _text, value in memory_tests.NAMED_SHAPES.values()]
-        texts = [*memory_tests.SECRET_SHAPES.values()]
-        texts += [text for text, _value in memory_tests.NAMED_SHAPES.values()]
+        values = [*redaction_tests.SECRET_SHAPES.values()]
+        values += [value for _text, value in redaction_tests.NAMED_SHAPES.values()]
+        texts = [*redaction_tests.SECRET_SHAPES.values()]
+        texts += [text for text, _value in redaction_tests.NAMED_SHAPES.values()]
         said = " and ".join(texts)
         remember(desk, [f"- 2026-12-05 · {text}" for text in texts])
         learn(desk, "keys", f"- {said}")

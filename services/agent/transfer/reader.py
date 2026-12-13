@@ -97,6 +97,7 @@ def _lines(raw: Any, where: str, most: int) -> tuple[str, ...]:
         text = f.text(line, f"{where} line {number}", _LINE_CHARS)
         if "\n" in text or "\r" in text:
             raise f.refused(f"{where} line {number}", "holds more than one line")
+        text = memory.one_line(text)
         if text.strip():
             found.append(text.rstrip())
     return tuple(found)
@@ -442,7 +443,7 @@ def bot_file_v1(data: bytes, sha256: str) -> package.Package:
         key="bot-0",
         builtin=False,
         profile=dict(imported.values),
-        notes=tuple(line for line in imported.notes.splitlines() if line.strip()),
+        notes=tuple(line for line in memory.note_lines(imported.notes) if line.strip()),
         skills=tuple(
             package.LearnedSkill(skill.name, skill.description, skill.body)
             for skill in imported.skills

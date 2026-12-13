@@ -3878,8 +3878,18 @@ held values and, for tool steps, the audit redactor, and masked again on the
 way in. The audit's shared redactor (`audit.redact_secrets`, which every
 caller uses) hides provider and bearer keys, long hex, JWTs, GitHub, AWS,
 Slack, Google and GitLab keys, an address's password, a value named as a key,
-token, secret or password (an instrument token's number or symbol stays), and
-long high-entropy base64 runs. An address (a custom connector's, a watched
+token, secret or password, and long high-entropy base64 runs of 40 to 512
+characters. A name counts by its whole segments (`api_key`, `*_secret`,
+`password`, `access_token`, `pepper`, an upper-case `*_KEY`), so
+`secret_sauce`, `primary_key`, `instrument_token`, `next_page_token` and
+`fytoken` keep their values, and a token whose value is an instrument's (all
+digits, `NSE_EQ|INE002A01018`, a symbol) is kept. Every pattern starts where a
+run of its characters starts and never gives back what it read, so a megabyte
+of any text is read in well under a tenth of a second, and an audited string is
+cut before it is read. Notes are split at newlines alone (`memory.note_lines`),
+and every other line break (`\v`, `\f`, `\x1c` to `\x1e`, `\x85`, U+2028,
+U+2029) becomes a space on the way in, in `imported_line` and wherever notes
+are read, so no line of a file reads as two. An address (a custom connector's, a watched
 page's) leaves as its scheme, host and port only (`package.portable_address`):
 any part after the host may be the credential, a token in the query or a key as
 a path segment however encoded, and nothing tells which. A host label before

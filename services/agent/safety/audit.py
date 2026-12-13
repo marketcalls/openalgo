@@ -26,8 +26,12 @@ unintended order caused by one.
 
 from __future__ import annotations
 
+import functools
 import math
+import os
 import re
+import string
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -104,39 +108,166 @@ _SAFE_KEY_NAMES: frozenset[str] = frozenset(
     }
 )
 
-# Value shapes that are secrets whatever the argument is called: a provider key,
-# a bearer token, a long pure-hex string, which is what every generated key in
-# this project looks like (`secrets.token_hex(32)`), and the published prefixes
-# of the common services' keys: a JWT, GitHub (`ghp_` and kin, `github_pat_`),
-# AWS (`AKIA`, `ASIA`), Slack (`xox?-`), Google (`AIza`), GitLab (`glpat-`).
-_SECRET_VALUE_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}"),
-    re.compile(r"\bBearer\s+[A-Za-z0-9._\-]{16,}", re.IGNORECASE),
-    re.compile(r"^[0-9a-f]{32,}$", re.IGNORECASE),
-    re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
-    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"),
-    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"),
-    re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
-    re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}"),
-    re.compile(r"\bAIza[0-9A-Za-z_-]{35}"),
-    re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}"),
+# Value shapes that are secrets whatever they are called: a provider key, a
+# bearer token, a whole value of long pure hex, which is what every generated key
+# in this project looks like (`secrets.token_hex(32)`), and the published
+# prefixes of the common services' keys: a JWT, GitHub (`ghp_` and kin,
+# `github_pat_`), AWS (`AKIA`, `ASIA`), Slack (`xox?-`), Google (`AIza`), GitLab
+# (`glpat-`). Each starts only where a run of its characters starts and never
+# gives back what it read, so a scan reads each character a bounded number of
+# times, whatever the text; each runs only when the lower-cased text holds one of
+# its first letters.
+_SECRET_VALUE_PATTERNS: tuple[tuple[tuple[str, ...], re.Pattern[str]], ...] = (
+    (("sk-",), re.compile(r"sk-(?<![A-Za-z0-9_-]sk-)[A-Za-z0-9_-]{16,}+")),
+    (
+        ("bearer",),
+        re.compile(r"[Bb](?<![A-Za-z0-9_][Bb])[Ee][Aa][Rr][Ee][Rr][ \t]++[A-Za-z0-9._-]{16,}+"),
+    ),
+    ((), re.compile(r"\A[0-9a-f]{32,}+\Z", re.IGNORECASE)),
+    (
+        ("eyj",),
+        re.compile(
+            r"eyJ(?<![A-Za-z0-9_-]eyJ)[A-Za-z0-9_-]{8,}+\.[A-Za-z0-9_-]{8,}+\.[A-Za-z0-9_-]{8,}+"
+        ),
+    ),
+    (("gh",), re.compile(r"gh(?<![A-Za-z0-9_]gh)[pousr]_[A-Za-z0-9]{20,}+")),
+    (("github_pat_",), re.compile(r"github_pat_(?<![A-Za-z0-9_]github_pat_)[A-Za-z0-9_]{20,}+")),
+    (("akia", "asia"), re.compile(r"A[KS]IA(?<![A-Za-z0-9]A[KS]IA)[0-9A-Z]{16}(?![0-9A-Za-z])")),
+    (("xox",), re.compile(r"xox(?<![A-Za-z0-9_-]xox)[abposr]-[A-Za-z0-9-]{10,}+")),
+    (("aiza",), re.compile(r"AIza(?<![A-Za-z0-9_-]AIza)[0-9A-Za-z_-]{35}")),
+    (("glpat-",), re.compile(r"glpat-(?<![A-Za-z0-9_-]glpat-)[A-Za-z0-9_-]{20,}+")),
 )
 # A password in an address, ``scheme://user:password@host``: the password goes.
-_ADDRESS_PASSWORD = re.compile(r"(://[^/\s:@]+:)[^/\s@]+@")
-# ``name=value`` or ``"name": "value"`` where the name says it holds a secret. A
-# name that is not a secret's, such as an instrument token, keeps a value of all
-# digits or all letters, which a symbol or an instrument's number is and a key
-# seldom is.
-_NAMED_SECRET = re.compile(
-    r"(?i)\b([A-Za-z0-9_.-]*(?:api[_-]?key|access[_-]?key|secret|token|password|passwd"
-    r"|passphrase)[A-Za-z0-9_.-]*)([\"']?\s*[=:]\s*[\"']?)([^\s\"'&,;]{6,})"
-)
-# A run of 32 or more base64 or base64url characters that mixes upper case, lower
-# case and several digits with high entropy, as a random key does and a word, a
-# name or a path does not.
-_LONG_RUN = re.compile(r"[A-Za-z0-9+_-]{32,}={0,2}")
+_ADDRESS_PASSWORD = re.compile(r"(?<=://)([^/\s:@]{1,256}+:)[^/\s@]{1,256}+@")
+# A run of 40 to 512 base64 or base64url characters; one that mixes upper case,
+# lower case and several digits with high entropy is a random key. A shorter run
+# is an id, a symbol or a hash; a longer one, or one repeating a character four
+# times as encoded binary data does, is data such as an image.
+_LONG_RUN = re.compile(r"(?<![A-Za-z0-9+_-])[A-Za-z0-9+_-]{40,512}+(?![A-Za-z0-9+_-])={0,2}")
+_REPEATED = re.compile(r"(.)\1{3}")
 _RANDOM_BITS_PER_CHAR = 4.2
 _RANDOM_DIGITS = 3
+
+# The words one of which a secret's name holds.
+_NAME_WORDS: tuple[str, ...] = ("key", "token", "secret", "pass", "pepper", "bearer", "credential")
+# The name of ``name=value``, ``name: value`` or ``"name": "value"`` that holds one
+# of those words, read in the lower-cased text. It starts only where a name
+# starts, so every character is read a bounded number of times.
+_NAME_JOINT = re.compile(
+    r"(?<![a-z0-9_.-])"
+    rf"(?=[a-z0-9_.-]{{0,63}}?(?:{'|'.join(_NAME_WORDS)}))"
+    r"(?P<name>[a-z_][a-z0-9_.-]{0,63}+)[\"']?+[ \t]*+[=:][ \t]*+"
+)
+# How many names a text may hold before each of their places is checked on its own.
+_MAX_NAMES = 64
+_NAME_EDGE = r"(?![A-Za-z0-9_.-])[\"']?+[ \t]*+[=:][ \t]*+"
+# A value long enough to hide, quoted or not.
+_LONG_ENOUGH = r"(?=[\"'][^\"'\n]{6}|[^\s\"'&,;]{6})"
+# Its value; a quoted one may run to the end of the line unclosed, as a piece of a
+# longer output can.
+_VALUE = re.compile(
+    r"(?P<quote>[\"'])(?P<quoted>[^\"'\n]{1,4096}+)(?P<end>(?P=quote)?)"
+    r"|(?P<bare>[^\s\"'&,;]{1,4096}+)"
+)
+_ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+_SEGMENTS = re.compile(r"[_.\-\s]+")
+_CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+# Name segments that are a secret wherever they stand in a name.
+_SECRET_SEGMENTS: frozenset[str] = frozenset(
+    {
+        "password",
+        "passwd",
+        "passphrase",
+        "pepper",
+        "bearer",
+        "credential",
+        "credentials",
+        "apikey",
+        "appkey",
+        "secretkey",
+        "privatekey",
+        "accesskey",
+        "apisecret",
+        "clientsecret",
+        "accesstoken",
+        "refreshtoken",
+        "authtoken",
+        "idtoken",
+        "sessiontoken",
+        "apitoken",
+        "bottoken",
+    }
+)
+# ``<kind>_key`` and ``<kind>_secret`` that are secrets; ``primary_key``,
+# ``instrument_key`` and ``secret_sauce`` are not. An upper-case name ending in
+# ``_KEY``, as an environment variable is named, is one too.
+_KEY_KINDS: frozenset[str] = frozenset(
+    {
+        "api",
+        "app",
+        "secret",
+        "private",
+        "access",
+        "encryption",
+        "signing",
+        "master",
+        "client",
+        "session",
+        "auth",
+        "consumer",
+        "license",
+        "subscription",
+    }
+)
+_SECRET_KINDS: frozenset[str] = frozenset(
+    {"api", "app", "client", "consumer", "shared", "webhook", "signing", "jwt", "oauth"}
+)
+# ``<kind>_token`` that names data, not a credential: an instrument, a page of
+# results, a count.
+_DATA_TOKEN_KINDS: frozenset[str] = frozenset(
+    {
+        "instrument",
+        "symbol",
+        "exchange",
+        "page",
+        "next",
+        "prev",
+        "previous",
+        "cursor",
+        "continuation",
+        "pagination",
+        "sync",
+        "max",
+        "min",
+        "num",
+        "total",
+        "input",
+        "output",
+        "prompt",
+        "completion",
+        "reasoning",
+        "cached",
+    }
+)
+_SECRET_NAME = "secret"
+_TOKEN_NAME = "token"
+# What a token's value is when it names an instrument: its number, its exchange
+# and id (``NSE_EQ|INE002A01018``) or its symbol (``NIFTY24DEC24500CE``).
+_INSTRUMENT = r"\d++|[A-Z][A-Z0-9_]*+\|[A-Z0-9_-]++|[A-Z0-9][A-Z0-9&_:-]{0,29}+"
+_INSTRUMENT_ID = re.compile(_INSTRUMENT)
+_NOT_INSTRUMENT = rf"(?![\"']?+(?:{_INSTRUMENT})(?:[\"'\s&,;]|\Z))"
+_NEVER = "(?!)"
+# A value that stands for a secret rather than being one: ``YOUR_API_KEY``,
+# ``$BROKER_API_KEY``, ``${APP_KEY}``, ``<your key>``.
+_PLACEHOLDER = re.compile(r"[A-Z]++(?:_[A-Z]++)++|\$\{?[A-Za-z_][A-Za-z0-9_]*+\}?|<[^<>]*+>")
+# The shortest named value hidden; a shorter one is a flag, a count or a word.
+_MIN_NAMED_VALUE = 6
+# The shortest value of OpenAlgo's environment that is hidden wherever it
+# appears; a shorter one is too likely to be an ordinary word.
+_MIN_ENVIRONMENT_SECRET = 8
+# How far past the length kept an audited string is redacted before it is cut,
+# so a secret the cut would split is still whole when it is matched.
+_REDACT_MARGIN = 8192
 
 # Bounds. An audit row is a record, not a transcript: a tool that was handed a
 # 200KB payload must not put 200KB into the database on every call.
@@ -160,47 +291,168 @@ def is_secret_key(key: str) -> bool:
     return any(marker in lowered for marker in _SECRET_KEY_MARKERS)
 
 
-def _bits_per_char(text: str) -> float:
-    counts: dict[str, int] = {}
-    for char in text:
-        counts[char] = counts.get(char, 0) + 1
-    size = len(text)
-    return -sum(count / size * math.log2(count / size) for count in counts.values())
+@functools.lru_cache(maxsize=4096)
+def secret_name_kind(name: str) -> str | None:
+    """``"secret"`` when a value called ``name`` is a secret, ``"token"`` when it is one
+    unless it names an instrument, None when the name holds no secret.
+
+    Matched on whole segments of the name (``_``, ``-``, ``.`` and camelCase), so
+    ``secret_sauce``, ``primary_key``, ``instrument_token``, ``next_page_token``
+    and ``fytoken`` keep their values.
+    """
+    segments = [part.lower() for part in _SEGMENTS.split(_CAMEL.sub("_", name)) if part]
+    if not segments:
+        return None
+    if any(part in _SECRET_SEGMENTS for part in segments):
+        return _SECRET_NAME
+    pairs = list(zip(segments, segments[1:], strict=False))
+    if any(part == "key" and kind in _KEY_KINDS for kind, part in pairs):
+        return _SECRET_NAME
+    if any(part == "secret" and kind in _SECRET_KINDS for kind, part in pairs):
+        return _SECRET_NAME
+    if segments[-1] == "secret" or (segments[-1] == "key" and len(segments) > 1 and name.isupper()):
+        return _SECRET_NAME
+    if _TOKEN_NAME in segments:
+        place = len(segments) - 1 - segments[::-1].index(_TOKEN_NAME)
+        if place > 0 and segments[place - 1] in _DATA_TOKEN_KINDS:
+            return None
+        return _TOKEN_NAME
+    return None
+
+
+def _holds_secret(kind: str, value: str) -> bool:
+    if len(value) < _MIN_NAMED_VALUE or _PLACEHOLDER.fullmatch(value):
+        return False
+    return not (kind == _TOKEN_NAME and _INSTRUMENT_ID.fullmatch(value))
+
+
+def _alternation(names: Iterable[str]) -> str:
+    ordered = sorted(names, key=len, reverse=True)
+    return f"(?i:{'|'.join(re.escape(name) for name in ordered)})" if ordered else _NEVER
+
+
+@functools.lru_cache(maxsize=256)
+def _named_scan(secrets: frozenset[str], tokens: frozenset[str]) -> re.Pattern[str]:
+    """The places of the ``secrets`` and ``tokens`` names, in any case, whose values are
+    long enough to hide; a token's place only where its value is not an instrument's."""
+    return re.compile(
+        r"(?<![A-Za-z0-9_.-])(?:"
+        rf"(?P<secret>{_alternation(secrets)}){_NAME_EDGE}{_LONG_ENOUGH}"
+        rf"|(?P<token>{_alternation(tokens)}){_NAME_EDGE}{_LONG_ENOUGH}{_NOT_INSTRUMENT})"
+    )
+
+
+def _scan_for(text: str, lowered: str) -> tuple[re.Pattern[str], str] | None:
+    """The scan for the names in ``text`` that may hold a secret, and the text it reads,
+    or None when none can. The names are gathered first, so a text of few names is
+    scanned for those alone; one of many is checked at each place."""
+    names = set(_NAME_JOINT.findall(lowered))
+    if len(names) > _MAX_NAMES:
+        return _NAME_JOINT, lowered
+    secrets: set[str] = set()
+    tokens: set[str] = set()
+    for name in names:
+        kind = secret_name_kind(name)
+        if kind == _TOKEN_NAME and text.count(name) == lowered.count(name):
+            tokens.add(name)
+        elif kind is not None or text.count(name) != lowered.count(name):
+            secrets.add(name)
+    if not secrets and not tokens:
+        return None
+    return _named_scan(frozenset(secrets), frozenset(tokens)), text
+
+
+def _name_end(place: re.Match[str]) -> int:
+    for group in ("name", "secret", "token"):
+        if group in place.re.groupindex and place.group(group) is not None:
+            return place.end(group)
+    return place.start()
+
+
+def _hide_named_values(text: str, lowered: str) -> str:
+    """``text`` with the value of every secret's name hidden; ``lowered`` is ``text``
+    lower-cased, of the same length. A value that is kept is read again for names, so
+    ``$env:APP_KEY = ...`` and ``url: api_key=...`` are both seen."""
+    scan = _scan_for(text, lowered)
+    if scan is None:
+        return text
+    pattern, read = scan
+    kept: list[str] = []
+    copied = 0
+    place = pattern.search(read)
+    while place is not None:
+        kind = secret_name_kind(text[place.start() : _name_end(place)])
+        value = _VALUE.match(text, place.end()) if kind is not None else None
+        if (
+            kind is None
+            or value is None
+            or not _holds_secret(kind, value.group("quoted") or value.group("bare"))
+        ):
+            place = pattern.search(read, place.end())
+            continue
+        start = place.end() + len(value.group("quote") or "")
+        kept += [text[copied:start], REDACTED, value.group("end") or ""]
+        copied = value.end()
+        place = pattern.search(read, copied)
+    kept.append(text[copied:])
+    return "".join(kept)
 
 
 def _random_run(match: re.Match[str]) -> str:
-    run = match.group(0)
+    run = match.group(0).rstrip("=")
     mixed = (
-        any(char.isupper() for char in run)
-        and any(char.islower() for char in run)
-        and sum(char.isdigit() for char in run) >= _RANDOM_DIGITS
+        run.lower() != run and run.upper() != run and sum(map(str.isdigit, run)) >= _RANDOM_DIGITS
     )
-    return REDACTED if mixed and _bits_per_char(run) >= _RANDOM_BITS_PER_CHAR else run
-
-
-def _named_secret(match: re.Match[str]) -> str:
-    name, joint, value = match.groups()
-    mixed = any(char.isalpha() for char in value) and any(char.isdigit() for char in value)
-    if name.lower() in _SAFE_KEY_NAMES and not mixed:
+    if not mixed or _REPEATED.search(run):
         return match.group(0)
-    return f"{name}{joint}{REDACTED}"
+    size = len(run)
+    bits = -sum(count / size * math.log2(count / size) for count in Counter(run).values())
+    return REDACTED if bits >= _RANDOM_BITS_PER_CHAR else match.group(0)
+
+
+def environment_secrets() -> list[str]:
+    """The values of OpenAlgo's own environment whose names name a secret, longest first.
+
+    SECURITY: a command's output, a model's reply or a saved command can carry one of these
+    (the pepper, the app key, the broker's key and secret from ``.env``) in any shape, so
+    each is hidden wherever it appears, whatever surrounds it.
+    """
+    found = {
+        value
+        for name, value in os.environ.items()
+        if len(value) >= _MIN_ENVIRONMENT_SECRET and secret_name_kind(name) is not None
+    }
+    return sorted(found, key=len, reverse=True)
 
 
 def redact_secrets(value: str) -> str:
-    """``value`` with every secret-shaped substring replaced, at its full length."""
-    for pattern in _SECRET_VALUE_PATTERNS:
-        value = pattern.sub(REDACTED, value)
-    value = _ADDRESS_PASSWORD.sub(lambda found: f"{found.group(1)}{REDACTED}@", value)
-    value = _NAMED_SECRET.sub(_named_secret, value)
+    """``value`` with every secret in it replaced: OpenAlgo's own secret values, the common
+    key shapes, an address's password, a value named as a secret and a long random run.
+    Linear in the length of ``value``."""
+    for secret in environment_secrets():
+        if secret in value:
+            value = value.replace(secret, REDACTED)
+    lowered = value.lower()
+    for hints, pattern in _SECRET_VALUE_PATTERNS:
+        if not hints or any(hint in lowered for hint in hints):
+            value = pattern.sub(REDACTED, value)
+    if "://" in value:
+        value = _ADDRESS_PASSWORD.sub(lambda found: f"{found.group(1)}{REDACTED}@", value)
+    lowered = value.lower()
+    if any(word in lowered for word in _NAME_WORDS):
+        if len(lowered) != len(value):
+            lowered = value.translate(_ASCII_LOWER)
+        value = _hide_named_values(value, lowered)
     return _LONG_RUN.sub(_random_run, value)
 
 
 def _redact_text(value: str) -> str:
-    """Redact secret-shaped substrings and cap the length."""
-    value = redact_secrets(value)
-    if len(value) > _MAX_STRING:
-        return f"{value[:_MAX_STRING]}... [truncated, {len(value)} characters]"
-    return value
+    """Redact secret-shaped substrings and cap the length, cutting first where the whole
+    text is not kept."""
+    if len(value) <= _MAX_STRING:
+        return redact_secrets(value)
+    shown = redact_secrets(value[: _MAX_STRING + _REDACT_MARGIN])[:_MAX_STRING]
+    return f"{shown}... [truncated, {len(value)} characters]"
 
 
 def redact(value: Any, *, _depth: int = 0) -> Any:

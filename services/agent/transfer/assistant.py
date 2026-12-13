@@ -243,7 +243,7 @@ def _memory(raw: Mapping[str, Any], reader: _Reader) -> tuple[list[str], list[st
     if handover:
         notes.append(reader.entry(f"Handover note from {reader.source}: {handover}"))
         if len(handover) > memory.MAX_ENTRY_CHARS - 40:
-            archive += [reader.entry(line) for line in handover.splitlines() if line.strip()]
+            archive += [reader.entry(line) for line in memory.note_lines(handover) if line.strip()]
     return notes, archive
 
 
@@ -417,7 +417,7 @@ def _bot(
     profile = _profile(raw, reader, fallback, instructions)
     notes, archive = _memory(raw, reader)
     if len(instructions) > bots.INSTRUCTIONS_CHARS:
-        archive += [reader.entry(line) for line in instructions.splitlines() if line.strip()]
+        archive += [reader.entry(line) for line in memory.note_lines(instructions) if line.strip()]
     learned, packs = _skills(raw, reader)
     kept, unread = _routines(raw, reader)
     bot = package.Bot(
