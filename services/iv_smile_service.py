@@ -8,8 +8,9 @@ Plots Call IV and Put IV across strikes, calculates ATM IV and Skew.
 
 from typing import Any
 
-from services.option_chain_service import _forward_from_chain, get_option_chain
+from services.option_chain_service import _checked_forward_from_chain, get_option_chain
 from services.option_greeks_service import calculate_greeks, get_expiry_datetime
+from services.parity_forward import UNDERLYING
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -60,9 +61,9 @@ def get_iv_smile_data(
         elif options_exchange in ("BSE_INDEX", "BSE"):
             options_exchange = "BFO"
 
-        forward_price = spot_price
+        forward_price, forward_source = spot_price, UNDERLYING
         if atm_strike is not None:
-            forward_price = _forward_from_chain(
+            forward_price, forward_source = _checked_forward_from_chain(
                 full_chain,
                 atm_strike,
                 spot_price,
@@ -172,6 +173,8 @@ def get_iv_smile_data(
                 "status": "success",
                 "underlying": chain_response.get("underlying", underlying),
                 "spot_price": spot_price,
+                "forward_price": forward_price,
+                "forward_source": forward_source,
                 "atm_strike": atm_strike,
                 "atm_iv": atm_iv,
                 "skew": skew,

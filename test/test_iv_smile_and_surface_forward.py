@@ -7,9 +7,9 @@ the calls read high and the puts low.
 """
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, tzinfo
 from math import erf, log, sqrt
-from typing import Any
+from typing import Any, Self
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -39,8 +39,9 @@ def _put(forward: float, strike: float, years: float, volatility: float) -> floa
 def _clock_at(moment: datetime) -> type[datetime]:
     class Clock(datetime):
         @classmethod
-        def now(cls, tz: Any = None) -> datetime:
-            return moment.astimezone(tz) if tz is not None else moment.replace(tzinfo=None)
+        def now(cls, tz: tzinfo | None = None) -> Self:
+            stamp = moment.astimezone(tz) if tz is not None else moment.replace(tzinfo=None)
+            return cls.combine(stamp.date(), stamp.timetz())
 
     return Clock
 
@@ -128,6 +129,8 @@ def test_a_flat_chain_over_spot_reads_flat_with_no_skew(monkeypatch):
     assert len(response["chain"]) == len(NIFTY_STRIKES)
     _assert_flat(response, 15.0)
     assert response["spot_price"] == NIFTY_SPOT
+    assert response["forward_price"] == pytest.approx(NEAR.forward, abs=1e-3)
+    assert response["forward_source"] == "atm_pair"
 
 
 def test_an_index_asked_for_by_its_cash_exchange_reads_flat_too(monkeypatch):
@@ -166,6 +169,19 @@ def test_a_smile_with_no_atm_strike_named_is_read_off_the_underlying(monkeypatch
 
     for row in response["chain"]:
         assert row["ce_iv"] == pytest.approx(15.0, abs=IV_IS_REPORTED_TO), row
+    assert (response["forward_price"], response["forward_source"]) == (NIFTY_SPOT, "underlying")
+
+
+def test_a_smile_whose_atm_pair_is_unpriced_says_the_strikes_around_it_gave_the_forward(
+    monkeypatch,
+):
+    rows = NEAR.rows(NIFTY_STRIKES)
+    next(row for row in rows if row["strike"] == 24000.0)["pe"]["ltp"] = 0.0
+
+    response = _smile(monkeypatch, NEAR, "NFO", NIFTY_SPOT, rows, 24000.0)
+
+    assert response["forward_price"] == pytest.approx(NEAR.forward, abs=1e-3)
+    assert response["forward_source"] == "strikes_around_atm"
 
 
 class SurfaceMarket:
@@ -233,6 +249,10 @@ def test_every_expiry_of_a_flat_surface_reads_flat(monkeypatch):
     assert [expiry["date"] for expiry in data["expiries"]] == ["30DEC26", "23DEC27"]
     for row in data["surface"]:
         assert row == pytest.approx([15.0] * 9, abs=IV_IS_REPORTED_TO)
+    assert [expiry["forward_price"] for expiry in data["expiries"]] == pytest.approx(
+        [NEAR.forward, FAR.forward], abs=1e-3
+    )
+    assert [expiry["forward_source"] for expiry in data["expiries"]] == ["atm_pair", "atm_pair"]
     assert data["underlying_ltp"] == NIFTY_SPOT
     assert data["atm_strike"] == 24000.0
 
@@ -267,15 +287,28 @@ def test_the_forward_costs_the_surface_no_extra_request(monkeypatch):
     assert len(market.requests[0]) == len(set(market.requests[0])) == 9 + 5
 
 
-def test_a_narrow_surface_still_asks_for_the_pairs_it_has(monkeypatch):
+def test_a_narrow_surface_still_asks_for_the_listed_pairs_it_does_not_show(monkeypatch):
     """Two strikes are listed either side of the ATM strike and one is shown."""
-    market = SurfaceMarket(NIFTY_SPOT, (23800.0, 23900.0, 24000.0, 24100.0, 24200.0), NEAR)
+    listed = (23800.0, 23900.0, 24000.0, 24100.0, 24200.0)
+    market = SurfaceMarket(NIFTY_SPOT, listed, NEAR)
 
     data = market.surface(monkeypatch, strike_count=1)
 
     assert data["strikes"] == [23900.0, 24000.0, 24100.0]
     assert data["surface"] == [pytest.approx([15.0] * 3, abs=IV_IS_REPORTED_TO)]
-    assert len(market.requests[0]) == 6
+    pairs = {NEAR.symbol(strike, kind) for strike in listed for kind in ("CE", "PE")}
+    assert sorted(market.requests[0]) == sorted(pairs)
+
+
+def test_a_narrow_surface_takes_the_forward_from_pairs_outside_the_strikes_it_shows(monkeypatch):
+    """The ATM put and the call beside it are unpriced; the pairs left that agree lie outside the grid."""
+    market = SurfaceMarket(NIFTY_SPOT, NIFTY_STRIKES, NEAR)
+    market.unpriced.update({NEAR.symbol(24000.0, "PE"), NEAR.symbol(23900.0, "CE")})
+
+    data = market.surface(monkeypatch, strike_count=1)
+
+    assert data["surface"] == [pytest.approx([15.0] * 3, abs=IV_IS_REPORTED_TO)]
+    assert data["expiries"][0]["forward_source"] == "strikes_around_atm"
 
 
 def test_an_untraded_atm_put_leaves_the_strikes_around_it_to_give_the_forward(monkeypatch):
@@ -285,6 +318,8 @@ def test_an_untraded_atm_put_leaves_the_strikes_around_it_to_give_the_forward(mo
     data = market.surface(monkeypatch)
 
     assert data["surface"] == [pytest.approx([15.0] * 9, abs=IV_IS_REPORTED_TO)]
+    assert data["expiries"][0]["forward_price"] == pytest.approx(NEAR.forward, abs=1e-3)
+    assert data["expiries"][0]["forward_source"] == "strikes_around_atm"
 
 
 def test_a_surface_with_no_pair_priced_around_the_money_is_read_off_the_underlying(monkeypatch):
@@ -305,6 +340,25 @@ def test_a_surface_with_no_pair_priced_around_the_money_is_read_off_the_underlyi
     data = market.surface(monkeypatch)
 
     assert data["surface"] == [pytest.approx([15.0] * 9, abs=IV_IS_REPORTED_TO)]
+    assert data["expiries"][0]["forward_price"] == NIFTY_SPOT
+    assert data["expiries"][0]["forward_source"] == "underlying"
+
+
+def test_an_expiry_priced_off_the_underlying_says_so_beside_one_priced_off_its_pair(monkeypatch):
+    """Only the far expiry's legs the surface shows are priced, so its row is read off the index."""
+    market = SurfaceMarket(NIFTY_SPOT, NIFTY_STRIKES, NEAR, FAR)
+    market.unpriced.update(
+        FAR.symbol(strike, "CE" if strike < 24000.0 else "PE")
+        for strike in (23800.0, 23900.0, 24000.0, 24100.0, 24200.0)
+    )
+
+    data = market.surface(monkeypatch)
+
+    assert data["surface"][0] == pytest.approx([15.0] * 9, abs=IV_IS_REPORTED_TO)
+    assert [(row["forward_price"], row["forward_source"]) for row in data["expiries"]] == [
+        (pytest.approx(NEAR.forward, abs=1e-3), "atm_pair"),
+        (NIFTY_SPOT, "underlying"),
+    ]
 
 
 def test_an_mcx_surface_reads_each_month_off_its_own_forward(monkeypatch):

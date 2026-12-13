@@ -7,11 +7,10 @@ Each expiry is priced off its own forward, the one its ATM call and put imply.
 Uses OTM convention: CE IV for strikes >= ATM, PE IV for strikes < ATM.
 """
 
-from collections.abc import Mapping
 from typing import Any
 
 from database.token_db_enhanced import fno_search_symbols
-from services.option_chain_service import _forward_from_chain
+from services.option_chain_service import _checked_forward_from_chain
 from services.option_greeks_service import (
     calculate_greeks,
     get_expiry_datetime,
@@ -62,11 +61,10 @@ def _get_quote_exchange(base_symbol: str, exchange: str) -> str:
     return exchange.upper()
 
 
-def _strikes_the_forward_reads(expiry_strikes: Mapping[str, Any]) -> tuple[float, list[float]]:
-    """An expiry's ATM strike, and it with the strikes either side whose calls and puts imply the forward."""
-    atm, strikes = expiry_strikes["atm"], expiry_strikes["strikes"]
-    at = strikes.index(atm)
-    return atm, strikes[max(0, at - STRIKES_EACH_SIDE) : at + STRIKES_EACH_SIDE + 1]
+def _strikes_the_forward_reads(listed: list[float], atm: float) -> list[float]:
+    """The ATM strike and the listed strikes either side, whose calls and puts imply the forward."""
+    at = listed.index(atm)
+    return listed[max(0, at - STRIKES_EACH_SIDE) : at + STRIKES_EACH_SIDE + 1]
 
 
 def get_vol_surface_data(
@@ -164,8 +162,10 @@ def get_vol_surface_data(
 
             expiry_strike_data.append({
                 "expiry": expiry,
+                "parity_strikes": _strikes_the_forward_reads(strikes, atm),
                 "strikes": selected,
                 "atm": atm,
+                "underlying_ltp": underlying_ltp,
             })
 
         if not expiry_strike_data:
@@ -205,8 +205,7 @@ def get_vol_surface_data(
                 symbols_to_fetch.append({"symbol": sym, "exchange": options_exchange})
                 symbol_map[sym] = (strike, opt_type)
 
-            expiry_atm, parity_strikes = _strikes_the_forward_reads(ed)
-            for strike in parity_strikes:
+            for strike in ed["parity_strikes"]:
                 for opt_type in ("CE", "PE"):
                     sym = _build_sym(base_symbol, expiry, strike, opt_type)
                     if sym not in symbol_map:
@@ -226,17 +225,17 @@ def get_vol_surface_data(
                         data = result.get("data", result)
                         quotes_map[sym] = data.get("ltp", 0)
 
-            forward_price = _forward_from_chain(
+            forward_price, forward_source = _checked_forward_from_chain(
                 [
                     {
                         "strike": strike,
                         "ce": {"ltp": quotes_map.get(_build_sym(base_symbol, expiry, strike, "CE"))},
                         "pe": {"ltp": quotes_map.get(_build_sym(base_symbol, expiry, strike, "PE"))},
                     }
-                    for strike in parity_strikes
+                    for strike in ed["parity_strikes"]
                 ],
-                expiry_atm,
-                underlying_ltp,
+                ed["atm"],
+                ed["underlying_ltp"],
                 expiry_dt=get_expiry_datetime(expiry, options_exchange),
             )
 
@@ -276,10 +275,15 @@ def get_vol_surface_data(
                 test_sym = _build_sym(base_symbol, expiry, common_strikes[0], "CE")
                 _, expiry_dt, _, _ = parse_option_symbol(test_sym, options_exchange)
                 from datetime import datetime
-                dte = max(0, (expiry_dt - datetime.now()).total_seconds() / 86400)
-                expiry_info.append({"date": expiry, "dte": round(dte, 1)})
+                dte = round(max(0, (expiry_dt - datetime.now()).total_seconds() / 86400), 1)
             except Exception:
-                expiry_info.append({"date": expiry, "dte": 0})
+                dte = 0
+            expiry_info.append({
+                "date": expiry,
+                "dte": dte,
+                "forward_price": forward_price,
+                "forward_source": forward_source,
+            })
 
         return True, {
             "status": "success",
