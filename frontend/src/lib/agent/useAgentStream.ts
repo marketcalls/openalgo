@@ -181,6 +181,8 @@ export interface AgentMessage {
   report: AgentReport | null
   /** Who wrote a user message the trader did not type; null for the trader's own. */
   origin: MessageOrigin | null
+  /** A user message the running answer took in while it worked. */
+  sentMidTurn: boolean
   /** True while the turn is still streaming into this message. */
   streaming: boolean
   runId: string | null
@@ -225,6 +227,7 @@ export function createAgentMessage(
     questions: [],
     report: null,
     origin: null,
+    sentMidTurn: false,
     streaming: false,
     runId: null,
     sessionId: null,
@@ -330,7 +333,10 @@ function onSteeredFrame(
 ): void {
   const answered = answerSoFar(draft, frame)
   const stored = storedId(frame.message_id)
-  const question = createAgentMessage('user', frame.content, stored ? { id: stored } : {})
+  const question = createAgentMessage('user', frame.content, {
+    ...(stored ? { id: stored } : {}),
+    sentMidTurn: true,
+  })
   const split = answered ? [answered, question] : [question]
   draft.content = ''
   draft.reasoning = ''
