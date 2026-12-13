@@ -27,6 +27,7 @@ import { serverSentence } from '@/lib/serverSentence'
 import {
   compactIndian,
   formatIndian,
+  formatRatio,
   formatStrike,
   PLOTLY_INDIAN_LOCALE,
 } from '@/lib/trading/format'
@@ -449,7 +450,10 @@ export default function GEXDashboard() {
         tickangle: -45,
       },
       yaxis: {
-        title: { text: 'Net GEX (gamma x OI x lot)', font: { color: themeColors.text, size: 12 } },
+        title: {
+          text: 'Net GEX (gamma x open interest in units)',
+          font: { color: themeColors.text, size: 12 },
+        },
         tickfont: { color: themeColors.text, size: 10 },
         tickformat: ',',
         gridcolor: themeColors.grid,
@@ -595,7 +599,7 @@ export default function GEXDashboard() {
             Lot Size: {formatIndian(gexData.lot_size, 0)}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            PCR: {gexData.pcr_oi?.toFixed(2)}
+            PCR: {formatRatio(gexData.pcr_oi)}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1">
             ATM: {formatStrike(gexData.atm_strike)}
