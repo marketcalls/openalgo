@@ -85,8 +85,8 @@ def saved(user_id: str, call: CommandCall) -> bool:
 
 
 def remember(decision: Decision) -> str | None:
-    """Save the command a "remember" answer allowed; why not, when it could not be saved."""
-    if not (decision.allow and decision.remember):
+    """Save the command an "Always allow" answer allowed; why not, when it could not be saved."""
+    if not decision.allow:
         return None
     request = decision.request
     args = request.args
@@ -158,10 +158,8 @@ def answer(
             raise inbox.Refused(inbox.NOT_OPEN, 404)
         if not pending.args.get("may_save"):
             raise SaveRefused(str(pending.args.get("save_refusal") or rules.HOLDS_SECRET))
-    decision = inbox.answer_engine(
-        user_id, run_id, request_id, allow=allow, note=note, remember=remember_it
-    )
-    refusal = remember(decision)
+    decision = inbox.answer_engine(user_id, run_id, request_id, allow=allow, note=note)
+    refusal = remember(decision) if remember_it else None
     if refusal is not None:
         logger.warning("An allowed command was not saved: %s", refusal)
     return decision

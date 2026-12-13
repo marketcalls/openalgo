@@ -307,6 +307,14 @@ def _grant(
     )
 
 
+def _offers_commands(surface: str) -> bool:
+    from services.agent import bots, tools
+
+    return any(
+        spec.key == bots.COMMANDS_TOOLKIT and surface in spec.surfaces for spec in tools.TOOLKITS
+    )
+
+
 def granted(
     context: ToolContext, bot_id: int | None, bot_name: str, *, trades_alone: bool
 ) -> ToolContext:
@@ -315,7 +323,8 @@ def granted(
     SECURITY: a run that may place orders without asking (``trades_alone``, a
     trading routine's allowance) runs no command, whatever the bot's level.
     Fails closed: a chat or setting that cannot be read gives no commands. A
-    bot whose commands are off has :attr:`Switch.BOT_COMMANDS` named off.
+    bot whose commands are off has :attr:`Switch.BOT_COMMANDS` named off, on a
+    surface that offers commands.
     """
     if trades_alone or not context.user_id:
         return replace(context, commands=None)
@@ -334,6 +343,8 @@ def granted(
     except agent_commands_db.BotNotFound:
         return replace(context, commands=None)
     if not stored.on:
+        if not _offers_commands(context.surface):
+            return replace(context, commands=None)
         off = context.switches_off | {Switch.BOT_COMMANDS.value}
         return replace(context, commands=None, switches_off=off)
     grant = _grant(bot_id, bot_name, stored, {"command_level": level})

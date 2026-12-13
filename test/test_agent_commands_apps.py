@@ -74,11 +74,11 @@ def answered(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, ...]]:
     def save(run_id: str, request_id: str, *, user_id: str, allow: bool, remember_it: bool) -> None:
         seen.append(("save", run_id, request_id, user_id, allow, remember_it))
 
-    def plain(run_id: str, request_id: str, *, user_id: str, allow: bool) -> None:
+    def plain(user_id: str, run_id: str, request_id: str, *, allow: bool) -> None:
         seen.append(("answer", run_id, request_id, user_id, allow))
 
     monkeypatch.setattr(chat_bridge.command_asking, "answer", save)
-    monkeypatch.setattr(chat_bridge.engine_approvals, "answer", plain)
+    monkeypatch.setattr(chat_bridge.inbox, "answer_engine", plain)
     return seen
 
 

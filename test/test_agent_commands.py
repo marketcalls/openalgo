@@ -111,6 +111,7 @@ class TestApproveForMe:
             assert command_engine.engine_grant(grant, "claude_code") is grant
 
 
+@pytest.mark.usefixtures("store")
 class TestTheSetting:
     def test_commands_are_off_for_a_new_bot_and_the_built_in_bot(self) -> None:
         bot_id = new_bot()
@@ -310,6 +311,14 @@ class TestTheGrant:
 
         assert switches.Switch.BOT_COMMANDS in switches.off_for(granted)
         assert switches.place(switches.Switch.BOT_COMMANDS).path == "/agent?settings=commands"
+
+    def test_a_voice_turn_does_not_name_it_since_it_runs_no_command(self) -> None:
+        bot_id = new_bot()
+        context = replace(self.context(chat(bot_id=bot_id)), surface="voice")
+
+        granted = settings.granted(context, bot_id, "Ops", trades_alone=False)
+
+        assert switches.Switch.BOT_COMMANDS.value not in granted.switches_off
 
     def test_a_bot_with_commands_on_or_trading_alone_does_not_name_it(self) -> None:
         bot_id = new_bot(may_trade=True)

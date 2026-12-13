@@ -166,10 +166,13 @@ def codex_argv(iso: Any) -> list[str]:
     return turns[-1]
 
 
-def stream(app: Any, model_id: int, answer: dict[str, Any] | None = None) -> list[dict]:
+def stream(
+    app: Any, model_id: int, answer: dict[str, Any] | None = None, **body: Any
+) -> list[dict]:
     """One turn, its cards answered with ``answer`` as they come; every frame."""
     client = signed_in(app, USER)
-    response = client.post(STREAM, json={"message": "Run it", "model_id": model_id}, buffered=False)
+    sent = {"message": "Run it", "model_id": model_id, **body}
+    response = client.post(STREAM, json=sent, buffered=False)
     assert response.status_code == 200, response.get_data(as_text=True)
     seen = ""
     for chunk in response.response:
@@ -473,7 +476,7 @@ def test_an_order_at_full_access_still_waits_for_openalgo_s_order_card(
     seen: list[list[dict]] = []
 
     def waiting() -> None:
-        seen.append(stream(app, model, {"decision": "deny"}))
+        seen.append(stream(app, model, {"decision": "deny"}, trading_enabled=True))
 
     worker = threading.Thread(target=waiting)
     worker.start()

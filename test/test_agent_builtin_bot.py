@@ -102,7 +102,9 @@ def test_every_field_a_bot_has_the_built_in_bot_has_too() -> None:
     builtin_columns = {column.name for column in agent_db.AgBuiltinBot.__table__.columns}
 
     assert builtin_columns - {"id"} == bot_columns
-    assert set(agent_db.BUILTIN_BOT_FIELDS) == bot_columns - stamps
+    commands = set(agent_db.COMMAND_BOT_FIELDS)
+    assert set(agent_db.BUILTIN_BOT_FIELDS) == bot_columns - stamps - commands
+    assert not commands & set(agent_db.BOT_FIELDS)
     assert set(bots.checked({"name": "x"}, creating=True)) == set(agent_db.BOT_FIELDS)
 
 

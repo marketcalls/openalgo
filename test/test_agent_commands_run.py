@@ -406,17 +406,20 @@ class TestTheApiTool:
 
         assert "did not allow" in said
 
-    def test_remember_on_a_request_that_is_not_a_command_s_is_refused(self) -> None:
-        asker = approvals.Asker("s", "run-2", USER, 1, "codex")
-        ask = approvals.Ask(
-            kind=approvals.RequestKind.ORDER,
-            tool="place_order",
-            server=None,
-            args={},
-            summary="",
-            missing=(),
-        )
-        request = approvals.open_request(asker, ask, lambda _decision: None)
 
-        with pytest.raises(approvals.UnknownRequest):
-            approvals.answer("run-2", request.request_id, user_id=USER, allow=True, remember=True)
+def test_stop_reaches_the_commands_of_a_steered_turn_s_later_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from services.agent import stream as agent_stream
+
+    stopped: list[str] = []
+    cancelled: list[str] = []
+    monkeypatch.setattr(agent_stream.agent_steering, "run_to_cancel", lambda _run_id: "r2")
+    monkeypatch.setattr(agent_stream.command_asking, "stop_turn", stopped.append)
+
+    agent_stream.request_cancel(SimpleNamespace(cancel_run=cancelled.append), "r1")
+
+    assert sorted(stopped) == ["r1", "r2"]
+    assert cancelled == ["r2"]

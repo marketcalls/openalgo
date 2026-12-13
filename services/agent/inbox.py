@@ -703,17 +703,9 @@ def release(item_id: int | None) -> None:
 
 
 def answer_engine(
-    user_id: str,
-    run_id: str,
-    request_id: str,
-    *,
-    allow: bool,
-    note: str | None = None,
-    remember: bool = False,
+    user_id: str, run_id: str, request_id: str, *, allow: bool, note: str | None = None
 ) -> Any:
     """Answer an engine's request through its registry, after the gate; the decision.
-
-    ``remember`` allows a command and saves it (``services.agent.commands.asking``).
 
     Raises:
         Refused: Not theirs (404), settled or ended (409), lacking an argument (409),
@@ -738,9 +730,7 @@ def answer_engine(
         )
         raise Refused(NOT_KEPT, 409) if waiting else Refused(agent_db.INBOX_NOT_FOUND, 404)
     try:
-        decision = approvals.answer(
-            run_id, request_id, user_id=user_id, allow=allow, note=note, remember=remember
-        )
+        decision = approvals.answer(run_id, request_id, user_id=user_id, allow=allow, note=note)
     except approvals.UnknownRequest as exc:
         if item is not None and agent_db.settle_inbox_item(
             int(item["id"]), "turn_end", "Its reply ended before you answered, so nothing was done."

@@ -52,8 +52,7 @@ class RequestKind(StrEnum):
     ``order`` places, changes or cancels an order. ``connector`` sends to a
     connector. ``confirmation`` is a call an API turn pauses on too, a
     routine's code or its resume, shown exactly as that turn's card shows it.
-    ``command`` runs a command on this computer, from any model kind; its
-    answer may save the command for the bot (``remember``).
+    ``command`` runs a command on this computer, from any model kind.
     """
 
     ORDER = "order"
@@ -179,8 +178,6 @@ class Decision:
     source: Source
     actor: str | None = None
     note: str | None = None
-    #: The trader allowed a command with "Always allow this command".
-    remember: bool = False
 
     def frame(self) -> EngineRequestResolved:
         return EngineRequestResolved(
@@ -248,33 +245,18 @@ def open_request(asker: Asker, ask: Ask, on_decided: Callable[[Decision], None])
 
 
 def answer(
-    run_id: str,
-    request_id: str,
-    *,
-    user_id: str,
-    allow: bool,
-    note: str | None = None,
-    remember: bool = False,
+    run_id: str, request_id: str, *, user_id: str, allow: bool, note: str | None = None
 ) -> Decision:
     """The trader's answer. Returns at once; the parked call runs on the bridge.
 
-    Args:
-        remember: Allow a command and save it for the bot; refused for any
-            other kind of request.
-
     Raises:
-        UnknownRequest: No such request on ``run_id`` for ``user_id``, or
-            ``remember`` on a request that is not a command's.
+        UnknownRequest: No such request on ``run_id`` for ``user_id``.
         AlreadyAnswered: It ended already, answered, expired or with its turn.
     """
     note = (note or "").strip()[:MAX_NOTE_CHARS] or None
     with _lock:
         request = _open_locked(run_id, request_id, user_id)
-        if remember and request.kind is not RequestKind.COMMAND:
-            raise UnknownRequest(request_id)
-        decision = Decision(
-            request, allow, Source.USER, actor=user_id, note=note, remember=remember and allow
-        )
+        decision = Decision(request, allow, Source.USER, actor=user_id, note=note)
         _take_locked(request)
     _deliver(decision)
     return decision

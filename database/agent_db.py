@@ -150,6 +150,9 @@ SURFACES = ("chat", "chart", "voice")
 #: How a bot's commands are approved: ask the trader, let the engine's own reviewer
 #: decide (an API model asks), or run without asking.
 COMMAND_LEVELS = ("ask", "auto", "full")
+#: A bot's command settings: on its row, changed only on its Commands page, never
+#: through the bot fields.
+COMMAND_BOT_FIELDS = ("commands_on", "command_level", "command_folder")
 #: Who let a command run: the trader on its card, an exact saved command, or the level.
 COMMAND_APPROVERS = ("trader", "saved", "level", "denied")
 COMMAND_OUTCOMES = ("ran", "failed", "denied", "stopped", "timed_out", "refused")

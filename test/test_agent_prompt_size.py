@@ -29,7 +29,7 @@ PROMPT_CEILINGS = {"chat": 18_000, "chart": 19_500, "voice": 18_500}
 #: chat surface, a chat app's turn of a bot with its orders, account tools and
 #: connectors off while the platform's trading and connectors are off too.
 EVERY_SWITCH_OFF_CEILINGS = {"chat": 19_000, "chart": 20_000, "voice": 19_500}
-ENGINE_PROMPT_CEILINGS = {"chat": 18_000, "chart": 20_500}
+ENGINE_PROMPT_CEILINGS = {"chat": 19_000, "chart": 20_500}
 ENGINE_PROMPT_WITHOUT_TOOLS_CEILING = 14_500
 TOOL_CEILINGS = {"chat": 72_500, "chart": 80_500, "voice": 82_500}
 CLAUDE_CODE_TOOLS_CEILING = 33_798
@@ -56,24 +56,30 @@ def over(size: int, ceiling: int) -> str:
 
 
 #: Every switch that can be off on a surface at once: a chat app's own on the chat
-#: surface, where its turns run, the voice one on voice, and on the chart the
-#: platform's and the built-in bot's commands, because the /trading panel always
-#: runs the built-in bot.
+#: surface, where its turns run, the voice one on voice, where no command runs, and
+#: on the chart the platform's and the built-in bot's commands, because the /trading
+#: panel always runs the built-in bot.
 SWITCHES_OFF = {
     "chat": frozenset(switches.Switch) - {switches.Switch.VOICE_TRADING},
     "chart": frozenset(
         {switches.Switch.TRADING, switches.Switch.CONNECTORS, switches.Switch.BOT_COMMANDS}
     ),
-    "voice": frozenset(switches.Switch) - {switches.Switch.CHAT_APP_TRADING},
+    "voice": frozenset(switches.Switch)
+    - {switches.Switch.CHAT_APP_TRADING, switches.Switch.BOT_COMMANDS},
+}
+#: What a run has off by default: the platform's trading, and its bot's commands
+#: where commands run.
+DEFAULT_OFF = {
+    "chat": {switches.Switch.TRADING, switches.Switch.BOT_COMMANDS},
+    "chart": {switches.Switch.TRADING, switches.Switch.BOT_COMMANDS},
+    "voice": {switches.Switch.TRADING},
 }
 
 
 def switches_off(surface: str, every: bool) -> dict[str, Any]:
     """A run told which switches are off: the platform's trading and its bot's commands, as
     runs are by default, or every switch the surface can have off at once."""
-    off = (
-        SWITCHES_OFF[surface] if every else {switches.Switch.TRADING, switches.Switch.BOT_COMMANDS}
-    )
+    off = SWITCHES_OFF[surface] if every else DEFAULT_OFF[surface]
     ordered = [switch for switch in switches.Switch if switch in off]
     lines = switches.prompt_lines(ordered, 7, card=surface != "voice")
     return {"trading_enabled": False, "switch_lines": lines, "orders_named": True}

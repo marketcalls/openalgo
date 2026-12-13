@@ -4091,8 +4091,9 @@ A bot can run commands on the computer OpenAlgo runs on
   bot PATCH route takes no command field). Every change is a row in the bot's
   history. A run whose bot has it off is told the switch is off
   (`Switch.BOT_COMMANDS`) and can show the settings card that opens the
-  Commands page, on an API model, Claude Code and Codex; Grok and other ACP
-  engines are not told, since turning it on gives them nothing.
+  Commands page, on an API model, Claude Code and Codex. Grok and other ACP
+  engines, and voice turns, are not told, since turning it on gives them
+  nothing.
 - **Levels.** Ask for approval, Approve for me, Full access (where the switch
   starts), plus the saved exact commands of "Always allow this command" (per
   bot, model kind and folder; no prefixes or wildcards; a command holding a

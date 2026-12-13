@@ -19,8 +19,8 @@ import {
   type PanelView,
 } from '@/lib/agent/panelPages'
 import { useBotPatch } from '@/lib/agent/useBotPatch'
-import { CommandsPage } from './CommandsPage'
 import { cn } from '@/lib/utils'
+import { CommandsPage } from './CommandsPage'
 import { DetailsTab } from './DetailsTab'
 import { JournalTab } from './JournalTab'
 import { PanelHero } from './PanelHero'
