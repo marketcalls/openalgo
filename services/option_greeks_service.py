@@ -558,7 +558,14 @@ def _expired_option_greeks_response(
     option_price: float,
     interest_rate: float | None,
 ) -> dict[str, Any]:
-    """Return a stable batch response for expired option legs."""
+    """
+    What a leg answers in a batch once its expiry session has closed.
+
+    The batch answers it as a success so one expired leg does not fail the
+    basket. Like the settled answer of _past_cutoff_response() it has no time
+    value and no implied volatility; unlike it, the option no longer exists, so
+    every Greek is 0.
+    """
     if opt_type == "CE":
         intrinsic_value = max(spot_price - strike, 0)
     else:
@@ -576,9 +583,9 @@ def _expired_option_greeks_response(
         "spot_price": round(spot_price, 2),
         "option_price": round(option_price, 2),
         "intrinsic_value": round(intrinsic_value, 2),
-        "time_value": round(max(option_price - intrinsic_value, 0), 2),
+        "time_value": 0,
         "interest_rate": round(interest_rate or 0, 2),
-        "implied_volatility": 0,
+        "implied_volatility": None,
         "greeks": {
             "delta": 0,
             "gamma": 0,
@@ -762,8 +769,6 @@ def _past_cutoff_response(
         option_price=option_price,
         interest_rate=interest_rate,
     )
-    response["time_value"] = 0
-    response["implied_volatility"] = None
     response["greeks"] = {
         "delta": delta_after_cutoff(opt_type, spot_price, strike, delivers),
         "gamma": 0,
