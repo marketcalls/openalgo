@@ -437,12 +437,22 @@ class TestTurns:
         stored(model_id=own)
 
         bot_tests.chat(routes, surface="chart")
-        stored(model_id=engine_model("claude_code"))
-        bot_tests.chat(routes, surface="chart")
 
-        (_, on_its_model), (_, on_the_default) = routes.built
+        ((_, on_its_model),) = routes.built
         assert on_its_model["model_id"] == own
-        assert on_the_default["model_id"] is None
+
+    @pytest.mark.parametrize("kind", ["claude_code", "codex"])
+    def test_a_trading_panel_turn_runs_on_the_built_in_bots_engine(
+        self, routes: Any, monkeypatch: pytest.MonkeyPatch, kind: str
+    ) -> None:
+        stored(**NARROW, model_id=engine_model(kind))
+
+        turn = engine_turn(routes, monkeypatch, kind, surface="chart", trading_enabled=True)
+
+        assert turn.surface == "chart"
+        assert turn.connectors == {"alpha"}
+        assert "openscript" in turn.skills
+        assert turn.trading_enabled is False
 
     @pytest.mark.parametrize("kind", ["claude_code", "codex"])
     def test_an_engine_turn(self, routes: Any, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:

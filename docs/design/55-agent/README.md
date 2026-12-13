@@ -3233,9 +3233,8 @@ It cannot be archived or deleted, since every chat without a bot needs it.
   set. `--status` says what it would do. The app makes the row at start too.
 - *Its model.* Null follows the default model set in Agent settings, and the
   panel's model row says "(default)" and offers "Use the default model". The
-  Trading page's Assistant runs on the built-in bot's own model when that is an
-  API model, until the trader picks another there; an engine model there is
-  skipped, since engines answer only in the Agent chat.
+  Trading page's Assistant chooses its model as a chat on `/agent` does: the
+  chat's own, else the built-in bot's (an engine included), else the default.
 - *Not offered.* It never opens on the setup card: a chat with it is already
   the place to tell it what to do.
 

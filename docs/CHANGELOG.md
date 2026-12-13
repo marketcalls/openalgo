@@ -6,7 +6,7 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
-## [2.0.4.3] - Unreleased
+## [Unreleased]
 
 ### Agent: the built-in bot is a bot like any other, and wears the green hexagon
 
@@ -23,8 +23,8 @@ fix, live in [docs/releases](releases/).
 - **The Trading page's Assistant shows it and opens it.** The header draws the
   built-in bot with its name and opens its panel over the column. Its tools,
   connectors, skills and switches limit the Assistant's turns, its job and
-  instructions are given to it, and its own API model is used there until you
-  pick another.
+  instructions are given to it, and its own model, an engine included, is
+  used there unless you pick another for that chat.
 - **Its model follows the default until you set one.** The panel says
   "(default)" while it follows the model set in Agent settings, and "Use the
   default model" goes back to it.
@@ -34,8 +34,6 @@ fix, live in [docs/releases](releases/).
   (run by `migrate_all.py`) moves its name, skills and Automations on switch
   into its new row and changes nothing else. Run it with `--status` to see
   what it would do; running it again changes nothing.
-
-## [Unreleased]
 
 ### Agent: skills, automations, alerts and chat links switch on and off per bot, and skills start off
 
