@@ -174,8 +174,8 @@ def get_oi_data(
                 if lot_size is None and item["pe"].get("lotsize"):
                     lot_size = item["pe"]["lotsize"]
 
-        pcr_oi = round(total_pe_oi / total_ce_oi, 2) if total_ce_oi > 0 else 0
-        pcr_volume = round(total_pe_volume / total_ce_volume, 2) if total_ce_volume > 0 else 0
+        pcr_oi = round(total_pe_oi / total_ce_oi, 2) if total_ce_oi > 0 else None
+        pcr_volume = round(total_pe_volume / total_ce_volume, 2) if total_ce_volume > 0 else None
 
         # Build OI chain for chart
         oi_chain = []

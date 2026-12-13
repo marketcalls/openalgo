@@ -27,6 +27,7 @@ import { serverSentence } from '@/lib/serverSentence'
 import {
   compactIndian,
   formatIndian,
+  formatRatio,
   formatStrike,
   PLOTLY_INDIAN_LOCALE,
 } from '@/lib/trading/format'
@@ -595,7 +596,7 @@ export default function GEXDashboard() {
             Lot Size: {formatIndian(gexData.lot_size, 0)}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            PCR: {gexData.pcr_oi?.toFixed(2)}
+            PCR: {formatRatio(gexData.pcr_oi)}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1">
             ATM: {formatStrike(gexData.atm_strike)}

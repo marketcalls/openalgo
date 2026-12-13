@@ -407,7 +407,6 @@ reason. Known failures, each a product bug reported to be fixed in its own PR:
 | frontend-live-pnl-broker (#1631, #2266) | `frontend/src/hooks/useLivePrice.ts:289` | a live broker's realized P&L is dropped on the first tick |
 | server-greeks-expiry-day (#2695) | `services/option_greeks_service.py` | a 0.0001-year floor on the time left, so IV reads wrong in the last 52 minutes before 15:30 |
 | server-black76-iv-above-500-percent, frontend-black76-iv-above-500-percent | opengreeks and `optionGreeks.ts` | IV is capped at 500 percent |
-| pcr-without-call-oi | OI tracker and GEX services | PCR reads 0 with no call OI |
 | gex-counts-oi-once | `services/gex_service.py:101` | OI already in units is multiplied by the lot size (held to the page's own definition, gamma x OI x lot) |
 | gex-prices-off-the-forward, iv-smile-prices-off-the-forward, vol-surface | GEX, IV smile and vol surface services | IV is solved off spot, not the forward |
 | option-underlying-contract-month (#2255) | `services/option_symbol_service.py` | an MCX option is priced off the soonest future, not its own month |

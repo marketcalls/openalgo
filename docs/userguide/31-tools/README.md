@@ -55,7 +55,7 @@ Historical Greeks charts for ATM options.
 Open Interest analysis built for intraday decision-making.
 
 - Side-by-side **CE/PE OI bars** across strikes
-- **PCR (Put-Call Ratio)** overlay
+- **PCR (Put-Call Ratio)** overlay, shown as a dash when the expiry has no call OI to divide by
 - **ATM strike marker** that follows spot in real time
 - Identify OI walls and shifts in positioning
 
