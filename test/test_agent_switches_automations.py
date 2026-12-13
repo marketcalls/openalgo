@@ -21,6 +21,7 @@ from agent_engines_harness import scratch_agent_db
 
 from database import agent_db
 from services.agent import (
+    automation_switches,
     bots,
     channel_approvals,
     chat_bridge,
@@ -57,6 +58,10 @@ def store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
 
 def scheduled(bot_id: int | None = None) -> int:
     return routine_tests.made(bot_id=bot_id)
+
+
+def builtin_automations_on() -> bool:
+    return bool(agent_db.builtin_bot().automations_on)
 
 
 def enabled(routine_id: int) -> bool:
@@ -114,13 +119,13 @@ class TestABotsAutomations:
 
     def test_the_built_in_bot_has_the_same_switch(self) -> None:
         routine = scheduled()
-        assert agent_db.set_builtin_automations(USER, False)
+        assert automation_switches.set_bot(USER, None, False) is None
 
         assert routines.run_due(Starter(), NOW) == 0
-        assert agent_db.builtin_automations_on() is False
+        assert builtin_automations_on() is False
         assert enabled(routine)
 
-        assert agent_db.set_builtin_automations(USER, True)
+        assert automation_switches.set_bot(USER, None, True) is None
         assert routine in scheduled_ids()
         assert routines.run_due(Starter(), NOW) == 0
 
@@ -178,7 +183,7 @@ class TestPauseAll:
         assert all(enabled(routine) for routine in (mine, builtin_routine, event_routine))
         stored = agent_db.get_bot(bot["id"], USER)
         assert stored is not None and bool(stored.automations_on)
-        assert agent_db.builtin_automations_on() is True
+        assert builtin_automations_on() is True
 
     def test_resuming_runs_none_of_the_times_missed_while_paused(self) -> None:
         mine = scheduled(bot_tests.new_bot()["id"])
@@ -220,7 +225,7 @@ class TestWebhookWhilePaused:
         elif why == "bot":
             bot_off(bot["id"])
         elif why == "builtin":
-            assert agent_db.set_builtin_automations(USER, False)
+            assert automation_switches.set_bot(USER, None, False) is None
         else:
             assert agent_db.set_automations_paused(True)
 
@@ -252,7 +257,7 @@ class TestAutomationRoutes:
         assert stored is not None and not stored.automations_on
 
         assert call(routes, "patch", "/bots/builtin/automations", {"on": False})[0] == 200
-        assert agent_db.builtin_automations_on() is False
+        assert builtin_automations_on() is False
 
         status, listed = call(routes, "get", "/bots/all/routines")
         assert status == 200
@@ -266,7 +271,7 @@ class TestAutomationRoutes:
         status, _ = call(routes, "patch", "/bots/builtin/automations", body)
 
         assert status == 400
-        assert agent_db.builtin_automations_on() is True
+        assert builtin_automations_on() is True
 
     def test_another_trader_s_bot_is_not_found(self, routes: Any) -> None:
         theirs = bot_tests.new_bot(OTHER)
@@ -416,7 +421,7 @@ class TestSwitchesHoldWatchesAndCheckBacks:
     ) -> None:
         chat = check_back_tests.conversation()
         watch = order_tests.watched(chat)
-        assert agent_db.set_builtin_automations(USER, False)
+        assert automation_switches.set_bot(USER, None, False) is None
         order_watches.forget_all()
         starter = AnyStarter()
 
@@ -424,7 +429,7 @@ class TestSwitchesHoldWatchesAndCheckBacks:
 
         assert watch_tests.status_of(watch) == "fired"
         assert check_backs.run_due(starter, check_backs.utcnow()) == 0
-        assert agent_db.set_builtin_automations(USER, True)
+        assert automation_switches.set_bot(USER, None, True) is None
         assert check_backs.run_due(starter, check_backs.utcnow()) == 1
         assert starter.chats == [chat]
 

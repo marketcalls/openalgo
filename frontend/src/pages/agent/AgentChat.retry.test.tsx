@@ -16,6 +16,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { type AgentMessage, createAgentMessage } from '@/lib/agent/useAgentStream'
+import { builtinBot } from '@/test/botFixtures'
 import { render, screen, userEvent } from '@/test/test-utils'
 import AgentChat from './AgentChat'
 
@@ -54,7 +55,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   getSettings: async () => ({ data: { trading_enabled: false } }),
   listModels: async () => [],
   listConversations: async () => [],
-  listBots: async () => ({ bots: [], builtin: { id: null, name: 'OpenAlgo' }, toolkits: [] }),
+  listBots: async () => ({ bots: [], builtin: builtinBot(), toolkits: [] }),
 }))
 
 vi.mock('@/lib/agent/useAgentStream', async (importOriginal) => ({

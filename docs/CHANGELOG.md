@@ -8,6 +8,33 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: the built-in bot is a bot like any other, and wears the green hexagon
+
+- **Change the built-in bot like your own bots.** Its panel edits its name,
+  job, look, instructions, model, reasoning, tools, connectors, skills, order
+  and paper switches and Automations on, keeps every change in its History,
+  and shows its journal and memory. Its sidebar menu has Edit profile too.
+- **It is the green hexagon.** A new install, and an upgrade whose built-in
+  bot has no look yet, draws it green with a hexagon body and its face cut out.
+  Reset look in its panel brings that back; your own bots reset as before.
+- **Its look is drawn everywhere.** The sidebar, the chat header and its
+  turns, its panel, Automations and the Trading page's Assistant all draw it
+  the way you set it.
+- **The Trading page's Assistant shows it and opens it.** The header draws the
+  built-in bot with its name and opens its panel over the column. Its tools,
+  connectors, skills and switches limit the Assistant's turns, its job and
+  instructions are given to it, and its own model, an engine included, is
+  used there unless you pick another for that chat.
+- **Its model follows the default until you set one.** The panel says
+  "(default)" while it follows the model set in Agent settings, and "Use the
+  default model" goes back to it.
+- **It stays.** It cannot be archived or deleted, since every chat without a
+  bot of its own, the Trading page and voice need it.
+- **Upgrading keeps what you had.** `upgrade/migrate_agent_builtin_bot.py`
+  (run by `migrate_all.py`) moves its name, skills and Automations on switch
+  into its new row and changes nothing else. Run it with `--status` to see
+  what it would do; running it again changes nothing.
+
 ### Agent: send messages while the bot works, on every model
 
 - **Steer the running turn.** A message sent while the bot answers now goes

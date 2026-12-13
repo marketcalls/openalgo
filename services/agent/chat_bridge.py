@@ -142,7 +142,7 @@ def off_here(link: dict[str, Any], token: str) -> str:
     path = "/agent/inbox" if waiting is None else f"/agent/c/{waiting.conversation_id}"
     return OFF_HERE.format(
         app=APP_NAMES.get(str(link.get("kind")), "This chat app"),
-        bot=_name_of(link.get("bot_id"), user_id),
+        bot=bots.name_of(link.get("bot_id"), user_id),
         url=build_external_url(path),
     )
 
@@ -662,7 +662,7 @@ def answer(account: ChannelAccount, words: str, messenger: Messenger) -> None:
         if turn is None:
             return
         if isinstance(turn, _Paused):
-            messenger.say(paused_here(_name_of(turn.bot_id, turn.user_id)))
+            messenger.say(paused_here(bots.name_of(turn.bot_id, turn.user_id)))
             return
         with _starting_in(turn.conversation_id) as mine:
             followed = (
@@ -816,7 +816,7 @@ def _resume(waiting: Waiting, approve: bool, messenger: Messenger, token: str) -
 def new_chat(link: dict[str, Any]) -> str:
     """Make the pairing's next message open a new chat with its bot; the bot's name."""
     agent_db.point_channel(str(link["user_id"]), str(link["kind"]), link.get("bot_id"), None)
-    return _name_of(link.get("bot_id"), str(link["user_id"]))
+    return bots.name_of(link.get("bot_id"), str(link["user_id"]))
 
 
 def stop_turn(link: dict[str, Any]) -> bool:
@@ -855,11 +855,3 @@ def switch_bot(link: dict[str, Any], bot_id: int | None) -> str | None:
         return None
     agent_db.point_channel(user_id, str(link["kind"]), bot_id, None)
     return chosen.name
-
-
-def _name_of(bot_id: int | None, user_id: str) -> str:
-    try:
-        found = bots.by_id(bot_id, user_id)
-    except bots.BotUnreadable:
-        found = None
-    return found.name if found is not None else bots.builtin_name()
