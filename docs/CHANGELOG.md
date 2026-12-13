@@ -8,6 +8,23 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### WhatsApp: a logout by WhatsApp is announced on your other channels
+
+- **Told unasked, once.** When WhatsApp logs out the linked device OpenAlgo
+  sends from, the Agent's Inbox shows it and every other alert channel that is
+  switched on gets one message (Telegram while its bot runs, Slack, Discord),
+  with the link to `/whatsapp` where the device is paired again. Before, it
+  reached only the server log, the `/whatsapp` page, the send API and Flow,
+  so an unattended server stopped WhatsApp alerts without a word.
+- **Not a group.** The message goes whatever event groups a channel has
+  ticked on `/alerts`, since it says the alerts themselves stopped. A channel
+  switched off stays silent, and WhatsApp is never asked to carry it.
+- **Once per logout.** Pairing the device again closes the Inbox item; only a
+  later logout is announced again.
+- **SIM rule.** The WhatsApp guide says what India's SIM binding rule means
+  from 1 January 2027: the phone must hold the paired number's SIM, and a
+  logged-out phone account drops OpenAlgo with it.
+
 ### Agent: send messages while the bot works, on every model
 
 - **Steer the running turn.** A message sent while the bot answers now goes

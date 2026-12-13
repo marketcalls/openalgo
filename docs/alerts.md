@@ -58,6 +58,17 @@ is off is left alone, and a group you untick afterwards stays unticked.
 the alert and the header badge (see
 [the upgrade procedure](design/30-upgrade-procedure/README.md)).
 
+When WhatsApp logs out the linked device OpenAlgo sends from, WhatsApp alerts
+stop, so OpenAlgo says so unasked: an item in the Agent's Inbox, and one alert
+on every other channel that is switched on (Telegram while its bot runs, to the
+trader's linked account; Slack; Discord), with the address of the `/whatsapp`
+page where the device is paired again. It is not an event group and cannot be
+unticked, since nobody would choose not to hear that their alerts stopped, and
+WhatsApp itself is never asked to carry it. It is sent once per logout: pairing
+the device again closes the Inbox item, and only a logout after that is
+announced again. It goes to the trader who paired the device, or to the admin
+when the pairing names nobody.
+
 What a routine found is not an alert: it reports into the bot's chat, and to
 the channels the routine chose under "Also send to" on the Automations page.
 When the global Bot reports group was ticked, the upgrade gave every routine
@@ -170,6 +181,9 @@ Alerts are event driven end to end:
 2. `subscribers/alert_subscriber.py` maps it to an event group
    (`services/alerts/categories.py`) and, when at least one channel receives
    that group, publishes one `alert.raised` event (`events/alert_events.py`).
+   A WhatsApp logout (`whatsapp.logged_out`, `events/channel_events.py`) maps
+   to `alerts_stopped`, which is not a group: every channel that is on
+   receives it, and the alert names WhatsApp as a channel to skip.
 3. One delivery callback on `alert.raised` asks `services/alerts/router.py`
    which channels in `services/alerts/registry.py` are on and receive the
    group (`services/alerts/settings.py`, stored in the `alert_channels`
