@@ -92,8 +92,8 @@ curl -X POST http://127.0.0.1:5000/api/v1/optiongreeks \
 | spot_price | number | Current spot/underlying price |
 | option_price | number | Current option LTP |
 | interest_rate | number | Risk-free rate used |
-| implied_volatility | number or null | Calculated IV (%); null once the expiry cut-off has passed |
-| greeks | object | Greeks values; once the expiry cut-off has passed, the settled values described in the notes |
+| implied_volatility | number or null | Calculated IV (%); null once the expiry cut-off has passed, and null when it is not reported (see the notes) |
+| greeks | object | Greeks values; once the expiry cut-off has passed, the settled values described in the notes; when the IV is not reported, those of a leg worth its intrinsic value |
 | note | string | Present when the answer is not a solved one, and says why |
 
 ### Greeks Object Fields
@@ -121,6 +121,8 @@ curl -X POST http://127.0.0.1:5000/api/v1/optiongreeks \
 - Uses the **Black-76 model**. For F&O contracts the service attempts to resolve a per-expiry synthetic future as the forward and falls back to the underlying quote when a synthetic forward cannot be computed.
 - **Implied Volatility** is calculated using Newton-Raphson method
 - For **deep ITM** options with no time value, returns theoretical Greeks (delta = ±1)
+- **An IV above 500 percent with under a day to expiry is not reported.** It prices a move inside hours or seconds that no listed underlying is priced for, so the price behind it is a last trade from earlier: one second before the cut-off, a 24000 call at 140 with the forward at 24100 would read 4,699 percent and a theta of -3.07 million a day. The response is a success with `implied_volatility` null, `intrinsic_value`, `time_value`, a `note`, and the Greeks of a leg worth its intrinsic value: `delta` 1 (call) or -1 (put) in the money and 0 out of it, `gamma`, `theta`, `vega` and `rho` 0. A deep in-the-money leg therefore keeps its full delta: a 23000 call at 1002 with the forward at 24000, five minutes out, needs 618 percent and answers `delta` 1. With a day or more left the IV is reported however high it is. A stale price that needs a little under 500 percent is still reported; no IV line can tell it from a real one.
+- **A price no volatility can give**, a call at or above the forward or a put at or above the strike, is answered the same way, with a `note` that says so.
 - **days_to_expiry** includes fractional days for accuracy, and is the real time left on expiry day too: ten minutes before the cut-off the Greeks are priced with ten minutes.
 - **Expiry cut-off**: 15:30 IST for NFO and BFO, 12:30 for CDS, the close of that day's session for MCX, 17:30 for CRYPTO (21:30 for XAUT), or `expiry_time`. For NFO and BFO this is when an expiring contract's settlement price is fixed (the VWAP of the last 30 minutes of continuous cash trading, SEBI circular HO/47/11/11(3)2025-MRD-POD2/I/23843/2026, para 4.9.1), for index and stock options alike. A stock option trades on to 15:45 on its expiry day with its exercise already decided. A currency contract stops at 12:30 on its expiry day and is settled on the RBI reference rate of that day. The CRYPTO times are the settlement times of Delta Exchange India.
 - **MCX** (and NCO) options are settled on the daily settlement price of their underlying future on the option's expiry day, so they keep time value to the close of that day's session. The close is read from the market calendar for the expiry date, which holds 23:55 as shipped. MCX closes at 23:30 while the US is on daylight saving time (mid March to early November) and the calendar does not change with it yet: in those months set the MCX close to 23:30 under Admin, Market Timings. Left at 23:55, the Greeks count 25 minutes that are not there and implied volatility reads low, by 1.4 percent at 09:00 on expiry day, 11.5 at 22:00 and 47 at 23:20.

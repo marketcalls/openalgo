@@ -8,6 +8,110 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Option Greeks: an IV above 500 percent is solved, not stopped at 500
+
+- **IV no longer stops at 500 percent.** The IV solver searched volatility
+  only up to 500 percent, and for any price above what 500 percent gives it
+  answered exactly 500 and priced every Greek there. A NIFTY 26400 call two
+  days out, priced at 600 percent, read IV 500.00 and delta 0.4711 where the
+  true delta is 0.5030. The option chain API and page, the Greeks API and the
+  multi-leg route (and through them GEX, IV Smile and Vol Surface), the IV
+  chart and Gamma Density all did this. Now the IV is solved however high it
+  is, and the Greeks are priced at it.
+- **With under a day to expiry, an IV above 500 percent is not reported.**
+  It prices a move inside hours or seconds that no listed underlying is
+  priced for, so the price behind it is a last trade from earlier. One second
+  before the cut-off, a NIFTY 24000 call that last traded at 140 with the
+  forward at 24100 would read 4,699 percent, delta 0.69 and theta -3.07
+  million a day. The leg now shows no IV, and the Greeks of a leg worth its
+  intrinsic value: delta 1 (call) or -1 (put) in the money and 0 out of it,
+  gamma, theta, vega and rho 0. So a deep in-the-money leg keeps its full
+  delta in a position: a 23000 call at 1002 with the forward at 24000, five
+  minutes out, needs 618 percent and reads delta 1, and the Strategy
+  Builder's position delta counts it. The Greeks API and the multi-leg route
+  answer `implied_volatility` null with a `note` saying why; an option chain
+  leg carries a `greeks_note` too, and the page shows a dash for the IV; the
+  IV chart draws no IV for that candle; Gamma Density counts no gamma for
+  that leg. With a day or more left the IV is reported however high it is.
+- **A price no volatility can give has no IV.** A call priced at or above its
+  forward, or a put at or above its strike, answered an HTTP 500 above the
+  bound and an IV of thousands of percent exactly at it, while the option
+  chain answered IV 0. Every path now answers it the same way: IV null, the
+  Greeks of a leg worth its intrinsic value, and a note.
+- **Known limits.** A stale price that needs a little under 500 percent still
+  reads as real: a NIFTY ATM call 10 minutes out at a stale 200 reads 479
+  percent and a theta of -14,400 a day. No IV line separates such a price
+  from a real one; only the quote's age can. A rare real ATM IV above 500
+  percent inside the last day, on a gap day in NATURALGAS for one, now reads
+  no IV with its intrinsic Greeks. The option chain API and the Greeks API
+  solve from the last traded price, not the mid.
+
+### Option Greeks: an expired leg in a basket has no time value, and MCX legs read the calendar once
+
+- **An expired leg no longer shows its last price as time value.** In the
+  multi-leg route (`/api/v1/multioptiongreeks`), a leg whose expiry session
+  had closed answered `implied_volatility` 0 and a `time_value` of its last
+  price less its intrinsic value: a stale 12.50 on an out-of-the-money call
+  read 12.50 of time value, where the same leg between the cut-off and the
+  close read none. It now answers `time_value` 0 and `implied_volatility`
+  null, as a settled leg does, and stays a success so the basket does not
+  fail. Its Greeks stay 0: the option no longer exists.
+- **MCX legs read the market calendar once per day, not once a leg.** The
+  MCX and NCO expiry cut-off is the close of that day's session in the market
+  calendar, read on every option symbol parsed: two or three database queries
+  a leg, 81 for a 40-leg MCX chain. The session window is now cached per date
+  and exchange for a minute, and an admin's edit of the market timings or
+  holidays clears it at once. A failed read is not cached, including a failed
+  read of a special session or of the timings: those readers answer "no
+  special session" and the default hours to their other callers, which would
+  have kept a Sunday Muhurat closed, or an edited MCX close at 23:55, for the
+  minute.
+
+### MCX: open interest is counted in lots, at each contract's own price units
+
+- **What was wrong.** NSE and BSE publish option open interest in units and
+  MCX publishes it in lots (the MCX bhavcopy column is "OI (Lots)"), and
+  brokers pass the figure on as it comes. The options tools read every
+  figure as units:
+  - The OI charts and top strikes of the OI Tracker, OI Range and GEX
+    Dashboard divided MCX open interest by the lot size, so 391 GOLDM lots,
+    whose lot size is 100 (grams), read 4.
+  - Strike Profile GEX and DEX, Gamma Density and the Max Pain totals valued
+    each MCX lot as one unit of the price: CRUDEOIL figures read 100 times too
+    small, GOLDM 10 times, GOLD 100 times and ZINC 5,000 times. This is why
+    Strike Profile read a Net GEX of 0.0 Cr on CRUDEOIL, CRUDEOILM,
+    NATGASMINI and NATURALGAS (#2561).
+  - The GEX Dashboard multiplied MCX lots by the lot size. That is right where
+    a contract is quoted in the unit it trades in (CRUDEOIL, SILVER,
+    NATURALGAS) and wrong where it is not: GOLDM read 10 times too large, GOLD
+    100 times and ZINC 1,000 times too small.
+- **Now** an MCX lot counts the units its price is quoted in, from the
+  exchange's contract specification: a GOLDM lot is 100 g quoted per 10 g, so
+  10; GOLD is 1 kg per 10 g, 100; ZINC is 5 MT per kg, 5,000; CRUDEOIL is 100
+  barrels per barrel, 100. Strike Profile, Gamma Density, Max Pain and GEX
+  use it, and the OI charts show MCX open interest in the lots it is published
+  in. NFO and BFO are unchanged.
+- **CDS, BCD, NCDEX and CRYPTO are unchanged in every tool.** What their open
+  interest counts has not been established, so each tool reads it as it did:
+  the OI Tracker, OI Range and GEX Dashboard charts divide it by the lot size,
+  Strike Profile, Gamma Density and the Max Pain totals use the figure as
+  published, and GEX multiplies it by the lot size. Those readings disagree
+  with one another, and stay as they are until the unit is known.
+- **One table.** The specification is `utils/mcx_contracts.py`, an exchange
+  fact rather than a broker one. The Zerodha and Rupeezy adapters, which each
+  kept a copy for valuing trades, now read it. An MCX product missing from it
+  is counted by its lot size, as the GEX Dashboard did, and the server log
+  names the product. So is MCXBULLDEX, whose contract size changed in
+  November 2026, in a chain that gives no expiry to say which size applies;
+  the log says that.
+- **API:** the OI Tracker and GEX replies carry `oi_unit`, what their open
+  interest figures count: `units` on NFO and BFO, `lots` on MCX, and `null`
+  on CDS, BCD, NCDEX and CRYPTO. The figures themselves are unchanged.
+- **Not changed:** the open interest, PCR and max pain strike the pages show.
+- **Not checked:** what CDS, BCD, NCDEX and CRYPTO open interest counts, and
+  whether every broker passes MCX open interest in lots: none of the 39
+  adapters converts it, and only Zerodha's figure has been seen.
+
 ### Option Greeks: the last hour before expiry, and what a leg is after its cut-off
 
 - **IV and Greeks no longer read low near the cut-off.** On an expiry day the
@@ -1515,9 +1619,9 @@ changes in the app.
   exposure chart, read the lot size too large (65 times on NIFTY today). They
   now read gamma times the open interest, so each figure is smaller by the
   lot size.
-- **MCX is counted as before.** MCX open interest arrives in lots (a GOLDM
-  chain reads 391 with a lot of 10), so the lot size times the figure is its
-  open interest in units, which is what the page already used.
+- **MCX open interest arrives in lots** (a GOLDM chain reads 391), and each
+  lot counts the units its price is quoted in (see "MCX: open interest is
+  counted in lots" above).
 - **Gamma is solved off the expiry's forward.** Each strike's IV and gamma
   were solved with the underlying price as the Black-76 forward. An index
   future trades above spot, so calls read too high a volatility, puts too low,

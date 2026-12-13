@@ -18,7 +18,11 @@ from database.token_db_enhanced import fno_search_symbols
 from services.history_service import get_history
 from services.option_greeks_service import (
     DEFAULT_INTEREST_RATES,
+    at_or_above_no_arbitrage_bound,
+    black76_implied_volatility,
+    iv_too_high_for_time_left,
     parse_option_symbol,
+    theoretical_delta,
 )
 from services.option_symbol_service import (
     NO_SPOT_EXCHANGES,
@@ -498,6 +502,68 @@ def _forwards_by_candle(
     return pd.DataFrame({"price": prices, "source": sources}, index=closes.index)
 
 
+def _candle_iv_and_greeks(
+    option_close: float,
+    forward: float,
+    strike: float,
+    years_to_expiry: float,
+    interest_rate: float,
+    flag: str,
+) -> dict[str, float | None]:
+    """
+    IV in percent and Greeks of one candle, each None where it cannot be solved.
+
+    A price at or above the no-arbitrage bound, or whose IV is more than the
+    time left can carry (iv_too_high_for_time_left), has IV None and the Greeks
+    of a leg worth its intrinsic value, as in the Greeks API.
+    """
+    from opengreeks import black76
+
+    unsolved: dict[str, float | None] = {
+        "iv": None,
+        "delta": None,
+        "gamma": None,
+        "theta": None,
+        "vega": None,
+    }
+    if not (years_to_expiry > 0 and option_close > 0 and forward > 0):
+        return unsolved
+    intrinsic_only: dict[str, float | None] = {
+        "iv": None,
+        "delta": theoretical_delta(flag, forward, strike),
+        "gamma": 0.0,
+        "theta": 0.0,
+        "vega": 0.0,
+    }
+    if at_or_above_no_arbitrage_bound(
+        option_close, forward, strike, interest_rate, years_to_expiry, flag
+    ):
+        return intrinsic_only
+    try:
+        sigma = black76_implied_volatility(
+            option_close, forward, strike, interest_rate, years_to_expiry, flag
+        )
+    except Exception:
+        # No time value, or the solver did not converge.
+        return unsolved
+    if iv_too_high_for_time_left(sigma, years_to_expiry):
+        return intrinsic_only
+    solved = {**unsolved, "iv": round(sigma * 100.0, 2)}
+    if sigma <= 0:
+        return solved
+    args = (flag, forward, strike, years_to_expiry, interest_rate, sigma)
+    try:
+        return {
+            **solved,
+            "delta": round(black76.delta(*args), 4),
+            "gamma": round(black76.gamma(*args), 6),
+            "theta": round(black76.theta(*args), 4),
+            "vega": round(black76.vega(*args), 4),
+        }
+    except Exception:
+        return solved
+
+
 def _calculate_iv_series(df_option, df_underlying, strike, expiry_dt, flag, interest_rate, forwards):
     """
     Calculate IV at each candle timestamp by aligning option and underlying data.
@@ -516,22 +582,6 @@ def _calculate_iv_series(df_option, df_underlying, strike, expiry_dt, flag, inte
         List of dicts with time (unix seconds), iv, the Greeks, option_price,
         underlying_price, forward_price and forward_source
     """
-    from opengreeks.black76 import (
-        delta as black_delta,
-    )
-    from opengreeks.black76 import (
-        gamma as black_gamma,
-    )
-    from opengreeks.black76 import (
-        implied_volatility as black_iv,
-    )
-    from opengreeks.black76 import (
-        theta as black_theta,
-    )
-    from opengreeks.black76 import (
-        vega as black_vega,
-    )
-
     iv_data = []
 
     # Align on common timestamps using inner join
@@ -546,53 +596,19 @@ def _calculate_iv_series(df_option, df_underlying, strike, expiry_dt, flag, inte
         candle_time_naive = ts.replace(tzinfo=None)
         years_to_expiry, _ = calculate_time_to_expiry_at(candle_time_naive, expiry_dt)
 
-        iv_value = None
-        delta_value = None
-        gamma_value = None
-        theta_value = None
-        vega_value = None
         forward = float(forwards.at[ts, "price"])
-
-        if years_to_expiry > 0 and option_close > 0 and underlying_close > 0:
-            try:
-                iv_decimal = black_iv(
-                    option_close,
-                    forward,
-                    strike,
-                    interest_rate,
-                    years_to_expiry,
-                    flag,
-                )
-                iv_value = round(iv_decimal * 100.0, 2)
-
-                # Calculate Greeks using the computed IV
-                if iv_decimal > 0:
-                    try:
-                        delta_value = round(black_delta(flag, forward, strike, years_to_expiry, interest_rate, iv_decimal), 4)
-                        gamma_value = round(black_gamma(flag, forward, strike, years_to_expiry, interest_rate, iv_decimal), 6)
-                        theta_value = round(black_theta(flag, forward, strike, years_to_expiry, interest_rate, iv_decimal), 4)
-                        vega_value = round(black_vega(flag, forward, strike, years_to_expiry, interest_rate, iv_decimal), 4)
-                    except Exception:
-                        pass
-            except Exception:
-                # IV calculation failed (deep ITM, no time value, etc.)
-                iv_value = None
-
-        # Convert timestamp to Unix seconds (UTC) for the chart
-        unix_seconds = int(ts.timestamp())
-
-        iv_data.append({
-            "time": unix_seconds,
-            "iv": iv_value,
-            "delta": delta_value,
-            "gamma": gamma_value,
-            "theta": theta_value,
-            "vega": vega_value,
-            "option_price": option_close,
-            "underlying_price": underlying_close,
-            "forward_price": round(forward, 4),
-            "forward_source": forwards.at[ts, "source"],
-        })
+        iv_data.append(
+            {
+                "time": int(ts.timestamp()),
+                **_candle_iv_and_greeks(
+                    option_close, forward, strike, years_to_expiry, interest_rate, flag
+                ),
+                "option_price": option_close,
+                "underlying_price": underlying_close,
+                "forward_price": round(forward, 4),
+                "forward_source": forwards.at[ts, "source"],
+            }
+        )
 
     return iv_data
 
