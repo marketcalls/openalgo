@@ -25,6 +25,7 @@ from services.agent.engines.bridge_tools import (
     prepare,
     run_function,
 )
+from services.agent.prompts import SKILL_SETTING_TOOL
 from services.agent.switches import SETTING_TOOL
 from utils import real_threading
 
@@ -43,7 +44,7 @@ NAMED_BY_PROMPT: frozenset[str] = frozenset(
         "show_media",
         "get_skill_instructions",
         "get_skill_reference",
-        "show_skill_setting",
+        SKILL_SETTING_TOOL,
         "memory_update",
         "memory_search",
         "skill_manage",

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from services.agent.prompts import PromptSection, wrap_attachment
+from services.agent.prompts import SKILL_SETTING_TOOL, PromptSection, wrap_attachment
 from services.agent.skills.loader import LoadedSkill
 
 #: Sort weight: after the code-writing rules (50), before the drawing rules (55).
@@ -86,13 +86,15 @@ def off_section(off: Sequence[tuple[str, str]], *, card: bool) -> PromptSection 
 
     Args:
         off: ``(name, title)`` of each skill offered here and off.
-        card: The run offers ``show_skill_setting``.
+        card: The run offers :data:`~services.agent.prompts.SKILL_SETTING_TOOL`.
     """
     if not off:
         return None
     names = ", ".join(name for name, _title in off)
     show = (
-        "call show_skill_setting with its name" if card else "say it is off in your Skills settings"
+        f"call {SKILL_SETTING_TOOL} with its name"
+        if card
+        else "say it is off in your Skills settings"
     )
     return PromptSection(
         key=OFF_KEY,

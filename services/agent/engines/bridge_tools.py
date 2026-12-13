@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from services.agent.engines.approvals import Ask, RequestKind
+from services.agent.prompts import SKILL_SETTING_TOOL
 from services.agent.switches import SETTING_TOOL
 from services.agent.tools import SURFACE_CHART
 from utils.logging import get_logger
@@ -93,13 +94,15 @@ OPENING_TOOLS: frozenset[str] = frozenset(
         "get_skill_reference",
     }
 )
-#: Sent whole to an engine with a tool lookup, with the settings card the
-#: session section names. The rest go by name, and one lookup loads a schema
-#: when needed.
-ALWAYS_LOADED: frozenset[str] = CORE_TOOLS | OPENING_TOOLS | {SETTING_TOOL}
+#: The settings cards a prompt section tells the model to show: the session
+#: section's, and the SKILLS OFF section's for a skill that is off.
+SETTING_CARD_TOOLS: frozenset[str] = frozenset({SETTING_TOOL, SKILL_SETTING_TOOL})
+#: Sent whole to an engine with a tool lookup, with the settings cards. The rest
+#: go by name, and one lookup loads a schema when needed.
+ALWAYS_LOADED: frozenset[str] = CORE_TOOLS | OPENING_TOOLS | SETTING_CARD_TOOLS
 #: Sent whole beside the chart, where a question calls the chart tools first:
 #: the option and skill tools go by name there.
-LOADED_BESIDE_THE_CHART: frozenset[str] = CORE_TOOLS | {SETTING_TOOL}
+LOADED_BESIDE_THE_CHART: frozenset[str] = CORE_TOOLS | SETTING_CARD_TOOLS
 
 
 def always_loaded(surface: str) -> frozenset[str]:

@@ -339,12 +339,27 @@ def test_the_tools_an_options_question_calls_first_are_sent_whole(bridge, switch
         "get_skill_reference",
     }
     looked_up = {"get_expiry_dates", "get_option_symbol", "get_depth", "stream_quotes"}
-    with bridge.open_session(_context(), defer_tools=True) as session:
+    with bridge.open_session(_context(skills=SKILLS_ON), defer_tools=True) as session:
         whole = {tool["name"] for tool in session.listing if "_meta" not in tool}
         named = {tool["name"] for tool in session.listing if "_meta" in tool}
 
     assert opening <= whole
     assert looked_up <= named
+
+
+@pytest.mark.parametrize("surface", ["chat", "chart"])
+def test_with_no_skill_on_the_skill_card_is_sent_whole_and_no_skill_tool_at_all(
+    bridge, switches, surface
+):
+    switches["mcp"] = True
+    every_skill_off = tuple((name, name) for name in sorted(SKILLS_ON))
+    context = _context(surface=surface, skills_off=every_skill_off)
+    with bridge.open_session(context, defer_tools=True) as session:
+        whole = {tool["name"] for tool in session.listing if "_meta" not in tool}
+        listed = {tool["name"] for tool in session.listing}
+
+    assert "show_skill_setting" in whole
+    assert not {"get_skill_instructions", "get_skill_reference"} & listed
 
 
 def test_beside_the_chart_the_chart_tools_are_sent_whole_and_the_option_tools_by_name(

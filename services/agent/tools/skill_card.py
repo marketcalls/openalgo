@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Any
 
-from services.agent.prompts import wrap_tool_result
+from services.agent.prompts import SKILL_SETTING_TOOL, wrap_tool_result
 from services.agent.tools.base import OpenAlgoToolkit
 from services.agent.viz_sink import emit, no_sink_message, sink_of
 
@@ -20,7 +20,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 
 #: The viz kind of the card a run shows for a switch that is off.
 SETTING_CARD = "setting_off"
-TOOL = "show_skill_setting"
+TOOL = SKILL_SETTING_TOOL
 SKILL_SWITCH = "skill"
 
 _NO_SINK = no_sink_message("settings card")
