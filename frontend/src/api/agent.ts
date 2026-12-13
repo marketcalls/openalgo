@@ -1803,6 +1803,8 @@ export interface QueueMessagePayload {
   reasoning_effort?: ReasoningEffort | null
   /** Where it is answered: the trading panel's chats say `chart`; absent means the Agent chat. */
   surface?: 'chat' | 'chart'
+  /** The chart the trading panel's message was sent beside, which the bot reads with it. */
+  chart_context?: Record<string, unknown>
 }
 
 /** The questions waiting in a chat, oldest first. */

@@ -611,6 +611,7 @@ export function AgentPanel({
     tradingEnabled,
     effort,
     surface: 'chart',
+    getChartContext,
     followUpDefault: settings.data?.data.follow_up_default,
   })
   const { queue: waitingMessages, onFollowUp } = followUps

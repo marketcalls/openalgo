@@ -4859,6 +4859,9 @@ def _queue_from_body(
         options["reasoning_effort"] = effort
     if files:
         options["attachments"] = list(body.get("attachments") or [])
+    chart = body.get("chart_context")
+    if options["surface"] == tools_module.SURFACE_CHART and isinstance(chart, Mapping):
+        options[agent_db.QUEUED_CHART_FIELD] = dict(chart)
     if channel is not None:
         options["channel"] = dict(channel)
     item, queue_error = agent_db.queue_message(conversation_id, username, message, options)
@@ -4884,14 +4887,27 @@ class _FollowedUp:
 def _steer_target(
     conversation_id: int, username: str
 ) -> tuple[live_turns.LiveTurn | None, bool, bool]:
-    """The turn running in a chat that a message could join: ``(turn, can_steer, steers_images)``."""
+    """The turn running in a chat that a message could join: ``(turn, can_steer, steers_images)``.
+
+    A turn the server started, a routine's run or a check-back, never takes
+    the trader's words: a trading routine's run approves orders from its own
+    allowance, so words steered into it would place orders with no approval.
+    """
     turn = live_turns.running(conversation_id, username)
     if turn is None or turn.stopping:
         return None, False, False
+    if turn.background:
+        return turn, False, False
     run_id = turn.run_id or ""
     if run_id and engine_run.is_engine_run(run_id):
         return turn, True, engine_run.steers_images(run_id)
     return turn, agent_steering.accepts(conversation_id), False
+
+
+def _steering_for(conversation_id: int, *, background: bool) -> agent_steering.Steering | None:
+    """What carries the trader's messages into an API turn as it runs; none for the server's own
+    turns (:func:`_steer_target`)."""
+    return None if background else agent_steering.open_turn(conversation_id)
 
 
 def _steer_into(turn: live_turns.LiveTurn, text: str, files: list[Any]) -> bool:
@@ -4927,10 +4943,12 @@ def _follow_up(
     action, held, stopped = follow_ups.QUEUE, None, None
     if turn is not None:
         ids = [int(item["id"]) for item in items]
-        files = _files_of(conversation_id, ids)
+        sent = agent_db.queued_options(conversation_id, ids)
+        typed = _typed_on_the_page(ids, sent)
+        files = _files_of(conversation_id, typed)
         admission = follow_ups.admit(
             follow_up,
-            can_steer=can_steer,
+            can_steer=can_steer and bool(typed),
             steers_files=steers_images and all(item.kind == "image" for item in files),
             carries_files=bool(files),
             waits_on_person=turn.waits_on_person,
@@ -4938,10 +4956,15 @@ def _follow_up(
         held = admission.held or (
             follow_ups.HELD_RESTART if admission.chose == follow_ups.RESTART else None
         )
-        if admission.action == follow_ups.STEER and _steer_group(conversation_id, turn, ids, files):
+        chart = _newest_chart([(sent or {}).get(queued_id, {}) for queued_id in typed])
+        if admission.action == follow_ups.STEER and _steer_group(
+            conversation_id, turn, typed, files, chart
+        ):
             action, held = follow_ups.STEER, None
         elif held is not None:
-            agent_db.hold_queued(conversation_id, ids, held)
+            agent_db.hold_queued(
+                conversation_id, ids if held == follow_ups.HELD_RESTART else typed, held
+            )
         if admission.chose == follow_ups.RESTART:
             _stop_for_restart(turn)
             stopped = turn
@@ -4956,6 +4979,28 @@ def _follow_up(
     return _FollowedUp(action, held, started, agent_db.list_queued(conversation_id))
 
 
+def _typed_on_the_page(ids: list[int], sent: Mapping[int, Mapping[str, Any]] | None) -> list[int]:
+    """The ones of ``ids`` typed on a page, which alone may steer; none when unread.
+
+    A chat app's message is answered in the app, with that pairing's own
+    switches, so it never joins the page's turn.
+    """
+    if sent is None:
+        return []
+    return [
+        queued_id for queued_id in ids if queued_id in sent and "channel" not in sent[queued_id]
+    ]
+
+
+def _newest_chart(sent: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | None:
+    """The chart the newest of a group of panel messages was sent beside."""
+    for options in reversed(sent):
+        chart = options.get(agent_db.QUEUED_CHART_FIELD)
+        if isinstance(chart, Mapping):
+            return chart
+    return None
+
+
 def _answer_awaited(conversation_id: int, username: str) -> bool:
     """Whether the turn that just ended waits on the trader: it paused for approval or asked.
 
@@ -4966,19 +5011,26 @@ def _answer_awaited(conversation_id: int, username: str) -> bool:
 
 
 def _steer_group(
-    conversation_id: int, turn: live_turns.LiveTurn, ids: list[int], files: list[Any]
+    conversation_id: int,
+    turn: live_turns.LiveTurn,
+    ids: list[int],
+    files: list[Any],
+    chart: Mapping[str, Any] | None = None,
 ) -> bool:
     """Mark ``ids`` as steering and send them into ``turn`` as one message; whether it took them.
 
     They stay in the queue until the turn's ``steered`` frame says it took them
-    in, and go back to wait when it refuses them or ends first.
+    in, and go back to wait when it refuses them or ends first. The bot reads
+    the ``chart`` a panel message was sent beside after it, as a new turn's
+    message carries it.
     """
     group = uuid.uuid4().hex
     marked = agent_db.steer_queued(conversation_id, ids, group)
     if marked is None:
         return False
     text = agent_db.steer_text(item["content"] for item in marked)
-    if _steer_into(turn, text, files):
+    told = prompts.with_turn_context(text, extra_lines=prompts.chart_context_lines(chart))
+    if _steer_into(turn, told, files):
         return True
     agent_db.unsteer_queued(conversation_id, group)
     return False
@@ -5952,6 +6004,9 @@ def _drain_queue(conversation_id: int, username: str) -> bool:
         return False
     options = dict(items[0]["options"])
     channel = options.pop("channel", None)
+    chart = _newest_chart([item["options"] for item in items])
+    if chart is not None:
+        options[agent_db.QUEUED_CHART_FIELD] = chart
     queued_on = options.get("surface")
     body = {
         **options,
@@ -6192,7 +6247,7 @@ def _store_steer(recorder: _TurnRecorder, conversation_id: int, payload: dict[st
     What the engine writes next is a new answer, so the chat reads the same
     whether it was followed live or opened later.
     """
-    content = str(payload.get("content") or "")
+    content = prompts.without_turn_context(str(payload.get("content") or ""))
     answer = _store_answer(recorder, conversation_id)
     recorder.restart()
     question, _error = agent_db.add_message(conversation_id, "user", content, sent_mid_turn=True)
@@ -6894,7 +6949,11 @@ def _chat_stream_body(ticket: stream_registry.StreamTicket):
     if error:
         return error
     busy = _busy_conversation(username, body.get("conversation_id"))
-    if busy is not None and _joins_running_turn(busy, username, body.get("model_id")):
+    if (
+        busy is not None
+        and _asked_on_a_chat_surface(body)
+        and _joins_running_turn(busy, username, body.get("model_id"))
+    ):
         return _admit_busy_send(busy, username, body)
     return _start_chat_turn(ticket, username, api_key, body)
 
@@ -6908,6 +6967,17 @@ def _busy_conversation(username: str, raw_id: Any) -> int | None:
     except (TypeError, ValueError):
         return None
     return conversation_id if live_turns.busy(conversation_id, username) else None
+
+
+def _asked_on_a_chat_surface(body: dict) -> bool:
+    """Whether a send was typed in a chat, the Agent page's or the trading panel's.
+
+    Only those may join or wait for a running turn. A spoken one would run as a
+    chat's, past the switch that keeps orders off by voice, so it is refused
+    as a new turn in a busy chat is.
+    """
+    surface, error = _surface_of(body)
+    return error is None and surface in tools_module.CHAT_SURFACES
 
 
 def _joins_running_turn(conversation_id: int, username: str, model_id: Any) -> bool:
@@ -7169,7 +7239,7 @@ def _start_chat_turn(
         model=_model_id_of(agent),
         tool_frames=viz_sink_module.frame_hook(viz_sink),
         user_message_id=user_message_id,
-        steering=agent_steering.open_turn(conversation_id),
+        steering=_steering_for(conversation_id, background=origin is not None),
     )
 
     return _stream_response(
@@ -7787,7 +7857,7 @@ def _backup_run(
             model=_model_id_of(agent),
             tool_frames=viz_sink_module.frame_hook(viz_sink),
             user_message_id=user_message_id,
-            steering=agent_steering.open_turn(conversation_id),
+            steering=_steering_for(conversation_id, background=ask.origin is not None),
         )
 
     return stream
@@ -8264,7 +8334,7 @@ def _resume_paused_run(
                 model=_model_id_of(agent),
                 tool_frames=viz_sink_module.frame_hook(viz_sink),
                 shown_cards=_shown_cards(conversation_id, run_id, decisions),
-                steering=agent_steering.open_turn(conversation_id),
+                steering=_steering_for(conversation_id, background=unattended is not None),
             ),
         )
 

@@ -939,7 +939,8 @@ describe('AgentPanel while the bot works', () => {
     answerHeld = new Promise<void>((resolve) => {
       answered = resolve
     })
-    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+    let shown = context()
+    wrap(<AgentPanel getChartContext={() => shown} onChartCommand={vi.fn()} />)
     expect(
       await screen.findByText('Drawn four levels from the last year of candles.')
     ).toBeVisible()
@@ -948,6 +949,7 @@ describe('AgentPanel while the bot works', () => {
 
     const stop = await screen.findByRole('button', { name: 'Stop the running turn' })
     expect(stop).toHaveStyle({ backgroundColor: mascotFill(BUILTIN_COLOR) })
+    shown = context({ symbol: 'INFY' })
     await userEvent.type(box(), 'and mark the gap{Enter}')
 
     await waitFor(() => expect(followUps).toHaveLength(1))
@@ -956,6 +958,7 @@ describe('AgentPanel while the bot works', () => {
       message: 'and mark the gap',
       follow_up: 'steer',
       surface: 'chart',
+      chart_context: { symbol: 'INFY', exchange: 'NSE' },
     })
     expect(streams).toHaveLength(1)
     await act(async () => {

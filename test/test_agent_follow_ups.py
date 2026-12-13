@@ -401,6 +401,28 @@ def test_a_second_tab_sending_into_a_running_api_turn_steers_it(api_turn):
     assert stored(chat)[-1] == ("assistant", "Answering: In INR please")
 
 
+def test_a_voice_send_into_a_running_turn_is_refused_never_steered_or_queued(api_turn):
+    client, turn = api_turn
+    turn.script(calls("get_funds"), answers_the_last_message)
+    chat = conversation()
+    response = start(client, chat, "What are my funds?")
+    assert turn.tool_started.wait(WAIT)
+
+    spoken = client.post(
+        f"{API}/chat/stream",
+        json={"message": "Buy two lots of NIFTY", "conversation_id": chat, "surface": "voice"},
+    )
+
+    assert spoken.status_code == 409, spoken.get_data(as_text=True)
+    assert agent_db.list_queued(chat) == []
+    turn.release.set()
+    frames = frames_of(response.get_data(as_text=True))
+    response.close()
+    assert "steered" not in [frame["type"] for frame in frames]
+    assert wait_until(lambda: ended(chat))
+    assert [content for role, content in stored(chat) if role == "user"] == ["What are my funds?"]
+
+
 def test_a_second_tab_queues_when_the_trader_set_queue_as_the_default(api_turn):
     client, turn = api_turn
     agent_settings.update({agent_settings.KEY_FOLLOW_UP_DEFAULT: "queue"})
@@ -607,3 +629,108 @@ def test_a_chat_app_message_that_waited_runs_as_a_chat_apps_turn(api_turn, monke
     assert body[agent_routes.CHAT_APP_FIELD] is True
     assert "channel" not in body
     assert switches_off == frozenset({agent_routes.Switch.CHAT_APP_TRADING.value})
+
+
+def test_send_all_now_leaves_a_chat_app_s_message_to_a_turn_answered_in_the_app(
+    api_turn, monkeypatch
+):
+    client, turn = api_turn
+    turn.script(calls("get_funds"), answers_the_last_message)
+    turn.script(answers_the_last_message)
+    app = agent_app()
+    said = Said()
+    monkeypatch.setattr(chat_bridge._connection, "app", app)
+    monkeypatch.setattr(chat_bridge, "messenger_for", lambda _channel: said)
+    chat = conversation()
+    response = start(client, chat, "What are my funds?")
+    assert turn.tool_started.wait(WAIT)
+    channel = {"kind": "telegram", "external_id": "42", "chat_id": "42", "trading": False}
+    with app.app_context():
+        assert agent_routes.queue_channel_message(USER, chat, "And my positions?", channel)
+    follow_up(client, chat, "In INR please", "queue")
+    oldest = agent_db.list_queued(chat)[0]
+
+    sent = client.post(f"{API}/conversations/{chat}/queue/{oldest['id']}/steer", json={"all": True})
+
+    assert sent.status_code == 200, sent.get_data(as_text=True)
+    assert sent.get_json()["steered"] is True
+    assert [(item["content"], item["steering"]) for item in sent.get_json()["data"]] == [
+        ("And my positions?", False),
+        ("In INR please", True),
+    ]
+    turn.release.set()
+    frames = frames_of(response.get_data(as_text=True))
+    response.close()
+    assert [frame["content"] for frame in frames if frame["type"] == "steered"] == ["In INR please"]
+    assert wait_until(lambda: "Answering: And my positions?" in said.lines)
+
+
+CHART_SBIN = {"symbol": "SBIN", "exchange": "NSE", "interval": "5m"}
+CHART_INFY = {"symbol": "INFY", "exchange": "NSE", "interval": "5m"}
+
+
+def panel_chat() -> int:
+    row, failure = agent_db.create_conversation(USER, surface="chart", title="Beside the chart")
+    assert row is not None, failure
+    return int(row["id"])
+
+
+def start_on_the_chart(client: Any, chat: int, message: str) -> Any:
+    response = client.post(
+        f"{API}/chat/stream",
+        json={
+            "message": message,
+            "conversation_id": chat,
+            "surface": "chart",
+            "chart_context": CHART_SBIN,
+        },
+        buffered=False,
+    )
+    assert response.status_code == 200, response.get_data(as_text=True)
+    return response
+
+
+def test_a_panel_message_steered_in_brings_the_chart_it_was_sent_beside(api_turn):
+    client, turn = api_turn
+    turn.script(calls("get_funds"), answers_the_last_message)
+    chat = panel_chat()
+    response = start_on_the_chart(client, chat, "What are my funds?")
+    assert turn.tool_started.wait(WAIT)
+
+    body = follow_up(
+        client, chat, "And this one?", "steer", surface="chart", chart_context=CHART_INFY
+    )
+
+    assert body["action"] == "steer"
+    turn.release.set()
+    frames = frames_of(response.get_data(as_text=True))
+    response.close()
+    assert [frame["content"] for frame in frames if frame["type"] == "steered"] == ["And this one?"]
+    role, told = turn.models[0].seen[1][-1]
+    assert role == "user" and told.startswith("And this one?\n\nRIGHT NOW\n- ")
+    assert "symbol: INFY" in told
+    assert wait_until(lambda: ended(chat))
+    assert [content for role, content in stored(chat) if role == "user"] == [
+        "What are my funds?",
+        "And this one?",
+    ]
+
+
+def test_panel_messages_that_waited_run_beside_the_newest_chart_they_were_sent_with(api_turn):
+    client, turn = api_turn
+    turn.script(calls("get_funds"), answers_the_last_message)
+    turn.script(answers_the_last_message)
+    chat = panel_chat()
+    response = start_on_the_chart(client, chat, "What are my funds?")
+    assert turn.tool_started.wait(WAIT)
+
+    follow_up(client, chat, "And this one?", "queue", surface="chart", chart_context=CHART_SBIN)
+    follow_up(client, chat, "With its options", "queue", surface="chart", chart_context=CHART_INFY)
+
+    turn.release.set()
+    response.get_data()
+    response.close()
+    assert wait_until(lambda: len(turn.models) == 2 and ended(chat) and len(stored(chat)) == 4)
+    role, told = turn.models[1].seen[0][-1]
+    assert role == "user" and told.startswith("And this one?\n\nWith its options\n\nRIGHT NOW\n")
+    assert "symbol: INFY" in told and "symbol: SBIN" not in told

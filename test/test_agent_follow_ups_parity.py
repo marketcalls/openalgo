@@ -220,3 +220,60 @@ def test_stop_and_send_stops_the_turn_and_sends_the_message_next(kind: Kind, sur
     assert wait_until(lambda: len(agent_db.list_messages(running.chat)) >= 4, WAIT)
     assert user_rows(running.chat) == [(FIRST, False), (RESTART, False)]
     assert last_turn_surface(running.chat) == surface
+
+
+def start_routine_run(kind: Kind) -> int:
+    """A routine's run, which the server started on its own, mid-answer in its chat and as
+    ready to take a message in as a trader's turn would be."""
+    if kind.name == "api":
+        kind.turn.script(calls("get_funds"), answers_the_last_message)
+        kind.turn.script(answers_the_last_message)
+    else:
+        set_knobs(kind.engines.home, CLI[kind.name], turn=STEER_MODE[kind.name])
+    chat = kind.chat("chat")
+    with kind.client.application.app_context():
+        outcome = agent_routes.start_unattended_turn(
+            kind.user, chat, FIRST, {"trading_enabled": True}, agent_db.ROUTINE_ORIGIN
+        )
+    assert outcome.started, outcome
+    if kind.name == "api":
+        assert kind.turn.tool_started.wait(WAIT)
+
+    def taking_messages() -> bool:
+        turn = live_turns.running(chat, kind.user)
+        if turn is None or not turn.run_id:
+            return False
+        tape, _ended, _full = turn.frames_after(0)
+        return kind.name == "api" or WORKING[kind.name] in "".join(tape)
+
+    assert wait_until(taking_messages, WAIT)
+    if kind.name != "api":
+        set_knobs(kind.engines.home, CLI[kind.name], turn="happy")
+    return chat
+
+
+def test_a_message_sent_while_a_routine_s_run_works_waits_for_a_turn_of_its_own(kind: Kind):
+    chat = start_routine_run(kind)
+
+    body = kind.follow_up(chat, STEERED, "steer", "chat")
+
+    assert (body["action"], body["held"], body["started"]) == ("queue", None, False)
+    assert not agent_steering.accepts(chat)
+    turn = live_turns.running(chat, kind.user)
+    assert turn is not None and turn.background
+    stop = kind.client.post(f"{API}/chat/{turn.run_id}/cancel")
+    assert stop.status_code == 200, stop.get_data(as_text=True)
+    kind.let_go()
+    assert wait_until(lambda: kind.ended(chat), WAIT)
+
+    def answered() -> bool:
+        rows = agent_db.list_messages(chat)
+        return rows[-1]["role"] == "assistant" and STEERED in [row["content"] for row in rows]
+
+    assert wait_until(answered, WAIT)
+    rows = agent_db.list_messages(chat)
+    assert user_rows(chat) == [(FIRST, False), (STEERED, False)]
+    assert [(row["content"], row["origin"]) for row in rows if row["role"] == "user"] == [
+        (FIRST, agent_db.ROUTINE_ORIGIN),
+        (STEERED, None),
+    ]

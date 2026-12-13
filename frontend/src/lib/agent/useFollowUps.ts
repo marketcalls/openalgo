@@ -28,6 +28,8 @@ export interface UseFollowUpsOptions {
   effort: ReasoningEffort
   /** Where the chat is answered; the trading panel's is `chart`. */
   surface?: 'chat' | 'chart'
+  /** The chart beside the trading panel now, sent with each message. */
+  getChartContext?: () => Record<string, unknown> | null
   /** The trader's `follow_up_default` setting, as read. */
   followUpDefault: unknown
 }
@@ -53,13 +55,15 @@ export function useFollowUps({
   tradingEnabled,
   effort,
   surface = 'chat',
+  getChartContext,
   followUpDefault,
 }: UseFollowUpsOptions): UseFollowUpsResult {
   const queue = useChatQueue({ conversationId, running, messages, reopen })
   const { followUp, remove } = queue
 
   const onFollowUp = useCallback(
-    (text: string, turn: ComposerTurn, choice: FollowUp) =>
+    (text: string, turn: ComposerTurn, choice: FollowUp) => {
+      const chart = getChartContext?.() ?? null
       followUp(
         text,
         {
@@ -67,11 +71,13 @@ export function useFollowUps({
           trading_enabled: tradingEnabled,
           reasoning_effort: effort === 'off' ? null : effort,
           surface,
+          ...(chart ? { chart_context: chart } : {}),
         },
         choice,
         turn.attachments
-      ),
-    [effort, followUp, surface, tradingEnabled]
+      )
+    },
+    [effort, followUp, getChartContext, surface, tradingEnabled]
   )
 
   const onEdit = useCallback(

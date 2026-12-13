@@ -196,6 +196,74 @@ def test_messages_sent_while_the_answer_is_written_carry_the_turn_on():
     assert kinds(seen).count("done") == 1 and seen[-1]["reason"] == "stop"
 
 
+def test_an_order_the_carried_on_run_asks_for_is_approved_on_that_run():
+    placed: list[str] = []
+
+    @tool(requires_confirmation=True)
+    def place_order() -> str:
+        """Place the trader's order."""
+        placed.append("NIFTY")
+        return "Order placed"
+
+    def writes_while_an_order_is_asked_for(_sent: list[tuple[str, str]]) -> ModelResponse:
+        assert agent_steering.steer(CHAT, "Buy one lot of NIFTY")
+        return ModelResponse(role="assistant", content="Funds are 100.")
+
+    model = Scripted(
+        script=[writes_while_an_order_is_asked_for, calls("place_order"), says("Bought one lot.")]
+    )
+    agent, steering = steered_turn(model, [place_order])
+
+    seen = run(agent, steering, "Check my funds")
+
+    confirm = seen[-1]
+    assert confirm["type"] == "confirm"
+    assert confirm["run_id"] != seen[0]["run_id"]
+    resumed = frames_of(
+        agent_stream.stream_continue(
+            agent,
+            run_id=confirm["run_id"],
+            session_id="s-1",
+            conversation_id=CHAT,
+            decisions={item["tool_call_id"]: True for item in confirm["requirements"]},
+            user_id="u",
+        )
+    )
+    assert placed == ["NIFTY"]
+    assert "".join(frame.get("delta", "") for frame in resumed if frame["type"] == "token") == (
+        "Bought one lot."
+    )
+    assert resumed[-1] == {"type": "done", "reason": "stop"}
+
+
+def test_a_stop_sent_as_the_turn_carries_on_ends_the_run_it_carries_on_into(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    def writes_while_another_arrives(_sent: list[tuple[str, str]]) -> ModelResponse:
+        assert agent_steering.steer(CHAT, "And the holdings")
+        return ModelResponse(role="assistant", content="Funds are 100.")
+
+    model = Scripted(script=[writes_while_another_arrives, answers_the_last_message])
+    agent, steering = steered_turn(model, [])
+    carry_on = agent_stream.EventTranslator.follow_on_frames
+
+    def stopped_as_it_carries_on(self: agent_stream.EventTranslator, texts: list[str]) -> list[Any]:
+        frames = carry_on(self, texts)
+        agent_stream.request_cancel(agent, self.run_id)
+        return frames
+
+    monkeypatch.setattr(agent_stream.EventTranslator, "follow_on_frames", stopped_as_it_carries_on)
+
+    seen = run(agent, steering, "Check my funds")
+
+    assert [frame["content"] for frame in seen if frame["type"] == "steered"] == [
+        "And the holdings"
+    ]
+    assert seen[-1] == {"type": "done", "reason": "cancelled"}
+    assert kinds(seen).count("done") == 1
+    assert len(model.seen) == 1
+
+
 def test_a_stop_reaches_the_run_the_turn_carried_on_into():
     steering = agent_steering.Steering(CHAT)
     agent_steering.name_turn(steering, "first-run")
