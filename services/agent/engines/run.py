@@ -466,6 +466,13 @@ def running() -> list[EngineRun]:
         return list(_runs.values())
 
 
+def holds(conversation_id: int | str) -> bool:
+    """Whether an engine turn of ``conversation_id`` is claimed and not yet reaped and
+    stored (:func:`claim_turn`)."""
+    with _lock:
+        return _conversation_key(conversation_id) in _conversations
+
+
 #: Held by ``-out`` threads only, across the size check and the append, so
 #: turns that run at once share one day's :data:`ENGINE_LOG_CAP_BYTES`.
 _log_lock = real_threading.Lock()

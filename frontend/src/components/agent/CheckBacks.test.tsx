@@ -200,7 +200,10 @@ describe('an opening the server wrote, in the thread', () => {
     expect(screen.queryByRole('button')).toBeNull()
   })
 
-  it("shows what a code run printed open, as the routine's text and not the bot's", () => {
+  it.each([
+    'code_run',
+    'routine',
+  ] as const)("shows what a code run printed open, as the routine's text and not the bot's (%s)", (origin) => {
     const run = createAgentMessage(
       'user',
       [
@@ -210,7 +213,7 @@ describe('an opening the server wrote, in the thread', () => {
         'NIFTY closed above 24000',
         '</outside_event>',
       ].join('\n'),
-      { origin: 'routine' }
+      { origin }
     )
     render(<Message message={run} onEdit={vi.fn()} />)
 

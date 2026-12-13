@@ -119,6 +119,7 @@ function CodeRenderer({ className, children }: ComponentProps<'code'> & ExtraPro
 
 const OPENING_ICONS: Record<MessageOrigin, LucideIcon> = {
   check_back: Clock,
+  code_run: Repeat2,
   routine: Repeat2,
   watch: Eye,
 }
