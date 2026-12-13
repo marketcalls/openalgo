@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import InitVar, dataclass, field, fields, replace
 from enum import StrEnum
 from types import MappingProxyType
 from typing import Any, ClassVar
@@ -196,6 +196,10 @@ class ToolStart(Frame):
         id: The tool call id, matching the later :class:`ToolEnd`.
         name: The tool's registered name.
         args: The arguments the model supplied, already JSON-safe.
+        writes: The call changes something the trader owns
+            (:func:`services.agent.write_actions.writes`), so the chat shows
+            it if it fails, with tool steps hidden too. Worked out from
+            ``name`` and ``args`` when not given.
     """
 
     FRAME_TYPE: ClassVar[str] = "tool_start"
@@ -203,6 +207,13 @@ class ToolStart(Frame):
     id: str
     name: str
     args: dict[str, Any] = field(default_factory=dict)
+    writes: bool | None = None
+
+    def __post_init__(self) -> None:
+        if self.writes is None:
+            from services.agent.write_actions import writes
+
+            object.__setattr__(self, "writes", writes(self.name, self.args))
 
 
 @dataclass(frozen=True, slots=True)
@@ -228,6 +239,21 @@ class ToolEnd(Frame):
             answer for a tool it does not have (an OpenAlgo tool called without
             its prefix, say), so nothing ran and the result says so. The chat
             shows it as a neutral step, not a failure; ``ok`` stays False.
+        declined: The trader declined the call's approval, it expired
+            unanswered, or the turn moved on while it waited, so nothing ran.
+            The trader's choice, never a failure: the card already says so.
+        failed: The call did not do what it was asked: it raised, the engine
+            reported an error, or its toolkit marked the result failed, as
+            every refusal and broker rejection of an order is
+            (:func:`services.agent.write_actions.failed`). Worked out from
+            ``ok`` and the result when not given; False for a ``loaded``,
+            ``misnamed`` or ``declined`` call. The chat shows a failed call
+            that writes (:attr:`ToolStart.writes`) with tool steps hidden too.
+        reason: Why a failed call did not go through, in the words its result
+            gives (:func:`services.agent.write_actions.failure_reason`), or None.
+        raw: The result as the tool returned it, before ``result`` was masked
+            and cut to length; ``failed`` and ``reason`` are read from it, so a
+            long result keeps its mark. Not part of the frame.
     """
 
     FRAME_TYPE: ClassVar[str] = "tool_end"
@@ -239,6 +265,22 @@ class ToolEnd(Frame):
     duration: float | None = None
     loaded: bool = False
     misnamed: bool = False
+    declined: bool = False
+    failed: bool | None = None
+    reason: str | None = None
+    raw: InitVar[Any] = None
+
+    def __post_init__(self, raw: Any) -> None:
+        if self.failed is not None:
+            return
+        from services.agent.write_actions import failed, failure_reason
+
+        said = self.result if raw is None else raw
+        nothing_ran = self.loaded or self.misnamed or self.declined
+        did_fail = not nothing_ran and failed(self.ok, said)
+        object.__setattr__(self, "failed", did_fail)
+        if did_fail and self.reason is None:
+            object.__setattr__(self, "reason", failure_reason(said))
 
 
 @dataclass(frozen=True, slots=True)
@@ -479,6 +521,54 @@ class Notice(Frame):
 
 
 @dataclass(frozen=True, slots=True)
+class Status(Frame):
+    """What the bot is doing now, in the trader's words, for the line under the answer.
+
+    Live only: never stored, and a page that misses one shows the next.
+
+    Attributes:
+        phrase: Plain words, at most :data:`STATUS_PHRASE_MAX` characters, with
+            secrets masked. Empty when the bot says nothing more specific than
+            ``step``; the page then shows its own words for the step.
+        step: The kind of step, one of :data:`STATUS_STEPS`. Never carries a
+            symbol, a query or a file, so the sidebar may show it anywhere.
+    """
+
+    FRAME_TYPE: ClassVar[str] = "status"
+
+    phrase: str
+    step: str
+
+
+#: The longest :attr:`Status.phrase`.
+STATUS_PHRASE_MAX = 60
+
+#: Every :attr:`Status.step`.
+STATUS_STEPS: frozenset[str] = frozenset(
+    {
+        "thinking",
+        "writing",
+        "waiting",
+        "asking",
+        "prices",
+        "options",
+        "account",
+        "orders",
+        "charts",
+        "analysis",
+        "symbols",
+        "web",
+        "connector",
+        "memory",
+        "building",
+        "planning",
+        "reading",
+        "working",
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
 class Usage(Frame):
     """What the turn has consumed so far, in tokens and money.
 
@@ -672,6 +762,7 @@ FRAME_CLASSES: Mapping[str, type[Frame]] = MappingProxyType(
         EngineRequest.FRAME_TYPE: EngineRequest,
         EngineRequestResolved.FRAME_TYPE: EngineRequestResolved,
         Notice.FRAME_TYPE: Notice,
+        Status.FRAME_TYPE: Status,
         Usage.FRAME_TYPE: Usage,
         Compaction.FRAME_TYPE: Compaction,
         Steered.FRAME_TYPE: Steered,

@@ -244,7 +244,12 @@ class TestTheRoute:
 
         assert status == 200
         frames = parse(text)
-        assert kinds(frames) == ["start", "backup_model", "token", "done"]
+        assert [kind for kind in kinds(frames) if kind != "status"] == [
+            "start",
+            "backup_model",
+            "token",
+            "done",
+        ]
         assert frames[1]["model"] == "GPT Test"
         assert frames[1]["reason"].startswith("Claude Code has reached its plan's usage limit")
         seen = backup["seen"]
@@ -274,7 +279,12 @@ class TestTheRoute:
 
         assert status == 200
         frames = parse(text)
-        assert kinds(frames) == ["start", "backup_model", "token", "done"]
+        assert [kind for kind in kinds(frames) if kind != "status"] == [
+            "start",
+            "backup_model",
+            "token",
+            "done",
+        ]
         assert frames[1]["reason"].startswith("Claude Code is signed out")
         assert turn_dumps(engines.home) == []
 

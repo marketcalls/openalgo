@@ -30,6 +30,7 @@ import {
   listModels,
 } from '@/api/agent'
 import { BackupModelRow } from '@/components/agent/config/BackupModelRow'
+import { ColorUserBubblesRow } from '@/components/agent/config/ColorUserBubblesRow'
 import { ChatAppsGroup } from '@/components/agent/config/ChatAppsGroup'
 import { ChatGptSubscriptionPanel } from '@/components/agent/config/ChatGptSubscriptionPanel'
 import { chatGptPanelState } from '@/components/agent/config/chatGptSignIn'
@@ -43,6 +44,7 @@ import { ProviderCatalogPanel } from '@/components/agent/config/ProviderCatalogP
 import { QuickModelRow } from '@/components/agent/config/QuickModelRow'
 import { RegisteredModelsTable } from '@/components/agent/config/RegisteredModelsTable'
 import { SettingsGroup, SettingsItem, StatusLine } from '@/components/agent/config/SettingsList'
+import { ShowToolCallsRow } from '@/components/agent/config/ShowToolCallsRow'
 import { ShowUsageRow } from '@/components/agent/config/ShowUsageRow'
 import { SpendLimitRow } from '@/components/agent/config/SpendLimitRow'
 import {
@@ -200,6 +202,8 @@ function SectionBody({
           <QuickModelRow />
           <MemoryNoticeRow />
           <ShowUsageRow />
+          <ShowToolCallsRow />
+          <ColorUserBubblesRow />
           <FollowUpDefaultRow />
           <SpendLimitRow />
         </SettingsGroup>
