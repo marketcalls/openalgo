@@ -140,16 +140,6 @@
       "reason": "PCR is undefined with no call OI and is shown as 0."
     },
     {
-      "id": "gex-counts-oi-once",
-      "issue": "no issue yet: services/gex_service.py:101 and :124 multiply gamma by OI and the lot size",
-      "reason": "OI is already in units, so every GEX figure is the lot size (75 for NIFTY) times too large; gamma density counts OI once. The case holds the page to its own definition, the axis label gamma x OI x lot, not to the rupee figure for a 1 percent move that Strike Profile uses: a fix that changes the definition changes the label and reference.dashboard_gex with it."
-    },
-    {
-      "id": "gex-prices-off-the-forward",
-      "issue": "#677, #2230: services/gex_service.py:95 and :118 pass the underlying LTP as the Black-76 forward",
-      "reason": "GEX solves IV and gamma off spot, not the per-expiry forward the option chain uses."
-    },
-    {
       "id": "iv-smile-prices-off-the-forward",
       "issue": "#677, #2230: services/iv_smile_service.py:83 and :101 pass the underlying LTP as the Black-76 forward",
       "reason": "On a flat 15 percent chain in contango the smile shows a skew of -2.37 and call IVs up to 20.7."

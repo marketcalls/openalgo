@@ -280,6 +280,16 @@ describe('GEX Dashboard', () => {
       expect(plot.layout.yaxis?.tickformat).toBe(',')
     }
   })
+
+  it('labels the Net GEX axis with the formula the figures follow', async () => {
+    const { default: GEXDashboard } = await import('./GEXDashboard')
+    render(<GEXDashboard />)
+    await screen.findByText('Spot: 23,962.80')
+    const axis = plotTitled('Net GEX Walls').layout.yaxis?.title
+    expect(typeof axis === 'string' ? axis : axis?.text).toBe(
+      'Net GEX (gamma x open interest in units)'
+    )
+  })
 })
 
 describe('Max Pain', () => {
