@@ -396,9 +396,36 @@ def test_multi_leg_answer_after_the_expiry_session_is_the_expired_one(monkeypatc
     (leg,) = response["data"]
     assert ok and status == 200
     assert response["summary"] == {"total": 1, "success": 1, "failed": 0}
-    assert leg["implied_volatility"] == 0
+    assert leg["implied_volatility"] is None
+    assert (leg["intrinsic_value"], leg["time_value"]) == (10.0, 0)
     assert leg["greeks"] == {"delta": 0, **NO_SENSITIVITY}
     assert leg["note"] == "Option has expired - Greeks are no longer applicable"
+
+
+@pytest.mark.parametrize(
+    ("moment", "delta_of_the_leg"),
+    [
+        pytest.param(_ist(29, 15, 35), 0.0, id="settled-window"),
+        pytest.param(_ist(29, 15, 50), 0, id="after-the-session"),
+    ],
+)
+def test_a_stale_price_on_an_out_of_the_money_leg_has_no_time_value_once_settled(
+    monkeypatch, moment, delta_of_the_leg
+):
+    """A last trade of 12.5 on the 1320 call with the stock at 1310 is not 12.5 of time value."""
+    _at(monkeypatch, moment)
+    _quote_feeds(monkeypatch, spot=1310.0, premium=12.5)
+
+    ok, response, status = greeks_service.get_multi_option_greeks(
+        [{"symbol": "RELIANCE29DEC261320CE", "exchange": "NFO"}]
+    )
+
+    (leg,) = response["data"]
+    assert ok and status == 200
+    assert (leg["status"], leg["option_price"]) == ("success", 12.5)
+    assert (leg["intrinsic_value"], leg["time_value"]) == (0, 0)
+    assert leg["implied_volatility"] is None
+    assert leg["greeks"] == {"delta": delta_of_the_leg, **NO_SENSITIVITY}
 
 
 def test_one_minute_before_the_cutoff_the_leg_still_has_greeks(monkeypatch):
