@@ -94,7 +94,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
-  useAuthStore.setState({ user: null, isAuthenticated: false })
+  useAuthStore.setState({ user: null, isAuthenticated: false, apiKey: null })
 })
 
 describe('API Key regenerate confirmation', () => {
@@ -119,6 +119,15 @@ describe('API Key regenerate confirmation', () => {
       expect(calls.some((c) => c.url === '/apikey' && c.method === 'POST')).toBe(true)
     )
     expect(calls.some((c) => c.url === '/devices/api/sign-out-all')).toBe(false)
+  })
+
+  it('moves the stored key to the new one, so trading screens stop using the revoked key', async () => {
+    serve()
+    useAuthStore.setState({ apiKey: KEY })
+    const dialog = await openRegenerate()
+    await within(dialog).findByRole('checkbox', { name: 'Also sign out all devices' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Regenerate' }))
+    await waitFor(() => expect(useAuthStore.getState().apiKey).toBe('b'.repeat(64)))
   })
 
   it('signs every device out too when ticked', async () => {

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
+import { syncBrokerSession } from '@/components/auth/AuthSync'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -149,6 +150,9 @@ export default function Login() {
       } else {
         // Set login state (broker from response if session was resumed, empty otherwise)
         setLogin(username, data.broker || '')
+        // A resumed broker session goes on without a page reload, so load its
+        // API key, capabilities and app mode now, as the broker login pages do.
+        if (data.broker) await syncBrokerSession()
         showToast.success('Login successful', 'system')
         // Back to the device approval page when a signed-out visit sent us
         // here; otherwise the redirect from the response, else broker login.
@@ -202,6 +206,7 @@ export default function Login() {
       }
 
       setLogin(username, data.broker || '')
+      if (data.broker) await syncBrokerSession()
       showToast.success('Login successful', 'system')
       navigate(takeDeviceReturn() || data.redirect || '/broker')
     } catch (_err) {
