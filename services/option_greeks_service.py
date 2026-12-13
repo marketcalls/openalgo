@@ -313,7 +313,8 @@ def _resolve_forward_price(
     (ATM_strike + ATM_CE - ATM_PE, put-call parity) for every F&O underlying and
     expiry: index, stocks, MCX, CDS. When neither the ATM pair nor the strikes
     around it give one, the underlying the ATM strike was found from stands in:
-    spot, or the near-month future on MCX and CDS, which list no spot to quote.
+    spot, or on MCX and CDS, which list no spot to quote, the future the
+    expiry's options are written on.
     Returns None to mean "fall back to spot" (the synthetic future failed for
     another reason, e.g. the option quotes could not be had).
 
