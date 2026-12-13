@@ -196,6 +196,10 @@ class ToolStart(Frame):
         id: The tool call id, matching the later :class:`ToolEnd`.
         name: The tool's registered name.
         args: The arguments the model supplied, already JSON-safe.
+        writes: The call changes something the trader owns
+            (:func:`services.agent.write_actions.writes`), so the chat shows
+            it if it fails, with tool steps hidden too. Worked out from
+            ``name`` and ``args`` when not given.
     """
 
     FRAME_TYPE: ClassVar[str] = "tool_start"
@@ -203,6 +207,13 @@ class ToolStart(Frame):
     id: str
     name: str
     args: dict[str, Any] = field(default_factory=dict)
+    writes: bool | None = None
+
+    def __post_init__(self) -> None:
+        if self.writes is None:
+            from services.agent.write_actions import writes
+
+            object.__setattr__(self, "writes", writes(self.name, self.args))
 
 
 @dataclass(frozen=True, slots=True)

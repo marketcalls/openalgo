@@ -71,6 +71,8 @@ ONLY_CODE = (
     "change those with routine_manage."
 )
 ACTIONS = ("list", "create", "change", "pause", "resume")
+#: The ones of :data:`ACTIONS` that change nothing.
+READ_ACTIONS = frozenset({"list"})
 OTHER_BOTS_NOTE = (
     "Another bot's routine can be paused, resumed or deleted from here, never changed."
 )

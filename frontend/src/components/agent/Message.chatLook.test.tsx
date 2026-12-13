@@ -16,7 +16,7 @@ function answer() {
     reasoning: 'The trader wants a lot of NIFTY.',
     tools: [
       { id: 'a', name: 'get_funds', args: {}, ok: true, result: [], at: 20 },
-      { id: 'b', name: 'place_order', args: {}, ok: true, result: REFUSAL, at: 40 },
+      { id: 'b', name: 'place_order', args: {}, writes: true, ok: true, result: REFUSAL, at: 40 },
     ],
   })
 }
@@ -27,7 +27,7 @@ describe('tool calls in a chat', () => {
 
     expect(screen.queryByText('Reasoning')).toBeNull()
     expect(screen.queryByText(/Get funds/)).toBeNull()
-    expect(screen.getByTestId('refused-order')).toHaveTextContent(
+    expect(screen.getByTestId('failed-action')).toHaveTextContent(
       'Place order did not go through. Margin is short by 1,200.'
     )
   })
@@ -40,20 +40,35 @@ describe('tool calls in a chat', () => {
     const turn = createAgentMessage('assistant', 'Done.', {
       tools: [
         { id: 'a', name: read, args: {}, ok: true, result: [] },
-        { id: 'b', name: order, args: {}, ok: false, result: REFUSAL },
+        { id: 'b', name: order, args: {}, writes: true, ok: false, result: REFUSAL },
       ],
     })
     render(<Message message={turn} showToolCalls={false} />)
 
     expect(screen.queryByText(/Get funds/)).toBeNull()
-    expect(screen.getByTestId('refused-order')).toHaveTextContent('Margin is short by 1,200.')
+    expect(screen.getByTestId('failed-action')).toHaveTextContent('Margin is short by 1,200.')
+  })
+
+  it.each([
+    ['an API model', 'routine_delete'],
+    ['Claude Code', 'mcp__openalgo__request_mcp_action'],
+    ['Codex', 'save_flow'],
+  ])('keeps a failed action of %s that was not an order', (_kind, name) => {
+    const turn = createAgentMessage('assistant', 'Done.', {
+      tools: [{ id: 'a', name, args: {}, writes: true, ok: false, result: 'Refused.' }],
+    })
+    render(<Message message={turn} showToolCalls={false} />)
+
+    expect(screen.getByTestId('failed-action')).toHaveTextContent(
+      'did not go through. It returned an error.'
+    )
   })
 
   it('shows the steps and the reasoning when switched on', () => {
     render(<Message message={answer()} showToolCalls />)
 
     expect(screen.getByText('Reasoning')).toBeInTheDocument()
-    expect(screen.queryByTestId('refused-order')).toBeNull()
+    expect(screen.queryByTestId('failed-action')).toBeNull()
   })
 
   it('stacks what the bot said before a step and after it as two messages', () => {

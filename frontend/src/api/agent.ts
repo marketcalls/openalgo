@@ -874,6 +874,11 @@ export interface ToolCall {
   misnamed?: boolean
   /** JSON safe and length capped by the server. */
   result?: unknown
+  /**
+   * The call changes something the trader owns (an order, a save, a routine, a
+   * connector's action), as the server classes it: a failed one always shows.
+   */
+  writes?: boolean
   /** Wall clock seconds, or null when the call was not measured. */
   duration?: number | null
   /** The images and videos the call's answer carried, when it was a connector's. */

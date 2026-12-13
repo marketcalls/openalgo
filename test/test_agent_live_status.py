@@ -445,3 +445,52 @@ def test_a_stored_tool_call_keeps_where_the_answer_was_when_it_started() -> None
         recorder.observe(frame)
 
     assert [tool["at"] for tool in recorder.tools] == [19, 35]
+
+
+# ---------------------------------------------------------------------------
+# A call that changes something
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "name",
+    sorted(set(bridge_tools.gated_kinds()) | {"place_order", "request_mcp_action"}),
+)
+def test_every_call_that_waits_for_the_trader_s_approval_says_it_writes(name: str) -> None:
+    from services.agent.frames import ToolStart
+
+    assert ToolStart(id="a", name=name, args={}).to_dict()["writes"] is True
+
+
+@pytest.mark.parametrize(
+    ("name", "args", "writes"),
+    [
+        ("routine_manage", {"action": "create"}, True),
+        ("routine_manage", {"action": "pause"}, True),
+        ("routine_manage", {"action": "list"}, False),
+        ("routine_code", {}, True),
+        ("save_flow", {}, True),
+        ("get_quotes", {"symbols": []}, False),
+        ("call_mcp_tool", {"server": "kite", "tool": "holdings"}, False),
+        ("web_search", {"query": "nifty"}, False),
+        ("mcp__openalgo__cancel_order", {}, True),
+    ],
+)
+def test_a_call_says_whether_it_changes_something(name: str, args: dict, writes: bool) -> None:
+    from services.agent.frames import ToolStart
+
+    assert ToolStart(id="a", name=name, args=args).to_dict()["writes"] is writes
+
+
+def test_a_stored_call_keeps_whether_it_changes_something() -> None:
+    from blueprints.agent import _TurnRecorder
+
+    recorder = _TurnRecorder()
+    for frame in (
+        {"type": "tool_start", "id": "c1", "name": "routine_delete", "args": {}, "writes": True},
+        {"type": "tool_end", "id": "c1", "name": "routine_delete", "ok": False, "result": "x"},
+        {"type": "tool_start", "id": "c2", "name": "get_quote", "args": {}, "writes": False},
+    ):
+        recorder.observe(frame)
+
+    assert [tool.get("writes") for tool in recorder.tools] == [True, None]

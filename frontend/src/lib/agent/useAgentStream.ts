@@ -615,7 +615,13 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
         case 'tool_start':
           draft.tools = [
             ...draft.tools,
-            { id: frame.id, name: frame.name, args: frame.args ?? {}, at: draft.content.length },
+            {
+              id: frame.id,
+              name: frame.name,
+              args: frame.args ?? {},
+              at: draft.content.length,
+              ...(frame.writes === true ? { writes: true } : {}),
+            },
           ]
           scheduleFlush()
           break

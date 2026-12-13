@@ -67,7 +67,7 @@ import type { AgentEngineRequest } from '@/lib/agent/engineRequests'
 import { istTime } from '@/lib/agent/istTime'
 import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
 import { turnMedia } from '@/lib/agent/media'
-import { refusedOrders } from '@/lib/agent/refusedOrders'
+import { failedActions } from '@/lib/agent/failedActions'
 import { CODE_OUTPUT, openingParts } from '@/lib/agent/openings'
 import type { AgentReport } from '@/lib/agent/reports'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
@@ -519,7 +519,7 @@ export interface MessageProps {
   /**
    * Whether the turn's tool steps and reasoning show: the `show_tool_calls`
    * agent setting. Off, the turn shows its live status line and its answer;
-   * approvals, questions, charts, errors and refused orders show either way.
+   * approvals, questions, charts, errors and failed actions show either way.
    */
   showToolCalls?: boolean
   /** Whether the trader's own message wears the bot's colour: `color_user_bubbles`. */
@@ -564,8 +564,8 @@ export const Message = memo(function Message({
   const waitsOnRequest = message.engineRequests.some(
     (request) => request.outcome.status === 'pending'
   )
-  const refused = useMemo(
-    () => (showToolCalls ? [] : refusedOrders(message.tools)),
+  const failed = useMemo(
+    () => (showToolCalls ? [] : failedActions(message.tools)),
     [showToolCalls, message.tools]
   )
   const media = useMemo(() => turnMedia(message.tools), [message.tools])
@@ -701,14 +701,14 @@ export const Message = memo(function Message({
         <CodeArtifact code={split.openCode} language={split.openLanguage} streaming />
       )}
       <MediaItems items={media} />
-      {refused.map((item) => (
+      {failed.map((item) => (
         <p
           key={item.id}
           className={cn(
             'rounded-md border px-2.5 py-1.5 text-xs leading-relaxed',
             NOTICE_CLASSES.error
           )}
-          data-testid="refused-order"
+          data-testid="failed-action"
         >
           {item.text}
         </p>

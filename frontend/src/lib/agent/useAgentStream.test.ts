@@ -88,6 +88,18 @@ describe('useAgentStream usage', () => {
 })
 
 describe('useAgentStream steps', () => {
+  it('keeps whether a call changes something, as the server said', async () => {
+    const answer = await answerWith([
+      { type: 'tool_start', id: 'a', name: 'routine_delete', args: {}, writes: true },
+      { type: 'tool_start', id: 'b', name: 'get_quote', args: {}, writes: false },
+    ])
+
+    expect(answer?.tools.map((tool) => [tool.id, tool.writes])).toEqual([
+      ['a', true],
+      ['b', undefined],
+    ])
+  })
+
   it('keeps the mark of a call that ran nothing on its step, started or not', async () => {
     const answer = await answerWith([
       { type: 'tool_start', id: 'a', name: 'read_ui_guide', args: { topic: 'openui' } },

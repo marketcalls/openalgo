@@ -204,6 +204,7 @@ function toTools(stored: ChatMessage['tools']): ToolCall[] {
       duration: toMeasure(entry.duration),
       ...(entry.loaded === true ? { loaded: true } : {}),
       ...(entry.misnamed === true ? { misnamed: true } : {}),
+      ...(entry.writes === true ? { writes: true } : {}),
       ...(media.length > 0 ? { media } : {}),
       ...(typeof entry.at === 'number' && entry.at >= 0 ? { at: entry.at } : {}),
     })

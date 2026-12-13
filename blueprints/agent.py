@@ -5488,6 +5488,8 @@ class _TurnRecorder:
                 "args": payload.get("args"),
                 "at": _utf16_length(self.content()),
             }
+            if payload.get("writes") is True:
+                entry["writes"] = True
             self.tools.append(entry)
             self._open[str(payload.get("id"))] = entry
             self._calls[str(payload.get("id"))] = entry

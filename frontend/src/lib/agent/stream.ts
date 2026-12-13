@@ -101,6 +101,8 @@ export interface ToolStartFrame {
   id: string
   name: string
   args: Record<string, unknown>
+  /** The call changes something the trader owns; see `ToolCall.writes`. */
+  writes?: boolean
 }
 
 /**

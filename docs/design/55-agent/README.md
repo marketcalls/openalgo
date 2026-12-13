@@ -1268,9 +1268,15 @@ panel. It is never a tool's name.
   (`services/agent/tool_phrases.py`, one entry per tool, tested for every
   tool a bot can run), else empty for the page's own words. `step` is one of
   a fixed list of kinds (`prices`, `orders`, `web`, ...). Phrases are masked
-  like any text the trader sees and at most 60 characters. A frame a delta
-  changed waits at least 0.4 seconds after the one before; a step that starts
-  or ends goes out at once.
+  like any text the trader sees and at most 60 characters. A phrase that
+  names a tool (any tool OpenAlgo has, and any the turn has called, written
+  with or without its underscores, or any identifier written in snake or camel
+  case) or reads as code (braces, brackets, backticks, a call, a JSON key, an
+  assignment) is dropped, and the page shows its words for the step; a symbol
+  such as `NIFTY_FUT` keeps its underscore. A frame a delta changed waits at
+  least 0.4 seconds after the one before; a step that starts or ends goes out
+  at once. A frame held back that way goes out with the heartbeat the stream
+  sends half a second after its last frame.
 - **The line.** The bot's mascot stands for 0.9 seconds, then becomes three
   dots pulsing in its colour beside the phrase (`TurnStatusLine.tsx`). With
   no phrase it says Thinking and, after a while, a few other words for the
@@ -1287,8 +1293,14 @@ panel. It is never a tool's name.
   settings, Behaviour, "Show tool calls") is off by default. Off, an answer
   shows its status line while it runs and then the answer: no tool steps and
   no reasoning. Approval cards, questions, charts and views, errors and
-  refused orders (an order tool that failed or returned a refusal, as
-  "Place order did not go through." and the broker's words) show either way.
+  failed actions show either way. A failed action is a call that changes
+  something the trader owns and failed or returned a refusal, as "Place order
+  did not go through." and the broker's words. Which calls change something is
+  the server's word, `writes` on each `tool_start` frame and stored call
+  (`services/agent/write_actions.py`): every call that waits for the trader's
+  approval (orders, a connector's action, a routine's code, resume and delete,
+  the strategy, OpenScript and Flow saves) and a routine made, changed, paused
+  or resumed, on every model kind.
   On, the tool timeline shows as before, finished steps folded into one line
   per run.
 - **What the bot said around a step stands as its own message.** A tool call
