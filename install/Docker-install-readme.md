@@ -127,6 +127,21 @@ These brokers require **additional market data credentials**:
 
 Add them together with the broker's API key and secret in **Broker Configuration** after you sign in.
 
+### Claude Code and Codex for the Agent (optional)
+
+The image does not include them. Install either inside the container with the vendor's own installer, then sign in once yourself. Run these on the machine that runs Docker (add `sudo` if your Docker needs it):
+
+```bash
+# Claude Code
+docker exec -it openalgo-web bash -c 'curl -fsSL https://claude.ai/install.sh | bash'
+docker exec -it openalgo-web /home/appuser/.local/bin/claude auth login
+
+# Codex
+docker exec -it openalgo-web sh -c 'curl -fsSL https://chatgpt.com/codex/install.sh | sh'
+```
+
+Claude Code's sign-in shows a link; open it, approve, and paste the code back into the terminal. Codex signs in from **Agent settings > Engines** with a code, or with `docker exec -it openalgo-web /home/appuser/.local/bin/codex login --device-auth`. Agent settings shows these same commands for your container. Both programs and your sign-ins live on the `openalgo_home` volume, so updating the image keeps them. OpenAlgo never signs in for you and never reads the sign-in files.
+
 ---
 
 ## Server Installation (Ubuntu/Debian with SSL)
@@ -186,6 +201,7 @@ The script will ask you for:
 - Whether to enable Remote MCP (optional)
 - Whether AI clients connected through Remote MCP may place, modify and cancel live orders (asked only when you enable it; defaults to No)
 - Whether to set up fail2ban (optional, default No)
+- Whether to install Claude Code and Codex in the container for the Agent (optional, default No). It installs them only; you run each sign-in yourself, and the script prints the commands at the end
 - Confirmation to proceed
 
 It does not ask for your broker. After installation, sign in, open **Broker Configuration**, choose your broker and add its keys. Register `https://<your-domain>/<broker>/callback` in your broker's developer console; Broker Configuration shows it when you choose the broker. Reinstalling over an existing `/opt/openalgo` keeps its `.env` and keys.
@@ -263,6 +279,7 @@ sudo docker compose up -d
 | Configuration | `/opt/openalgo/.env` |
 | Database | Docker volume `openalgo_db` |
 | Strategies | Docker volume `openalgo_strategies` |
+| Agent engines and their sign-ins | Docker volume `openalgo_home` (not in backups) |
 | Application Logs | `/opt/openalgo/log` |
 | Nginx Config | `/etc/nginx/sites-available/yourdomain.com` |
 | SSL Certificates | `/etc/letsencrypt/live/yourdomain.com/` |

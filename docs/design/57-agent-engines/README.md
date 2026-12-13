@@ -107,10 +107,31 @@ what breaks the compliance rules.
 - **Outside the three families:** `pi` and Muse Code (engines.md, "Not in these
   families") are listed under **Later**. The HTTP chat-completions drivers are
   already covered by LiteLLM.
-- **No engines inside the Docker image in v1.** The runtime image has no Node
-  and no CLI (`Dockerfile:23-28`, `Dockerfile:32`). The Engines section says so
-  and offers nothing. Docker installs keep ChatGPT plan access through the
-  transferred sign-in (M7).
+- **Engines inside the Docker image, installed by the trader.** The image
+  ships no Node and no CLI. The trader installs Claude Code's or Codex's
+  self-contained native build in the container with the vendor's own installer
+  (`curl -fsSL https://claude.ai/install.sh | bash`,
+  `curl -fsSL https://chatgpt.com/codex/install.sh | sh`, `Install.native` in
+  each spec), and signs in once in a terminal: `docker exec -it openalgo-web
+  /home/appuser/.local/bin/claude auth login` (a link, then the code pasted
+  back), and Codex with its device login. Both land in appuser's home, which
+  `docker-compose.yaml` and `install/install-docker.sh` keep on the
+  `openalgo_home` volume, so an image update keeps the program and the
+  sign-in. Inside the container (`/.dockerenv`, `discovery.command_context`)
+  every command the Engines section shows starts `docker exec -it
+  openalgo-web`, an engine whose only installer needs Node.js says so instead
+  of offering one, and the listing carries `docker: {container, volume}` for
+  the note above the commands. `install-docker.sh` asks (default No) and then
+  runs only the two installers after the container starts; it prints the
+  sign-in commands and never runs one, and `openalgo-backup` never copies that
+  home. Credential rules 1 and 2 hold unchanged: OpenAlgo runs no Claude
+  sign-in, reads no login file and handles no token. Codex's standalone build
+  links `~/.local/bin/codex` into `~/.codex/packages/standalone`; the saved
+  path check reads the path text only and the fingerprint stats the program's
+  own resolved file, so neither touches `~/.codex/auth.json`. CI's
+  docker-build job runs the confinement, canary, egress and process tests and
+  Codex's Test inside the built image on amd64 and arm64. Docker installs keep
+  ChatGPT plan access through the transferred sign-in (M7) as well.
 
 ### Deployment model
 
@@ -2236,7 +2257,7 @@ either.
     (`frontend/src/pages/agent/AgentConfig.tsx:9-19`).
   - Rows: all 20 engines, in engines.md 1 order, by plain-text title.
   - State: a pure, exported `engineRowState()` with `loading`, `unavailable`
-    (Docker), `not_installed`, `signed_out`, `untested`, `cannot_confine`,
+    (a platform with no vendor installer), `not_installed`, `signed_out`, `untested`, `cannot_confine`,
     `ready` and `error`, pinned by tests the way `chatGptPanelState` is.
   - Actions by state:
 
@@ -2833,9 +2854,8 @@ filled in, with its confinement verdict beside it; and these cases:
     remove its run folder, which holds that turn's launch files. Each turn
     start removes the `r-*` and `canary-*` folders in the scratch root that
     are older than twice the longest turn; conversation folders stay.
-  - **Docker and platforms first.** Inside Docker, or on a platform with no
-    vendor installer, Enable, Add as model, the Test and a turn answer that
-    sentence before any other check, and the setup gate does not count the
+  - **Platforms first.** On a platform with no vendor installer, Enable, Add
+    as model, the Test and a turn answer that sentence before any other check, and the setup gate does not count the
     engine, without waiting for discovery's first check.
   - **The fingerprint** is a SHA-256 of discovery's resolved path, the
     version, and the link target, size and `mtime_ns` of the program and of
@@ -3196,8 +3216,10 @@ The user asked for the recommended, compliant choice on each question (3 Dec
    client, and the banner in decision 3 asks for a new sign-in.
 5. **Approval timeout.** Five minutes for an order or connector approval on an
    engine turn, then deny.
-6. **Docker.** No CLIs in the image in v1. ChatGPT plan access works there
-   through the transferred sign-in.
+6. **Docker.** No CLIs in the image; the trader installs Claude Code or Codex
+   in the container, on the `openalgo_home` volume, and signs in there
+   (Deployment model). ChatGPT plan access also works through the transferred
+   sign-in.
 7. **OpenAlgo Desktop.** Decided at run time, not by product: the direct sign-in
    starts only for a request from loopback; anything else is offered the
    transferred sign-in.
