@@ -64,6 +64,7 @@ from services.option_symbol_service import (
     find_atm_strike_from_actual,
     get_available_strikes,
     get_option_exchange,
+    no_underlying_future_message,
     parse_underlying_symbol,
     resolve_underlying_quote,
 )
@@ -256,7 +257,8 @@ def _checked_forward_from_chain(
     Args:
         chain: Assembled chain rows
         atm_strike: ATM strike
-        underlying_ltp: Underlying spot or near-month future price
+        underlying_ltp: Underlying spot, or where no spot is listed the price of
+            the future this expiry's options are written on
         expiry_dt: Expiry instant, for the carry a far expiry honestly holds;
             None allows none
 
@@ -416,19 +418,17 @@ def get_option_chain(
             # MCX and the currency segments list no spot instrument: there is a
             # CRUDEOIL19AUG26FUT but no plain CRUDEOIL, so a spot quote returns
             # nothing and the chain comes back with no underlying price at all.
-            # The near-month future is the pricing reference instead.
+            # The future this expiry's options are written on is the pricing
+            # reference instead.
             quote_exchange = exchange.upper()
-            resolved = resolve_underlying_quote(base_symbol, quote_exchange)
+            resolved = resolve_underlying_quote(base_symbol, quote_exchange, expiry=final_expiry)
             if resolved is None:
                 return (
                     False,
                     {
                         "status": "error",
-                        "message": (
-                            f"No unexpired futures found for {base_symbol} on "
-                            f"{quote_exchange}. {quote_exchange} options are priced "
-                            "against the near-month future, which this product does "
-                            "not currently have."
+                        "message": no_underlying_future_message(
+                            base_symbol, quote_exchange, final_expiry
                         ),
                     },
                     404,

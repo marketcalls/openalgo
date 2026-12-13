@@ -24,7 +24,7 @@ These are browser session APIs, not public `/api/v1` API-key endpoints. They res
 
 ## Instruments And Execution
 
-Supported execution exchanges are `NSE`, `BSE`, `NFO`, `BFO`, `MCX`, and `CDS`. Derivatives allow `MIS`/`NRML`; equities allow `MIS`/`CNC`. Index underlyings map to their quote and F&O exchanges, while MCX/CDS option chains can use the current-month future as reference.
+Supported execution exchanges are `NSE`, `BSE`, `NFO`, `BFO`, `MCX`, and `CDS`. Derivatives allow `MIS`/`NRML`; equities allow `MIS`/`CNC`. Index underlyings map to their quote and F&O exchanges, while MCX/CDS option chains use the future the selected expiry's options are written on as reference.
 
 Server-side safety rails include:
 
