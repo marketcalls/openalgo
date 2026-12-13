@@ -1,5 +1,17 @@
 import { AlertTriangle, Check, Hourglass } from 'lucide-react'
 import { type ReactNode, useId } from 'react'
+import type { Routine } from '@/api/agent'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import { buttonVariants } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { type AutomationState, STATE_WORD } from '@/lib/agent/automations'
 import { cn } from '@/lib/utils'
@@ -32,6 +44,12 @@ export function StatusMark({ state, className }: { state: AutomationState; class
   )
 }
 
+/** What its run waits for: a free slot behind other background runs, or your approval. */
+export function QueuedLine({ routine, className }: { routine: Routine; className?: string }) {
+  if (!routine.queued) return null
+  return <p className={cn('text-muted-foreground', className)}>{routine.queued.line}</p>
+}
+
 /** A label above its control, joined by id. */
 export function Field({
   label,
@@ -51,6 +69,41 @@ export function Field({
       {children(id)}
       {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
     </div>
+  )
+}
+
+/** Asks before an automation is deleted, from its card or its row's menu. */
+export function DeleteAutomationDialog({
+  routine,
+  open,
+  onOpenChange,
+  onDelete,
+}: {
+  routine: Routine
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  onDelete: () => void
+}) {
+  return (
+    <AlertDialog open={open} onOpenChange={onOpenChange}>
+      <AlertDialogContent role="alertdialog">
+        <AlertDialogHeader>
+          <AlertDialogTitle>{`Delete ${routine.name}?`}</AlertDialogTitle>
+          <AlertDialogDescription>
+            It stops running, and its run history goes with it. The chats its runs opened stay.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Keep it</AlertDialogCancel>
+          <AlertDialogAction
+            className={buttonVariants({ variant: 'destructive' })}
+            onClick={onDelete}
+          >
+            Delete
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   )
 }
 

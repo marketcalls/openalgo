@@ -169,23 +169,16 @@ function Notes({
   )
 }
 
-function SendControls({
-  running,
-  canSteer,
-  many,
-  count,
-  who,
-  onSteer,
-  onRestart,
-}: {
-  running: boolean
+interface SendWaitingProps {
   canSteer: boolean
   many: boolean
   count: number
   who: string
   onSteer: (all: boolean) => void
   onRestart: (all: boolean) => void
-}) {
+}
+
+function SendControls({ running, ...props }: SendWaitingProps & { running: boolean }) {
   if (!running) {
     return (
       <Button
@@ -193,13 +186,23 @@ function SendControls({
         size="sm"
         variant="ghost"
         className="h-7 shrink-0 px-2 text-xs"
-        onClick={() => onSteer(true)}
-        title={many ? `Send all ${count} queued messages now` : 'Send this message now'}
+        onClick={() => props.onSteer(true)}
+        title={props.many ? `Send all ${props.count} queued messages now` : 'Send this message now'}
       >
         Send now
       </Button>
     )
   }
+  return (
+    <div className="flex shrink-0 items-center">
+      <SendAllNow {...props} />
+      <MoreWaysToSend {...props} />
+    </div>
+  )
+}
+
+/** Steer every waiting message in, or where the turn cannot take them, stop it and send them. */
+function SendAllNow({ canSteer, many, count, who, onSteer, onRestart }: SendWaitingProps) {
   const primary = canSteer
     ? {
         label: many ? 'Steer all' : 'Steer',
@@ -212,56 +215,59 @@ function SendControls({
         run: () => onRestart(true),
       }
   return (
-    <div className="flex shrink-0 items-center">
-      <Button
-        type="button"
-        size="sm"
-        variant="ghost"
-        className="h-7 px-2 text-xs"
-        onClick={primary.run}
-        title={primary.title}
-      >
-        <CornerDownRight className="h-3 w-3" aria-hidden />
-        {primary.label}
-      </Button>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            type="button"
-            size="icon-sm"
-            variant="ghost"
-            className="h-7 w-5 shrink-0"
-            aria-label="More ways to send the queued messages"
-            title="More ways to send"
-          >
-            <ChevronDown className="h-3 w-3" aria-hidden />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="min-w-[15rem]">
-          {canSteer && many && (
-            <DropdownMenuItem className="text-xs" onSelect={() => onSteer(false)}>
-              Steer next
-            </DropdownMenuItem>
-          )}
+    <Button
+      type="button"
+      size="sm"
+      variant="ghost"
+      className="h-7 px-2 text-xs"
+      onClick={primary.run}
+      title={primary.title}
+    >
+      <CornerDownRight className="h-3 w-3" aria-hidden />
+      {primary.label}
+    </Button>
+  )
+}
+
+function MoreWaysToSend({ canSteer, many, count, who, onSteer, onRestart }: SendWaitingProps) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          size="icon-sm"
+          variant="ghost"
+          className="h-7 w-5 shrink-0"
+          aria-label="More ways to send the queued messages"
+          title="More ways to send"
+        >
+          <ChevronDown className="h-3 w-3" aria-hidden />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-[15rem]">
+        {canSteer && many && (
+          <DropdownMenuItem className="text-xs" onSelect={() => onSteer(false)}>
+            Steer next
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem
+          className="text-xs"
+          onSelect={() => onRestart(false)}
+          title={stopTitle(who, many ? 'the next queued message' : 'this message')}
+        >
+          {many ? 'Stop and send next' : 'Stop and send'}
+        </DropdownMenuItem>
+        {many && (
           <DropdownMenuItem
             className="text-xs"
-            onSelect={() => onRestart(false)}
-            title={stopTitle(who, many ? 'the next queued message' : 'this message')}
+            onSelect={() => onRestart(true)}
+            title={stopTitle(who, `all ${count} queued messages`)}
           >
-            {many ? 'Stop and send next' : 'Stop and send'}
+            Stop and send all
           </DropdownMenuItem>
-          {many && (
-            <DropdownMenuItem
-              className="text-xs"
-              onSelect={() => onRestart(true)}
-              title={stopTitle(who, `all ${count} queued messages`)}
-            >
-              Stop and send all
-            </DropdownMenuItem>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </div>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 

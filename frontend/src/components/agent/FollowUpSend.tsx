@@ -32,7 +32,7 @@ interface FollowUpSendProps {
   choices: readonly FollowUp[]
   botName: string
   /** The working bot's colour, which its Stop wears. */
-  botColor: string
+  botColor: string | null
   /** There is a message to send. */
   canSend: boolean
   onSend: (choice: FollowUp) => void

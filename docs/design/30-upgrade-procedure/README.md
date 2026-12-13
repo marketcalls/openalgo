@@ -52,7 +52,7 @@ Local mode builds the React bundle only when `frontend/dist` is absent and npm i
 
 ```bash
 cd frontend
-npm ci
+OPENUI_TELEMETRY_DISABLED=1 npm ci
 npm run build
 ```
 

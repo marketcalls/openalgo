@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterator
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -33,7 +34,7 @@ from agent_engines_harness import (
 import blueprints.agent as agent_routes
 from database import agent_db
 from limiter import limiter
-from services.agent import builder, live_turns, routine_trading, routines
+from services.agent import builder, inbox, live_turns, routine_trading, routines
 from services.agent.engines import approvals, bridge_host, discovery
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import run as engine_run
@@ -53,6 +54,8 @@ ROUTINE = 7
 ALONE = {"trading_enabled": True, routine_trading.OPTION: ROUTINE}
 MESSAGE = "[Routine] Open, the run for Tue 8 Dec 09:20. Task: Buy SBIN"
 ANSWER = "Hello from fake Claude."
+DAILY = {"kind": "daily", "at": "09:20"}
+RUN_AT = datetime(2026, 12, 8, 3, 50)
 CANARY = "canary-env-value-routine-engine-3f7"
 SECRET_NAMES = frozenset(
     name
@@ -98,7 +101,13 @@ def engines(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Path]:
 
 @pytest.fixture
 def orders(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    """Trading on, a stand-in order toolkit, and the decision rows; what was placed."""
+    """Trading on, routine ``ROUTINE`` still trading on its own, a stand-in order toolkit, and
+    the decision rows; what was placed."""
+    monkeypatch.setattr(
+        routine_trading,
+        "still_trades",
+        lambda routine_id, user_id: (routine_id, user_id) == (ROUTINE, USER),
+    )
     placed: list[dict[str, Any]] = []
     decisions: list[dict[str, Any]] = []
 
@@ -181,6 +190,12 @@ def inbox_kinds() -> list[tuple[str, str]]:
     return [(line["kind"], line["origin"]) for line in listed.rows]
 
 
+def items_ever_opened() -> list[str | None]:
+    """The request of every Inbox item ever opened for the trader, settled ones included."""
+    rows = agent_db.db_session.query(agent_db.AgInbox).filter_by(user_id=USER).all()
+    return [row.request_id for row in rows]
+
+
 def test_a_trading_routine_s_engine_turn_places_its_order_once_and_finishes(
     engines: Path, orders: SimpleNamespace, chat: int
 ) -> None:
@@ -199,6 +214,7 @@ def test_a_trading_routine_s_engine_turn_places_its_order_once_and_finishes(
     )
     assert row["args"]["source"] == "routine"
     assert approvals.pending() == []
+    assert items_ever_opened() == []
     answer = stored_answer(chat)
     assert ANSWER in answer["content"]
     asked, resolved = (
@@ -212,24 +228,90 @@ def test_a_trading_routine_s_engine_turn_places_its_order_once_and_finishes(
         "allow",
         "routine",
     )
-    assert inbox_kinds() == [("result", routines.ORIGIN)]
+    assert inbox_kinds() == []
 
 
-def test_an_order_past_the_allowance_waits_and_the_unfollowed_turn_is_given_up(
+def test_an_order_past_the_allowance_waits_for_the_trader_in_the_inbox(
     engines: Path, orders: SimpleNamespace, chat: int
 ) -> None:
     allowed = routine_trading.CALLS_PER_RUN
     set_knobs(
         engines, "claude", turn="bridge-call", tool="place_order", args=ORDER, calls=allowed + 1
     )
+    outcome = agent_routes.start_unattended_turn(USER, chat, MESSAGE, ALONE, routines.ORIGIN)
+    assert outcome == TurnStart(started=True)
+    turn = live_turns.following(chat, USER)
+    assert turn is not None
 
-    turn = run_alone(chat)
+    def on_the_trader() -> list[dict[str, Any]]:
+        listed = agent_db.inbox_of(USER)
+        assert listed is not None
+        unanswered = {request.request_id for request in approvals.pending()}
+        return [row for row in listed.rows if row["request_id"] in unanswered]
 
-    assert turn.abandoned is True
+    assert wait_until(lambda: len(orders.placed) == allowed and len(on_the_trader()) == 1, 90)
+    (waiting,) = on_the_trader()
+    inbox.answer_engine(USER, waiting["run_id"], waiting["request_id"], allow=False)
+
+    assert wait_until(lambda: turn.finished, 90), "the routine's turn never ended"
+    assert turn.abandoned is False
     assert len(orders.placed) == allowed
-    assert wait_until(lambda: len(orders.decisions) == allowed + 1, 30)
     approved = [(row["approved"], row["actor"]) for row in orders.decisions]
-    assert approved == [(True, f"routine {ROUTINE}")] * allowed + [(False, None)]
-    assert orders.decisions[-1]["args"]["source"] == "disconnect"
+    assert approved == [(True, f"routine {ROUTINE}")] * allowed + [(False, USER)]
+    assert orders.decisions[-1]["args"]["source"] == "user"
     assert approvals.pending() == []
-    assert ANSWER not in stored_answer(chat)["content"]
+    assert inbox_kinds() == []
+    assert items_ever_opened() == [waiting["request_id"]]
+
+
+def test_an_engine_run_that_asks_with_ask_trader_reports_once_after_the_answer(
+    engines: Path, chat: int
+) -> None:
+    made, failure = agent_db.create_routine(
+        USER,
+        None,
+        routines.checked(
+            {"name": "Expiry", "task": "Pick the expiry", "schedule": DAILY}, creating=True
+        ),
+    )
+    assert made is not None, failure
+    run_id = agent_db.claim_routine_run(int(made["id"]), USER, RUN_AT, "started")
+    assert run_id is not None
+    run = agent_db.db_session.get(agent_db.AgRoutineRun, run_id)
+    run.conversation_id = chat
+    agent_db.db_session.commit()
+    agent_db.mark_run_chat(chat, int(made["id"]))
+    asked = {"questions": [{"question": "Which expiry?", "options": [{"label": "Weekly"}]}]}
+    set_knobs(engines, "claude", turn="bridge-call", tool="ask_trader", args=asked)
+
+    outcome = agent_routes.start_unattended_turn(USER, chat, MESSAGE, {}, routines.ORIGIN)
+
+    assert outcome == TurnStart(started=True)
+    turn = live_turns.following(chat, USER)
+    assert turn is not None
+    assert wait_until(lambda: turn.finished, 90), "the routine's turn never ended"
+    listed = agent_db.inbox_of(USER)
+    assert listed is not None
+    (item,) = listed.rows
+    assert item["kind"] == "question"
+    assert agent_db.run_of_chat(chat)["report"] is None
+    set_knobs(engines, "claude", turn="happy")
+
+    agent_routes._answer_question(USER, item, "Q: Which expiry?\nA: Weekly", False)
+
+    main = agent_db.special_chat(USER, None, "main", "Main")
+    assert main is not None
+
+    def reported() -> str | None:
+        agent_db.db_session.expire_all()
+        return agent_db.run_of_chat(chat)["report"]
+
+    def reports_written() -> list[str]:
+        return [
+            row["content"]
+            for row in agent_db.list_messages(main)
+            if any(notice.get("type") == "report" for notice in row.get("notices") or ())
+        ]
+
+    assert wait_until(lambda: reported() == "posted" and bool(reports_written()), 90)
+    assert reports_written() == [ANSWER]

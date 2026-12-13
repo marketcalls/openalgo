@@ -14,7 +14,8 @@
  * turn the server sent, by reopening the chat once {@link showsNextTurn} says
  * that turn is there. A turn the server starts on its own, as a check-back
  * does, is followed the same way when the `agent_conversations` event says it
- * started.
+ * started. A routine's report the server writes into the chat on screen is read
+ * in once that event says so, after the answer on screen ends when one runs.
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -42,7 +43,7 @@ import { type AgentAttachment, attachmentPayload } from './attachments'
 import { prefillComposer } from './composer'
 import type { FollowUp } from './followUp'
 import { newestShownQuestion, showsNextTurn } from './nextTurn'
-import { AGENT_EVENTS } from './pageEvents'
+import { AGENT_EVENTS, type ConversationsEvent } from './pageEvents'
 import type { AgentMessage } from './useAgentStream'
 
 /** How many times, and how often in ms, the chat is read for the turn the server sent. */
@@ -50,6 +51,7 @@ const NEXT_TURN_READS = 40
 const NEXT_TURN_READ_MS = 500
 
 const NOTHING_WAITING: QueuedMessage[] = []
+const NOTHING_IN_FLIGHT: Promise<unknown> = Promise.resolve()
 
 export const NOT_TAKEN_NOW = 'This answer cannot take a message now. It sends when the answer ends.'
 
@@ -140,20 +142,33 @@ export function useChatQueue({
     [refresh]
   )
 
+  const readWritten = useCallback(async (id: number) => {
+    const detail = await getConversation(id).catch(() => null)
+    const now = latest.current
+    if (detail && now.conversationId === id && !now.running) now.reopen(id, detail)
+  }, [])
+
+  const reportWaitsIn = useRef<number | null>(null)
+
   const { socket } = useSocketContext()
   useEffect(() => {
     if (!socket) return
-    const started = (payload?: { conversation_id?: unknown; running?: unknown }) => {
+    const changed = (payload?: ConversationsEvent) => {
       const now = latest.current
-      if (payload?.running !== true || now.running) return
-      if (now.conversationId === null || payload.conversation_id !== now.conversationId) return
+      if (now.conversationId === null || payload?.conversation_id !== now.conversationId) return
+      if (payload.written === 'report') {
+        if (now.running) reportWaitsIn.current = now.conversationId
+        else void readWritten(now.conversationId)
+        return
+      }
+      if (payload.running !== true || now.running) return
       void followNext(now.conversationId, newestShownQuestion(now.messages))
     }
-    socket.on(AGENT_EVENTS.conversations, started)
+    socket.on(AGENT_EVENTS.conversations, changed)
     return () => {
-      socket.off(AGENT_EVENTS.conversations, started)
+      socket.off(AGENT_EVENTS.conversations, changed)
     }
-  }, [socket, followNext])
+  }, [socket, followNext, readWritten])
 
   // A turn ending with messages waiting is when the server sends the next.
   // Switching chats also ends the turn on screen; that one is not followed.
@@ -164,27 +179,31 @@ export function useChatQueue({
       return
     }
     const id = answeringIn.current
+    const report = reportWaitsIn.current
     answeringIn.current = null
+    reportWaitsIn.current = null
     if (id === null || id !== latest.current.conversationId) return
-    if (latest.current.items.length === 0) return
-    void followNext(id, newestShownQuestion(latest.current.messages))
-  }, [running, conversationId, followNext])
+    if (latest.current.items.length > 0) {
+      void followNext(id, newestShownQuestion(latest.current.messages))
+    } else if (report === id) {
+      void readWritten(id)
+    }
+  }, [running, conversationId, followNext, readWritten])
 
   // In the order typed: the second of two quick messages must not reach the
   // running turn before the first.
-  const sending = useRef<Promise<unknown>>(Promise.resolve())
+  const sending = useRef<Promise<unknown>>(NOTHING_IN_FLIGHT)
   const inOrder = useCallback(function inOrder<T>(call: () => Promise<T>): Promise<T> {
     const next = sending.current.then(call, call)
     sending.current = next.catch(() => undefined)
     return next
   }, [])
 
-  const settled = useCallback(
-    (id: number, queue: QueuedMessage[], started: boolean) => {
-      queryClient.setQueryData(agentQueryKeys.queue(id), queue)
+  const followIfStarted = useCallback(
+    (id: number, started: boolean) => {
       if (started) void followNext(id, newestShownQuestion(latest.current.messages))
     },
-    [followNext, queryClient]
+    [followNext]
   )
 
   const { mutate: send } = useMutation({
@@ -192,7 +211,8 @@ export function useChatQueue({
       inOrder(() => sendFollowUp(id, payload)),
     onSuccess: (result: FollowUpResult, { id }) => {
       setError(null)
-      settled(id, result.queue, result.started)
+      queryClient.setQueryData(agentQueryKeys.queue(id), result.queue)
+      followIfStarted(id, result.started)
     },
     onError: (cause, { id, payload }) => {
       setError(agentErrorMessage(cause, 'Could not send that message'))
@@ -215,7 +235,8 @@ export function useChatQueue({
     }) =>
       inOrder(() => (restart ? restartWithWaiting(id, item, all) : steerWaiting(id, item, all))),
     onSuccess: (result: WaitingResult, { id, restart }) => {
-      settled(id, result.data, result.started)
+      queryClient.setQueryData(agentQueryKeys.queue(id), result.data)
+      followIfStarted(id, result.started)
       const refused = !restart && !result.steered && !result.started && result.held === null
       setError(refused ? NOT_TAKEN_NOW : null)
     },

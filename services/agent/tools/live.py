@@ -137,7 +137,7 @@ from services.agent.tools.option_viz import (
 from services.agent.tools.options import normalise_int, normalise_symbol
 from services.agent.tools.symbols import DERIVATIVE_EXCHANGES, INDEX_EXCHANGES
 from services.agent.tools.viz import tool_answer
-from services.agent.viz_sink import emit, no_sink_message, sink_of
+from services.agent.viz_sink import emit, not_drawn, sink_of
 from services.market_calendar_service import check_holiday, get_timings
 from services.option_symbol_service import (
     NO_SPOT_EXCHANGES,
@@ -196,9 +196,6 @@ _TIMEZONE = "Asia/Kolkata"
 
 _BUY = "BUY"
 _SELL = "SELL"
-
-_NO_SINK_QUOTES = no_sink_message("live quotes card")
-_NO_SINK_COMBO = no_sink_message("live combination card")
 
 
 # ---------------------------------------------------------------------------
@@ -560,12 +557,9 @@ class LiveToolkit(OpenAlgoToolkit):
         position. Use this one when there are several instruments, or when the
         operator asked to watch rather than to know.
 
-        Every symbol is resolved against the instrument master first. One that
-        does not resolve is named back to you and left off the card, because a
-        subscription that never ticks looks exactly like a dead feed; the rest
-        still stream. The card is seeded with a snapshot, so it renders
-        complete even outside market hours, and it carries the trading session
-        so it can say the market is closed rather than showing a still price.
+        A symbol that does not resolve is named back to you and left off the
+        card; the rest still stream. Outside market hours the card shows the
+        last snapshot and says the market is closed.
 
         Args:
             symbols: The instruments to watch, as a list of objects each
@@ -640,16 +634,18 @@ class LiveToolkit(OpenAlgoToolkit):
         if notices:
             spec["notices"] = list(notices)
 
+        title = self._quotes_title(instruments, mode)
         drawn = emit(
             self._sink,
             tool="stream_quotes",
             kind=LIVE_QUOTES_VIZ,
             spec=json_safe(spec),
-            title=self._quotes_title(instruments, mode),
+            title=title,
             source="quotes_service, depth_service, market_calendar_service",
         )
         if not drawn:
-            return tool_answer("stream_quotes", _NO_SINK_QUOTES, notices)
+            missing = not_drawn(self._sink, "live quotes card", title)
+            return tool_answer("stream_quotes", missing, notices)
 
         return tool_answer(
             "stream_quotes",
@@ -899,7 +895,7 @@ class LiveToolkit(OpenAlgoToolkit):
         if not chosen.needs_width and as_number(width) not in (None, 1):
             notices.append(f"A {name} has no out of the money leg, so 'width' was not used.")
 
-        spot_symbol, spot_exchange = self._spot_instrument(base, venue)
+        spot_symbol, spot_exchange = self._spot_instrument(base, venue, settled)
         spot = self._spot_price(spot_symbol, spot_exchange)
 
         ladder = self.service_call(
@@ -986,10 +982,10 @@ class LiveToolkit(OpenAlgoToolkit):
 
         combo_base = str(first.get("base") or "")
         combo_venue = str(first.get("underlying_exchange") or "")
-        spot_symbol, spot_exchange = self._spot_instrument(combo_base, combo_venue)
+        settled = str(first.get("expiry") or "")
+        spot_symbol, spot_exchange = self._spot_instrument(combo_base, combo_venue, settled)
         spot = self._spot_price(spot_symbol, spot_exchange, required=False)
 
-        settled = str(first.get("expiry") or "")
         interval = None
         atm_strike = None
         if spot is not None and settled and combo_base:
@@ -1020,34 +1016,41 @@ class LiveToolkit(OpenAlgoToolkit):
 
     # -- tool two: resolution ------------------------------------------------
 
-    def _spot_instrument(self, base: str, venue: str) -> tuple[str, str]:
+    def _spot_instrument(self, base: str, venue: str, expiry: str) -> tuple[str, str]:
         """The instrument the underlying is actually quoted on.
 
         A commodity or a currency has no spot instrument, so its reference
-        price is the near month future, which is what the option chain, the IV
-        surface and the straddle charts already use. That mapping belongs to
-        ``option_symbol_service`` and is read from there rather than repeated.
+        price is the future the options of this expiry are written on, which
+        is what the option chain, the IV surface and the straddle charts use.
+        That mapping belongs to ``option_symbol_service`` and is read from
+        there rather than repeated.
 
         Args:
             base: The underlying.
             venue: The underlying's exchange.
+            expiry: The expiry of the options, in DDMMMYY form; empty when the
+                legs carry none, which reads the near month future.
 
         Returns:
             The symbol and exchange to quote and to subscribe for spot.
 
         Raises:
-            RetryAgentRun: If a no-spot exchange lists no unexpired future.
+            RetryAgentRun: If a no-spot exchange lists no future to quote.
         """
         if venue not in NO_SPOT_EXCHANGES:
             return base, venue
 
-        resolved = resolve_underlying_quote(base, venue)
+        resolved = resolve_underlying_quote(base, venue, expiry=expiry)
         if not resolved:
+            listed = (
+                f"no futures contract expiring on or after {expiry}"
+                if expiry
+                else "no unexpired futures contract"
+            )
             invalid_argument(
                 "underlying",
-                f"{base} has no unexpired futures contract on {venue}, and {venue} lists no "
-                "spot instrument",
-                "Check the underlying, or re-download the master contract.",
+                f"{base} has {listed} on {venue}, and {venue} lists no spot instrument",
+                "Check the underlying and the expiry, or re-download the master contract.",
             )
         return resolved[0], resolved[1]
 
@@ -1359,7 +1362,8 @@ class LiveToolkit(OpenAlgoToolkit):
             ),
         )
         if not drawn:
-            return tool_answer("stream_combo", _NO_SINK_COMBO, notices)
+            missing = not_drawn(self._sink, "live combination card", spec["label"])
+            return tool_answer("stream_combo", missing, notices)
 
         return tool_answer(
             "stream_combo",

@@ -52,15 +52,18 @@ GTT_TYPES = frozenset(
 )
 DEFAULT_TITLE = "Order Update"
 
-#: The ``api_type`` of a bot report, which is not an order.
+#: The ``api_type`` of a needs-you ping, which is not an order.
 BOT_REPORT = "botreport"
 
-#: A bot report's title for each kind of inbox line.
+#: A needs-you ping's title for each kind of item.
 REPORT_TITLES: dict[str, str] = {
-    "result": "Bot Report",
-    "approval": "Bot Waits On You",
-    "failed": "Bot Could Not Start",
+    "approval": "Bot Waits On Your Approval",
+    "question": "Bot Asks You",
+    "sign_in": "Bot Needs A Sign-In",
+    "failed": "Routine Could Not Run",
+    "engine": "Engine Safety Test",
 }
+DEFAULT_REPORT_TITLE = "Needs You"
 REPORT_ORIGINS: dict[str, str] = {
     "check_back": "Check-back",
     "routine": "Routine",
@@ -145,7 +148,7 @@ def build_message(
 
 
 def report_message(report: dict[str, Any], now: datetime | None = None) -> AlertMessage:
-    """A bot report as an alert. It has no mode banner: it is not an order."""
+    """A needs-you ping as an alert. It has no mode banner: it is not an order."""
     kind = str(report.get("kind") or "")
     origin = str(report.get("origin") or "")
     time_line = f"Time: {(now or datetime.now()).strftime('%H:%M:%S')}"
@@ -153,15 +156,16 @@ def report_message(report: dict[str, Any], now: datetime | None = None) -> Alert
         return _engine_report(report, time_line)
     lines = [
         f"Bot: {report.get('bot') or 'A bot'}",
-        f"From: {REPORT_ORIGINS.get(origin, origin or 'A run')}",
+        f"From: {REPORT_ORIGINS.get(origin, origin or 'A chat')}",
     ]
     if report.get("subject"):
-        lines.append(f"Asked: {report['subject']}")
+        lines.append(f"About: {report['subject']}")
     if report.get("text"):
-        label, text = "Reason" if kind == "failed" else "Answer", str(report["text"])
+        label, text = "Reason" if kind == "failed" else "Details", str(report["text"])
         lines.append(f"{label}:\n{text}" if "\n" in text else f"{label}: {text}")
+    lines.append("Open the Inbox in OpenAlgo.")
     lines.append(time_line)
-    return AlertMessage(title=REPORT_TITLES.get(kind, REPORT_TITLES["result"]), lines=tuple(lines))
+    return AlertMessage(title=REPORT_TITLES.get(kind, DEFAULT_REPORT_TITLE), lines=tuple(lines))
 
 
 def _engine_report(report: dict[str, Any], time_line: str) -> AlertMessage:

@@ -18,6 +18,16 @@ export const AGENT_EVENTS = {
   queue: 'agent_queue',
 } as const
 
+/**
+ * What `agent_conversations` carries: the chat, whether a turn runs in it, and
+ * `written: 'report'` once a routine's report was written into it outside a turn.
+ */
+export interface ConversationsEvent {
+  conversation_id?: unknown
+  running?: unknown
+  written?: unknown
+}
+
 function isConversationList(key: readonly unknown[]): boolean {
   return (
     key[0] === agentQueryKeys.all[0] &&

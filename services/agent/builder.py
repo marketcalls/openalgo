@@ -66,7 +66,7 @@ from services.agent.providers import (
     validate_provider_config,
     vision_capable,
 )
-from services.agent.tools import ToolContext
+from services.agent.tools import SURFACE_VOICE, ToolContext
 from utils.logging import get_logger
 from utils.real_threading import Lock
 
@@ -175,8 +175,9 @@ DEFAULT_MAX_PROMPT_CHARS = 40000
 #: run on IST. This is not configuration, it is what the exchanges do.
 IST = ZoneInfo("Asia/Kolkata")
 
-#: The refusal for an engine model anywhere but a plain Agent chat turn.
-ENGINE_CHAT_ONLY = "Engines answer in the Agent chat, for now."
+#: The refusal for an engine model anywhere but a typed chat turn: the Agent chat
+#: or the agent panel on /trading.
+ENGINE_CHAT_ONLY = "Engines answer in the Agent chat and the trading panel, for now."
 
 
 # ---------------------------------------------------------------------------
@@ -261,7 +262,7 @@ class PdfUnsupported(AgentBuildError):
 
 
 class EngineOnlyInChat(AgentBuildError):
-    """The resolved model runs on an engine, which answers only an Agent chat turn.
+    """The resolved model runs on an engine, which answers only a typed chat turn.
 
     The chat route sends an engine row's turn to the engine before it builds
     anything, so this is reached only from another surface or route.
@@ -1029,6 +1030,31 @@ def tool_prompt_sections(
     ]
 
 
+@dataclass(frozen=True)
+class SwitchesTold:
+    """What a run is told about the trader's switches that keep its abilities off."""
+
+    lines: tuple[str, ...]
+    orders_named: bool
+
+
+def switches_told(context: ToolContext) -> SwitchesTold:
+    """The run's lines about the switches off, and whether one of them keeps orders off.
+
+    The settings card is offered on the chat and chart surfaces, to every bot.
+    """
+    from services.agent import switches
+
+    off = switches.off_for(context)
+    card = context.surface != SURFACE_VOICE and (
+        context.toolkits is None or switches.SETTING_TOOLKIT in context.toolkits
+    )
+    return SwitchesTold(
+        lines=tuple(switches.prompt_lines(off, context.bot_id, card=card)),
+        orders_named=any(switch in switches.ORDER_SWITCHES for switch in off),
+    )
+
+
 def skill_prompt_sections(surface: str, *, saves: bool = True) -> list[prompts.PromptSection]:
     """The skills offered on ``surface``, read from disk on every build so an edited
     SKILL.md applies on the next message. A skill that cannot be read costs its
@@ -1170,6 +1196,8 @@ def tool_factory(context: ToolContext) -> Callable[..., list[Any]]:
             connectors=context.connectors,
             bot_id=context.bot_id,
             bot_setup=context.bot_setup,
+            turn_origin=context.turn_origin,
+            switches_off=context.switches_off,
         )
         from services.agent import tool_directory
 
@@ -1186,7 +1214,8 @@ def run_toolkits(context: ToolContext, *, engine: bool = False, orders: bool = F
     database. An engine run is held to the toolkits whose spec says
     ``engines=True`` (``tools.engine_keys``), and gets the order tools only
     with ``orders``: its bridge can ask the trader and its CLI waits long
-    enough for the answer.
+    enough for the answer. An API run also gets the drawing guide tool when it
+    is offered ``render_ui``; an engine's bridge adds its own.
 
     Args:
         context: The run's tool context.
@@ -1205,7 +1234,13 @@ def run_toolkits(context: ToolContext, *, engine: bool = False, orders: bool = F
         trading_enabled=switches.trading and (orders or not engine),
         mcp_enabled=switches.mcp,
     )
-    return agent_tools.build_toolkits(per_run, only=agent_tools.engine_keys() if engine else None)
+    if engine:
+        return agent_tools.build_toolkits(per_run, only=agent_tools.engine_keys())
+    from services.agent.engines.bridge_tools import guide_toolkit
+
+    toolkits = agent_tools.build_toolkits(per_run)
+    guide = guide_toolkit(per_run, toolkits)
+    return [*toolkits, guide] if guide is not None else toolkits
 
 
 # ---------------------------------------------------------------------------
@@ -1284,6 +1319,7 @@ def build_agent(
     skill_sections = skill_prompt_sections(context.surface)
     tool_sections = _tool_sections(context.surface, state, connectors=context.connectors)
 
+    told = switches_told(context)
     system_prompt = prompts.build_system_prompt(
         surface=context.surface,
         trading_enabled=bool(state["trading_enabled"]),
@@ -1293,6 +1329,8 @@ def build_agent(
         extra_sections=[*skill_sections, *tool_sections, *extra_sections],
         max_chars=max_prompt_chars,
         toolkits=context.toolkits,
+        switch_lines=told.lines,
+        orders_named=told.orders_named,
     )
 
     agent = agent_cls(
@@ -1325,7 +1363,7 @@ def build_agent(
         max_tool_calls_from_history=DEFAULT_MAX_TOOL_CALLS_FROM_HISTORY,
         # Outermost on every tool: a call whose arguments pydantic refuses comes
         # back to the model as a named correction rather than pydantic's text.
-        tool_hooks=[tool_guard.argument_guard],
+        tool_hooks=[tool_guard.argument_guard, tool_guard.asking_guard],
         markdown=True,
         # A verbatim system message, so the anti-injection rule is first and
         # stays first. Agno composes its own message from description and

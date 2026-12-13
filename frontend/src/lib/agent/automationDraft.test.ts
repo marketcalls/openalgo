@@ -169,6 +169,8 @@ describe('automation drafts', () => {
       web_search: true,
       trading_enabled: true,
       may_trade: true,
+      send_to: [],
+      report_to: 'main',
     })
     expect(valuesOf({ ...draft, trigger: 'event' }).options).not.toHaveProperty('may_trade')
     expect(valuesOf({ ...draft, trading: false }).options).not.toHaveProperty('may_trade')
@@ -178,7 +180,31 @@ describe('automation drafts', () => {
     const check = { ...newDraft(), runKind: 'check' as const, trading: true, tradesAlone: true }
 
     expect(tradesAlone(check)).toBe(false)
-    expect(valuesOf(check).options).toEqual({ web_search: true, trading_enabled: true })
+    expect(valuesOf(check).options).toEqual({
+      web_search: true,
+      trading_enabled: true,
+      send_to: [],
+      report_to: 'main',
+    })
+  })
+
+  it('sends where results go, and keeps it when nothing else changes', () => {
+    const stored = routine(4, {
+      options: {
+        web_search: true,
+        trading_enabled: false,
+        send_to: ['telegram', 'slack'],
+        report_to: 'results',
+      },
+    })
+    const draft = draftOf(stored)
+
+    expect(draft).toMatchObject({ sendTo: ['telegram', 'slack'], reportTo: 'results' })
+    expect(changesOf(stored, draft)).toEqual({})
+    expect(changesOf(stored, { ...draft, sendTo: ['slack'] }).options).toMatchObject({
+      send_to: ['slack'],
+      report_to: 'results',
+    })
   })
 
   it('keeps the chosen weekdays in order', () => {
@@ -210,6 +236,8 @@ describe('automation drafts', () => {
         web_search: false,
         trading_enabled: true,
         may_trade: true,
+        send_to: [],
+        report_to: 'main',
       })
     })
 

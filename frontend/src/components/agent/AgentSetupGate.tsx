@@ -33,12 +33,6 @@ export interface AgentStatusGate {
   loading: boolean
   /** The model a request that names none resolves to, or null when none is the default. */
   defaultModelId: number | null
-  /**
-   * An API model is the default, so a surface engines do not answer on has a
-   * model to run on with none picked. False with no default, or an engine row
-   * as the default: an engine answers only in Agent chats.
-   */
-  apiDefault: boolean
 }
 
 /**
@@ -69,7 +63,6 @@ export function useAgentConfigured(): AgentStatusGate {
     configured: Boolean(data?.configured),
     loading: isLoading,
     defaultModelId: data?.default_model_id ?? null,
-    apiDefault: data?.default_model_id != null && data.default_is_engine !== true,
   }
 }
 

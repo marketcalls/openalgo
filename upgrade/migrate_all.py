@@ -93,6 +93,7 @@ MIGRATIONS = [
     ("migrate_agent_voice_phrase_removal.py", "Agent Voice Approval Phrase Removal"),
     ("migrate_agent_engines.py", "Agent Engines (coding-agent CLIs on /agent/config)"),
     ("migrate_agent_mcp_connectors.py", "Agent MCP Connectors (NSE built in, custom connectors)"),
+    ("migrate_agent_trading_chats.py", "Agent Trading Panel Chats (the OpenAlgo bot's chats)"),
     (
         "migrate_chatgpt_plan_sign_in.py",
         "Sign in with ChatGPT (removes the retired ChatGPT device sign-in)",
@@ -102,6 +103,7 @@ MIGRATIONS = [
     ("migrate_muhurat_2026.py", "Diwali Muhurat 2026 Published Timings"),
     ("migrate_broker_keys.py", "Broker Keys, Session Sign-out, Broker Login State and API Plans"),
     ("migrate_alert_channels.py", "Alert Channels (/alerts, Slack and Discord webhooks)"),
+    ("migrate_agent_needs_you.py", "Agent Inbox as Needs You, Routine Results in the Bot's Chat"),
     ("migrate_password_reset_grants.py", "Password Reset Grants (single-use, expiring resets)"),
     ("migrate_sandbox_charges.py", "Sandbox Brokerage and Statutory Charges"),
     ("migrate_device_auth.py", "Device Sign-in (mobile and TV apps; off until Admin turns it on)"),

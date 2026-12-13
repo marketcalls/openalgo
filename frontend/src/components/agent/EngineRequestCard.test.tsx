@@ -8,6 +8,7 @@ import {
   type AgentEngineRequest,
   type EngineRequestOutcome,
   readEngineRequest,
+  withResolution,
 } from '@/lib/agent/engineRequests'
 import { createAgentMessage } from '@/lib/agent/useAgentStream'
 import type { AppMode } from '@/stores/themeStore'
@@ -264,6 +265,11 @@ describe('the engine request card', () => {
     ['deny', 'timeout', 'Expired after five minutes without an answer.'],
     ['deny', 'disconnect', 'Declined because the page closed.'],
     ['deny', 'turn_end', 'Declined because the reply ended.'],
+    [
+      'deny',
+      'asked',
+      'Declined because the bot asked you a question first: your answer may change it.',
+    ],
   ] as const)('reads %s from %s as a plain sentence, with no buttons', (decision, source, sentence) => {
     renderCard(engineRequest({}, { status: 'resolved', decision, source }))
 
@@ -308,6 +314,18 @@ describe('a routine request from an engine', () => {
       summary: 'Save a new code routine: Close report.',
     })
   }
+
+  it('ends when the bot asks the trader a question while it waits', () => {
+    const waiting = codeRequest()
+
+    const [ended] = withResolution([waiting], {
+      request_id: waiting.request.request_id,
+      decision: 'deny',
+      source: 'asked',
+    })
+
+    expect(ended.outcome).toEqual({ status: 'resolved', decision: 'deny', source: 'asked' })
+  })
 
   it('keeps its kind when it is read from the stream, and an unknown kind reads as an order', () => {
     expect(readEngineRequest({ kind: 'confirmation' }).kind).toBe('confirmation')
@@ -354,6 +372,30 @@ describe('a routine request from an engine', () => {
     expect(screen.getByText('Resume routine #3: Desk')).toBeInTheDocument()
     expect(screen.getByText('Weekdays at 09:20 IST')).toBeInTheDocument()
     expect(screen.getByText(ORDERS_ON)).toBeInTheDocument()
+    expect(screen.queryByText(LIVE_WARNING)).toBeNull()
+  })
+
+  it('shows a delete with the routine as stored and its bot, under its own headline', () => {
+    renderCard(
+      engineRequest({
+        kind: 'confirmation',
+        tool: 'routine_delete',
+        args: {
+          routine: 5,
+          name: 'NHPC quote',
+          bot: 'mossbot',
+          kind: 'ai',
+          when: 'Weekdays at 09:20 IST',
+          task: 'Quote NHPC',
+        },
+        summary: 'Delete routine #5: NHPC quote.',
+      })
+    )
+
+    expect(screen.getByText('Delete routine #5: NHPC quote')).toBeInTheDocument()
+    expect(screen.queryByText('Delete routine #5: NHPC quote.')).toBeNull()
+    expect(screen.getByText('mossbot')).toBeInTheDocument()
+    expect(screen.getByText(/its run history goes with it/)).toBeInTheDocument()
     expect(screen.queryByText(LIVE_WARNING)).toBeNull()
   })
 })

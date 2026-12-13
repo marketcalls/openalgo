@@ -1,8 +1,13 @@
+import type { ForwardSource } from '@/types/option-chain'
 import { webClient } from './client'
 
 export interface VolSurfaceExpiry {
   date: string
   dte: number
+  /** Forward this expiry's IVs were solved off */
+  forward_price?: number
+  /** Where `forward_price` came from; `underlying` when no pair near the money was priced */
+  forward_source?: ForwardSource
 }
 
 export interface VolSurfaceData {
@@ -16,6 +21,7 @@ export interface VolSurfaceData {
 
 export interface VolSurfaceResponse {
   status: 'success' | 'error'
+  /** The error, or on success the expiries the surface leaves out and why. */
   message?: string
   data?: VolSurfaceData
 }

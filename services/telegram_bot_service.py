@@ -334,7 +334,7 @@ class TelegramBotService:
         """
         import queue as _queue
 
-        result_q: "_queue.Queue[tuple[str, object]]" = _queue.Queue()
+        result_q: _queue.Queue[tuple[str, object]] = _queue.Queue()
 
         def _worker() -> None:
             try:
@@ -1566,6 +1566,9 @@ Once paired, any other message goes to your bot.
             )
         except Exception:
             logger.exception("Could not answer an agent button from Telegram")
+            return
+        if telegram_chat.buttons_open(query.data):
+            await query.edit_message_text(reply, reply_markup=query.message.reply_markup)
             return
         await query.edit_message_text(reply)
 

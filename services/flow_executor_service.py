@@ -116,8 +116,8 @@ _MISSING_ORDER_VALUE = object()
 
 #: MCX products that list options in the master contract.
 #:
-#: MCX has no spot instrument, so an option's ATM reference is the near-month
-#: future rather than an index level, and there is no separate derivatives
+#: MCX has no spot instrument, so an option's ATM reference is the future it
+#: is written on rather than an index level, and there is no separate derivatives
 #: segment the way NFO is to NSE -- the future, the option and the quote all
 #: live on MCX. option_symbol_service resolves that future itself for every
 #: exchange in its NO_SPOT_EXCHANGES set.

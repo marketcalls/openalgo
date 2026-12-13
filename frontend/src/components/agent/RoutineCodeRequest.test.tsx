@@ -233,3 +233,50 @@ describe('the confirm card for resuming a routine', () => {
     expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled()
   })
 })
+
+describe('the confirm card for deleting a routine', () => {
+  it('shows the routine as stored, whose bot it is, and that its history goes', async () => {
+    const user = userEvent.setup()
+    const onConfirm = renderPending([
+      {
+        id: 'req-4',
+        tool_call_id: 'call-4',
+        tool_name: 'routine_delete',
+        args: {
+          routine: 9,
+          name: 'NHPC quote',
+          bot: 'mossbot',
+          kind: 'ai',
+          when: 'Weekdays at 09:20 IST',
+          task: 'Quote NHPC',
+        },
+        kind: 'confirmation',
+        missing: [],
+      },
+    ])
+
+    const card = screen.getByText('Delete routine #9: NHPC quote').closest('li') as HTMLElement
+    expect(within(card).getByText('mossbot')).toBeInTheDocument()
+    expect(within(card).getByText('Weekdays at 09:20 IST')).toBeInTheDocument()
+    expect(within(card).getByText('Quote NHPC')).toBeInTheDocument()
+    expect(within(card).getByText(/its run history goes with it/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Approve' }))
+    expect(onConfirm).toHaveBeenLastCalledWith({ 'req-4': true })
+  })
+
+  it('cannot be approved for a routine that is not yours', () => {
+    renderPending([
+      {
+        id: 'req-5',
+        tool_call_id: 'call-5',
+        tool_name: 'routine_delete',
+        args: { routine: 9, name: '', bot: '', kind: '', when: '', task: '' },
+        kind: 'confirmation',
+        missing: ['routine'],
+      },
+    ])
+
+    expect(screen.getByText(/No routine #9 of yours, so it cannot be deleted/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled()
+  })
+})

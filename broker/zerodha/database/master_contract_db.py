@@ -13,12 +13,12 @@ from sqlalchemy import Column, Float, Index, Integer, Sequence, String
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import scoped_session, sessionmaker
 
-from broker.zerodha.mapping.mcx_contract_size import get_contract_size
 from database.auth_db import get_auth_token
 from database.engine_factory import create_db_engine
 from extensions import socketio  # Import SocketIO
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
+from utils.mcx_contracts import get_contract_size
 
 logger = get_logger(__name__)
 

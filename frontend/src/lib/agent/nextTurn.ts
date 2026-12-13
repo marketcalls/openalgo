@@ -14,13 +14,17 @@ import type { AgentMessage } from './useAgentStream'
 
 const STORED_ID = /^stored-(\d+)$/
 
+/** The row a message on screen is stored as; 0 for one the server has not stored. */
+export function storedRow(messageId: string): number {
+  const match = STORED_ID.exec(messageId)
+  return match ? Number(match[1]) : 0
+}
+
 /** The newest stored question on screen, by row id; 0 when there is none. */
 export function newestShownQuestion(messages: readonly AgentMessage[]): number {
   let newest = 0
   for (const message of messages) {
-    if (message.role !== 'user') continue
-    const match = STORED_ID.exec(message.id)
-    if (match) newest = Math.max(newest, Number(match[1]))
+    if (message.role === 'user') newest = Math.max(newest, storedRow(message.id))
   }
   return newest
 }

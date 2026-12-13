@@ -1,3 +1,17 @@
+import {
+  ROUTINE_CODE_TOOL,
+  ROUTINE_DELETE_TOOL,
+  ROUTINE_RESUME_TOOL,
+} from '@/lib/agent/automations'
+import { isSaveTool } from '@/lib/agent/saves'
+import { McpActionRequest } from './McpActionRequest'
+import {
+  RoutineCodeRequest,
+  RoutineDeleteRequest,
+  RoutineResumeRequest,
+} from './RoutineCodeRequest'
+import { SaveRequest } from './SaveRequest'
+
 /** One call awaiting a decision: the tool name and its arguments, already redacted by the server. */
 export function RequestedCall({ tool, args }: { tool: string; args: Record<string, unknown> }) {
   return (
@@ -25,4 +39,37 @@ export function MissingDetails({ missing }: { missing: readonly string[] }) {
       ask again.
     </p>
   )
+}
+
+const OWN_HEADLINE_TOOLS: ReadonlySet<string> = new Set([
+  ROUTINE_CODE_TOOL,
+  ROUTINE_RESUME_TOOL,
+  ROUTINE_DELETE_TOOL,
+])
+
+/** Whether a call's card says what it does in its own headline, so no summary goes above it. */
+export function drawsOwnHeadline(tool: string): boolean {
+  return OWN_HEADLINE_TOOLS.has(tool) || isSaveTool(tool)
+}
+
+interface ParkedCallProps {
+  tool: string
+  args: Record<string, unknown>
+  missing: readonly string[]
+  /** A call to a connector, shown as the exact arguments that would leave this machine. */
+  connector: boolean
+}
+
+/**
+ * One call waiting on the trader, drawn the same wherever it is answered, so
+ * what they approve is what they read: a routine's whole code, a resume, a
+ * delete, a save, a connector call, else the call and its arguments.
+ */
+export function ParkedCall({ tool, args, missing, connector }: ParkedCallProps) {
+  if (connector) return <McpActionRequest args={args} />
+  if (tool === ROUTINE_CODE_TOOL) return <RoutineCodeRequest args={args} missing={missing} />
+  if (tool === ROUTINE_RESUME_TOOL) return <RoutineResumeRequest args={args} missing={missing} />
+  if (tool === ROUTINE_DELETE_TOOL) return <RoutineDeleteRequest args={args} missing={missing} />
+  if (isSaveTool(tool)) return <SaveRequest tool={tool} args={args} missing={missing} />
+  return <RequestedCall tool={tool} args={args} />
 }

@@ -18,7 +18,7 @@ from typing import Any
 
 from database import agent_db, whatsapp_db
 from database.agent_db import ChannelAccount
-from services.agent import chat_bridge, chat_markdown, media_store
+from services.agent import channel_approvals, chat_bridge, chat_markdown, media_store
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -227,24 +227,24 @@ def on_self_chat(owner: str, text: str, messenger: WhatsAppMessenger | None = No
         _keep_offer(owner, offer)
         messenger.say(CANNOT_APPROVE)
         return
-    chat_bridge.run_in_app(
-        lambda: _decide(owner, offer.token, approve, messenger), "AgentChatDecide"
-    )
+    chat_bridge.run_in_app(lambda: _decide(owner, offer, approve, messenger), "AgentChatDecide")
 
 
 def _link(owner: str) -> dict | None:
     return agent_db.channel_link(KIND, owner, SELF_CHAT)
 
 
-def _decide(owner: str, token: str, approve: bool, messenger: WhatsAppMessenger) -> None:
+def _decide(owner: str, offer: _Offer, approve: bool, messenger: WhatsAppMessenger) -> None:
     try:
         link = _link(owner)
         if link is None:
             return
-        said = chat_bridge.decide(link, token, approve, messenger)
+        said = chat_bridge.decide(link, offer.token, approve, messenger)
     except Exception:
         logger.exception("Could not take an approval from WhatsApp")
         said = NOT_DECIDED
+    if channel_approvals.is_held(offer.token):
+        _keep_offer(owner, offer)
     messenger.say(said)
 
 

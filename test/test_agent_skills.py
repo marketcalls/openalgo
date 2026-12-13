@@ -438,8 +438,9 @@ class TestRealSkills:
         assert skill is not None and skill.description
         assert skill.references == ("reference/nodes.md",)
 
-    def test_flow_builder_is_not_offered_where_the_flow_tools_are_not(self):
-        assert registry.find_skill("flow-builder", SURFACE_CHART) is None
+    def test_a_skill_is_offered_where_its_tools_are_and_nowhere_else(self):
+        assert registry.find_skill("flow-builder", SURFACE_CHART) is not None
+        assert registry.find_skill("flow-builder", SURFACE_VOICE) is None
         assert registry.find_skill("openscript", SURFACE_VOICE) is None
 
     def test_the_largest_shipped_page_reads_to_the_end_through_the_tool(self):
