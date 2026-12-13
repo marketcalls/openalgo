@@ -140,9 +140,9 @@ def test_a_webhook_saved_since_the_group_existed_counts_as_offered(engine, app_s
     settings.save_webhook(discord, "https://discord.com/api/webhooks/123/abc")
     settings.clear_cache()
     with Session(engine) as session:
-        row = session.get(AlertChannelRow, "discord")
-        assert row is not None
-        row.categories = "orders_placed"
+        session.query(AlertChannelRow).filter(AlertChannelRow.channel == "discord").update(
+            {"categories": "orders_placed"}
+        )
         session.commit()
 
     planned = migration.migrate(engine)

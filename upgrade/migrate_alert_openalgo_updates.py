@@ -132,7 +132,8 @@ def plan(session: Session, *, offers_table: bool = True) -> dict[str, list[str]]
         }
     add: list[str] = []
     record: list[str] = []
-    for row in session.query(AlertChannelRow).order_by(AlertChannelRow.channel).all():
+    rows: list[Any] = session.query(AlertChannelRow).order_by(AlertChannelRow.channel).all()
+    for row in rows:
         name = str(row.channel)
         if not row.enabled or name in offered:
             continue
