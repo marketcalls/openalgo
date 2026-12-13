@@ -157,33 +157,6 @@ def store_session_id(conversation_id: int, generation: int, session_id: str) -> 
     return bool(updated)
 
 
-def forget_session(conversation_id: int) -> None:
-    """Have the conversation's engine start a new session at its next turn.
-
-    The pin stays, so the chat keeps its engine. Raises the generation as a
-    truncate does, so a turn running meanwhile does not store its session.
-
-    Raises:
-        SQLAlchemyError: The write failed; it is rolled back.
-    """
-    session = agent_db.db_session
-    try:
-        session.query(AgEngineSession).filter(
-            AgEngineSession.conversation_id == conversation_id
-        ).update(
-            {
-                "engine_session_id": None,
-                "generation": AgEngineSession.generation + 1,
-                "updated_at": agent_db.utcnow(),
-            },
-            synchronize_session=False,
-        )
-        session.commit()
-    except SQLAlchemyError:
-        session.rollback()
-        raise
-
-
 @dataclass(frozen=True)
 class EngineSwitch:
     """Whether an engine is on for chats, and what its confinement check found.

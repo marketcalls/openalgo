@@ -5720,6 +5720,9 @@ FRESH_REFUSALS = {
 }
 STOP_BEFORE_FRESH = "Stop the answer first, then start fresh."
 FRESH_SUMMARY_BUSY = "A summary of this chat is being written. Start fresh once it is done."
+UNDO_FRESH_GONE = "This fresh start can no longer be undone: a message came after it."
+UNDO_FRESH_BUSY = "Stop the answer first, then undo the fresh start."
+UNDO_SUMMARY_BUSY = "A summary of this chat is being written. Undo once it is done."
 #: How long a fresh start waits for a turn that is just registering.
 FRESH_CLAIM_WAIT_S = 2.0
 
@@ -5755,6 +5758,37 @@ def start_fresh(conversation_id: int) -> ResponseReturnValue:
     if refusal is not None:
         return _error(refusal, 409, {"kind": "input"})
     return _error("Could not start fresh. Try again.", 500)
+
+
+@agent_bp.route("/api/conversations/<int:conversation_id>/fresh-start/undo", methods=["POST"])
+@check_session_validity
+@_api_limit
+def undo_fresh_start(conversation_id: int) -> ResponseReturnValue:
+    """Remove the chat's fresh start and give it back the sessions it had.
+
+    Body: ``{"message_id": <the divider>}``. Only while no message follows the
+    divider; refused while a turn runs or a summary is written.
+    """
+    username, _row, error = _resolve_conversation(conversation_id)
+    if error:
+        return error
+    body = request.get_json(silent=True) or {}
+    message_id = body.get("message_id")
+    if not isinstance(message_id, int) or isinstance(message_id, bool):
+        return _error("message_id must be a message id", 400)
+    with live_turns.while_idle(conversation_id, username, timeout=FRESH_CLAIM_WAIT_S) as idle:
+        if not idle:
+            return _error(UNDO_FRESH_BUSY, 409, {"kind": "busy"})
+        try:
+            reason = compaction.undo_fresh_start(conversation_id, message_id)
+        except SQLAlchemyError:
+            logger.exception("Could not undo the fresh start of conversation %s", conversation_id)
+            return _error("Could not undo the fresh start. Try again.", 500)
+    if not reason:
+        return _ok({"data": {"message_id": message_id}})
+    if reason == compaction.REFUSED_BUSY:
+        return _error(UNDO_SUMMARY_BUSY, 409, {"kind": "busy"})
+    return _error(UNDO_FRESH_GONE, 409, {"kind": "input"})
 
 
 def _compact_engine_chat(conversation_id: int, engine_kind: str, model_id: Any):

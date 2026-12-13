@@ -4171,6 +4171,114 @@ def delete_messages(conversation_id: int) -> int:
         return 0
 
 
+@dataclass(frozen=True)
+class ChatSessions:
+    """The sessions a chat's model resumes from: agno's, for an API model, and
+    its engine's own. None where the chat has none."""
+
+    agno_session_id: str | None
+    engine_session_id: str | None
+
+
+def forget_chat_sessions(conversation_id: int) -> ChatSessions:
+    """Have the chat's next turn start new sessions, on an API model and on its
+    engine, and answer the ones it had.
+
+    The engine's pin stays and its generation rises, so a turn running
+    meanwhile does not store the old session again.
+
+    Raises:
+        SQLAlchemyError: The write failed; it is rolled back.
+    """
+    try:
+        conversation = db_session.get(AgConversation, conversation_id)
+        engine = (
+            db_session.query(AgEngineSession)
+            .filter(AgEngineSession.conversation_id == conversation_id)
+            .one_or_none()
+        )
+        had = ChatSessions(
+            agno_session_id=conversation.agno_session_id if conversation is not None else None,
+            engine_session_id=engine.engine_session_id if engine is not None else None,
+        )
+        if conversation is not None:
+            conversation.agno_session_id = None
+        if engine is not None:
+            engine.engine_session_id = None
+            engine.generation = engine.generation + 1
+            engine.updated_at = utcnow()
+        db_session.commit()
+        return had
+    except SQLAlchemyError:
+        db_session.rollback()
+        raise
+
+
+def undo_fresh_start(conversation_id: int, message_id: int, had: ChatSessions) -> bool:
+    """Remove the fresh start ``message_id`` and give the chat back the sessions
+    it replaced, in one commit, while it is still the chat's newest message.
+
+    Returns:
+        True once undone; False when ``message_id`` is not the chat's newest
+        message or not a fresh start.
+
+    Raises:
+        SQLAlchemyError: The write failed; it is rolled back.
+    """
+    try:
+        newest = (
+            db_session.query(AgMessage)
+            .filter(AgMessage.conversation_id == conversation_id)
+            .order_by(AgMessage.id.desc())
+            .first()
+        )
+        if newest is None or newest.id != message_id or newest.role != "compaction":
+            db_session.rollback()
+            return False
+        db_session.delete(newest)
+        _put_sessions_back(conversation_id, had)
+        db_session.commit()
+        return True
+    except SQLAlchemyError:
+        db_session.rollback()
+        raise
+
+
+def restore_chat_sessions(conversation_id: int, had: ChatSessions) -> None:
+    """Give the chat back the sessions :func:`forget_chat_sessions` answered.
+
+    Raises:
+        SQLAlchemyError: The write failed; it is rolled back.
+    """
+    try:
+        _put_sessions_back(conversation_id, had)
+        db_session.commit()
+    except SQLAlchemyError:
+        db_session.rollback()
+        raise
+
+
+def _put_sessions_back(conversation_id: int, had: ChatSessions) -> None:
+    conversation = db_session.get(AgConversation, conversation_id)
+    if conversation is not None:
+        conversation.agno_session_id = had.agno_session_id
+    engine = (
+        db_session.query(AgEngineSession)
+        .filter(AgEngineSession.conversation_id == conversation_id)
+        .one_or_none()
+    )
+    if engine is not None:
+        engine.engine_session_id = had.engine_session_id
+        engine.generation = engine.generation + 1
+        engine.updated_at = utcnow()
+
+
+def agno_session_of(conversation_id: int) -> str | None:
+    """The agno session the chat's API-model turns resume, or None."""
+    row = db_session.get(AgConversation, conversation_id)
+    return row.agno_session_id if row is not None else None
+
+
 # ---------------------------------------------------------------------------
 # Questions waiting for their chat's answer to end
 # ---------------------------------------------------------------------------
