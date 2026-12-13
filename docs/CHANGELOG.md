@@ -8,13 +8,15 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
-### OI Tracker, Max Pain and GEX Dashboard: no call open interest reads as a dash, not a PCR of 0
+### Option chain, OI Tracker, OI Range, Max Pain and GEX Dashboard: no call open interest reads as a dash, not a PCR of 0
 
 - **A put-call ratio of 0 was shown where there is no ratio.** PCR is put open
   interest over call open interest. With no call open interest the division
-  has no answer, but the three pages showed 0.00, which reads as a book of
-  calls with not one put. The ratio is now `null` in the response and a dash
-  on the page. The volume ratio does the same when there is no call volume.
+  has no answer, but the pages showed 0.00, which reads as a book of calls
+  with not one put. The ratio is now `null` in the response and a dash on the
+  page. The volume ratio does the same when there is no call volume. The
+  option chain page's PCR card and OI Range, which work the ratio out in the
+  browser, follow the same rule.
 - **Unchanged:** any expiry with call open interest reads as before, and calls
   with no puts still read 0.00, which is what that book is. The agent's gamma
   exposure chart already said "PCR unknown" for a missing ratio and now says

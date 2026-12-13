@@ -384,4 +384,20 @@ describe('A put-call ratio with no call open interest', () => {
     expect(await screen.findByText('PCR (OI): 0.53')).toBeInTheDocument()
     expect(screen.getByText('PCR (Vol): 1.10')).toBeInTheDocument()
   })
+
+  it('reads as a dash on OI Range, which works the ratio out over the strikes shown', async () => {
+    mocks.oiTracker.getOIData.mockResolvedValue({
+      ...OI_REPLY,
+      chain: OI_CHAIN.map((row) => ({ ...row, ce_oi: 0 })),
+    })
+    const { default: OIRange } = await import('./OIRange')
+    render(<OIRange />)
+    expect(await screen.findByText('PCR (range): -')).toBeInTheDocument()
+  })
+
+  it('reads 0.53 on OI Range when the strikes shown carry call OI', async () => {
+    const { default: OIRange } = await import('./OIRange')
+    render(<OIRange />)
+    expect(await screen.findByText('PCR (range): 0.53')).toBeInTheDocument()
+  })
 })
