@@ -46,6 +46,8 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useMarketStatus } from '@/hooks/useMarketStatus'
+import { putCallRatio } from '@/lib/putCallRatio'
+import { formatRatio } from '@/lib/trading/format'
 import { needsPreviousClose } from '@/lib/trading/previousClose'
 import type { SearchRow } from '@/lib/trading/terminal'
 import { cn } from '@/lib/utils'
@@ -375,7 +377,7 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
   const pcr = useMemo(() => {
     const ce = rows.reduce((sum, r) => sum + (r.ce?.oi ?? 0), 0)
     const pe = rows.reduce((sum, r) => sum + (r.pe?.oi ?? 0), 0)
-    return ce > 0 ? pe / ce : 0
+    return putCallRatio(pe, ce)
   }, [rows])
 
   const chartLeg = (leg: OptionData | null) => {
@@ -571,7 +573,7 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
             title={`Across ${rows.length} strikes on screen`}
           >
             <span className="text-muted-foreground">PCR({rows.length})</span>
-            <span className="font-medium tabular-nums">{pcr ? pcr.toFixed(2) : '-'}</span>
+            <span className="font-medium tabular-nums">{formatRatio(pcr)}</span>
           </span>
         </div>
       )}
