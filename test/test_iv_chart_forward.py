@@ -8,9 +8,11 @@ underlying the call reads high and the put low.
 
 from datetime import datetime, timedelta
 from math import erf, exp, log, pi, sqrt
+from statistics import median
 from typing import Any
 from zoneinfo import ZoneInfo
 
+import pandas as pd
 import pytest
 
 import services.iv_chart_service as chart_service
@@ -313,6 +315,39 @@ def test_a_session_whose_first_pair_is_off_does_not_carry_it(monkeypatch):
     _assert_flat(series["CE"][1:3])
 
 
+def test_a_session_with_one_pair_does_not_carry_it_when_that_pair_is_off(monkeypatch):
+    """The review's case: the session's only pair puts the forward at 24180 where it is 24060.
+
+    Carried to the other 23 candles it would price the call off a forward 120
+    points high. One pair is too few to trust, and no session in the chart has
+    three, so those candles read off the underlying, as before this change.
+    """
+    market = _nifty()
+    market.trades_at(24180.0, step=0)
+    for step in range(1, len(INDEX)):
+        market.goes_quiet("PE", step=step, repeating=0)
+
+    series = market.chart(monkeypatch)
+
+    assert series["CE"][0]["forward_source"] == "atm_pair"
+    for step, point in enumerate(series["CE"][1:], start=1):
+        assert point["forward_source"] == "underlying", step
+        assert point["iv"] == pytest.approx(
+            market.off_the_underlying("CE", step), abs=IV_IS_REPORTED_TO
+        )
+
+
+def test_a_session_with_three_pairs_carries_its_own_ratio(monkeypatch):
+    market = _nifty()
+    for step in range(3, len(INDEX)):
+        market.goes_quiet("PE", step=step, repeating=2)
+
+    series = market.chart(monkeypatch)
+
+    _assert_flat(series["CE"])
+    assert {point["forward_source"] for point in series["CE"][3:]} == {"carried_ratio"}
+
+
 def test_a_pair_the_underlying_does_not_vouch_for_is_not_taken_as_the_forward(monkeypatch):
     """One freak put print 800 over puts the pair's forward 3.3% under the index."""
     market = _nifty()
@@ -410,9 +445,132 @@ def test_an_ex_dividend_morning_is_not_priced_at_the_ratio_of_the_day_before(mon
     _assert_flat(series["PE"][3:], 25.0)
 
 
+@pytest.mark.parametrize("pairs_today", [3, 2])
+def test_an_ex_dividend_day_needs_three_pairs_to_leave_the_day_before_s_ratio(
+    monkeypatch, pairs_today
+):
+    """With fewer than three pairs of its own a session borrows the ratio of the
+    session before, here the 19 dividend that no longer applies today."""
+    market = _a_stock_over_two_sessions(yesterday_over=EX_DIVIDEND)
+    for step in range(12 + pairs_today, 24):
+        market.goes_quiet("PE", step=step, repeating=11)
+
+    series = market.chart(monkeypatch, exchange="NSE")
+
+    today = series["CE"]
+    _assert_flat(today[:pairs_today], 25.0)
+    if pairs_today == 3:
+        _assert_flat(today, 25.0)
+        return
+    yesterday_ratio = median(
+        (market.forwards[step] / market.underlying[step]) for step in range(7, 12)
+    )
+    for step in range(12 + pairs_today, 24):
+        point = today[step - 12]
+        assert point["forward_source"] == "carried_ratio"
+        assert point["iv"] == pytest.approx(
+            market.read_off(market.underlying[step] * yesterday_ratio, "CE", step),
+            abs=IV_IS_REPORTED_TO,
+        )
+        assert point["iv"] > 30
+
+
+def test_on_daily_candles_a_day_without_its_own_pair_reads_off_the_underlying(monkeypatch):
+    """Each day is a session of one candle, so no day has three pairs to lend."""
+    days = [datetime(2026, 12, day, 15, 25, tzinfo=IST) for day in (16, 17, 18, 21, 22)]
+    market = ChartMarket(
+        "NIFTY",
+        "30DEC26",
+        A_WEEK_OUT,
+        strike=24000.0,
+        volatility=0.15,
+        times=days,
+        closes=[(index, index * FUTURE_OVER_INDEX) for index in INDEX[:5]],
+    )
+    market.goes_quiet("PE", step=2, repeating=1)
+
+    series = market.chart(monkeypatch, days=5)
+
+    assert [point["forward_source"] for point in series["CE"]] == [
+        "atm_pair",
+        "atm_pair",
+        "underlying",
+        "atm_pair",
+        "atm_pair",
+    ]
+    assert series["CE"][2]["iv"] == pytest.approx(
+        market.off_the_underlying("CE", 2), abs=IV_IS_REPORTED_TO
+    )
+
+
+class _CountingRatios(dict):
+    def __init__(self, ratios):
+        super().__init__(ratios)
+        self.reads = 0
+
+    def __getitem__(self, key):
+        self.reads += 1
+        return super().__getitem__(key)
+
+
+def test_a_seconds_chart_reads_each_pair_a_fixed_number_of_times(monkeypatch):
+    """A session of one-second candles is 22,500 of them; rebuilding the session's
+    ratios at every quiet candle cost pairs times quiet candles (9.9 s for
+    7,500 pairs). Here 600 candles, a pair at every third."""
+    times = pd.date_range("2026-12-23 09:15:00", periods=600, freq="1s", tz=IST)
+    volume = [TRADED if second % 3 == 0 else UNTRADED for second in range(600)]
+    underlying = pd.DataFrame({"close": [24000.0] * 600}, index=times)
+    call = pd.DataFrame({"close": [300.0] * 600, "volume": volume}, index=times)
+    put = pd.DataFrame({"close": [240.0] * 600, "volume": volume}, index=times)
+    read_by_chart: list[_CountingRatios] = []
+    pair_ratios = chart_service._pair_ratios
+
+    def counted(*args):
+        ratios = _CountingRatios(pair_ratios(*args))
+        read_by_chart.append(ratios)
+        return ratios
+
+    monkeypatch.setattr(chart_service, "_pair_ratios", counted)
+
+    forwards = chart_service._forwards_by_candle(
+        call, put, underlying, 24000.0, datetime(2026, 12, 30, 15, 30)
+    )
+
+    (ratios,) = read_by_chart
+    assert len(ratios) == 200
+    assert set(forwards["price"]) == {24060.0}
+    assert ratios.reads <= 2 * len(ratios)
+
+
 def test_a_session_with_no_pair_takes_the_ratio_of_the_session_before(monkeypatch):
     market = _a_stock_over_two_sessions(yesterday_over=0.0)
     for step in range(12, 24):
+        market.goes_quiet("PE", step=step, repeating=11)
+
+    series = market.chart(monkeypatch, exchange="NSE")
+
+    _assert_flat(series["CE"], 25.0)
+    assert {point["forward_source"] for point in series["CE"]} == {"carried_ratio"}
+
+
+def test_a_session_with_no_pair_takes_the_ratio_of_the_nearest_session_before(monkeypatch):
+    """Two sessions back the forward sat the 19 dividend under the stock; the
+    session before today it did not, and that is the ratio today borrows."""
+    prices = [1000.0 + 2.0 * step for step in range(6)]
+    market = ChartMarket(
+        "RELIANCE",
+        "11JAN27",
+        datetime(2027, 1, 11, 15, 30, tzinfo=IST),
+        strike=980.0,
+        volatility=0.25,
+        times=_every_five_minutes(datetime(2026, 12, 21, 9, 15, tzinfo=IST), 6)
+        + _every_five_minutes(SESSION_BEFORE_OPENS, 6)
+        + _every_five_minutes(SESSION_OPENS, 6),
+        closes=[(price, price - EX_DIVIDEND) for price in prices]
+        + [(price, price) for price in prices]
+        + [(price, price) for price in prices],
+    )
+    for step in range(12, 18):
         market.goes_quiet("PE", step=step, repeating=11)
 
     series = market.chart(monkeypatch, exchange="NSE")

@@ -62,6 +62,9 @@ CARRIED_RATIO = "carried_ratio"
 # A carried ratio is the median of this many pairs, so one pair that the
 # underlying vouches for but that is still off cannot set it.
 PAIRS_IN_A_CARRIED_RATIO = 5
+# A session carries its own ratio once this many of its candles gave one: with
+# fewer, one pair that is off would set the ratio of every other candle in it.
+PAIRS_FOR_A_SESSION_RATIO = 3
 
 
 def calculate_time_to_expiry_at(candle_time, expiry):
@@ -439,10 +442,12 @@ def _forwards_by_candle(
     A candle that gives its own forward (see _pair_ratios) is priced off it:
     ATM_PAIR. Any other candle takes the underlying's close at the median
     forward-to-underlying ratio of the nearest candles of its own session that
-    gave one, the ones before it first: CARRIED_RATIO. A session in which no
-    candle gave one takes the ratio of the last ones of the nearest earlier
-    session that has some, or of the first ones of the nearest later session.
-    With none in the chart the forward is the underlying's close: UNDERLYING.
+    gave one, the ones before it first: CARRIED_RATIO. A session in which fewer
+    than PAIRS_FOR_A_SESSION_RATIO candles gave one takes the ratio of the last
+    ones of the nearest earlier session that has that many, or of the first ones
+    of the nearest later one. With no such session in the chart the forward is
+    the underlying's close: UNDERLYING. On daily candles every session is one
+    candle, so a day without its own pair reads off the underlying.
 
     Args:
         df_ce: DataFrame with the call's OHLCV (datetime index in IST), or None
@@ -457,33 +462,34 @@ def _forwards_by_candle(
     """
     closes = df_underlying["close"].astype(float)
     ratios = _pair_ratios(df_ce, df_pe, closes, strike, expiry_dt)
-    pairs_by_session: dict[date, list[pd.Timestamp]] = {ts.date(): [] for ts in closes.index}
+    pair_times: dict[date, list[pd.Timestamp]] = {ts.date(): [] for ts in closes.index}
     for ts in sorted(ratios):
-        pairs_by_session[ts.date()].append(ts)
-    sessions = sorted(pairs_by_session)
-    with_pairs = [day for day in sessions if pairs_by_session[day]]
+        pair_times[ts.date()].append(ts)
+    session_ratios = {day: [ratios[ts] for ts in times] for day, times in pair_times.items()}
+    sessions = sorted(pair_times)
+    own_ratio = {day for day in sessions if len(pair_times[day]) >= PAIRS_FOR_A_SESSION_RATIO}
 
     def borrowed_ratio(day: date) -> float | None:
-        earlier = [other for other in with_pairs if other < day]
+        earlier = [other for other in sessions if other < day and other in own_ratio]
         if earlier:
-            times = pairs_by_session[earlier[-1]]
-            return _median_near([ratios[ts] for ts in times], len(times))
-        later = [other for other in with_pairs if other > day]
+            last = session_ratios[earlier[-1]]
+            return _median_near(last, len(last))
+        later = [other for other in sessions if other > day and other in own_ratio]
         if later:
-            return _median_near([ratios[ts] for ts in pairs_by_session[later[0]]], 0)
+            return _median_near(session_ratios[later[0]], 0)
         return None
 
-    borrowed = {day: borrowed_ratio(day) for day in sessions if not pairs_by_session[day]}
+    borrowed = {day: borrowed_ratio(day) for day in sessions if day not in own_ratio}
     prices: list[float] = []
     sources: list[str] = []
     for ts, close in closes.items():
-        times = pairs_by_session[ts.date()]
+        day = ts.date()
         if ts in ratios:
             ratio, source = ratios[ts], ATM_PAIR
-        elif times:
-            session_ratios = [ratios[pair_ts] for pair_ts in times]
-            ratio, source = _median_near(session_ratios, bisect_left(times, ts)), CARRIED_RATIO
-        elif (carried := borrowed[ts.date()]) is not None:
+        elif day in own_ratio:
+            position = bisect_left(pair_times[day], ts)
+            ratio, source = _median_near(session_ratios[day], position), CARRIED_RATIO
+        elif (carried := borrowed[day]) is not None:
             ratio, source = carried, CARRIED_RATIO
         else:
             ratio, source = 1.0, UNDERLYING

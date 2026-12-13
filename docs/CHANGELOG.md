@@ -1565,10 +1565,18 @@ changes in the app.
   A candle in which either leg did not trade (no volume, or no candle at
   all), or whose pair the underlying does not support, takes the underlying's
   close at the median forward-to-underlying ratio of the five nearest candles
-  of the same session that gave one, the ones before it first. So one pair
-  that is off cannot set the ratio of the candles after it, and a stock's
-  ex-dividend morning is not priced at the day before's ratio. A session in
-  which no candle gives a forward takes the ratio of the session before it.
+  of the same session that gave one, the ones before it first, once three
+  candles of the session have given one. So one pair that is off cannot set
+  the ratio of the candles after it, and a stock's ex-dividend morning is not
+  priced at the day before's ratio when that day has three pairs of its own.
+  A session with fewer takes the ratio of the nearest session before it that
+  has three (after it, for the first session in the chart); with no such
+  session in the chart its candles read off the underlying, as before.
+- **Limits.** An ex-dividend day with fewer than three pairs of its own still
+  takes the day before's ratio: a RELIANCE call at 25% then reads 34.67% to
+  37.64% that morning. On daily candles each day is a session of one candle,
+  so no day has three pairs: a day with its own pair reads off it, and any
+  other day reads off the underlying, as before.
 - **Each point says which forward it used.** `forward_price` and
   `forward_source` in every point: `atm_pair` (its own call and put),
   `carried_ratio` (other candles' pairs) or `underlying` (no candle in the
