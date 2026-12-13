@@ -13,7 +13,7 @@ fix, live in [docs/releases](releases/).
 - **A live line under the answer.** While a bot works, its mascot appears and
   turns into dots in its colour beside a phrase of what it is doing, in plain
   words: what it is thinking about, the sentence it just wrote, or what its
-  step does ("Checking prices for NIFTY"), never a tool's name. On API models,
+  step does ("Checking the NIFTY price"), never a tool's name. On API models,
   Claude Code and Codex, in the Agent chat and the /trading Assistant panel.
 - **The sidebar shows it too.** A chat whose bot works shows the bot's dots and
   what kind of step it is on, such as "Searching the web".
