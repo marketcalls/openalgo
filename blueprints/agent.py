@@ -4590,7 +4590,7 @@ def _asked_surface(conversation_id: Any, username: str) -> str:
     conversation is answered.
     """
     try:
-        last_user = _last_user_row(int(conversation_id))
+        last_user = _turn_question_row(int(conversation_id))
     except (TypeError, ValueError):
         last_user = {}
     return _run_options_of(last_user).surface or _surface_of_chat(conversation_id, username)
@@ -6613,14 +6613,19 @@ def _web_search_of(body: dict) -> bool:
     return bool(raw)
 
 
-def _last_user_row(conversation_id: int) -> dict[str, Any]:
-    """The most recent turn the person sent in this conversation.
+def _turn_question_row(conversation_id: int) -> dict[str, Any]:
+    """The message that started the conversation's newest turn.
 
     A resumed run carries only the approval decisions, so everything the
     original turn was started with has to come back out of the store. That is
     the operator's own message, which the web search boundary builds every
     outbound query from, and the run options the turn was built with, which
     :func:`_run_options_of` reads off the same row.
+
+    SECURITY: a message the answer took in mid-turn joined that turn and
+    carries no run options of its own. Read as the question, it would resume
+    a Sandbox run with Live orders and give back a web search the question
+    had off, so it is passed over.
 
     A read failure degrades to an empty row rather than raising: the resumed run
     then loses the message and the options, which is a worse answer, not a
@@ -6638,7 +6643,7 @@ def _last_user_row(conversation_id: int) -> dict[str, Any]:
         logger.exception("Could not read the last user turn for conversation %s", conversation_id)
         return {}
     for row in reversed(rows):
-        if row.get("role") == "user":
+        if row.get("role") == "user" and not row.get("sent_mid_turn"):
             return dict(row)
     return {}
 
@@ -6682,7 +6687,7 @@ def _operator_message_of(row: dict[str, Any]) -> str:
     """The operator's own text from a stored user row.
 
     Args:
-        row: A row from :func:`_last_user_row`.
+        row: A row from :func:`_turn_question_row`.
 
     Returns:
         The message, or an empty string. Empty refuses web search rather than
@@ -6786,7 +6791,7 @@ def _run_options_of(row: dict[str, Any]) -> _RunOptions:
     mistake that outlives the code that wrote it.
 
     Args:
-        row: A row from :func:`_last_user_row`.
+        row: A row from :func:`_turn_question_row`.
 
     Returns:
         The options. Web search defaults to on, matching a row written before
@@ -8229,7 +8234,7 @@ def _resume_paused_run(
     # the user row the way the operator's message does; a value the client did
     # send still wins, because it is the fresher one. The chart context needs
     # no such recovery: it rode the operator's message, which the run replays.
-    last_user = _last_user_row(conversation_id)
+    last_user = _turn_question_row(conversation_id)
     stored = _run_options_of(last_user)
     effort = effort or stored.effort
     # Both have to agree. The stored value is the switch the operator set on the

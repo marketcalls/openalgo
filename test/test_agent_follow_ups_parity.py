@@ -162,7 +162,7 @@ def user_rows(chat: int) -> list[tuple[str, bool]]:
 
 
 def last_turn_surface(chat: int) -> str | None:
-    return agent_routes._run_options_of(agent_routes._last_user_row(chat)).surface
+    return agent_routes._run_options_of(agent_routes._turn_question_row(chat)).surface
 
 
 @pytest.mark.parametrize("surface", SURFACES)
