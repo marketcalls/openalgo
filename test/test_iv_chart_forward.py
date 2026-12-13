@@ -62,13 +62,13 @@ class ChartMarket:
         expires: datetime,
         strike: float,
         volatility: float,
-        opens: datetime,
+        times: list[datetime],
         closes: list[tuple[float, float]],
     ):
         self.name, self.expiry, self.expires = name, expiry, expires
         self.strike, self.volatility = strike, volatility
         self.underlying_symbol = name
-        self.times = [opens + timedelta(minutes=5 * step) for step in range(len(closes))]
+        self.times = times
         self.underlying = [close for close, _ in closes]
         self.forwards = [forward for _, forward in closes]
         self.history: dict[str, list[dict[str, Any]]] = {
@@ -112,6 +112,13 @@ class ChartMarket:
         """No trade in this candle: the broker repeats an earlier candle's close with no volume."""
         self.candle(kind, step).update(close=self.candle(kind, repeating)["close"], volume=UNTRADED)
 
+    def trades_at(self, forward: float, step: int) -> None:
+        """Both legs of this candle traded at prices that put their pair's forward here."""
+        for kind in ("CE", "PE"):
+            self.candle(kind, step)["close"] = _price(
+                kind, forward, self.strike, self.years(step), self.volatility
+            )
+
     def read_off(self, forward: float, kind: str, step: int) -> float:
         """What a candle's close reads when priced off this forward."""
         return _implied_percent(
@@ -127,13 +134,17 @@ class ChartMarket:
             return False, {"status": "error", "message": "No data"}, 400
         return True, {"status": "success", "data": [dict(row) for row in self.history[symbol]]}, 200
 
-    def chart(self, monkeypatch: pytest.MonkeyPatch, exchange: str = "NSE_INDEX") -> dict[str, Any]:
+    def chart(
+        self, monkeypatch: pytest.MonkeyPatch, exchange: str = "NSE_INDEX", days: int = 1
+    ) -> dict[str, Any]:
         quote = {"status": "success", "data": {"ltp": self.underlying[-1]}}
         monkeypatch.setattr(chart_service, "get_quotes", lambda **_: (True, quote, 200))
         monkeypatch.setattr(chart_service, "get_available_strikes", lambda *_: [self.strike])
         monkeypatch.setattr(chart_service, "get_history", self._history)
         monkeypatch.setattr(
-            chart_service, "resolve_underlying_quote", lambda *_: (self.underlying_symbol, exchange)
+            chart_service,
+            "resolve_underlying_quote",
+            lambda *_, **__: (self.underlying_symbol, exchange),
         )
 
         ok, response, status = chart_service.get_iv_chart_data(
@@ -142,7 +153,7 @@ class ChartMarket:
             expiry_date=self.expiry,
             interval="5m",
             api_key="key",
-            days=1,
+            days=days,
         )
 
         assert (ok, status) == (True, 200), response
@@ -150,10 +161,15 @@ class ChartMarket:
 
 
 SESSION_OPENS = datetime(2026, 12, 23, 9, 15, tzinfo=IST)
+SESSION_BEFORE_OPENS = datetime(2026, 12, 22, 9, 15, tzinfo=IST)
 A_WEEK_OUT = datetime(2026, 12, 30, 15, 30, tzinfo=IST)
 A_YEAR_OUT = datetime(2027, 12, 23, 15, 30, tzinfo=IST)
 INDEX = [24000.0 + 30.0 * step - 2.0 * step * step for step in range(24)]
 FUTURE_OVER_INDEX = 1.0025
+
+
+def _every_five_minutes(opens: datetime, count: int) -> list[datetime]:
+    return [opens + timedelta(minutes=5 * step) for step in range(count)]
 
 
 def _nifty(
@@ -167,7 +183,7 @@ def _nifty(
         expires,
         strike=24000.0,
         volatility=0.15,
-        opens=SESSION_OPENS,
+        times=_every_five_minutes(SESSION_OPENS, len(INDEX)),
         closes=[(index, index * ratio) for index, ratio in zip(INDEX, over, strict=True)],
     )
 
@@ -249,6 +265,7 @@ def test_the_ratio_carried_is_the_last_one_seen_not_the_next(monkeypatch):
     """The future is 60 over the index until midday and 24 over it after."""
     market = _nifty(over=[1.0025] * 12 + [1.001] * 12)
     market.goes_quiet("PE", step=11, repeating=3)
+    market.goes_quiet("PE", step=20, repeating=13)
 
     series = market.chart(monkeypatch)
 
@@ -263,6 +280,37 @@ def test_a_session_that_opens_quiet_takes_the_first_ratio_it_sees(monkeypatch):
     series = market.chart(monkeypatch)
 
     _assert_flat(series["PE"])
+
+
+def test_one_pair_off_inside_the_allowance_does_not_set_the_ratio_carried_after_it(monkeypatch):
+    """The pair of one candle reads 180 over the index, 0.75%, where the forward is 60 over.
+
+    The candles after it in which one leg is quiet are read at the median ratio of
+    the last five pairs, not at that one pair's.
+    """
+    market = _nifty()
+    market.trades_at(INDEX[6] * 1.0075, step=6)
+    for step in (7, 8, 9):
+        market.goes_quiet("PE", step=step, repeating=6)
+    for step in (10, 11, 12):
+        market.goes_quiet("CE", step=step, repeating=6)
+
+    series = market.chart(monkeypatch)
+
+    _assert_flat(series["CE"][7:10])
+    _assert_flat(series["PE"][10:13])
+
+
+def test_a_session_whose_first_pair_is_off_does_not_carry_it(monkeypatch):
+    """Too few pairs before a quiet candle are topped up with the first ones after it."""
+    market = _nifty()
+    market.trades_at(INDEX[0] * 1.0075, step=0)
+    for step in (1, 2):
+        market.goes_quiet("PE", step=step, repeating=0)
+
+    series = market.chart(monkeypatch)
+
+    _assert_flat(series["CE"][1:3])
 
 
 def test_a_pair_the_underlying_does_not_vouch_for_is_not_taken_as_the_forward(monkeypatch):
@@ -307,7 +355,7 @@ def test_an_mcx_month_under_the_future_it_is_charted_beside_reads_flat(monkeypat
         datetime(2026, 12, 16, 23, 30, tzinfo=IST),
         strike=9500.0,
         volatility=0.35,
-        opens=datetime(2026, 12, 9, 9, 0, tzinfo=IST),
+        times=_every_five_minutes(datetime(2026, 12, 9, 9, 0, tzinfo=IST), 24),
         closes=[(9522.0 + 3.0 * step, 9460.0 + 3.0 * step) for step in range(24)],
     )
     market.underlying_symbol = "CRUDEOIL18DEC26FUT"
@@ -317,6 +365,96 @@ def test_an_mcx_month_under_the_future_it_is_charted_beside_reads_flat(monkeypat
 
     _assert_flat(series["CE"], 35.0)
     _assert_flat(series["PE"], 35.0)
+
+
+EX_DIVIDEND = 19.0
+
+
+def _a_stock_over_two_sessions(yesterday_over: float) -> ChartMarket:
+    """A stock near 1000, 19 days from expiry at 25%, for a session before today and today.
+
+    Its forward is the price less `yesterday_over` the session before, and the price today.
+    """
+    yesterday = [1000.0 + 2.0 * step for step in range(12)]
+    today = [981.0 + 2.0 * step for step in range(12)]
+    return ChartMarket(
+        "RELIANCE",
+        "11JAN27",
+        datetime(2027, 1, 11, 15, 30, tzinfo=IST),
+        strike=980.0,
+        volatility=0.25,
+        times=_every_five_minutes(SESSION_BEFORE_OPENS, 12)
+        + _every_five_minutes(SESSION_OPENS, 12),
+        closes=[(price, price - yesterday_over) for price in yesterday]
+        + [(price, price) for price in today],
+    )
+
+
+def test_an_ex_dividend_morning_is_not_priced_at_the_ratio_of_the_day_before(monkeypatch):
+    """Yesterday the forward sat the 19 dividend under the stock, 1.9%; today the stock went ex.
+
+    Today's candles before the first one with both legs take today's ratio, not
+    yesterday's, even on a one-day chart whose history reaches into yesterday.
+    """
+    market = _a_stock_over_two_sessions(yesterday_over=EX_DIVIDEND)
+    for step in (12, 13, 14):
+        market.goes_quiet("PE", step=step, repeating=11)
+    for step in (15, 16, 17):
+        market.goes_quiet("CE", step=step, repeating=11)
+
+    series = market.chart(monkeypatch, exchange="NSE")
+
+    assert len(series["CE"]) == len(series["PE"]) == 12
+    _assert_flat(series["CE"][:3] + series["CE"][6:], 25.0)
+    _assert_flat(series["PE"][3:], 25.0)
+
+
+def test_a_session_with_no_pair_takes_the_ratio_of_the_session_before(monkeypatch):
+    market = _a_stock_over_two_sessions(yesterday_over=0.0)
+    for step in range(12, 24):
+        market.goes_quiet("PE", step=step, repeating=11)
+
+    series = market.chart(monkeypatch, exchange="NSE")
+
+    _assert_flat(series["CE"], 25.0)
+    assert {point["forward_source"] for point in series["CE"]} == {"carried_ratio"}
+
+
+def test_a_first_session_with_no_pair_takes_the_ratio_of_the_session_after(monkeypatch):
+    market = _a_stock_over_two_sessions(yesterday_over=0.0)
+    for step in range(12):
+        market.goes_quiet("PE", step=step, repeating=0)
+
+    series = market.chart(monkeypatch, exchange="NSE", days=2)
+
+    _assert_flat(series["CE"], 25.0)
+    assert {point["forward_source"] for point in series["CE"][:12]} == {"carried_ratio"}
+
+
+def test_each_point_says_which_forward_it_was_priced_off(monkeypatch):
+    market = _nifty()
+    market.goes_quiet("PE", step=6, repeating=1)
+
+    series = market.chart(monkeypatch)
+
+    for kind in ("CE", "PE"):
+        for step, point in enumerate(series[kind]):
+            assert point["forward_source"] == ("carried_ratio" if step == 6 else "atm_pair"), step
+            assert point["forward_price"] == pytest.approx(market.forwards[step], abs=0.0001)
+
+
+def test_a_broker_that_sends_no_volume_on_option_candles_shows_at_every_point(monkeypatch):
+    market = _nifty()
+    for kind in ("CE", "PE"):
+        for row in market.history[market.symbol(kind)]:
+            row["volume"] = UNTRADED
+
+    series = market.chart(monkeypatch)
+
+    for kind in ("CE", "PE"):
+        for step, point in enumerate(series[kind]):
+            assert point["forward_source"] == "underlying"
+            assert point["forward_price"] == INDEX[step]
 
 
 def test_candles_that_report_no_volume_leave_the_chart_as_it_was(monkeypatch):

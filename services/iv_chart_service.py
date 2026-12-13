@@ -7,7 +7,9 @@ candle's close price, off the forward that candle's own call and put imply.
 Returns IV time series suitable for charting.
 """
 
-from datetime import datetime, timedelta
+from bisect import bisect_left
+from datetime import date, datetime, timedelta
+from statistics import median
 
 import pandas as pd
 import pytz
@@ -28,7 +30,7 @@ from services.option_symbol_service import (
     no_underlying_future_message,
     resolve_underlying_quote,
 )
-from services.parity_forward import ATM_PAIR, checked_forward
+from services.parity_forward import ATM_PAIR, UNDERLYING, checked_forward
 from services.quotes_service import get_quotes
 from services.strategy_chart_service import (
     _cap_last_n_trading_dates,
@@ -54,6 +56,12 @@ NSE_INDEX_SYMBOLS = {
 }
 
 BSE_INDEX_SYMBOLS = {"SENSEX", "BANKEX", "SENSEX50"}
+
+# forward_source of a candle priced at a ratio taken from other candles' pairs.
+CARRIED_RATIO = "carried_ratio"
+# A carried ratio is the median of this many pairs, so one pair that the
+# underlying vouches for but that is still off cannot set it.
+PAIRS_IN_A_CARRIED_RATIO = 5
 
 
 def calculate_time_to_expiry_at(candle_time, expiry):
@@ -379,22 +387,66 @@ def _traded(candle: pd.Series) -> bool:
     return float(candle["close"]) > 0 and float(candle.get("volume") or 0) > 0
 
 
+def _pair_ratios(
+    df_ce: pd.DataFrame | None,
+    df_pe: pd.DataFrame | None,
+    closes: pd.Series,
+    strike: float,
+    expiry_dt: datetime,
+) -> dict[pd.Timestamp, float]:
+    """
+    Forward-to-underlying ratio of every candle that gives its own forward.
+
+    That is a candle in which the call and the put both traded, whose pair's
+    forward, strike + call - put, the underlying's close vouches for by the
+    option chain's allowance.
+    """
+    ratios: dict[pd.Timestamp, float] = {}
+    if df_ce is None or df_pe is None:
+        return ratios
+    for ts in df_ce.index.intersection(df_pe.index).intersection(closes.index):
+        ce_candle, pe_candle = df_ce.loc[ts], df_pe.loc[ts]
+        if not (_traded(ce_candle) and _traded(pe_candle)):
+            continue
+        years_to_expiry, _ = calculate_time_to_expiry_at(ts.replace(tzinfo=None), expiry_dt)
+        pair = {
+            "strike": strike,
+            "ce": {"ltp": float(ce_candle["close"])},
+            "pe": {"ltp": float(pe_candle["close"])},
+        }
+        checked = checked_forward([pair], strike, closes[ts], years_to_expiry)
+        if checked is not None and checked.source == ATM_PAIR:
+            ratios[ts] = checked.price / closes[ts]
+    return ratios
+
+
+def _median_near(ratios: list[float], position: int) -> float:
+    """
+    Median of the PAIRS_IN_A_CARRIED_RATIO ratios nearest a position in a
+    session's time-ordered ratios: the last ones before it, topped up with the
+    first ones after it when fewer came before.
+    """
+    start = max(0, position - PAIRS_IN_A_CARRIED_RATIO)
+    return median(ratios[start : start + PAIRS_IN_A_CARRIED_RATIO])
+
+
 def _forwards_by_candle(
     df_ce: pd.DataFrame | None,
     df_pe: pd.DataFrame | None,
     df_underlying: pd.DataFrame,
     strike: float,
     expiry_dt: datetime,
-) -> pd.Series:
+) -> pd.DataFrame:
     """
-    The Black-76 forward of every underlying candle.
+    The Black-76 forward of every underlying candle, and where it came from.
 
-    A candle in which the call and the put both traded gives its own by
-    put-call parity, strike + call - put, when the underlying's close vouches
-    for it by the option chain's allowance. Every other candle takes the
-    underlying's close at the forward-to-underlying ratio of the last candle
-    that gave one, or of the next when none came before. With no such candle
-    the forward is the underlying's close.
+    A candle that gives its own forward (see _pair_ratios) is priced off it:
+    ATM_PAIR. Any other candle takes the underlying's close at the median
+    forward-to-underlying ratio of the nearest candles of its own session that
+    gave one, the ones before it first: CARRIED_RATIO. A session in which no
+    candle gave one takes the ratio of the last ones of the nearest earlier
+    session that has some, or of the first ones of the nearest later session.
+    With none in the chart the forward is the underlying's close: UNDERLYING.
 
     Args:
         df_ce: DataFrame with the call's OHLCV (datetime index in IST), or None
@@ -404,26 +456,44 @@ def _forwards_by_candle(
         expiry_dt: Expiry datetime (naive, IST)
 
     Returns:
-        Series of forward prices on the underlying's index
+        DataFrame on the underlying's index with the forward ("price") and its
+        "source"
     """
     closes = df_underlying["close"].astype(float)
-    ratios: dict[pd.Timestamp, float] = {}
-    if df_ce is not None and df_pe is not None:
-        for ts in df_ce.index.intersection(df_pe.index).intersection(closes.index):
-            ce_candle, pe_candle = df_ce.loc[ts], df_pe.loc[ts]
-            if not (_traded(ce_candle) and _traded(pe_candle)):
-                continue
-            years_to_expiry, _ = calculate_time_to_expiry_at(ts.replace(tzinfo=None), expiry_dt)
-            pair = {
-                "strike": strike,
-                "ce": {"ltp": float(ce_candle["close"])},
-                "pe": {"ltp": float(pe_candle["close"])},
-            }
-            checked = checked_forward([pair], strike, closes[ts], years_to_expiry)
-            if checked is not None and checked.source == ATM_PAIR:
-                ratios[ts] = checked.price / closes[ts]
-    ratio = pd.Series(ratios, dtype=float).reindex(closes.index).ffill().bfill().fillna(1.0)
-    return closes * ratio
+    ratios = _pair_ratios(df_ce, df_pe, closes, strike, expiry_dt)
+    pairs_by_session: dict[date, list[pd.Timestamp]] = {ts.date(): [] for ts in closes.index}
+    for ts in sorted(ratios):
+        pairs_by_session[ts.date()].append(ts)
+    sessions = sorted(pairs_by_session)
+    with_pairs = [day for day in sessions if pairs_by_session[day]]
+
+    def borrowed_ratio(day: date) -> float | None:
+        earlier = [other for other in with_pairs if other < day]
+        if earlier:
+            times = pairs_by_session[earlier[-1]]
+            return _median_near([ratios[ts] for ts in times], len(times))
+        later = [other for other in with_pairs if other > day]
+        if later:
+            return _median_near([ratios[ts] for ts in pairs_by_session[later[0]]], 0)
+        return None
+
+    borrowed = {day: borrowed_ratio(day) for day in sessions if not pairs_by_session[day]}
+    prices: list[float] = []
+    sources: list[str] = []
+    for ts, close in closes.items():
+        times = pairs_by_session[ts.date()]
+        if ts in ratios:
+            ratio, source = ratios[ts], ATM_PAIR
+        elif times:
+            session_ratios = [ratios[pair_ts] for pair_ts in times]
+            ratio, source = _median_near(session_ratios, bisect_left(times, ts)), CARRIED_RATIO
+        elif (carried := borrowed[ts.date()]) is not None:
+            ratio, source = carried, CARRIED_RATIO
+        else:
+            ratio, source = 1.0, UNDERLYING
+        prices.append(close * ratio)
+        sources.append(source)
+    return pd.DataFrame({"price": prices, "source": sources}, index=closes.index)
 
 
 def _calculate_iv_series(df_option, df_underlying, strike, expiry_dt, flag, interest_rate, forwards):
@@ -437,10 +507,12 @@ def _calculate_iv_series(df_option, df_underlying, strike, expiry_dt, flag, inte
         expiry_dt: Expiry datetime (naive, IST)
         flag: "c" for call, "p" for put
         interest_rate: Decimal interest rate (e.g., 0.0 for 0%)
-        forwards: Series of the Black-76 forward of each underlying candle
+        forwards: The Black-76 forward of each underlying candle and its
+            source, from _forwards_by_candle
 
     Returns:
-        List of dicts with time (unix seconds), iv, option_price, underlying_price
+        List of dicts with time (unix seconds), iv, the Greeks, option_price,
+        underlying_price, forward_price and forward_source
     """
     from opengreeks.black76 import (
         delta as black_delta,
@@ -477,7 +549,7 @@ def _calculate_iv_series(df_option, df_underlying, strike, expiry_dt, flag, inte
         gamma_value = None
         theta_value = None
         vega_value = None
-        forward = float(forwards[ts])
+        forward = float(forwards.at[ts, "price"])
 
         if years_to_expiry > 0 and option_close > 0 and underlying_close > 0:
             try:
@@ -516,6 +588,8 @@ def _calculate_iv_series(df_option, df_underlying, strike, expiry_dt, flag, inte
             "vega": vega_value,
             "option_price": option_close,
             "underlying_price": underlying_close,
+            "forward_price": round(forward, 4),
+            "forward_source": forwards.at[ts, "source"],
         })
 
     return iv_data

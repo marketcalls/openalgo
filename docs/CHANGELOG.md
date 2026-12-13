@@ -1420,7 +1420,16 @@ changes in the app.
   the underlying's close supports it by the option chain's allowance (above).
   A candle in which either leg did not trade (no volume, or no candle at
   all), or whose pair the underlying does not support, takes the underlying's
-  close at the forward-to-underlying ratio of the last candle that gave one.
+  close at the median forward-to-underlying ratio of the five nearest candles
+  of the same session that gave one, the ones before it first. So one pair
+  that is off cannot set the ratio of the candles after it, and a stock's
+  ex-dividend morning is not priced at the day before's ratio. A session in
+  which no candle gives a forward takes the ratio of the session before it.
+- **Each point says which forward it used.** `forward_price` and
+  `forward_source` in every point: `atm_pair` (its own call and put),
+  `carried_ratio` (other candles' pairs) or `underlying` (no candle in the
+  chart gave one, so it reads as before). A broker that sends option candles
+  with no volume shows as `underlying` at every point.
 - **Not changed:** the three history requests a chart makes, the strike it
   charts, and the option and underlying prices in each point. A chart in
   which no candle gives a forward (a leg with no history, candles that report
