@@ -3597,7 +3597,7 @@ _BOT_WRITE_STATUS = {agent_db.BOT_NOT_FOUND: 404, agent_db.BUILTIN_BOT_STAYS: 40
 @agent_bp.route("/api/bots/<bot_ref>", methods=["PATCH"])
 @check_session_validity
 @_api_limit
-def update_bot(bot_ref: str):
+def update_bot(bot_ref: str) -> ResponseReturnValue:
     """Change the fields of a bot the body names: an id, or ``builtin``."""
     username = _current_user()
     if not username:
@@ -3627,7 +3627,7 @@ def update_bot(bot_ref: str):
 @agent_bp.route("/api/bots/<bot_ref>/changes", methods=["GET"])
 @check_session_validity
 @_api_limit
-def bot_changes(bot_ref: str):
+def bot_changes(bot_ref: str) -> ResponseReturnValue:
     """The bot's latest changes, newest first, with earlier instructions to put back."""
     username = _current_user()
     if not username:
@@ -3644,7 +3644,7 @@ def bot_changes(bot_ref: str):
 @agent_bp.route("/api/bots/<bot_ref>", methods=["DELETE"])
 @check_session_validity
 @_api_limit
-def delete_bot(bot_ref: str):
+def delete_bot(bot_ref: str) -> ResponseReturnValue:
     """Delete a bot. Its conversations stay, under the built-in bot, which stays."""
     username = _current_user()
     if not username:
@@ -3664,7 +3664,7 @@ def delete_bot(bot_ref: str):
     return _ok({"message": "Bot deleted"})
 
 
-def _bot_of_ref(username: str, bot_ref: str):
+def _bot_of_ref(username: str, bot_ref: str) -> tuple[int | None, ResponseReturnValue | None]:
     """``(bot_id, error_response)`` for the bot a route names: an id, or ``builtin`` (None).
 
     Raises:

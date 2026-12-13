@@ -3201,7 +3201,7 @@ def kept_builtin_settings() -> dict[str, str | None]:
     """
     keys = (SETTING_BUILTIN_BOT_NAME, SETTING_BUILTIN_BOT_SKILLS, SETTING_BUILTIN_BOT_AUTOMATIONS)
     rows = db_session.query(AgSetting.key, AgSetting.value).filter(AgSetting.key.in_(keys))
-    return dict(rows.all())
+    return {str(key): value for key, value in rows.all()}
 
 
 def settle_builtin_bot() -> str | None:
