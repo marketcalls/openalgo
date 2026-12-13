@@ -7601,7 +7601,7 @@ def _start_chat_turn(
     allowance: routine_trading.Allowance | None = None,
     switches_off: frozenset[str] = frozenset(),
     also: report_delivery.AlsoSend | None = None,
-):
+) -> ResponseReturnValue:
     """Start one turn from a ``/chat/stream`` body: its SSE response, or an error response.
 
     ``origin`` marks a message the server wrote, such as a check-back's, and
@@ -7639,7 +7639,7 @@ def _open_chat_turn(
     allowance: routine_trading.Allowance | None,
     switches_off: frozenset[str],
     also: report_delivery.AlsoSend | None,
-):
+) -> ResponseReturnValue:
     message = str(body.get("message") or "").strip()
     if not message:
         return _error("A message is required", 400)
@@ -7717,8 +7717,12 @@ def _open_chat_turn(
         if live_turns.busy(conversation_id, username):
             return _error(engine_run.BUSY, 409, {"kind": engine_chat.ERROR_KIND_BUSY})
     read_mark = readings.take(conversation_id)
-    fresh_start = compaction.fresh_start_id(conversation_id)
-    session_id = agent_db.agno_session_of(conversation_id)
+    try:
+        fresh_start = compaction.fresh_start_id(conversation_id)
+        session_id = agent_db.agno_session_of(conversation_id)
+    except Exception:
+        logger.exception("Could not read the sessions of conversation %s", conversation_id)
+        return _error("Could not start the agent", 500)
     if not conversation.title:
         agent_db.update_conversation(conversation_id, username, title=message[:80])
     history = compaction.History() if opened_here else _history_of(conversation_id, wait=True)
