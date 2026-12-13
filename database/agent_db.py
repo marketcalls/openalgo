@@ -1271,6 +1271,12 @@ def init_db() -> None:
     except Exception:
         logger.exception("Agent DB: could not decide whether to ask about skills")
     try:
+        from services.agent.skills.catalog import settle_uploaded_names
+
+        settle_uploaded_names()
+    except Exception:
+        logger.exception("Agent DB: could not settle the names of the uploaded skills")
+    try:
         hold_secrets_for_masking()
     finally:
         db_session.remove()
@@ -7709,9 +7715,31 @@ def set_learned_skill_enabled(user_id: str, bot_id: int, name: str, enabled: boo
 
 
 def _skill_json(skill: LearnedSkill | None) -> str | None:
+    """A skill as its history keeps it; ``enabled`` is kept only when the trader switched it off."""
     if skill is None:
         return None
-    return json.dumps({"description": skill.description, "body": skill.body}, sort_keys=True)
+    value: dict[str, Any] = {"description": skill.description, "body": skill.body}
+    if not skill.enabled:
+        value["enabled"] = False
+    return json.dumps(value, sort_keys=True)
+
+
+def _skill_text(skill: LearnedSkill | None) -> tuple[str, str] | None:
+    return None if skill is None else (skill.description, skill.body)
+
+
+def _off_when_deleted(user_id: str, bot_id: int, name: str) -> bool:
+    """Whether skill ``name``'s latest change deleted it while the trader had it off."""
+    last = (
+        db_session.query(AgSkillChange)
+        .filter_by(user_id=user_id, bot_id=bot_id, name=name)
+        .order_by(AgSkillChange.id.desc())
+        .first()
+    )
+    if last is None or last.after is not None:
+        return False
+    deleted = _from_json(name, last.before)
+    return deleted is not None and not deleted.enabled
 
 
 def list_learned_skills(user_id: str, bot_id: int) -> list[LearnedSkill] | None:
@@ -7747,6 +7775,7 @@ def _put_skill(
                 description=written.description,
                 body=written.body,
                 revision=1,
+                enabled=written.enabled,
             )
         )
         return True
@@ -7817,6 +7846,9 @@ def write_learned_skill(
 ) -> tuple[bool, str | None]:
     """Store ``written`` as skill ``name``, or delete it when None, with its journal row.
 
+    A skill made under the name of one deleted while the trader had it off
+    starts off too.
+
     Args:
         expected_revision: The revision the write was made from; 0 for a new skill.
         most: The most skills the bot may keep, checked when this adds one.
@@ -7835,6 +7867,8 @@ def write_learned_skill(
             kept = db_session.query(AgSkill).filter_by(user_id=user_id, bot_id=bot_id).count()
             if kept >= most:
                 return False, SKILLS_FULL
+        if row is None and written is not None and _off_when_deleted(user_id, bot_id, name):
+            written = replace(written, enabled=False)
         before = _skill_json(_learned(row))
         if not _put_skill(user_id, bot_id, name, row, written):
             db_session.rollback()
@@ -7862,6 +7896,7 @@ def write_learned_skill(
 
 UPLOADED_SKILL_EXISTS = "A skill with this name is already uploaded"
 UPLOADED_SKILL_NOT_FOUND = "No uploaded skill has this name"
+SKILL_SWITCHES_BUSY = "The bots' skill switches kept changing, so nothing was saved"
 
 
 @dataclass(frozen=True)
@@ -7952,13 +7987,18 @@ def get_uploaded_skill(name: str) -> dict | None:
 def store_uploaded_skill(pack: UploadedPack, *, replacing: bool) -> tuple[dict | None, str | None]:
     """Add ``pack``, or replace the uploaded skill of its name, keeping every bot's switch.
 
+    A new pack arrives off for every bot: its name is taken off every bot's
+    switches in the same write, so a name a deleted skill left on is never on
+    for it.
+
     Returns:
         ``(payload, error)``: :data:`UPLOADED_SKILL_EXISTS` for a new pack whose
-        name is taken, :data:`UPLOADED_SKILL_NOT_FOUND` for a replace of none.
+        name is taken, :data:`UPLOADED_SKILL_NOT_FOUND` for a replace of none,
+        :data:`SKILL_SWITCHES_BUSY` when nothing was saved.
     """
     try:
-        row = db_session.query(AgUploadedSkill).filter_by(name=pack.name).first()
         if replacing:
+            row = db_session.query(AgUploadedSkill).filter_by(name=pack.name).first()
             if row is None:
                 return None, UPLOADED_SKILL_NOT_FOUND
             row.description = pack.description
@@ -7967,19 +8007,29 @@ def store_uploaded_skill(pack: UploadedPack, *, replacing: bool) -> tuple[dict |
             row.size = pack.size
             row.revision = int(row.revision or 0) + 1
             row.uploaded_at = utcnow()
-        else:
-            if row is not None:
-                return None, UPLOADED_SKILL_EXISTS
-            row = AgUploadedSkill(
-                name=pack.name,
-                description=pack.description,
-                files=dict(pack.files),
-                sha256=pack.sha256,
-                size=pack.size,
-            )
-            db_session.add(row)
-        db_session.commit()
-        return uploaded_skill_to_dict(row), None
+            db_session.commit()
+            return uploaded_skill_to_dict(row), None
+        added: list[AgUploadedSkill] = []
+
+        def add() -> str | None:
+            if db_session.query(AgUploadedSkill.id).filter_by(name=pack.name).first() is not None:
+                return UPLOADED_SKILL_EXISTS
+            added[:] = [
+                AgUploadedSkill(
+                    name=pack.name,
+                    description=pack.description,
+                    files=dict(pack.files),
+                    sha256=pack.sha256,
+                    size=pack.size,
+                )
+            ]
+            db_session.add(added[0])
+            return None
+
+        refusal = _with_switches_everywhere(pack.name, None, add)
+        if refusal is not None:
+            return None, refusal
+        return uploaded_skill_to_dict(added[0]), None
     except IntegrityError:
         db_session.rollback()
         return None, UPLOADED_SKILL_EXISTS
@@ -7990,58 +8040,109 @@ def store_uploaded_skill(pack: UploadedPack, *, replacing: bool) -> tuple[dict |
 
 
 def delete_uploaded_skill(name: str) -> bool | None:
-    """Delete an uploaded skill, then turn it off for every bot.
+    """Delete an uploaded skill and turn it off for every bot, in one write.
 
     Returns:
-        True when it was deleted, False when there was none, None when the
-        write failed.
+        True when it was deleted, False when there was none, None when nothing
+        was written: the store failed, or the bots' switches kept changing.
     """
-    try:
-        deleted = (
+
+    def delete() -> str | None:
+        gone = (
             db_session.query(AgUploadedSkill).filter_by(name=name).delete(synchronize_session=False)
         )
-        if not deleted:
-            db_session.rollback()
-            return False
-        db_session.commit()
+        return None if gone else UPLOADED_SKILL_NOT_FOUND
+
+    try:
+        refusal = _with_switches_everywhere(name, None, delete)
     except Exception:
-        db_session.rollback()
         logger.exception("Could not delete the uploaded skill %s", name)
         return None
-    turn_skill_off_everywhere(name)
-    return True
+    if refusal == UPLOADED_SKILL_NOT_FOUND:
+        return False
+    return True if refusal is None else None
 
 
-def turn_skill_off_everywhere(name: str) -> bool:
-    """Take ``name`` off every bot's switches, the built-in bot's too.
+def rename_uploaded_skill(name: str, new_name: str) -> str | None:
+    """Rename an uploaded skill, every bot's switch for it following, in one write.
 
     Returns:
-        False when a bot kept it on: its switches kept changing, or the write failed.
+        None once renamed, else why not: :data:`UPLOADED_SKILL_NOT_FOUND`,
+        :data:`UPLOADED_SKILL_EXISTS` for a ``new_name`` taken, or
+        :data:`SKILL_SWITCHES_BUSY`.
+
+    Raises:
+        SQLAlchemyError: The store failed; nothing was written.
     """
-    for _attempt in range(_SWITCH_ATTEMPTS):
-        try:
-            if _turn_skill_off_everywhere(name):
-                return True
-        except Exception:
-            db_session.rollback()
-            logger.exception("Could not turn the skill %s off for every bot", name)
-            return False
-    logger.warning("The skill %s stayed on for a bot whose switches kept changing", name)
-    return False
+
+    def rename() -> str | None:
+        if db_session.query(AgUploadedSkill.id).filter_by(name=new_name).first() is not None:
+            return UPLOADED_SKILL_EXISTS
+        moved = (
+            db_session.query(AgUploadedSkill)
+            .filter_by(name=name)
+            .update({AgUploadedSkill.name: new_name}, synchronize_session=False)
+        )
+        return None if moved else UPLOADED_SKILL_NOT_FOUND
+
+    return _with_switches_everywhere(name, new_name, rename)
 
 
-#: Tries at turning a deleted skill off while the trader changes the same switches.
+#: Tries at a write over every bot's skill switches while the trader changes them too.
 _SWITCH_ATTEMPTS = 5
 
 
-def _turn_skill_off_everywhere(name: str) -> bool:
-    """Take ``name`` off every bot's switches, each row only as it was read.
+def _with_switches_everywhere(
+    name: str, new_name: str | None, write: Callable[[], str | None]
+) -> str | None:
+    """Make ``write`` and move skill ``name`` to ``new_name`` in every bot's switches (off
+    for None), the built-in bot's too, in one commit.
 
-    A bot or the built-in setting written since it was read is left for the
-    next try, so a switch the trader changes meanwhile is never overwritten.
+    A bot whose switches change between their read and the write rolls the
+    whole write back, and it is made again from a fresh read, so a switch the
+    trader changes meanwhile is never overwritten.
+
+    Args:
+        write: The skill's own change; it returns why it cannot be made, which
+            ends the write with nothing saved.
 
     Returns:
-        True when no bot has ``name`` on any more.
+        None once committed, else ``write``'s reason or :data:`SKILL_SWITCHES_BUSY`.
+
+    Raises:
+        Exception: The store failed; nothing was written.
+    """
+    for _attempt in range(_SWITCH_ATTEMPTS):
+        try:
+            refusal = write()
+            if refusal is not None:
+                db_session.rollback()
+                return refusal
+            if _switches_moved(name, new_name):
+                db_session.commit()
+                _settings_cache.invalidate(SETTING_BUILTIN_BOT_SKILLS)
+                return None
+            db_session.rollback()
+        except Exception:
+            db_session.rollback()
+            raise
+    logger.warning("Nothing was saved for the skill %s: the bots' switches kept changing", name)
+    return SKILL_SWITCHES_BUSY
+
+
+def _moved(names: Sequence[str], name: str, new_name: str | None) -> list[str]:
+    kept = [skill for skill in names if skill != name]
+    if new_name is not None and new_name not in kept:
+        kept.append(new_name)
+    return kept
+
+
+def _switches_moved(name: str, new_name: str | None) -> bool:
+    """Move ``name`` to ``new_name`` (off for None) in every bot's switches, uncommitted,
+    each row only as it was read.
+
+    Returns:
+        False when a bot or the built-in setting was written since it was read.
     """
     settled = True
     rows = db_session.query(AgBot.id, AgBot.skills, AgBot.updated_at).filter(
@@ -8054,10 +8155,7 @@ def _turn_skill_off_everywhere(name: str) -> bool:
             db_session.query(AgBot)
             .filter(AgBot.id == bot_id, AgBot.updated_at == stamp)
             .update(
-                {
-                    AgBot.skills: [skill for skill in skills if skill != name],
-                    AgBot.updated_at: utcnow(),
-                },
+                {AgBot.skills: _moved(skills, name, new_name), AgBot.updated_at: utcnow()},
                 synchronize_session=False,
             )
         )
@@ -8065,15 +8163,15 @@ def _turn_skill_off_everywhere(name: str) -> bool:
     raw = db_session.query(AgSetting.value).filter_by(key=SETTING_BUILTIN_BOT_SKILLS).scalar()
     names = _json_names(raw)
     if name in names:
-        kept = json.dumps([skill for skill in names if skill != name])
         written = (
             db_session.query(AgSetting)
             .filter(AgSetting.key == SETTING_BUILTIN_BOT_SKILLS, AgSetting.value == raw)
-            .update({AgSetting.value: kept}, synchronize_session=False)
+            .update(
+                {AgSetting.value: json.dumps(_moved(names, name, new_name))},
+                synchronize_session=False,
+            )
         )
         settled = settled and written == 1
-    db_session.commit()
-    _settings_cache.invalidate(SETTING_BUILTIN_BOT_SKILLS)
     return settled
 
 
@@ -8176,11 +8274,17 @@ def skill_changes(user_id: str, bot_id: int, limit: int = 50) -> list[dict] | No
         return None
 
 
-def _from_json(name: str, text: str | None) -> LearnedSkill | None:
-    if text is None:
+def _from_json(name: str, text: object) -> LearnedSkill | None:
+    """The skill a history row's ``before`` or ``after`` keeps; None for none."""
+    if not isinstance(text, str):
         return None
     value = json.loads(text)
-    return LearnedSkill(name=name, description=value["description"], body=value["body"])
+    return LearnedSkill(
+        name=name,
+        description=value["description"],
+        body=value["body"],
+        enabled=value.get("enabled") is not False,
+    )
 
 
 def undo_skill_change(user_id: str, bot_id: int, change_id: int) -> tuple[bool, str | None]:
@@ -8210,7 +8314,7 @@ def undo_skill_change(user_id: str, bot_id: int, change_id: int) -> tuple[bool, 
             .filter_by(user_id=user_id, bot_id=bot_id, name=latest.name)
             .first()
         )
-        if _skill_json(_learned(row)) != latest.after:
+        if _skill_text(_learned(row)) != _skill_text(_from_json(latest.name, latest.after)):
             return False, SKILL_CHANGED
         if not _put_skill(
             user_id, bot_id, latest.name, row, _from_json(latest.name, latest.before)

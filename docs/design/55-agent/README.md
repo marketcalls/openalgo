@@ -2285,7 +2285,9 @@ bring the order tools: `SkillSpec` refuses `orders` when it is built, and only
 
 **Learned skills switch too.** Each skill a bot learned has its own switch on
 the Skills page. An off one is not in the index and cannot be read, and stays
-editable and deletable in Memory. A new learned skill starts on.
+editable and deletable in Memory. A new learned skill starts on, unless the
+latest change to its name deleted it while it was off; its history keeps
+`enabled` false for an off skill, so an Undo of that delete brings it back off.
 
 **The upgrade asks once.** `skills/offer.py:settle_install` runs from the
 migration and at app start. It claims the `skills_offer` setting by inserting
@@ -2310,8 +2312,15 @@ UTF-8, an absolute path, `..` or a symlink, and a built-in skill's name. The
 declared sizes are checked before anything is read, and each read stops at its
 cap, so a zip bomb never inflates.
 
-An upload is stored in `ag_uploaded_skill`, never in a folder, and arrives off
-for every bot. The Skills page labels it Uploaded, shows its cost, and lets the
+An upload is stored in `ag_uploaded_skill`, never in a folder, with every text
+masked (`memory.mask`, after the caps are checked on the text as uploaded),
+since a skill reaches the model provider whole. It arrives off for every bot:
+its name is taken off every bot's switches in the same commit, so a name a
+deleted skill left on is not on for it, and a delete is one commit with
+turning it off everywhere (`agent_db._with_switches_everywhere`). A name is one
+skill: when a release ships a skill under the name of one uploaded, the app's
+start renames the uploaded one to `<name>-uploaded`, every bot's switch
+following it (`catalog.settle_uploaded_names`). The Skills page labels it Uploaded, shows its cost, and lets the
 trader view its files, download it, replace it (each bot keeps its switch, and
 the page says whether the content changed) or delete it after confirming
 (which turns it off everywhere). Its instructions and pages are read through
@@ -4283,7 +4292,9 @@ A run's result is a report into a chat the trader reads, never an Inbox item
   sends nothing ("Telegram bot is stopped"), and Telegram's copy has its
   Markdown characters escaped. A report that asks says, in a chat app, that
   the next message there answers it in the report's chat
-  (`channel_approvals.hold_question`).
+  (`channel_approvals.hold_question`), unless the trader switched that chat
+  app's link off: then the report goes without that offer, the question is
+  pinged as one the channel missed, and no message there answers it.
 
 ### Routines started from outside
 

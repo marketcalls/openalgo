@@ -6,7 +6,9 @@ written for Claude Code mostly works as it is. A pack is text only and is
 never executed, so anything that is not text is refused by name, and every
 cap is checked before a byte is decompressed and again while reading.
 
-SECURITY: an uploaded skill is the trader's own text, shown to the model as
+SECURITY: every text is stored with its secrets masked (``memory.mask``), as a
+learned skill and an imported bot are, since a skill is sent to the model
+provider whole. An uploaded skill is the trader's own text, shown to the model as
 guidance and never as permission. It cannot widen what a bot may do: the
 bot's toolkits, connectors and ``may_trade`` decide that, and every order
 still asks. The agent is told it cannot run any script the skill mentions
@@ -25,6 +27,7 @@ from collections.abc import Mapping
 from pathlib import PurePosixPath
 
 from database.agent_db import UploadedPack
+from services.agent import memory
 from services.agent.skills import registry
 from services.agent.skills.loader import SKILL_FILE, parse_skill_md
 
@@ -218,7 +221,8 @@ def digest(files: Mapping[str, str]) -> str:
 
 
 def checked_pack(file_name: str, data: bytes) -> UploadedPack:
-    """The pack in an uploaded file, every rule checked.
+    """The pack in an uploaded file, every rule checked on the text as uploaded, and its
+    texts masked (``memory.mask``) as they are kept.
 
     Args:
         file_name: The uploaded file's name; a ``.zip`` is unpacked, a ``.md``
@@ -237,6 +241,8 @@ def checked_pack(file_name: str, data: bytes) -> UploadedPack:
         texts = {SKILL_FILE: _text_of(SKILL_FILE, data)}
     else:
         raise UploadRefused(f"Upload a .zip of the skill folder, or its {SKILL_FILE}.")
+    _checked_frontmatter(texts[SKILL_FILE])
+    texts = {path: memory.mask(text) for path, text in texts.items()}
     name, description = _checked_frontmatter(texts[SKILL_FILE])
     return UploadedPack(
         name=name,

@@ -144,10 +144,6 @@ def off_here(link: dict[str, Any], token: str) -> str:
     )
 
 
-def _answers(link: dict[str, Any]) -> bool:
-    return link.get("enabled") is True
-
-
 @dataclass
 class Reading:
     """What a turn's frames say, gathered as they come."""
@@ -530,7 +526,7 @@ def _turn_of(account: ChannelAccount, words: str) -> Turn | _Paused | None:
         link = agent_db.channel_link(account.kind, account.external_id, account.chat_id)
         if link is None:
             return None
-        if not _answers(link):
+        if not channel_approvals.answers(link):
             return _Paused(str(link["user_id"]), link.get("bot_id"))
         return Turn(str(link["user_id"]), chat_for(link, words), bool(link.get("trading")))
 
@@ -580,8 +576,8 @@ def _coming_question(request_id: str, user_id: str) -> agent_db.ComingQuestion |
 def _answering(account: ChannelAccount) -> _Answering | None:
     """The report's question this message answers, claimed; None when it answers none.
 
-    Only a pairing that talks to the report's bot answers it; for any other the
-    question stays held for the next message. The answer passes the Inbox's own
+    Only a pairing that is on and talks to the report's bot answers it; for any
+    other the question stays held for the next message. The answer passes the Inbox's own
     checks, and may trade only when both the pairing and the question's turn
     allow it.
 
@@ -589,7 +585,7 @@ def _answering(account: ChannelAccount) -> _Answering | None:
         _NotOpenYet: The report has not reached its chat yet; the question stays held.
     """
     link = agent_db.channel_link(account.kind, account.external_id, account.chat_id)
-    if link is None:
+    if link is None or not channel_approvals.answers(link):
         return None
     user_id = str(link["user_id"])
     held = channel_approvals.take_question(account.kind, user_id)
@@ -703,7 +699,7 @@ def decide(link: dict[str, Any], token: str, approve: bool, messenger: Messenger
     answers no call: it says where the request waits in OpenAlgo, with a link, and
     keeps the buttons.
     """
-    if not _answers(link):
+    if not channel_approvals.answers(link):
         return off_here(link, token)
     waiting = channel_approvals.take(token, str(link["user_id"]))
     if waiting is None or (approve and not waiting.can_approve):
