@@ -93,7 +93,7 @@ describe('CheckBacks', () => {
     )
     await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Telegram' }))
 
-    expect(onSendTo).toHaveBeenCalledWith(item, ['telegram'])
+    expect(onSendTo).toHaveBeenCalledWith(item, 'telegram', true)
   })
 
   it('says where its answer also goes and changes it from the menu', async () => {

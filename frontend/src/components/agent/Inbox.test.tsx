@@ -318,10 +318,11 @@ describe('InboxPanel', () => {
     expect(link).toHaveAttribute('href', '/agent?settings=skills')
     expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull()
 
+    await armed('Turn on')
     await userEvent.click(screen.getByRole('button', { name: 'Turn on' }))
     expect(state.answer).toHaveBeenCalledWith(offer, { turn_on: true, bot_id: null })
 
-    await open(/Skills are now turned on per bot/)
+    await openArmed(/Skills are now turned on per bot/, 'Not now')
     await userEvent.click(screen.getByRole('button', { name: 'Not now' }))
     expect(state.answer).toHaveBeenLastCalledWith(offer, { turn_on: false })
 
