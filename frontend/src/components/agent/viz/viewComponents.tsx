@@ -30,6 +30,7 @@ import { LiveComboCard } from './LiveComboCard'
 import { TrendLine } from './live'
 import { LiveQuotesCard } from './LiveQuotesCard'
 import { PayoffCard } from './PayoffCard'
+import { ViewChart } from './ViewChart'
 
 function asString(value: unknown): string {
   if (value === null || value === undefined) return ''
@@ -612,7 +613,7 @@ const WebSources: ComponentRenderer<{ pages?: unknown }> = ({ props }) => {
   return null
 }
 
-/** The renderers of the market components and of `WebSources`. */
+/** The renderers of the market components, `WebSources`, `Sparkline` and `Chart`. */
 const VIEW_RENDERERS: ViewRenderers = {
   Candlestick,
   Payoff,
@@ -622,6 +623,7 @@ const VIEW_RENDERERS: ViewRenderers = {
   LiveCombo,
   WebSources,
   Sparkline,
+  Chart: ViewChart,
 }
 
 /** The library views are drawn with in the browser. */
