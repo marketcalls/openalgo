@@ -40,6 +40,12 @@ export type ForwardSource =
   | 'strikes_around_atm'
   | 'underlying'
 
+/**
+ * What an option's open interest figure counts, as the exchange publishes it:
+ * NFO and BFO publish units, MCX publishes lots.
+ */
+export type OpenInterestUnit = 'lots' | 'units'
+
 /** Immutable derivative request identity attached when an option-chain poll starts. */
 export interface OptionChainDataIdentity {
   exchange: string

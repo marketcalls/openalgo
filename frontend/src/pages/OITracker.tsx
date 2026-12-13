@@ -22,6 +22,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
+import { openInterestInLots } from '@/lib/openInterestLots'
 import Plot from '@/lib/Plot2D'
 import { serverSentence } from '@/lib/serverSentence'
 import {
@@ -198,15 +199,18 @@ export default function OITracker() {
   const plotData = useMemo(() => {
     if (!oiData?.chain) return { data: [], layout: {} }
 
-    const lotSize = oiData.lot_size || 1
     const atmStrike = oiData.atm_strike
     const chain = oiData.chain
 
     // Use integer indices for x-axis to force even spacing
     const xIndices = chain.map((_, i) => i)
     const tickLabels = chain.map((item) => formatStrike(item.strike))
-    const ceOILots = chain.map((item) => Math.round(item.ce_oi / lotSize))
-    const peOILots = chain.map((item) => Math.round(item.pe_oi / lotSize))
+    const ceOILots = chain.map((item) =>
+      openInterestInLots(item.ce_oi, oiData.lot_size, oiData.oi_unit)
+    )
+    const peOILots = chain.map((item) =>
+      openInterestInLots(item.pe_oi, oiData.lot_size, oiData.oi_unit)
+    )
 
     // Show every Nth tick to avoid label overlap
     const tickStep = Math.max(1, Math.floor(chain.length / 15))

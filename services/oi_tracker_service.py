@@ -13,6 +13,7 @@ from typing import Any
 
 from database.auth_db import get_auth_token_broker
 from database.token_db_enhanced import fno_search_symbols
+from services.oi_units import contract_expiry, oi_counts_lots, units_per_oi
 from services.option_chain_service import get_option_chain
 from services.option_symbol_service import NO_SPOT_EXCHANGES, find_option_contract_futures
 from services.quotes_service import get_quotes, import_broker_module
@@ -220,6 +221,7 @@ def get_oi_data(
                 "spot_price": spot_price,
                 "futures_price": futures_price,
                 "lot_size": lot_size or 1,
+                "oi_unit": "lots" if oi_counts_lots(exchange) else "units",
                 "pcr_oi": pcr_oi,
                 "pcr_volume": pcr_volume,
                 "total_ce_oi": total_ce_oi,
@@ -247,7 +249,8 @@ def calculate_max_pain(
     Calculate Max Pain for an underlying/expiry.
 
     Max Pain is the strike price at which option writers (sellers) would
-    experience the least financial loss. For each candidate strike:
+    experience the least financial loss, with open interest counted in the
+    units the price is quoted in. For each candidate strike:
     - CE writer loss = sum of (candidate - strike) * ce_oi for all strikes below candidate
     - PE writer loss = sum of (strike - candidate) * pe_oi for all strikes above candidate
     - Total pain = CE loss + PE loss
@@ -276,6 +279,12 @@ def calculate_max_pain(
 
         chain = oi_response.get("chain", [])
         lot_size = oi_response.get("lot_size", 1)
+        per_contract = units_per_oi(
+            exchange,
+            lot_size,
+            underlying=oi_response.get("underlying", underlying),
+            expiry=contract_expiry(expiry_date),
+        )
 
         if not chain:
             return False, {"status": "error", "message": "No OI data available"}, 404
@@ -294,8 +303,8 @@ def calculate_max_pain(
 
             for item in chain:
                 strike = item["strike"]
-                ce_oi = item["ce_oi"]
-                pe_oi = item["pe_oi"]
+                ce_oi = item["ce_oi"] * per_contract
+                pe_oi = item["pe_oi"] * per_contract
 
                 # CE writers lose when underlying > strike (CE is ITM)
                 if candidate_strike > strike and ce_oi > 0:

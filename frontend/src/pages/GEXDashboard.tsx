@@ -22,6 +22,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
+import { openInterestInLots } from '@/lib/openInterestLots'
 import Plot from '@/lib/Plot2D'
 import { serverSentence } from '@/lib/serverSentence'
 import {
@@ -228,14 +229,17 @@ export default function GEXDashboard() {
   const oiWallsPlot = useMemo(() => {
     if (!gexData?.chain) return { data: [], layout: {} }
 
-    const lotSize = gexData.lot_size || 1
     const atmStrike = gexData.atm_strike
     const chain = gexData.chain
 
     const xIndices = chain.map((_, i) => i)
     const tickLabels = chain.map((item) => formatStrike(item.strike))
-    const ceOILots = chain.map((item) => Math.round(item.ce_oi / lotSize))
-    const peOILots = chain.map((item) => Math.round(item.pe_oi / lotSize))
+    const ceOILots = chain.map((item) =>
+      openInterestInLots(item.ce_oi, gexData.lot_size, gexData.oi_unit)
+    )
+    const peOILots = chain.map((item) =>
+      openInterestInLots(item.pe_oi, gexData.lot_size, gexData.oi_unit)
+    )
 
     const tickStep = Math.max(1, Math.floor(chain.length / 15))
     const tickVals = xIndices.filter((_, i) => i % tickStep === 0)
@@ -469,17 +473,17 @@ export default function GEXDashboard() {
     if (!gexData?.chain) return { topCallOI: [], topPutOI: [], topNetGex: [] }
 
     const chain = [...gexData.chain]
-    const lotSize = gexData.lot_size || 1
+    const inLots = (oi: number) => openInterestInLots(oi, gexData.lot_size, gexData.oi_unit)
 
     const topCallOI = [...chain]
       .sort((a, b) => b.ce_oi - a.ce_oi)
       .slice(0, 5)
-      .map((item) => ({ strike: item.strike, value: Math.round(item.ce_oi / lotSize) }))
+      .map((item) => ({ strike: item.strike, value: inLots(item.ce_oi) }))
 
     const topPutOI = [...chain]
       .sort((a, b) => b.pe_oi - a.pe_oi)
       .slice(0, 5)
-      .map((item) => ({ strike: item.strike, value: Math.round(item.pe_oi / lotSize) }))
+      .map((item) => ({ strike: item.strike, value: inLots(item.pe_oi) }))
 
     const topNetGex = [...chain]
       .sort((a, b) => Math.abs(b.net_gex) - Math.abs(a.net_gex))

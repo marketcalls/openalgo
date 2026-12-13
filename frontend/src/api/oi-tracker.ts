@@ -1,3 +1,4 @@
+import type { OpenInterestUnit } from '@/types/option-chain'
 import { webClient } from './client'
 
 export interface OIChainItem {
@@ -13,6 +14,7 @@ export interface OIDataResponse {
   spot_price?: number
   futures_price?: number | null
   lot_size?: number
+  oi_unit?: OpenInterestUnit
   pcr_oi?: number
   pcr_volume?: number
   total_ce_oi?: number
