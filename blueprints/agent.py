@@ -271,7 +271,7 @@ REPORT_KEPT = (
     "A routine's report was written into this chat after that message, and reports are "
     "never removed. Reload the chat, then try again from a message after the report."
 )
-BUILTIN_BOT_PARAM = "builtin"
+BUILTIN_BOT_PARAM = bots.BUILTIN_REF
 #: The agent panel on /trading is the built-in bot, and asks only in its chats.
 TRADING_PANEL_BOT = (
     "The agent panel on the trading page is the OpenAlgo bot. Open this chat on the Agent "
@@ -3478,7 +3478,7 @@ def list_bots():
     return _ok(
         {
             "data": agent_db.list_bots(username),
-            "builtin": {"id": None, "name": bots.builtin_name()},
+            "builtin": bots.payload(None, username),
             "toolkits": [
                 {"key": key, "description": description}
                 for key, description in bots.toolkit_choices().items()
@@ -3541,16 +3541,13 @@ def export_bot(bot_ref: str):
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
-    bot_key, error = _memory_owner(username, bot_ref)
+    bot_id, error = _bot_of_ref(username, bot_ref)
     if error:
         return error
-    if bot_key == memory.BUILTIN_BOT:
-        profile: dict[str, Any] = {"name": bots.BUILTIN_NAME}
-    else:
-        row = agent_db.get_bot(bot_key, username)
-        if row is None:
-            return _error(agent_db.BOT_NOT_FOUND, 404)
-        profile = agent_db.bot_to_dict(row)
+    profile = bots.payload(bot_id, username)
+    if profile is None:
+        return _error(agent_db.BOT_NOT_FOUND, 404)
+    bot_key = memory.owner_bot(bot_id)
     skills = agent_db.list_learned_skills(username, bot_key)
     if skills is None:
         return _error("Could not read the bot's skills", 500)
@@ -3605,14 +3602,21 @@ def import_bot():
     return _ok({"data": created}, 201)
 
 
-@agent_bp.route("/api/bots/<int:bot_id>", methods=["PATCH"])
+#: The status of each refusal a bot's write can give.
+_BOT_WRITE_STATUS = {agent_db.BOT_NOT_FOUND: 404, agent_db.BUILTIN_BOT_STAYS: 409}
+
+
+@agent_bp.route("/api/bots/<bot_ref>", methods=["PATCH"])
 @check_session_validity
 @_api_limit
-def update_bot(bot_id: int):
-    """Change the fields of a bot the body names."""
+def update_bot(bot_ref: str) -> ResponseReturnValue:
+    """Change the fields of a bot the body names: an id, or ``builtin``."""
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
+    bot_id, error = _bot_of_ref(username, bot_ref)
+    if error:
+        return error
     body, error = _json_body()
     if error:
         return error
@@ -3623,7 +3627,7 @@ def update_bot(bot_id: int):
     updated, message = agent_db.update_bot(bot_id, username, values, journal=bot_history.changes)
     if updated is None:
         return _error(
-            message or "Could not update the bot", 404 if message == agent_db.BOT_NOT_FOUND else 500
+            message or "Could not update the bot", _BOT_WRITE_STATUS.get(message or "", 500)
         )
     if updated.get("paper"):
         bots.run_the_sandbox()
@@ -3632,47 +3636,65 @@ def update_bot(bot_id: int):
     return _ok({"data": updated})
 
 
-@agent_bp.route("/api/bots/<int:bot_id>/changes", methods=["GET"])
+@agent_bp.route("/api/bots/<bot_ref>/changes", methods=["GET"])
 @check_session_validity
 @_api_limit
-def bot_changes(bot_id: int):
+def bot_changes(bot_ref: str) -> ResponseReturnValue:
     """The bot's latest changes, newest first, with earlier instructions to put back."""
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
-    if bots.by_id(bot_id, username) is None:
-        return _error(agent_db.BOT_NOT_FOUND, 404)
-    changes = agent_db.bot_changes(username, bot_id)
+    bot_id, error = _bot_of_ref(username, bot_ref)
+    if error:
+        return error
+    changes = agent_db.bot_changes(username, memory.owner_bot(bot_id))
     if changes is None:
         return _error("Could not read the bot's history", 500)
     return _ok({"data": changes})
 
 
-@agent_bp.route("/api/bots/<int:bot_id>", methods=["DELETE"])
+@agent_bp.route("/api/bots/<bot_ref>", methods=["DELETE"])
 @check_session_validity
 @_api_limit
-def delete_bot(bot_id: int):
-    """Delete a bot. Its conversations stay, under the built-in bot."""
+def delete_bot(bot_ref: str) -> ResponseReturnValue:
+    """Delete a bot. Its conversations stay, under the built-in bot, which stays."""
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
+    bot_id, error = _bot_of_ref(username, bot_ref)
+    if error:
+        return error
+    if bot_id is None:
+        return _error(agent_db.BUILTIN_BOT_STAYS, 409)
     removed, message = agent_db.delete_bot(bot_id, username)
     if not removed:
         return _error(
-            message or "Could not delete the bot", 404 if message == agent_db.BOT_NOT_FOUND else 500
+            message or "Could not delete the bot", _BOT_WRITE_STATUS.get(message or "", 500)
         )
     agent_events.bots_changed()
     agent_events.inbox_changed()
     return _ok({"message": "Bot deleted"})
 
 
+def _bot_of_ref(username: str, bot_ref: str) -> tuple[int | None, ResponseReturnValue | None]:
+    """``(bot_id, error_response)`` for the bot a route names: an id, or ``builtin`` (None).
+
+    Raises:
+        bots.BotUnreadable: The bot could not be read; the blueprint answers 503.
+    """
+    try:
+        bot_id = bots.of_ref(bot_ref)
+    except ValueError:
+        return None, _error(agent_db.BOT_NOT_FOUND, 404)
+    if bots.by_id(bot_id, username) is None:
+        return None, _error(agent_db.BOT_NOT_FOUND, 404)
+    return bot_id, None
+
+
 def _memory_owner(username: str, bot_ref: str):
     """``(bot_key, error_response)`` for a bot named in a memory route: an id, or ``builtin``."""
-    if bot_ref == "builtin":
-        return memory.BUILTIN_BOT, None
-    if not bot_ref.isdigit() or bots.by_id(int(bot_ref), username) is None:
-        return None, _error(agent_db.BOT_NOT_FOUND, 404)
-    return int(bot_ref), None
+    bot_id, error = _bot_of_ref(username, bot_ref)
+    return (None, error) if error else (memory.owner_bot(bot_id), None)
 
 
 def _memory_payload(state: agent_db.MemoryState) -> dict:
@@ -3711,13 +3733,13 @@ def get_bot_journal(bot_ref: str):
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
-    bot_key, error = _memory_owner(username, bot_ref)
+    bot_id, error = _bot_of_ref(username, bot_ref)
     if error:
         return error
     day = journal.parse_day(request.args.get("day"))
     if day is None:
         return _error("day must be a date no later than today, as YYYY-MM-DD", 400)
-    found = journal.read(username, None if bot_key == memory.BUILTIN_BOT else bot_key, day)
+    found = journal.read(username, bot_id, day)
     if found is None:
         return _error("Could not read the journal", 500)
     return _ok({"data": journal.to_dict(found)})
@@ -3975,12 +3997,10 @@ def switch_bot_skill(bot_ref: str, name: str) -> ResponseReturnValue:
 
 def _skills_bot(username: str, bot_ref: str) -> tuple[bots.Bot | None, Any]:
     """``(bot, error_response)`` for a bot named in a skills route: an id, or ``builtin``."""
-    if bot_ref == "builtin":
-        return bots.builtin(), None
-    if not bot_ref.isdigit():
-        return None, _error(agent_db.BOT_NOT_FOUND, 404)
     try:
-        found = bots.by_id(int(bot_ref), username)
+        found = bots.by_id(bots.of_ref(bot_ref), username)
+    except ValueError:
+        found = None
     except bots.BotUnreadable:
         return None, _error("Could not read the bot", 500)
     if found is None:
@@ -4224,15 +4244,6 @@ def get_conversation(conversation_id: int):
     )
 
 
-def _routine_bot(username: str, bot_ref: str):
-    """``(bot_id, error_response)`` for a bot named in a routine route: an id, or ``builtin``."""
-    if bot_ref == "builtin":
-        return None, None
-    if not bot_ref.isdigit() or bots.by_id(int(bot_ref), username) is None:
-        return None, _error(agent_db.BOT_NOT_FOUND, 404)
-    return int(bot_ref), None
-
-
 ALL_BOTS = "all"
 
 
@@ -4241,7 +4252,7 @@ def _listed_routines(username: str, bot_ref: str):
     if bot_ref == ALL_BOTS:
         found = agent_db.list_user_routines(username)
     else:
-        bot_id, error = _routine_bot(username, bot_ref)
+        bot_id, error = _bot_of_ref(username, bot_ref)
         if error:
             return None, error
         found = agent_db.list_routines(username, bot_id)
@@ -4338,7 +4349,7 @@ def list_bot_routines(bot_ref: str):
     if error:
         return error
     every_bot = bot_ref == ALL_BOTS
-    bot_id = None if every_bot or bot_ref == "builtin" else int(bot_ref)
+    bot_id = None if every_bot else bots.of_ref(bot_ref)
     return _ok(
         {
             "data": [_routine_view(routine, username) for routine in found or []],
@@ -4365,7 +4376,7 @@ def _bot_scope(username: str, bot_ref: str) -> tuple[int | None, bool, ResponseR
     """``(bot_id, every_bot, error_response)`` for a bot named in a route, or ``all``."""
     if bot_ref == ALL_BOTS:
         return None, True, None
-    bot_id, error = _routine_bot(username, bot_ref)
+    bot_id, error = _bot_of_ref(username, bot_ref)
     return bot_id, False, error
 
 
@@ -4397,7 +4408,7 @@ def switch_bot_automations(bot_ref: str) -> ResponseReturnValue:
     on, error = _switch_body("on")
     if error:
         return error
-    bot_id, error = _routine_bot(username, bot_ref)
+    bot_id, error = _bot_of_ref(username, bot_ref)
     if error:
         return error
     refusal = automation_switches.set_bot(username, bot_id, on)
@@ -4529,7 +4540,7 @@ def create_bot_routine(bot_ref: str):
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
-    bot_id, error = _routine_bot(username, bot_ref)
+    bot_id, error = _bot_of_ref(username, bot_ref)
     if error:
         return error
     try:
@@ -7834,7 +7845,7 @@ class _TurnBot:
         """
         username = self.username
         if username is None:
-            return () if self.bot.id is None else (bots.section(self.bot),)
+            return (bots.section(self.bot),)
         context = (
             self._context(username)
             if conversation_id is None
@@ -7872,12 +7883,12 @@ class _TurnBot:
 def _named_bot(username: str, raw: Any):
     """``(bot, error_response)`` for the ``bot_id`` a request names; null is the built-in bot."""
     if raw is not None and (isinstance(raw, bool) or not isinstance(raw, int)):
-        return bots.BUILTIN, _error("bot_id must be a bot's id, or null for the built-in bot", 400)
+        return None, _error("bot_id must be a bot's id, or null for the built-in bot", 400)
     found = bots.by_id(raw, username)
     if found is None:
-        return bots.BUILTIN, _error(agent_db.BOT_NOT_FOUND, 404)
+        return None, _error(agent_db.BOT_NOT_FOUND, 404)
     if found.archived:
-        return bots.BUILTIN, _archived(found)
+        return None, _archived(found)
     return found, None
 
 

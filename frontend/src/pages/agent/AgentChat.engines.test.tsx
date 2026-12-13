@@ -16,6 +16,7 @@ import type { AgentModel, ChatMessage, Conversation } from '@/api/agent'
 import { ENGINE_COMPACTION_HINT, ENGINE_COMPACTION_TITLE } from '@/components/agent/CompactionNote'
 import { COMPACT_NOW } from '@/components/agent/ContextReading'
 import type { AgentFrame, AgentStreamRequest } from '@/lib/agent/stream'
+import { builtinBot } from '@/test/botFixtures'
 import * as candleCharts from '@/test/candleChartHarness'
 import { claudeSnapshot, engineModelRow, listing, modelRow } from '@/test/engineFixtures'
 import { fireEvent, render, screen, userEvent, waitFor, within } from '@/test/test-utils'
@@ -169,7 +170,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     compacted.push([conversationId, modelId])
     return engineCompaction
   },
-  listBots: async () => ({ bots: [], builtin: { id: null, name: 'OpenAlgo' }, toolkits: [] }),
+  listBots: async () => ({ bots: [], builtin: builtinBot(), toolkits: [] }),
 }))
 
 vi.mock('@/api/agentEngines', async (importOriginal) => ({

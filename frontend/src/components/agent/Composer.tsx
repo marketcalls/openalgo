@@ -98,7 +98,7 @@ import {
   isAlternateSend,
   resolveFollowUp,
 } from '@/lib/agent/followUp'
-import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
+import { BUILTIN_LOOK } from '@/lib/agent/mascot/look'
 import { asTyped, insertIntoBox, pastedText } from '@/lib/agent/pastedText'
 import { useVisionCapable } from '@/lib/agent/useVisionCapable'
 import { cn } from '@/lib/utils'
@@ -653,7 +653,7 @@ function ComposerSend({
   followingUp,
   choices,
   botName = '',
-  botColor = BUILTIN_COLOR,
+  botColor = BUILTIN_LOOK.color,
   canSend,
   onSend,
   onStop,

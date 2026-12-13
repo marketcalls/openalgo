@@ -12,11 +12,21 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ChatMessage, CheckBack, ConversationDetail, InboxItem, InboxView } from '@/api/agent'
+import type {
+  BotRef,
+  BotValues,
+  BuiltinBot,
+  ChatMessage,
+  CheckBack,
+  ConversationDetail,
+  InboxItem,
+  InboxView,
+} from '@/api/agent'
 import type { EngineSnapshot } from '@/api/agentEngines'
 import type { FollowUpPayload } from '@/api/agentFollowUps'
-import { BUILTIN_COLOR, mascotFill } from '@/lib/agent/mascot/palette'
+import { mascotFill } from '@/lib/agent/mascot/palette'
 import type { ChartContext } from '@/lib/trading/chartContract'
+import { builtinBot } from '@/test/botFixtures'
 import { claudeSnapshot, listing } from '@/test/engineFixtures'
 import { act, render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import { AgentPanel } from './AgentPanel'
@@ -81,6 +91,10 @@ let openHeld: Promise<void> | null = null
 /** A conversation id the server no longer has. */
 const GONE = 99
 
+/** The built-in bot the panel runs, and every change saved to a bot. */
+let builtin: BuiltinBot = builtinBot({ name: 'Ava' })
+const saved: Array<[BotRef, BotValues]> = []
+
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   getStatus: async () => ({
@@ -96,7 +110,13 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     data: { trading_enabled: tradingOn },
     defaults: { trading_enabled: false },
   }),
-  listBots: async () => ({ bots: [], builtin: { id: null, name: 'Ava' }, toolkits: [] }),
+  listBots: async () => ({ bots: [], builtin, toolkits: [] }),
+  updateBot: async (ref: BotRef, values: BotValues) => {
+    saved.push([ref, values])
+    builtin = { ...builtin, ...values }
+    return builtin
+  },
+  listRoutines: async () => [],
   listConversations: async (params: Record<string, unknown>) => {
     listed.push(params)
     return recentChats
@@ -234,6 +254,8 @@ beforeEach(() => {
   openHeld = null
   answerHeld = null
   aborted.length = 0
+  builtin = builtinBot({ name: 'Ava' })
+  saved.length = 0
   followUps.length = 0
   localStorage.clear()
   sessionStorage.clear()
@@ -738,6 +760,77 @@ describe('AgentPanel model choice', () => {
   })
 })
 
+describe('AgentPanel draws and edits the built-in bot', () => {
+  it('draws the green hexagon and the name on a new install', async () => {
+    builtin = builtinBot()
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+
+    const header = await screen.findByRole('button', { name: 'OpenAlgo' })
+    expect(header.querySelector('svg')).toHaveAttribute('data-mascot-shape', 'hexagon')
+    expect(screen.getByText('Ask OpenAlgo about this chart')).toBeInTheDocument()
+  })
+
+  it('draws the look and name the trader gave it', async () => {
+    builtin = builtinBot({ name: 'Desk', color: 'purple', shape: 'star' })
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+
+    const header = await screen.findByRole('button', { name: 'Desk' })
+    expect(header.querySelector('svg')).toHaveAttribute('data-mascot-shape', 'star')
+    expect(screen.getByText('Ask Desk about this chart')).toBeInTheDocument()
+  })
+
+  it('opens its panel over the column, and a change there is saved to it', async () => {
+    const user = userEvent.setup()
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+
+    await user.click(await screen.findByRole('button', { name: 'Ava' }))
+    const panel = await screen.findByRole('complementary', { name: 'Ava' })
+    await user.click(within(panel).getByRole('switch', { name: 'Trade on paper' }))
+    await user.click(within(panel).getByRole('button', { name: 'Settings' }))
+
+    await waitFor(() => expect(saved).toEqual([['builtin', { paper: true }]]))
+    expect(within(panel).queryByRole('button', { name: /^Delete/ })).toBeNull()
+  })
+
+  it("runs on the built-in bot's own model until another is picked here", async () => {
+    models = [model(1, 'gpt-4.1', { is_default: true }), model(2, 'gpt-5.1')]
+    builtin = builtinBot({ name: 'Ava', model_id: 2 })
+    const user = userEvent.setup()
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+
+    const picker = await screen.findByRole('button', { name: /gpt-5\.1/ })
+    await user.type(box(), 'read this chart{Enter}')
+    await waitFor(() => expect(streams).toHaveLength(1))
+    expect(streams[0].body.model_id).toBe(2)
+
+    await user.click(picker)
+    expect(screen.getByRole('menuitemradio', { name: /Use Ava's model/ })).toBeChecked()
+    await user.click(screen.getByRole('menuitemradio', { name: /gpt-4\.1/ }))
+    await user.type(box(), 'and now{Enter}')
+    await waitFor(() => expect(streams).toHaveLength(2))
+    expect(streams[1].body.model_id).toBe(1)
+  })
+
+  it("runs on the built-in bot's engine, as a chat on the Agent page does", async () => {
+    models = [
+      model(1, 'gpt-4.1', { is_default: true }),
+      model(5, 'claude_code/default', {
+        provider_kind: 'engine',
+        display_name: 'Claude Code: its default model',
+      }),
+    ]
+    engines = [claudeSnapshot({ enabled: true })]
+    builtin = builtinBot({ name: 'Ava', model_id: 5 })
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+
+    await screen.findByRole('button', { name: /Claude Code/ })
+    await userEvent.type(box(), 'read this chart{Enter}')
+    await waitFor(() => expect(streams).toHaveLength(1))
+    expect(streams[0].body.model_id).toBe(5)
+    expect(streams[0].body.surface).toBe('chart')
+  })
+})
+
 function row(id: number, role: ChatMessage['role'], content: string, notices: unknown[] = []) {
   return {
     id,
@@ -934,6 +1027,7 @@ describe("AgentPanel and the Inbox's items", () => {
 
 describe('AgentPanel while the bot works', () => {
   it('sends a message typed mid-answer into the running turn, on the chart surface', async () => {
+    builtin = builtinBot({ name: 'Ava', color: 'purple' })
     sessionStorage.setItem('oa-trading-agent-chat', '7')
     let answered = () => {}
     answerHeld = new Promise<void>((resolve) => {
@@ -948,7 +1042,7 @@ describe('AgentPanel while the bot works', () => {
     await waitFor(() => expect(streams).toHaveLength(1))
 
     const stop = await screen.findByRole('button', { name: 'Stop the running turn' })
-    expect(stop).toHaveStyle({ backgroundColor: mascotFill(BUILTIN_COLOR) })
+    expect(stop).toHaveStyle({ backgroundColor: mascotFill('purple') })
     shown = context({ symbol: 'INFY' })
     await userEvent.type(box(), 'and mark the gap{Enter}')
 
