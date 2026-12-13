@@ -138,7 +138,26 @@ CRUDEOIL = Market(
     call_units=(12000, 30100, 39100, 37100, 24000),
     put_units=(28000, 35000, 31000, 9500, 6000),
 )
-MARKETS = pytest.mark.parametrize("market", [NIFTY, SENSEX, CRUDEOIL], ids=lambda m: m.exchange)
+# A GOLDM lot is 100 g and its price is quoted per 10 g, so a lot holds 10 of
+# the units its gamma is per, not the 100 of its lot size.
+GOLDM = Market(
+    name="GOLDM",
+    exchange="MCX",
+    expiry="30DEC26",
+    now=datetime(2026, 12, 23, 23, 30, tzinfo=IST),
+    underlying_ltp=130000.0,
+    forward=130200.0,
+    volatility=0.15,
+    lot_size=100,
+    strikes=(129000, 129500, 130000, 130500, 131000),
+    call_oi=(120, 301, 391, 371, 240),
+    put_oi=(280, 350, 310, 95, 60),
+    call_units=(1200, 3010, 3910, 3710, 2400),
+    put_units=(2800, 3500, 3100, 950, 600),
+)
+MARKETS = pytest.mark.parametrize(
+    "market", [NIFTY, SENSEX, CRUDEOIL, GOLDM], ids=lambda m: f"{m.exchange}-{m.name}"
+)
 
 
 def _clock_at(moment: datetime) -> type[datetime]:
@@ -237,6 +256,7 @@ def test_the_open_interest_and_lot_size_reported_are_the_brokers_own(
     assert response["total_ce_oi"] == sum(market.call_oi)
     assert response["total_pe_oi"] == sum(market.put_oi)
     assert response["lot_size"] == market.lot_size
+    assert response["oi_unit"] == ("lots" if market.exchange == "MCX" else "units")
 
 
 def test_an_index_asked_for_by_its_cash_exchange_is_counted_as_its_option_exchange(
@@ -370,15 +390,21 @@ def test_a_chain_that_names_no_atm_strike_is_priced_off_the_underlying(
 
 
 @pytest.mark.parametrize(
-    ("oi", "exchange", "lot_size", "units"),
+    ("oi", "exchange", "underlying", "lot_size", "units"),
     [
-        (9376575, "NFO", 75, 9376575),
-        (576220, "BFO", 20, 576220),
-        (391, "MCX", 10, 3910),
-        (391, "MCX", 100, 39100),
-        (0, "MCX", 100, 0),
-        (150000, "nfo", 75, 150000),
+        (9376575, "NFO", "NIFTY", 75, 9376575),
+        (576220, "BFO", "SENSEX", 20, 576220),
+        (391, "MCX", "GOLDM", 100, 3910),
+        (391, "MCX", "CRUDEOIL", 100, 39100),
+        (0, "MCX", "CRUDEOIL", 100, 0),
+        (150000, "nfo", "NIFTY", 75, 150000),
+        (391, "CDS", "USDINR", 1000, 391000),
+        (391, "BCD", "USDINR", 1000, 391000),
+        (391, "NCDEX", "GUARSEED", 5, 1955),
+        (391, "CRYPTO", "BTC", 1, 391),
     ],
 )
-def test_open_interest_in_units(oi: int, exchange: str, lot_size: int, units: int) -> None:
-    assert oi_units(oi, exchange, lot_size) == units
+def test_open_interest_in_units(
+    oi: int, exchange: str, underlying: str, lot_size: int, units: int
+) -> None:
+    assert oi_units(oi, exchange, lot_size, underlying=underlying, expiry=None) == units

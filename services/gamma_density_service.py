@@ -4,7 +4,8 @@ Gamma Density Service
 Computes the "Gamma Density" view (inspired by Vtrender's Gamma Density chart):
 
   * Density (Γ×OI)   - per-strike dealer gamma exposure = option gamma × open
-                       interest, summed across CE and PE legs. The orange curve.
+                       interest in the units the price is quoted in, summed
+                       across CE and PE legs. The orange curve.
   * Convexity Zone   - a Gaussian centred on spot whose width is the 1σ expected
                        move (from ATM IV). The green bell. Marks where price is
                        statistically expected to gravitate / accelerate.
@@ -27,6 +28,7 @@ import math
 from datetime import date, datetime
 from typing import Any
 
+from services.oi_units import units_per_oi
 from services.option_chain_service import get_option_chain
 from services.option_greeks_service import (
     DEFAULT_INTEREST_RATES,
@@ -204,6 +206,22 @@ def calculate_gamma_density(
             api_key,
         )
         F = forward or spot_price
+        lot_size = next(
+            (
+                leg["lotsize"]
+                for item in full_chain
+                for leg in (item.get("ce"), item.get("pe"))
+                if leg and leg.get("lotsize")
+            ),
+            1,
+        )
+        per_contract = units_per_oi(
+            exchange,
+            lot_size,
+            underlying=base_for_forward,
+            expiry=expiry_dt.date(),
+            if_unit_unknown=1,
+        )
 
         # 3. Pass one: per-strike IV (CE / PE) + ATM IV
         strikes: list[dict[str, Any]] = []
@@ -270,8 +288,8 @@ def calculate_gamma_density(
             ce_g_intra = _safe_gamma(black76, "c", F, K, t_intraday, r, ce_sigma)
             pe_g_intra = _safe_gamma(black76, "p", F, K, t_intraday, r, pe_sigma)
 
-            density_expiry = ce_g_exp * s["ce_oi"] + pe_g_exp * s["pe_oi"]
-            density_intraday = ce_g_intra * s["ce_oi"] + pe_g_intra * s["pe_oi"]
+            density_expiry = (ce_g_exp * s["ce_oi"] + pe_g_exp * s["pe_oi"]) * per_contract
+            density_intraday = (ce_g_intra * s["ce_oi"] + pe_g_intra * s["pe_oi"]) * per_contract
 
             if density_expiry > max_expiry:
                 max_expiry = density_expiry
