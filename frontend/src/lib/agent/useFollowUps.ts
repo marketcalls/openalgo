@@ -14,6 +14,7 @@ import {
   type FollowUp,
   type FollowUpDefault,
   parseFollowUpDefault,
+  serverStartedTurn,
   waitsOnTrader,
 } from './followUp'
 import type { AgentMessage } from './useAgentStream'
@@ -88,7 +89,7 @@ export function useFollowUps({
   const waitsOnCard = waitsOnTrader(messages)
   return {
     queue,
-    steers: running && !waitsOnCard,
+    steers: running && !waitsOnCard && !serverStartedTurn(messages),
     waitsOnCard,
     followUpDefault: parseFollowUpDefault(followUpDefault),
     onFollowUp: conversationId === null ? undefined : onFollowUp,
