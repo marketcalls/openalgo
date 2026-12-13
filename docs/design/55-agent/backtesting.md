@@ -110,8 +110,9 @@ Allowed, and nothing else:
   files, runs, reports or goes live (`data`, `read_ticks`, `live`, `run`,
   `backtest`, `report`, `calendar_data`, `from_arrays`, `from_signals`,
   `optimize` and the rest).
-- On `ta.`: its public callables, read from the installed library; never a
-  module or a class.
+- On `ta.`: its public functions that OpenAlgo defines (`openalgo.indicators`),
+  read from the installed library; never a module, a class, or a function
+  another library lends it.
 - Builtins: a fixed list of safe ones (`abs`, `min`, `max`, `len`, `range`,
   `round`, `sum`, `sorted`, `isinstance`, the plain containers and a few
   exceptions). Never `open`, `exec`, `eval`, `compile`, `__import__`,
