@@ -46,6 +46,51 @@ fix, live in [docs/releases](releases/).
   no IV with its intrinsic Greeks. The option chain API and the Greeks API
   solve from the last traded price, not the mid.
 
+### MCX: open interest is counted in lots, at each contract's own price units
+
+- **What was wrong.** NSE and BSE publish option open interest in units and
+  MCX publishes it in lots (the MCX bhavcopy column is "OI (Lots)"), and
+  brokers pass the figure on as it comes. The options tools read every
+  figure as units:
+  - The OI charts and top strikes of the OI Tracker, OI Range and GEX
+    Dashboard divided MCX open interest by the lot size, so 391 GOLDM lots,
+    whose lot size is 100 (grams), read 4.
+  - Strike Profile GEX and DEX, Gamma Density and the Max Pain totals valued
+    each MCX lot as one unit of the price: CRUDEOIL figures read 100 times too
+    small, GOLDM 10 times, GOLD 100 times and ZINC 5,000 times. This is why
+    Strike Profile read a Net GEX of 0.0 Cr on CRUDEOIL, CRUDEOILM,
+    NATGASMINI and NATURALGAS (#2561).
+  - The GEX Dashboard multiplied MCX lots by the lot size. That is right where
+    a contract is quoted in the unit it trades in (CRUDEOIL, SILVER,
+    NATURALGAS) and wrong where it is not: GOLDM read 10 times too large, GOLD
+    100 times and ZINC 1,000 times too small.
+- **Now** an MCX lot counts the units its price is quoted in, from the
+  exchange's contract specification: a GOLDM lot is 100 g quoted per 10 g, so
+  10; GOLD is 1 kg per 10 g, 100; ZINC is 5 MT per kg, 5,000; CRUDEOIL is 100
+  barrels per barrel, 100. Strike Profile, Gamma Density, Max Pain and GEX
+  use it, and the OI charts show MCX open interest in the lots it is published
+  in. NFO and BFO are unchanged.
+- **CDS, BCD, NCDEX and CRYPTO are unchanged in every tool.** What their open
+  interest counts has not been established, so each tool reads it as it did:
+  the OI Tracker, OI Range and GEX Dashboard charts divide it by the lot size,
+  Strike Profile, Gamma Density and the Max Pain totals use the figure as
+  published, and GEX multiplies it by the lot size. Those readings disagree
+  with one another, and stay as they are until the unit is known.
+- **One table.** The specification is `utils/mcx_contracts.py`, an exchange
+  fact rather than a broker one. The Zerodha and Rupeezy adapters, which each
+  kept a copy for valuing trades, now read it. An MCX product missing from it
+  is counted by its lot size, as the GEX Dashboard did, and the server log
+  names the product. So is MCXBULLDEX, whose contract size changed in
+  November 2026, in a chain that gives no expiry to say which size applies;
+  the log says that.
+- **API:** the OI Tracker and GEX replies carry `oi_unit`, what their open
+  interest figures count: `units` on NFO and BFO, `lots` on MCX, and `null`
+  on CDS, BCD, NCDEX and CRYPTO. The figures themselves are unchanged.
+- **Not changed:** the open interest, PCR and max pain strike the pages show.
+- **Not checked:** what CDS, BCD, NCDEX and CRYPTO open interest counts, and
+  whether every broker passes MCX open interest in lots: none of the 39
+  adapters converts it, and only Zerodha's figure has been seen.
+
 ### Option Greeks: the last hour before expiry, and what a leg is after its cut-off
 
 - **IV and Greeks no longer read low near the cut-off.** On an expiry day the
@@ -1553,9 +1598,9 @@ changes in the app.
   exposure chart, read the lot size too large (65 times on NIFTY today). They
   now read gamma times the open interest, so each figure is smaller by the
   lot size.
-- **MCX is counted as before.** MCX open interest arrives in lots (a GOLDM
-  chain reads 391 with a lot of 10), so the lot size times the figure is its
-  open interest in units, which is what the page already used.
+- **MCX open interest arrives in lots** (a GOLDM chain reads 391), and each
+  lot counts the units its price is quoted in (see "MCX: open interest is
+  counted in lots" above).
 - **Gamma is solved off the expiry's forward.** Each strike's IV and gamma
   were solved with the underlying price as the Black-76 forward. An index
   future trades above spot, so calls read too high a volatility, puts too low,
