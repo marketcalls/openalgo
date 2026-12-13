@@ -54,10 +54,11 @@ Historical Greeks charts for ATM options.
 
 Open Interest analysis built for intraday decision-making.
 
-- Side-by-side **CE/PE OI bars** across strikes, in lots: MCX open interest as the exchange publishes it, in lots, and NFO and BFO open interest, published in units, divided by the lot size
+- Side-by-side **CE/PE OI bars** across strikes
 - **PCR (Put-Call Ratio)** overlay
 - **ATM strike marker** that follows spot in real time
 - Identify OI walls and shifts in positioning
+- The OI bars are in lots: MCX open interest as the exchange publishes it, in lots, and NFO and BFO open interest, published in units, divided by the lot size
 
 ### 6. Max Pain (`/maxpain`)
 

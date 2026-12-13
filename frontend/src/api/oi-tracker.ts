@@ -14,13 +14,13 @@ export interface OIDataResponse {
   spot_price?: number
   futures_price?: number | null
   lot_size?: number
-  oi_unit?: OpenInterestUnit
   pcr_oi?: number
   pcr_volume?: number
   total_ce_oi?: number
   total_pe_oi?: number
   atm_strike?: number
   expiry_date?: string
+  oi_unit?: OpenInterestUnit
   chain?: OIChainItem[]
 }
 
