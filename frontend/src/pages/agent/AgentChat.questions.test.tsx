@@ -3,7 +3,7 @@ import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentQuestionSet } from '@/lib/agent/questions'
 import { type AgentMessage, createAgentMessage } from '@/lib/agent/useAgentStream'
-import { render, screen, userEvent } from '@/test/test-utils'
+import { render, screen, userEvent, waitFor } from '@/test/test-utils'
 import AgentChat from './AgentChat'
 
 const send = vi.fn()
@@ -71,19 +71,28 @@ describe('AgentChat questions', () => {
     expect(send).toHaveBeenCalledWith('Q: Which expiry?\nA: Weekly', expect.anything())
   })
 
-  it('keeps the answer for after a reply still running', async () => {
+  it('keeps the answer until the reply that asked has ended, then sends it', async () => {
     stream.messages = [createAgentMessage('user', 'Build me a straddle'), asked('stored-2')]
     stream.running = true
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const page = () => (
+      <QueryClientProvider client={client}>
+        <AgentChat />
+      </QueryClientProvider>
+    )
     const user = userEvent.setup()
-    wrap(<AgentChat />)
+    const view = render(page())
 
     await user.click(await screen.findByRole('button', { name: 'Weekly' }))
 
     expect(send).not.toHaveBeenCalled()
-    expect(queueMessage).toHaveBeenCalledWith(
-      66,
-      expect.objectContaining({ message: 'Q: Which expiry?\nA: Weekly' })
+    expect(queueMessage).not.toHaveBeenCalled()
+    stream.running = false
+    view.rerender(page())
+    await waitFor(() =>
+      expect(send).toHaveBeenCalledWith('Q: Which expiry?\nA: Weekly', expect.anything())
     )
+    expect(queueMessage).not.toHaveBeenCalled()
   })
 
   it('offers no buttons on a card something was said after', async () => {

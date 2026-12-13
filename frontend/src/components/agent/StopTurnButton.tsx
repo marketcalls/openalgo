@@ -3,8 +3,8 @@ import { Button } from '@/components/ui/button'
 import { mascotFill, readableOn } from '@/lib/agent/mascot/palette'
 
 interface StopTurnButtonProps {
-  /** The working bot's colour, as its mascot wears it. */
-  color: string
+  /** The working bot's colour, as its mascot wears it; null wears the mascot's fallback. */
+  color: string | null
   onStop: () => void
 }
 

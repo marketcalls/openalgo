@@ -133,8 +133,8 @@ export interface ComposerProps {
   followUpDefault?: FollowUpDefault
   /** The bot answering, as the composer names it while it works. */
   botName?: string
-  /** That bot's colour, which Stop wears while it works. */
-  botColor?: string
+  /** That bot's colour as its mascot wears it, which Stop wears while it works. */
+  botColor?: string | null
   /**
    * Runs a bare `/compact` or `/context` instead of sending it. Without it
    * they are sent as typed.
@@ -185,8 +185,8 @@ export function Composer({
   onFollowUp,
   steers = false,
   followUpDefault = DEFAULT_FOLLOW_UP,
-  botName = '',
-  botColor = BUILTIN_COLOR,
+  botName,
+  botColor,
   onCommand,
   running,
   controls,
@@ -452,7 +452,6 @@ export function Composer({
   }, [addFiles, onCaptureChart])
 
   const enterDoes = followUpFor(false)
-  const runningPlaceholder = enterDoes ? followUpPlaceholder(botName, enterDoes) : null
 
   return (
     <div className={cn('space-y-1.5', className)}>
@@ -501,7 +500,7 @@ export function Composer({
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
           disabled={disabled}
-          placeholder={runningPlaceholder ?? placeholder}
+          placeholder={composerPlaceholder(placeholder, botName, enterDoes)}
           aria-label="Message the agent"
           className="max-h-[200px] min-h-[24px] flex-1 resize-none bg-transparent px-1.5 py-1 text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
         />
@@ -565,24 +564,16 @@ export function Composer({
             </DropdownMenu>
             {controls}
           </div>
-          {running && onFollowUp ? (
-            <FollowUpSend
-              choices={followUpChoices(followUpDefault, steers)}
-              botName={botName}
-              botColor={botColor}
-              canSend={!disabled && hasText}
-              onSend={submit}
-              onStop={onStop}
-            />
-          ) : (
-            <SendControls
-              running={running}
-              botColor={botColor}
-              canSend={!disabled && hasText}
-              onSubmit={() => submit()}
-              onStop={onStop}
-            />
-          )}
+          <ComposerSend
+            running={running}
+            followingUp={Boolean(onFollowUp)}
+            choices={followUpChoices(followUpDefault, steers)}
+            botName={botName}
+            botColor={botColor}
+            canSend={!disabled && hasText}
+            onSend={submit}
+            onStop={onStop}
+          />
         </div>
       </div>
 
@@ -635,9 +626,64 @@ function idleHint(hasFiles: boolean, hasText: boolean): string {
     : 'Enter to send, Shift and Enter for a new line.'
 }
 
+/** While the bot works, what the box says Enter does with a message. */
+function composerPlaceholder(
+  idle: string,
+  botName: string | undefined,
+  enterDoes: FollowUp | null
+): string {
+  return enterDoes ? followUpPlaceholder(botName ?? '', enterDoes) : idle
+}
+
+interface ComposerSendProps {
+  running: boolean
+  /** The surface takes a message while the bot works. */
+  followingUp: boolean
+  choices: readonly FollowUp[]
+  botName?: string
+  botColor?: string | null
+  canSend: boolean
+  onSend: (choice?: FollowUp | null) => void
+  onStop: () => void
+}
+
+/** The send menu and Stop while the bot works and the surface takes a message then; else Send or Stop. */
+function ComposerSend({
+  running,
+  followingUp,
+  choices,
+  botName = '',
+  botColor = BUILTIN_COLOR,
+  canSend,
+  onSend,
+  onStop,
+}: ComposerSendProps) {
+  if (running && followingUp) {
+    return (
+      <FollowUpSend
+        choices={choices}
+        botName={botName}
+        botColor={botColor}
+        canSend={canSend}
+        onSend={onSend}
+        onStop={onStop}
+      />
+    )
+  }
+  return (
+    <SendControls
+      running={running}
+      botColor={botColor}
+      canSend={canSend}
+      onSubmit={() => onSend()}
+      onStop={onStop}
+    />
+  )
+}
+
 interface SendControlsProps {
   running: boolean
-  botColor: string
+  botColor: string | null
   canSend: boolean
   onSubmit: () => void
   onStop: () => void

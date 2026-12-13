@@ -51,6 +51,7 @@ const NEXT_TURN_READS = 40
 const NEXT_TURN_READ_MS = 500
 
 const NOTHING_WAITING: QueuedMessage[] = []
+const NOTHING_IN_FLIGHT: Promise<unknown> = Promise.resolve()
 
 export const NOT_TAKEN_NOW = 'This answer cannot take a message now. It sends when the answer ends.'
 
@@ -191,19 +192,18 @@ export function useChatQueue({
 
   // In the order typed: the second of two quick messages must not reach the
   // running turn before the first.
-  const sending = useRef<Promise<unknown>>(Promise.resolve())
+  const sending = useRef<Promise<unknown>>(NOTHING_IN_FLIGHT)
   const inOrder = useCallback(function inOrder<T>(call: () => Promise<T>): Promise<T> {
     const next = sending.current.then(call, call)
     sending.current = next.catch(() => undefined)
     return next
   }, [])
 
-  const settled = useCallback(
-    (id: number, queue: QueuedMessage[], started: boolean) => {
-      queryClient.setQueryData(agentQueryKeys.queue(id), queue)
+  const followIfStarted = useCallback(
+    (id: number, started: boolean) => {
       if (started) void followNext(id, newestShownQuestion(latest.current.messages))
     },
-    [followNext, queryClient]
+    [followNext]
   )
 
   const { mutate: send } = useMutation({
@@ -211,7 +211,8 @@ export function useChatQueue({
       inOrder(() => sendFollowUp(id, payload)),
     onSuccess: (result: FollowUpResult, { id }) => {
       setError(null)
-      settled(id, result.queue, result.started)
+      queryClient.setQueryData(agentQueryKeys.queue(id), result.queue)
+      followIfStarted(id, result.started)
     },
     onError: (cause, { id, payload }) => {
       setError(agentErrorMessage(cause, 'Could not send that message'))
@@ -234,7 +235,8 @@ export function useChatQueue({
     }) =>
       inOrder(() => (restart ? restartWithWaiting(id, item, all) : steerWaiting(id, item, all))),
     onSuccess: (result: WaitingResult, { id, restart }) => {
-      settled(id, result.data, result.started)
+      queryClient.setQueryData(agentQueryKeys.queue(id), result.data)
+      followIfStarted(id, result.started)
       const refused = !restart && !result.steered && !result.started && result.held === null
       setError(refused ? NOT_TAKEN_NOW : null)
     },
