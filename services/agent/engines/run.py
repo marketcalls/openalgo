@@ -462,6 +462,14 @@ def steers_images(run_id: str) -> bool:
     return run is not None and run.steers_images
 
 
+def answering_on(run_id: str) -> str | None:
+    """The engine kind of the turn ``run_id`` while it still answers; None once it is
+    finishing, and for no engine turn."""
+    with _lock:
+        run = _runs.get(run_id)
+    return run.spec.kind if run is not None and not run.finishing else None
+
+
 def is_engine_run(run_id: str) -> bool:
     """Whether ``run_id`` is an engine turn still running or being reaped."""
     with _lock:

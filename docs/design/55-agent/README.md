@@ -1155,6 +1155,11 @@ turn can take (`services/agent/follow_ups.py`, one decision for every route):
   for a chat whose turn runs answers 202 with `follow_up`
   (`{conversation_id, action, held, started}`) and the queue, never a second
   turn beside the first; it uses `follow_up` from the body, else the default.
+  A send that names a model of another kind than the running answer's (an
+  engine beside an API-model answer, or another engine), or names the engine
+  of an answer that has ended and is being stored, is not joined to it: it
+  goes the way a new turn does, refused by the chat's pin or its running
+  answer, or for the stored answer, run once it is stored.
   `POST /conversations/<id>/queue` without `follow_up` queues, as before.
 - **Sent together when they are close.** When an answer ends, the oldest
   waiting message and the ones after it with the same switches, each within

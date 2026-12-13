@@ -6886,7 +6886,7 @@ def _chat_stream_body(ticket: stream_registry.StreamTicket):
     if error:
         return error
     busy = _busy_conversation(username, body.get("conversation_id"))
-    if busy is not None:
+    if busy is not None and _joins_running_turn(busy, username, body.get("model_id")):
         return _admit_busy_send(busy, username, body)
     return _start_chat_turn(ticket, username, api_key, body)
 
@@ -6900,6 +6900,23 @@ def _busy_conversation(username: str, raw_id: Any) -> int | None:
     except (TypeError, ValueError):
         return None
     return conversation_id if live_turns.busy(conversation_id, username) else None
+
+
+def _joins_running_turn(conversation_id: int, username: str, model_id: Any) -> bool:
+    """Whether a send into a chat whose turn runs may join that turn.
+
+    One that names a model joins only an answer still running on the same
+    engine, or an API-model answer when it names an API model. Any other goes
+    the way a new turn does: refused, or for an engine answer that has ended and
+    is being stored, waiting for it.
+    """
+    if model_id in (None, ""):
+        return True
+    turn = live_turns.running(conversation_id, username)
+    running_on = engine_run.answering_on(turn.run_id or "") if turn is not None else None
+    row = engine_chat.engine_row(model_id)
+    named = engine_chat.parse_model_name(str(row.model_name or "")) if row is not None else None
+    return (named.engine_kind if named is not None else None) == running_on
 
 
 def _admit_busy_send(conversation_id: int, username: str, body: dict) -> Response:
