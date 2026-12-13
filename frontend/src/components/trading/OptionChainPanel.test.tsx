@@ -220,6 +220,25 @@ describe('OptionChainPanel', () => {
     expect(screen.getAllByText('-').length).toBeGreaterThan(0)
   })
 
+  it('reads a put-call ratio of 0 when calls have open interest and puts none', async () => {
+    const [, callsOnly] = chain().chain
+    useOptionChainLive.mockReturnValue(live({ data: chain({ chain: [callsOnly] }) }))
+    renderPanel()
+    // A dash here would hide a real ratio: a book of calls with not one put.
+    await waitFor(() =>
+      expect(screen.getByTitle('Across 1 strikes on screen').textContent).toBe('PCR(1)0.00')
+    )
+  })
+
+  it('reads a dash for the put-call ratio when no call has open interest', async () => {
+    const [both] = chain().chain
+    useOptionChainLive.mockReturnValue(live({ data: chain({ chain: [{ ...both, ce: null }] }) }))
+    renderPanel()
+    await waitFor(() =>
+      expect(screen.getByTitle('Across 1 strikes on screen').textContent).toBe('PCR(1)-')
+    )
+  })
+
   it('re-requests the chain when the contract changes', async () => {
     // Dropping a response from a contract the user has already left is the
     // hook's job now, and is covered in hooks/useOptionChainPolling.test.tsx

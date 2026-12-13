@@ -180,7 +180,7 @@ def get_gex_data(
         total_ce_gex = sum(item["ce_gex"] for item in gex_chain)
         total_pe_gex = sum(item["pe_gex"] for item in gex_chain)
         total_net_gex = sum(item["net_gex"] for item in gex_chain)
-        pcr_oi = round(total_pe_oi / total_ce_oi, 2) if total_ce_oi > 0 else 0
+        pcr_oi = round(total_pe_oi / total_ce_oi, 2) if total_ce_oi > 0 else None
 
         return (
             True,

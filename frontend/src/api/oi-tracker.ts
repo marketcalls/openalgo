@@ -14,8 +14,10 @@ export interface OIDataResponse {
   spot_price?: number
   futures_price?: number | null
   lot_size?: number
-  pcr_oi?: number
-  pcr_volume?: number
+  /** Put OI over call OI; null when there is no call OI to divide by */
+  pcr_oi?: number | null
+  /** Put volume over call volume; null when there is no call volume */
+  pcr_volume?: number | null
   total_ce_oi?: number
   total_pe_oi?: number
   atm_strike?: number
@@ -41,8 +43,10 @@ export interface MaxPainResponse {
   atm_strike?: number
   max_pain_strike?: number
   lot_size?: number
-  pcr_oi?: number
-  pcr_volume?: number
+  /** Put OI over call OI; null when there is no call OI to divide by */
+  pcr_oi?: number | null
+  /** Put volume over call volume; null when there is no call volume */
+  pcr_volume?: number | null
   expiry_date?: string
   pain_data?: PainDataItem[]
 }

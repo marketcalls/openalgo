@@ -26,11 +26,13 @@ import { Switch } from '@/components/ui/switch'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import { openInterestInLots } from '@/lib/openInterestLots'
 import Plot from '@/lib/Plot2D'
+import { putCallRatio } from '@/lib/putCallRatio'
 import { serverSentence } from '@/lib/serverSentence'
 import {
   compactIndian,
   formatDateTimeIst,
   formatIndian,
+  formatRatio,
   formatStrike,
   PLOTLY_INDIAN_LOCALE,
 } from '@/lib/trading/format'
@@ -314,7 +316,7 @@ export default function OIRange() {
       ce += c.ce_oi || 0
       pe += c.pe_oi || 0
     }
-    return { totalCe: ce, totalPe: pe, pcr: ce > 0 ? pe / ce : 0 }
+    return { totalCe: ce, totalPe: pe, pcr: putCallRatio(pe, ce) }
   }, [visibleChain])
 
   // Theme colors for Plotly
@@ -722,7 +724,7 @@ export default function OIRange() {
             Strikes in range: {visibleChain.length}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            PCR (range): {rangeStats.pcr.toFixed(2)}
+            PCR (range): {formatRatio(rangeStats.pcr)}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1">
             Total CE OI: {compactIndian(rangeStats.totalCe)}

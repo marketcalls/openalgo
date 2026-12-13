@@ -28,6 +28,7 @@ import { serverSentence } from '@/lib/serverSentence'
 import {
   compactIndian,
   formatIndian,
+  formatRatio,
   formatStrike,
   PLOTLY_INDIAN_LOCALE,
 } from '@/lib/trading/format'
@@ -439,10 +440,10 @@ export default function OITracker() {
             Lot Size: {formatIndian(oiData.lot_size, 0)}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            PCR (OI): {oiData.pcr_oi?.toFixed(2)}
+            PCR (OI): {formatRatio(oiData.pcr_oi)}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            PCR (Vol): {oiData.pcr_volume?.toFixed(2)}
+            PCR (Vol): {formatRatio(oiData.pcr_volume)}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1">
             ATM: {formatStrike(oiData.atm_strike)}

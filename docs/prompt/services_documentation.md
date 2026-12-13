@@ -743,14 +743,14 @@ Workflow validation belongs before activation/execution; use [Flow import contra
 | `gamma_density_service.py` | Gamma-density calculation. |
 | `gex_service.py` | Gamma-exposure data. |
 | `iv_chart_service.py` | Historical IV chart data. |
-| `iv_smile_service.py` | IV smile data. |
+| `iv_smile_service.py` | IV smile data, solved off the expiry's checked forward; the response carries `forward_price` and `forward_source`. |
 | `multi_strike_oi_service.py` | Multi-strike open-interest series. |
 | `oi_profile_service.py` | Open-interest profile. |
 | `oi_tracker_service.py` | OI tracking and max-pain calculation. |
 | `oi_units.py` | Open interest in the units the price is quoted in: NFO and BFO as published, MCX lots times each contract's price units from `utils/mcx_contracts.py`. |
 | `straddle_chart_service.py` | Straddle chart series. |
 | `strategy_chart_service.py` | Multi-leg strategy chart series. |
-| `vol_surface_service.py` | Multi-expiry volatility surface. |
+| `vol_surface_service.py` | Multi-expiry volatility surface, each expiry solved off its own checked forward; each row of `expiries` carries `forward_price` and `forward_source`. |
 
 These services are primarily called by authenticated application blueprints,
 not by the `/api/v1` namespace.

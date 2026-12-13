@@ -152,6 +152,14 @@ export function formatPercent(value: number | null | undefined, decimals: number
   return body ? `${body}%` : ''
 }
 
+/**
+ * A ratio to two decimals, or a dash where it has no value: a put-call ratio
+ * with no call open interest to divide by is null, and 0 would read as no puts.
+ */
+export function formatRatio(value: number | null | undefined): string {
+  return formatIndian(value, 2) || '-'
+}
+
 const LAKH = 1e5
 const CRORE = 1e7
 
