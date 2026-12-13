@@ -4,7 +4,7 @@ import type { OpenInterestUnit } from '@/types/option-chain'
 export function openInterestInLots(
   oi: number,
   lotSize: number | undefined,
-  unit: OpenInterestUnit | undefined
+  unit: OpenInterestUnit | null | undefined
 ): number {
   return Math.round(unit === 'lots' ? oi : oi / (lotSize || 1))
 }

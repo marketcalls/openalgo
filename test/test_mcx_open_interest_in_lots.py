@@ -24,12 +24,14 @@ import services.gamma_density_service as gamma_density
 import services.oi_tracker_service as oi_tracker
 import services.oi_units as oi_units_module
 import services.strike_profile_service as strike_profile
-from services.oi_units import oi_counts_lots, oi_units, units_per_oi
+from services.oi_units import oi_unit, oi_units, units_per_oi
 from utils import mcx_contracts
 from utils.mcx_contracts import price_units_per_lot
 
 CRORE = 1e7
 A_WEEK = 7 / 365
+# Exchanges whose open interest unit has not been established.
+UNPROVEN = pytest.mark.parametrize("exchange", ["CDS", "BCD", "NCDEX", "CRYPTO"])
 
 
 # One option leg of each contract: (root, lot size in trading units, price per
@@ -94,14 +96,29 @@ class TestOpenInterestInUnits:
     @pytest.mark.parametrize("exchange", ["NFO", "BFO", "NSE_INDEX", "BSE_INDEX", "nfo"])
     def test_nse_and_bse_open_interest_is_already_in_units(self, exchange: str) -> None:
         assert oi_units(600000, exchange, 75, underlying="NIFTY", expiry=None) == 600000
-        assert not oi_counts_lots(exchange)
+        assert oi_unit(exchange) == "units"
 
     def test_mcx_counts_lots(self) -> None:
-        assert oi_counts_lots("MCX")
+        assert oi_unit("MCX") == "lots"
+
+    @UNPROVEN
+    def test_an_exchange_whose_unit_is_not_known_is_read_as_each_reader_says(
+        self, exchange: str
+    ) -> None:
+        assert oi_unit(exchange) is None
+        per_count = units_per_oi(
+            exchange, 1000, underlying="USDINR", expiry=None, if_unit_unknown=1
+        )
+        assert per_count == 1
+        assert oi_units(391, exchange, 1000, underlying="USDINR", expiry=None) == 391000
 
     def test_a_revised_contract_counts_its_own_expirys_lot(self) -> None:
-        october = units_per_oi("MCX", 30, underlying="MCXBULLDEX", expiry=date(2026, 10, 28))
-        november = units_per_oi("MCX", 15, underlying="MCXBULLDEX", expiry=date(2026, 11, 27))
+        october = units_per_oi(
+            "MCX", 30, underlying="MCXBULLDEX", expiry=date(2026, 10, 28), if_unit_unknown=1
+        )
+        november = units_per_oi(
+            "MCX", 15, underlying="MCXBULLDEX", expiry=date(2026, 11, 27), if_unit_unknown=1
+        )
         assert (october, november) == (30, 15)
 
     def test_a_product_missing_from_the_table_counts_its_lot_size_and_says_so(
@@ -112,6 +129,17 @@ class TestOpenInterestInUnits:
             units = oi_units(391, "MCX", 7, underlying="NEWMETAL", expiry=None)
         assert units == 391 * 7
         assert any("NEWMETAL" in record.getMessage() for record in caplog.records)
+
+    def test_a_revised_contract_with_no_expiry_counts_its_lot_size_and_says_why(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        oi_units_module._warn_counted_by_lot_size.cache_clear()
+        with caplog.at_level(logging.WARNING, logger="services.oi_units"):
+            units = oi_units(391, "MCX", 15, underlying="MCXBULLDEX", expiry=None)
+        assert units == 391 * 15
+        messages = [record.getMessage() for record in caplog.records]
+        assert any("MCXBULLDEX changed its contract size" in message for message in messages)
+        assert not any("not in the MCX contract table" in message for message in messages)
 
 
 def _profile_chain(
@@ -320,3 +348,93 @@ def test_the_expiry_a_chain_names_is_read_as_its_day() -> None:
     assert oi_units_module.contract_expiry("30DEC26") == datetime(2026, 12, 30).date()
     assert oi_units_module.contract_expiry("") is None
     assert oi_units_module.contract_expiry(None) is None
+
+
+class TestExchangesWhoseUnitIsNotKnownReadAsBefore:
+    """CDS, BCD, NCDEX and CRYPTO open interest is used as published, as it always was."""
+
+    @UNPROVEN
+    def test_strike_profile_uses_the_published_count(
+        self, monkeypatch: pytest.MonkeyPatch, exchange: str
+    ) -> None:
+        gamma, spot = 0.0002, 8500.0
+        chain = _profile_chain("USDINR", 1000, spot, gamma=gamma, delta=0.5)
+        monkeypatch.setattr(strike_profile, "get_option_chain", lambda **_: (True, chain, 200))
+
+        ok, body, status = strike_profile.get_strike_profile(
+            "USDINR", exchange, ["30DEC26"], "key", None
+        )
+
+        assert (ok, status) == (True, 200), body
+        cell = body["expiries"][0]["cells"][0]
+        assert cell["ce_oi"] == 391
+        assert cell["ce_dex"] == pytest.approx(0.5 * 391 * spot / CRORE, abs=1e-4)
+        assert cell["ce_gex"] == pytest.approx(gamma * 391 * spot * spot * 0.01 / CRORE, abs=1e-4)
+
+    @UNPROVEN
+    def test_gamma_density_uses_the_published_count(
+        self, monkeypatch: pytest.MonkeyPatch, exchange: str
+    ) -> None:
+        forward, volatility = 8500.0, 0.35
+        rows = []
+        for strike in (8400.0, 8500.0, 8600.0):
+            call = _call(forward, strike, A_WEEK, volatility)
+            rows.append(
+                {
+                    "strike": strike,
+                    "ce": {"oi": 391, "ltp": call, "lotsize": 1000},
+                    "pe": {"oi": 0, "ltp": call - (forward - strike), "lotsize": 1000},
+                }
+            )
+        chain = {
+            "status": "success",
+            "underlying": "USDINR",
+            "underlying_ltp": forward,
+            "atm_strike": 8500.0,
+            "chain": rows,
+        }
+        monkeypatch.setattr(gamma_density, "get_option_chain", lambda **_: (True, chain, 200))
+        monkeypatch.setattr(gamma_density, "get_exchange_expiry_time", lambda *_, **__: (15, 30))
+        monkeypatch.setattr(gamma_density, "calculate_time_to_expiry", lambda _: (A_WEEK, 7.0))
+        monkeypatch.setattr(gamma_density, "_resolve_forward_price", lambda *_: forward)
+        monkeypatch.setattr(gamma_density, "get_underlying_exchange", lambda *_: exchange)
+
+        ok, body, status = gamma_density.calculate_gamma_density(
+            "USDINR", exchange, "30DEC26", "key", interest_rate=0
+        )
+
+        assert (ok, status) == (True, 200), body
+        for row in body["chain"]:
+            gamma = _gamma(forward, row["strike"], A_WEEK, volatility)
+            assert row["density_expiry"] == pytest.approx(gamma * 391, rel=1e-3)
+
+    @UNPROVEN
+    def test_max_pain_uses_the_published_count(
+        self, monkeypatch: pytest.MonkeyPatch, exchange: str
+    ) -> None:
+        """391 calls 100 in the money and 391 puts 100 in the money: 78,200 of pain."""
+        rows = [(8400.0, 391, 0), (8500.0, 0, 0), (8600.0, 0, 391)]
+        monkeypatch.setattr(
+            oi_tracker, "get_option_chain", lambda **_: (True, _oi_chain("USDINR", 1000, rows), 200)
+        )
+        monkeypatch.setattr(oi_tracker, "_get_nearest_futures_price", lambda **_: None)
+
+        ok, body, _ = oi_tracker.calculate_max_pain("USDINR", exchange, "30DEC26", "key")
+
+        assert ok, body
+        pain = {row["strike"]: row["total_pain"] for row in body["pain_data"]}
+        assert pain[8500.0] == 78200
+
+    @UNPROVEN
+    def test_the_oi_tracker_says_it_does_not_know_the_unit(
+        self, monkeypatch: pytest.MonkeyPatch, exchange: str
+    ) -> None:
+        chain = _oi_chain("USDINR", 1000, [(8500.0, 391, 310)])
+        monkeypatch.setattr(oi_tracker, "get_option_chain", lambda **_: (True, chain, 200))
+        monkeypatch.setattr(oi_tracker, "_get_nearest_futures_price", lambda **_: None)
+
+        ok, body, _ = oi_tracker.get_oi_data("USDINR", exchange, "30DEC26", "key")
+
+        assert ok, body
+        assert body["oi_unit"] is None
+        assert body["chain"][0]["ce_oi"] == 391

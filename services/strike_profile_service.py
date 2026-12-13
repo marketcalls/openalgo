@@ -18,8 +18,9 @@ be compared across expiries:
 
 OI is the open interest in the units the price is quoted in. NFO and BFO
 publish it in those units; MCX publishes lots, which services/oi_units.py
-converts by each contract's price units per lot. The cells carry the open
-interest as published.
+converts by each contract's price units per lot. CDS, BCD, NCDEX and CRYPTO
+figures, whose unit is not known, are used as published. The cells carry the
+open interest as published.
 
 Raw rupee values are not like for like across expiries on their own: a
 near-dated strike carries far more gamma than the same strike weeks out, so a
@@ -318,6 +319,7 @@ def get_strike_profile(
                 lot_size or 1,
                 underlying=chain_response.get("underlying", underlying),
                 expiry=contract_expiry(chain_response.get("expiry_date")),
+                if_unit_unknown=1,
             )
 
             rows: dict[float, dict[str, Any]] = {}

@@ -58,7 +58,7 @@ Open Interest analysis built for intraday decision-making.
 - **PCR (Put-Call Ratio)** overlay, shown as a dash when the expiry has no call OI to divide by
 - **ATM strike marker** that follows spot in real time
 - Identify OI walls and shifts in positioning
-- The OI bars are in lots: MCX open interest as the exchange publishes it, in lots, and NFO and BFO open interest, published in units, divided by the lot size
+- The OI bars are in lots: MCX open interest as the exchange publishes it, in lots, and NFO and BFO open interest, published in units, divided by the lot size, as is CDS, BCD, NCDEX and CRYPTO open interest, whose unit is not known
 
 ### 6. Max Pain (`/maxpain`)
 

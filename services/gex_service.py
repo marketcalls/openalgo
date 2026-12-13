@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from services.oi_tracker_service import _get_nearest_futures_price
-from services.oi_units import contract_expiry, oi_counts_lots, oi_units
+from services.oi_units import contract_expiry, oi_unit, oi_units
 from services.option_chain_service import _forward_from_chain, get_option_chain
 from services.option_greeks_service import calculate_greeks
 from utils.logging import get_logger
@@ -190,7 +190,7 @@ def get_gex_data(
                 "spot_price": spot_price,
                 "futures_price": futures_price,
                 "lot_size": lot_size or 1,
-                "oi_unit": "lots" if oi_counts_lots(options_exchange) else "units",
+                "oi_unit": oi_unit(options_exchange),
                 "atm_strike": atm_strike,
                 "expiry_date": expiry_date,
                 "pcr_oi": pcr_oi,

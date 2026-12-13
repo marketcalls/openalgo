@@ -32,19 +32,26 @@ fix, live in [docs/releases](releases/).
   barrels per barrel, 100. Strike Profile, Gamma Density, Max Pain and GEX
   use it, and the OI charts show MCX open interest in the lots it is published
   in. NFO and BFO are unchanged.
+- **CDS, BCD, NCDEX and CRYPTO are unchanged in every tool.** What their open
+  interest counts has not been established, so each tool reads it as it did:
+  the OI Tracker, OI Range and GEX Dashboard charts divide it by the lot size,
+  Strike Profile, Gamma Density and the Max Pain totals use the figure as
+  published, and GEX multiplies it by the lot size. Those readings disagree
+  with one another, and stay as they are until the unit is known.
 - **One table.** The specification is `utils/mcx_contracts.py`, an exchange
   fact rather than a broker one. The Zerodha and Rupeezy adapters, which each
   kept a copy for valuing trades, now read it. An MCX product missing from it
   is counted by its lot size, as the GEX Dashboard did, and the server log
-  names the product.
-- **API:** the OI Tracker and GEX replies carry `oi_unit`, `lots` or `units`,
-  what their open interest figures count. The figures themselves are
-  unchanged.
+  names the product. So is MCXBULLDEX, whose contract size changed in
+  November 2026, in a chain that gives no expiry to say which size applies;
+  the log says that.
+- **API:** the OI Tracker and GEX replies carry `oi_unit`, what their open
+  interest figures count: `units` on NFO and BFO, `lots` on MCX, and `null`
+  on CDS, BCD, NCDEX and CRYPTO. The figures themselves are unchanged.
 - **Not changed:** the open interest, PCR and max pain strike the pages show.
-- **Not checked:** what CRYPTO, CDS, BCD and NCDEX open interest counts (read
-  as lots of the lot size, as before), and whether every broker passes MCX
-  open interest in lots: none of the 39 adapters converts it, and only
-  Zerodha's figure has been seen.
+- **Not checked:** what CDS, BCD, NCDEX and CRYPTO open interest counts, and
+  whether every broker passes MCX open interest in lots: none of the 39
+  adapters converts it, and only Zerodha's figure has been seen.
 
 ### Option Greeks: the last hour before expiry, and what a leg is after its cut-off
 

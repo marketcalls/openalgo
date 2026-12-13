@@ -19,7 +19,7 @@ export interface GEXDataResponse {
   spot_price?: number
   futures_price?: number | null
   lot_size?: number
-  oi_unit?: OpenInterestUnit
+  oi_unit?: OpenInterestUnit | null
   atm_strike?: number
   expiry_date?: string
   /** Put OI over call OI; null when there is no call OI to divide by */

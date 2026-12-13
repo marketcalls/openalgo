@@ -13,7 +13,7 @@ from typing import Any
 
 from database.auth_db import get_auth_token_broker
 from database.token_db_enhanced import fno_search_symbols
-from services.oi_units import contract_expiry, oi_counts_lots, units_per_oi
+from services.oi_units import contract_expiry, oi_unit, units_per_oi
 from services.option_chain_service import get_option_chain
 from services.option_symbol_service import NO_SPOT_EXCHANGES, find_option_contract_futures
 from services.quotes_service import get_quotes, import_broker_module
@@ -221,7 +221,7 @@ def get_oi_data(
                 "spot_price": spot_price,
                 "futures_price": futures_price,
                 "lot_size": lot_size or 1,
-                "oi_unit": "lots" if oi_counts_lots(exchange) else "units",
+                "oi_unit": oi_unit(exchange),
                 "pcr_oi": pcr_oi,
                 "pcr_volume": pcr_volume,
                 "total_ce_oi": total_ce_oi,
@@ -284,6 +284,7 @@ def calculate_max_pain(
             lot_size,
             underlying=oi_response.get("underlying", underlying),
             expiry=contract_expiry(expiry_date),
+            if_unit_unknown=1,
         )
 
         if not chain:

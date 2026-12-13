@@ -42,7 +42,8 @@ export type ForwardSource =
 
 /**
  * What an option's open interest figure counts, as the exchange publishes it:
- * NFO and BFO publish units, MCX publishes lots.
+ * NFO and BFO publish units, MCX publishes lots. A response sends null where
+ * the unit is not known (CDS, BCD, NCDEX, CRYPTO).
  */
 export type OpenInterestUnit = 'lots' | 'units'
 

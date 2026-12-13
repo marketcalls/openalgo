@@ -14,6 +14,10 @@ describe('openInterestInLots', () => {
     expect(openInterestInLots(600000, 75, undefined)).toBe(8000)
   })
 
+  it('divides by the lot size where the unit is not known', () => {
+    expect(openInterestInLots(600000, 75, null)).toBe(8000)
+  })
+
   it('treats a missing lot size as one', () => {
     expect(openInterestInLots(1234, undefined, 'units')).toBe(1234)
   })

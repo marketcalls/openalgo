@@ -60,7 +60,15 @@ const NIFTY_CHAIN = [
   { strike: 24100, ce_oi: 450_000, pe_oi: 150_000 },
 ]
 
-const oiReply = (lotSize: number, oiUnit: 'lots' | 'units', chain: typeof GOLDM_CHAIN) => ({
+const CDS_CHAIN = [
+  { strike: 84.5, ce_oi: 301_000, pe_oi: 350_000 },
+  { strike: 85, ce_oi: 391_000, pe_oi: 310_000 },
+  { strike: 85.5, ce_oi: 371_000, pe_oi: 95_000 },
+]
+
+type Unit = 'lots' | 'units' | null
+
+const oiReply = (lotSize: number, oiUnit: Unit, chain: typeof GOLDM_CHAIN) => ({
   status: 'success',
   spot_price: chain[1].strike,
   futures_price: null,
@@ -74,7 +82,7 @@ const oiReply = (lotSize: number, oiUnit: 'lots' | 'units', chain: typeof GOLDM_
   chain,
 })
 
-const gexReply = (lotSize: number, oiUnit: 'lots' | 'units', chain: typeof GOLDM_CHAIN) => ({
+const gexReply = (lotSize: number, oiUnit: Unit, chain: typeof GOLDM_CHAIN) => ({
   ...oiReply(lotSize, oiUnit, chain),
   total_ce_gex: 3,
   total_pe_gex: 3,
@@ -123,6 +131,14 @@ describe('OI Tracker', () => {
     await screen.findByText('Lot Size: 75')
     expect(traceY('Call Options OI (lots)')).toEqual([3000, 8000, 6000])
   })
+
+  it('divides CDS open interest, whose unit is not known, by the lot size', async () => {
+    mocks.oiTracker.getOIData.mockResolvedValue(oiReply(1000, null, CDS_CHAIN))
+    const { default: OITracker } = await import('./OITracker')
+    render(<OITracker />)
+    await screen.findByText('Lot Size: 1,000')
+    expect(traceY('Call Options OI (lots)')).toEqual([301, 391, 371])
+  })
 })
 
 describe('OI Range', () => {
@@ -131,6 +147,14 @@ describe('OI Range', () => {
     const { default: OIRange } = await import('./OIRange')
     render(<OIRange />)
     await screen.findByText('Lot Size: 100')
+    expect(traceY('Call Options OI (lots)')).toEqual([301, 391, 371])
+  })
+
+  it('divides CDS open interest, whose unit is not known, by the lot size', async () => {
+    mocks.oiTracker.getOIData.mockResolvedValue(oiReply(1000, null, CDS_CHAIN))
+    const { default: OIRange } = await import('./OIRange')
+    render(<OIRange />)
+    await screen.findByText('Lot Size: 1,000')
     expect(traceY('Call Options OI (lots)')).toEqual([301, 391, 371])
   })
 })
@@ -152,5 +176,14 @@ describe('GEX Dashboard', () => {
     render(<GEXDashboard />)
     await screen.findByText('Lot Size: 75')
     expect(traceY('Call OI (lots)')).toEqual([3000, 8000, 6000])
+  })
+
+  it('divides CDS OI walls, whose unit is not known, by the lot size', async () => {
+    mocks.gex.getGEXData.mockResolvedValue(gexReply(1000, null, CDS_CHAIN))
+    const { default: GEXDashboard } = await import('./GEXDashboard')
+    render(<GEXDashboard />)
+    await screen.findByText('Lot Size: 1,000')
+    expect(traceY('Call OI (lots)')).toEqual([301, 391, 371])
+    expect(traceY('Put OI (lots)')).toEqual([350, 310, 95])
   })
 })

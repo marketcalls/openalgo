@@ -216,7 +216,11 @@ def calculate_gamma_density(
             1,
         )
         per_contract = units_per_oi(
-            exchange, lot_size, underlying=base_for_forward, expiry=expiry_dt.date()
+            exchange,
+            lot_size,
+            underlying=base_for_forward,
+            expiry=expiry_dt.date(),
+            if_unit_unknown=1,
         )
 
         # 3. Pass one: per-strike IV (CE / PE) + ATM IV
