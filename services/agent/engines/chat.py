@@ -1008,7 +1008,7 @@ def _claim(
                 now=datetime.now(builder.IST),
                 extra_lines=context_lines,
             ),
-            images=_images(files),
+            images=images_of(files),
             documents=_documents(files),
             system_prompt=system_prompt(tools=tools),
             model=model or turn.target.model,
@@ -1117,7 +1117,8 @@ def _compacted(
     return Compacted(stored)
 
 
-def _images(files: Sequence[Attachment]) -> tuple[TurnImage, ...]:
+def images_of(files: Sequence[Attachment]) -> tuple[TurnImage, ...]:
+    """The pictures among ``files``, as an engine takes them."""
     return tuple(
         TurnImage(item.mime, base64.b64encode(item.data).decode("ascii"))
         for item in files

@@ -62,6 +62,59 @@ fix, live in [docs/releases](releases/).
   one line saying the app is off for that bot and the request waits in
   OpenAlgo, with a link to it.
 
+### Agent: send messages while the bot works, on every model
+
+- **Steer the running turn.** A message sent while the bot answers now goes
+  into that answer by default and changes what it does next, on API models
+  as well as Claude Code and Codex, in the Agent chat and the /trading
+  Assistant panel. Several messages in a row are all taken in, in order. An
+  API model takes a message in between steps, never in the middle of a batch
+  of tool calls. A message the answer took in reads "sent mid-turn" under
+  its text, then and after a reload, and Stop wears the working bot's colour.
+- **Enter or Ctrl+Enter.** Enter steers and Ctrl or Cmd with Enter queues the
+  message for after the answer. Agent settings, Behaviour, "Sending while a
+  bot works" swaps them. The menu beside Send offers Steer now, Queue and
+  Stop and send, which stops the answer and the work it started and sends
+  the message instead.
+- **The queue above the box.** Waiting messages can be steered in one at a
+  time or all together, sent with Stop and send, edited or deleted. A message
+  on its way in shows as Steering until the answer takes it in. The sidebar
+  shows how many wait in each chat.
+- **Nothing answers a card for you.** A message sent while the bot waits on
+  your approval or on a question card waits until you have answered it.
+- **Files wait for the next turn** unless the answer can take them: Claude
+  Code takes pictures mid-answer, other models get them with the next turn.
+- **Nothing is lost.** Waiting messages live on the server: they survive a
+  page reload and an app restart, a message the answer never took in waits
+  again in its place, and a second tab sending into a running chat steers or
+  queues instead of starting a second answer.
+- **Telegram and WhatsApp.** A message sent while that chat's turn runs waits
+  and is answered in the app once the turn ends, instead of being refused. It
+  runs as that app's turn, so orders stay off unless the pairing allows them.
+  A reply to a report's question sent while that chat is busy is still turned
+  away with "busy", and the question stays open for the next message.
+- **Waiting messages keep their surface and their chart.** A message queued
+  from the /trading panel runs on the chart surface when its turn comes, and
+  one queued in the Agent chat on the chat surface. A panel message, queued
+  or steered in, brings the chart it was sent beside, so after a symbol
+  switch the bot reads the chart the message is about. Messages that waited
+  beside different charts run one by one, each beside its own.
+- **Only your own chat takes your words.** A message never joins a turn the
+  server started, such as a routine's run or a check-back: it waits and runs
+  as your own turn, with your approvals, so it can never ride a trading
+  routine's own order allowance. While such a run answers, the box offers to
+  send your message after it rather than to steer. A Telegram or WhatsApp message is never
+  steered into the page's answer either: Send all now leaves it waiting, to
+  be answered in its app. A spoken message sent while the chat answers is
+  refused as before, so the voice trading switch still decides.
+- **Approving an order asked for mid-answer works.** When an answer carried on
+  with a message sent while it wrote, and the bot then asked to place an
+  order, approving that card now places it. Stop also ends such an answer
+  however early it is pressed. The approval keeps how the question was
+  asked, whatever was steered in: a question asked in the Sandbox still
+  places its order in the Sandbox after the bot is switched to Live, and web
+  search stays off when the question had it off.
+
 ## [2.0.4.2] - 2026-12-13
 
 ### Agent Routines, Inbox and Live Views Release
