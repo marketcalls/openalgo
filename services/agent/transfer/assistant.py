@@ -446,8 +446,10 @@ def _bot_entries(top: Mapping[str, Any]) -> list[Mapping[str, Any]]:
         entries = [top]
     if not entries:
         raise FileRefused("The reply holds no assistant to import. Ask it again with the prompt.")
-    if len(entries) > package.MAX_BOTS:
-        raise FileRefused(f"The reply holds {len(entries)} assistants; at most 50 come in.")
+    if len(entries) > bots.MAX_BOTS:
+        raise FileRefused(
+            f"The reply holds {len(entries)} assistants; at most {bots.MAX_BOTS} come in."
+        )
     return entries
 
 

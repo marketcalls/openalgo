@@ -217,12 +217,18 @@ def _routines(raw: Any, where: str, now: datetime) -> tuple[tuple[package.Routin
     kept: list[package.Routine] = []
     left_out: list[str] = []
     for number, entry in enumerate(f.items(raw, where, agent_db.ROUTINES_PER_BOT), start=1):
-        values = routine_values(f.mapping(entry, f"{where} {number}"), f"{where} {number}")
+        fields = f.mapping(entry, f"{where} {number}")
+        values = routine_values(fields, f"{where} {number}")
         try:
             checked = routines.checked(values, creating=True, now_utc=now)
         except routines.RoutineRefusal as refusal:
             left_out.append(f'The routine "{values["name"]}" was left out: {refusal}')
             continue
+        if f.flag(fields.get("address_hidden"), f"{where} {number} address"):
+            left_out.append(
+                f'The routine "{checked["name"]}" comes off, the address of the page it watches '
+                "missing its values: give it the real address before you turn it on."
+            )
         kept.append(package.Routine(checked["name"], checked))
     return tuple(kept), left_out
 
@@ -324,7 +330,9 @@ def _bots(found: Mapping[str, bytes], now: datetime) -> tuple[package.Bot, ...]:
             continue
         grouped.setdefault(match.group(1), {})[match.group(2)] = _json(raw, path)
     if len(grouped) > package.MAX_BOTS:
-        raise FileRefused(f"The file holds {len(grouped)} bots; an import holds at most 50.")
+        raise FileRefused(
+            f"The file holds {len(grouped)} bots; an import holds at most {package.MAX_BOTS}."
+        )
     missing = sorted(key for key, documents in grouped.items() if "bot" not in documents)
     if missing:
         raise FileRefused(f"The file's {missing[0]} has no profile, so nothing was imported.")
@@ -363,6 +371,7 @@ def _connector(raw: Any, where: str) -> package.Connector:
         use_for=f.text(fields.get("use_for"), f"{where} note", 1_000),
         header_names=tuple(f.names(fields.get("header_names"), f"{where} headers", 20) or ()),
         auth_method=auth if isinstance(auth, str) and len(auth) <= 20 else None,
+        address_hidden=f.flag(fields.get("address_hidden"), f"{where} address"),
     )
 
 

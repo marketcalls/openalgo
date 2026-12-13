@@ -8,19 +8,22 @@ and every field already passed the rule the same thing made here keeps.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
+from urllib.parse import unquote_plus, urlsplit, urlunsplit
 
 from database import agent_vault
-from services.agent import memory
+from services.agent import bots, memory
 
 FORMAT = "openalgo.agent"
 VERSION = 1
 BUILTIN_KEY = "builtin"
 
-#: The most of each thing a file may hold; an export never writes more.
-MAX_BOTS = 50
+#: The most of each thing a file may hold; an export never writes more. A file
+#: holds the built-in bot beside the most bots a trader may make.
+MAX_BOTS = bots.MAX_BOTS + 1
 MAX_HISTORY = 200
 MAX_CALLS = 20_000
 MAX_CHATS = 2_000
@@ -44,6 +47,55 @@ class FileRefused(ValueError):
 def masked(text: str) -> str:
     """``text`` with credential shapes, long hex keys and every saved key's value hidden."""
     return agent_vault.mask(memory.mask(text))
+
+
+#: What a file holds in place of a value taken out of an address.
+HIDDEN = "HIDDEN"
+_KEY_NAME = re.compile(r"(?i)key|token|secret|pass|auth|sig|session|credential")
+
+
+@dataclass(frozen=True)
+class Address:
+    """An address as a file holds it.
+
+    Attributes:
+        url: Empty when even what is left of it looks like a key.
+        hidden: Whether anything was taken out, so it needs its real address again.
+    """
+
+    url: str
+    hidden: bool
+
+
+def portable_address(url: str) -> Address:
+    """``url`` as a file holds it: no login, ``#`` part or key-named parameter, and every
+    other parameter's value and every key-like part of its path as :data:`HIDDEN`.
+
+    Security invariant: a value in an address may be the credential (a token
+    in a watched page's address, say), and nothing tells which, so none leaves.
+    """
+    try:
+        parts = urlsplit(url.strip())
+        port = parts.port
+    except ValueError:
+        return Address("", bool(url.strip()))
+    host = parts.hostname or ""
+    if ":" in host:
+        host = f"[{host}]"
+    path = parts.path.split("/")
+    kept_path = [HIDDEN if part and masked(part) != part else part for part in path]
+    pairs = [item.split("=", 1) for item in parts.query.split("&") if item]
+    query = "&".join(
+        f"{pair[0]}={HIDDEN}"
+        for pair in pairs
+        if len(pair) == 2 and pair[0] and not _KEY_NAME.search(unquote_plus(pair[0]))
+    )
+    netloc = f"{host}:{port}" if port else host
+    cleaned = urlunsplit((parts.scheme, netloc, "/".join(kept_path), query, ""))
+    if masked(cleaned) != cleaned:
+        return Address("", True)
+    hidden = bool(parts.username or parts.password or pairs) or kept_path != path
+    return Address(cleaned, hidden)
 
 
 @dataclass(frozen=True)
@@ -162,7 +214,8 @@ class SkillPack:
 
 @dataclass(frozen=True)
 class Connector:
-    """A connector as the file lists it: never a key, a token or a test result."""
+    """A connector as the file lists it: never a key, a token or a test result.
+    ``address_hidden`` says its address came with values taken out."""
 
     key: str
     source: str
@@ -173,6 +226,7 @@ class Connector:
     use_for: str
     header_names: tuple[str, ...]
     auth_method: str | None
+    address_hidden: bool = False
 
 
 @dataclass(frozen=True)

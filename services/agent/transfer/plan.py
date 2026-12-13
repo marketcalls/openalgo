@@ -480,7 +480,8 @@ def _packs(plan: Plan, stored: Sequence[Mapping[str, Any]]) -> None:
 
 
 def _normal_url(url: str) -> str:
-    return url.strip().rstrip("/").lower()
+    """An address as a file holds it, so one with its values taken out still finds its own."""
+    return (package.portable_address(url).url or url).strip().rstrip("/").lower()
 
 
 def _connectors(plan: Plan, rows: Sequence[store.ConnectorRow]) -> None:
@@ -511,6 +512,11 @@ def _connectors(plan: Plan, rows: Sequence[store.ConnectorRow]) -> None:
         room -= 1
         by_url[_normal_url(connector.url)] = connector.key
         plan.connectors.append(connector)
+        if connector.address_hidden:
+            plan.said.append(
+                f"The connector {connector.title or connector.key} comes off, its address "
+                "missing its values: give it the real address before you test it."
+            )
 
 
 def _usable_url(url: str) -> bool:

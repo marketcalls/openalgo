@@ -19,7 +19,6 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -167,28 +166,39 @@ def _calls(user_id: str, bot_id: int | None) -> list[dict[str, Any]]:
     return lines[-package.MAX_CALLS :]
 
 
+def _check(spec: Mapping[str, Any] | None) -> tuple[Any, bool]:
+    """A check routine's check as a file holds it, and whether its page's address lost values."""
+    if not spec or spec.get("type") != "url":
+        return spec, False
+    address = package.portable_address(str(spec.get("url") or ""))
+    return {"type": "url", "url": address.url}, address.hidden
+
+
+def _routine(routine: Mapping[str, Any]) -> dict[str, Any]:
+    check, hidden = _check(routine["check"])
+    return {
+        "name": masked(routine["name"]),
+        "task": masked(routine["task"] or ""),
+        "trigger": routine["trigger"],
+        "schedule": routine["schedule"],
+        "event": routine["event"],
+        "kind": routine["kind"],
+        "code": None if routine["code"] is None else masked(routine["code"]),
+        "check": check,
+        "address_hidden": hidden,
+        "time_limit": routine["time_limit"],
+        "ai_runs_per_day": routine["ai_runs_per_day"],
+        "enabled": routine["enabled"],
+        "web_search": (routine["options"] or {}).get("web_search", True) is not False,
+        "may_trade": bool((routine["options"] or {}).get("may_trade")),
+    }
+
+
 def _routines(user_id: str, bot_id: int | None) -> list[dict[str, Any]]:
     stored = agent_db.list_routines(user_id, bot_id)
     if stored is None:
         raise ExportFailed("A bot's routines could not be read, so nothing was exported.")
-    return [
-        {
-            "name": masked(routine["name"]),
-            "task": masked(routine["task"] or ""),
-            "trigger": routine["trigger"],
-            "schedule": routine["schedule"],
-            "event": routine["event"],
-            "kind": routine["kind"],
-            "code": None if routine["code"] is None else masked(routine["code"]),
-            "check": routine["check"],
-            "time_limit": routine["time_limit"],
-            "ai_runs_per_day": routine["ai_runs_per_day"],
-            "enabled": routine["enabled"],
-            "web_search": (routine["options"] or {}).get("web_search", True) is not False,
-            "may_trade": bool((routine["options"] or {}).get("may_trade")),
-        }
-        for routine in stored
-    ]
+    return [_routine(routine) for routine in stored]
 
 
 def _watches(user_id: str, bot_id: int | None) -> list[dict[str, Any]]:
@@ -276,23 +286,24 @@ def _bot_documents(
     return documents
 
 
-_SECRET_PARAM = re.compile(r"(?i)key|token|secret|pass|auth|sig|session|credential")
-
-
-def portable_url(url: str) -> str:
-    """A connector's address without a user, a key-like parameter or a fragment; empty when
-    what is left still looks like a key."""
-    try:
-        parts = urlsplit(url)
-    except ValueError:
-        return ""
-    query = urlencode(
-        [(name, value) for name, value in parse_qsl(parts.query) if not _SECRET_PARAM.search(name)]
-    )
-    host = parts.hostname or ""
-    netloc = f"{host}:{parts.port}" if parts.port else host
-    cleaned = urlunsplit((parts.scheme, netloc, parts.path, query, ""))
-    return cleaned if masked(cleaned) == cleaned else ""
+def _connector(row: store.ConnectorRow) -> dict[str, Any]:
+    custom = row.source == store.SOURCE_CUSTOM
+    address = package.portable_address(row.url) if custom else package.Address("", False)
+    return {
+        "key": row.key,
+        "source": row.source,
+        "module_slug": row.module_slug,
+        "title": masked(row.title),
+        "url": address.url,
+        "address_hidden": address.hidden,
+        "description": masked(row.description),
+        "use_for": masked(row.use_for),
+        "header_names": list(row.header_names),
+        "auth_method": row.auth_method,
+        "tool_permissions": dict(row.tool_permissions),
+        "default_permission": row.default_permission,
+        "enabled": row.enabled,
+    }
 
 
 def _connectors(only: frozenset[str] | None) -> list[dict[str, Any]]:
@@ -300,24 +311,7 @@ def _connectors(only: frozenset[str] | None) -> list[dict[str, Any]]:
         rows = store.read_rows()
     except SQLAlchemyError as exc:
         raise ExportFailed("The connectors could not be read, so nothing was exported.") from exc
-    return [
-        {
-            "key": row.key,
-            "source": row.source,
-            "module_slug": row.module_slug,
-            "title": masked(row.title),
-            "url": portable_url(row.url) if row.source == store.SOURCE_CUSTOM else "",
-            "description": masked(row.description),
-            "use_for": masked(row.use_for),
-            "header_names": list(row.header_names),
-            "auth_method": row.auth_method,
-            "tool_permissions": dict(row.tool_permissions),
-            "default_permission": row.default_permission,
-            "enabled": row.enabled,
-        }
-        for row in rows
-        if only is None or row.key in only
-    ]
+    return [_connector(row) for row in rows if only is None or row.key in only]
 
 
 def _packs(only: frozenset[str] | None) -> dict[str, str]:
@@ -348,7 +342,7 @@ def _rows(user_id: str, scope: Scope) -> list[dict[str, Any]]:
         return [_builtin(user_id)]
     listed = agent_db.list_bots(user_id)
     if scope.bot_key is None:
-        return [_builtin(user_id), *listed[: package.MAX_BOTS - 1]]
+        return [_builtin(user_id), *listed[: bots.MAX_BOTS]]
     return [row for row in listed if row["id"] == scope.bot_key]
 
 

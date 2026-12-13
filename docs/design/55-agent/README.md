@@ -3854,15 +3854,16 @@ opens the same review.
 ```
 manifest.json            format, version, OpenAlgo version, export time, scope, counts
 settings.json            the agent settings that hold no secret (a full export only)
-connectors.json          custom connectors: title, address without key-like query names,
-                         header names, sign-in method; never a value, token or test state
+connectors.json          custom connectors: title, address with its values hidden, header
+                         names, sign-in method; never a value, token or test state
 skills/<name>/<path>     uploaded skills as Agent Skills folders
 bots/<key>/bot.json      profile, look, instructions, tool list, connector list, and as data
                          only: may trade, paper, uploaded skills on
 bots/<key>/memory.json   live notes with their until dates, and the archive
 bots/<key>/skills.json   learned skills, on or off, with their history
 bots/<key>/journal.json  the journal's calls: time, tool, line, outcome, paper, order ids
-bots/<key>/routines.json routines without webhook address, approved code or report chat
+bots/<key>/routines.json routines without webhook address, approved code or report chat;
+                         a watched page's address with its values hidden
 bots/<key>/watches.json  price watches still on
 bots/<key>/chats.json    only when Include the chats is ticked
 ```
@@ -3874,7 +3875,14 @@ vault, broker sessions, chat app pairings (`ag_channel`), passwords, webhook
 addresses, model choices, usage, the Inbox, check-backs and the trade audit
 itself. Every text is masked on the way out by the memory mask, the vault's
 held values and, for tool steps, the audit redactor, and masked again on the
-way in.
+way in. An address (a custom connector's, a watched page's) leaves without its
+login, its `#` part and any key-named parameter, with every other parameter's
+value and any key-like part of its path as `HIDDEN`, and is left empty when
+what remains still looks like a key (`package.portable_address`): any value in
+an address may be the credential. It is marked `address_hidden`, and an import
+says the connector or routine comes off and needs its real address before it is
+tested or turned on. A connector here whose address reads the same once hidden
+is the one the file's goes to.
 
 **Reading a file** refuses it whole, with the reason, when it is over 32 MB,
 holds over 2,000 parts or 96 MB unpacked, a part over 48 MB or unpacking to
@@ -3882,7 +3890,8 @@ more than 100 times its packed size, a link, an absolute path, a drive letter
 or `..`, two parts at one path, a newer version, or a field of the wrong type.
 Only known paths are read. Every field passes the rule the same thing made here
 keeps (`bots.checked`, learned skill rules, `routines.checked`, upload rules,
-`store.check_url`), and each kind has a cap: 50 bots, 20,000 journal calls,
+`store.check_url`), and each kind has a cap: 51 bots (the built-in bot and
+the most a trader may make; another assistant's reply 50), 20,000 journal calls,
 2,000 chats, 100,000 messages, 100 uploaded skills, 100 connectors.
 
 **An import adds, merges and skips**, and `/check` shows exactly that before

@@ -155,6 +155,9 @@ fix, live in [docs/releases](releases/).
 - **Never in the file:** API keys, the vault, broker sessions, chat app
   pairings, passwords, webhook addresses, or anything that looks like a key.
   Every text is masked for secrets on the way out and again on the way in.
+  A connector's or watched page's address leaves with its values hidden, since
+  any of them may be a token; the import tells you which ones need their real
+  address again before you test or turn them on.
 - **You read what an import brings before anything is saved.** Choose a file
   and the review shows, for each bot, whether it becomes a new bot or merges
   into one here (you choose), how many facts, skills, routines, watches,

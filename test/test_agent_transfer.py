@@ -16,7 +16,7 @@ from agent_engines_harness import agent_app, scratch_agent_db, signed_in
 from blueprints.agent_transfer import agent_transfer_bp
 from database import agent_db
 from limiter import limiter
-from services.agent import bots, journal, learned_skills, memory, routines
+from services.agent import bots, journal, learned_skills, memory, routine_triggers, routines
 from services.agent import settings as agent_settings
 from services.agent.mcp import store
 from services.agent.skills import uploads
@@ -33,6 +33,14 @@ VAULT_VALUE = "planted-vault-value-3344"
 TOOL_ARG = "planted-tool-arg-1212"
 TYPED_KEY = "sk-livetypedkeyabcdefghijklmnop"
 PLANTED = (MODEL_KEY, HEADER_KEY, PAIRING, URL_KEY, VAULT_VALUE, TOOL_ARG, TYPED_KEY, HEX_KEY)
+PAGE_TOKEN = "planted-page-token-8822"
+PATH_KEY = "fedcba9876543210fedcba9876543210fedcba98"
+CONNECTOR_TOKEN = "planted-connector-token-4411"
+WEBHOOK_TOKEN = routine_triggers.new_token()
+PAGE = f"https://example.com/{PATH_KEY}/results?id={PAGE_TOKEN}&access_token={PAGE_TOKEN}"
+PAGE_AS_HELD = "https://example.com/HIDDEN/results?id=HIDDEN"
+BETA = f"https://tools.example.com/{PATH_KEY}/mcp?ws={CONNECTOR_TOKEN}"
+BETA_AS_HELD = "https://tools.example.com/HIDDEN/mcp?ws=HIDDEN"
 
 LIVE_NOTES = [
     '- 2026-12-01 · from chat "Morning" · prefers weekly expiries',
@@ -217,6 +225,44 @@ def seed() -> int:
     return desk
 
 
+def plant_addresses(desk: int) -> None:
+    """A watched page, a webhook routine and a connector, each with a token in its address."""
+    now = agent_db.utcnow()
+    schedule = {"kind": "daily", "at": "09:30", "days": "12345"}
+    page: dict[str, Any] = {
+        "name": "Results page",
+        "task": "Tell me what changed",
+        "trigger": "schedule",
+    }
+    page |= {"schedule": schedule, "kind": "check", "check_spec": {"type": "url", "url": PAGE}}
+    assert agent_db.create_routine(USER, desk, page)[0] is not None
+    hook: dict[str, Any] = {"name": "Alert hook", "task": "Read the alert", "trigger": "webhook"}
+    hook |= {"webhook_hash": routine_triggers.digest(WEBHOOK_TOKEN)}
+    assert agent_db.create_routine(USER, desk, hook)[0] is not None
+    commit(
+        agent_db.AgMcpServer(
+            key="beta",
+            source="custom",
+            title="Beta tools",
+            url=BETA,
+            description="Tools",
+            use_for="",
+            enabled=True,
+            header_names=[],
+            trusted_tools=[],
+            tool_permissions={},
+            auth_method=None,
+            config_rev=1,
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    agent_db.db_session.query(agent_db.AgBot).filter_by(id=desk).update(
+        {"connectors": ["alpha", "beta"]}
+    )
+    agent_db.db_session.commit()
+
+
 def download(client: Any, query: str = "") -> bytes:
     response = client.get(f"{API}/export{query}")
     assert response.status_code == 200, response.get_data(as_text=True)
@@ -322,8 +368,44 @@ class TestExport:
         for gone in ("BANKNIFTY", "risks 2%", "account number", "4411"):
             assert gone not in text, gone
         connector = entries(download(client))["connectors.json"]["connectors"][0]
-        assert connector["url"] == "https://mcp.example.com/sse?region=in"
+        assert connector["url"] == "https://mcp.example.com/sse?region=HIDDEN"
+        assert connector["address_hidden"] is True
         assert connector["header_names"] == ["Authorization"]
+
+    def test_no_token_in_an_address_reaches_the_file(self, client: Any) -> None:
+        plant_addresses(seed())
+
+        found = entries(download(client, "?chats=1"))
+
+        text = json.dumps({k: str(v) for k, v in found.items()})
+        hook = routine_triggers.digest(WEBHOOK_TOKEN)
+        for planted in (PAGE_TOKEN, PATH_KEY, CONNECTOR_TOKEN, WEBHOOK_TOKEN, hook, PAIRING):
+            assert planted not in text, planted
+        routines_of = {r["name"]: r for r in found["bots/bot-1/routines.json"]}
+        page = routines_of["Results page"]
+        assert page["check"] == {"type": "url", "url": PAGE_AS_HELD}
+        assert page["address_hidden"] is True
+        assert routines_of["Open check"]["address_hidden"] is False
+        assert routines_of["Alert hook"]["trigger"] == "webhook"
+        listed = {c["key"]: c for c in found["connectors.json"]["connectors"]}
+        assert (listed["beta"]["url"], listed["beta"]["address_hidden"]) == (BETA_AS_HELD, True)
+
+    def test_the_most_bots_a_trader_may_have_all_go_in_beside_the_built_in_bot(
+        self, client: Any
+    ) -> None:
+        for number in range(bots.MAX_BOTS):
+            make_bot(f"Desk {number}")
+
+        data = download(client)
+
+        found = entries(data)
+        assert sum(path.endswith("/bot.json") for path in found) == bots.MAX_BOTS + 1
+        assert found["manifest.json"]["counts"]["bots"] == bots.MAX_BOTS + 1
+        summary = client.get(f"{API}/summary").get_json()["data"]
+        assert summary["bots"] == bots.MAX_BOTS + 1
+        status, review = send(client, "check", data)
+        assert status == 200, review
+        assert len(review["data"]["bots"]) == bots.MAX_BOTS + 1
 
     def test_chats_stay_out_unless_asked(self, client: Any) -> None:
         seed()
@@ -435,7 +517,7 @@ class TestRoundTrip:
             False,
             (),
         )
-        assert connector.url == "https://mcp.example.com/sse?region=in"
+        assert connector.url == "https://mcp.example.com/sse?region=HIDDEN"
         assert agent_settings.get_all(fresh=True)["max_order_value"] != "50000.00"
 
     def test_imported_chats_are_found_by_a_past_chat_search_and_calls_show_in_the_journal(
@@ -459,6 +541,31 @@ class TestRoundTrip:
             agent_db.db_session.query(agent_db.AgConversation).filter_by(title="Morning").all()
         )
         assert morning.noticed_through is not None
+
+    def test_an_address_with_its_values_hidden_comes_off_and_asks_for_the_real_one(
+        self, client: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        plant_addresses(seed())
+        data = download(client)
+        status, here = send(client, "check", data)
+        assert status == 200, here
+        assert here["data"]["connectors"]["added"] == []
+
+        fresh_store(monkeypatch, tmp_path / "target")
+        status, review = send(client, "check", data)
+        assert status == 200, review
+        notes = "\n".join(review["data"]["notes"])
+        assert 'The routine "Results page" comes off' in notes
+        assert "The connector Beta tools comes off" in notes
+        assert send(client, "import", data)[0] == 201
+
+        (desk,) = [row for row in bot_rows() if row["name"] == "Options desk"]
+        listed = {r["name"]: r for r in agent_db.list_routines(USER, desk["id"]) or []}
+        page = listed["Results page"]
+        assert (page["enabled"], page["check"]) == (False, {"type": "url", "url": PAGE_AS_HELD})
+        assert listed["Alert hook"]["has_address"] is False
+        beta = next(row for row in store.read_rows() if row.title == "Beta tools")
+        assert (beta.url, beta.enabled) == (BETA_AS_HELD, False)
 
     def test_importing_the_same_file_twice_adds_nothing_the_second_time(
         self, client: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -662,7 +769,7 @@ class TestTheBuiltInBot:
         self, client: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         seed()
-        switched = {"connectors": ["alpha"], "skills": ["swing-scan"]}
+        switched: dict[str, Any] = {"connectors": ["alpha"], "skills": ["swing-scan"]}
         switched |= {"paper": True, "automations_on": False}
         assert agent_db.update_bot(None, USER, BUILTIN_PROFILE | switched)[0] is not None
 
