@@ -801,7 +801,8 @@ def test_session_boundary_inclusive(calendar_db):
     start_dt = datetime.fromtimestamp(win["start_ms"] / 1000, tz=IST)
     end_dt = datetime.fromtimestamp(win["end_ms"] / 1000, tz=IST)
     assert start_dt.hour == 17 and start_dt.minute == 0
-    assert end_dt.hour == 23 and end_dt.minute == 55
+    # 14 April is in US daylight saving time, so the evening ends at 23:30.
+    assert end_dt.hour == 23 and end_dt.minute == 30
 
 
 # ---------------------------------------------------------------------------

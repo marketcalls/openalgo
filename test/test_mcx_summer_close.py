@@ -71,6 +71,7 @@ def calendar(tmp_path, monkeypatch):
     session = scoped_session(sessionmaker(autocommit=False, autoflush=False, bind=engine))
     monkeypatch.setattr(mc, "engine", engine)
     monkeypatch.setattr(mc, "db_session", session)
+    monkeypatch.setattr(mc, "DEFAULT_MARKET_TIMINGS", dict(mc.DEFAULT_MARKET_TIMINGS))
     previous_query = mc.Base.__dict__["query"]
     mc.Base.query = session.query_property()
     try:
@@ -282,6 +283,7 @@ def test_the_app_stores_it_at_startup(calendar, monkeypatch):
 
 
 def test_the_migration_reports_then_stores(calendar, monkeypatch, capsys):
+    monkeypatch.syspath_prepend(str(ROOT / "upgrade"))
     migration = _load("migrate_mcx_summer_close", ROOT / "upgrade" / "migrate_mcx_summer_close.py")
 
     assert migration._apply(calendar) == 0

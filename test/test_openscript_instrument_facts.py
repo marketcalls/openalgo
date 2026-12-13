@@ -213,11 +213,11 @@ def test_a_holiday_closes_the_exchanges_the_calendar_closes(calendar, contracts)
     equity = facts("BHEL", "NSE", on_date=AMBEDKAR_JAYANTI)["today"]
     assert equity["open"] is False
 
-    # The same day, MCX trades its evening session.
+    # The same day, MCX trades its evening session, to 23:30 in US daylight saving time.
     evening = facts("CRUDEOIL", "MCX", on_date=AMBEDKAR_JAYANTI)["today"]
     assert evening["open"] is True
     assert evening["isSpecial"] is True
-    assert evening["session"] == {"start": "17:00", "end": "23:55", "days": [2]}
+    assert evening["session"] == {"start": "17:00", "end": "23:30", "days": [2]}
 
 
 def test_a_weekend_is_closed_except_for_crypto(calendar, contracts):
