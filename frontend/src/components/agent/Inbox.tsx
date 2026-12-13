@@ -53,9 +53,11 @@ const KIND_LABELS: Record<InboxItem['kind'], string> = {
   failed: 'Could not run',
   engine: 'Engine off',
   offer: 'Skills',
+  channel: 'Alerts stopped',
 }
 
 const ENGINES_PAGE = sectionPath('engines')
+const WHATSAPP_PAGE = '/whatsapp'
 
 /** Longest note the trader may add to a decision. */
 const NOTE_CHARS = 500
@@ -67,6 +69,7 @@ const ARM_DELAY_MS = 500
 function pageLink(item: InboxItem): { to: string; text: string } | null {
   const { link } = item
   if (link === ENGINES_PAGE) return { to: link, text: 'Open the engine settings' }
+  if (link === WHATSAPP_PAGE) return { to: link, text: 'Open the WhatsApp page' }
   if (isConnectorPage(link)) return { to: link, text: "Open the connector's page" }
   if (item.kind === 'failed' && item.origin === 'routine' && item.routine_id !== null) {
     return {
@@ -311,7 +314,7 @@ function KindLabel({ kind }: { kind: InboxItem['kind'] }) {
     <span
       className={cn(
         'shrink-0 rounded px-1 text-[10px] font-medium',
-        kind === 'failed' || kind === 'engine'
+        kind === 'failed' || kind === 'engine' || kind === 'channel'
           ? 'bg-destructive/10 text-destructive'
           : 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
       )}

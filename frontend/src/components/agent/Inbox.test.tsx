@@ -258,6 +258,34 @@ describe('InboxPanel', () => {
     expect(onLeave).toHaveBeenCalled()
   })
 
+  it('says WhatsApp logged OpenAlgo out, links to the page that pairs it again and dismisses it', async () => {
+    const lost = item(1, {
+      kind: 'channel',
+      origin: 'channel',
+      bot_id: null,
+      conversation_id: null,
+      subject: 'WhatsApp logged OpenAlgo out',
+      text: 'Nothing reaches WhatsApp until you pair the device again.',
+      link: '/whatsapp',
+      card: { fix: '/whatsapp', channel: 'whatsapp' },
+      request_id: 'channel:whatsapp',
+    })
+    const state = inbox([lost])
+    const { onLeave } = panel(state)
+
+    const [row] = screen.getAllByRole('listitem')
+    expect(within(row).getByText('WhatsApp')).toBeInTheDocument()
+    expect(within(row).getByText('Alerts stopped')).toBeInTheDocument()
+    await openArmed(/WhatsApp logged OpenAlgo out/, 'Dismiss')
+    expect(screen.queryByRole('button', { name: 'Open the chat' })).toBeNull()
+    const link = screen.getByRole('link', { name: 'Open the WhatsApp page' })
+    expect(link).toHaveAttribute('href', '/whatsapp')
+    await userEvent.click(link)
+    expect(onLeave).toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(state.dismiss).toHaveBeenCalledWith(lost)
+  })
+
   it('opens the chat an item belongs to', async () => {
     const { onOpenChat } = panel(inbox([item(1)]))
 
