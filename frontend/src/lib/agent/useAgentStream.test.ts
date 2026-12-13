@@ -87,6 +87,39 @@ describe('useAgentStream usage', () => {
   })
 })
 
+describe('useAgentStream steps', () => {
+  it('keeps the mark of a call that ran nothing on its step, started or not', async () => {
+    const answer = await answerWith([
+      { type: 'tool_start', id: 'a', name: 'read_ui_guide', args: { topic: 'openui' } },
+      {
+        type: 'tool_end',
+        id: 'a',
+        name: 'read_ui_guide',
+        ok: false,
+        result: 'Nothing ran.',
+        duration: 0,
+        misnamed: true,
+      },
+      {
+        type: 'tool_end',
+        id: 'b',
+        name: 'get_quote',
+        ok: false,
+        result: 'Nothing ran.',
+        duration: 0,
+        misnamed: true,
+      },
+      { type: 'tool_end', id: 'c', name: 'get_depth', ok: false, result: 'Refused.', duration: 0 },
+    ])
+
+    expect(answer?.tools.map((tool) => [tool.id, tool.misnamed])).toEqual([
+      ['a', true],
+      ['b', true],
+      ['c', undefined],
+    ])
+  })
+})
+
 const START: AgentFrame = {
   type: 'start',
   run_id: 'run-1',
@@ -343,6 +376,12 @@ describe('useAgentStream steer', () => {
       [expect.stringMatching(/^assistant-/), 'assistant', 'BANKNIFTY is up.'],
     ])
     expect(result.current.messages[1].streaming).toBe(false)
+    expect(result.current.messages.map((item) => item.sentMidTurn)).toEqual([
+      false,
+      false,
+      true,
+      false,
+    ])
   })
 
   it('shows only the message when the answer had nothing yet', async () => {

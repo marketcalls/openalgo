@@ -147,6 +147,7 @@ def update_settings(
             channel.name,
             enabled=updated.enabled,
             categories=tuple(c for c in CATEGORY_IDS if c in updated.categories),
+            offered=CATEGORY_IDS,
         )
         _cache.invalidate(channel.name)
     return updated

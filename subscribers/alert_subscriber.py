@@ -5,7 +5,7 @@ This replaces the per-channel ``telegram_subscriber`` and
 and repeated the same handlers. Now:
 
 - ``raise_alert`` is subscribed to every topic that has an alert group: the
-  order topics, and the agent's needs-you pings.
+  order topics, the agent's needs-you pings and a newer OpenAlgo release.
   It publishes one ``AlertRaisedEvent``, and only when at least one channel is
   switched on and receives that group.
 - ``deliver_alert`` is the one subscriber of ``alert.raised``. It hands the
@@ -37,7 +37,7 @@ logger = get_logger(__name__)
 
 
 def raise_alert(event: Event) -> None:
-    """Publish the alert an order event or a needs-you ping raises, if any channel wants it."""
+    """Publish the alert an order event, a ping or a release raises, if any channel wants it."""
     alert = router.alert_for(event)
     if alert is not None and router.receivers(alert.category, CHANNELS):
         bus.publish(alert)

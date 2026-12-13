@@ -21,10 +21,13 @@ The events, and what each payload holds:
 - ``agent_watches`` ``{"conversation_id": int}``: a watch in that
   conversation was set, cancelled, fired or ended.
 - ``agent_routines`` ``{}``: a routine was made, changed or deleted, or one of
-  its runs started, failed, was missed or was skipped.
+  its runs started, failed, was missed or was skipped, or began to wait for a
+  free background slot, moved up in that line or stopped waiting.
 - ``agent_inbox`` ``{}``: a line reached the inbox, or lines were read or
   cleared.
 - ``agent_channels`` ``{}``: a chat app was paired or unpaired.
+- ``agent_queue`` ``{"conversation_id": int}``: a message sent while that
+  conversation answered was queued, steered, taken in, sent or removed.
 """
 
 from __future__ import annotations
@@ -46,6 +49,7 @@ WATCHES = "agent_watches"
 INBOX = "agent_inbox"
 
 CHANNELS = "agent_channels"
+QUEUE = "agent_queue"
 
 CHATGPT = "chatgpt"
 
@@ -109,3 +113,7 @@ def routines_changed() -> None:
 
 def bots_changed() -> None:
     publish(BOTS)
+
+
+def queue_changed(conversation_id: int) -> None:
+    publish(QUEUE, {"conversation_id": conversation_id})

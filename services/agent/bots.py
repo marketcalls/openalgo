@@ -23,6 +23,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from database import agent_db
 from services.agent import prompts
 from services.agent import tools as agent_tools
+from services.agent.switches import SETTING_TOOLKIT, Switch
 from services.agent.tools import ToolContext
 from utils.logging import get_logger
 
@@ -38,8 +39,11 @@ SECTION_KEY = "bot"
 WEB_TOOLKIT = "websearch"
 MCP_TOOLKIT = "mcp"
 ORDERS_TOOLKIT = "orders"
+ACCOUNT_TOOLKIT = "account"
 SKILLS_TOOLKIT = "skills"
 SKILL_CARD_TOOLKIT = "skill_card"
+#: Offered to every bot, never listed among the tools a bot is set up with.
+ALWAYS_OFFERED = frozenset({ORDERS_TOOLKIT, SETTING_TOOLKIT})
 
 
 @dataclass(frozen=True)
@@ -210,7 +214,9 @@ def scoped(context: ToolContext, bot: Bot, *, trades_alone: bool = False) -> Too
 
     The web and connector switches go off with their toolkits, which also keeps
     their prompt sections and an engine's own web tools out of the run. A paper
-    bot's run is a paper run, and never the other way round.
+    bot's run is a paper run, and never the other way round. The bot's own
+    switches that keep orders, account reads or connectors off are named on the
+    context (:func:`switches_off`).
 
     SECURITY: a run that places orders without asking (``trades_alone``) is
     offered no uploaded skill.
@@ -229,13 +235,24 @@ def scoped(context: ToolContext, bot: Bot, *, trades_alone: bool = False) -> Too
         trading_enabled=context.trading_enabled and bot.may_trade,
         web_search_enabled=context.web_search_enabled and may_use(bot, WEB_TOOLKIT),
         mcp_enabled=context.mcp_enabled and may_use(bot, MCP_TOOLKIT),
-        toolkits=bot.toolkits | {ORDERS_TOOLKIT} | brought if bot.toolkits is not None else None,
+        toolkits=bot.toolkits | ALWAYS_OFFERED | brought if bot.toolkits is not None else None,
         connectors=bot.connectors,
         bot_id=bot.id,
+        switches_off=context.switches_off | switches_off(bot),
         skills=skills.on,
         skill_toolkits=brought,
         skills_off=skills.off,
     )
+
+
+def switches_off(bot: Bot) -> frozenset[str]:
+    """The switches of ``bot`` that keep one of its abilities off."""
+    off = {
+        Switch.BOT_TRADING: not bot.may_trade,
+        Switch.BOT_ACCOUNT: not may_use(bot, ACCOUNT_TOOLKIT),
+        Switch.BOT_CONNECTORS: not may_use(bot, MCP_TOOLKIT),
+    }
+    return frozenset(switch.value for switch, is_off in off.items() if is_off)
 
 
 def run_the_sandbox() -> None:
@@ -274,9 +291,9 @@ def section(bot: Bot) -> prompts.PromptSection:
     )
 
 
-#: Toolkits a bot's Tools page does not list: the order tools are ``may_trade``'s, and
-#: the skill tools come with a skill turned on.
-NOT_CHOSEN = frozenset({ORDERS_TOOLKIT, SKILLS_TOOLKIT, SKILL_CARD_TOOLKIT})
+#: Toolkits a bot's Tools page does not list: those offered to every bot, and the
+#: skill tools, which come with a skill turned on.
+NOT_CHOSEN = ALWAYS_OFFERED | {SKILLS_TOOLKIT, SKILL_CARD_TOOLKIT}
 
 
 def toolkit_choices() -> dict[str, str]:

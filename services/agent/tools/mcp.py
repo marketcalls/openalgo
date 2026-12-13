@@ -95,7 +95,7 @@ from services.agent.mcp.registry import Connector, McpServerSpec, connectors_for
 from services.agent.prompts import wrap_tool_result
 from services.agent.tools import mcp_media, mcp_query
 from services.agent.tools.base import OpenAlgoToolkit, strip_code_fence
-from services.agent.viz_sink import emit, sink_of
+from services.agent.viz_sink import CONNECTOR_CARD, emit, sink_of
 from utils.logging import get_logger
 from utils.thread_safe_cache import LockedTTLCache
 
@@ -105,6 +105,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 logger = get_logger(__name__)
 
 __all__ = [
+    "CONNECTOR_CARD",
     "MCP_ACTION_TOOL",
     "ArgumentsRefused",
     "McpToolkit",
@@ -180,9 +181,6 @@ _RECONNECT = (
     "connector's page in Agent settings, which the chat links to. Do not call this server "
     "again this turn, and answer from the broker tools where you can."
 )
-
-#: The ``Viz`` kind of the card that asks the trader to sign in to a connector.
-CONNECTOR_CARD = "connector_sign_in"
 
 _MAY_HAVE_RUN = (
     "Do not call this tool again: the server may still be running it, or may have run it, and a "

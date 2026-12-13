@@ -25,6 +25,11 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
+      '@openuidev/devtools': path.resolve(__dirname, './src/lib/agent/openuiDevtoolsStub.ts'),
+      'lucide-react/dynamicIconImports.mjs': path.resolve(
+        __dirname,
+        './src/lib/agent/viewIcons.ts'
+      ),
     },
   },
   server: {
@@ -39,6 +44,10 @@ export default defineConfig({
         ws: true,
       },
       '/auth': {
+        target: 'http://localhost:5000',
+        changeOrigin: true,
+      },
+      '/updates': {
         target: 'http://localhost:5000',
         changeOrigin: true,
       },

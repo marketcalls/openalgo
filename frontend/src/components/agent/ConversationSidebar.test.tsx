@@ -61,9 +61,11 @@ const deskChats = Array.from({ length: 8 }, (_, index) =>
 
 const asked = vi.hoisted(() => [] as Array<ListConversationsParams | undefined>)
 const answering = vi.hoisted(() => new Set<number>())
+const waiting = vi.hoisted(() => new Map<number, number>())
 const searched = vi.hoisted(() => [] as SearchMessagesParams[])
 const opened = vi.hoisted(() => [] as Array<[number, number | undefined]>)
 const shelf = vi.hoisted(() => ({ bots: [] as Bot[], updated: [] as Array<[number, unknown]> }))
+const builtinExtra = vi.hoisted(() => [] as Conversation[])
 
 function hit(conversationId: number, messageId: number, role: MessageHit['role']): MessageHit {
   return {
@@ -92,8 +94,16 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     const rows =
       params?.bot_id === OPTIONS_DESK.id
         ? deskChats
-        : [conversation(1, 'On Claude Code', 'claude_code'), conversation(2, 'On GPT')]
-    return rows.map((row) => ({ ...row, running: answering.has(row.id) }))
+        : [
+            conversation(1, 'On Claude Code', 'claude_code'),
+            conversation(2, 'On GPT'),
+            ...builtinExtra,
+          ]
+    return rows.map((row) => ({
+      ...row,
+      running: answering.has(row.id),
+      queued: waiting.get(row.id) ?? 0,
+    }))
   },
   searchMessages: async (params: SearchMessagesParams) => {
     searched.push(params)
@@ -113,10 +123,12 @@ vi.mock('@/api/agent', async (importOriginal) => ({
 beforeEach(() => {
   asked.length = 0
   answering.clear()
+  waiting.clear()
   searched.length = 0
   opened.length = 0
   shelf.bots = []
   shelf.updated = []
+  builtinExtra.length = 0
 })
 
 const ENGINE_COPY = 'The engine keeps its own copy of this chat'
@@ -142,6 +154,16 @@ function renderSidebar(props: Partial<ConversationSidebarProps> = {}) {
 }
 
 describe('ConversationSidebar bots', () => {
+  it('tags a chat opened beside the chart on the trading page', async () => {
+    builtinExtra.push({ ...conversation(3, 'Levels on RELIANCE'), opened_on: 'trading' })
+    renderSidebar()
+
+    const trading = await screen.findByRole('button', { name: /^Levels on RELIANCE/ })
+    expect(within(trading).getByText('Trading')).toBeInTheDocument()
+    const typed = screen.getByRole('button', { name: /^On GPT/ })
+    expect(within(typed).queryByText('Trading')).toBeNull()
+  })
+
   it("lists the built-in bot first with its chats open, and a bot's chats once it is opened", async () => {
     const user = userEvent.setup()
     renderSidebar()
@@ -347,6 +369,18 @@ describe('ConversationSidebar answering', () => {
     )
     expect(screen.getByRole('button', { name: 'New chat' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Delete On GPT' })).toBeEnabled()
+  })
+
+  it('says how many messages wait in a chat, answering or not', async () => {
+    answering.add(2)
+    waiting.set(2, 2)
+    waiting.set(1, 1)
+    renderSidebar({ activeId: 1 })
+
+    const answeringRow = await screen.findByRole('button', { name: /^On GPT/ })
+    expect(within(answeringRow).getByText('Answering · 2 queued')).toBeInTheDocument()
+    const idleRow = screen.getByRole('button', { name: /^On Claude Code/ })
+    expect(within(idleRow).getByText('1 queued')).toBeInTheDocument()
   })
 
   it('reads the chats again as the chat on screen starts and stops answering', async () => {

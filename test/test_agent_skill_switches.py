@@ -218,6 +218,42 @@ class TestOffSkillCard:
         assert "Nothing was changed" in answer
         assert skills_of(desk_id) == frozenset()
 
+    def test_a_chat_app_gets_the_card_as_one_line_with_its_link(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from services.agent import chat_bridge
+
+        monkeypatch.setenv("HOST_SERVER", "https://algo.example.com")
+        desk_id = new_bot()
+        desk = bots.by_id(desk_id, USER)
+        assert desk is not None
+        context = bots.scoped(asked(), desk)
+        card_kit(builder.run_toolkits(context)).show_skill_setting("openscript")
+        frame = shown(context)
+        frames: list[dict[str, Any]] = [
+            {"type": "token", "delta": "The OpenScript skill is off for me."},
+            {"type": "viz", "kind": frame.kind, "spec": frame.spec, "title": frame.title},
+            {"type": "done"},
+        ]
+
+        said = chat_bridge.read(frames, Unwritten(), chat_bridge.Turn("t", 1, False)).answer()
+
+        assert said == (
+            "The OpenScript skill is off for me.\n\nThe OpenScript skill is off. Turn on "
+            f'"OpenScript" in Desk\'s Skills settings: https://algo.example.com/agent?bot={desk_id}'
+            "&settings=skills"
+        )
+
+    @pytest.mark.parametrize(
+        "path", ["https://evil.test", "/agent/config/trading", "/agent?settings=skills&x=1"]
+    )
+    def test_a_skill_card_for_another_address_is_not_sent_to_a_chat_app(self, path: str) -> None:
+        from services.agent.tools.skill_card import card_spec, chat_app_line
+
+        spec = {**card_spec("openscript", "OpenScript", None, "OpenAlgo"), "path": path}
+
+        assert chat_app_line(spec) is None
+
     def test_the_card_names_only_skills_that_are_off(self) -> None:
         context = bots.scoped(asked(), bot("openscript"))
         card = card_kit(agent_tools.build_toolkits(context, only={"skill_card"}))
@@ -241,22 +277,32 @@ class TestBuiltInBotAndChart:
     def test_the_built_in_bot_starts_with_every_skill_off(self) -> None:
         assert bots.builtin().skills == frozenset()
 
-    def test_the_chart_panel_offers_openscript_only_when_the_built_in_bot_has_it_on(
-        self,
-    ) -> None:
+    def test_the_chart_panel_offers_a_skill_only_when_the_built_in_bot_has_it_on(self) -> None:
         off = bots.scoped(asked(SURFACE_CHART), bots.builtin())
         assert "skills" not in sections(off)
         assert not SKILL_TOOLS & set(api_tools(off))
-        assert sections(off)[OFF_KEY].body.startswith("Off for you: openscript.")
+        assert not SKILL_TOOLS & engine_tools(off)
+        assert CARD_TOOL in api_tools(off)
+        assert CARD_TOOL in engine_tools(off)
+        assert sections(off)[OFF_KEY].body.startswith("Off for you: openscript, flow-builder.")
 
-        bots.set_skills(None, USER, ["openscript", "flow-builder"])
-        on = bots.scoped(asked(SURFACE_CHART), bots.builtin())
+        bots.set_skills(None, USER, ["openscript"])
+        one = bots.scoped(asked(SURFACE_CHART), bots.builtin())
 
-        listed = sections(on)["skills"].body
+        listed = sections(one)["skills"].body
         assert "- openscript:" in listed
         assert "flow-builder" not in listed
-        assert OFF_KEY not in sections(on)
-        assert SKILL_TOOLS <= set(api_tools(on))
+        assert sections(one)[OFF_KEY].body.startswith("Off for you: flow-builder.")
+        assert SKILL_TOOLS <= set(api_tools(one))
+        assert SKILL_TOOLS <= engine_tools(one)
+
+        bots.set_skills(None, USER, ["openscript", "flow-builder"])
+        both = bots.scoped(asked(SURFACE_CHART), bots.builtin())
+
+        assert "- flow-builder:" in sections(both)["skills"].body
+        assert OFF_KEY not in sections(both)
+        assert CARD_TOOL not in api_tools(both)
+        assert CARD_TOOL not in engine_tools(both)
 
     def test_a_bot_s_switches_are_its_own(self) -> None:
         desk_id = new_bot()
@@ -362,10 +408,108 @@ class TestLearnedSkillSwitch:
 
         assert section is not None and "trade-plan" in section.body
 
+    def off_then_deleted(self) -> Any:
+        from services.agent import memory
+
+        kit = self.kit()
+        kit.skill_manage(
+            "create", name="trade-plan", description="Use when planning a trade", body="- x"
+        )
+        agent_db.set_learned_skill_enabled(USER, memory.BUILTIN_BOT, "trade-plan", False)
+        assert "Deleted the skill trade-plan." in kit.skill_manage("delete", name="trade-plan")
+        return kit
+
+    def test_a_skill_the_bot_deleted_while_off_and_made_again_stays_off_and_it_is_told(
+        self,
+    ) -> None:
+        kit = self.off_then_deleted()
+
+        reply = kit.skill_manage(
+            "create", name="trade-plan", description="Use when planning a trade", body="- y"
+        )
+
+        (stored,) = learned()
+        assert (stored.body, stored.enabled) == ("- y", False)
+        assert "Saved the skill trade-plan. It starts off" in reply
+        assert "turn it on in your Skills settings" in reply
+
+    def test_after_the_traders_own_delete_a_skill_made_again_starts_on(self) -> None:
+        from services.agent import learned_skills, memory
+
+        kit = self.kit()
+        kit.skill_manage(
+            "create", name="trade-plan", description="Use when planning a trade", body="- x"
+        )
+        agent_db.set_learned_skill_enabled(USER, memory.BUILTIN_BOT, "trade-plan", False)
+        (stored,) = learned()
+        assert agent_db.write_learned_skill(
+            USER,
+            memory.BUILTIN_BOT,
+            "trade-plan",
+            None,
+            expected_revision=stored.revision,
+            actor="person",
+            summary="Deleted trade-plan",
+        ) == (True, None)
+
+        reply = kit.skill_manage(
+            "create", name="trade-plan", description="Use when planning a trade", body="- y"
+        )
+
+        assert "Saved the skill trade-plan." in reply and "starts off" not in reply
+        (made,) = learned()
+        assert (made.body, made.enabled) == ("- y", True)
+        section = learned_skills.index_section(USER, None)
+        assert section is not None and "trade-plan" in section.body
+        assert "- y" in kit.skill_manage("read", name="trade-plan")
+
+    def test_undoing_the_delete_of_an_off_skill_brings_it_back_off(self) -> None:
+        from services.agent import memory
+
+        self.off_then_deleted()
+        (latest, *_rest) = agent_db.skill_changes(USER, memory.BUILTIN_BOT) or []
+
+        assert agent_db.undo_skill_change(USER, memory.BUILTIN_BOT, latest["id"]) == (True, None)
+
+        (stored,) = learned()
+        assert (stored.body, stored.enabled) == ("- x", False)
+
+    def test_switching_a_skill_off_leaves_its_latest_change_undoable(self) -> None:
+        from services.agent import memory
+
+        kit = self.kit()
+        kit.skill_manage(
+            "create", name="trade-plan", description="Use when planning a trade", body="- x"
+        )
+        kit.skill_manage("patch", name="trade-plan", old_text="- x", new_text="- y")
+        agent_db.set_learned_skill_enabled(USER, memory.BUILTIN_BOT, "trade-plan", False)
+        (latest, *_rest) = agent_db.skill_changes(USER, memory.BUILTIN_BOT) or []
+
+        assert agent_db.undo_skill_change(USER, memory.BUILTIN_BOT, latest["id"]) == (True, None)
+
+        (stored,) = learned()
+        assert (stored.body, stored.enabled) == ("- x", False)
+
     def test_an_unknown_name_is_not_switched(self) -> None:
         from services.agent import memory
 
         assert agent_db.set_learned_skill_enabled(USER, memory.BUILTIN_BOT, "nope", True) is False
+
+
+class Unwritten:
+    """A chat app that is never written to while a turn is read."""
+
+    def say(self, text: str) -> None:
+        raise AssertionError(text)
+
+    def working(self) -> None:
+        pass
+
+    def ask(self, text: str, token: str, can_approve: bool) -> None:
+        raise AssertionError(text)
+
+    def show(self, media: Any) -> bool:
+        raise AssertionError(media)
 
 
 def item_rows() -> list[dict[str, Any]]:

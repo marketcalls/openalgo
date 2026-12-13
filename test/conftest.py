@@ -62,6 +62,10 @@ os.environ.pop("AGENT_VAULT_DIR", None)
 # httpx for the whole process.
 os.environ["AGNO_TELEMETRY"] = "false"
 
+# Importing app.py starts the update check, which asks GitHub for the latest
+# release. A test that wants it on sets the switch itself.
+os.environ["OPENALGO_UPDATE_CHECK"] = "False"
+
 # utils.broker_keys reads the .env file itself to learn which broker .env sets
 # (os.environ holds whichever broker was logged in last). Point it at a file
 # that does not exist, so no test reads the operator's broker keys and every
@@ -122,6 +126,33 @@ def _agent_media_links_forgotten():
     if module is not None:
         module._reset_for_tests()
     yield
+
+
+@pytest.fixture(autouse=True)
+def _agent_background_runs_forgotten():
+    """No test's background run waits behind, or is spaced from, another test's.
+
+    The run queue keeps its running slots, its waiting runs and its last start
+    per process, and every test runs on the same clock. Only when a test has
+    imported the module.
+    """
+    import sys
+
+    module = sys.modules.get("services.agent.run_queue")
+    if module is not None:
+        module._reset_for_tests()
+    yield
+
+
+@pytest.fixture
+def background_starts_not_spaced(monkeypatch):
+    """Background runs start with no time between them, for a test that starts
+    several at one instant and is not about the spacing."""
+    from datetime import timedelta
+
+    from services.agent import run_queue
+
+    monkeypatch.setattr(run_queue, "START_SPACING", timedelta(0))
 
 
 @pytest.fixture

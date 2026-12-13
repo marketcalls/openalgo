@@ -15,7 +15,15 @@ import test_agent_routines as routine_tests
 
 from blueprints import agent as agent_routes
 from database import agent_db
-from services.agent import compaction, events, live_turns, report_delivery, reports, routines
+from services.agent import (
+    compaction,
+    events,
+    inbox,
+    live_turns,
+    report_delivery,
+    reports,
+    routines,
+)
 
 pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
 
@@ -243,6 +251,24 @@ class TestARun:
         assert item["card"]["report"].startswith("NIFTY broke out.")
         assert report_of(run["id"]) == "asked"
 
+    def test_a_report_is_marked_asked_only_once_its_question_s_item_is_open(
+        self, store: list[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        run = started_run()
+        opened = inbox.report_question
+        while_opening: list[str | None] = []
+
+        def watched(chat: int, held: Any, question: str) -> int | None:
+            while_opening.append(report_of(run["id"]))
+            return opened(chat, held, question)
+
+        monkeypatch.setattr(inbox, "report_question", watched)
+
+        reports.turn_ended(run["conversation_id"], USER, "Breakout.\nNEEDS INPUT: Buy it?")
+
+        assert while_opening == ["posted"]
+        assert report_of(run["id"]) == "asked"
+
     def test_a_chosen_chat_is_used_only_when_it_is_the_traders(self, store: list[str]) -> None:
         mine, theirs = check_back_tests.conversation(), check_back_tests.conversation(OTHER)
         routine = {"id": 1, "name": "Scan", "trigger": "schedule", "bot_id": None}
@@ -286,8 +312,64 @@ class TestARun:
         assert reports.target({"user_id": USER, "routine": routine}) == chat
 
 
+class TestMainChat:
+    def test_two_reports_at_once_find_one_main_chat(
+        self, store: list[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        making = threading.Event()
+        release = threading.Event()
+        create = agent_db.create_conversation
+        made: list[int] = []
+
+        def held(*args: Any, **kwargs: Any) -> Any:
+            made.append(1)
+            if len(made) == 1:
+                making.set()
+                release.wait(10)
+            return create(*args, **kwargs)
+
+        monkeypatch.setattr(agent_db, "create_conversation", held)
+        found: list[int | None] = []
+
+        def find() -> None:
+            found.append(agent_db.special_chat(USER, None, "main", "Main"))
+            agent_db.db_session.remove()
+
+        first = threading.Thread(target=find)
+        second = threading.Thread(target=find)
+        first.start()
+        assert making.wait(10)
+        second.start()
+        second.join(0.5)
+        release.set()
+        first.join(10)
+        second.join(10)
+
+        assert len(found) == 2 and len(set(found)) == 1
+        assert made == [1]
+
+
 @pytest.mark.usefixtures("every_day", "sent")
 class TestQuestionsAndChats:
+    def test_a_question_is_on_its_way_until_its_report_is_marked_asked(
+        self, store: list[str]
+    ) -> None:
+        run = started_run()
+        assert agent_db.record_run_report(run["id"], "held", text="A gap.", question="Buy?")
+
+        assert agent_db.coming_question(run["id"], USER) == agent_db.ComingQuestion(None)
+        assert agent_db.coming_question(run["id"], "someone-else") is None
+        assert agent_db.take_held_report(run["id"], "posted")
+        assert agent_db.coming_question(run["id"], USER) == agent_db.ComingQuestion(None)
+        agent_db.mark_report_asked(run["id"])
+        assert agent_db.coming_question(run["id"], USER) is None
+
+    def test_a_report_without_a_question_has_none_on_its_way(self, store: list[str]) -> None:
+        run = started_run()
+        assert agent_db.record_run_report(run["id"], "held", text="A gap.")
+
+        assert agent_db.coming_question(run["id"], USER) is None
+
     def test_a_report_ending_in_a_question_line_of_its_own_opens_no_item(
         self, store: list[str]
     ) -> None:
@@ -347,6 +429,7 @@ class TestQuestionsAndChats:
 
 
 class TestHolding:
+    @pytest.mark.usefixtures("background_starts_not_spaced")
     def test_a_report_waits_for_the_chats_turn_and_follows_it_in_finishing_order(
         self, store: list[str]
     ) -> None:
@@ -571,6 +654,46 @@ class TestEndToEnd:
         assert len(sent) == 1
         (run,) = agent_db.routine_runs(routine_id, USER, limit=1) or []
         assert run.get("report") == "posted"
+
+
+class TestTryAgain:
+    def test_a_truncate_that_would_remove_a_report_is_refused_and_removes_nothing(
+        self, turns: Any
+    ) -> None:
+        chat = main_chat()
+        asked, _ = agent_db.add_message(chat, "user", "How is SBIN?")
+        assert asked is not None
+        agent_db.add_message(chat, "assistant", "Up 2%.")
+        agent_db.add_message(
+            chat, "assistant", "Gap scan: none.", notices=[{"type": reports.NOTICE, "run_id": 7}]
+        )
+
+        status, body = inbox_tests.call(
+            turns, "delete", f"/conversations/{chat}/messages/{asked['id']}"
+        )
+
+        assert (status, body["message"]) == (409, agent_routes.REPORT_KEPT)
+        assert [row["content"] for row in agent_db.list_messages(chat)] == [
+            "How is SBIN?",
+            "Up 2%.",
+            "Gap scan: none.",
+        ]
+
+    def test_a_truncate_after_the_report_still_cuts(self, turns: Any) -> None:
+        chat = main_chat()
+        agent_db.add_message(
+            chat, "assistant", "Gap scan: none.", notices=[{"type": reports.NOTICE, "run_id": 7}]
+        )
+        asked, _ = agent_db.add_message(chat, "user", "How is SBIN?")
+        assert asked is not None
+        agent_db.add_message(chat, "assistant", "Up 2%.")
+
+        status, body = inbox_tests.call(
+            turns, "delete", f"/conversations/{chat}/messages/{asked['id']}"
+        )
+
+        assert (status, body["removed"]) == (200, 2)
+        assert [row["content"] for row in agent_db.list_messages(chat)] == ["Gap scan: none."]
 
 
 def test_a_routine_with_no_run_chat_reports_nothing(store: list[str]) -> None:

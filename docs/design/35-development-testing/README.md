@@ -35,7 +35,7 @@ uv run pytest test/test_scalping_risk_monitor.py -v
 Run from `frontend/`:
 
 ```bash
-npm ci
+OPENUI_TELEMETRY_DISABLED=1 npm ci
 npm run lint
 npm run test:run
 npm run test:coverage

@@ -395,7 +395,7 @@ class TestScope:
 
         keys = {spec.key for spec in agent_tools.select_specs(bots.scoped(context(), bot))}
 
-        assert keys == {"market", "symbols", bots.ORDERS_TOOLKIT, bots.SKILL_CARD_TOOLKIT}
+        assert keys == {"market", "symbols", *bots.ALWAYS_OFFERED, bots.SKILL_CARD_TOOLKIT}
 
     def test_may_trade_alone_decides_the_order_tools(self) -> None:
         with pytest.raises(ValueError, match="does not exist: orders"):
@@ -639,7 +639,7 @@ class TestRoutes:
         assert asked.toolkits == {
             "market",
             "options",
-            bots.ORDERS_TOOLKIT,
+            *bots.ALWAYS_OFFERED,
             bots.SKILL_CARD_TOOLKIT,
         }
         assert asked.trading_enabled is False
@@ -840,7 +840,7 @@ class TestRoutes:
         response.get_data()
         ((asked, kwargs),) = routes.built
         assert kwargs["model_id"] == model_id
-        assert asked.toolkits == {"market", bots.ORDERS_TOOLKIT, bots.SKILL_CARD_TOOLKIT}
+        assert asked.toolkits == {"market", *bots.ALWAYS_OFFERED, bots.SKILL_CARD_TOOLKIT}
         assert asked.turn_origin is None
 
     def test_an_approval_resumes_a_routine_s_turn_as_the_routine_s(
@@ -889,7 +889,7 @@ class TestRoutes:
         ((asked, kwargs),) = routes.built
         assert asked.bot_id == bot["id"]
         assert asked.paper is True
-        assert asked.toolkits == {"market", bots.ORDERS_TOOLKIT}
+        assert asked.toolkits == {"market", *bots.ALWAYS_OFFERED}
         (section,) = [s for s in kwargs["extra_sections"] if s.key == bots.SECTION_KEY]
         assert "Watch the open" in section.body
 
@@ -944,6 +944,46 @@ class TestRoutes:
         ((asked, _kwargs),) = routes.built
         assert asked.paper is True
 
+    def test_an_approval_after_a_message_steered_in_keeps_how_its_question_was_asked(
+        self, routes: Any, monkeypatch: Any
+    ) -> None:
+        bot = new_bot(toolkits=["market"], may_trade=True, paper=True)
+        chat_id = conversation(bot_id=bot["id"])
+        notices = agent_routes._run_options_notice(None, [], False, paper=True)
+        question, _failure = agent_db.add_message(chat_id, "user", "Buy one lot", notices=notices)
+        assert question is not None
+        agent_routes._store_steer(
+            agent_routes._TurnRecorder(), chat_id, {"content": "Make it NIFTY"}
+        )
+        paused = [{"type": "confirm", "tool": "place_order"}, {"type": "run", "run_id": "paused"}]
+        answer, _failure = agent_db.add_message(chat_id, "assistant", "", notices=paused)
+        assert answer is not None
+        assert [(row["content"], row["sent_mid_turn"]) for row in agent_db.list_messages(chat_id)][
+            :2
+        ] == [("Buy one lot", False), ("Make it NIFTY", True)]
+        assert call(routes, "patch", f"/bots/{bot['id']}", {"paper": False})[0] == 200
+        monkeypatch.setattr(
+            agent_routes.agent_stream, "stream_continue", lambda *_a, **_k: iter([DONE])
+        )
+
+        paused_on(chat_id)
+        response = routes.client.post(
+            f"{API}/chat/confirm",
+            json={
+                "conversation_id": chat_id,
+                "run_id": "paused",
+                "session_id": "session-1",
+                "decisions": {"call-1": True},
+                "trading_enabled": True,
+            },
+        )
+
+        assert response.status_code == 200, response.get_data(as_text=True)
+        response.get_data()
+        ((asked, _kwargs),) = routes.built
+        assert asked.paper is True
+        assert asked.web_search_enabled is False
+
 
 class TestEngineRoute:
     def test_an_engine_chat_opened_with_a_bot_is_scoped_and_taught_as_that_bot(
@@ -992,7 +1032,7 @@ class TestEngineRoute:
         assert seen["context"].toolkits == {
             "market",
             "options",
-            bots.ORDERS_TOOLKIT,
+            *bots.ALWAYS_OFFERED,
             bots.SKILL_CARD_TOOLKIT,
         }
         assert seen["context"].web_search_enabled is False

@@ -28,6 +28,10 @@ arrives (every mode exits on stdin EOF, as the real CLI does):
   ``uuid``, and an answer that quotes it
 - ``steer-dropped``: the same up to that ``result``, then nothing until stdin
   closes
+- ``steer-many``: calls the mounted bridge's ``tool`` knob first when it is set
+  (one delta otherwise), then takes ``steers`` messages (2 by default) as
+  ``steer`` takes one, each answered with ``Noted: <message>. ``, and ends
+  with an answer naming every one of them
 - ``exit-early``: ``init`` and one delta, then exit 3
 - ``malformed``: two lines that are not JSON and one line over 1 MiB, then the
   happy answer
@@ -41,10 +45,19 @@ arrives (every mode exits on stdin EOF, as the real CLI does):
 - ``bridge-call``: calls the mounted bridge's ``tool`` knob (``get_quote`` by
   default) with the ``args`` knob, ``calls`` times (1 by default), streaming
   each ``tool_use`` block and writing its ``tool_result``, then the happy answer
+  (the ``answer`` knob's text when set); with a ``pair`` knob, each of its
+  ``{"tool", "args"}`` in turn instead
 - ``bridge-down``: ``init`` reports the mounted server ``failed`` with no tools
 - ``bridge-stale``: calls ``mcp__<server>__<tool>`` for the ``tool`` knob
   (``web_search`` by default), a tool the mounted server does not list, as a
   resumed session remembering an earlier turn's tool does, then the happy answer
+- ``bare-name``: calls the ``tool`` knob (``read_ui_guide`` by default) by its
+  bare name, which the CLI does not have, and writes the error result 2.1.346
+  writes for it, then the happy answer
+- ``bare-name-ran``: the same call with a result that is not an error, as if
+  the CLI had a tool by that name and ran it
+- ``bare-name-near-miss``: the same call with an error result that is the
+  refusal with more after the name
 - ``bridge-lost``: kills the mounted server's process, then calls its
   ``get_quote`` and writes the failed result, then the happy answer
 - ``tool-result-unknown``: a ``tool_result`` for a call that was never made
@@ -661,9 +674,13 @@ def bridge_calls(session: str, settings: dict, mounts: Mounts) -> None:
     if isinstance(arguments, str):
         arguments = json.loads(arguments)
     server = mounts.first_server()
-    for index in range(int(settings.get("calls", 1))):
-        tool_call(session, mounts, f"toolu_b{index + 1}", f"mcp__{server}__{tool}", arguments)
-    answer(session)
+    calls = settings.get("pair") or [{"tool": tool, "args": arguments}] * int(
+        settings.get("calls", 1)
+    )
+    for index, call in enumerate(calls):
+        qualified = f"mcp__{server}__{call['tool']}"
+        tool_call(session, mounts, f"toolu_b{index + 1}", qualified, call.get("args") or {})
+    answer(session, (str(settings["answer"]),) if settings.get("answer") else ANSWER)
 
 
 def lookup(session: str, settings: dict, mounts: Mounts) -> None:
@@ -703,6 +720,16 @@ def play(
     elif mode == "bridge-stale":
         stale = settings.get("tool", "web_search")
         tool_call(session, mounts, "toolu_stale", f"mcp__{mounts.first_server()}__{stale}", {})
+        answer(session)
+    elif mode in ("bare-name", "bare-name-ran", "bare-name-near-miss"):
+        bare = settings.get("tool", "read_ui_guide")
+        if mode != "bare-name-ran":
+            tail = ". done" if mode == "bare-name-near-miss" else ""
+            text = f"<tool_use_error>Error: No such tool available: {bare}{tail}</tool_use_error>"
+            result = {"content": [{"type": "text", "text": text}], "isError": True}
+        else:
+            result = {"content": [{"type": "text", "text": "done"}], "isError": False}
+        tool_call(session, mounts, "toolu_bare", bare, {"topic": "openui"}, builtin=result)
         answer(session)
     elif mode == "bridge-lost":
         server = mounts.first_server()
@@ -750,6 +777,8 @@ def play(
         delta("text_delta", "Working")
     elif mode in ("steer", "steer-dropped"):
         steered(mode, session, mounts, argv)
+    elif mode == "steer-many":
+        steered_many(session, settings, mounts, argv)
     elif mode == "exit-early":
         delta("text_delta", "half an answer")
         fake.err("fake-claude: simulated crash before result\n")
@@ -830,6 +859,61 @@ def steered(mode: str, session: str, mounts: Mounts, argv: list[str]) -> None:
         }
     )
     answer(session, ("Answering: ", prompt_text(message)))
+
+
+def steered_many(session: str, settings: dict, mounts: Mounts, argv: list[str]) -> None:
+    tool = settings.get("tool")
+    if tool:
+        arguments = settings.get("args") or {}
+        tool_call(session, mounts, "toolu_b1", f"mcp__{mounts.first_server()}__{tool}", arguments)
+        said = ""
+    else:
+        said = "Looking at NIFTY. "
+        delta("text_delta", said)
+    heard: list[str] = []
+    for _ in range(int(settings.get("steers", 2))):
+        line = sys.stdin.readline()
+        if not line:
+            return
+        message = json.loads(line)
+        if said:
+            send(
+                {
+                    "type": "assistant",
+                    "session_id": session,
+                    "message": {"content": [{"type": "text", "text": said}]},
+                }
+            )
+        send(
+            {
+                "type": "result",
+                "subtype": "success",
+                "is_error": False,
+                "session_id": session,
+                "queued_turn_count": 0,
+                "usage": USAGE,
+            }
+        )
+        init(
+            session,
+            arg_after(argv, "--model") or DEFAULT_MODEL,
+            "steer-many",
+            mounts,
+            builtin_tools(argv),
+        )
+        send(
+            {
+                "type": "user",
+                "isReplay": True,
+                "uuid": message.get("uuid"),
+                "session_id": session,
+                "message": message.get("message"),
+            }
+        )
+        heard.append(prompt_text(message))
+        said = f"Noted: {heard[-1]}. "
+        delta("text_delta", said)
+    answer(session, ("Answering: ", " + ".join(heard)))
 
 
 def injected_line(settings: dict) -> object:

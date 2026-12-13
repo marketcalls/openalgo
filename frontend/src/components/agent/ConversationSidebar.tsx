@@ -92,6 +92,7 @@ import { BotAvatar } from './BotAvatar'
 import { BotRowMenu } from './BotRowMenu'
 import { ChatSearch } from './ChatSearch'
 import { InboxButton } from './Inbox'
+import { TradingTag } from './TradingTag'
 
 /** Where the collapsed preference is remembered, namespaced like every oa- key. */
 const COLLAPSED_KEY = 'oa-agent-sidebar-collapsed'
@@ -937,16 +938,21 @@ function ChatRow({ conversation, active, opening, busy, onOpen, onDelete }: Chat
         >
           {label}
         </span>
-        {conversation.running ? (
-          <span className="flex items-center gap-1.5 text-[11px] leading-none text-primary">
-            <span className="size-1.5 animate-pulse rounded-full bg-primary" aria-hidden />
-            Answering
-          </span>
-        ) : (
-          <span className="text-[11px] leading-none text-muted-foreground">
-            {formatRelative(conversation.updated_at)}
-          </span>
-        )}
+        <span className="flex items-center gap-2">
+          {conversation.running ? (
+            <span className="flex items-center gap-1.5 text-[11px] leading-none text-primary">
+              <span className="size-1.5 animate-pulse rounded-full bg-primary" aria-hidden />
+              {conversation.queued ? `Answering · ${conversation.queued} queued` : 'Answering'}
+            </span>
+          ) : (
+            <span className="text-[11px] leading-none text-muted-foreground">
+              {conversation.queued
+                ? `${conversation.queued} queued`
+                : formatRelative(conversation.updated_at)}
+            </span>
+          )}
+          <TradingTag conversation={conversation} />
+        </span>
       </button>
       <div className="absolute right-1 flex items-center">
         {opening ? (

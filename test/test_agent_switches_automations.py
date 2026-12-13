@@ -26,6 +26,7 @@ from services.agent import (
     chat_bridge,
     check_backs,
     events,
+    inbox,
     order_watches,
     routine_calls,
     routines,
@@ -66,6 +67,11 @@ def enabled(routine_id: int) -> bool:
 
 def scheduled_ids() -> set[int]:
     return {routine.id for routine in agent_db.scheduled_routines()}
+
+
+def open_item(item_id: int) -> bool:
+    item = agent_db.get_inbox_item(USER, item_id)
+    return item is not None and item["state"] == agent_db.INBOX_OPEN
 
 
 def bot_off(bot_id: int) -> None:
@@ -373,6 +379,7 @@ class TestSwitchesHoldWatchesAndCheckBacks:
         assert check_backs.run_due(starter, check_backs.utcnow()) == 1
         assert check_back_tests.status_of(check_back)[0] == "started"
 
+    @pytest.mark.usefixtures("background_starts_not_spaced")
     def test_a_bot_switched_off_holds_only_its_own_check_backs_and_price_watches(self) -> None:
         bot = bot_tests.new_bot()
         theirs = check_back_tests.conversation(bot_id=bot["id"])
@@ -634,6 +641,40 @@ class TestChatLinksSwitchedOff:
         said = chat_bridge.decide(chat_app_tests.link(), "gone", False, chat_app_tests.Messages())
 
         assert said.endswith("waits in OpenAlgo: https://algo.example.in/agent/inbox")
+
+    def test_a_report_question_is_not_offered_where_the_link_is_off_and_no_reply_answers_it(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        chat_app_tests.paired()
+        assert agent_db.set_channel_enabled(USER, "telegram", False)
+        pinged: list[tuple[Any, ...]] = []
+        monkeypatch.setattr(inbox, "ping_question", lambda *args: pinged.append(args))
+        sent: list[str] = []
+        _main, item_id = chat_app_tests.TestReportQuestions().asked(monkeypatch, sent=sent)
+        app = chat_app_tests.Messages()
+
+        chat_bridge.answer(chat_app_tests.account(), "Yes, buy 1", app)
+
+        assert bridge.started == []
+        assert app.said == [chat_bridge.paused_here(bots.builtin_name())]
+        assert len(sent) == 1 and "Your next message here" not in sent[0]
+        assert [args[3] for args in pinged] == ["Buy SBIN?"]
+        assert open_item(item_id)
+
+    def test_a_question_held_before_the_link_went_off_waits_until_it_is_on_again(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        chat_app_tests.paired()
+        main, item_id = chat_app_tests.TestReportQuestions().asked(monkeypatch)
+        assert agent_db.set_channel_enabled(USER, "telegram", False)
+
+        chat_bridge.answer(chat_app_tests.account(), "Yes, buy 1", chat_app_tests.Messages())
+
+        assert bridge.started == []
+        assert open_item(item_id)
+        assert agent_db.set_channel_enabled(USER, "telegram", True)
+        chat_bridge.answer(chat_app_tests.account(), "Yes, buy 1", chat_app_tests.Messages())
+        assert [chat for _user, chat, _words, _trading in bridge.started] == [main]
 
     def test_the_switch_takes_only_true_or_false(self, bridge: Any, routes: Any) -> None:
         chat_app_tests.paired()

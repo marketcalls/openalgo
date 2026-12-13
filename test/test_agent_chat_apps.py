@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 import pytest
 import test_agent_bots as bot_tests
+import test_agent_routines as routine_tests
 from agent_engines_harness import agent_app
 from test_agent_check_backs import wait_until
 
@@ -597,6 +598,27 @@ class TestTheBridge:
 
         assert (bridge.started, app.said) == ([], [chat_bridge.BUSY])
 
+    def test_a_message_sent_while_the_chat_answers_waits_for_its_turn(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paired()
+        monkeypatch.setattr(live_turns, "busy", lambda *_args: True)
+        queued: list[tuple[str, str, dict]] = []
+
+        def keep(user_id: str, _conversation_id: int, words: str, channel: Any) -> bool:
+            queued.append((user_id, words, dict(channel)))
+            return True
+
+        monkeypatch.setattr(chat_bridge._connection, "queue", keep)
+        app = Messages()
+
+        chat_bridge.answer(account(), "And my positions?", app)
+
+        assert (bridge.started, app.said) == ([], [chat_bridge.QUEUED])
+        assert [(user, words, channel["kind"]) for user, words, channel in queued] == [
+            (USER, "And my positions?", "telegram")
+        ]
+
     def test_a_turn_that_cannot_start_says_why(self, bridge: Any) -> None:
         paired()
         bridge.refusal = TurnStart(reason="Options desk is archived.")
@@ -964,8 +986,11 @@ def offered(frame: dict[str, Any]) -> str:
 
 
 class TestReportQuestions:
-    def asked(self, monkeypatch: pytest.MonkeyPatch, run_id: int = 7) -> tuple[int, int]:
-        """A routine's report that asks, written into the main chat and sent to Telegram."""
+    def asked(
+        self, monkeypatch: pytest.MonkeyPatch, run_id: int = 7, sent: list[str] | None = None
+    ) -> tuple[int, int]:
+        """A routine's report that asks, written into the main chat and sent to Telegram;
+        what Telegram was sent goes into ``sent``."""
         main = agent_db.special_chat(USER, None, "main", "Main")
         assert main is not None
         item_id = inbox.report_question(
@@ -979,13 +1004,20 @@ class TestReportQuestions:
             "Buy SBIN?",
         )
         assert item_id is not None
-        monkeypatch.setattr(report_delivery, "send_one", lambda *_args: report_delivery.DELIVERED)
-        report_delivery.send_all(
+        said = [] if sent is None else sent
+
+        def send_one(_name: str, _user_id: str, text: str) -> str:
+            said.append(text)
+            return report_delivery.DELIVERED
+
+        monkeypatch.setattr(report_delivery, "send_one", send_one)
+        report_delivery._queue(
+            "telegram",
             report_delivery.Outgoing(
                 run_id, 1, USER, "Gap scan", "Question: Buy SBIN?", "Buy SBIN?"
             ),
-            ["telegram"],
         )
+        assert report_delivery.drain(10)
         return main, item_id
 
     def test_the_next_message_answers_it_in_the_chat_the_report_is_in(
@@ -1033,6 +1065,143 @@ class TestReportQuestions:
         bridge.refusal = None
         chat_bridge.answer(account(), "Yes, buy 1", Messages())
         assert bridge.started[-1][1] == main
+
+    def test_an_answer_sent_while_the_reports_chat_answers_is_never_queued_as_a_message(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paired()
+        _main, item_id = self.asked(monkeypatch)
+        monkeypatch.setattr(live_turns, "busy", lambda *_args: True)
+        queued: list[str] = []
+
+        def keep(_user_id: str, _conversation_id: int, words: str, _channel: Any) -> bool:
+            queued.append(words)
+            return True
+
+        monkeypatch.setattr(chat_bridge._connection, "queue", keep)
+        app = Messages()
+
+        chat_bridge.answer(account(), "Yes, buy 1", app)
+
+        assert (queued, app.said) == ([], [chat_bridge.BUSY])
+        assert agent_db.get_inbox_item(USER, item_id)["state"] == agent_db.INBOX_OPEN
+
+    def test_a_reply_before_the_report_reaches_its_busy_chat_says_so_and_answers_later(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paired()
+        coming_for(monkeypatch, None)
+        monkeypatch.setattr(report_delivery, "send_one", lambda *_args: report_delivery.DELIVERED)
+        report_delivery._queue(
+            "telegram",
+            report_delivery.Outgoing(7, 1, USER, "Gap scan", "Question: Buy SBIN?", "Buy SBIN?"),
+        )
+        assert report_delivery.drain(10)
+        app = Messages()
+
+        chat_bridge.answer(account(), "Yes, buy 1", app)
+
+        assert bridge.started == []
+        assert app.said == [chat_bridge.QUESTION_NOT_OPEN]
+        main = agent_db.special_chat(USER, None, "main", "Main")
+        item_id = inbox.report_question(
+            main,
+            {
+                "id": 7,
+                "user_id": USER,
+                "routine": {"name": "Gap scan", "options": {"send_to": ["telegram"]}},
+                "report_text": "A gap up.\n\nQuestion: Buy SBIN?",
+            },
+            "Buy SBIN?",
+        )
+        chat_bridge.answer(account(), "Yes, buy 1", Messages())
+        ((_user, chat, words, _trading),) = bridge.started
+        assert (chat, words) == (main, "Yes, buy 1")
+        settled = agent_db.get_inbox_item(USER, item_id)
+        assert settled is not None and settled["state"] != agent_db.INBOX_OPEN
+
+    def test_a_pairing_with_another_bot_never_answers_this_bot_s_question(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        other = bot_tests.new_bot()
+        paired(other["id"])
+        main, item_id = self.asked(monkeypatch)
+
+        chat_bridge.answer(account(), "Yes, buy 1", Messages())
+
+        ((_user, chat, _words, _trading),) = bridge.started
+        assert chat != main
+        assert agent_db.get_inbox_item(USER, item_id)["state"] == agent_db.INBOX_OPEN
+
+    def test_a_pairing_with_another_bot_writes_to_its_own_chat_before_the_question_opens(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        other = bot_tests.new_bot()
+        paired(other["id"])
+        request_id = f"{inbox.REPORT_REQUEST}{held_question_run()}"
+        channel_approvals.hold_question("telegram", USER, request_id)
+        app = Messages()
+
+        chat_bridge.answer(account(), "Yes, buy 1", app)
+
+        assert chat_bridge.QUESTION_NOT_OPEN not in app.said
+        ((_user, _chat, words, _trading),) = bridge.started
+        assert words == "Yes, buy 1"
+        held = channel_approvals.take_question("telegram", USER)
+        assert held is not None and held.request_id == request_id
+
+    def test_waiting_for_the_question_to_open_never_lengthens_its_life(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paired()
+        clock = [0.0]
+        monkeypatch.setattr(
+            channel_approvals, "time", types.SimpleNamespace(monotonic=lambda: clock[0])
+        )
+        request_id = f"{inbox.REPORT_REQUEST}{held_question_run()}"
+        channel_approvals.hold_question("telegram", USER, request_id)
+        clock[0] = channel_approvals.QUESTION_LIFE_SECONDS - 60
+        early = Messages()
+        chat_bridge.answer(account(), "Yes, buy 1", early)
+        assert early.said == [chat_bridge.QUESTION_NOT_OPEN]
+
+        clock[0] = channel_approvals.QUESTION_LIFE_SECONDS + 60
+        late = Messages()
+        chat_bridge.answer(account(), "Yes, buy 1", late)
+
+        assert chat_bridge.QUESTION_NOT_OPEN not in late.said
+        ((_user, _chat, words, _trading),) = bridge.started
+        assert words == "Yes, buy 1"
+
+    def test_a_question_given_back_never_replaces_a_newer_one(self) -> None:
+        channel_approvals._reset_for_tests()
+        channel_approvals.hold_question("telegram", USER, "run-7", now=0.0)
+        older = channel_approvals.take_question("telegram", USER, now=1.0)
+        assert older is not None
+        channel_approvals.hold_question("telegram", USER, "run-8", now=2.0)
+
+        channel_approvals.give_back_question("telegram", USER, older)
+
+        newest = channel_approvals.take_question("telegram", USER, now=3.0)
+        assert newest is not None and newest.request_id == "run-8"
+
+
+def held_question_run(bot_id: int | None = None) -> int:
+    """A run of a routine of ``bot_id`` whose report asks and still waits for its chat."""
+    routine_id = routine_tests.made(bot_id=bot_id)
+    run_id = agent_db.claim_routine_run(routine_id, USER, routine_tests.NOW, "started")
+    assert run_id is not None
+    assert agent_db.record_run_report(run_id, "held", text="A gap.", question="Buy SBIN?")
+    return run_id
+
+
+def coming_for(monkeypatch: pytest.MonkeyPatch, bot_id: int | None, run_id: int = 7) -> None:
+    """Run ``run_id``'s report question on its way to the chat of ``bot_id``, its item not open."""
+    monkeypatch.setattr(
+        agent_db,
+        "coming_question",
+        lambda run, _user: agent_db.ComingQuestion(bot_id) if run == run_id else None,
+    )
 
 
 class TestDeciding:

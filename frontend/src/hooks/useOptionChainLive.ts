@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { SymbolData } from '@/lib/MarketDataManager'
 import { chainGreeks, forwardFromParity, priceForGreeks, yearsToExpiry } from '@/lib/optionGreeks'
-import type { OptionChainResponse, OptionStrike } from '@/types/option-chain'
+import type { ForwardSource, OptionChainResponse, OptionStrike } from '@/types/option-chain'
 import { useMarketData } from './useMarketData'
 import { useOptionChainPolling } from './useOptionChainPolling'
 
@@ -34,40 +34,36 @@ function withGreeks(
   underlyingLtp: number,
   clockOffsetMs: number,
   interestRate: number
-): { chain: OptionStrike[]; forwardPrice: number | null } {
+): { chain: OptionStrike[]; forwardPrice: number | null; forwardSource: ForwardSource | null } {
+  const polledForward = {
+    forwardPrice: polledData.forward_price ?? null,
+    forwardSource: polledData.forward_source ?? null,
+  }
   const timeToExpiry = yearsToExpiry(polledData.expiry_ts, clockOffsetMs)
   if (timeToExpiry <= 0) {
-    return { chain, forwardPrice: polledData.forward_price ?? null }
+    return { chain, ...polledForward }
   }
+
+  const legs = chain.map((row) => ({
+    strike: row.strike,
+    cePrice: row.ce ? priceForGreeks(row.ce.ltp, row.ce.bid, row.ce.ask) : 0,
+    pePrice: row.pe ? priceForGreeks(row.pe.ltp, row.pe.bid, row.pe.ask) : 0,
+  }))
 
   // Black-76 prices off the forward. The ATM legs are already streaming, so
   // put-call parity gives a live forward for free, and it tracks the futures
   // premium that a spot LTP would miss.
-  const atmRow = chain.find((row) => row.strike === polledData.atm_strike)
-  const forward = forwardFromParity(
-    polledData.atm_strike,
-    atmRow?.ce ? priceForGreeks(atmRow.ce.ltp, atmRow.ce.bid, atmRow.ce.ask) : 0,
-    atmRow?.pe ? priceForGreeks(atmRow.pe.ltp, atmRow.pe.bid, atmRow.pe.ask) : 0,
-    underlyingLtp
-  )
+  const forward = forwardFromParity(legs, polledData.atm_strike, underlyingLtp, timeToExpiry)
 
-  if (!(forward > 0)) {
-    return { chain, forwardPrice: polledData.forward_price ?? null }
+  if (!(forward.price > 0)) {
+    return { chain, ...polledForward }
   }
 
-  const greeks = chainGreeks(
-    chain.map((row) => ({
-      strike: row.strike,
-      cePrice: row.ce ? priceForGreeks(row.ce.ltp, row.ce.bid, row.ce.ask) : 0,
-      pePrice: row.pe ? priceForGreeks(row.pe.ltp, row.pe.bid, row.pe.ask) : 0,
-    })),
-    forward,
-    timeToExpiry,
-    interestRate
-  )
+  const greeks = chainGreeks(legs, forward.price, timeToExpiry, interestRate)
 
   return {
-    forwardPrice: forward,
+    forwardPrice: forward.price,
+    forwardSource: forward.source,
     chain: chain.map((row, i) => {
       const { ce: ceGreeks, pe: peGreeks } = greeks[i]
       return {
@@ -78,7 +74,7 @@ function withGreeks(
         ce: row.ce
           ? {
               ...row.ce,
-              implied_volatility: ceGreeks?.iv,
+              implied_volatility: ceGreeks?.iv ?? undefined,
               delta: ceGreeks?.delta,
               gamma: ceGreeks?.gamma,
               theta: ceGreeks?.theta,
@@ -88,7 +84,7 @@ function withGreeks(
         pe: row.pe
           ? {
               ...row.pe,
-              implied_volatility: peGreeks?.iv,
+              implied_volatility: peGreeks?.iv ?? undefined,
               delta: peGreeks?.delta,
               gamma: peGreeks?.gamma,
               theta: peGreeks?.theta,
@@ -166,6 +162,9 @@ export function mergeOptionChainMarketData(
     forward_price: hasRelevantTicks
       ? repriced.forwardPrice
       : (polledData.forward_price ?? repriced.forwardPrice),
+    forward_source: hasRelevantTicks
+      ? repriced.forwardSource
+      : (polledData.forward_source ?? repriced.forwardSource),
     chain: repriced.chain,
   }
 }
@@ -255,7 +254,7 @@ export function useOptionChainLive(
     const symbols: Array<{ symbol: string; exchange: string }> = []
 
     // Add the canonical underlying reference for real-time price updates.
-    // The backend, rather than this hook, resolves a perpetual or near-month future when needed.
+    // The backend, rather than this hook, resolves a perpetual or the expiry's own future when needed.
     // For CRYPTO: bare underlying (e.g. BTC) isn't tradeable — use perpetual (e.g. BTCUSDFUT)
     if (polledData) {
       symbols.push({

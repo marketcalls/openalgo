@@ -17,7 +17,7 @@ want.
 - ``ag_skill_change``    one row per write to a bot's skills, before and after, for Undo
 - ``ag_conversation``    what the UI lists
 - ``ag_message``         what the UI renders
-- ``ag_queued_message``  a question typed while its chat answered, sent next
+- ``ag_queued_message``  a message sent while its chat answered: steered in, or sent next
 - ``ag_check_back``      a time a bot set to come back to a chat, and what to check
 - ``ag_watch``           a price or an order a bot watches in a chat
 - ``ag_routine``         a task a bot does on a schedule, each run in a chat of its own
@@ -93,13 +93,14 @@ from sqlalchemy import (
 )
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import Mapped, mapped_column, scoped_session, sessionmaker
+from sqlalchemy.orm import Mapped, Query, mapped_column, scoped_session, sessionmaker
 
 from database import agent_vault
 from database.agent_vault import SecretUnreadable, VaultUnavailable
 from database.auth_db import decrypt_token
 from database.engine_factory import create_db_engine
 from utils import real_threading
+from utils.keyed_locks import KeyedLocks
 from utils.logging import get_logger
 from utils.thread_safe_cache import MISSING, LockedTTLCache
 
@@ -147,8 +148,36 @@ REASONING_EFFORTS = ("off", "low", "medium", "high")
 
 SURFACES = ("chat", "chart", "voice")
 
+#: ``ag_conversation.opened_on`` of a chat opened in the agent panel on /trading.
+#: Such a chat is stored as the built-in bot's ``chat``: the panel is that bot.
+OPENED_ON_TRADING = "trading"
+OPENED_ON = (OPENED_ON_TRADING,)
+
 MESSAGE_ROLES = ("user", "assistant", "system", "tool", "compaction")
-MESSAGE_ORIGINS = ("check_back", "routine", "watch")
+#: The origin of the message an AI routine's run opens its chat with: the run's task,
+#: which the run's own turn answers.
+ROUTINE_ORIGIN = "routine"
+#: A queued panel message's option holding the chart it was sent beside.
+#: Messages beside different charts never run together; a group beside one
+#: chart runs with the newest reading of it.
+QUEUED_CHART_FIELD = "chart_context"
+
+#: What makes two readings of a chart the same chart.
+_CHART_IDENTITY = ("symbol", "exchange", "interval")
+#: The origin of the message a Code routine's run opens its chat with: what its code
+#: printed, which no model wrote and no turn answers.
+CODE_RUN_ORIGIN = "code_run"
+MESSAGE_ORIGINS = ("check_back", CODE_RUN_ORIGIN, ROUTINE_ORIGIN, "watch")
+#: The notice of a routine's report written into a chat as an answer, which no turn there wrote.
+REPORT_NOTICE = "report"
+
+
+def carries_report(notices: Any) -> bool:
+    """Whether a message's ``notices`` mark it as a routine's report."""
+    return isinstance(notices, list) and any(
+        isinstance(entry, dict) and entry.get("type") == REPORT_NOTICE for entry in notices
+    )
+
 
 AUDIT_PHASES = ("attempt", "result", "decision")
 
@@ -162,6 +191,12 @@ MAX_ENGINE_CLI_PATH_CHARS = 4096
 
 #: How many questions may wait in one chat while its answer runs.
 MAX_QUEUED_PER_CONVERSATION = 10
+#: Why a message waits for the next turn though it was sent to steer: the turn
+#: cannot take its pictures, the turn waits on the trader's answer, or the
+#: trader stopped the turn to send it.
+QUEUE_HELD = ("files", "person", "restart")
+#: Messages queued this close together with the same switches run as one turn.
+QUEUE_COALESCE_SECONDS = 120
 
 QUEUE_FULL = (
     f"At most {MAX_QUEUED_PER_CONVERSATION} messages can wait in a chat. Send or remove one first."
@@ -546,6 +581,9 @@ class AgConversation(Base):
     #: Opened by a pick on a new bot's setup card; its turns are setup until the bot
     #: has instructions.
     setting_up = Column(Boolean, nullable=False, default=False, server_default=false())
+    #: Where the chat was opened when not the Agent page: ``trading`` for the
+    #: agent panel beside the chart (:data:`OPENED_ON_TRADING`), else None.
+    opened_on = Column(String(20), nullable=True)
     #: None for a chat a person works in; ``main``, the bot's chat its routines report
     #: into; ``results``, a routine's own results chat; ``run``, a routine run's chat.
     kind = Column(String(10), nullable=True)
@@ -589,6 +627,8 @@ class AgMessage(Base):
     #: Who wrote a ``user`` row the trader did not type: one of MESSAGE_ORIGINS,
     #: or None for the trader's own words.
     origin = Column(String(20), nullable=True)
+    #: A ``user`` row the running answer took in while it worked.
+    sent_mid_turn = Column(Boolean, nullable=False, default=False)
 
     created_at = Column(
         DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
@@ -598,12 +638,23 @@ class AgMessage(Base):
 
 
 class AgQueuedMessage(Base):
-    """A question typed while its chat was answering, sent as the next turn.
+    """A message sent while its chat was answering: waiting for the next turn, or
+    steered into the running one and not yet taken in.
 
-    The server sends the oldest one when the answer ends, whether or not a page
-    is open. ``options`` holds the turn's switches as the composer sent them
-    (``web_search``, ``trading_enabled``, ``reasoning_effort``); the model is
-    the chat's when the question is sent, not when it was typed.
+    The server sends the oldest waiting ones when the answer ends, whether or
+    not a page is open. ``options`` holds the turn's switches as the composer
+    sent them (``web_search``, ``trading_enabled``, ``reasoning_effort``), the
+    files it carries (``attachments``, as the composer sent them) and the chat
+    app it came from (``channel``); the model is the chat's when the message
+    is sent, not when it was typed.
+
+    ``steer_group`` is set while the message is steered into the running
+    turn: the messages steered together share it, and the row goes once the
+    turn takes them in. A turn that ends first puts them back to wait, so a
+    message is never lost between the two. ``held`` says why a message waits
+    when it did not choose to: ``files`` (the turn cannot take the files it carries),
+    ``person`` (the turn waits on the trader's answer) or ``restart`` (it
+    stopped the turn and goes first).
     """
 
     __tablename__ = "ag_queued_message"
@@ -618,6 +669,8 @@ class AgQueuedMessage(Base):
     user_id = Column(String(80), nullable=False)
     content = Column(Text, nullable=False)
     options = Column(JSON, nullable=True)
+    steer_group = Column(String(40), nullable=True)
+    held = Column(String(16), nullable=True)
 
     created_at = Column(
         DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
@@ -1254,6 +1307,9 @@ class AgImportedCall(Base):
 def init_db() -> None:
     """Create the agent tables if they do not exist, then add any missing connector row.
 
+    A message steered into a turn the last run of the app never finished waits
+    again, so a restart loses nothing.
+
     The connector rows are the ones ``upgrade/migrate_agent_mcp_connectors.py``
     adds too, through the same function, so either may run first.
 
@@ -1277,6 +1333,7 @@ def init_db() -> None:
         seed_connector_rows(engine)
     except Exception:
         logger.exception("Agent DB: could not add the MCP connector rows")
+    unsteer_all_queued()
     # Sealed by the app as the user it runs as, never by an upgrade script: an
     # update may run those as root, and a key file root makes is one the web
     # server cannot read.
@@ -1296,6 +1353,12 @@ def init_db() -> None:
         settle_install()
     except Exception:
         logger.exception("Agent DB: could not decide whether to ask about skills")
+    try:
+        from services.agent.skills.catalog import settle_uploaded_names
+
+        settle_uploaded_names()
+    except Exception:
+        logger.exception("Agent DB: could not settle the names of the uploaded skills")
     try:
         hold_secrets_for_masking()
     finally:
@@ -1490,6 +1553,7 @@ def conversation_to_dict(row: AgConversation, engine_kind: str | None = None) ->
         "bot_id": row.bot_id,
         "model_id": row.model_id,
         "setting_up": bool(row.setting_up),
+        "opened_on": row.opened_on,
         "kind": row.kind,
         "routine_id": row.routine_id,
         "created_at": _iso(row.created_at),
@@ -1523,6 +1587,7 @@ def message_to_dict(row: AgMessage) -> dict:
         "tools": row.tools or [],
         "notices": row.notices or [],
         "origin": row.origin,
+        "sent_mid_turn": bool(row.sent_mid_turn),
         "created_at": _iso(row.created_at),
     }
 
@@ -2672,11 +2737,15 @@ def create_conversation(
 ) -> tuple[dict | None, str | None]:
     """Open a conversation on one surface.
 
+    A conversation opened from the chart surface is the built-in bot's chat,
+    stored as ``chat`` and opened on :data:`OPENED_ON_TRADING`, so it is listed,
+    continued and remembered as every other chat of that bot is.
+
     Args:
         user_id: The session username.
         title: Optional title. The UI derives one from the first message when
             this is None.
-        surface: ``chat`` or ``chart``.
+        surface: ``chat``, ``chart`` or ``voice``.
         agno_session_id: The agno session this conversation is joined to, when
             it is already known.
         bot_id: The bot it belongs to, None for the built-in one.
@@ -2693,15 +2762,21 @@ def create_conversation(
         return None, f"Unknown surface '{surface}'"
     if kind is not None and kind not in CONVERSATION_KINDS:
         raise ValueError(f"Unknown conversation kind {kind!r}")
+    if surface == "chart" and bot_id is not None:
+        return None, "A chat opened beside the chart belongs to the built-in bot"
+    if surface == "chart" and kind is not None:
+        return None, "A routine's chat is never opened beside the chart"
+    trading = surface == "chart"
     try:
         row = AgConversation(
             user_id=user_id,
             title=(title or None),
-            surface=surface,
+            surface="chat" if trading else surface,
             agno_session_id=agno_session_id,
             bot_id=bot_id,
             model_id=model_id,
             setting_up=setting_up,
+            opened_on=OPENED_ON_TRADING if trading else None,
             kind=kind,
             routine_id=routine_id,
         )
@@ -2768,6 +2843,7 @@ def list_conversations(
     surface: str | Sequence[str] | None = None,
     limit: int = 100,
     of_bot: OfBot | None = None,
+    opened_on: str | None = None,
 ) -> list[dict]:
     """A user's conversations, most recently updated first, a routine run's own chats left out.
 
@@ -2781,6 +2857,7 @@ def list_conversations(
             hid every spoken session an operator had ever had.
         limit: Maximum rows to return.
         of_bot: Restrict to one bot's conversations; None lists every bot's.
+        opened_on: Restrict to the chats opened there, one of :data:`OPENED_ON`.
 
     Returns:
         A list of conversation dicts.
@@ -2800,6 +2877,8 @@ def list_conversations(
                 if of_bot.bot_id is None
                 else AgConversation.bot_id == of_bot.bot_id
             )
+        if opened_on is not None:
+            query = query.filter(AgConversation.opened_on == opened_on)
         rows = (
             query.order_by(AgConversation.updated_at.desc(), AgConversation.id.desc())
             .limit(limit)
@@ -3691,6 +3770,8 @@ def add_message(
     tools: list | None = None,
     notices: list | None = None,
     origin: str | None = None,
+    *,
+    sent_mid_turn: bool = False,
 ) -> tuple[dict | None, str | None]:
     """Append one turn, and move its conversation to the top of the list.
 
@@ -3703,6 +3784,8 @@ def add_message(
         content: The rendered text.
         tools: Tool timeline entries, as the UI renders them.
         notices: Notice frames raised during the turn.
+        origin: Who wrote a ``user`` row the trader did not type.
+        sent_mid_turn: Whether the running answer took this ``user`` row in.
 
     Returns:
         ``(payload, error)``. Exactly one of the two is not None.
@@ -3719,6 +3802,7 @@ def add_message(
             tools=tools,
             notices=notices,
             origin=origin,
+            sent_mid_turn=sent_mid_turn,
         )
         db_session.add(row)
         db_session.query(AgConversation).filter(AgConversation.id == conversation_id).update(
@@ -3769,6 +3853,59 @@ def list_messages(conversation_id: int, limit: int = 500, through: int | None = 
     except Exception:
         logger.exception("Could not list messages for agent conversation %s", conversation_id)
         return []
+
+
+_view_state_writers = KeyedLocks(name="agent view state")
+
+
+def save_view_state(conversation_id: int, view: str, state: dict[str, Any]) -> bool:
+    """Keep a view's picked values on the message that drew it.
+
+    The caller has checked the conversation is the signed-in user's. Two views
+    of one message share its row, so writers in one conversation take turns.
+
+    Args:
+        conversation_id: The view's conversation.
+        view: The view's id, from its ``ui`` sidecar entry.
+        state: The values, already checked.
+
+    Returns:
+        True when a message holds the view and the values were kept.
+    """
+    with _view_state_writers.hold(conversation_id):
+        try:
+            rows = (
+                db_session.query(AgMessage)
+                .filter(
+                    AgMessage.conversation_id == conversation_id,
+                    AgMessage.role == "assistant",
+                    cast(AgMessage.notices, Text).contains(view, autoescape=True),
+                )
+                .order_by(AgMessage.id.desc())
+                .all()
+            )
+            for row in rows:
+                entries = _with_view_state(row.notices, view, state)
+                if entries is not None:
+                    row.notices = entries
+                    db_session.commit()
+                    return True
+            return False
+        except Exception:
+            db_session.rollback()
+            logger.exception(
+                "Could not keep a view's values in agent conversation %s", conversation_id
+            )
+            return False
+
+
+def _with_view_state(notices: Any, view: str, state: dict[str, Any]) -> list[Any] | None:
+    entries = list(notices or [])
+    for index, entry in enumerate(entries):
+        if isinstance(entry, dict) and entry.get("type") == "ui" and entry.get("view") == view:
+            entries[index] = {**entry, "state": state}
+            return entries
+    return None
 
 
 def turn_rows(conversation_id: int, *, from_id: int = 0, with_text: bool = False) -> list[dict]:
@@ -3841,7 +3978,13 @@ def latest_compaction(conversation_id: int) -> dict | None:
     return message_to_dict(row) if row is not None else None
 
 
-def truncate_messages_from(conversation_id: int, message_id: int) -> list[dict]:
+class KeptMessage(Exception):
+    """A truncate would remove a message that is never removed; nothing was."""
+
+
+def truncate_messages_from(
+    conversation_id: int, message_id: int, *, kept_notice: str | None = None
+) -> list[dict]:
     """Remove one message and everything after it, returning what was removed.
 
     This is what an edit does to the transcript. The rows come back rather than
@@ -3860,9 +4003,13 @@ def truncate_messages_from(conversation_id: int, message_id: int) -> list[dict]:
     Args:
         conversation_id: The conversation to truncate.
         message_id: The first message to remove, kept in the removal.
+        kept_notice: A notice type whose messages are never removed.
 
     Returns:
         The removed rows, oldest first, as dicts.
+
+    Raises:
+        KeptMessage: A row to remove carries ``kept_notice``.
     """
     try:
         rows = (
@@ -3875,6 +4022,13 @@ def truncate_messages_from(conversation_id: int, message_id: int) -> list[dict]:
             .all()
         )
         removed = [message_to_dict(row) for row in rows]
+        if kept_notice is not None and any(
+            isinstance(entry, dict) and entry.get("type") == kept_notice
+            for row in removed
+            for entry in row.get("notices") or ()
+        ):
+            db_session.rollback()
+            raise KeptMessage(conversation_id)
         for row in rows:
             db_session.delete(row)
         if rows:
@@ -3890,6 +4044,8 @@ def truncate_messages_from(conversation_id: int, message_id: int) -> list[dict]:
             )
         db_session.commit()
         return removed
+    except KeptMessage:
+        raise
     except Exception:
         db_session.rollback()
         logger.exception(
@@ -3926,41 +4082,114 @@ def delete_messages(conversation_id: int) -> int:
 # ---------------------------------------------------------------------------
 
 
+def _queued_attachments(options: object) -> list[Mapping[str, Any]]:
+    files = options.get("attachments") if isinstance(options, Mapping) else None
+    return [item for item in files if isinstance(item, Mapping)] if isinstance(files, list) else []
+
+
+def _queued_files(options: object) -> list[dict]:
+    return [
+        {"name": str(item.get("name") or ""), "kind": str(item.get("kind") or "")}
+        for item in _queued_attachments(options)
+    ]
+
+
 def queued_to_dict(row: AgQueuedMessage) -> dict:
-    """One waiting question as the page shows it; its options stay on the server."""
+    """One message sent while its chat answered, as the page shows it.
+
+    Its options stay on the server; only the names of the files it carries go out.
+    """
     return {
         "id": row.id,
         "conversation_id": row.conversation_id,
         "content": row.content or "",
         "created_at": _iso(row.created_at),
+        "steering": row.steer_group is not None,
+        "held": row.held,
+        "files": _queued_files(row.options),
     }
 
 
+def _queued_in(conversation_id: int) -> Query[AgQueuedMessage]:
+    return (
+        db_session.query(AgQueuedMessage)
+        .filter(AgQueuedMessage.conversation_id == conversation_id)
+        .order_by(AgQueuedMessage.created_at, AgQueuedMessage.id)
+    )
+
+
 def list_queued(conversation_id: int) -> list[dict]:
-    """The questions waiting in a conversation, oldest first."""
+    """The messages sent while a conversation answered and not yet taken in, oldest first."""
     try:
-        rows = (
-            db_session.query(AgQueuedMessage)
-            .filter(AgQueuedMessage.conversation_id == conversation_id)
-            .order_by(AgQueuedMessage.created_at, AgQueuedMessage.id)
-            .all()
-        )
-        return [queued_to_dict(row) for row in rows]
+        return [queued_to_dict(row) for row in _queued_in(conversation_id).all()]
     except Exception:
         logger.exception("Could not list the waiting questions of conversation %s", conversation_id)
         return []
 
 
+def queued_attachments(conversation_id: int, queued_ids: Sequence[int]) -> list[dict]:
+    """The files ``queued_ids`` carry, as the composer sent them, oldest message first."""
+    if not queued_ids:
+        return []
+    try:
+        rows = _queued_in(conversation_id).filter(AgQueuedMessage.id.in_(list(queued_ids))).all()
+    except Exception:
+        logger.exception("Could not read the files of conversation %s's queue", conversation_id)
+        return []
+    return [dict(item) for row in rows for item in _queued_attachments(row.options)]
+
+
+def queued_options(conversation_id: int, queued_ids: Sequence[int]) -> dict[int, dict] | None:
+    """How each of ``queued_ids`` was sent, by id; None when they cannot be read."""
+    if not queued_ids:
+        return {}
+    try:
+        rows = _queued_in(conversation_id).filter(AgQueuedMessage.id.in_(list(queued_ids))).all()
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read how conversation %s's queue was sent", conversation_id)
+        return None
+    return {int(row.id): dict(row.options or {}) for row in rows}
+
+
+def queued_counts(conversation_ids: Iterable[int]) -> dict[int, int]:
+    """How many messages wait in each of ``conversation_ids`` that has any."""
+    ids = list(conversation_ids)
+    if not ids:
+        return {}
+    try:
+        rows = (
+            db_session.query(AgQueuedMessage.conversation_id, func.count(AgQueuedMessage.id))
+            .filter(AgQueuedMessage.conversation_id.in_(ids))
+            .group_by(AgQueuedMessage.conversation_id)
+            .all()
+        )
+        return {int(conversation_id): int(count) for conversation_id, count in rows}
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not count the waiting messages")
+        return {}
+
+
 def queue_message(
-    conversation_id: int, user_id: str, content: str, options: Mapping[str, Any] | None = None
+    conversation_id: int,
+    user_id: str,
+    content: str,
+    options: Mapping[str, Any] | None = None,
+    *,
+    held: str | None = None,
 ) -> tuple[dict | None, str | None]:
-    """Add a question to wait for the conversation's answer to end.
+    """Add a message to wait for the conversation's answer to end.
+
+    ``held`` is one of :data:`QUEUE_HELD`, or None for a message the trader chose to queue.
 
     Returns:
         ``(payload, error)``. Exactly one of the two is not None; the error is
         :data:`QUEUE_FULL` when the chat already has
         :data:`MAX_QUEUED_PER_CONVERSATION` waiting.
     """
+    if held is not None and held not in QUEUE_HELD:
+        return None, f"Unknown hold '{held}'"
     try:
         waiting = (
             db_session.query(AgQueuedMessage)
@@ -3974,6 +4203,7 @@ def queue_message(
             user_id=user_id,
             content=content,
             options=dict(options or {}),
+            held=held,
         )
         db_session.add(row)
         db_session.commit()
@@ -3985,13 +4215,15 @@ def queue_message(
 
 
 def delete_queued(conversation_id: int, queued_id: int) -> bool:
-    """Remove one waiting question; False when it is not there, or was just sent."""
+    """Remove one waiting message; False when it is not there, was just sent, or is
+    being steered into the running turn."""
     try:
         deleted = (
             db_session.query(AgQueuedMessage)
             .filter(
                 AgQueuedMessage.id == queued_id,
                 AgQueuedMessage.conversation_id == conversation_id,
+                AgQueuedMessage.steer_group.is_(None),
             )
             .delete(synchronize_session=False)
         )
@@ -4788,8 +5020,22 @@ class NewInboxItem:
     expires_at: datetime | None = None
 
 
+def answered_on(surface: str | None, opened_on: str | None) -> str | None:
+    """Where a conversation is answered: ``chart`` for a chat opened beside the chart."""
+    return "chart" if opened_on == OPENED_ON_TRADING else surface
+
+
+def answered_surface(row: AgConversation) -> str:
+    """Where a stored conversation is answered (:func:`answered_on`), ``chat`` when unset.
+
+    Only ``chat`` is an Agent page chat: a routine reports there, and an Inbox
+    answer resumes a run on the surface given here.
+    """
+    return answered_on(row.surface, row.opened_on) or "chat"
+
+
 def inbox_item_to_dict(row: AgInbox, surface: str | None = None) -> dict:
-    """An item as the API serves it; ``surface`` is its conversation's, where it is answered."""
+    """An item as the API serves it; ``surface`` is where it is answered (:func:`answered_on`)."""
     return {
         "id": row.id,
         "bot_id": row.bot_id,
@@ -4831,17 +5077,42 @@ def _prune_settled(user_id: str) -> None:
         ).delete(synchronize_session=False)
 
 
+def run_chat_routine_gone(conversation_id: int | None) -> bool:
+    """Whether this is a routine run's own chat whose routine was deleted."""
+    if conversation_id is None:
+        return False
+    try:
+        chat = db_session.get(AgConversation, conversation_id)
+        return (
+            chat is not None
+            and chat.kind == "run"
+            and chat.routine_id is not None
+            and db_session.query(AgRoutine.id).filter(AgRoutine.id == chat.routine_id).first()
+            is None
+        )
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the routine of chat %s", conversation_id)
+        return False
+
+
 def open_inbox_item(
-    user_id: str, bot_id: int | None, conversation_id: int | None, item: NewInboxItem
+    user_id: str,
+    bot_id: int | None,
+    conversation_id: int | None,
+    item: NewInboxItem,
+    *,
+    settled: str | None = None,
 ) -> int | None:
-    """Store an open item; its id, or None when it could not be stored.
+    """Store an open item, or with ``settled`` one already settled with that outcome; its id,
+    or None when it could not be stored.
 
     An item of a run's own chat carries the run's routine, so deleting the
     routine settles it.
     """
     _known_kind(item)
     try:
-        row = _inbox_row(user_id, bot_id, conversation_id, item)
+        row = _inbox_row(user_id, bot_id, conversation_id, item, settled)
         db_session.add(row)
         db_session.flush()
         _prune_settled(user_id)
@@ -4859,14 +5130,18 @@ def _known_kind(item: NewInboxItem) -> None:
 
 
 def _inbox_row(
-    user_id: str, bot_id: int | None, conversation_id: int | None, item: NewInboxItem
+    user_id: str,
+    bot_id: int | None,
+    conversation_id: int | None,
+    item: NewInboxItem,
+    settled: str | None = None,
 ) -> AgInbox:
     routine_id = item.routine_id
     if routine_id is None and conversation_id is not None:
         chat = db_session.get(AgConversation, conversation_id)
         if chat is not None and chat.kind == "run":
             routine_id = chat.routine_id
-    return AgInbox(
+    row = AgInbox(
         user_id=user_id,
         bot_id=bot_id,
         conversation_id=conversation_id,
@@ -4875,13 +5150,18 @@ def _inbox_row(
         subject=item.subject[:200],
         text=item.text,
         link=item.link[:200] if item.link else None,
-        state=INBOX_OPEN,
+        state=INBOX_OPEN if settled is None else INBOX_SETTLED,
         card=dict(item.card) if item.card is not None else None,
         run_id=item.run_id[:64] if item.run_id else None,
         request_id=item.request_id[:64] if item.request_id else None,
         routine_id=routine_id,
         expires_at=item.expires_at,
     )
+    if settled is not None:
+        row.settled_at = utcnow()
+        row.settled_by = "resolved"
+        row.outcome = settled[:300]
+    return row
 
 
 def claim_setting(
@@ -5114,13 +5394,16 @@ def inbox_of(user_id: str) -> InboxListing | None:
         )
         rows = (
             open_items.outerjoin(AgConversation, AgConversation.id == AgInbox.conversation_id)
-            .add_columns(AgConversation.surface)
+            .add_columns(AgConversation.surface, AgConversation.opened_on)
             .order_by(AgInbox.id.desc())
             .limit(INBOX_LISTED)
             .all()
         )
         return InboxListing(
-            rows=[inbox_item_to_dict(row, surface) for row, surface in rows],
+            rows=[
+                inbox_item_to_dict(row, answered_on(surface, opened_on))
+                for row, surface, opened_on in rows
+            ],
             count=int(open_items.with_entities(func.count(AgInbox.id)).scalar() or 0),
         )
     except Exception:
@@ -5289,6 +5572,28 @@ def _owned_routine(routine_id: int, user_id: str) -> AgRoutine | None:
         .filter(AgRoutine.id == routine_id, AgRoutine.user_id == user_id)
         .first()
     )
+
+
+def routine_trades_alone(routine_id: int, user_id: str) -> bool:
+    """Whether the trader's routine exists, is on, and still may trade on its own; False when
+    unreadable.
+
+    Read as columns, never as a row this thread's session already holds, so a
+    pause or a switch turned off in another thread counts at once.
+    """
+    try:
+        found = (
+            db_session.query(AgRoutine.enabled, AgRoutine.options)
+            .filter(AgRoutine.id == routine_id, AgRoutine.user_id == user_id)
+            .first()
+        )
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read whether routine %s trades on its own", routine_id)
+        return False
+    if found is None or not found[0] or not isinstance(found[1], dict):
+        return False
+    return found[1].get("may_trade") is True and found[1].get("trading_enabled") is True
 
 
 def _same_bot(column: Any, bot_id: int | None) -> Any:
@@ -6333,12 +6638,25 @@ RUN_REPORTS = ("quiet", "held", "posted", "asked", "none")
 REPORT_CHARS = 8000
 
 
+_special_chats = KeyedLocks(name="agent-special-chats")
+
+
 def special_chat(
     user_id: str, bot_id: int | None, kind: str, title: str, routine_id: int | None = None
 ) -> int | None:
-    """The bot's ``main`` chat, or a routine's ``results`` chat, made when it has none; its id."""
+    """The bot's ``main`` chat, or a routine's ``results`` chat, made when it has none; its id.
+
+    Finding and making it is one step per chat, so two callers never make two.
+    """
     if kind not in ("main", "results"):
         raise ValueError(f"Not a chat a routine reports into: {kind!r}")
+    with _special_chats.hold((user_id, bot_id, kind, routine_id)):
+        return _find_or_make_chat(user_id, bot_id, kind, title, routine_id)
+
+
+def _find_or_make_chat(
+    user_id: str, bot_id: int | None, kind: str, title: str, routine_id: int | None
+) -> int | None:
     try:
         query = db_session.query(AgConversation.id).filter(
             AgConversation.user_id == user_id,
@@ -6437,6 +6755,32 @@ def record_run_report(
         return False
 
 
+@dataclass(frozen=True)
+class ComingQuestion:
+    """A run's report question whose Inbox item is not open yet, and the bot that asks it."""
+
+    bot_id: int | None
+
+
+def coming_question(run_id: int, user_id: str) -> ComingQuestion | None:
+    """The trader's run's report question still on its way: held for its chat, or written
+    and its item not yet open; None for none or unreadable."""
+    try:
+        found = (
+            db_session.query(AgRoutineRun.report, AgRoutineRun.report_question, AgRoutine.bot_id)
+            .join(AgRoutine, AgRoutine.id == AgRoutineRun.routine_id)
+            .filter(AgRoutineRun.id == run_id, AgRoutineRun.user_id == user_id)
+            .first()
+        )
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the question of run %s", run_id)
+        return None
+    if found is None or not found[1] or found[0] not in ("held", "posted"):
+        return None
+    return ComingQuestion(found[2])
+
+
 def held_reports(conversation_id: int | None = None, limit: int = 50) -> list[dict]:
     """Reports waiting for their chat, in the order their runs finished."""
     try:
@@ -6462,6 +6806,18 @@ def held_reports(conversation_id: int | None = None, limit: int = 50) -> list[di
         db_session.rollback()
         logger.exception("Could not read the held reports")
         return []
+
+
+def mark_report_asked(run_id: int) -> None:
+    """Mark a written report as one that asked, once its question's item is open."""
+    try:
+        db_session.query(AgRoutineRun).filter(
+            AgRoutineRun.id == run_id, AgRoutineRun.report == "posted"
+        ).update({AgRoutineRun.report: "asked"}, synchronize_session=False)
+        db_session.commit()
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not mark the report of run %s as asking", run_id)
 
 
 def take_held_report(run_id: int, report: str) -> bool:
@@ -6546,13 +6902,22 @@ def reports_in(conversation_id: int, limit: int = 3) -> list[dict]:
         return []
 
 
-def record_sent(run_id: int, routine_id: int, sent: Mapping[str, str]) -> None:
+def _in_order(order: Sequence[str]) -> Callable[[tuple[str, str]], tuple[int, str]]:
+    rank = {channel: place for place, channel in enumerate(order)}
+    return lambda entry: (rank.get(entry[0], len(rank)), entry[0])
+
+
+def record_sent(
+    run_id: int, routine_id: int, sent: Mapping[str, str], *, order: Sequence[str] = ()
+) -> None:
     """Add how some "Also send to" channels took a run's report to what the run keeps.
 
-    The routine's delivery error is then the run's failures, unless a newer run
-    of the routine has sends of its own: an older run's late failure never hides
-    a newer one's success. A failed send is never a run failure. The caller
-    holds the run's write, so two channels' outcomes are never added at once.
+    The routine's delivery error is then the run's failures in ``order``
+    (channels it lacks last, by name), whichever channel finished first, unless
+    a newer run of the routine has sends of its own: an older run's late
+    failure never hides a newer one's success. A failed send is never a run
+    failure. The caller holds the run's write, so two channels' outcomes are
+    never added at once.
     """
     try:
         run = db_session.get(AgRoutineRun, run_id)
@@ -6566,7 +6931,9 @@ def record_sent(run_id: int, routine_id: int, sent: Mapping[str, str]) -> None:
         )
         if not any(kept for (kept,) in newer):
             failures = [
-                f"{channel}: {why}" for channel, why in merged.items() if why != "delivered"
+                f"{channel}: {why}"
+                for channel, why in sorted(merged.items(), key=_in_order(order))
+                if why != "delivered"
             ]
             db_session.query(AgRoutine).filter(AgRoutine.id == routine_id).update(
                 {
@@ -6937,12 +7304,7 @@ def take_queued(conversation_id: int, queued_id: int | None = None) -> dict | No
             row = query.order_by(AgQueuedMessage.created_at, AgQueuedMessage.id).first()
             if row is None:
                 return None
-            taken = {
-                **queued_to_dict(row),
-                "user_id": row.user_id,
-                "options": dict(row.options or {}),
-                "queued_at": row.created_at,
-            }
+            taken = _taken_of(row)
             deleted = (
                 db_session.query(AgQueuedMessage)
                 .filter(AgQueuedMessage.id == row.id)
@@ -6957,6 +7319,221 @@ def take_queued(conversation_id: int, queued_id: int | None = None) -> dict | No
         return None
 
 
+def _taken_of(row: AgQueuedMessage) -> dict:
+    return {
+        **queued_to_dict(row),
+        "user_id": row.user_id,
+        "options": dict(row.options or {}),
+        "queued_at": row.created_at,
+    }
+
+
+def steer_queued(conversation_id: int, queued_ids: Sequence[int], group: str) -> list[dict] | None:
+    """Mark waiting messages as steered into the running turn together, as ``group``.
+
+    All or none: None when any of them no longer waits, is already being
+    steered, or could not be marked. The rows stay until the turn takes them
+    in (:func:`settle_steered`) or ends first (:func:`unsteer_queued`).
+
+    Returns:
+        The messages, options included, in the order they were queued.
+    """
+    ids = list(dict.fromkeys(queued_ids))
+    if not ids:
+        return None
+    try:
+        marked = (
+            db_session.query(AgQueuedMessage)
+            .filter(
+                AgQueuedMessage.conversation_id == conversation_id,
+                AgQueuedMessage.id.in_(ids),
+                AgQueuedMessage.steer_group.is_(None),
+            )
+            .update({AgQueuedMessage.steer_group: group}, synchronize_session=False)
+        )
+        if marked != len(ids):
+            db_session.rollback()
+            return None
+        db_session.commit()
+        rows = _queued_in(conversation_id).filter(AgQueuedMessage.steer_group == group).all()
+        return [_taken_of(row) for row in rows]
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not steer waiting messages of conversation %s", conversation_id)
+        return None
+
+
+def unsteer_queued(conversation_id: int, group: str | None = None, held: str | None = None) -> int:
+    """Put messages steered into a turn that did not take them in back to wait.
+
+    One ``group``, or every steered message of the conversation when None. They
+    keep their place, so they go first. ``held`` records why they wait.
+    """
+    try:
+        query = db_session.query(AgQueuedMessage).filter(
+            AgQueuedMessage.conversation_id == conversation_id,
+            AgQueuedMessage.steer_group.is_not(None),
+        )
+        if group is not None:
+            query = query.filter(AgQueuedMessage.steer_group == group)
+        values: dict[Any, Any] = {AgQueuedMessage.steer_group: None}
+        if held is not None:
+            values[AgQueuedMessage.held] = held
+        count = query.update(values, synchronize_session=False)
+        db_session.commit()
+        return int(count or 0)
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not put back steered messages of conversation %s", conversation_id)
+        return 0
+
+
+def hold_queued(conversation_id: int, queued_ids: Sequence[int], held: str) -> None:
+    """Record why waiting messages wait though they were sent to steer; one of :data:`QUEUE_HELD`."""
+    if held not in QUEUE_HELD:
+        return
+    try:
+        db_session.query(AgQueuedMessage).filter(
+            AgQueuedMessage.conversation_id == conversation_id,
+            AgQueuedMessage.id.in_(list(queued_ids)),
+            AgQueuedMessage.steer_group.is_(None),
+        ).update({AgQueuedMessage.held: held}, synchronize_session=False)
+        db_session.commit()
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not hold waiting messages of conversation %s", conversation_id)
+
+
+def unsteer_all_queued() -> int:
+    """At app start: every message steered into a turn that no longer runs waits again."""
+    try:
+        count = (
+            db_session.query(AgQueuedMessage)
+            .filter(AgQueuedMessage.steer_group.is_not(None))
+            .update({AgQueuedMessage.steer_group: None}, synchronize_session=False)
+        )
+        db_session.commit()
+        return int(count or 0)
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not put back the steered messages")
+        return 0
+
+
+def settle_steered(conversation_id: int, content: str) -> list[int]:
+    """Remove the steered messages the running turn just took in; their ids.
+
+    The group whose text is ``content`` goes, else the oldest group: a turn
+    takes in what it is sent in order.
+    """
+    try:
+        rows = _queued_in(conversation_id).filter(AgQueuedMessage.steer_group.is_not(None)).all()
+        groups: dict[str, list[AgQueuedMessage]] = {}
+        for row in rows:
+            groups.setdefault(str(row.steer_group), []).append(row)
+        if not groups:
+            return []
+        chosen = next(
+            (
+                members
+                for members in groups.values()
+                if steer_text(str(member.content or "") for member in members) == content
+            ),
+            next(iter(groups.values())),
+        )
+        ids = [int(row.id) for row in chosen]
+        db_session.query(AgQueuedMessage).filter(AgQueuedMessage.id.in_(ids)).delete(
+            synchronize_session=False
+        )
+        db_session.commit()
+        return ids
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not settle steered messages of conversation %s", conversation_id)
+        return []
+
+
+def steer_text(contents: Iterable[str]) -> str:
+    """The one message several queued ones make when sent together."""
+    return "\n\n".join(contents)
+
+
+def _coalesce_key(row: AgQueuedMessage) -> str | None:
+    options = dict(row.options or {})
+    if options.get("attachments"):
+        return None
+    chart = options.pop(QUEUED_CHART_FIELD, None)
+    if isinstance(chart, dict):
+        options[QUEUED_CHART_FIELD] = [chart.get(name) for name in _CHART_IDENTITY]
+    return json.dumps(options, sort_keys=True, default=str)
+
+
+def _close_after(rows: Sequence[AgQueuedMessage]) -> list[AgQueuedMessage]:
+    """The first of ``rows`` and the ones right after it that go with it."""
+    group = [rows[0]]
+    key = _coalesce_key(rows[0])
+    for row in rows[1:]:
+        gap = (row.created_at - group[-1].created_at).total_seconds()
+        if key is None or _coalesce_key(row) != key or not 0 <= gap <= QUEUE_COALESCE_SECONDS:
+            break
+        group.append(row)
+    return group
+
+
+def _alike(rows: Sequence[AgQueuedMessage]) -> list[AgQueuedMessage]:
+    """The first of ``rows`` and every later one with its switches, however far apart."""
+    key = _coalesce_key(rows[0])
+    if key is None:
+        return [rows[0]]
+    return [row for row in rows if _coalesce_key(row) == key]
+
+
+def take_queued_group(conversation_id: int) -> list[dict]:
+    """Remove and return the messages that run as the conversation's next turn.
+
+    Messages the trader stopped the turn to send go first, together however
+    far apart when their switches match. Otherwise the oldest waiting message, and the ones queued after
+    it with the same switches, each within :data:`QUEUE_COALESCE_SECONDS` of
+    the one before. A message carrying files runs on its own. Steered messages
+    are not taken.
+    """
+    try:
+        rows = (
+            _queued_in(conversation_id)
+            .filter(AgQueuedMessage.steer_group.is_(None))
+            .limit(MAX_QUEUED_PER_CONVERSATION)
+            .all()
+        )
+        if not rows:
+            return []
+        restart = [row for row in rows if row.held == "restart"]
+        group = _alike(restart) if restart else _close_after(rows)
+        taken = [_taken_of(row) for row in group]
+        deleted = (
+            db_session.query(AgQueuedMessage)
+            .filter(
+                AgQueuedMessage.id.in_([row.id for row in group]),
+                AgQueuedMessage.steer_group.is_(None),
+            )
+            .delete(synchronize_session=False)
+        )
+        if deleted != len(group):
+            db_session.rollback()
+            return []
+        db_session.commit()
+        return taken
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not take waiting messages of conversation %s", conversation_id)
+        return []
+
+
+def restore_queued_group(taken: Sequence[Mapping[str, Any]]) -> None:
+    """Put back messages :func:`take_queued_group` gave out that could not be sent, in place."""
+    for item in taken:
+        restore_queued(item)
+
+
 def restore_queued(taken: Mapping[str, Any]) -> None:
     """Put back a question :func:`take_queued` gave out that could not be sent, in its place."""
     try:
@@ -6966,6 +7543,7 @@ def restore_queued(taken: Mapping[str, Any]) -> None:
                 user_id=taken["user_id"],
                 content=taken["content"],
                 options=dict(taken.get("options") or {}),
+                held=taken.get("held"),
                 created_at=taken["queued_at"],
             )
         )
@@ -7501,6 +8079,7 @@ def set_engine_cli_path(kind: str, cli_path: str | None) -> tuple[bool, str | No
 
 SKILL_CHANGED = "The skill changed since it was read"
 SKILLS_FULL = "This bot keeps as many skills as it may"
+SKILL_STORED_OFF = "Saved off, like the skill of this name the bot deleted while it was off"
 SKILL_CHANGE_NOT_FOUND = "That change is not in this bot's skill history"
 SKILL_NOT_LATEST = "Only the latest change can be undone"
 SKILL_ACTORS = ("bot", "person", "undo")
@@ -7551,9 +8130,31 @@ def set_learned_skill_enabled(user_id: str, bot_id: int, name: str, enabled: boo
 
 
 def _skill_json(skill: LearnedSkill | None) -> str | None:
+    """A skill as its history keeps it; ``enabled`` is kept only when the trader switched it off."""
     if skill is None:
         return None
-    return json.dumps({"description": skill.description, "body": skill.body}, sort_keys=True)
+    value: dict[str, Any] = {"description": skill.description, "body": skill.body}
+    if not skill.enabled:
+        value["enabled"] = False
+    return json.dumps(value, sort_keys=True)
+
+
+def _skill_text(skill: LearnedSkill | None) -> tuple[str, str] | None:
+    return None if skill is None else (skill.description, skill.body)
+
+
+def _bot_deleted_it_off(user_id: str, bot_id: int, name: str) -> bool:
+    """Whether skill ``name``'s latest change is the bot deleting it while the trader had it off."""
+    last = (
+        db_session.query(AgSkillChange)
+        .filter_by(user_id=user_id, bot_id=bot_id, name=name)
+        .order_by(AgSkillChange.id.desc())
+        .first()
+    )
+    if last is None or last.after is not None or last.actor != "bot":
+        return False
+    deleted = _from_json(name, last.before)
+    return deleted is not None and not deleted.enabled
 
 
 def list_learned_skills(user_id: str, bot_id: int) -> list[LearnedSkill] | None:
@@ -7589,6 +8190,7 @@ def _put_skill(
                 description=written.description,
                 body=written.body,
                 revision=1,
+                enabled=written.enabled,
             )
         )
         return True
@@ -7659,13 +8261,17 @@ def write_learned_skill(
 ) -> tuple[bool, str | None]:
     """Store ``written`` as skill ``name``, or delete it when None, with its journal row.
 
+    A skill the bot makes under the name of one it deleted while the trader had
+    it off starts off too; after the trader's own delete it starts on.
+
     Args:
         expected_revision: The revision the write was made from; 0 for a new skill.
         most: The most skills the bot may keep, checked when this adds one.
 
     Returns:
-        ``(stored, error)``: :data:`SKILL_CHANGED` when another write landed
-        first, :data:`SKILLS_FULL` when a new skill would pass ``most``.
+        ``(stored, message)``: stored, :data:`SKILL_STORED_OFF` for a new skill
+        that starts off; not stored, :data:`SKILL_CHANGED` when another write
+        landed first, :data:`SKILLS_FULL` when a new skill would pass ``most``.
     """
     if actor not in SKILL_ACTORS:
         raise ValueError(f"Unknown skill actor {actor!r}")
@@ -7677,6 +8283,13 @@ def write_learned_skill(
             kept = db_session.query(AgSkill).filter_by(user_id=user_id, bot_id=bot_id).count()
             if kept >= most:
                 return False, SKILLS_FULL
+        if (
+            row is None
+            and written is not None
+            and actor == "bot"
+            and _bot_deleted_it_off(user_id, bot_id, name)
+        ):
+            written = replace(written, enabled=False)
         before = _skill_json(_learned(row))
         if not _put_skill(user_id, bot_id, name, row, written):
             db_session.rollback()
@@ -7692,7 +8305,8 @@ def write_learned_skill(
             conversation_id=conversation_id,
         )
         db_session.commit()
-        return True, None
+        starts_off = row is None and written is not None and not written.enabled
+        return True, SKILL_STORED_OFF if starts_off else None
     except IntegrityError:
         db_session.rollback()
         return False, SKILL_CHANGED
@@ -7704,6 +8318,7 @@ def write_learned_skill(
 
 UPLOADED_SKILL_EXISTS = "A skill with this name is already uploaded"
 UPLOADED_SKILL_NOT_FOUND = "No uploaded skill has this name"
+SKILL_SWITCHES_BUSY = "The bots' skill switches kept changing, so nothing was saved"
 
 
 @dataclass(frozen=True)
@@ -7794,13 +8409,18 @@ def get_uploaded_skill(name: str) -> dict | None:
 def store_uploaded_skill(pack: UploadedPack, *, replacing: bool) -> tuple[dict | None, str | None]:
     """Add ``pack``, or replace the uploaded skill of its name, keeping every bot's switch.
 
+    A new pack arrives off for every bot: its name is taken off every bot's
+    switches in the same write, so a name a deleted skill left on is never on
+    for it.
+
     Returns:
         ``(payload, error)``: :data:`UPLOADED_SKILL_EXISTS` for a new pack whose
-        name is taken, :data:`UPLOADED_SKILL_NOT_FOUND` for a replace of none.
+        name is taken, :data:`UPLOADED_SKILL_NOT_FOUND` for a replace of none,
+        :data:`SKILL_SWITCHES_BUSY` when nothing was saved.
     """
     try:
-        row = db_session.query(AgUploadedSkill).filter_by(name=pack.name).first()
         if replacing:
+            row = db_session.query(AgUploadedSkill).filter_by(name=pack.name).first()
             if row is None:
                 return None, UPLOADED_SKILL_NOT_FOUND
             row.description = pack.description
@@ -7809,19 +8429,29 @@ def store_uploaded_skill(pack: UploadedPack, *, replacing: bool) -> tuple[dict |
             row.size = pack.size
             row.revision = int(row.revision or 0) + 1
             row.uploaded_at = utcnow()
-        else:
-            if row is not None:
-                return None, UPLOADED_SKILL_EXISTS
-            row = AgUploadedSkill(
-                name=pack.name,
-                description=pack.description,
-                files=dict(pack.files),
-                sha256=pack.sha256,
-                size=pack.size,
-            )
-            db_session.add(row)
-        db_session.commit()
-        return uploaded_skill_to_dict(row), None
+            db_session.commit()
+            return uploaded_skill_to_dict(row), None
+        added: list[AgUploadedSkill] = []
+
+        def add() -> str | None:
+            if db_session.query(AgUploadedSkill.id).filter_by(name=pack.name).first() is not None:
+                return UPLOADED_SKILL_EXISTS
+            added[:] = [
+                AgUploadedSkill(
+                    name=pack.name,
+                    description=pack.description,
+                    files=dict(pack.files),
+                    sha256=pack.sha256,
+                    size=pack.size,
+                )
+            ]
+            db_session.add(added[0])
+            return None
+
+        refusal = _with_switches_everywhere(pack.name, None, add)
+        if refusal is not None:
+            return None, refusal
+        return uploaded_skill_to_dict(added[0]), None
     except IntegrityError:
         db_session.rollback()
         return None, UPLOADED_SKILL_EXISTS
@@ -7832,58 +8462,120 @@ def store_uploaded_skill(pack: UploadedPack, *, replacing: bool) -> tuple[dict |
 
 
 def delete_uploaded_skill(name: str) -> bool | None:
-    """Delete an uploaded skill, then turn it off for every bot.
+    """Delete an uploaded skill and turn it off for every bot, in one write.
 
     Returns:
-        True when it was deleted, False when there was none, None when the
-        write failed.
+        True when it was deleted, False when there was none, None when nothing
+        was written: the store failed, or the bots' switches kept changing.
     """
-    try:
-        deleted = (
+
+    def delete() -> str | None:
+        gone = (
             db_session.query(AgUploadedSkill).filter_by(name=name).delete(synchronize_session=False)
         )
-        if not deleted:
-            db_session.rollback()
-            return False
-        db_session.commit()
+        return None if gone else UPLOADED_SKILL_NOT_FOUND
+
+    try:
+        refusal = _with_switches_everywhere(name, None, delete)
     except Exception:
-        db_session.rollback()
         logger.exception("Could not delete the uploaded skill %s", name)
         return None
-    turn_skill_off_everywhere(name)
-    return True
+    if refusal == UPLOADED_SKILL_NOT_FOUND:
+        return False
+    return True if refusal is None else None
 
 
-def turn_skill_off_everywhere(name: str) -> bool:
-    """Take ``name`` off every bot's switches, the built-in bot's too.
+def rename_uploaded_skill(name: str, renamed: UploadedPack) -> str | None:
+    """Store uploaded skill ``name`` as ``renamed``, every bot's switch following it, in
+    one write.
 
     Returns:
-        False when a bot kept it on: its switches kept changing, or the write failed.
+        None once renamed, else why not: :data:`UPLOADED_SKILL_NOT_FOUND`,
+        :data:`UPLOADED_SKILL_EXISTS` for a new name taken, or
+        :data:`SKILL_SWITCHES_BUSY`.
+
+    Raises:
+        SQLAlchemyError: The store failed; nothing was written.
     """
-    for _attempt in range(_SWITCH_ATTEMPTS):
-        try:
-            if _turn_skill_off_everywhere(name):
-                return True
-        except Exception:
-            db_session.rollback()
-            logger.exception("Could not turn the skill %s off for every bot", name)
-            return False
-    logger.warning("The skill %s stayed on for a bot whose switches kept changing", name)
-    return False
+
+    def rename() -> str | None:
+        if db_session.query(AgUploadedSkill.id).filter_by(name=renamed.name).first() is not None:
+            return UPLOADED_SKILL_EXISTS
+        moved = (
+            db_session.query(AgUploadedSkill)
+            .filter_by(name=name)
+            .update(
+                {
+                    AgUploadedSkill.name: renamed.name,
+                    AgUploadedSkill.description: renamed.description,
+                    AgUploadedSkill.files: dict(renamed.files),
+                    AgUploadedSkill.sha256: renamed.sha256,
+                    AgUploadedSkill.size: renamed.size,
+                    AgUploadedSkill.revision: AgUploadedSkill.revision + 1,
+                },
+                synchronize_session=False,
+            )
+        )
+        return None if moved else UPLOADED_SKILL_NOT_FOUND
+
+    return _with_switches_everywhere(name, renamed.name, rename)
 
 
-#: Tries at turning a deleted skill off while the trader changes the same switches.
+#: Tries at a write over every bot's skill switches while the trader changes them too.
 _SWITCH_ATTEMPTS = 5
 
 
-def _turn_skill_off_everywhere(name: str) -> bool:
-    """Take ``name`` off every bot's switches, each row only as it was read.
+def _with_switches_everywhere(
+    name: str, new_name: str | None, write: Callable[[], str | None]
+) -> str | None:
+    """Make ``write`` and move skill ``name`` to ``new_name`` in every bot's switches (off
+    for None), the built-in bot's too, in one commit.
 
-    A bot or the built-in setting written since it was read is left for the
-    next try, so a switch the trader changes meanwhile is never overwritten.
+    A bot whose switches change between their read and the write rolls the
+    whole write back, and it is made again from a fresh read, so a switch the
+    trader changes meanwhile is never overwritten.
+
+    Args:
+        write: The skill's own change; it returns why it cannot be made, which
+            ends the write with nothing saved.
 
     Returns:
-        True when no bot has ``name`` on any more.
+        None once committed, else ``write``'s reason or :data:`SKILL_SWITCHES_BUSY`.
+
+    Raises:
+        Exception: The store failed; nothing was written.
+    """
+    for _attempt in range(_SWITCH_ATTEMPTS):
+        try:
+            refusal = write()
+            if refusal is not None:
+                db_session.rollback()
+                return refusal
+            if _switches_moved(name, new_name):
+                db_session.commit()
+                _settings_cache.invalidate(SETTING_BUILTIN_BOT_SKILLS)
+                return None
+            db_session.rollback()
+        except Exception:
+            db_session.rollback()
+            raise
+    logger.warning("Nothing was saved for the skill %s: the bots' switches kept changing", name)
+    return SKILL_SWITCHES_BUSY
+
+
+def _moved(names: Sequence[str], name: str, new_name: str | None) -> list[str]:
+    kept = [skill for skill in names if skill != name]
+    if new_name is not None and new_name not in kept:
+        kept.append(new_name)
+    return kept
+
+
+def _switches_moved(name: str, new_name: str | None) -> bool:
+    """Move ``name`` to ``new_name`` (off for None) in every bot's switches, uncommitted,
+    each row only as it was read.
+
+    Returns:
+        False when a bot or the built-in setting was written since it was read.
     """
     settled = True
     rows = db_session.query(AgBot.id, AgBot.skills, AgBot.updated_at).filter(
@@ -7896,10 +8588,7 @@ def _turn_skill_off_everywhere(name: str) -> bool:
             db_session.query(AgBot)
             .filter(AgBot.id == bot_id, AgBot.updated_at == stamp)
             .update(
-                {
-                    AgBot.skills: [skill for skill in skills if skill != name],
-                    AgBot.updated_at: utcnow(),
-                },
+                {AgBot.skills: _moved(skills, name, new_name), AgBot.updated_at: utcnow()},
                 synchronize_session=False,
             )
         )
@@ -7907,15 +8596,15 @@ def _turn_skill_off_everywhere(name: str) -> bool:
     raw = db_session.query(AgSetting.value).filter_by(key=SETTING_BUILTIN_BOT_SKILLS).scalar()
     names = _json_names(raw)
     if name in names:
-        kept = json.dumps([skill for skill in names if skill != name])
         written = (
             db_session.query(AgSetting)
             .filter(AgSetting.key == SETTING_BUILTIN_BOT_SKILLS, AgSetting.value == raw)
-            .update({AgSetting.value: kept}, synchronize_session=False)
+            .update(
+                {AgSetting.value: json.dumps(_moved(names, name, new_name))},
+                synchronize_session=False,
+            )
         )
         settled = settled and written == 1
-    db_session.commit()
-    _settings_cache.invalidate(SETTING_BUILTIN_BOT_SKILLS)
     return settled
 
 
@@ -7964,11 +8653,17 @@ def skill_changes(user_id: str, bot_id: int, limit: int = 50) -> list[dict] | No
         return None
 
 
-def _from_json(name: str, text: str | None) -> LearnedSkill | None:
-    if text is None:
+def _from_json(name: str, text: object) -> LearnedSkill | None:
+    """The skill a history row's ``before`` or ``after`` keeps; None for none."""
+    if not isinstance(text, str):
         return None
     value = json.loads(text)
-    return LearnedSkill(name=name, description=value["description"], body=value["body"])
+    return LearnedSkill(
+        name=name,
+        description=value["description"],
+        body=value["body"],
+        enabled=value.get("enabled") is not False,
+    )
 
 
 def undo_skill_change(user_id: str, bot_id: int, change_id: int) -> tuple[bool, str | None]:
@@ -7998,7 +8693,7 @@ def undo_skill_change(user_id: str, bot_id: int, change_id: int) -> tuple[bool, 
             .filter_by(user_id=user_id, bot_id=bot_id, name=latest.name)
             .first()
         )
-        if _skill_json(_learned(row)) != latest.after:
+        if _skill_text(_learned(row)) != _skill_text(_from_json(latest.name, latest.after)):
             return False, SKILL_CHANGED
         if not _put_skill(
             user_id, bot_id, latest.name, row, _from_json(latest.name, latest.before)
