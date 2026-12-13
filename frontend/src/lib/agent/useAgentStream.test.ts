@@ -88,6 +88,48 @@ describe('useAgentStream usage', () => {
 })
 
 describe('useAgentStream steps', () => {
+  it('keeps whether a call failed and why, as the server said, started or not', async () => {
+    const answer = await answerWith([
+      { type: 'tool_start', id: 'a', name: 'place_order', args: {}, writes: true },
+      {
+        type: 'tool_end',
+        id: 'a',
+        name: 'place_order',
+        ok: true,
+        result: 'x',
+        duration: 0.1,
+        failed: true,
+        reason: 'Margin is short.',
+      },
+      {
+        type: 'tool_end',
+        id: 'b',
+        name: 'save_flow',
+        ok: false,
+        result: 'x',
+        duration: 0.1,
+        failed: true,
+        reason: null,
+      },
+      {
+        type: 'tool_end',
+        id: 'c',
+        name: 'get_funds',
+        ok: true,
+        result: 'x',
+        duration: 0.1,
+        failed: false,
+        reason: null,
+      },
+    ])
+
+    expect(answer?.tools.map((tool) => [tool.id, tool.failed, tool.reason])).toEqual([
+      ['a', true, 'Margin is short.'],
+      ['b', true, undefined],
+      ['c', undefined, undefined],
+    ])
+  })
+
   it('keeps whether a call changes something, as the server said', async () => {
     const answer = await answerWith([
       { type: 'tool_start', id: 'a', name: 'routine_delete', args: {}, writes: true },

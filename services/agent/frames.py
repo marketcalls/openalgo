@@ -239,6 +239,15 @@ class ToolEnd(Frame):
             answer for a tool it does not have (an OpenAlgo tool called without
             its prefix, say), so nothing ran and the result says so. The chat
             shows it as a neutral step, not a failure; ``ok`` stays False.
+        failed: The call did not do what it was asked: it raised, the engine
+            reported an error, or its toolkit marked the result failed, as
+            every refusal and broker rejection of an order is
+            (:func:`services.agent.write_actions.failed`). Worked out from
+            ``ok`` and ``result`` when not given; False for a ``loaded`` or
+            ``misnamed`` call. The chat shows a failed call that writes
+            (:attr:`ToolStart.writes`) with tool steps hidden too.
+        reason: Why a failed call did not go through, in the words its result
+            gives (:func:`services.agent.write_actions.failure_reason`), or None.
     """
 
     FRAME_TYPE: ClassVar[str] = "tool_end"
@@ -250,6 +259,18 @@ class ToolEnd(Frame):
     duration: float | None = None
     loaded: bool = False
     misnamed: bool = False
+    failed: bool | None = None
+    reason: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.failed is not None:
+            return
+        from services.agent.write_actions import failed, failure_reason
+
+        did_fail = not (self.loaded or self.misnamed) and failed(self.ok, self.result)
+        object.__setattr__(self, "failed", did_fail)
+        if did_fail and self.reason is None:
+            object.__setattr__(self, "reason", failure_reason(self.result))
 
 
 @dataclass(frozen=True, slots=True)

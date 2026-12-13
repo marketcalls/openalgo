@@ -879,6 +879,14 @@ export interface ToolCall {
    * connector's action), as the server classes it: a failed one always shows.
    */
   writes?: boolean
+  /**
+   * The call did not do what it was asked, as the server read it on every model
+   * kind: it raised, the engine reported an error, or the platform, the broker
+   * or a connector refused it. Never set on a `loaded` or `misnamed` step.
+   */
+  failed?: boolean
+  /** Why a failed call did not go through, in its result's own words, when it gives them. */
+  reason?: string
   /** Wall clock seconds, or null when the call was not measured. */
   duration?: number | null
   /** The images and videos the call's answer carried, when it was a connector's. */

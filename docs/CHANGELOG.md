@@ -18,7 +18,7 @@ fix, live in [docs/releases](releases/).
 - **The sidebar shows it too.** A chat whose bot works shows the bot's dots and
   what kind of step it is on, such as "Searching the web".
 - **Tool calls are hidden by default.** A chat shows the live line and then
-  the answer. Approvals, questions, charts, errors and any order, save,
+  the answer. Approvals, questions, charts, errors and any order (a broker's rejection included), save,
   routine change or connector action that failed still show. Agent settings, Behaviour, "Show tool calls" brings back every step
   and the reasoning, for looking into what a bot did.
 - **What the bot says around a step stands apart.** The sentence a bot wrote

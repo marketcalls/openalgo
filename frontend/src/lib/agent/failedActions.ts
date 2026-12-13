@@ -1,25 +1,18 @@
 import type { ToolCall } from '@/api/agent'
 import { toolStepLabel } from './toolStepLabel'
 
-/** The block the server wraps a tool's result in for the model (`prompts.wrap_tool_result`). */
-const TOOL_RESULT_BLOCK = /^\s*<tool_result\b[^>]*>\n?([\s\S]*?)\n?<\/tool_result>\s*$/
-
-/** The refusal a call returned, as the broker or the platform worded it. */
-function refusalOf(result: unknown): string | null {
-  let value = result
-  if (typeof value === 'string') {
-    try {
-      value = JSON.parse(TOOL_RESULT_BLOCK.exec(value)?.[1] ?? value)
-    } catch {
-      return null
-    }
-  }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
-  const record = value as Record<string, unknown>
-  if (record.status !== 'error' && record.ok !== false) return null
-  return typeof record.message === 'string' && record.message
-    ? record.message
-    : 'It returned an error.'
+/**
+ * The server's word that a call did not go through, from a `tool_end` frame or a
+ * stored call, as the fields a `ToolCall` keeps.
+ */
+export function failureOf(source: {
+  failed?: unknown
+  reason?: unknown
+}): Pick<ToolCall, 'failed' | 'reason'> {
+  if (source.failed !== true) return {}
+  return typeof source.reason === 'string' && source.reason
+    ? { failed: true, reason: source.reason }
+    : { failed: true }
 }
 
 export interface FailedAction {
@@ -29,19 +22,18 @@ export interface FailedAction {
 
 /**
  * The calls of a turn that would have changed something and did not, in plain
- * words. Which calls change something is the server's word (`ToolCall.writes`),
- * on every model kind. They show even while tool steps are hidden: a trader
- * must always see an order, a save or a connector's action that failed.
+ * words. Both are the server's word on every model kind: which calls change
+ * something (`ToolCall.writes`) and which did not go through (`ToolCall.failed`).
+ * They show even while tool steps are hidden: a trader must always see an
+ * order, a save or a connector's action that failed.
  */
 export function failedActions(tools: readonly ToolCall[]): FailedAction[] {
   const failed: FailedAction[] = []
   for (const tool of tools) {
-    if (tool.writes !== true || tool.loaded || tool.misnamed) continue
-    const reason = refusalOf(tool.result)
-    if (tool.ok !== false && reason === null) continue
+    if (tool.writes !== true || tool.failed !== true) continue
     failed.push({
       id: tool.id,
-      text: `${toolStepLabel(tool)} did not go through. ${reason ?? 'It returned an error.'}`,
+      text: `${toolStepLabel(tool)} did not go through. ${tool.reason ?? 'It returned an error.'}`,
     })
   }
   return failed

@@ -1300,7 +1300,14 @@ panel. It is never a tool's name.
   (`services/agent/write_actions.py`): every call that waits for the trader's
   approval (orders, a connector's action, a routine's code, resume and delete,
   the strategy, OpenScript and Flow saves) and a routine made, changed, paused
-  or resumed, on every model kind.
+  or resumed, on every model kind. Which calls failed is the server's word too,
+  `failed` and `reason` on each `tool_end` frame and stored call: a call that
+  raised or that the engine reported as an error, or one whose toolkit marked
+  its result `outcome="failed"` (`prompts.wrap_tool_result`). Every order
+  refusal and broker rejection, every save, connector and routine refusal is
+  marked where it is written, so the mark holds when the result's JSON is cut
+  to its size cap, and it reaches the chat the same way through an API model's
+  stream and through each engine's MCP result. The browser reads no result.
   On, the tool timeline shows as before, finished steps folded into one line
   per run.
 - **What the bot said around a step stands as its own message.** A tool call

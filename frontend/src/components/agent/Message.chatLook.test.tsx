@@ -9,14 +9,23 @@ import { LONG_PRESS_MS } from './MessageTime'
 afterEach(() => vi.useRealTimers())
 
 const AT = Date.parse('2026-12-13T09:49:42Z')
-const REFUSAL = { status: 'error', message: 'Margin is short by 1,200.' }
+const REASON = 'Margin is short by 1,200.'
 
 function answer() {
   return createAgentMessage('assistant', 'Checking your funds.You can buy one lot.', {
     reasoning: 'The trader wants a lot of NIFTY.',
     tools: [
       { id: 'a', name: 'get_funds', args: {}, ok: true, result: [], at: 20 },
-      { id: 'b', name: 'place_order', args: {}, writes: true, ok: true, result: REFUSAL, at: 40 },
+      {
+        id: 'b',
+        name: 'place_order',
+        args: {},
+        writes: true,
+        ok: true,
+        failed: true,
+        reason: REASON,
+        at: 40,
+      },
     ],
   })
 }
@@ -40,7 +49,7 @@ describe('tool calls in a chat', () => {
     const turn = createAgentMessage('assistant', 'Done.', {
       tools: [
         { id: 'a', name: read, args: {}, ok: true, result: [] },
-        { id: 'b', name: order, args: {}, writes: true, ok: false, result: REFUSAL },
+        { id: 'b', name: order, args: {}, writes: true, ok: false, failed: true, reason: REASON },
       ],
     })
     render(<Message message={turn} showToolCalls={false} />)
@@ -55,7 +64,7 @@ describe('tool calls in a chat', () => {
     ['Codex', 'save_flow'],
   ])('keeps a failed action of %s that was not an order', (_kind, name) => {
     const turn = createAgentMessage('assistant', 'Done.', {
-      tools: [{ id: 'a', name, args: {}, writes: true, ok: false, result: 'Refused.' }],
+      tools: [{ id: 'a', name, args: {}, writes: true, ok: true, failed: true }],
     })
     render(<Message message={turn} showToolCalls={false} />)
 

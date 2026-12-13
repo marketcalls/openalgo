@@ -95,7 +95,7 @@ from typing import TYPE_CHECKING, Any, NoReturn
 
 from database.agent_vault import mask
 from database.settings_db import paper_trading
-from services.agent import reordering
+from services.agent import prompts, reordering
 from utils import real_threading
 from utils.logging import get_logger
 
@@ -1277,6 +1277,16 @@ class OpenAlgoToolkit(Toolkit):
             A JSON string of at most :data:`MAX_JSON_CHARS` characters.
         """
         return dumps_capped(obj, MAX_JSON_CHARS)
+
+    def wrap_result(self, tool: str, payload: Any, **attributes: Any) -> str:
+        """Serialise ``payload`` with :meth:`to_json` and wrap it as ``tool``'s result.
+
+        A payload with ``"ok": False`` is a call that did not do what it was
+        asked, and the block says so (``prompts.wrap_tool_result(failed=True)``),
+        whatever the capped JSON keeps of it.
+        """
+        failed = isinstance(payload, Mapping) and payload.get("ok") is False
+        return prompts.wrap_tool_result(tool, self.to_json(payload), failed=failed, **attributes)
 
     # -- audit ---------------------------------------------------------------
 

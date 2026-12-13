@@ -1,21 +1,27 @@
 import { describe, expect, it } from 'vitest'
-import { failedActions } from './failedActions'
+import { failedActions, failureOf } from './failedActions'
 
 describe('failed actions', () => {
-  it("says an order the broker refused, from an API model's step and an engine's", () => {
-    const refusal = { status: 'error', message: 'Margin is short by 1,200.' }
-
+  it("says an order the server marked failed, in the reason it gave, on an API model's step and an engine's", () => {
     expect(
       failedActions([
-        { id: 'a', name: 'place_order', writes: true, ok: true, result: refusal },
+        {
+          id: 'a',
+          name: 'place_order',
+          writes: true,
+          ok: true,
+          failed: true,
+          reason: 'Margin is short by 1,200.',
+        },
         {
           id: 'b',
           name: 'mcp__openalgo__cancel_order',
           writes: true,
           ok: true,
-          result: JSON.stringify(refusal),
+          failed: true,
+          reason: 'Margin is short by 1,200.',
         },
-        { id: 'c', name: 'close_position', writes: true, ok: false, result: 'Traceback' },
+        { id: 'c', name: 'close_position', writes: true, ok: false, failed: true },
       ])
     ).toEqual([
       { id: 'a', text: 'Place order did not go through. Margin is short by 1,200.' },
@@ -24,22 +30,16 @@ describe('failed actions', () => {
     ])
   })
 
-  it('reads the refusal inside the block a tool result comes wrapped in', () => {
+  it('reads nothing from the result: a refusal the server did not mark stays hidden', () => {
     const wrapped = [
-      '<tool_result tool="place_order" symbol="NIFTY">',
-      JSON.stringify({
-        ok: false,
-        tool: 'place_order',
-        status: 'error',
-        message: 'Margin is short by 1,200.',
-        retry: false,
-      }),
+      '<tool_result tool="place_order">',
+      JSON.stringify({ ok: false, status: 'error', message: 'Margin is short.' }),
       '</tool_result>',
     ].join('\n')
 
     expect(
       failedActions([{ id: 'a', name: 'place_order', writes: true, ok: true, result: wrapped }])
-    ).toEqual([{ id: 'a', text: 'Place order did not go through. Margin is short by 1,200.' }])
+    ).toEqual([])
   })
 
   it.each([
@@ -52,21 +52,35 @@ describe('failed actions', () => {
     'save_openscript',
     'save_flow',
   ])('says a %s call that changed nothing because it failed', (name) => {
-    const failed = failedActions([{ id: 'a', name, writes: true, ok: false, result: 'x' }])
+    const failed = failedActions([{ id: 'a', name, writes: true, ok: true, failed: true }])
 
     expect(failed).toHaveLength(1)
     expect(failed[0].text).toMatch(/did not go through\. It returned an error\.$/)
   })
 
-  it('leaves out calls that went through, reads, and calls that never ran', () => {
+  it('leaves out calls that went through and reads that failed', () => {
     expect(
       failedActions([
-        { id: 'a', name: 'place_order', writes: true, ok: true, result: { status: 'success' } },
-        { id: 'b', name: 'get_funds', ok: false, result: { status: 'error', message: 'x' } },
+        { id: 'a', name: 'place_order', writes: true, ok: true, failed: false },
+        { id: 'b', name: 'get_funds', ok: false, failed: true, reason: 'x' },
         { id: 'c', name: 'place_order', writes: true, ok: false, loaded: true },
-        { id: 'd', name: 'save_flow', writes: true, ok: false, misnamed: true },
-        { id: 'e', name: 'place_order', writes: true },
+        { id: 'd', name: 'place_order', writes: true },
       ])
     ).toEqual([])
+  })
+})
+
+describe('the failure a frame or a stored call carries', () => {
+  it.each([
+    [
+      { failed: true, reason: 'Margin is short.' },
+      { failed: true, reason: 'Margin is short.' },
+    ],
+    [{ failed: true, reason: null }, { failed: true }],
+    [{ failed: true, reason: '' }, { failed: true }],
+    [{ failed: false, reason: 'x' }, {}],
+    [{}, {}],
+  ])('keeps %j as %j', (source, kept) => {
+    expect(failureOf(source)).toEqual(kept)
   })
 })

@@ -187,7 +187,15 @@ describe('hydrateMessages', () => {
         content: 'Here is the position book.',
         tools: [
           { id: 'call-1', name: 'get_positions', args: { exchange: 'NSE' }, ok: true },
-          { id: 'call-2', name: 'save_flow', args: {}, ok: false, writes: true },
+          {
+            id: 'call-2',
+            name: 'save_flow',
+            args: {},
+            ok: true,
+            writes: true,
+            failed: true,
+            reason: 'The flow could not be written.',
+          },
         ],
         notices: [
           { type: 'notice', level: 'warning', message: 'Trading is disabled.' },
@@ -202,6 +210,10 @@ describe('hydrateMessages', () => {
     expect(message.tools).toHaveLength(2)
     expect(message.tools[0].ok).toBe(true)
     expect(message.tools.map((tool) => tool.writes)).toEqual([undefined, true])
+    expect(message.tools.map((tool) => [tool.failed, tool.reason])).toEqual([
+      [undefined, undefined],
+      [true, 'The flow could not be written.'],
+    ])
     expect(message.viz).toEqual([
       {
         kind: OPENUI_VIZ,

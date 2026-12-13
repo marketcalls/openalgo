@@ -59,6 +59,7 @@ import type {
 } from '@/api/agent'
 import type { AgentAttachmentMeta } from './attachments'
 import { type AgentEngineRequest, readEngineRequest, withResolution } from './engineRequests'
+import { failureOf } from './failedActions'
 import { readMedia } from './media'
 import { isMessageOrigin } from './openings'
 import { type AgentQuestionSet, readQuestionSet } from './questions'
@@ -205,6 +206,7 @@ function toTools(stored: ChatMessage['tools']): ToolCall[] {
       ...(entry.loaded === true ? { loaded: true } : {}),
       ...(entry.misnamed === true ? { misnamed: true } : {}),
       ...(entry.writes === true ? { writes: true } : {}),
+      ...failureOf(entry),
       ...(media.length > 0 ? { media } : {}),
       ...(typeof entry.at === 'number' && entry.at >= 0 ? { at: entry.at } : {}),
     })
