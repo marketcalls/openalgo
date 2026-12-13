@@ -21,7 +21,14 @@ from blueprints import agent as agent_routes
 from database import agent_db
 from events.order_events import OrderPlacedEvent, OrderUpdateEvent
 from events.position_events import PositionClosedEvent
-from services.agent import clock_bell, live_turns, routine_calls, routine_limits, routines
+from services.agent import (
+    clock_bell,
+    live_turns,
+    routine_calls,
+    routine_limits,
+    routines,
+    run_queue,
+)
 from services.agent import routine_triggers as triggers
 from services.agent.tools.orders import AGENT_STRATEGY
 from services.agent.unattended import TurnStart
@@ -291,11 +298,14 @@ class TestWebhookCalls:
             == (404, {"status": "error", "message": routine_calls.UNKNOWN_ADDRESS})
         )
 
-    def test_a_paused_routine_refuses_its_calls(self, routes: Any) -> None:
+    def test_a_paused_routine_says_so_and_runs_nothing(self, routes: Any) -> None:
         routine, token = made("webhook")
         agent_db.update_routine(routine, USER, {"enabled": False})
 
-        assert post(routes, token, {"a": 1})[0] == 409
+        assert post(routes, token, {"a": 1}) == (
+            409,
+            {"status": "paused", "message": routine_calls.PAUSED},
+        )
         assert runs(routine) == []
 
     def test_a_call_sent_again_runs_once(self, routes: Any) -> None:
@@ -614,7 +624,7 @@ class TestWaitingRuns:
         assert agent_db.list_conversations(USER) == []
         assert routine_calls.start_waiting(Starter()) == 1
 
-    def test_a_run_not_started_in_time_fails_and_says_why(self) -> None:
+    def test_a_run_not_started_in_time_is_skipped_and_says_why(self) -> None:
         routine, _ = made("event", event={"on": "order_rejected"})
         routine_calls.on_event(rejected())
         later = routines.utcnow() + routine_calls.WAIT_LIMIT + timedelta(minutes=1)
@@ -624,7 +634,7 @@ class TestWaitingRuns:
 
         assert starter.asked == []
         assert [(run["status"], run["outcome"]) for run in runs(routine)] == [
-            ("failed", routine_calls.NOT_STARTED)
+            ("skipped", run_queue.WAITED_TOO_LONG)
         ]
 
     def test_a_run_whose_routine_was_paused_while_it_waited_fails(self) -> None:

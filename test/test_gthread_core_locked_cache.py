@@ -68,6 +68,7 @@ def test_the_module_caches_are_locked():
         leverage_db._leverage_cache,
         market_calendar_db._timings_cache,
         market_calendar_db._holidays_cache,
+        market_calendar_db._session_windows,
         telegram_db._telegram_user_cache,
         telegram_db._telegram_username_cache,
         telegram_db._user_preferences_cache,

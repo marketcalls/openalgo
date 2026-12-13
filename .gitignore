@@ -60,6 +60,9 @@ db/backups/
 # Agent bots' work folders and their homes (services/agent/commands/settings.py)
 db/agent_workspaces/
 
+# The newest release already announced to the alert channels (services/update_check)
+db/update_check.json
+
 # CSV Files (except specific data files)
 *.csv
 !symbols.csv

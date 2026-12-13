@@ -114,6 +114,20 @@ class SaveRefused(ValueError):
     """The trader asked to save a command that cannot be saved."""
 
 
+def opened(request: approvals.PendingRequest) -> None:
+    """Open the request's Inbox item, where it is answered too. Never raises."""
+    from services.agent import inbox
+
+    inbox.engine_request_opened(request)
+
+
+def ended(decision: Decision) -> None:
+    """Settle the request's Inbox item, however it ended. Never raises."""
+    from services.agent import inbox
+
+    inbox.engine_request_ended(decision)
+
+
 def answer(
     run_id: str,
     request_id: str,
@@ -123,21 +137,29 @@ def answer(
     note: str | None = None,
     remember_it: bool = False,
 ) -> Decision:
-    """The trader's answer to any request, saving the command when asked to.
+    """The trader's answer to any request, through its Inbox item, saving the command when
+    asked to.
 
     Raises:
         SaveRefused: ``remember_it`` on a command that cannot be saved; the
             request stays open.
-        approvals.UnknownRequest: No such request, or ``remember_it`` on a
-            request that is not a command's.
-        approvals.AlreadyAnswered: It ended already.
+        inbox.Refused: Not theirs, not a command's for ``remember_it`` (404), ended (409).
     """
+    from services.agent import inbox
+
     if remember_it:
-        pending = approvals.peek(run_id, request_id, user_id)
-        if pending.kind is RequestKind.COMMAND and not pending.args.get("may_save"):
+        try:
+            pending = approvals.peek(run_id, request_id, user_id)
+        except approvals.UnknownRequest as exc:
+            raise inbox.Refused(inbox.NOT_OPEN, 404) from exc
+        except approvals.AlreadyAnswered as exc:
+            raise inbox.Refused(approvals.ALREADY_ANSWERED, 409) from exc
+        if pending.kind is not RequestKind.COMMAND:
+            raise inbox.Refused(inbox.NOT_OPEN, 404)
+        if not pending.args.get("may_save"):
             raise SaveRefused(str(pending.args.get("save_refusal") or rules.HOLDS_SECRET))
-    decision = approvals.answer(
-        run_id, request_id, user_id=user_id, allow=allow, note=note, remember=remember_it
+    decision = inbox.answer_engine(
+        user_id, run_id, request_id, allow=allow, note=note, remember=remember_it
     )
     refusal = remember(decision)
     if refusal is not None:
@@ -169,6 +191,7 @@ def ask(
     """
     waiter = _Waiter()
     request = approvals.open_request(asker, request_ask(call), waiter.decided)
+    opened(request)
     if live is None or not live.send(request.frame()):
         approvals.end_session(asker.session_id, Source.DISCONNECT)
     while not waiter.event.is_set():
@@ -180,6 +203,7 @@ def ask(
     decision = waiter.decision
     if decision is None:
         raise RuntimeError("a command request ended without a decision")
+    ended(decision)
     if live is not None:
         live.send(decision.frame())
     return decision

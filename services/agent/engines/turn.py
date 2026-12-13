@@ -9,7 +9,7 @@ registry around it.
 from __future__ import annotations
 
 import re
-from collections.abc import MutableMapping
+from collections.abc import Iterable, MutableMapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
@@ -58,6 +58,11 @@ class BridgeMount(Protocol):
     def take_live_frames(self) -> list[Frame]:
         """The ``engine_request`` and ``engine_request_resolved`` frames not yet taken.
         Never blocks."""
+        ...
+
+    def note_web(self, urls: Iterable[str]) -> None:
+        """Record pages the engine's own web steps returned or opened this turn, so
+        ``render_ui`` may cite them. Never blocks."""
         ...
 
     def close(self, source: str = "turn_end") -> None:
@@ -127,6 +132,9 @@ class TurnRequest:
         compact: The turn only condenses the session it resumes, at the
             trader's request: no question, no tools, and ``message`` unused.
             The engine's own command for it is the only thing sent.
+        background: The server started the turn on its own (a routine's run,
+            a check-back, a safety Test after an update), so it takes a
+            background engine slot, never one of the trader's (``engines.run``).
         commands: The commands the turn may run with the engine's own shell
             tool, and the cards that ask for them; None keeps the shell off.
 
@@ -150,6 +158,7 @@ class TurnRequest:
     bridge: BridgeMount | None = None
     web: bool = False
     compact: bool = False
+    background: bool = False
     commands: EngineCommands | None = None
 
     def __post_init__(self) -> None:
@@ -230,7 +239,10 @@ class TurnProtocol(Protocol):
         kill; empty when it has no such request."""
         ...
 
-    def steer(self, text: str, now: float) -> list[bytes] | None:
+    #: Whether :meth:`steer` passes pictures on; one that does not is never given any.
+    steers_images: bool
+
+    def steer(self, text: str, now: float, images: Sequence[TurnImage] = ()) -> list[bytes] | None:
         """The stdin lines that give the running turn ``text`` to take in, or None
         when it cannot take one now. A :class:`~services.agent.frames.Steered`
         frame follows once the CLI has taken it in."""

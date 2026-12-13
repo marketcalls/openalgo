@@ -9,16 +9,22 @@ approves order calls only (:data:`ORDER_TOOLS`), each with all its arguments,
 and at most :data:`CALLS_PER_RUN` in one run; anything else, a connector action
 or a saved flow, still waits for the trader. Each approval goes in the audit
 trail under the routine, and the risk guard and the order alerts are those of
-any approved order.
+any approved order. Each approval reads the routine again first: one deleted,
+paused or with its switch turned off during the run approves nothing more.
+
+An engine's order request in such a run is allowed as the bridge parks it,
+before its frame is sent and before anything asks the trader
+(:func:`allowance_for`), so it never opens an Inbox item.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import timedelta
 from typing import Any
 
+from database import agent_db
 from services.agent.tools.orders import MUTATING_TOOLS
 from utils import real_threading
 
@@ -38,6 +44,7 @@ class Allowance:
     """The approvals one run of a trading routine may still give."""
 
     routine_id: int
+    user_id: str
     left: int = CALLS_PER_RUN
     _lock: Any = field(default_factory=real_threading.Lock, init=False, repr=False, compare=False)
 
@@ -46,12 +53,55 @@ class Allowance:
         return f"routine {self.routine_id}"
 
     def take(self, count: int) -> bool:
-        """Spend ``count`` approvals; False, spending none, when fewer are left."""
+        """Spend ``count`` approvals; False, spending none, when fewer are left or the
+        routine no longer trades on its own."""
+        if not still_trades(self.routine_id, self.user_id):
+            return False
         with self._lock:
             if count < 1 or count > self.left:
                 return False
             self.left -= count
             return True
+
+
+def still_trades(routine_id: int, user_id: str) -> bool:
+    """Whether the routine still exists, is on, and still has its switch to trade on its own."""
+    return agent_db.routine_trades_alone(routine_id, user_id)
+
+
+_answering_lock = real_threading.Lock()
+#: The allowance of the turn running in each routine run's chat, with its trader.
+_answering: dict[int, tuple[str, Allowance]] = {}
+
+
+def answer_in(conversation_id: int, user_id: str, allowance: Allowance) -> None:
+    """Let ``allowance`` answer the engine order requests of the turn running in this chat."""
+    with _answering_lock:
+        _answering[conversation_id] = (user_id, allowance)
+
+
+def stop_answering(conversation_id: int, allowance: Allowance) -> None:
+    """End what :func:`answer_in` began, when the turn it was for ends."""
+    with _answering_lock:
+        held = _answering.get(conversation_id)
+        if held is not None and held[1] is allowance:
+            del _answering[conversation_id]
+
+
+def allowance_for(request: Any) -> Allowance | None:
+    """The allowance that just spent one approval on an engine's order request, or None.
+
+    None when it waits for the trader: not one order call with all its
+    arguments, no routine run trades on its own in that chat for that trader,
+    or its allowance is spent.
+    """
+    if not engine_order(asdict(request.frame())):
+        return None
+    with _answering_lock:
+        held = _answering.get(request.conversation_id)
+    if held is None or held[0] != request.user_id or not held[1].take(1):
+        return None
+    return held[1]
 
 
 def trades_alone(

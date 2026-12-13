@@ -31,9 +31,11 @@ LABELS = {
     "reasoning_effort": "Reasoning",
     "toolkits": "Tools",
     "connectors": "External data",
+    "skills": "Skills",
     "may_trade": "Trading",
     "paper": "Paper trading",
     "archived": "Archived",
+    "automations_on": "Automations",
 }
 UNSET = {
     "description": "none",
@@ -84,7 +86,7 @@ def changes(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[agent_d
     found: list[agent_db.BotChange] = []
     for field, label in LABELS.items():
         old, new = before.get(field), after.get(field)
-        if old == new:
+        if old == new or (field == "skills" and not old and not new):
             continue
         if field == RESTORABLE:
             found.append(_instructions(old, new))

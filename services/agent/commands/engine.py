@@ -115,11 +115,13 @@ class EngineCommands:
         request = approvals.open_request(
             asker, asking.request_ask(call), lambda decision: self._decide(key, call, decision)
         )
+        asking.opened(request)
         with self._lock:
             self._frames.append(request.frame())
         return False
 
     def _decide(self, key: str, call: asking.CommandCall, decision: Decision) -> None:
+        asking.ended(decision)
         with self._lock:
             self._frames.append(decision.frame())
             self._decided.append((key, decision))

@@ -1,9 +1,10 @@
-"""Turning order events and bot reports into alerts, and alerts into deliveries.
+"""Turning order events, needs-you pings and new releases into alerts, and alerts into deliveries.
 
 Both steps are run by ``subscribers/alert_subscriber.py`` on the event bus:
 
-1. ``alert_for`` reads an order event or a bot report and, if it belongs to
-   an alert group, returns the ``AlertRaisedEvent`` to publish.
+1. ``alert_for`` reads an order event, a needs-you ping or a newer OpenAlgo
+   release and, if it belongs to an alert group, returns the
+   ``AlertRaisedEvent`` to publish.
 2. ``receivers`` names the channels that group is routed to, switched on, so
    the alert is published only when somebody wants it and handed only to
    those channels.
@@ -13,22 +14,23 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from events.agent_events import BotReportEvent
+from events.agent_events import NeedsYouEvent
 from events.alert_events import AlertRaisedEvent
 from events.base import OrderEvent
+from events.update_events import ReleaseAvailableEvent
 from services.alerts.categories import CATEGORY_BY_TOPIC
 from services.alerts.channels.base import AlertChannel
-from services.alerts.formatting import BOT_REPORT
+from services.alerts.formatting import BOT_REPORT, RELEASE_NOTICE
 from services.alerts.settings import settings_for
 from utils.event_bus import Event
 
 
 def alert_for(event: Event) -> AlertRaisedEvent | None:
-    """The alert an order event or a bot report raises, or None when it raises none."""
+    """The alert an order event, a needs-you ping or a release raises, or None for none."""
     category = CATEGORY_BY_TOPIC.get(event.topic)
     if category is None:
         return None
-    if isinstance(event, BotReportEvent):
+    if isinstance(event, NeedsYouEvent):
         return AlertRaisedEvent(
             api_type=BOT_REPORT,
             request_data={
@@ -37,6 +39,23 @@ def alert_for(event: Event) -> AlertRaisedEvent | None:
                 "origin": event.origin,
                 "subject": event.subject,
                 "text": event.text,
+                "skip": list(event.skip),
+            },
+            category=category,
+            source_topic=event.topic,
+            username=event.username,
+        )
+    if isinstance(event, ReleaseAvailableEvent):
+        return AlertRaisedEvent(
+            api_type=RELEASE_NOTICE,
+            request_data={
+                "version": event.version,
+                "current_version": event.current_version,
+                "url": event.url,
+                "highlights": list(event.highlights),
+                "install": event.install,
+                "steps": list(event.steps),
+                "guide": event.guide,
             },
             category=category,
             source_topic=event.topic,

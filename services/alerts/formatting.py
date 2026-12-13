@@ -52,15 +52,23 @@ GTT_TYPES = frozenset(
 )
 DEFAULT_TITLE = "Order Update"
 
-#: The ``api_type`` of a bot report, which is not an order.
+#: The ``api_type`` of a needs-you ping, which is not an order.
 BOT_REPORT = "botreport"
+#: The ``api_type`` of a newer OpenAlgo release, which is not an order either.
+RELEASE_NOTICE = "releasenotice"
+#: Alerts that are not about an order: no mode banner, and their words escaped.
+NOTICE_TYPES = frozenset({BOT_REPORT, RELEASE_NOTICE})
+RELEASE_TITLE = "OpenAlgo Update Available"
 
-#: A bot report's title for each kind of inbox line.
+#: A needs-you ping's title for each kind of item.
 REPORT_TITLES: dict[str, str] = {
-    "result": "Bot Report",
-    "approval": "Bot Waits On You",
-    "failed": "Bot Could Not Start",
+    "approval": "Bot Waits On Your Approval",
+    "question": "Bot Asks You",
+    "sign_in": "Bot Needs A Sign-In",
+    "failed": "Routine Could Not Run",
+    "engine": "Engine Safety Test",
 }
+DEFAULT_REPORT_TITLE = "Needs You"
 REPORT_ORIGINS: dict[str, str] = {
     "check_back": "Check-back",
     "routine": "Routine",
@@ -110,7 +118,7 @@ def build_message(
     response: dict[str, Any],
     now: datetime | None = None,
 ) -> AlertMessage:
-    """Describe one order event, or a bot report, as an alert.
+    """Describe one order event, a bot report or a newer release, as an alert.
 
     Never raises: an event that cannot be read becomes a short message naming
     the order type and status, so a malformed response costs the detail and
@@ -127,6 +135,8 @@ def build_message(
     """
     if api_type == BOT_REPORT:
         return report_message(request, now)
+    if api_type == RELEASE_NOTICE:
+        return release_message(request)
     title = TITLES.get(api_type, DEFAULT_TITLE)
     try:
         return AlertMessage(
@@ -145,7 +155,7 @@ def build_message(
 
 
 def report_message(report: dict[str, Any], now: datetime | None = None) -> AlertMessage:
-    """A bot report as an alert. It has no mode banner: it is not an order."""
+    """A needs-you ping as an alert. It has no mode banner: it is not an order."""
     kind = str(report.get("kind") or "")
     origin = str(report.get("origin") or "")
     time_line = f"Time: {(now or datetime.now()).strftime('%H:%M:%S')}"
@@ -153,15 +163,37 @@ def report_message(report: dict[str, Any], now: datetime | None = None) -> Alert
         return _engine_report(report, time_line)
     lines = [
         f"Bot: {report.get('bot') or 'A bot'}",
-        f"From: {REPORT_ORIGINS.get(origin, origin or 'A run')}",
+        f"From: {REPORT_ORIGINS.get(origin, origin or 'A chat')}",
     ]
     if report.get("subject"):
-        lines.append(f"Asked: {report['subject']}")
+        lines.append(f"About: {report['subject']}")
     if report.get("text"):
-        label, text = "Reason" if kind == "failed" else "Answer", str(report["text"])
+        label, text = "Reason" if kind == "failed" else "Details", str(report["text"])
         lines.append(f"{label}:\n{text}" if "\n" in text else f"{label}: {text}")
+    lines.append("Open the Inbox in OpenAlgo.")
     lines.append(time_line)
-    return AlertMessage(title=REPORT_TITLES.get(kind, REPORT_TITLES["result"]), lines=tuple(lines))
+    return AlertMessage(title=REPORT_TITLES.get(kind, DEFAULT_REPORT_TITLE), lines=tuple(lines))
+
+
+def release_message(release: dict[str, Any]) -> AlertMessage:
+    """A newer OpenAlgo release as an alert: what is new, and how to update this install."""
+    lines = [
+        f"Version: {release.get('version') or 'unknown'} "
+        f"(this install runs {release.get('current_version') or 'an older version'})"
+    ]
+    highlights = [str(point) for point in release.get("highlights") or ()]
+    if highlights:
+        lines.append("What is new:\n" + "\n".join(f"- {point}" for point in highlights))
+    steps = [str(step) for step in release.get("steps") or ()]
+    if steps:
+        lines.append(
+            f"How to update ({release.get('install') or 'this install'}):\n" + "\n".join(steps)
+        )
+    if release.get("url"):
+        lines.append(f"Release notes: {release['url']}")
+    if release.get("guide"):
+        lines.append(f"Upgrade guide: {release['guide']}")
+    return AlertMessage(title=RELEASE_TITLE, lines=tuple(lines))
 
 
 def _engine_report(report: dict[str, Any], time_line: str) -> AlertMessage:

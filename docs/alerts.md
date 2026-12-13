@@ -18,7 +18,8 @@ channel in one place:
 | Positions closed | One position, or every open position |
 | Basket, split and options orders | Orders sent together, with how many went through |
 | GTT orders | GTT orders placed, modified, cancelled, triggered or expired |
-| Bot reports | What an agent bot found on a routine, a watch or a check-back, a run that waits on your approval, one that could not start, and a routine that reached its daily limit on AI runs |
+| Needs you | What waits on you in the Agent's Inbox: an order or call to approve, a bot's question, a sign-in a run waits on, a routine that could not run, and an engine its safety test switched off |
+| OpenAlgo updates | A newer OpenAlgo release, once per version, with the steps to update this install |
 
 An order that fails on its own is never sent as an alert, on any channel: a
 script retrying a bad order would otherwise fill every chat with rejections.
@@ -32,18 +33,35 @@ title and the time; WhatsApp, Slack and Discord show the details.)
 Alerts in analyze (sandbox) mode are sent too, marked
 `ANALYZE MODE - No Real Order`.
 
-A bot report is the same news as the line it leaves in the Agent's inbox: the
-bot's name, whether it came from a routine, a watch or a check-back, what it
-was asked, and its answer or why it could not start. The answer comes as plain
-text with its tables as lines rather than rows of pipes, up to 600 characters
-cut between rows, ending with "The rest of the answer is in the chat in
-OpenAlgo." when it is longer. A routine that reached its daily limit on AI
-runs sends one such report that day, as a run that could not start, saying the
-rest of the day is skipped. It has no mode banner, as it is not an order. Telegram sends it to the trader's
-own linked account, and WhatsApp to the paired device when the trader is its
-owner. A channel whose groups were saved before Bot reports existed (a Slack
-or Discord webhook included) keeps them: tick Bot reports on `/alerts` to add
-it.
+A Needs you alert is the same item the Agent's Inbox opens, sent once when
+it opens: the bot's name, whether it came from a routine, a watch, a
+check-back or an engine, what it is about, and what it asks or why it could
+not run, ending with "Open the Inbox in OpenAlgo." A routine that cannot run
+sends one alert for each streak of failures, not one per run. Secrets such as
+API keys and tokens are masked before it leaves OpenAlgo. It has no mode
+banner, as it is not an order. Telegram sends it to the trader's own linked
+account, and WhatsApp to the paired device when the trader is its owner. A
+channel that had Bot reports ticked has Needs you ticked in its place.
+
+An OpenAlgo updates alert names the new version and the one this install
+runs, the first few points of the release notes, the steps to update this
+install (Docker, Termux, an Ubuntu server, a git checkout or a downloaded copy),
+and links to the release notes and the upgrade guide. It is sent once per
+release, even across restarts, to the admin account: Telegram to its linked
+account, WhatsApp to the paired device when the admin is its owner. It waits a
+couple of minutes after OpenAlgo starts, so the chat apps are connected first.
+A channel nobody has changed at `/alerts` receives it. On a channel whose
+groups were saved before this group existed, `upgrade/migrate_alert_openalgo_updates.py`
+(part of `migrate_all.py`) ticks it once when the channel is on; a channel that
+is off is left alone, and a group you untick afterwards stays unticked.
+`OPENALGO_UPDATE_CHECK = 'False'` in `.env` stops the check itself, and with it
+the alert and the header badge (see
+[the upgrade procedure](design/30-upgrade-procedure/README.md)).
+
+What a routine found is not an alert: it reports into the bot's chat, and to
+the channels the routine chose under "Also send to" on the Automations page.
+When the global Bot reports group was ticked, the upgrade gave every routine
+the channels it reached.
 
 ## Channels
 

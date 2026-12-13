@@ -16,6 +16,8 @@ import {
   engineQueryKeys,
   getEngines,
 } from '@/api/agentEngines'
+import { storedRow } from './nextTurn'
+import type { AgentMessage } from './useAgentStream'
 
 type ModelIdentity = Pick<AgentModel, 'provider_kind' | 'model_name'>
 
@@ -27,7 +29,7 @@ export type EngineTitles = ReadonlyMap<string, string>
 /**
  * Which models a conversation can still take, as the chat route decides it.
  *
- * - `null`: a new or empty conversation takes any model.
+ * - `null`: a new conversation, or one holding only routine reports, takes any model.
  * - `{ engine }`: its first engine turn pinned it to that engine.
  * - `'api'`: it has API-model turns, so it takes no engine.
  */
@@ -48,6 +50,24 @@ export function engineKindOf(model: ModelIdentity | null | undefined): string | 
   if (!model || !isEngineModel(model)) return null
   const cut = model.model_name.indexOf('/')
   return cut > 0 ? model.model_name.slice(0, cut) : null
+}
+
+/**
+ * Whether a model was asked or answered in the messages the page holds, as the
+ * chat route reads a chat. A routine's report and what a Code routine's run
+ * printed are written outside any turn there, so neither is one; an AI
+ * routine's run opens its chat with its own turn's question. A message the
+ * server never stored, the question of a refused send, is none either.
+ */
+export function holdsTurns(
+  messages: readonly Pick<AgentMessage, 'id' | 'runId' | 'report' | 'origin'>[]
+): boolean {
+  return messages.some(
+    (message) =>
+      (storedRow(message.id) > 0 || message.runId !== null) &&
+      message.report === null &&
+      message.origin !== 'code_run'
+  )
 }
 
 export function conversationPin(
