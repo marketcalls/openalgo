@@ -561,6 +561,9 @@ export const Message = memo(function Message({
     () => splitTurn(split?.closed ?? '', message.viz, message.engineRequests, steps),
     [split?.closed, message.viz, message.engineRequests, steps]
   )
+  const waitsOnRequest = message.engineRequests.some(
+    (request) => request.outcome.status === 'pending'
+  )
   const refused = useMemo(
     () => (showToolCalls ? [] : refusedOrders(message.tools)),
     [showToolCalls, message.tools]
@@ -710,7 +713,7 @@ export const Message = memo(function Message({
           {item.text}
         </p>
       ))}
-      {message.streaming && (
+      {message.streaming && !waitsOnRequest && (
         <TurnStatusLine
           answerId={message.id}
           color={mascotColor}

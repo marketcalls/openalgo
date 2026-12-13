@@ -24,7 +24,8 @@ describe("a running turn's status line", () => {
       '#12ab34'
     )
 
-    act(() => vi.advanceTimersByTime(MASCOT_STANDS_MS + 300))
+    act(() => vi.advanceTimersByTime(MASCOT_STANDS_MS))
+    act(() => vi.advanceTimersByTime(300))
     const dots = screen.getByTestId('working-dots')
     expect(dots.firstElementChild).toHaveStyle({ backgroundColor: '#12ab34' })
   })

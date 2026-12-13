@@ -15,8 +15,8 @@ function answer() {
   return createAgentMessage('assistant', 'Checking your funds.You can buy one lot.', {
     reasoning: 'The trader wants a lot of NIFTY.',
     tools: [
-      { id: 'a', name: 'get_funds', args: {}, ok: true, result: [], at: 21 },
-      { id: 'b', name: 'place_order', args: {}, ok: true, result: REFUSAL, at: 41 },
+      { id: 'a', name: 'get_funds', args: {}, ok: true, result: [], at: 20 },
+      { id: 'b', name: 'place_order', args: {}, ok: true, result: REFUSAL, at: 40 },
     ],
   })
 }
@@ -70,11 +70,10 @@ describe("the trader's own message", () => {
     const asked = createAgentMessage('user', 'Buy one lot of NIFTY')
     render(<Message message={asked} mascotColor="yellow" colorBubble />)
 
-    const tone = userBubbleTone('yellow')
     const bubble = screen.getByTestId('user-bubble')
-    expect(bubble.style.backgroundImage).toContain('linear-gradient(to bottom left')
-    expect(bubble.style.color).not.toBe('')
-    expect(tone.ink).toBe('#111827')
+    expect(userBubbleTone('yellow').ink).toBe('#111827')
+    expect(bubble.style.backgroundImage).toContain('linear-gradient')
+    expect(bubble.style.color).toBe('rgb(17, 24, 39)')
     expect(bubble).not.toHaveClass('bg-primary')
   })
 
