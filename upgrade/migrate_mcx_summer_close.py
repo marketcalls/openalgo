@@ -13,7 +13,9 @@ The market timings table holds one close per exchange, 23:55 for both. This
 script stores the summer close beside it (market_timing_seasons), and on a date
 in US daylight saving time the day then ends at the earlier of the two, so a
 close an admin set earlier on the Market Timings page still holds. A summer
-close already stored is left alone and reported.
+close already stored is left alone and reported. So is an MCX or NCO close an
+admin set to 23:30 by hand, the old workaround: it now holds in winter too, and
+the report says how to set it back to 23:55.
 
 The app makes the same change at startup (database.market_calendar_db.
 seed_season_closes), so restarting OpenAlgo alone is enough; this script is
@@ -45,6 +47,12 @@ ACTIONS = {
     "current": "{exchange:<4} {stored}, already stored",
     "custom": "{exchange:<4} {stored}, stored by an admin, left alone (the exchange close is {close})",
 }
+#: The close of MCX and NCO outside US daylight saving time, 23:55.
+WINTER_CLOSE_MS = 86_100_000
+HAND_SET = (
+    "{exchange} close set by hand to {close}: this now holds in winter too; set it back to "
+    "{default} under Admin, Market Timings to follow the season"
+)
 
 
 def resolve_sqlite_path(db_url: str) -> str:
@@ -129,6 +137,38 @@ def report(calendar: ModuleType, steps: list[tuple[str, str]]) -> None:
         print(f"  {line}")
 
 
+def hand_set_summer_closes(calendar: ModuleType) -> list[str]:
+    """A line for each exchange whose year-round close an admin set to its summer close.
+
+    The workaround before the summer close was stored was to set MCX to 23:30
+    on the Market Timings page. The earlier of the two closes wins, so such a
+    close now holds in winter too. The admin's row is left as it is.
+
+    Args:
+        calendar: The database.market_calendar_db module.
+
+    Returns:
+        One line per such exchange, in SEASON_CLOSES order.
+    """
+    stored = {
+        row.exchange_code: row.end_offset
+        for row in calendar.MarketTiming.query.filter(
+            calendar.MarketTiming.exchange_code.in_(list(calendar.SEASON_CLOSES))
+        )
+    }
+    return [
+        HAND_SET.format(exchange=exchange, close=_clock(summer), default=_clock(WINTER_CLOSE_MS))
+        for exchange, summer in calendar.SEASON_CLOSES.items()
+        if stored.get(exchange) == summer
+    ]
+
+
+def report_hand_set(calendar: ModuleType) -> None:
+    """Print a line for each close an admin set by hand to the summer close."""
+    for line in hand_set_summer_closes(calendar):
+        print(f"  [NOTE] {line}")
+
+
 def _tables(calendar: ModuleType) -> set[str]:
     from sqlalchemy import inspect
 
@@ -170,6 +210,7 @@ def _apply(calendar: ModuleType) -> int:
     print("=" * 62)
     before = plan(calendar)
     report(calendar, before)
+    report_hand_set(calendar)
     calendar.MarketTimingSeason.__table__.create(calendar.engine, checkfirst=True)
     calendar.seed_season_closes()
     calendar.db_session.remove()
@@ -185,6 +226,17 @@ def _apply(calendar: ModuleType) -> int:
         print("  [OK] Nothing to change.")
     print("-" * 62)
     print("Migration complete.")
+    return 0
+
+
+def _status(calendar: ModuleType) -> int:
+    print("MCX and NCO close in US daylight saving time (23:30) status")
+    print("-" * 62)
+    steps = plan(calendar)
+    report(calendar, steps)
+    report_hand_set(calendar)
+    pending = _pending(steps)
+    print(f"Would change {pending} exchange(s)." if pending else "Nothing to change.")
     return 0
 
 
@@ -221,13 +273,7 @@ def main() -> int:
             print("when it next starts.")
             return 0
         if args.status:
-            print("MCX and NCO close in US daylight saving time (23:30) status")
-            print("-" * 62)
-            steps = plan(calendar)
-            report(calendar, steps)
-            pending = _pending(steps)
-            print(f"Would change {pending} exchange(s)." if pending else "Nothing to change.")
-            return 0
+            return _status(calendar)
         return _apply(calendar)
     except SQLAlchemyError as exc:
         print(f"  [FAIL] Could not store the summer close: {type(exc).__name__}: {exc}")

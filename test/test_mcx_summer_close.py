@@ -293,6 +293,38 @@ def test_the_migration_reports_then_stores(calendar, monkeypatch, capsys):
     assert "Nothing to change" in capsys.readouterr().out
 
 
+HAND_SET_MCX = (
+    "MCX close set by hand to 23:30: this now holds in winter too; set it back to 23:55 "
+    "under Admin, Market Timings to follow the season"
+)
+
+
+def test_the_migration_names_a_2330_close_an_admin_set_by_hand(calendar, monkeypatch, capsys):
+    monkeypatch.syspath_prepend(str(ROOT / "upgrade"))
+    migration = _load("migrate_mcx_summer_close", ROOT / "upgrade" / "migrate_mcx_summer_close.py")
+    assert calendar.update_market_timing("MCX", "09:00", "23:30")
+
+    assert migration._status(calendar) == 0
+    status = capsys.readouterr().out
+    assert migration._apply(calendar) == 0
+    applied = capsys.readouterr().out
+
+    assert HAND_SET_MCX in status
+    assert HAND_SET_MCX in applied
+    assert "NCO close set by hand" not in status + applied
+    assert calendar.get_market_timing_on("MCX", WINTER_FRIDAY)["end_time"] == "23:30"
+
+
+def test_the_migration_names_no_close_left_at_the_exchanges_own(calendar, monkeypatch, capsys):
+    monkeypatch.syspath_prepend(str(ROOT / "upgrade"))
+    migration = _load("migrate_mcx_summer_close", ROOT / "upgrade" / "migrate_mcx_summer_close.py")
+    assert calendar.update_market_timing("NCO", "09:00", "23:00")
+
+    assert migration._status(calendar) == 0
+
+    assert "set by hand" not in capsys.readouterr().out
+
+
 def test_migrate_all_runs_the_migration():
     text = (ROOT / "upgrade" / "migrate_all.py").read_text(encoding="utf-8")
 
