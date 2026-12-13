@@ -440,33 +440,30 @@ def test_the_greeks_api_answers_a_price_no_volatility_gives_without_an_iv(
     assert response["note"] == greeks_service.ABOVE_BOUND_NOTE
 
 
-def test_the_iv_chart_solves_a_candle_above_500_percent():
-    expiry = datetime(2026, 12, 29, 15, 30)
-    candle = pd.Timestamp("2026-12-27 15:30:00", tz=IST)
-    price = _black76("c", 24000.0, 26400.0, TWO_DAYS, 0.0, 6.0)["price"]
-
-    (point,) = iv_chart_service._calculate_iv_series(
-        pd.DataFrame({"close": [price]}, index=[candle]),
-        pd.DataFrame({"close": [24000.0]}, index=[candle]),
-        26400.0,
-        expiry,
-        "c",
-        0.0,
-    )
-
-    assert point["iv"] == pytest.approx(600.0, abs=0.006)
-
-
 def _chart_point(price, strike, candle_time, flag="c"):
+    """One candle of the IV chart, priced off a forward of 24000."""
+    candle = [pd.Timestamp(candle_time, tz=IST)]
+    underlying = pd.DataFrame({"close": [24000.0]}, index=candle)
+    expiry = datetime(2026, 12, 29, 15, 30)
     (point,) = iv_chart_service._calculate_iv_series(
-        pd.DataFrame({"close": [price]}, index=[pd.Timestamp(candle_time, tz=IST)]),
-        pd.DataFrame({"close": [24000.0]}, index=[pd.Timestamp(candle_time, tz=IST)]),
+        pd.DataFrame({"close": [price]}, index=candle),
+        underlying,
         strike,
-        datetime(2026, 12, 29, 15, 30),
+        expiry,
         flag,
         0.0,
+        iv_chart_service._forwards_by_candle(None, None, underlying, strike, expiry),
     )
+    assert point["forward_price"] == 24000.0
     return point
+
+
+def test_the_iv_chart_solves_a_candle_above_500_percent():
+    price = _black76("c", 24000.0, 26400.0, TWO_DAYS, 0.0, 6.0)["price"]
+
+    point = _chart_point(price, 26400.0, "2026-12-27 15:30:00")
+
+    assert point["iv"] == pytest.approx(600.0, abs=0.006)
 
 
 @pytest.mark.parametrize(

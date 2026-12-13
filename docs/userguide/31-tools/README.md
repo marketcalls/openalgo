@@ -47,6 +47,8 @@ Real-time option chain with full order capability.
 Historical Greeks charts for ATM options.
 
 - Time-series charts for IV, Delta, Theta, Vega, and Gamma
+- Each candle is priced off the forward its own call and put imply, so a future trading over spot does not lift the call's IV and lower the put's
+- A candle in which one leg did not trade is priced at the median forward-to-underlying ratio of the nearest candles of the same session that gave one, once three have; a session with fewer borrows the nearest session's ratio, and with none in the chart reads off the underlying as before; each point's `forward_source` says which it was
 - ATM strike auto-rolls as spot moves
 - Useful for IV regime analysis and decay studies
 

@@ -1653,6 +1653,49 @@ changes in the app.
 - Display only: nothing is stored or sent differently, and Strike Profile's
   Copy table still gives plain numbers for a spreadsheet.
 
+### Option Greeks chart: each candle is priced off its own forward
+
+- **The call read too high an IV and the put too low, at every candle.** The
+  Option Greeks charts (`/ivchart`) solved each candle with the underlying's
+  close as the Black-76 forward. A future trading over spot then lifted the
+  call's IV and lowered the put's: on a flat 15% market with the forward 60
+  points over an index at 24,000, a week from expiry, the call read 16.4% to
+  17.8% and the put 10.1% to 13.2% through a session. Both now read 15% at
+  every candle, and delta, gamma, theta and vega are priced off the same
+  forward.
+- **Where the forward comes from.** A candle in which the call and the put
+  both traded gives its own by put-call parity (`strike + call - put`), when
+  the underlying's close supports it by the option chain's allowance (above).
+  A candle in which either leg did not trade (no volume, or no candle at
+  all), or whose pair the underlying does not support, takes the underlying's
+  close at the median forward-to-underlying ratio of the five nearest candles
+  of the same session that gave one, the ones before it first, once three
+  candles of the session have given one. So one pair that is off cannot set
+  the ratio of the candles after it, and a stock's ex-dividend morning is not
+  priced at the day before's ratio when that day has three pairs of its own.
+  A session with fewer takes the ratio of the nearest session before it that
+  has three (after it, for the first session in the chart); with no such
+  session in the chart its candles read off the underlying, as before.
+- **Limits.** An ex-dividend day with fewer than three pairs of its own still
+  takes the day before's ratio: a RELIANCE call at 25% then reads 34.67% to
+  37.64% that morning. On daily candles each day is a session of one candle,
+  so no day has three pairs: a day with its own pair reads off it, and any
+  other day reads off the underlying, as before.
+- **Each point says which forward it used.** `forward_price` and
+  `forward_source` in every point: `atm_pair` (its own call and put),
+  `carried_ratio` (other candles' pairs) or `underlying` (no candle in the
+  chart gave one, so it reads as before). A broker that sends option candles
+  with no volume shows as `underlying` at every point.
+- **What it costs.** Finding every candle's forward took 1.56 s on one
+  session of 22,500 one-second candles with 7,500 pairs, in an independent
+  measurement. Most of that is checking each candle's call and put for a
+  pair; spreading the ratio to the quiet candles is under a tenth of a
+  second.
+- **Not changed:** the three history requests a chart makes, the strike it
+  charts, and the option and underlying prices in each point. A chart in
+  which no candle gives a forward (a leg with no history, candles that report
+  no volume) reads exactly as before.
+
 ### Tools: Indian number and date formats on the portfolio tools and Strategy Builder
 
 - **Portfolio Backtester, SIP Backtester and Portfolio Analyzer write dates day
