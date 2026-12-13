@@ -373,6 +373,7 @@ class TestSwitchesHoldWatchesAndCheckBacks:
         assert check_backs.run_due(starter, check_backs.utcnow()) == 1
         assert check_back_tests.status_of(check_back)[0] == "started"
 
+    @pytest.mark.usefixtures("background_starts_not_spaced")
     def test_a_bot_switched_off_holds_only_its_own_check_backs_and_price_watches(self) -> None:
         bot = bot_tests.new_bot()
         theirs = check_back_tests.conversation(bot_id=bot["id"])

@@ -636,7 +636,12 @@ class TestRoutes:
         chat(routes, bot_id=bot["id"], trading_enabled=True)
 
         (asked, kwargs) = routes.built[0]
-        assert asked.toolkits == {"market", "options", *bots.ALWAYS_OFFERED, bots.SKILL_CARD_TOOLKIT}
+        assert asked.toolkits == {
+            "market",
+            "options",
+            *bots.ALWAYS_OFFERED,
+            bots.SKILL_CARD_TOOLKIT,
+        }
         assert asked.trading_enabled is False
         assert kwargs["model_id"] == model_id
         assert kwargs["reasoning_effort"] == "high"
@@ -984,7 +989,12 @@ class TestEngineRoute:
         )
 
         assert response.status_code == 503
-        assert seen["context"].toolkits == {"market", "options", *bots.ALWAYS_OFFERED, bots.SKILL_CARD_TOOLKIT}
+        assert seen["context"].toolkits == {
+            "market",
+            "options",
+            *bots.ALWAYS_OFFERED,
+            bots.SKILL_CARD_TOOLKIT,
+        }
         assert seen["context"].web_search_enabled is False
         assert [section.key for section in seen["tools"].sections] == [bots.SECTION_KEY]
 

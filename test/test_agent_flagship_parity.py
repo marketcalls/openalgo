@@ -418,7 +418,9 @@ class ApiChat:
         return stream._requirement_payload("r1", execution, self.chat)["args"]
 
     def skills_taught(self) -> bool:
-        return any(section.key == "skills" for section in builder.skill_prompt_sections(self.context))
+        return any(
+            section.key == "skills" for section in builder.skill_prompt_sections(self.context)
+        )
 
     def read(self, tool: str, arguments: dict[str, Any]) -> str:
         outcome = bridge_tools.run_function(bridge_tools.prepare(self.functions[tool]), arguments)

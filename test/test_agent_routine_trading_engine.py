@@ -316,6 +316,7 @@ def test_an_engine_run_that_asks_with_ask_trader_reports_once_after_the_answer(
     assert wait_until(lambda: reported() == "posted" and bool(reports_written()), 90)
     assert reports_written() == [ANSWER]
 
+
 UPLOADED = "option-plan"
 UPLOADED_CANARY = "canary-uploaded-skill-9c4"
 
