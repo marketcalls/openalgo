@@ -224,6 +224,10 @@ class ToolEnd(Frame):
             nothing ran and the result is that schema
             (:func:`~services.agent.engines.bridge_tools.details_answer`). The
             chat shows it as a neutral step, not a failure; ``ok`` stays False.
+        misnamed: The engine's CLI refused the call, with exactly its own
+            answer for a tool it does not have (an OpenAlgo tool called without
+            its prefix, say), so nothing ran and the result says so. The chat
+            shows it as a neutral step, not a failure; ``ok`` stays False.
     """
 
     FRAME_TYPE: ClassVar[str] = "tool_end"
@@ -234,6 +238,7 @@ class ToolEnd(Frame):
     result: Any = None
     duration: float | None = None
     loaded: bool = False
+    misnamed: bool = False
 
 
 @dataclass(frozen=True, slots=True)

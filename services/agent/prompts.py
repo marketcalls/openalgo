@@ -1334,6 +1334,16 @@ def with_turn_context(
     return f"{text}\n\n{block}" if block else text
 
 
+#: Where :func:`with_turn_context` puts the block after the operator's words.
+TURN_CONTEXT_START = "\n\nRIGHT NOW\n- "
+
+
+def without_turn_context(text: str) -> str:
+    """The operator's own words of a model copy :func:`with_turn_context` made."""
+    words, start, _block = text.rpartition(TURN_CONTEXT_START)
+    return words if start else text
+
+
 #: The chart context's scalar fields that reach the RIGHT NOW block, at most.
 MAX_CHART_CONTEXT_LINES = 10
 
@@ -1682,6 +1692,37 @@ ENGINE_TOOL_NAMES_LINE = (
     f"in __{UI_GUIDE_TOOL}."
 )
 
+#: :data:`ENGINE_TOOL_NAMES_LINE` for an engine whose spec gives that prefix.
+ENGINE_PREFIX_LINE = "- Call OpenAlgo's tools by their full names, {prefix}<name>."
+
+SKILL_INSTRUCTIONS_TOOL = "get_skill_instructions"
+SKILL_REFERENCE_TOOL = "get_skill_reference"
+SKILL_SETTING_TOOL = "show_skill_setting"
+
+#: The tools a prompt tells the model to call by name.
+CALLED_BY_NAME = (UI_GUIDE_TOOL, SDK_GUIDE_TOOL, SKILL_INSTRUCTIONS_TOOL, SKILL_REFERENCE_TOOL)
+
+_CALLED_BY_NAME = re.compile(r"(?<!\w)(?:" + "|".join(CALLED_BY_NAME) + r")(?!\w)")
+
+
+def called_in_full(section: PromptSection, prefix: str) -> PromptSection:
+    """``section`` with each mention of a tool of :data:`CALLED_BY_NAME` written ``prefix``
+    and its name."""
+    body = _CALLED_BY_NAME.sub(lambda found: prefix + found.group(0), section.body)
+    return section if body == section.body else replace(section, body=body)
+
+
+#: The ``ToolContext.extras`` key of what the engine's tool list puts before each
+#: OpenAlgo tool's name. Absent on an API-model run, whose tools keep their own names.
+TOOL_PREFIX_KEY = "tool_prefix"
+
+
+def name_as_called(extras: Mapping[str, Any], tool: str) -> str:
+    """``tool`` named as the run's model calls it: in full on an engine whose tool list
+    prefixes it (:data:`TOOL_PREFIX_KEY`), bare otherwise."""
+    return f"{extras.get(TOOL_PREFIX_KEY) or ''}{tool}"
+
+
 #: Said to an engine turn that has its own web search and page reading.
 ENGINE_WEB_LINE = (
     "- Beside OpenAlgo's tools you have your own web search and page reading, for news, "
@@ -1702,6 +1743,7 @@ def engine_runtime_section(
     web: bool = False,
     switch_lines: Sequence[str] = (),
     orders_named: bool = False,
+    tool_prefix: str = "",
 ) -> PromptSection:
     """The session section for an engine turn.
 
@@ -1721,6 +1763,8 @@ def engine_runtime_section(
         switch_lines: The trader's switches that keep an ability off, each
             with its page (``switches.prompt_lines``).
         orders_named: ``switch_lines`` names the switch that keeps orders off.
+        tool_prefix: What the engine's tool list puts before each OpenAlgo
+            tool's name, when its spec says.
     """
     other_tools = (
         "You have no other tool apart from your own web search and page reading."
@@ -1770,7 +1814,10 @@ def engine_runtime_section(
             "never answer as though you had done it."
         )
     if read_tools:
-        body = f"{body}\n{ENGINE_TOOL_NAMES_LINE}"
+        names = (
+            ENGINE_PREFIX_LINE.format(prefix=tool_prefix) if tool_prefix else ENGINE_TOOL_NAMES_LINE
+        )
+        body = f"{body}\n{names}"
     if read_tools and web:
         body = f"{body}\n{ENGINE_WEB_LINE}"
     if read_tools and switch_lines:
@@ -1792,6 +1839,7 @@ def build_engine_system_prompt(
     toolkits: Collection[str] | None = None,
     switch_lines: Sequence[str] = (),
     orders_named: bool = False,
+    tool_prefix: str = "",
 ) -> str:
     """Compose the system prompt for one engine turn on the chat or the chart surface.
 
@@ -1819,6 +1867,9 @@ def build_engine_system_prompt(
         toolkits: The toolkits the turn's bot may use, None for every one.
         switch_lines: The switches that keep an ability off (:func:`engine_runtime_section`).
         orders_named: ``switch_lines`` names the switch that keeps orders off.
+        tool_prefix: What the engine's tool list puts before each OpenAlgo
+            tool's name, when its spec says; the tools the prompt tells it to
+            call are then written in full (:func:`called_in_full`).
 
     Returns:
         The system prompt text, with the anti-injection rule first.
@@ -1839,6 +1890,7 @@ def build_engine_system_prompt(
                     web=web,
                     switch_lines=switch_lines,
                     orders_named=orders_named,
+                    tool_prefix=tool_prefix,
                 ),
                 *extra_sections,
             ),
@@ -1847,6 +1899,8 @@ def build_engine_system_prompt(
         if section.key not in excluded
     ]
     sections = for_toolkits(sections, toolkits)
+    if read_tools and tool_prefix:
+        sections = [called_in_full(section, tool_prefix) for section in sections]
     sections.sort(key=lambda item: item.order)
     return render_sections(sections, max_chars=max_chars)
 

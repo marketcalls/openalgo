@@ -536,8 +536,8 @@ def move_refusal(conversation_id: int, model_id: Any) -> EngineRefusal | None:
     """The 409 for moving a conversation to ``model_id`` (None: the default model), or None.
 
     A conversation that has had an engine turn stays on that engine, and one
-    with API-model messages stays on the API models: neither can read the
-    other's session.
+    with API-model turns stays on the API models: neither can read the
+    other's session. A routine's report or a Code routine run's output is no turn.
 
     Raises:
         EngineRefusal: ``model_id`` names an engine OpenAlgo does not know.
@@ -547,7 +547,7 @@ def move_refusal(conversation_id: int, model_id: Any) -> EngineRefusal | None:
     wanted = _spec_of(row)[0].kind if row is not None and is_engine_row(row) else None
     pinned = agent_engines_db.conversation_engine(conversation_id)
     current = pinned.engine_kind if pinned is not None else None
-    if current == wanted or (pinned is None and not agent_engines_db.has_messages(conversation_id)):
+    if current == wanted or (pinned is None and not agent_engines_db.has_turns(conversation_id)):
         return None
     return EngineRefusal(pin_sentence(current, wanted), status=409, kind=ErrorKind.INPUT)
 
@@ -657,7 +657,7 @@ def check_turn(
     pinned = None
     if conversation_id is not None:
         pinned = agent_engines_db.conversation_engine(conversation_id)
-        if pinned is None and agent_engines_db.has_messages(conversation_id):
+        if pinned is None and agent_engines_db.has_turns(conversation_id):
             raise EngineRefusal(pin_sentence(None, spec.kind), status=409, kind=ErrorKind.INPUT)
         if pinned is not None and pinned.engine_kind != spec.kind:
             raise EngineRefusal(
@@ -738,6 +738,7 @@ def system_prompt(*, tools: TurnTools | None = None) -> str:
         toolkits=tools.toolkits if tools is not None else None,
         switch_lines=tools.switches.lines if tools is not None else (),
         orders_named=tools is not None and tools.switches.orders_named,
+        tool_prefix=tools.tool_prefix if tools is not None else "",
     )
 
 
@@ -757,6 +758,8 @@ class TurnTools:
         switches: What the prompt says about the switches that keep an
             ability off.
         surface: The turn's surface, ``chat`` or ``chart``.
+        tool_prefix: What the engine's tool list puts before each bridge
+            tool's name (``MissingTools.prefix``), empty when its spec does not say.
     """
 
     bridge: bridge_host.BridgeSession
@@ -768,6 +771,7 @@ class TurnTools:
     toolkits: frozenset[str] | None = None
     switches: builder.SwitchesTold = builder.SwitchesTold(lines=(), orders_named=False)
     surface: str = SURFACE_CHAT
+    tool_prefix: str = ""
 
 
 def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -> TurnTools:
@@ -790,6 +794,7 @@ def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -
         EngineRefusal: 500 when the bridge could not be opened.
     """
     ask_trader = bridge_host.can_ask_trader(spec.mcp_call_timeout)
+    missing = spec.confinement.missing_tools
     own_web = bool(spec.confinement.web_tools)
     web = own_web and bool(context.web_search_enabled)
     if own_web:
@@ -800,6 +805,7 @@ def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -
             ask_trader=ask_trader,
             defer_tools=bool(spec.confinement.lookup_tools),
             engine_defers=spec.confinement.defers_mcp_tools,
+            tool_prefix=missing.prefix if missing is not None else "",
         )
     except bridge_host.BridgeUnavailable as exc:
         raise EngineRefusal(exc.sentence, status=500, kind=ErrorKind.INTERNAL) from None
@@ -824,6 +830,7 @@ def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -
         toolkits=context.toolkits,
         switches=told,
         surface=context.surface,
+        tool_prefix=missing.prefix.format(server=bridge.name) if missing is not None else "",
     )
 
 
@@ -1001,7 +1008,7 @@ def _claim(
                 now=datetime.now(builder.IST),
                 extra_lines=context_lines,
             ),
-            images=_images(files),
+            images=images_of(files),
             documents=_documents(files),
             system_prompt=system_prompt(tools=tools),
             model=model or turn.target.model,
@@ -1110,7 +1117,8 @@ def _compacted(
     return Compacted(stored)
 
 
-def _images(files: Sequence[Attachment]) -> tuple[TurnImage, ...]:
+def images_of(files: Sequence[Attachment]) -> tuple[TurnImage, ...]:
+    """The pictures among ``files``, as an engine takes them."""
     return tuple(
         TurnImage(item.mime, base64.b64encode(item.data).decode("ascii"))
         for item in files

@@ -484,7 +484,7 @@ class TestCodeRoutines:
         assert run["output"] == "NIFTY closed above 24000"
         assert run["duration_ms"] is not None
         [message] = agent_db.list_messages(run["conversation_id"])
-        assert (message["role"], message["origin"]) == ("user", routines.ORIGIN)
+        assert (message["role"], message["origin"]) == ("user", agent_db.CODE_RUN_ORIGIN)
         assert message["content"].endswith(
             '<outside_event source="code" trust="outside" routine="Desk">\n'
             "NIFTY closed above 24000\n</outside_event>"

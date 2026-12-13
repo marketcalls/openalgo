@@ -15,6 +15,20 @@ export function isLoadedStep(tool: Pick<ToolCall, 'ok' | 'loaded'>): boolean {
   return tool.ok === false && tool.loaded === true
 }
 
+/** What a call the engine had no tool by that name for shows as. */
+export const MISNAMED_STEP_LABEL = "Looked up the tool's name"
+
+/**
+ * Whether a finished call named a tool the engine does not have, and the
+ * engine refused it with exactly its own answer: nothing ran, and the model
+ * calls the tool again by its full name. Neutral, never a failure.
+ *
+ * @param tool - The call's outcome fields.
+ */
+export function isMisnamedStep(tool: Pick<ToolCall, 'ok' | 'misnamed'>): boolean {
+  return tool.ok === false && tool.misnamed === true
+}
+
 /** Tools whose own names read badly, by the name each engine gives them. */
 const STEP_WORDS: Record<string, string> = {
   web_search: 'Search the web',

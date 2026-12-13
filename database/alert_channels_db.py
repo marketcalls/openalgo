@@ -7,6 +7,11 @@ channel is on, which event groups it receives, and for a webhook channel
 (``services.alerts.settings``), so an install that never opens /alerts keeps
 exactly the alerts it had, and no seed data is ever needed.
 
+Beside it, the event groups each saved channel has been offered: the groups
+the page showed when the trader saved it. A migration that adds a new group
+to the channels saved before it existed skips a channel that was offered the
+group, so a group the trader unticked stays unticked.
+
 **A webhook address is a secret.** Anybody holding a Slack or Discord webhook
 URL can post into that channel, so it is stored encrypted with the auth_db
 Fernet key, never returned to the browser, and never logged. Rotating the key
@@ -19,6 +24,7 @@ and a scoped session registered in utils/db_sessions.py.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -51,6 +57,16 @@ class AlertChannelRow(Base):
     #: Webhook channels only: the webhook URL, encrypted. Null when none is saved.
     webhook_url = Column(Text, nullable=True)
     updated_at = Column(DateTime, nullable=False)
+
+
+class AlertChannelOffer(Base):
+    """An event group a saved channel has been offered, ticked or not."""
+
+    __tablename__ = "alert_channel_offers"
+
+    channel = Column(String(20), primary_key=True)
+    category = Column(String(40), primary_key=True)
+    offered_at = Column(DateTime, nullable=False)
 
 
 @dataclass(frozen=True)
@@ -95,8 +111,20 @@ def load_channel(channel: str) -> StoredChannel | None:
         db_session.remove()
 
 
-def save_channel(channel: str, *, enabled: bool, categories: tuple[str, ...]) -> None:
+def save_channel(
+    channel: str,
+    *,
+    enabled: bool,
+    categories: tuple[str, ...],
+    offered: tuple[str, ...] = (),
+) -> None:
     """Save whether a channel is on and which groups it receives.
+
+    Args:
+        channel: The channel.
+        enabled: Whether it is on.
+        categories: The groups it receives.
+        offered: Every group the trader could choose from, ticked or not.
 
     A saved webhook address is kept as it is.
     """
@@ -106,6 +134,7 @@ def save_channel(channel: str, *, enabled: bool, categories: tuple[str, ...]) ->
         row.categories = ",".join(categories)
         row.updated_at = _now()
         db_session.add(row)
+        _record_offers(channel, offered)
         db_session.commit()
     except Exception:
         db_session.rollback()
@@ -132,6 +161,7 @@ def save_webhook(
         row = db_session.get(AlertChannelRow, channel)
         if row is None:
             row = AlertChannelRow(channel=channel, categories=",".join(default_categories))
+            _record_offers(channel, default_categories)
         row.webhook_url = encrypt_token(url)
         row.enabled = enabled
         row.updated_at = _now()
@@ -178,6 +208,14 @@ def read_webhook_url(channel: str) -> str | None:
     if not ciphertext:
         return None
     return decrypt_token(ciphertext) or None
+
+
+def _record_offers(channel: str, categories: Iterable[str]) -> None:
+    """Note, in the open session, that ``channel`` was offered each of ``categories``."""
+    now = _now()
+    for category in categories:
+        if db_session.get(AlertChannelOffer, (channel, category)) is None:
+            db_session.add(AlertChannelOffer(channel=channel, category=category, offered_at=now))
 
 
 def _split(categories: str | None) -> tuple[str, ...]:

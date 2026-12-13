@@ -167,6 +167,7 @@ jobs:
             test/test_agent_chatgpt_wiring.py \
             test/test_agent_litellm_tokenizers.py \
             test/test_eval_trading.py \
+            test/test_eval_math.py \
             test/test_evals_framework.py \
             test/test_chatgpt_sign_in_tool.py \
             test/test_agent_litellm_import_race.py \
@@ -224,6 +225,9 @@ jobs:
             test/test_agent_sdk_guide.py \
             test/test_agent_show_usage_setting.py \
             test/test_agent_skills.py \
+            test/test_agent_skill_switches.py \
+            test/test_agent_skill_switches_engines.py \
+            test/test_agent_skill_uploads.py \
             test/test_agent_tool_arguments.py \
             test/test_agent_tool_guard.py \
             test/test_agent_viz_tool_arguments.py \
@@ -251,6 +255,8 @@ jobs:
             test/test_agent_whatsapp_chat.py \
             test/test_agent_chat_markdown.py \
             test/test_agent_routine_triggers.py \
+            test/test_agent_switches_automations.py \
+            test/test_agent_builtin_bot.py \
             test/test_agent_routine_trading.py \
             test/test_agent_routine_trading_engine.py \
             test/test_agent_routine_schedules.py \
@@ -535,6 +541,7 @@ jobs:
           test/test_agent_chatgpt_wiring.py
           test/test_agent_litellm_tokenizers.py
           test/test_eval_trading.py
+          test/test_eval_math.py
           test/test_evals_framework.py
           test/test_chatgpt_sign_in_tool.py
           test/test_migrate_chatgpt_plan_sign_in.py
@@ -580,6 +587,9 @@ jobs:
           test/test_agent_sdk_guide.py
           test/test_agent_show_usage_setting.py
           test/test_agent_skills.py
+          test/test_agent_skill_switches.py
+          test/test_agent_skill_switches_engines.py
+          test/test_agent_skill_uploads.py
           test/test_agent_tool_arguments.py
           test/test_agent_tool_guard.py
           test/test_agent_viz_tool_arguments.py
@@ -607,6 +617,8 @@ jobs:
           test/test_agent_whatsapp_chat.py
           test/test_agent_chat_markdown.py
           test/test_agent_routine_triggers.py
+          test/test_agent_switches_automations.py
+          test/test_agent_builtin_bot.py
           test/test_agent_routine_trading.py
           test/test_agent_routine_trading_engine.py
           test/test_agent_routine_schedules.py

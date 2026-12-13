@@ -117,6 +117,7 @@ from blueprints.system_permissions import (
 from blueprints.telegram import telegram_bp  # Import the telegram blueprint
 from blueprints.traffic import traffic_bp  # Import the traffic blueprint
 from blueprints.tv_json import tv_json_bp
+from blueprints.updates import updates_bp  # A newer OpenAlgo release, for the header
 from blueprints.vol_surface import vol_surface_bp  # Import the vol surface blueprint
 from blueprints.watchlist import (  # The charting watchlist, and its read for devices
     watchlist_bp,
@@ -360,6 +361,7 @@ def create_app():
     app.register_blueprint(watchlist_device_bp)  # Devices read the watchlists (read:charts)
     app.register_blueprint(alerts_bp)  # Register chart alert log blueprint
     app.register_blueprint(alert_channels_bp)  # Register alert channels (/alerts page)
+    app.register_blueprint(updates_bp)  # A newer OpenAlgo release, for the header
     app.register_blueprint(oitracker_bp)  # Register OI tracker blueprint
     app.register_blueprint(gamma_density_bp)  # Register Gamma Density blueprint
     app.register_blueprint(straddle_bp)  # Register straddle chart blueprint
@@ -1000,6 +1002,7 @@ def setup_environment(app):
             try:
                 from blueprints.agent import (
                     background_engine,
+                    queue_channel_message,
                     start_channel_resume,
                     start_channel_turn,
                     start_unattended_turn,
@@ -1008,7 +1011,9 @@ def setup_environment(app):
                 from services.agent import clock as agent_clock
 
                 agent_clock.start(app, start_unattended_turn, background_engine)
-                chat_bridge.connect(app, start_channel_turn, start_channel_resume)
+                chat_bridge.connect(
+                    app, start_channel_turn, start_channel_resume, queue_channel_message
+                )
             except Exception:
                 logger.exception("Could not start the agent clock")
 
@@ -1091,6 +1096,13 @@ def setup_environment(app):
                         logger.error(f"Failed to initialize Telegram bot: {message}")
             except Exception as e:
                 logger.error(f"Error auto-starting Telegram bot: {e}")
+
+            try:
+                from services.update_check import checker as update_checker
+
+                update_checker.start()
+            except Exception:
+                logger.exception("Could not start the update check")
 
     threading.Thread(target=_init_databases_and_schedulers, daemon=True).start()
 

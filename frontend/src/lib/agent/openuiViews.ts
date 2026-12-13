@@ -10,18 +10,19 @@
  * The base is OpenUI's Intelligent UI library, drawn with its own components,
  * styles and animations. The components that load outside content, render raw
  * HTML or open a URL are removed; OpenAlgo's market components and the
- * `FillOrderTicket` action are added, and `@Format` and Table write numbers in
- * Indian grouping.
+ * `FillOrderTicket` action are added, `@Format` and Table write numbers in
+ * Indian grouping, and Chart is drawn by OpenAlgo (`viz/ViewChart.tsx`).
  */
 
 import {
-  additionalRules as intelligentRules,
   library as intelligentLibrary,
+  additionalRules as intelligentRules,
 } from '@openuidev/intelligent-ui-library'
 import {
   type ComponentGroup,
   type ComponentRenderer,
   createLibrary,
+  type DefinedComponent,
   defineAction,
   defineComponent,
   type Library,
@@ -52,9 +53,12 @@ export const WEB_SOURCES = 'WebSources'
 /** The trend line a view draws over values it read. */
 export const SPARKLINE = 'Sparkline'
 
+/** The library's Chart, which keeps its arguments and is drawn by OpenAlgo. */
+export const CHART = 'Chart'
+
 /** The renderers `buildAgentLibrary` takes, by component name. */
 export type ViewRenderers = Record<
-  MarketComponent | typeof WEB_SOURCES | typeof SPARKLINE,
+  MarketComponent | typeof WEB_SOURCES | typeof SPARKLINE | typeof CHART,
   ComponentRenderer<any>
 >
 
@@ -70,6 +74,7 @@ export const NO_RENDERERS: ViewRenderers = {
   LiveCombo: nothing,
   WebSources: nothing,
   Sparkline: nothing,
+  Chart: nothing,
 }
 
 const instrument = z.object({ symbol: z.string(), exchange: z.string() })
@@ -128,6 +133,22 @@ function sparkline(render: ViewRenderers) {
     description:
       'A small trend line for a Table cell: Sparkline(h.candles.close, h.reference_close) for a history read h; without reference, against its first value. Each row needs its own history Query, so keep a trend table to 10 rows.',
     component: render.Sparkline,
+  })
+}
+
+/**
+ * The library's Chart with a last argument, `labels`, that names its series,
+ * drawn by `render.Chart`. Its other arguments keep their places, so a view
+ * written before reads the same.
+ */
+function chart(base: DefinedComponent, render: ViewRenderers): DefinedComponent {
+  return defineComponent({
+    name: CHART,
+    props: (base.props as unknown as z.ZodObject).extend({
+      labels: z.array(z.string()).optional(),
+    }),
+    description: `${base.description} labels names the series, in order, in the legend and the hover; without it a field is named in words, e.g. call_oi as Call OI. One series has no legend.`,
+    component: render.Chart,
   })
 }
 
@@ -229,9 +250,10 @@ export function buildAgentLibrary(render: ViewRenderers): Library {
   const trimmed = intelligentLibrary.extend({ components: { remove: [...REMOVED_COMPONENTS] } })
   return createLibrary({
     components: [
-      ...Object.values(trimmed.components).map((component) =>
-        component.name === 'Table' ? indianTable(component) : component
-      ),
+      ...Object.values(trimmed.components).map((component) => {
+        if (component.name === 'Table') return indianTable(component)
+        return component.name === CHART ? chart(component, render) : component
+      }),
       ...marketComponents(render),
       sparkline(render),
       webSources(render),

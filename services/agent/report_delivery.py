@@ -15,7 +15,9 @@ chose (:func:`deliver_answer`), and the check-back keeps how each took it.
 A report that asks the trader something says, in Telegram and WhatsApp, that
 the next message there answers it (``channel_approvals.hold_question``). A
 channel the report did not reach is pinged as "Needs you" instead, as any
-channel that did not carry the report is.
+channel that did not carry the report is, and so is a chat app whose pairing
+is switched off: it gets the report without the question's offer, and nothing
+it sends answers the question.
 
 A channel switched off on the Alerts page, or no longer set up, is a delivery
 failure saying so, and so is a Telegram or WhatsApp bot the trader stopped:
@@ -277,24 +279,37 @@ class Outgoing:
     send_to: tuple[str, ...] = ()
 
 
-def _send(name: str, report: Outgoing) -> str:
-    asks = bool(report.question)
-    return send_one(name, report.user_id, laid_out(name, report.heading, report.text, asks=asks))
+def _asks_here(name: str, report: Outgoing) -> bool:
+    """Whether chat app ``name`` may answer the report's question: none of the trader's
+    pairings there is switched off, and their switches could be read."""
+    if not report.question or name not in CHAT_APPS:
+        return False
+    links = agent_db.channels_of(report.user_id)
+    if links is None:
+        return False
+    return all(channel_approvals.answers(link) for link in links if link.get("kind") == name)
 
 
-def _after(name: str, outcome: str, report: Outgoing) -> None:
+def _send(name: str, report: Outgoing, asks_here: bool) -> str:
+    text = laid_out(name, report.heading, report.text, asks=asks_here)
+    return send_one(name, report.user_id, text)
+
+
+def _after(name: str, outcome: str, report: Outgoing, asks_here: bool = False) -> None:
     """Let a chat app that carried the question answer it, or ping the trader when one missed it.
 
     The ping goes to every "Needs you" channel but the report's other ones, which
     carry the question themselves, so a stopped Telegram bot still reaches the
-    trader through WhatsApp, Slack or Discord.
+    trader through WhatsApp, Slack or Discord. A chat app switched off carries
+    the report but not the question, so it is pinged for.
     """
     if not report.question:
         return
-    if outcome == DELIVERED:
-        if name in CHAT_APPS:
-            request_id = f"{inbox.REPORT_REQUEST}{report.run_id}"
-            channel_approvals.hold_question(name, report.user_id, request_id)
+    if outcome == DELIVERED and asks_here:
+        request_id = f"{inbox.REPORT_REQUEST}{report.run_id}"
+        channel_approvals.hold_question(name, report.user_id, request_id)
+        return
+    if outcome == DELIVERED and name not in CHAT_APPS:
         return
     carrying = tuple(channel for channel in report.send_to if channel != name)
     inbox.ping_question(report.user_id, report.bot_id, report.heading, report.question, carrying)
@@ -350,7 +365,8 @@ def _queue(name: str, report: Outgoing) -> None:
             if generation != _generation[0]:
                 return
             with session_cleanup():
-                _ended(name, _send(name, report), report)
+                asks_here = _asks_here(name, report)
+                _ended(name, _send(name, report, asks_here), report, asks_here)
         finally:
             _done(name)
 
@@ -362,10 +378,10 @@ def _queue(name: str, report: Outgoing) -> None:
         _ended(name, STOPPING, report)
 
 
-def _ended(name: str, outcome: str, report: Outgoing) -> None:
+def _ended(name: str, outcome: str, report: Outgoing, asks_here: bool = False) -> None:
     if report.run_id is not None and report.routine_id is not None:
         _record(report.run_id, report.routine_id, {name: outcome})
-        _after(name, outcome, report)
+        _after(name, outcome, report, asks_here)
     elif report.check_back_id is not None:
         with _recording.hold(("check_back", report.check_back_id)):
             agent_db.record_check_back_sent(report.check_back_id, {name: outcome})

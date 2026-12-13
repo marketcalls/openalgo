@@ -144,7 +144,9 @@ STEERED_START_GRACE_S = 2.0
 #: message before the reply is closed; its first other line ends the wait.
 STEERED_SILENCE_S = 30.0
 
-NOT_TAKEN_IN = "Claude Code finished before it read the message you sent mid-answer. Send it again."
+NOT_TAKEN_IN = (
+    "Claude Code finished before it read the message you sent mid-answer. It is sent next."
+)
 STEERED_SILENT = (
     "Claude Code began on the message you sent mid-answer, then went silent, so the reply "
     "was closed."
@@ -644,14 +646,16 @@ class ClaudeStream:
     def interrupt(self) -> list[bytes]:
         return []
 
-    def steer(self, text: str, now: float) -> list[bytes] | None:
+    steers_images = True
+
+    def steer(self, text: str, now: float, images: Sequence[TurnImage] = ()) -> list[bytes] | None:
         if self._ended or self._refused or not self._saw_init:
             return None
         ident = str(uuid.uuid4())
         self._steers[ident] = text
         if self._start_by is not None:
             self._start_by = now + STEERED_START_GRACE_S
-        return [user_message(text, ident)]
+        return [user_message(text, ident, images)]
 
     def on_line(self, line: bytes) -> Step:
         if self._refused:
@@ -1065,7 +1069,8 @@ class ClaudeStream:
             if call is None or not isinstance(call_id, str):
                 return Step(violation=Violation("tool_result"))
             name, started = call
-            if call_id in self._unknown:
+            misnamed = call_id in self._unknown
+            if misnamed:
                 if not self._refused_as_missing(call_id, block):
                     return Step(violation=Violation("tool_use", tool_names([name])))
                 self._unknown_refused.add(call_id)
@@ -1076,12 +1081,13 @@ class ClaudeStream:
                     id=call_id,
                     name=name,
                     ok=ok,
-                    result=redact(text),
+                    result=self._nothing_ran(call_id) if misnamed else redact(text),
                     duration=round(time.monotonic() - started, 3),
                     loaded=not ok
                     and call_id not in self._not_offered
                     and name not in self._looked_up
                     and is_details_answer(text),
+                    misnamed=misnamed,
                 )
             )
             arguments = self._arguments.pop(call_id, None)
@@ -1091,6 +1097,14 @@ class ClaudeStream:
                 own = self._bridge.take_frames(name, arguments)
                 frames.extend(for_call(own, call_id))
         return Step(frames)
+
+    def _nothing_ran(self, call_id: str) -> str:
+        """What a call the CLI refused as a tool it does not have shows as its result."""
+        called = self._unknown[call_id]
+        bridge, missing, title = self._bridge, self._missing, self._spec.title
+        if bridge is None or missing is None or called not in bridge.tool_names:
+            return f"Nothing ran: {title} has no tool named {called}."
+        return f"Nothing ran: {title} calls this tool {missing.full_name(called, bridge.name)}."
 
     def _refused_as_missing(self, call_id: str, block: Mapping[str, Any]) -> bool:
         """Whether a result is the CLI's own refusal of a name it has no tool for, whole."""

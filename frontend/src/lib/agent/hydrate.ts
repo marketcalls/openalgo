@@ -198,6 +198,8 @@ function toTools(stored: ChatMessage['tools']): ToolCall[] {
       ok: typeof entry.ok === 'boolean' ? entry.ok : undefined,
       result: entry.result,
       duration: toMeasure(entry.duration),
+      ...(entry.loaded === true ? { loaded: true } : {}),
+      ...(entry.misnamed === true ? { misnamed: true } : {}),
       ...(media.length > 0 ? { media } : {}),
     })
   }
@@ -368,6 +370,7 @@ function hydrateMessage(row: ChatMessage, offers: (runId: string) => boolean): A
     questions,
     report,
     origin: isMessageOrigin(row.origin) ? row.origin : null,
+    sentMidTurn: row.sent_mid_turn === true,
     streaming: false,
     runId: pending?.runId ?? null,
     sessionId: pending?.sessionId ?? null,

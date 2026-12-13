@@ -1,12 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft } from 'lucide-react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router'
-import { agentQueryKeys, listBots } from '@/api/agent'
+import { agentQueryKeys, botRef, listBots } from '@/api/agent'
 import { AutomationsPage, type BotChoice } from '@/components/agent/automations/AutomationsPage'
 import { Navbar } from '@/components/layout/Navbar'
 import { Button } from '@/components/ui/button'
 import { automationsPath, botOfAddress, routineOfAddress } from '@/lib/agent/automations'
-import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
+import { builtinOf } from '@/lib/agent/builtinBot'
 
 export default function AgentAutomations() {
   const { bot: raw } = useParams()
@@ -20,17 +20,16 @@ export default function AgentAutomations() {
   })
   const bot = botOfAddress(raw)
   if (bot === null) return <Navigate to={automationsPath('all')} replace />
-  const bots: BotChoice[] = [
-    { ref: 'builtin', name: listing.data?.builtin.name ?? 'OpenAlgo', color: BUILTIN_COLOR },
-    ...(listing.data?.bots ?? []).map((choice) => ({
-      ref: choice.id,
+  const bots: BotChoice[] = [builtinOf(listing.data), ...(listing.data?.bots ?? [])].map(
+    (choice) => ({
+      ref: botRef(choice),
       name: choice.name,
       color: choice.color,
       faceColor: choice.face_color,
       shape: choice.shape,
       archived: choice.archived,
-    })),
-  ]
+    })
+  )
 
   return (
     <>

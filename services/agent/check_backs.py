@@ -35,6 +35,7 @@ RETRY = timedelta(seconds=15)
 REFUSED_RETRY = timedelta(minutes=1)
 REFUSED_FOR = timedelta(hours=1)
 SECTION_KEY = "check_backs"
+PAUSED_MARK = " (paused by the trader: it does not start until they resume it)"
 ORIGIN = "check_back"
 WATCH_ORIGIN = "watch"
 INTERRUPTED = "OpenAlgo stopped while starting this check-back."
@@ -130,15 +131,17 @@ def opening(row: agent_db.DueCheckBack, now_utc: datetime) -> str:
 
 
 def section(conversation_id: int | None, user_id: str | None) -> prompts.PromptSection | None:
-    """The chat's waiting check-backs, so the bot knows what it already set."""
+    """The chat's check-backs still to come, a paused one marked, so the bot knows what it set."""
     if conversation_id is None or not user_id:
         return None
     rows = agent_db.check_backs_of(conversation_id, user_id) or []
-    waiting = [row for row in rows if row["status"] == "pending"]
+    waiting = [row for row in rows if row["status"] in agent_db.CHECK_BACK_ACTIVE]
     if not waiting:
         return None
     lines = [
-        f"- #{row['id']} at {label(stored_time(row['due_at']))}: {row['note']}" for row in waiting
+        f"- #{row['id']} at {label(stored_time(row['due_at']))}"
+        f"{PAUSED_MARK if row['status'] == 'paused' else ''}: {row['note']}"
+        for row in waiting
     ]
     return prompts.PromptSection(
         key=SECTION_KEY,
@@ -167,7 +170,7 @@ def _failed(row: agent_db.DueCheckBack, origin: str, reason: str) -> None:
 
 def _start(row: agent_db.DueCheckBack, start_turn: TurnStarter, now: datetime) -> bool:
     origin = _origin(row)
-    if now - row.due_at > LATE_LIMIT:
+    if now - row.late_from > LATE_LIMIT:
         _failed(row, origin, f"Missed: OpenAlgo was not running at {label(row.due_at)}.")
         events.check_backs_changed(row.conversation_id)
         return False
@@ -187,7 +190,7 @@ def _start(row: agent_db.DueCheckBack, start_turn: TurnStarter, now: datetime) -
         return False
     if outcome.started:
         agent_db.settle_check_back(row.id, "started")
-    elif now - row.due_at < REFUSED_FOR:
+    elif now - row.late_from < REFUSED_FOR:
         agent_db.settle_check_back(
             row.id, "pending", outcome=outcome.reason, retry_at=now + REFUSED_RETRY
         )
@@ -215,7 +218,9 @@ def _work(row: agent_db.DueCheckBack, start_turn: TurnStarter, now: datetime) ->
         lane=run_queue.Lane.AI,
         owner=run_queue.Owner(row.user_id, conversation_id=row.conversation_id),
         start=lambda slot: (
-            agent_db.claim_check_back(row.id) and _start(row, slot.starter(start_turn), now)
+            agent_db.bot_automations_on(row.bot_id)
+            and agent_db.claim_check_back(row.id)
+            and _start(row, slot.starter(start_turn), now)
         ),
         skip=lambda _when, _reason: _give_up(row, WAITED_TOO_LONG),
     )
@@ -228,7 +233,8 @@ def due_work(start_turn: TurnStarter, now_utc: datetime | None = None) -> list[r
 
 
 def run_due(start_turn: TurnStarter, now_utc: datetime | None = None) -> int:
-    """Start the check-backs that have come due that the queue has room for; how many started.
+    """Start the check-backs that have come due, whose bot's automations are on, read
+    again as each is taken, that the queue has room for; how many started.
 
     A chat that is answering is tried again shortly, until the check-back is
     :data:`LATE_LIMIT` late; a start refused for another reason, every

@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import {
+  BookOpen,
   Brain,
   ChevronDown,
   FileText,
@@ -15,13 +16,16 @@ import {
 import { useNavigate } from 'react-router'
 import {
   type AgentSurface,
+  type AnyBot,
   agentQueryKeys,
-  type Bot,
+  type BotRef,
   type BotValues,
+  botRef,
   type ListConversationsParams,
   listConversations,
   type ReasoningEffort,
 } from '@/api/agent'
+import { getSkillSwitches, skillQueryKeys } from '@/api/agentSkills'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -49,7 +53,7 @@ const EFFORTS: { value: ReasoningEffort | null; label: string; hint: string }[] 
 ]
 
 interface DetailsTabProps {
-  bot: Bot | null
+  bot: AnyBot
   surface: readonly AgentSurface[]
   activeId: number | null
   locked: boolean
@@ -73,7 +77,7 @@ export function DetailsTab({
 }: DetailsTabProps) {
   return (
     <div data-panel-tab="details">
-      {bot ? <ModelSection bot={bot} locked={locked} onPatch={onPatch} /> : null}
+      <ModelSection bot={bot} locked={locked} onPatch={onPatch} />
 
       <SectionLabel>What it keeps</SectionLabel>
       <NavRow
@@ -83,57 +87,52 @@ export function DetailsTab({
         hint="Notes and skills every chat with it reads"
         onClick={onOpenMemory}
       />
-      {bot ? (
-        <NavRow
-          flat
-          icon={FileText}
-          title="Instructions"
-          hint={bot.instructions ? firstLine(bot.instructions) : 'None yet'}
-          onClick={() => onOpen('instructions')}
-        />
-      ) : null}
-      <AutomationsRow botId={bot?.id ?? null} />
+      <NavRow
+        flat
+        icon={FileText}
+        title="Instructions"
+        hint={bot.instructions ? firstLine(bot.instructions) : 'None yet'}
+        onClick={() => onOpen('instructions')}
+      />
+      <AutomationsRow bot={botRef(bot)} />
+      <SkillsRow owner={botRef(bot)} onOpen={() => onOpen('skills')} />
 
-      {bot ? (
-        <>
-          <SectionLabel>What it may do</SectionLabel>
-          <NavRow
-            flat
-            icon={Wrench}
-            title="Tools"
-            value={scopeValue(bot.toolkits)}
-            onClick={() => onOpen('tools')}
-          />
-          <NavRow
-            flat
-            icon={Server}
-            title="Connectors"
-            value={scopeValue(bot.connectors)}
-            onClick={() => onOpen('connectors')}
-          />
-          <SwitchRow
-            flat
-            icon={ShieldCheck}
-            title="May place orders"
-            hint="Every order still asks you first"
-            checked={bot.may_trade}
-            color={bot.color}
-            onChange={(may_trade) => onPatch({ may_trade })}
-          />
-          <SwitchRow
-            flat
-            icon={NotebookPen}
-            title="Trade on paper"
-            hint="Orders and account reads use the sandbox"
-            checked={bot.paper}
-            color={bot.color}
-            onChange={(paper) => onPatch({ paper })}
-          />
-        </>
-      ) : null}
+      <SectionLabel>What it may do</SectionLabel>
+      <NavRow
+        flat
+        icon={Wrench}
+        title="Tools"
+        value={scopeValue(bot.toolkits)}
+        onClick={() => onOpen('tools')}
+      />
+      <NavRow
+        flat
+        icon={Server}
+        title="Connectors"
+        value={scopeValue(bot.connectors)}
+        onClick={() => onOpen('connectors')}
+      />
+      <SwitchRow
+        flat
+        icon={ShieldCheck}
+        title="May place orders"
+        hint="Every order still asks you first"
+        checked={bot.may_trade}
+        color={bot.color}
+        onChange={(may_trade) => onPatch({ may_trade })}
+      />
+      <SwitchRow
+        flat
+        icon={NotebookPen}
+        title="Trade on paper"
+        hint="Orders and account reads use the sandbox"
+        checked={bot.paper}
+        color={bot.color}
+        onChange={(paper) => onPatch({ paper })}
+      />
 
       <Conversations
-        botId={bot?.id ?? null}
+        bot={botRef(bot)}
         surface={surface}
         activeId={activeId}
         onSelect={onSelectChat}
@@ -143,8 +142,25 @@ export function DetailsTab({
   )
 }
 
-function AutomationsRow({ botId }: { botId: number | null }) {
-  const bot = botId ?? 'builtin'
+function SkillsRow({ owner, onOpen }: { owner: BotRef; onOpen: () => void }) {
+  const listing = useQuery({
+    queryKey: skillQueryKeys.switches(owner),
+    queryFn: () => getSkillSwitches(owner),
+  })
+  const on = listing.data?.skills.filter((skill) => skill.on).length
+  return (
+    <NavRow
+      flat
+      icon={BookOpen}
+      title="Skills"
+      hint="Guides it reads for a kind of task"
+      value={on === undefined ? undefined : on > 0 ? `${on} on` : 'None on'}
+      onClick={onOpen}
+    />
+  )
+}
+
+function AutomationsRow({ bot }: { bot: BotRef }) {
   const on = useRoutinesOn(bot)
   const navigate = useNavigate()
   return (
@@ -164,7 +180,7 @@ function ModelSection({
   locked,
   onPatch,
 }: {
-  bot: Bot
+  bot: AnyBot
   locked: boolean
   onPatch: (values: BotValues) => void
 }) {
@@ -250,15 +266,15 @@ function RowLabel({ title }: { title: string }) {
 }
 
 interface ConversationsProps {
-  botId: number | null
+  bot: BotRef
   surface: readonly AgentSurface[]
   activeId: number | null
   onSelect: (id: number) => void
   onNewChat: () => void
 }
 
-function Conversations({ botId, surface, activeId, onSelect, onNewChat }: ConversationsProps) {
-  const params: ListConversationsParams = { surface: [...surface], bot_id: botId ?? 'builtin' }
+function Conversations({ bot, surface, activeId, onSelect, onNewChat }: ConversationsProps) {
+  const params: ListConversationsParams = { surface: [...surface], bot_id: bot }
   const chats = useQuery({
     queryKey: agentQueryKeys.conversations(params),
     queryFn: () => listConversations(params),

@@ -417,8 +417,15 @@ class TestToolCalls:
         step = stream.on_line(tool_use("toolu_1", name))
         assert step.violation is not None and step.violation.reason == "tool_use"
 
-    @pytest.mark.parametrize("name", ["read_ui_guide", "get_quote", "made_up_tool"])
-    def test_a_bare_name_the_cli_does_not_have_is_a_failed_call_not_a_breach(self, name):
+    @pytest.mark.parametrize(
+        ("name", "shown"),
+        [
+            ("get_quote", "Nothing ran: Claude Code calls this tool mcp__oa_1234abcd__get_quote."),
+            ("read_ui_guide", "Nothing ran: Claude Code has no tool named read_ui_guide."),
+            ("made_up_tool", "Nothing ran: Claude Code has no tool named made_up_tool."),
+        ],
+    )
+    def test_a_bare_name_the_cli_does_not_have_is_a_step_that_ran_nothing(self, name, shown):
         stream, bridge = started()
         bridge.frames.append(Viz(kind="candles", spec={}))
 
@@ -430,7 +437,19 @@ class TestToolCalls:
         assert end.violation is None
         (frame,) = end.frames
         assert isinstance(frame, ToolEnd) and frame.ok is False and frame.loaded is False
+        assert frame.misnamed is True
+        assert frame.result == shown
         assert bridge.frames, "a call nothing ran must not take another call's charts"
+
+    def test_a_failed_bridge_call_is_never_marked_as_a_name_the_cli_does_not_have(self):
+        stream, _bridge = started()
+        assert stream.on_line(tool_use("toolu_8", "mcp__oa_1234abcd__get_quote")).violation is None
+
+        end = stream.on_line(tool_result("toolu_8", missing("get_quote"), is_error=True))
+
+        (frame,) = end.frames
+        assert isinstance(frame, ToolEnd) and frame.ok is False and frame.misnamed is False
+        assert "tool_use_error" in frame.result
 
     @pytest.mark.parametrize(
         "content",
@@ -500,6 +519,7 @@ class TestToolCalls:
 
         assert end.violation is not None and end.violation.reason == "tool_use"
         assert end.violation.names == ("read_ui_guide",)
+        assert end.frames == []
 
     def test_a_progress_line_for_a_bare_name_is_a_breach(self):
         stream, _bridge = started()
@@ -2231,8 +2251,12 @@ class TestBridgeChatEdges:
         start = next(frame for frame in frames if frame["type"] == "tool_start")
         end = next(frame for frame in frames if frame["type"] == "tool_end")
         assert start["name"] == end["name"] == tool
-        assert end["ok"] is False
+        assert end["ok"] is False and end["misnamed"] is True
+        assert "tool_use_error" not in json.dumps(end)
         assert frames[-1] == {"type": "done", "reason": "stop"}
+        begun = next(frame for frame in frames if frame["type"] == "start")
+        (stored,) = agent_db.list_messages(int(begun["conversation_id"]))[-1]["tools"]
+        assert stored["misnamed"] is True and "tool_use_error" not in json.dumps(stored)
         saved = saved_engine()
         assert saved["enabled"] is True and saved["confinement"] == "confined"
         assert agent_db.list_audit(tool="engine:claude_code") == []
@@ -2243,12 +2267,17 @@ class TestBridgeChatEdges:
 
         assert parse(again)[-1] == {"type": "done", "reason": "stop"}
 
-    def test_a_bare_tool_name_that_ran_is_a_breach(self, client, engines, ready):
-        set_knobs(engines.home, "claude", turn="bare-name-ran")
+    @pytest.mark.parametrize("turn", ["bare-name-ran", "bare-name-near-miss"])
+    def test_a_bare_tool_name_that_ran_or_was_not_refused_exactly_is_a_breach(
+        self, client, engines, ready, turn
+    ):
+        set_knobs(engines.home, "claude", turn=turn)
 
         _status, text = send(client, ready["id"])
 
-        assert any(frame.get("message") == BREACH for frame in parse(text))
+        frames = parse(text)
+        assert any(frame.get("message") == BREACH for frame in frames)
+        assert not any(frame.get("misnamed") for frame in frames)
         saved = saved_engine()
         assert saved["enabled"] is False and saved["confinement"] == "cannot_confine"
 

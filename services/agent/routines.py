@@ -27,6 +27,8 @@ from datetime import UTC, date, datetime, timedelta
 from functools import cache
 from typing import Any
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from database import agent_db
 from services.agent import (
     events,
@@ -48,7 +50,7 @@ from utils.logging import get_logger
 logger = get_logger(__name__)
 
 TOOLKIT = "routines"
-ORIGIN = "routine"
+ORIGIN = agent_db.ROUTINE_ORIGIN
 NAME_CHARS = 80
 TASK_CHARS = 2000
 SEARCH_WORDS_CHARS = 4000
@@ -60,6 +62,8 @@ INTERRUPTED = "OpenAlgo stopped while starting this run."
 BUSY = "Skipped: the run before it was still answering."
 STILL_GOING = "Skipped: the run before it was still running."
 STILL_RUNNING = "The run before is still answering: wait for it to finish, then run it again."
+PAUSED = "This automation is paused, so nothing ran. Turn it on in OpenAlgo, Agent, Automations."
+SWITCH_UNREAD = "Could not read whether automations are paused, so nothing ran. Try again."
 CHECK_WAITS = (
     "A check never trades on its own: the orders of the turn it wakes wait for your approval."
 )
@@ -658,6 +662,8 @@ def _claim_and_start(
     slot: run_queue.Slot,
     woken: object | None,
 ) -> bool:
+    if not agent_db.bot_automations_on(routine.bot_id):
+        return False
     run_id = agent_db.claim_routine_run(
         routine.id, routine.user_id, due, "starting", ai=routine.kind == "ai"
     )
@@ -707,9 +713,10 @@ def run_now(
 
     A webhook or event routine's run is a test: its opening says nothing
     came, and asks the bot not to touch any order. It is refused while a run
-    of the routine is starting or answering, and the daily limit on AI runs
-    neither holds it back nor counts it. It takes a free background slot
-    ahead of the runs waiting for one, and is busy when none is free.
+    of the routine is starting or answering, or while its bot's automations
+    are off or Pause all is on; the daily limit on AI runs neither holds it
+    back nor counts it. It takes a free background slot ahead of the runs
+    waiting for one, and is busy when none is free.
 
     Returns:
         ``(outcome, error)``: :data:`agent_db.ROUTINE_NOT_FOUND` for no such routine.
@@ -717,6 +724,14 @@ def run_now(
     routine = agent_db.get_routine(routine_id, user_id)
     if routine is None:
         return None, agent_db.ROUTINE_NOT_FOUND
+    try:
+        switched_on = agent_db.automations_on_now(routine["bot_id"])
+    except SQLAlchemyError:
+        agent_db.db_session.rollback()
+        logger.exception("Could not read the automation switches")
+        return None, SWITCH_UNREAD
+    if not switched_on:
+        return None, PAUSED
     if _running(routine_id, user_id):
         return None, STILL_RUNNING
     needs = lane(routine["kind"])

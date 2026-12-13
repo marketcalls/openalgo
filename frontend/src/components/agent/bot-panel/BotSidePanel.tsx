@@ -2,13 +2,14 @@ import { Settings, X } from 'lucide-react'
 import { type AnimationEvent, type KeyboardEvent, useId, useRef, useState } from 'react'
 import {
   type AgentSurface,
+  type AnyBot,
   agentErrorMessage,
-  type Bot,
   type BotToolkit,
   type BotValues,
+  botRef,
+  isOwnBot,
 } from '@/api/agent'
 import type { MascotBeatCue, MascotState } from '@/lib/agent/mascot/motion'
-import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
 import { type MemoryBot, memoryOwner } from '@/lib/agent/memory'
 import {
   PAGE_TITLES,
@@ -18,15 +19,16 @@ import {
   type PanelView,
 } from '@/lib/agent/panelPages'
 import { useBotPatch } from '@/lib/agent/useBotPatch'
+import { cn } from '@/lib/utils'
 import { DetailsTab } from './DetailsTab'
 import { JournalTab } from './JournalTab'
-import { type PanelBot, PanelHero } from './PanelHero'
+import { PanelHero } from './PanelHero'
 import { ConnectorsPage, HistoryPage, InstructionsPage, SettingsPage, ToolsPage } from './pages'
 import { PageHeader, ROUND_BUTTON } from './rows'
+import { SkillsPage } from './SkillsPage'
 
 export interface BotSidePanelProps {
-  /** Null shows the built-in bot. */
-  bot: Bot | null
+  bot: AnyBot
   builtinName: string
   toolkits: BotToolkit[]
   surface: readonly AgentSurface[]
@@ -41,6 +43,8 @@ export interface BotSidePanelProps {
   onSelectChat: (id: number) => void
   onNewChat: (botId: number | null) => void
   onDeleted: (id: number) => void
+  /** Cover the page it opens on at every width, as on the /trading panel. */
+  covers?: boolean
 }
 
 export function BotSidePanel({
@@ -58,6 +62,7 @@ export function BotSidePanel({
   onSelectChat,
   onNewChat,
   onDeleted,
+  covers = false,
 }: BotSidePanelProps) {
   const [editorOpen, setEditorOpen] = useState(false)
   const [leaving, setLeaving] = useState(false)
@@ -65,25 +70,17 @@ export function BotSidePanel({
   const [restored, setRestored] = useState<string | null>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
   const tabsId = useId()
-  const patch = useBotPatch(bot?.id ?? null)
+  const patch = useBotPatch(botRef(bot))
   const { tab, pages: stack } = view
   const page = stack.at(-1) ?? null
   const setStack = (pages: PanelPage[]) => onViewChange({ ...view, pages })
-  const name = bot?.name ?? builtinName
-  const shown: PanelBot = bot ?? {
-    id: null,
-    name: builtinName,
-    description: null,
-    color: BUILTIN_COLOR,
-    face_color: null,
-    shape: null,
-  }
+  const { name } = bot
   const self: MemoryBot = {
-    id: bot?.id ?? null,
+    id: bot.id,
     name,
-    color: shown.color,
-    face_color: shown.face_color,
-    shape: shown.shape,
+    color: bot.color,
+    face_color: bot.face_color,
+    shape: bot.shape,
   }
 
   const save = (values: BotValues) => {
@@ -113,7 +110,7 @@ export function BotSidePanel({
     else setLeaving(true)
   }
   const leaveForChat = () => {
-    if (coversChat()) close()
+    if (covers || coversChat()) close()
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
@@ -136,31 +133,33 @@ export function BotSidePanel({
       data-leaving={leaving || undefined}
       onKeyDown={onKeyDown}
       onAnimationEnd={onAnimationEnd}
-      className="side-panel absolute inset-0 z-40 flex h-full min-w-0 flex-col bg-background md:static md:z-auto md:w-[var(--side-panel-w)] md:shrink-0 md:border-l md:border-foreground/[0.08]"
+      className={cn(
+        'side-panel absolute inset-0 z-40 flex h-full min-w-0 flex-col bg-background',
+        !covers &&
+          'md:static md:z-auto md:w-[var(--side-panel-w)] md:shrink-0 md:border-l md:border-foreground/[0.08]'
+      )}
     >
       <div className="flex h-[50px] shrink-0 items-start justify-end gap-2.5 px-[13px] pt-[13px]">
-        {bot ? (
-          <button
-            type="button"
-            aria-label="Settings"
-            title="Settings"
-            aria-current={page === 'settings' ? 'page' : undefined}
-            onClick={() => setStack(['settings'])}
-            className={ROUND_BUTTON}
-          >
-            <Settings size={16} className="pointer-events-none" aria-hidden />
-          </button>
-        ) : null}
+        <button
+          type="button"
+          aria-label="Settings"
+          title="Settings"
+          aria-current={page === 'settings' ? 'page' : undefined}
+          onClick={() => setStack(['settings'])}
+          className={ROUND_BUTTON}
+        >
+          <Settings size={16} className="pointer-events-none" aria-hidden />
+        </button>
         <button type="button" aria-label="Close" onClick={close} className={ROUND_BUTTON}>
           <X size={16} className="pointer-events-none" aria-hidden />
         </button>
       </div>
 
       <div ref={bodyRef} className="relative min-h-0 flex-1 overflow-y-auto px-4 pb-7">
-        {!opensPage(page, bot) ? (
+        {page === null ? (
           <>
             <PanelHero
-              bot={shown}
+              bot={bot}
               state={state}
               beat={beat}
               editorOpen={editorOpen}
@@ -192,7 +191,10 @@ export function BotSidePanel({
                     onSelectChat(id)
                     leaveForChat()
                   }}
-                  onNewChat={() => onNewChat(bot?.id ?? null)}
+                  onNewChat={() => {
+                    onNewChat(bot.id)
+                    leaveForChat()
+                  }}
                 />
               )}
             </div>
@@ -204,6 +206,7 @@ export function BotSidePanel({
             <PageBody
               page={page}
               bot={bot}
+              self={self}
               builtinName={builtinName}
               toolkits={toolkits}
               restored={restored}
@@ -272,14 +275,10 @@ function SaveError({ error, className }: { error: Error | null; className: strin
   )
 }
 
-/** A page is open, and it is one this bot has: the built-in bot has none. */
-function opensPage(page: PanelPage | null, bot: Bot | null): page is PanelPage {
-  return page !== null && bot !== null
-}
-
 interface PageBodyProps {
   page: PanelPage
-  bot: Bot | null
+  bot: AnyBot
+  self: MemoryBot
   builtinName: string
   toolkits: BotToolkit[]
   restored: string | null
@@ -292,6 +291,7 @@ interface PageBodyProps {
 function PageBody({
   page,
   bot,
+  self,
   builtinName,
   toolkits,
   restored,
@@ -300,11 +300,17 @@ function PageBody({
   onRestore,
   onDeleted,
 }: PageBodyProps) {
-  if (bot === null) return null
   switch (page) {
+    case 'skills':
+      return <SkillsPage key={memoryOwner(self)} owner={memoryOwner(self)} color={self.color} />
     case 'settings':
       return (
-        <SettingsPage bot={bot} builtinName={builtinName} onOpen={onOpen} onDeleted={onDeleted} />
+        <SettingsPage
+          bot={bot}
+          builtinName={builtinName}
+          onOpen={onOpen}
+          onDeleted={isOwnBot(bot) ? onDeleted : undefined}
+        />
       )
     case 'instructions':
       return <InstructionsPage bot={bot} restored={restored} onPatch={onPatch} />
