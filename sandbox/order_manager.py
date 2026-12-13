@@ -176,12 +176,11 @@ class OrderManager:
 
                 from sandbox.squareoff_manager import SquareOffManager
 
-                som = SquareOffManager()
-                square_off_time = som.square_off_times.get(exchange)
+                ist = pytz.timezone("Asia/Kolkata")
+                now = datetime.now(ist)
+                square_off_time = SquareOffManager().square_off_time(exchange, now.date())
 
                 if square_off_time:
-                    ist = pytz.timezone("Asia/Kolkata")
-                    now = datetime.now(ist)
                     current_time = now.time()
 
                     # Market opens at 9:00 AM IST

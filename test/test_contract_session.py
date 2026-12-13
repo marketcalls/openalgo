@@ -269,7 +269,7 @@ def test_sandbox_keeps_the_next_expiry_and_a_stock_option_open_past_1530(
     assert expired("RELIANCE29DEC261500CE", "NFO", at(MONTH_END, 15, 45)) is True
 
 
-def test_sandbox_keeps_its_own_expiry_time_on_other_exchanges(
+def test_sandbox_settles_mcx_at_that_days_close_without_a_master_read(
     calendar, master, settles_on_expiry_day
 ):
     day = date(2026, 12, 17)
@@ -277,13 +277,13 @@ def test_sandbox_keeps_its_own_expiry_time_on_other_exchanges(
 
     assert (
         position_manager.is_contract_expired_now(
-            "CRUDEOIL17DEC26FUT", "MCX", expiry, now=at(day, 23, 0)
+            "CRUDEOIL17DEC26FUT", "MCX", expiry, now=at(day, 23, 30)
         )
         is False
     )
     assert (
         position_manager.is_contract_expired_now(
-            "CRUDEOIL17DEC26FUT", "MCX", expiry, now=at(day, 23, 30)
+            "CRUDEOIL17DEC26FUT", "MCX", expiry, now=at(day, 23, 55)
         )
         is True
     )

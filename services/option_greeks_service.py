@@ -14,11 +14,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from database.market_calendar_db import (
-    DEFAULT_MARKET_TIMINGS,
-    get_effective_session_window,
-    get_market_timing,
-)
+from database.market_calendar_db import get_effective_session_window, get_market_timing_on
 from services.broker_busy import BROKER_BUSY_MESSAGE, BROKER_BUSY_STATUS, is_broker_busy
 from utils.constants import CRYPTO_EXCHANGES, INDEX_DERIVATIVE_UNDERLYINGS
 from utils.logging import get_logger
@@ -158,7 +154,7 @@ def session_close(exchange: str, on_date: date) -> datetime | None:
 
     The calendar's window for the date carries the exchange's timings, its
     holidays and its special sessions. On a date the calendar holds no session
-    for, the answer is the exchange's regular close.
+    for, the answer is the exchange's regular close on that date.
 
     Args:
         exchange: Exchange code
@@ -170,7 +166,7 @@ def session_close(exchange: str, on_date: date) -> datetime | None:
     window = get_effective_session_window(on_date, exchange)
     if window is not None:
         return datetime.fromtimestamp(window["end_ms"] / 1000, tz=INDIA_TZ)
-    regular = get_market_timing(exchange) or DEFAULT_MARKET_TIMINGS.get(exchange.upper())
+    regular = get_market_timing_on(exchange, on_date)
     if regular is None:
         return None
     midnight = datetime(on_date.year, on_date.month, on_date.day, tzinfo=INDIA_TZ)

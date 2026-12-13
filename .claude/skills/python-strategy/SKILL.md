@@ -97,7 +97,7 @@ def signals(df):  # closed bars, oldest first
     )
 
 
-# ==== openalgo-strategy-kit 1.0.1 BEGIN ... (the engine, do not edit)
+# ==== openalgo-strategy-kit 1.0.2 BEGIN ... (the engine, do not edit)
 ```
 
 `signals(df)` returns any of `long_entry`, `long_exit`, `short_entry`,

@@ -1,5 +1,5 @@
 # =============================================================================
-# openalgo-strategy-kit 1.0.1 BEGIN
+# openalgo-strategy-kit 1.0.2 BEGIN
 #
 # The engine that runs the settings and signals above. Every strategy the
 # python-strategy skill builds carries this same block, so change the strategy
@@ -29,7 +29,7 @@ import numpy as np  # noqa: F811 (a strategy may import it above too)
 import pandas as pd  # noqa: F811 (a strategy may import it above too)
 from openalgo import api as _OpenAlgoClient
 
-KIT_VERSION = "1.0.1"
+KIT_VERSION = "1.0.2"
 IST = ZoneInfo("Asia/Kolkata")
 SIGNAL_COLUMNS = ("long_entry", "long_exit", "short_entry", "short_exit")
 log = logging.getLogger("strategy")
@@ -228,10 +228,22 @@ def calendar_exchange(exchange):
     return {"NSE_INDEX": "NSE", "BSE_INDEX": "BSE", "MCX_INDEX": "MCX"}.get(exchange, exchange)
 
 
-def _session_close(exchange):
-    return {"MCX": dtime(23, 30), "CDS": dtime(17, 0), "BCD": dtime(17, 0)}.get(
-        calendar_exchange(exchange), dtime(15, 30)
-    )
+def us_daylight_saving(day):
+    """MCX closes at 23:30 from the second Sunday of March to the first Sunday
+    of November (US daylight saving time) and at 23:55 the rest of the year."""
+
+    def sunday(month, nth):
+        first = date(day.year, month, 1)
+        return first + timedelta(days=(6 - first.weekday()) % 7 + 7 * (nth - 1))
+
+    return sunday(3, 2) <= day < sunday(11, 1)
+
+
+def _session_close(exchange, day):
+    venue = calendar_exchange(exchange)
+    if venue in ("MCX", "NCO"):
+        return dtime(23, 30) if us_daylight_saving(day) else dtime(23, 55)
+    return {"CDS": dtime(17, 0), "BCD": dtime(17, 0)}.get(venue, dtime(15, 30))
 
 
 def closed_bars(df, interval, now, exchange="NSE"):
@@ -242,7 +254,7 @@ def closed_bars(df, interval, now, exchange="NSE"):
         return df
     if interval == "D":
         last = df.index[-1]
-        if last.date() >= now.date() and now.time() < _session_close(exchange):
+        if last.date() >= now.date() and now.time() < _session_close(exchange, now.date()):
             return df.iloc[:-1]
         return df
     index = df.index
@@ -1112,6 +1124,6 @@ def main():
         raise SystemExit(1) from None
 
 
-# openalgo-strategy-kit 1.0.1 END
+# openalgo-strategy-kit 1.0.2 END
 if __name__ == "__main__":
     main()

@@ -424,8 +424,9 @@ def is_within_market_hours(
     ``get_effective_session_window``, the same calendar the rest of the
     platform uses, so weekends, trading holidays, muhurat and other special
     sessions, and per-exchange hours are all inherited rather than restated.
-    That calendar knows MCX runs to 23:55 and CRYPTO never closes, which a
-    fixed 09:15-15:30 window got wrong for every non-equity workflow.
+    That calendar knows MCX runs to 23:55, or to 23:30 while the US is on
+    daylight saving time, and that CRYPTO never closes, which a fixed
+    09:15-15:30 window got wrong for every non-equity workflow.
 
     Args:
         now: IST-aware instant to test. Defaults to the current time.

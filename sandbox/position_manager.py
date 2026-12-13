@@ -23,6 +23,7 @@ from sqlalchemy import update
 # Add parent directory to path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from database.market_calendar_db import get_effective_session_window
 from database.sandbox_db import SandboxPositions, SandboxTrades, db_session, get_config
 from database.token_db import get_symbol_info
 from sandbox.fund_manager import FundManager
@@ -173,17 +174,21 @@ def get_contract_expiry(symbol, exchange):
 
 
 # Expiry-day settlement times (IST) for the exchanges outside
-# EXPIRY_DAY_RULE_EXCHANGES. Distinct from the MIS square-off times in sandbox
-# config (15:15 etc.), which are deliberately BEFORE close -- an expiring
-# contract trades right up to the closing bell. NFO and BFO settle when the
-# contract's own session ends, which depends on the contract.
+# EXPIRY_DAY_RULE_EXCHANGES and CALENDAR_CLOSE_EXCHANGES. Distinct from the MIS
+# square-off times in sandbox config (15:15 etc.), which are deliberately
+# BEFORE close -- an expiring contract trades right up to the closing bell.
+# NFO and BFO settle when the contract's own session ends, which depends on
+# the contract.
 EXCHANGE_CLOSE_TIMES = {
     "CDS": dt_time(17, 0),
     "BCD": dt_time(17, 0),
-    "MCX": dt_time(23, 30),
     "NCDEX": dt_time(17, 0),
 }
 DEFAULT_CLOSE_TIME = dt_time(15, 30)
+
+# Commodity derivatives settle at the close of their expiry day's session, which
+# is 23:30 or 23:55 with US daylight saving time; the market calendar holds it.
+CALENDAR_CLOSE_EXCHANGES = frozenset({"MCX", "NCO"})
 
 
 def claim_position_for_settlement(position, observed_quantity, *conditions) -> bool:
@@ -258,7 +263,8 @@ def is_contract_expired_now(symbol, exchange, expiry_date, now=None):
         stops trading on its expiry day -- matching the real exchange. On NFO
         and BFO that is the end of the contract's own session in the market
         calendar (15:30 for an index future or option, the exchange close for
-        a stock one); elsewhere it is EXCHANGE_CLOSE_TIMES. During live market
+        a stock one); on MCX and NCO it is the close of that day's session in
+        the calendar; elsewhere it is EXCHANGE_CLOSE_TIMES. During live market
         hours ON expiry day the position stays open and marked-to-market.
       - ``next_day``: legacy behaviour -- expired only from the day after.
 
@@ -289,6 +295,9 @@ def is_contract_expired_now(symbol, exchange, expiry_date, now=None):
         return False
     if exchange in EXPIRY_DAY_RULE_EXCHANGES:
         window = contract_session_window(symbol, exchange, today)
+        return window is not None and now.timestamp() * 1000 >= window["end_ms"]
+    if exchange in CALENDAR_CLOSE_EXCHANGES:
+        window = get_effective_session_window(today, exchange)
         return window is not None and now.timestamp() * 1000 >= window["end_ms"]
     close_time = EXCHANGE_CLOSE_TIMES.get(exchange, DEFAULT_CLOSE_TIME)
     return now.time() >= close_time

@@ -4,7 +4,8 @@ Square-Off Manager - Handles automatic position closure at exchange-specific tim
 
 Features:
 - Auto square-off for MIS positions at configured times
-- Exchange-specific timings (NSE/BSE: 3:15 PM, CDS/BCD: 4:45 PM, MCX: 11:30 PM, NCDEX: 5:00 PM)
+- Exchange-specific timings (NSE/BSE: 3:15 PM, CDS/BCD: 4:45 PM, MCX: 11:30 PM or ten minutes
+  before an earlier close, NCDEX: 5:00 PM)
 - Market order creation for position closure
 - Background scheduler for automatic execution
 - Configurable square-off times
@@ -13,7 +14,7 @@ Features:
 import os
 import sys
 import threading
-from datetime import datetime, time
+from datetime import date, datetime, time
 from decimal import Decimal
 
 import pytz
@@ -21,6 +22,7 @@ import pytz
 # Add parent directory to path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from database.market_calendar_db import SEASON_CLOSES, get_market_timing_on
 from database.sandbox_db import SandboxPositions, db_session, get_config
 from sandbox.position_manager import PositionManager
 from utils.logging import get_logger
@@ -41,6 +43,12 @@ SWEEP_WAIT_SECONDS = 120.0
 #: plain lock is the right kind.
 _sweep_lock = threading.Lock()
 
+#: Brokers square intraday commodity positions off ten minutes before the
+#: exchange close (Zerodha's bulletins on each MCX timing change), so on an
+#: exchange whose close moves with the season the configured time never falls
+#: after that.
+MINUTES_BEFORE_CLOSE = 10
+
 
 class SquareOffManager:
     """Manages automatic square-off of MIS positions"""
@@ -58,6 +66,29 @@ class SquareOffManager:
             "BCD": self._parse_time(get_config("cds_bcd_square_off_time", "16:45")),
             "MCX": self._parse_time(get_config("mcx_square_off_time", "23:30")),
             "NCDEX": self._parse_time(get_config("ncdex_square_off_time", "17:00")),
+        }
+
+    def square_off_time(self, exchange: str, on_date: date) -> time | None:
+        """When MIS positions on an exchange are squared off on a date.
+
+        The configured time, or for MCX ten minutes before that day's close
+        when that comes first: 23:20 while MCX closes at 23:30.
+        """
+        configured = self.square_off_times.get(exchange)
+        if configured is None or exchange not in SEASON_CLOSES:
+            return configured
+        timing = get_market_timing_on(exchange, on_date)
+        if timing is None:
+            return configured
+        minutes = int(timing["end_offset"]) // 60000 - MINUTES_BEFORE_CLOSE
+        if minutes <= 0:
+            return configured
+        return min(configured, time(minutes // 60, minutes % 60))
+
+    def square_off_times_on(self, on_date: date) -> dict[str, time]:
+        """square_off_time for every configured exchange on a date."""
+        return {
+            exchange: self.square_off_time(exchange, on_date) for exchange in self.square_off_times
         }
 
     def _parse_time(self, time_str):
@@ -96,9 +127,10 @@ class SquareOffManager:
         try:
             now = datetime.now(self.ist)
             current_time = now.time()
+            square_off_times = self.square_off_times_on(now.date())
 
             # Step 1: Cancel all open MIS orders past square-off time
-            cancelled_count = self._cancel_open_mis_orders(current_time)
+            cancelled_count = self._cancel_open_mis_orders(current_time, square_off_times)
 
             # Step 1b: Cancel open orders on expired F&O contracts. Expired
             # POSITIONS are settled by position_manager, but an unfilled
@@ -134,7 +166,7 @@ class SquareOffManager:
                 # Check each position against its exchange's square-off time
                 for position in mis_positions:
                     exchange = position.exchange
-                    square_off_time = self.square_off_times.get(exchange)
+                    square_off_time = square_off_times.get(exchange)
 
                     if not square_off_time:
                         logger.warning(f"No square-off time configured for exchange {exchange}")
@@ -233,7 +265,7 @@ class SquareOffManager:
 
         return cancelled_count
 
-    def _cancel_open_mis_orders(self, current_time):
+    def _cancel_open_mis_orders(self, current_time, square_off_times):
         """Cancel all open MIS orders past their exchange's square-off time.
 
         Returns the number of orders successfully cancelled, so the caller
@@ -256,7 +288,7 @@ class SquareOffManager:
 
             for order in open_orders:
                 exchange = order.exchange
-                square_off_time = self.square_off_times.get(exchange)
+                square_off_time = square_off_times.get(exchange)
 
                 if not square_off_time:
                     continue
@@ -351,13 +383,12 @@ class SquareOffManager:
     def get_time_to_square_off(self, exchange):
         """Get time remaining until square-off for an exchange"""
         try:
-            square_off_time = self.square_off_times.get(exchange)
+            now = datetime.now(self.ist)
+            current_time = now.time()
+            square_off_time = self.square_off_time(exchange, now.date())
 
             if not square_off_time:
                 return None
-
-            now = datetime.now(self.ist)
-            current_time = now.time()
 
             # Create datetime objects for comparison
             square_off_dt = datetime.combine(now.date(), square_off_time)
@@ -381,7 +412,7 @@ class SquareOffManager:
 
             status = {}
 
-            for exchange, square_off_time in self.square_off_times.items():
+            for exchange, square_off_time in self.square_off_times_on(now.date()).items():
                 time_to_square_off = self.get_time_to_square_off(exchange)
 
                 status[exchange] = {
