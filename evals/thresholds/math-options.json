@@ -133,11 +133,6 @@
       "id": "server-black76-iv-above-500-percent",
       "issue": "no issue yet: opengreeks implied_volatility_array stops at 5.0 and calculate_chain_greeks keeps it",
       "reason": "An IV above 500 percent comes back as exactly 500 with Greeks priced at 500, instead of being solved or marked unsolvable."
-    },
-    {
-      "id": "pcr-without-call-oi",
-      "issue": "no issue yet: services/oi_tracker_service.py:186 and services/gex_service.py:157 return 0 for no call OI",
-      "reason": "PCR is undefined with no call OI and is shown as 0."
     }
   ]
 }
