@@ -1582,6 +1582,11 @@ changes in the app.
   `carried_ratio` (other candles' pairs) or `underlying` (no candle in the
   chart gave one, so it reads as before). A broker that sends option candles
   with no volume shows as `underlying` at every point.
+- **What it costs.** Finding every candle's forward took 1.56 s on one
+  session of 22,500 one-second candles with 7,500 pairs, in an independent
+  measurement. Most of that is checking each candle's call and put for a
+  pair; spreading the ratio to the quiet candles is under a tenth of a
+  second.
 - **Not changed:** the three history requests a chart makes, the strike it
   charts, and the option and underlying prices in each point. A chart in
   which no candle gives a forward (a leg with no history, candles that report
