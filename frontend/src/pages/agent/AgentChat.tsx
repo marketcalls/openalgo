@@ -265,6 +265,7 @@ export default function AgentChat() {
       if (frame.type === 'start') noteTurnStarted()
       if (!spokenAnswer.current) return
       if (frame.type === 'token') spokenAnswer.current.text += frame.delta
+      else if (frame.type === 'error') spokenAnswer.current.failure = frame.message
       else if (frame.type === 'tool_start') voiceController.current?.sayWorking(frame.name)
       else if (frame.type === 'confirm') {
         // A spoken turn paused for approval. The card renders as it always
@@ -298,9 +299,10 @@ export default function AgentChat() {
    * Null except while one is running, which is also what keeps `onFrame` free
    * for typed turns. Read after the send resolves rather than from `messages`,
    * because React state has not necessarily flushed by then and the words are
-   * wanted the instant the turn ends.
+   * wanted the instant the turn ends. A turn that ends in an error with no
+   * answer speaks the error, as the voice agent's own turns do.
    */
-  const spokenAnswer = useRef<{ text: string } | null>(null)
+  const spokenAnswer = useRef<{ text: string; failure: string } | null>(null)
   const voiceController = useRef<VoiceController | null>(null)
 
   /**
@@ -396,7 +398,7 @@ export default function AgentChat() {
    */
   const askByVoice = useCallback(
     async (question: string): Promise<string> => {
-      const collector = { text: '' }
+      const collector = { text: '', failure: '' }
       spokenAnswer.current = collector
       try {
         // The voice surface for this turn only: it decides the tools and asks
@@ -406,7 +408,7 @@ export default function AgentChat() {
       } finally {
         spokenAnswer.current = null
       }
-      return collector.text
+      return collector.text.trim() ? collector.text : collector.failure
     },
     [send]
   )
