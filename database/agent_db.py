@@ -155,6 +155,9 @@ MESSAGE_ROLES = ("user", "assistant", "system", "tool", "compaction")
 #: The origin of the message an AI routine's run opens its chat with: the run's task,
 #: which the run's own turn answers.
 ROUTINE_ORIGIN = "routine"
+#: A queued panel message's option holding the chart it was sent beside; the
+#: newest of a group's goes with it, so it never keeps messages apart.
+QUEUED_CHART_FIELD = "chart_context"
 #: The origin of the message a Code routine's run opens its chat with: what its code
 #: printed, which no model wrote and no turn answers.
 CODE_RUN_ORIGIN = "code_run"
@@ -3975,6 +3978,19 @@ def queued_attachments(conversation_id: int, queued_ids: Sequence[int]) -> list[
     return [dict(item) for row in rows for item in _queued_attachments(row.options)]
 
 
+def queued_options(conversation_id: int, queued_ids: Sequence[int]) -> dict[int, dict] | None:
+    """How each of ``queued_ids`` was sent, by id; None when they cannot be read."""
+    if not queued_ids:
+        return {}
+    try:
+        rows = _queued_in(conversation_id).filter(AgQueuedMessage.id.in_(list(queued_ids))).all()
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read how conversation %s's queue was sent", conversation_id)
+        return None
+    return {int(row.id): dict(row.options or {}) for row in rows}
+
+
 def queued_counts(conversation_ids: Iterable[int]) -> dict[int, int]:
     """How many messages wait in each of ``conversation_ids`` that has any."""
     ids = list(conversation_ids)
@@ -6929,6 +6945,7 @@ def _coalesce_key(row: AgQueuedMessage) -> str | None:
     options = dict(row.options or {})
     if options.get("attachments"):
         return None
+    options.pop(QUEUED_CHART_FIELD, None)
     return json.dumps(options, sort_keys=True, default=str)
 
 
