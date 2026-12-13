@@ -25,16 +25,15 @@ export function ChargeControls({ value, onChange, exchange, onExchange }: Props)
     onChange({ ...value, [k]: v })
 
   const row = 'grid grid-cols-[1fr_auto] items-center gap-2'
-  const num =
-    'h-7 w-20 px-2 text-right text-xs tabular-nums'
+  const num = 'h-7 w-20 px-2 text-right text-xs tabular-nums'
 
   return (
     <div className="space-y-3 rounded-lg border p-3">
       <div>
         <div className="text-sm font-semibold">Transaction costs</div>
         <p className="mt-0.5 text-[11px] leading-tight text-muted-foreground">
-          Charged on the value actually traded at each rebalance. Edit any line to
-          match your contract note.
+          Charged on the value actually traded at each rebalance. Edit any line to match your
+          contract note.
         </p>
       </div>
 
@@ -53,9 +52,7 @@ export function ChargeControls({ value, onChange, exchange, onExchange }: Props)
               }}
               className={cn(
                 'flex-1 rounded border px-2 py-1 text-xs transition-colors',
-                exchange === ex
-                  ? 'border-primary/50 bg-primary/15 text-primary'
-                  : 'hover:bg-accent'
+                exchange === ex ? 'border-primary/50 bg-primary/15 text-primary' : 'hover:bg-accent'
               )}
             >
               {ex}
@@ -85,8 +82,11 @@ export function ChargeControls({ value, onChange, exchange, onExchange }: Props)
         </div>
         {value.brokerageMode === 'flat' ? (
           <div className={row}>
-            <span className="text-xs text-muted-foreground">Per order (₹)</span>
+            <Label htmlFor="charge-brokerageFlat" className="text-xs text-muted-foreground">
+              Per order (₹)
+            </Label>
             <Input
+              id="charge-brokerageFlat"
               type="number"
               className={num}
               value={value.brokerageFlat}
@@ -96,8 +96,11 @@ export function ChargeControls({ value, onChange, exchange, onExchange }: Props)
         ) : (
           <>
             <div className={row}>
-              <span className="text-xs text-muted-foreground">Rate (%)</span>
+              <Label htmlFor="charge-brokeragePct" className="text-xs text-muted-foreground">
+                Rate (%)
+              </Label>
               <Input
+                id="charge-brokeragePct"
                 type="number"
                 step="0.001"
                 className={num}
@@ -106,8 +109,11 @@ export function ChargeControls({ value, onChange, exchange, onExchange }: Props)
               />
             </div>
             <div className={row}>
-              <span className="text-xs text-muted-foreground">Cap / order (₹)</span>
+              <Label htmlFor="charge-brokerageCap" className="text-xs text-muted-foreground">
+                Cap / order (₹)
+              </Label>
               <Input
+                id="charge-brokerageCap"
                 type="number"
                 className={num}
                 value={value.brokerageCap}
@@ -117,8 +123,7 @@ export function ChargeControls({ value, onChange, exchange, onExchange }: Props)
           </>
         )}
         <p className="text-[11px] leading-tight text-muted-foreground">
-          Delivery is free at most discount brokers, set 0 for a true delivery
-          portfolio.
+          Delivery is free at most discount brokers, set 0 for a true delivery portfolio.
         </p>
       </div>
 
@@ -133,15 +138,16 @@ export function ChargeControls({ value, onChange, exchange, onExchange }: Props)
         ].map(([label, key, note, step]) => (
           <div key={key as string}>
             <div className={row}>
-              <span className="text-xs">{label}</span>
+              <Label htmlFor={`charge-${key}`} className="text-xs">
+                {label}
+              </Label>
               <Input
+                id={`charge-${key}`}
                 type="number"
                 step={step as number}
                 className={num}
                 value={value[key as keyof ChargeState] as number}
-                onChange={(e) =>
-                  set(key as keyof ChargeState, Number(e.target.value) as never)
-                }
+                onChange={(e) => set(key as keyof ChargeState, Number(e.target.value) as never)}
               />
             </div>
             <div className="text-[10px] text-muted-foreground">{note}</div>
