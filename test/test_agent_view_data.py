@@ -293,6 +293,13 @@ class TestTheRegistry:
             assert kits, f"{view.name}: no {view.toolkit} toolkit on the chat surface"
             assert view.tool in kits[0].get_functions(), f"{view.name}: no {view.tool}"
 
+    def test_the_greeks_view_says_implied_volatility_can_be_null(self):
+        """An option past its expiry cut-off has none, and a view must not be told to expect a number."""
+        greeks = views.VIEWS["option_greeks"]
+
+        assert greeks.output["properties"]["implied_volatility"] == {"type": ["number", "null"]}
+        assert "Implied volatility is null from the option's expiry cut-off" in greeks.description
+
     def test_the_committed_export_is_the_registry(self):
         from pathlib import Path
 

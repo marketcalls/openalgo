@@ -73,6 +73,10 @@ export interface OptionData {
    * Greeks. Undefined when not computable for this leg (no quote, expired
    * chain), which the UI renders as a dash rather than a zero. Recomputed
    * client-side on every tick; also returned by the API when with_greeks is set.
+   * From the expiry cut-off to the close of that day's session the API sends no
+   * implied volatility, a delta of 1 or -1 for an in-the-money leg that is
+   * settled by delivery and 0 for any other leg, and zero gamma, theta and
+   * vega, and the browser shows those as sent.
    */
   implied_volatility?: number
   delta?: number

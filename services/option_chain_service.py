@@ -56,6 +56,9 @@ from services.broker_busy import BrokerBusyError, broker_busy_result, is_broker_
 from services.option_greeks_service import (
     calculate_chain_greeks,
     calculate_time_to_expiry,
+    delta_after_cutoff,
+    exercise_delivers_underlying,
+    expiry_session_is_over,
     get_expiry_datetime,
 )
 from services.option_symbol_service import (
@@ -288,24 +291,58 @@ def _forward_from_chain(
     return _checked_forward_from_chain(chain, atm_strike, underlying_ltp, expiry_dt)[0]
 
 
+def _attach_settled_greeks(
+    chain: list[dict[str, Any]], forward_price: float, delivers_underlying: bool
+) -> None:
+    """
+    Attach the Greeks of a chain whose settlement price is fixed, in place.
+
+    Delta comes from delta_after_cutoff(), judged against the chain's forward
+    because the exchange's settlement price is not known here. Gamma, theta and
+    vega are genuinely zero. No volatility is left to solve for, so
+    implied_volatility is left off.
+    """
+    if not forward_price or forward_price <= 0:
+        logger.warning("Skipping chain Greeks after the cut-off: no forward price")
+        return
+
+    for row in chain:
+        for leg_key, opt_type in (("ce", "CE"), ("pe", "PE")):
+            leg = row.get(leg_key)
+            if leg is None:
+                continue
+            leg["delta"] = delta_after_cutoff(
+                opt_type, forward_price, row["strike"], delivers_underlying
+            )
+            leg["gamma"] = 0
+            leg["theta"] = 0
+            leg["vega"] = 0
+
+
 def _attach_chain_greeks(
     chain: list[dict[str, Any]],
     expiry_dt: datetime | None,
     forward_price: float,
     interest_rate: float | None,
+    exchange: str,
+    delivers_underlying: bool,
 ) -> None:
     """
     Attach implied_volatility and Greeks to every leg of an assembled chain, in place.
 
     One vectorized Black-76 pass over the whole ladder. Legs whose Greeks are not
     computable are left without the fields rather than filled with zeros, so a
-    caller can tell "no data" from "genuinely zero".
+    caller can tell "no data" from "genuinely zero". From the expiry cut-off to
+    the close of that session the legs carry the settled Greeks of
+    _attach_settled_greeks(); after it the chain has expired and carries none.
 
     Args:
         chain: Assembled chain rows, mutated in place
         expiry_dt: Expiry instant, or None if it could not be derived
         forward_price: Forward price for the chain
         interest_rate: Annualized rate percentage, or None for the default
+        exchange: The options exchange
+        delivers_underlying: From exercise_delivers_underlying()
     """
     if expiry_dt is None:
         logger.warning("Skipping chain Greeks: expiry timestamp unavailable")
@@ -313,7 +350,8 @@ def _attach_chain_greeks(
 
     time_to_expiry_years, _ = calculate_time_to_expiry(expiry_dt)
     if time_to_expiry_years <= 0:
-        logger.info("Skipping chain Greeks: option chain has expired")
+        if not expiry_session_is_over(exchange, expiry_dt):
+            _attach_settled_greeks(chain, forward_price, delivers_underlying)
         return
 
     strikes = [row["strike"] for row in chain]
@@ -731,7 +769,7 @@ def get_option_chain(
         forward_price = None
         forward_source = None
         try:
-            expiry_dt = get_expiry_datetime(final_expiry, options_exchange)
+            expiry_dt = get_expiry_datetime(final_expiry, options_exchange, base_symbol=base_symbol)
             expiry_ts = int(expiry_dt.timestamp())
         except ValueError:
             logger.warning(f"Could not derive expiry timestamp from {final_expiry}")
@@ -740,7 +778,14 @@ def get_option_chain(
             forward_price, forward_source = _checked_forward_from_chain(
                 chain, atm_strike, underlying_ltp, expiry_dt
             )
-            _attach_chain_greeks(chain, expiry_dt, forward_price, interest_rate)
+            _attach_chain_greeks(
+                chain,
+                expiry_dt,
+                forward_price,
+                interest_rate,
+                options_exchange,
+                exercise_delivers_underlying(base_symbol, options_exchange),
+            )
 
         return (
             True,

@@ -410,6 +410,27 @@ describe('a view on real data', () => {
     expect(container.textContent).not.toMatch(/\d/)
   })
 
+  it('leaves the implied volatility of a settled leg empty, and still shows its delta', async () => {
+    answer({
+      option_greeks: () => ({
+        greeks: { delta: 1, gamma: 0, theta: 0, vega: 0 },
+        implied_volatility: null,
+      }),
+    })
+
+    view(
+      [
+        'root = Col([Title("Greeks", "md"), t])',
+        'g = Query("option_greeks", {symbol: "RELIANCE29DEC261300CE", exchange: "NFO"}, {})',
+        't = Table(["Greek", "Value"], [["IV", @Format(g.implied_volatility, "percent")], ["Raw IV", g.implied_volatility], ["Delta", @Format(g.greeks.delta, "number", 2)]])',
+      ].join('\n')
+    )
+
+    expect((await screen.findByText('1.00')).closest('tr')?.textContent).toBe('Delta1.00')
+    expect(screen.getByText('IV').closest('tr')?.textContent).toBe('IV')
+    expect(screen.getByText('Raw IV').closest('tr')?.textContent).toBe('Raw IV')
+  })
+
   it('says the numbers were typed when the markup holds them, and not for a label', async () => {
     const typed = view('root = Col([c])\nc = Chart("bar", [{k: "A", v: 24500}], "k", ["v"])')
     expect(await screen.findByText('Numbers typed by the assistant')).toBeInTheDocument()

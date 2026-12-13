@@ -267,8 +267,8 @@ Read these with Query(). Use ONLY these, or mcp:<connector>/<tool> for a connect
   Instruments matching a search.
 - option_chain(underlying: string, exchange: string, expiry_date: string, strike_count?: number, with_greeks?: boolean) -> {atm_strike?: number, underlying_ltp?: number, chain?: any[]}
   Calls and puts by strike around the money, with LTP, OI and volume.
-- option_greeks(symbol: string, exchange: string) -> {greeks?: object, implied_volatility?: number}
-  One option's delta, gamma, theta, vega and implied volatility.
+- option_greeks(symbol: string, exchange: string) -> {greeks?: object, implied_volatility?: any}
+  One option's delta, gamma, theta, vega and implied volatility. Implied volatility is null from the option's expiry cut-off, when no time value is left.
 - oi_by_strike(underlying: string, exchange: string, expiry_date: string, strike_count?: number) -> {atm_strike?: number, spot?: number, rows?: any[]}
   Call and put open interest by strike.
 - combined_premium(underlying?: string, exchange?: string, expiry_date?: string, legs?: any[], interval?: string, days?: number) -> {title?: string, interval?: string, rows?: any[], last?: number}

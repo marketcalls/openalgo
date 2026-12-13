@@ -143,9 +143,9 @@ function compact(value: number | undefined): string {
  * One leg's value for the selected metric.
  *
  * Everything unavailable renders as a dash rather than a zero. A leg with no
- * quote, or one on an expired chain, cannot be inverted, and printing 0.00
- * would read as a real measurement of zero volatility or zero sensitivity.
- * That distinction is the whole reason to show Greeks at all.
+ * quote cannot be inverted, nor can one past its expiry cut-off, and printing
+ * 0.00 would read as a real measurement of zero volatility or zero
+ * sensitivity. That distinction is the whole reason to show Greeks at all.
  */
 function metricOf(leg: OptionData | null, metric: Metric): string {
   if (!leg) return '-'
