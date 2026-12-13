@@ -305,6 +305,12 @@ export interface AgentSettings {
   /** Chats show each answer's tokens and cost, and the conversation's total. Off by default. */
   show_usage: boolean
   /**
+   * What Enter does with a message sent while a bot works: `steer` it into the
+   * running turn (the default) or `queue` it for after. Ctrl or Cmd with Enter
+   * does the other.
+   */
+  follow_up_default: 'steer' | 'queue'
+  /**
    * An engine that passed its safety test and then updated is tested again
    * by OpenAlgo, without the trader pressing Test. On by default.
    */
@@ -732,6 +738,8 @@ export interface Conversation {
    * detail that says so has the question stored and not the answer yet.
    */
   running?: boolean
+  /** How many messages sent while it answered wait, set by the list route. */
+  queued?: number
   /**
    * Whether a model was asked or answered in it, counting messages older than
    * the ones the detail holds. Set by the detail route only. A routine's
@@ -1106,6 +1114,8 @@ export interface ChatMessage {
   notices: MessageNotice[]
   /** Set on a `user` row the server wrote, such as a check-back's opening; null for the trader's words. */
   origin?: MessageOrigin | null
+  /** Set on a `user` row the running answer took in while it worked. */
+  sent_mid_turn?: boolean
   created_at: string
 }
 
@@ -1760,8 +1770,8 @@ export async function deleteConversation(id: number): Promise<AgentAck> {
 }
 
 /**
- * A question typed while its chat was answering. The server sends the oldest
- * one as the chat's next turn when the answer ends, whether or not a page is
+ * A message sent while its chat was answering. The server sends the oldest
+ * ones as the chat's next turn when the answer ends, whether or not a page is
  * open, on the model the chat has then.
  */
 export interface QueuedMessage {
@@ -1769,7 +1779,20 @@ export interface QueuedMessage {
   conversation_id: number
   content: string
   created_at: string
+  /** Steered into the running turn, and not taken in yet. */
+  steering?: boolean
+  /** Why it waits though it was sent to steer; see `FollowUpHeld`. */
+  held?: FollowUpHeld | null
+  /** The files it carries, by name. */
+  files?: { name: string; kind: string }[]
 }
+
+/**
+ * Why a message sent to steer waits instead: `files` (the turn cannot take
+ * its files), `person` (the turn waits on the trader's own answer) or
+ * `restart` (the trader stopped the turn to send it).
+ */
+export type FollowUpHeld = 'files' | 'person' | 'restart'
 
 /** What a waiting question carries: its text and the turn's switches, never files. */
 export interface QueueMessagePayload {
@@ -1778,6 +1801,10 @@ export interface QueueMessagePayload {
   web_search?: false
   trading_enabled?: boolean
   reasoning_effort?: ReasoningEffort | null
+  /** Where it is answered: the trading panel's chats say `chart`; absent means the Agent chat. */
+  surface?: 'chat' | 'chart'
+  /** The chart the trading panel's message was sent beside, which the bot reads with it. */
+  chart_context?: Record<string, unknown>
 }
 
 /** The questions waiting in a chat, oldest first. */

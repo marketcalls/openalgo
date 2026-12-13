@@ -53,6 +53,7 @@ import { CheckBacks } from '@/components/agent/CheckBacks'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { Message } from '@/components/agent/Message'
 import { ModelPicker } from '@/components/agent/ModelPicker'
+import { QueuedMessages } from '@/components/agent/QueuedMessages'
 import { Watches } from '@/components/agent/Watches'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -67,6 +68,7 @@ import {
 import { useCheckBacks } from '@/lib/agent/checkBacks'
 import { prefillComposer } from '@/lib/agent/composer'
 import { conversationPin, useEngineSetupReason } from '@/lib/agent/engines'
+import type { FollowUp } from '@/lib/agent/followUp'
 import { hydrateMessages } from '@/lib/agent/hydrate'
 import { INBOX_PATH, inboxLabel, useInbox } from '@/lib/agent/inbox'
 import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
@@ -75,6 +77,7 @@ import { useReportChannels } from '@/lib/agent/routines'
 import { useAnsweredElsewhere } from '@/lib/agent/storedThread'
 import type { AgentChartCommand } from '@/lib/agent/stream'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
+import { useFollowUps } from '@/lib/agent/useFollowUps'
 import { useLastPick } from '@/lib/agent/useModelChoice'
 import { useThreadEngine } from '@/lib/agent/useThreadEngine'
 import { usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
@@ -600,6 +603,26 @@ export function AgentPanel({
   }, [openConversation])
 
   useAnsweredElsewhere({ conversationId, messages, running, reopen: showChat })
+  const followUps = useFollowUps({
+    conversationId,
+    running,
+    messages,
+    reopen: showChat,
+    tradingEnabled,
+    effort,
+    surface: 'chart',
+    getChartContext,
+    followUpDefault: settings.data?.data.follow_up_default,
+  })
+  const { queue: waitingMessages, onFollowUp } = followUps
+  const handleFollowUp = useCallback(
+    (text: string, turn: ComposerTurn, choice: FollowUp) => {
+      lastWebSearch.current = turn.webSearch
+      setOpenError(null)
+      onFollowUp?.(text, turn, choice)
+    },
+    [onFollowUp]
+  )
 
   const moveModel = useMutation({
     mutationFn: ({ id, next }: { id: number; next: number | null }) =>
@@ -687,9 +710,26 @@ export function AgentPanel({
             {/* Withheld while a turn runs: a chip appearing under a streaming
                 answer would move the composer mid-read. */}
             {!running && <ChartChips getChartContext={getChartContext} />}
+            <QueuedMessages
+              items={waitingMessages.items}
+              running={running}
+              canSteer={followUps.steers}
+              waitsOnCard={followUps.waitsOnCard}
+              botName={botName}
+              error={waitingMessages.error}
+              onRemove={waitingMessages.remove}
+              onEdit={followUps.onEdit}
+              onSteer={waitingMessages.steer}
+              onRestart={waitingMessages.restart}
+            />
             <Composer
               onSend={handleSend}
               onStop={handleStop}
+              onFollowUp={onFollowUp ? handleFollowUp : undefined}
+              steers={followUps.steers}
+              followUpDefault={followUps.followUpDefault}
+              botName={botName}
+              botColor={BUILTIN_COLOR}
               running={running}
               placeholder={`Ask ${botName} about this chart`}
               modelId={modelId}

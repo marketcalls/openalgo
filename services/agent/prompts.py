@@ -1334,6 +1334,16 @@ def with_turn_context(
     return f"{text}\n\n{block}" if block else text
 
 
+#: Where :func:`with_turn_context` puts the block after the operator's words.
+TURN_CONTEXT_START = "\n\nRIGHT NOW\n- "
+
+
+def without_turn_context(text: str) -> str:
+    """The operator's own words of a model copy :func:`with_turn_context` made."""
+    words, start, _block = text.rpartition(TURN_CONTEXT_START)
+    return words if start else text
+
+
 #: The chart context's scalar fields that reach the RIGHT NOW block, at most.
 MAX_CHART_CONTEXT_LINES = 10
 
