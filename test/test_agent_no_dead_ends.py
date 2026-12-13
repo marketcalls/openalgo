@@ -54,6 +54,7 @@ from services.agent.engines import run as engine_run
 from services.agent.engines.claude import SPEC as CLAUDE_SPEC
 from services.agent.engines.claude_stream import ClaudeStream
 from services.agent.engines.turn import TurnRequest
+from services.agent.skills import registry as skill_registry
 from services.agent.tools import SURFACE_CHART, SURFACE_CHAT, ToolContext, agno_available
 from utils import stream_registry
 
@@ -175,6 +176,8 @@ def chat(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[int]:
 
 
 def _context(chat: int, surface: str = SURFACE_CHAT, **fields: Any) -> ToolContext:
+    """A run whose bot has every shipped skill on, unless the test names its skills."""
+    fields.setdefault("skills", skill_registry.builtin_names())
     return ToolContext(
         api_key="k",
         conversation_id=chat,
@@ -1010,6 +1013,9 @@ class TestTheToolFactoryKeepsTheTurn:
             bot_setup=True,
             turn_origin=inbox.ROUTINE_ORIGIN,
             switches_off=frozenset({switches.Switch.CHAT_APP_TRADING.value}),
+            skills=frozenset({"openscript"}),
+            skill_toolkits=frozenset({"market"}),
+            skills_off=(("flow-builder", "Flow"),),
         )
         carried = [field.name for field in fields(ToolContext) if field.name != "session_state"]
         unset = ToolContext(api_key="unset")
