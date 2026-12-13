@@ -1312,9 +1312,16 @@ changes in the app.
 - **Where the forward comes from.** The expiry's own ATM call and put by
   put-call parity (`strike + call - put`), checked the way the option chain's
   is (below), and the underlying price only when they give none. The surface
-  asks for the calls and puts of the ATM strike and the two strikes either
-  side in the same quote request it already made for that expiry, so it makes
-  no extra request.
+  asks for the calls and puts of the ATM strike and the two listed strikes
+  either side, shown or not, in the multiquote request it already made for
+  that expiry. A broker with no bulk quote endpoint answers that request one
+  symbol at a time, so it makes 5 to 7 more quote calls an expiry.
+- **Each expiry says which forward it was priced off.** The smile's response,
+  and each row of the surface's `expiries`, carry `forward_price` and
+  `forward_source` (`atm_pair`, `atm_pair_unconfirmed`, `strikes_around_atm`
+  or `underlying`), as the option chain does. A row read off the underlying,
+  because no pair near the money is priced, says so instead of passing for a
+  step in the term structure.
 - **Not changed:** which strikes and expiries are shown, the spot marker, and
   the surface's use of puts below the ATM strike and calls at and above it.
 
