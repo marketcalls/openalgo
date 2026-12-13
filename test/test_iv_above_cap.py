@@ -21,6 +21,7 @@ import os
 import sys
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 os.environ.setdefault("API_KEY_PEPPER", "test-pepper-value-at-least-32-chars")
@@ -213,7 +214,7 @@ def test_the_option_chain_leg_carries_the_note_and_no_greeks(monkeypatch):
     monkeypatch.setattr(
         option_chain_service, "calculate_time_to_expiry", lambda expiry: (ONE_SECOND, 1 / 86400)
     )
-    chain = [
+    chain: list[dict[str, Any]] = [
         {"strike": 24000.0, "ce": {"ltp": 140.0}, "pe": {"ltp": 0.05}},
         {"strike": 24200.0, "ce": {"ltp": 0.05}, "pe": {"ltp": 100.0}},
     ]
