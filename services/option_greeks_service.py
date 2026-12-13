@@ -609,13 +609,15 @@ ABOVE_THEORETICAL_MAXIMUM = "price exceeds theoretical maximum"
 IV_CEILING_INSIDE_A_DAY = 5.0
 ONE_DAY_IN_YEARS = 1 / 365
 STALE_PRICE_NOTE = (
-    "Implied volatility and Greeks not reported: with under a day to expiry this "
-    "price needs more than 500 percent volatility, a move the time left cannot "
-    "carry, so it is most likely a last trade from earlier."
+    "Implied volatility not reported: with under a day to expiry this price needs "
+    "more than 500 percent volatility, a move the time left cannot carry, so it is "
+    "most likely a last trade from earlier. The Greeks are those of a leg worth its "
+    "intrinsic value."
 )
 ABOVE_BOUND_NOTE = (
-    "Implied volatility and Greeks not reported: no volatility gives this price, "
-    "which is at or above the forward (call) or the strike (put)."
+    "Implied volatility not reported: no volatility gives this price, which is at "
+    "or above the forward (call) or the strike (put). The Greeks are those of a leg "
+    "worth its intrinsic value."
 )
 
 
@@ -633,6 +635,20 @@ def iv_too_high_for_time_left(sigma: Any, years: Any) -> Any:
     return (years < ONE_DAY_IN_YEARS) & (sigma > IV_CEILING_INSIDE_A_DAY)
 
 
+def at_or_above_no_arbitrage_bound(
+    price: float, forward: float, strike: float, rate: float, years: float, flag: str
+) -> bool:
+    """Whether no volatility gives the price: it is at or above the discounted forward (call) or strike (put)."""
+    return price >= (forward if flag == "c" else strike) * math.exp(-rate * years)
+
+
+def theoretical_delta(flag: str, forward: float, strike: float) -> float:
+    """Delta of a leg worth its intrinsic value: 1 (call) or -1 (put) in the money, 0 out of it."""
+    if flag == "c":
+        return 1.0 if forward > strike else 0.0
+    return -1.0 if strike > forward else 0.0
+
+
 def black76_implied_volatility(
     price: float, forward: float, strike: float, rate: float, years: float, flag: str
 ) -> float:
@@ -645,7 +661,7 @@ def black76_implied_volatility(
     """
     from opengreeks import black76
 
-    if price >= (forward if flag == "c" else strike) * math.exp(-rate * years):
+    if at_or_above_no_arbitrage_bound(price, forward, strike, rate, years, flag):
         raise ValueError(ABOVE_THEORETICAL_MAXIMUM)
     sigma = black76.implied_volatility(price, forward, strike, rate, years, flag)
     if sigma < _AT_SOLVER_CAP:
@@ -669,7 +685,12 @@ def _iv_not_reported_response(
     interest_rate: float,
     note: str,
 ) -> dict[str, Any]:
-    """A leg whose price gives no volatility worth reporting: IV and every Greek None, and why."""
+    """
+    A leg whose price gives no volatility worth reporting: IV None, the Greeks of
+    a leg worth its intrinsic value (delta 1 or -1 in the money, 0 out of it, the
+    rest 0), and why.
+    """
+    flag = "c" if opt_type == "CE" else "p"
     return {
         "status": "success",
         "symbol": option_symbol,
@@ -685,7 +706,13 @@ def _iv_not_reported_response(
         "time_value": round(max(option_price - intrinsic_value, 0), 2),
         "interest_rate": round(interest_rate, 2),
         "implied_volatility": None,
-        "greeks": {"delta": None, "gamma": None, "theta": None, "vega": None, "rho": None},
+        "greeks": {
+            "delta": theoretical_delta(flag, spot_price, strike),
+            "gamma": 0,
+            "theta": 0,
+            "vega": 0,
+            "rho": 0,
+        },
         "note": note,
     }
 
@@ -770,12 +797,12 @@ def calculate_chain_greeks(
     per leg. A 40-strike chain (80 legs) costs roughly 70 microseconds, which is
     cheap enough to attach to every option-chain response.
 
-    Legs with no time value, legs priced at or above what any volatility
-    gives, and legs whose IV does not converge, fall back to theoretical Greeks
-    (IV 0, delta +/-1, everything else 0) so the numbers agree with
-    calculate_greeks(). A leg whose IV is more than the time left can carry
-    (iv_too_high_for_time_left) gets None for the IV and every Greek, with a
-    "note" saying why.
+    Legs with no time value and legs whose IV does not converge fall back to
+    theoretical Greeks (IV 0, delta +/-1 in the money and 0 out of it,
+    everything else 0) so the numbers agree with calculate_greeks(). A leg
+    priced at or above what any volatility gives, or whose IV is more than the
+    time left can carry (iv_too_high_for_time_left), gets IV None with those
+    theoretical Greeks, and a "note" saying why.
 
     Args:
         strikes: Strike ladder
@@ -827,7 +854,8 @@ def calculate_chain_greeks(
         # Same rule as calculate_greeks(): with no time value there is nothing to invert.
         no_time_value = priced & ((time_value <= 0) | ((intrinsic > 0) & (time_value < 0.01)))
         bound = (forward_arr if flag == "c" else strike_arr) * np.exp(-rate_decimal * tenor_arr)
-        solvable = priced & ~no_time_value & (price_arr < bound)
+        above_bound = priced & ~no_time_value & (price_arr >= bound)
+        solvable = priced & ~no_time_value & ~above_bound
 
         sigma = np.full(count, np.nan)
         solvable_idx = np.flatnonzero(solvable)
@@ -860,7 +888,7 @@ def calculate_chain_greeks(
         converged = solvable & np.isfinite(sigma) & (sigma > 0)
         too_high = converged & iv_too_high_for_time_left(sigma, tenor_arr)
         converged &= ~too_high
-        theoretical = priced & ~converged & ~too_high
+        theoretical = priced & ~converged & ~too_high & ~above_bound
 
         delta = np.zeros(count)
         gamma = np.zeros(count)
@@ -900,14 +928,14 @@ def calculate_chain_greeks(
                     "theta": round(float(theta[i]), 4),
                     "vega": round(float(vega[i]), 4),
                 }
-            elif too_high[i]:
+            elif too_high[i] or above_bound[i]:
                 out[i] = {
                     "iv": None,
-                    "delta": None,
-                    "gamma": None,
-                    "theta": None,
-                    "vega": None,
-                    "note": STALE_PRICE_NOTE,
+                    "delta": float(fallback_delta[i]),
+                    "gamma": 0,
+                    "theta": 0,
+                    "vega": 0,
+                    "note": STALE_PRICE_NOTE if too_high[i] else ABOVE_BOUND_NOTE,
                 }
             elif theoretical[i]:
                 out[i] = {

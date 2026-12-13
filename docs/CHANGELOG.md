@@ -23,18 +23,28 @@ fix, live in [docs/releases](releases/).
   priced for, so the price behind it is a last trade from earlier. One second
   before the cut-off, a NIFTY 24000 call that last traded at 140 with the
   forward at 24100 would read 4,699 percent, delta 0.69 and theta -3.07
-  million a day. The leg now shows no IV and no Greeks: the Greeks API and the
-  multi-leg route answer `implied_volatility` null, every Greek null and a
-  `note` saying why; an option chain leg carries a `greeks_note` and no Greek
-  fields, and the page shows a dash; the IV chart leaves that candle's IV and
-  Greeks empty; Gamma Density prices that strike at the ATM IV. With a day or
-  more left the IV is reported however high it is.
+  million a day. The leg now shows no IV, and the Greeks of a leg worth its
+  intrinsic value: delta 1 (call) or -1 (put) in the money and 0 out of it,
+  gamma, theta, vega and rho 0. So a deep in-the-money leg keeps its full
+  delta in a position: a 23000 call at 1002 with the forward at 24000, five
+  minutes out, needs 618 percent and reads delta 1, and the Strategy
+  Builder's position delta counts it. The Greeks API and the multi-leg route
+  answer `implied_volatility` null with a `note` saying why; an option chain
+  leg carries a `greeks_note` too, and the page shows a dash for the IV; the
+  IV chart draws no IV for that candle; Gamma Density counts no gamma for
+  that leg. With a day or more left the IV is reported however high it is.
 - **A price no volatility can give has no IV.** A call priced at or above its
   forward, or a put at or above its strike, answered an HTTP 500 above the
-  bound and an IV of thousands of percent exactly at it. The Greeks API now
-  answers `implied_volatility` null with a `note`, and the option chain gives
-  the leg the theoretical Greeks it gives any leg it cannot solve, as the page
-  already did.
+  bound and an IV of thousands of percent exactly at it, while the option
+  chain answered IV 0. Every path now answers it the same way: IV null, the
+  Greeks of a leg worth its intrinsic value, and a note.
+- **Known limits.** A stale price that needs a little under 500 percent still
+  reads as real: a NIFTY ATM call 10 minutes out at a stale 200 reads 479
+  percent and a theta of -14,400 a day. No IV line separates such a price
+  from a real one; only the quote's age can. A rare real ATM IV above 500
+  percent inside the last day, on a gap day in NATURALGAS for one, now reads
+  no IV with its intrinsic Greeks. The option chain API and the Greeks API
+  solve from the last traded price, not the mid.
 
 ### Option Greeks: the last hour before expiry, and what a leg is after its cut-off
 

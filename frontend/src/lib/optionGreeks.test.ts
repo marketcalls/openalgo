@@ -436,7 +436,15 @@ describe('legGreeks fallbacks', () => {
     // leg is worth ~0 and has ~0 delta; keying the fallback off the option type
     // alone would wrongly report a full-delta position.
     const g = legGreeks('c', F, 26000, t, 0, 25000)
-    expect(g).toEqual({ iv: 0, delta: 0, gamma: 0, theta: 0, vega: 0 })
+    expect(g).toEqual({ iv: null, delta: 0, gamma: 0, theta: 0, vega: 0 })
+  })
+
+  it('gives a leg at the no-arbitrage bound no IV and the Greeks of its intrinsic value', () => {
+    const intrinsicOnly = (delta: number) => ({ iv: null, delta, gamma: 0, theta: 0, vega: 0 })
+    expect(legGreeks('c', F, 24000, t, 0, F)).toEqual(intrinsicOnly(0))
+    expect(legGreeks('c', F, 20000, t, 0, F)).toEqual(intrinsicOnly(1))
+    expect(legGreeks('p', F, 21000, t, 0, 21000)).toEqual(intrinsicOnly(0))
+    expect(legGreeks('p', F, 26000, t, 0, 26000)).toEqual(intrinsicOnly(-1))
   })
 })
 
@@ -478,15 +486,26 @@ describe('implied volatility above 500 percent', () => {
     )
   })
 
-  it('gives no Greeks to a leg that needs more than 500 percent with under a day left', () => {
-    expect(legGreeks('c', F, 24000, oneSecond, 0, 10)).toBeNull()
-    expect(legGreeks('c', F, 24100, oneSecond, 0, 10)).toBeNull()
-    expect(legGreeks('c', F, 24000, oneSecond, 0, 300)).toBeNull()
-    expect(legGreeks('c', 24100, 24000, oneSecond, 0, 140)).toBeNull()
+  const intrinsicOnly = (delta: number) => ({ iv: null, delta, gamma: 0, theta: 0, vega: 0 })
+
+  it('reports no IV for a leg that needs more than 500 percent with under a day left', () => {
+    expect(legGreeks('c', F, 24000, oneSecond, 0, 10)).toEqual(intrinsicOnly(0))
+    expect(legGreeks('c', F, 24100, oneSecond, 0, 10)).toEqual(intrinsicOnly(0))
+    expect(legGreeks('c', F, 24000, oneSecond, 0, 300)).toEqual(intrinsicOnly(0))
+    expect(legGreeks('c', 24100, 24000, oneSecond, 0, 140)).toEqual(intrinsicOnly(1))
   })
 
-  it('draws the line at a day: 600 percent a minute inside it has no Greeks, a minute outside it does', () => {
-    expect(legGreeks('c', F, 24000, (86400 - 60) / (365 * 86400), 0, 2993.606214322437)).toBeNull()
+  it('keeps the full delta of a deep in-the-money leg five minutes out', () => {
+    // 1002 is 2 points over intrinsic and solves to 618 percent (calls) and 593 (puts).
+    const fiveMinutes = 300 / (365 * 86400)
+    expect(legGreeks('c', F, 23000, fiveMinutes, 0, 1002)).toEqual(intrinsicOnly(1))
+    expect(legGreeks('p', F, 25000, fiveMinutes, 0, 1002)).toEqual(intrinsicOnly(-1))
+  })
+
+  it('draws the line at a day: 600 percent a minute inside it has no IV, a minute outside it does', () => {
+    expect(legGreeks('c', F, 24000, (86400 - 60) / (365 * 86400), 0, 2993.606214322437)).toEqual(
+      intrinsicOnly(0)
+    )
     const outside = legGreeks('c', F, 24000, (86400 + 60) / (365 * 86400), 0, 2995.6687874000218)
     expectClose(outside?.iv ?? Number.NaN, 600, 1e-7, 'iv a minute outside a day')
   })
@@ -499,7 +518,7 @@ describe('implied volatility above 500 percent', () => {
       1e-7,
       'iv at 450 percent an hour out'
     )
-    expect(legGreeks('c', F, 24000, oneHour, 0, 562.5607912082596)).toBeNull()
+    expect(legGreeks('c', F, 24000, oneHour, 0, 562.5607912082596)).toEqual(intrinsicOnly(0))
   })
 
   it('finds no volatility for a call at its forward or a put at its strike', () => {

@@ -13,7 +13,9 @@ written out with math.erfc and a bisection over it, never from opengreeks.
 With under a day to expiry an IV above 500 percent is not reported: a last
 traded price left over from a minute ago, one second before the cut-off, solves
 to thousands of percent and Greeks to match (theta in the millions), and the
-time left cannot carry the move such a volatility prices.
+time left cannot carry the move such a volatility prices. Such a leg, and one
+priced at or above what any volatility gives, has the Greeks of a leg worth its
+intrinsic value, so an in-the-money leg keeps its full delta in a position.
 """
 
 import math
@@ -41,7 +43,17 @@ ONE_SECOND = 1 / SECONDS_PER_YEAR
 ONE_HOUR = 3600 / SECONDS_PER_YEAR
 A_MINUTE_INSIDE_A_DAY = (86400 - 60) / SECONDS_PER_YEAR
 A_MINUTE_OUTSIDE_A_DAY = (86400 + 60) / SECONDS_PER_YEAR
-NOT_REPORTED = {"iv": None, "delta": None, "gamma": None, "theta": None, "vega": None}
+FIVE_MINUTES = 300 / SECONDS_PER_YEAR
+
+
+def _intrinsic_only(delta, note=None):
+    """The chain's answer for a leg whose IV is not reported."""
+    leg = {"iv": None, "delta": delta, "gamma": 0, "theta": 0, "vega": 0}
+    return leg if note is None else {**leg, "note": note}
+
+
+def _stale(delta):
+    return _intrinsic_only(delta, greeks_service.STALE_PRICE_NOTE)
 
 
 def _normal_cdf(x):
@@ -142,24 +154,49 @@ def test_option_chain_below_500_percent_is_unchanged():
 
 
 @pytest.mark.parametrize(
-    ("forward", "strike", "years", "price"),
+    ("forward", "strike", "years", "price", "delta"),
     [
-        pytest.param(24000.0, 24000.0, ONE_SECOND, 10.0, id="at-the-money-10"),
-        pytest.param(24000.0, 24100.0, ONE_SECOND, 10.0, id="out-of-the-money"),
-        pytest.param(24000.0, 23950.0, ONE_SECOND, 60.0, id="in-the-money"),
-        pytest.param(24100.0, 24000.0, ONE_SECOND, 140.0, id="review-call-140-over-intrinsic-100"),
-        pytest.param(24000.0, 24000.0, ONE_SECOND, 300.0, id="review-at-the-money-300"),
-        pytest.param(24000.0, 24000.0, 1e-12, 300.0, id="review-a-trillionth-of-a-year"),
+        pytest.param(24000.0, 24000.0, ONE_SECOND, 10.0, 0.0, id="at-the-money-10"),
+        pytest.param(24000.0, 24100.0, ONE_SECOND, 10.0, 0.0, id="out-of-the-money"),
+        pytest.param(24000.0, 23950.0, ONE_SECOND, 60.0, 1.0, id="in-the-money"),
+        pytest.param(
+            24100.0, 24000.0, ONE_SECOND, 140.0, 1.0, id="review-call-140-over-intrinsic-100"
+        ),
+        pytest.param(24000.0, 24000.0, ONE_SECOND, 300.0, 0.0, id="review-at-the-money-300"),
+        pytest.param(24000.0, 24000.0, 1e-12, 300.0, 0.0, id="review-a-trillionth-of-a-year"),
     ],
 )
-def test_a_stale_price_one_second_before_the_cutoff_is_not_reported(forward, strike, years, price):
+def test_a_stale_price_one_second_before_the_cutoff_is_not_reported(
+    forward, strike, years, price, delta
+):
     """Read as a number, the review's 140 on a 24000 call with the forward at 24100 is
     4,699 percent with delta 0.69 and theta -3.07 million a day."""
     assert _reference_iv("c", forward, strike, years, 0.0, price) > 5.0
 
     ce, _ = greeks_service.calculate_chain_greeks([strike], [price], [None], forward, years)
 
-    assert ce[0] == {**NOT_REPORTED, "note": greeks_service.STALE_PRICE_NOTE}
+    assert ce[0] == _stale(delta)
+
+
+@pytest.mark.parametrize(
+    ("flag", "strike", "delta"),
+    [pytest.param("c", 23000.0, 1.0, id="call"), pytest.param("p", 25000.0, -1.0, id="put")],
+)
+def test_a_deep_in_the_money_leg_five_minutes_out_keeps_its_full_delta(flag, strike, delta):
+    """1002 for the 23000 call is 2 points over intrinsic, from the spread or a stale
+    trade, and solves to 618 percent. Main read delta 0.96 at its 500 percent cap."""
+    assert _reference_iv(flag, 24000.0, strike, FIVE_MINUTES, 0.0, 1002.0) > 5.0
+    prices: list[float | None] = [1002.0]
+
+    ce, pe = greeks_service.calculate_chain_greeks(
+        [strike],
+        prices if flag == "c" else [None],
+        [None] if flag == "c" else prices,
+        24000.0,
+        FIVE_MINUTES,
+    )
+
+    assert (ce if flag == "c" else pe)[0] == _stale(delta)
 
 
 def test_the_solver_still_finds_the_volatility_of_a_stale_price():
@@ -178,7 +215,7 @@ def test_the_line_is_a_day_600_percent_a_minute_inside_it_is_not_reported():
         [24000.0], [expected["price"]], [None], 24000.0, A_MINUTE_INSIDE_A_DAY
     )
 
-    assert ce[0] == {**NOT_REPORTED, "note": greeks_service.STALE_PRICE_NOTE}
+    assert ce[0] == _stale(0.0)
 
 
 def test_the_line_is_a_day_600_percent_a_minute_outside_it_is_reported():
@@ -205,10 +242,10 @@ def test_inside_a_day_the_line_is_500_percent(sigma, reported):
     if reported:
         _assert_greeks(pe[0], expected, sigma)
     else:
-        assert pe[0] == {**NOT_REPORTED, "note": greeks_service.STALE_PRICE_NOTE}
+        assert pe[0] == _stale(0.0)
 
 
-def test_the_option_chain_leg_carries_the_note_and_no_greeks(monkeypatch):
+def test_the_option_chain_leg_carries_the_note_and_intrinsic_greeks(monkeypatch):
     from services import option_chain_service
 
     monkeypatch.setattr(
@@ -223,8 +260,15 @@ def test_the_option_chain_leg_carries_the_note_and_no_greeks(monkeypatch):
         chain, datetime(2026, 12, 29, 15, 30), 24100.0, 0.0, "NFO", delivers_underlying=False
     )
 
-    stale = chain[0]["ce"]
-    assert stale == {"ltp": 140.0, "greeks_note": greeks_service.STALE_PRICE_NOTE}
+    assert chain[0]["ce"] == {
+        "ltp": 140.0,
+        "greeks_note": greeks_service.STALE_PRICE_NOTE,
+        "implied_volatility": None,
+        "delta": 1.0,
+        "gamma": 0,
+        "theta": 0,
+        "vega": 0,
+    }
     assert chain[1]["pe"]["implied_volatility"] == 0
     assert chain[1]["pe"]["delta"] == -1.0
 
@@ -242,14 +286,29 @@ def test_no_volatility_gives_a_price_at_the_bound(flag, strike, price):
         greeks_service.black76_implied_volatility(price, 24000.0, strike, 0.0, TWO_DAYS, flag)
 
 
-def test_the_option_chain_gives_a_leg_at_the_bound_theoretical_greeks():
-    """As it does a leg above the bound, and as the browser's legGreeks() does."""
+@pytest.mark.parametrize(
+    ("flag", "strike", "price", "delta"),
+    [
+        pytest.param("c", 24000.0, 24000.0, 0.0, id="call-at-the-money-at-the-forward"),
+        pytest.param("c", 20000.0, 24000.0, 1.0, id="call-in-the-money-at-the-forward"),
+        pytest.param("c", 20000.0, 24500.0, 1.0, id="call-above-the-forward"),
+        pytest.param("p", 21000.0, 21000.0, 0.0, id="put-out-of-the-money-at-the-strike"),
+        pytest.param("p", 26000.0, 26000.0, -1.0, id="put-in-the-money-at-the-strike"),
+    ],
+)
+def test_the_option_chain_gives_a_leg_at_the_bound_no_iv_and_intrinsic_greeks(
+    flag, strike, price, delta
+):
+    """The shape every path gives it: the Greeks API, the IV chart and legGreeks()."""
     ce, pe = greeks_service.calculate_chain_greeks(
-        [24000.0, 21000.0], [24000.0, None], [None, 21000.0], 24000.0, TWO_DAYS
+        [strike],
+        [price] if flag == "c" else [None],
+        [None] if flag == "c" else [price],
+        24000.0,
+        TWO_DAYS,
     )
 
-    assert ce[0] == {"iv": 0, "delta": 0.0, "gamma": 0, "theta": 0, "vega": 0}
-    assert pe[1] == {"iv": 0, "delta": 0.0, "gamma": 0, "theta": 0, "vega": 0}
+    assert (ce if flag == "c" else pe)[0] == _intrinsic_only(delta, greeks_service.ABOVE_BOUND_NOTE)
 
 
 def test_the_reference_iv_of_the_stale_at_the_money_call():
@@ -317,27 +376,52 @@ def test_the_greeks_api_with_one_second_left_does_not_report_the_stale_price(mon
 
     assert (ok, status) == (True, 200)
     assert response["implied_volatility"] is None
-    assert response["greeks"] == {
-        "delta": None,
-        "gamma": None,
-        "theta": None,
-        "vega": None,
-        "rho": None,
-    }
+    assert response["greeks"] == {"delta": 1.0, "gamma": 0, "theta": 0, "vega": 0, "rho": 0}
     assert (response["intrinsic_value"], response["time_value"]) == (100.0, 40.0)
     assert response["note"] == greeks_service.STALE_PRICE_NOTE
 
 
 @pytest.mark.parametrize(
-    ("symbol", "price"),
+    ("symbol", "delta"),
     [
-        pytest.param("NIFTY29DEC2624000CE", 24000.0, id="call-at-the-forward"),
-        pytest.param("NIFTY29DEC2621000PE", 21000.0, id="put-at-the-strike"),
-        pytest.param("NIFTY29DEC2624000CE", 24001.0, id="call-above-the-forward"),
+        pytest.param("NIFTY29DEC2623000CE", 1.0, id="call"),
+        pytest.param("NIFTY29DEC2625000PE", -1.0, id="put"),
+    ],
+)
+def test_the_greeks_api_keeps_a_deep_in_the_money_leg_at_full_delta_five_minutes_out(
+    monkeypatch, symbol, delta
+):
+    _at(monkeypatch, datetime(2026, 12, 29, 15, 25, tzinfo=IST))
+    monkeypatch.setattr(
+        greeks_service, "calculate_time_to_expiry", lambda expiry: (FIVE_MINUTES, 300 / 86400)
+    )
+
+    ok, response, status = greeks_service.calculate_greeks(
+        option_symbol=symbol,
+        exchange="NFO",
+        spot_price=24000.0,
+        option_price=1002.0,
+        interest_rate=0.0,
+    )
+
+    assert (ok, status) == (True, 200)
+    assert response["implied_volatility"] is None
+    assert response["greeks"] == {"delta": delta, "gamma": 0, "theta": 0, "vega": 0, "rho": 0}
+    assert response["note"] == greeks_service.STALE_PRICE_NOTE
+
+
+@pytest.mark.parametrize(
+    ("symbol", "price", "delta"),
+    [
+        pytest.param("NIFTY29DEC2624000CE", 24000.0, 0.0, id="call-at-the-forward"),
+        pytest.param("NIFTY29DEC2621000PE", 21000.0, 0.0, id="put-at-the-strike"),
+        pytest.param("NIFTY29DEC2624000CE", 24001.0, 0.0, id="call-above-the-forward"),
+        pytest.param("NIFTY29DEC2620000CE", 24000.0, 1.0, id="in-the-money-call-at-the-forward"),
+        pytest.param("NIFTY29DEC2626000PE", 26000.0, -1.0, id="in-the-money-put-at-the-strike"),
     ],
 )
 def test_the_greeks_api_answers_a_price_no_volatility_gives_without_an_iv(
-    monkeypatch, symbol, price
+    monkeypatch, symbol, price, delta
 ):
     """A price above the bound was an HTTP 500, and one at it read 19,521 percent."""
     _at(monkeypatch, datetime(2026, 12, 27, 15, 30, tzinfo=IST))
@@ -352,7 +436,7 @@ def test_the_greeks_api_answers_a_price_no_volatility_gives_without_an_iv(
 
     assert (ok, status) == (True, 200)
     assert response["implied_volatility"] is None
-    assert set(response["greeks"].values()) == {None}
+    assert response["greeks"] == {"delta": delta, "gamma": 0, "theta": 0, "vega": 0, "rho": 0}
     assert response["note"] == greeks_service.ABOVE_BOUND_NOTE
 
 
@@ -373,19 +457,50 @@ def test_the_iv_chart_solves_a_candle_above_500_percent():
     assert point["iv"] == pytest.approx(600.0, abs=0.006)
 
 
-def test_the_iv_chart_does_not_report_a_candle_an_hour_out_above_500_percent():
-    expiry = datetime(2026, 12, 29, 15, 30)
-    candle = pd.Timestamp("2026-12-29 14:30:00", tz=IST)
-    price = _black76("c", 24000.0, 24000.0, ONE_HOUR, 0.0, 6.0)["price"]
-
+def _chart_point(price, strike, candle_time, flag="c"):
     (point,) = iv_chart_service._calculate_iv_series(
-        pd.DataFrame({"close": [price]}, index=[candle]),
-        pd.DataFrame({"close": [24000.0]}, index=[candle]),
-        24000.0,
-        expiry,
-        "c",
+        pd.DataFrame({"close": [price]}, index=[pd.Timestamp(candle_time, tz=IST)]),
+        pd.DataFrame({"close": [24000.0]}, index=[pd.Timestamp(candle_time, tz=IST)]),
+        strike,
+        datetime(2026, 12, 29, 15, 30),
+        flag,
         0.0,
     )
+    return point
+
+
+@pytest.mark.parametrize(
+    ("strike", "price", "candle_time", "delta"),
+    [
+        pytest.param(
+            24000.0,
+            _black76("c", 24000.0, 24000.0, ONE_HOUR, 0.0, 6.0)["price"],
+            "2026-12-29 14:30:00",
+            0.0,
+            id="at-the-money-600-an-hour-out",
+        ),
+        pytest.param(23000.0, 1002.0, "2026-12-29 15:25:00", 1.0, id="deep-call-five-minutes-out"),
+        pytest.param(20000.0, 24000.0, "2026-12-27 15:30:00", 1.0, id="call-at-the-forward"),
+        pytest.param(24000.0, 24000.0, "2026-12-27 15:30:00", 0.0, id="at-the-money-at-the-bound"),
+    ],
+)
+def test_the_iv_chart_gives_a_candle_without_an_iv_intrinsic_greeks(
+    strike, price, candle_time, delta
+):
+    point = _chart_point(price, strike, candle_time)
+
+    assert {key: point[key] for key in ("iv", "delta", "gamma", "theta", "vega")} == {
+        "iv": None,
+        "delta": delta,
+        "gamma": 0.0,
+        "theta": 0.0,
+        "vega": 0.0,
+    }
+    assert point["option_price"] == price
+
+
+def test_the_iv_chart_leaves_a_candle_with_no_time_value_empty():
+    point = _chart_point(999.0, 23000.0, "2026-12-27 15:30:00")
 
     assert {key: point[key] for key in ("iv", "delta", "gamma", "theta", "vega")} == {
         "iv": None,
@@ -394,14 +509,47 @@ def test_the_iv_chart_does_not_report_a_candle_an_hour_out_above_500_percent():
         "theta": None,
         "vega": None,
     }
-    assert point["option_price"] == price
 
 
-def test_gamma_density_gives_a_strike_an_hour_out_above_500_percent_the_atm_iv():
-    """_safe_iv answers None, and the strike is then priced at the ATM IV."""
-    price = _black76("p", 24000.0, 23900.0, ONE_HOUR, 0.0, 6.0)["price"]
+def test_gamma_density_counts_no_gamma_for_a_leg_whose_iv_is_not_reported(monkeypatch):
+    """Such a leg is worth its intrinsic value, so its gamma is 0, as in the chain.
+    The ATM IV, 20 percent here, would give the stale 23900 put and the 24100
+    call priced at the forward a gamma of their own."""
+    atm = _black76("c", 24000.0, 24000.0, ONE_HOUR, 0.0, 0.2)["price"]
+    stale_put = _black76("p", 24000.0, 23900.0, ONE_HOUR, 0.0, 6.0)["price"]
+    chain = [
+        {"strike": 23900.0, "ce": {"ltp": 0, "oi": 0}, "pe": {"ltp": stale_put, "oi": 1000}},
+        {"strike": 24000.0, "ce": {"ltp": atm, "oi": 1000}, "pe": {"ltp": atm, "oi": 1000}},
+        {"strike": 24100.0, "ce": {"ltp": 24000.0, "oi": 1000}, "pe": {"ltp": 0, "oi": 0}},
+    ]
+    monkeypatch.setattr(
+        gamma_density_service,
+        "get_option_chain",
+        lambda **_: (
+            True,
+            {"chain": chain, "underlying_ltp": 24000.0, "atm_strike": 24000.0},
+            200,
+        ),
+    )
+    monkeypatch.setattr(
+        gamma_density_service, "_expiry_datetime", lambda *_: datetime(2026, 12, 29, 15, 30)
+    )
+    monkeypatch.setattr(
+        gamma_density_service, "calculate_time_to_expiry", lambda _: (ONE_HOUR, 1 / 24)
+    )
+    monkeypatch.setattr(gamma_density_service, "_resolve_forward_price", lambda *_: 24000.0)
 
-    assert gamma_density_service._safe_iv(price, 24000.0, 23900.0, 0.0, ONE_HOUR, "p") is None
+    ok, response, _ = gamma_density_service.calculate_gamma_density(
+        "NIFTY", "NFO", "29DEC26", "key", 0
+    )
+
+    assert ok
+    assert response["atm_iv"] == pytest.approx(20.0, abs=0.01)
+    by_strike = {row["strike"]: row for row in response["chain"]}
+    assert by_strike[23900.0]["density_expiry"] == 0
+    assert by_strike[24100.0]["density_expiry"] == 0
+    assert by_strike[24000.0]["density_expiry"] > 0
+    assert (by_strike[23900.0]["iv"], by_strike[24100.0]["iv"]) == (None, None)
 
 
 def test_gamma_density_reads_a_strike_above_500_percent():

@@ -31,6 +31,7 @@ from services.option_chain_service import get_option_chain
 from services.option_greeks_service import (
     DEFAULT_INTEREST_RATES,
     _resolve_forward_price,
+    at_or_above_no_arbitrage_bound,
     black76_implied_volatility,
     calculate_time_to_expiry,
     get_exchange_expiry_time,
@@ -93,20 +94,30 @@ def _expiry_datetime(expiry_date: str, exchange: str, underlying: str) -> dateti
     return datetime(year, month, day, hour, minute)
 
 
+# The volatility of a leg whose IV is not reported (at or above the no-arbitrage
+# bound, or more than the time left can carry): it is worth its intrinsic value,
+# so its gamma is 0, as in the option chain and the Greeks API.
+NOT_REPORTED_IV = 0.0
+
+
 def _safe_iv(price: float, F: float, K: float, r: float, t: float, flag: str) -> float | None:
     """
-    Black-76 implied volatility (decimal), or None if it cannot be inverted or
-    is more than the time left can carry (the strike then takes the ATM IV).
+    Black-76 implied volatility (decimal); NOT_REPORTED_IV when it is not
+    reported; None if it cannot be inverted (the strike then takes the ATM IV).
     """
     if not price or price <= 0 or F <= 0 or K <= 0 or t <= 0:
         return None
+    if at_or_above_no_arbitrage_bound(price, F, K, r, t, flag):
+        return NOT_REPORTED_IV
     try:
         iv = black76_implied_volatility(price, F, K, r, t, flag)
-        if iv is None or not math.isfinite(iv) or iv <= 0 or iv_too_high_for_time_left(iv, t):
-            return None
-        return iv
     except Exception:
         return None
+    if iv is None or not math.isfinite(iv) or iv <= 0:
+        return None
+    if iv_too_high_for_time_left(iv, t):
+        return NOT_REPORTED_IV
+    return iv
 
 
 def _safe_gamma(black76, flag: str, F: float, K: float, t: float, r: float, sigma: float) -> float:
@@ -228,7 +239,7 @@ def calculate_gamma_density(
             ce_iv = _safe_iv(ce_ltp, F, K, r, t_years, "c")
             pe_iv = _safe_iv(pe_ltp, F, K, r, t_years, "p")
 
-            side_ivs = [v for v in (ce_iv, pe_iv) if v is not None]
+            side_ivs = [v for v in (ce_iv, pe_iv) if v]
             strike_iv = sum(side_ivs) / len(side_ivs) if side_ivs else None
             if strike_iv is not None:
                 valid_ivs.append(strike_iv)
@@ -266,8 +277,8 @@ def calculate_gamma_density(
 
         for s in strikes:
             K = s["strike"]
-            ce_sigma = s["ce_iv"] or atm_iv
-            pe_sigma = s["pe_iv"] or atm_iv
+            ce_sigma = atm_iv if s["ce_iv"] is None else s["ce_iv"]
+            pe_sigma = atm_iv if s["pe_iv"] is None else s["pe_iv"]
 
             ce_g_exp = _safe_gamma(black76, "c", F, K, t_years, r, ce_sigma)
             pe_g_exp = _safe_gamma(black76, "p", F, K, t_years, r, pe_sigma)
