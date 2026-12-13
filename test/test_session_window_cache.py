@@ -31,6 +31,7 @@ from utils.thread_safe_cache import LockedTTLCache  # noqa: E402
 IST = ZoneInfo("Asia/Kolkata")
 WEDNESDAY = date(2026, 12, 16)
 THURSDAY = date(2026, 12, 17)
+MUHURAT_SUNDAY = date(2026, 11, 8)
 
 
 class Clock:
@@ -159,6 +160,63 @@ def test_a_failed_read_is_not_kept(statements, monkeypatch):
 
     monkeypatch.setattr(mc, "_session_window_from_db", read)
     assert _close("MCX", WEDNESDAY).strftime("%H:%M") == "23:55"
+
+
+def _fails_once(monkeypatch, reads: str) -> list[str]:
+    """The next statement that reads this fails, as a locked or missing table does."""
+    failed: list[str] = []
+
+    def fail(conn, cursor, statement, parameters, *_):
+        if not failed and reads in f"{statement} {parameters}":
+            failed.append(statement)
+            raise RuntimeError("database is locked")
+
+    event.listen(mc.engine, "before_cursor_execute", fail)
+    return failed
+
+
+def test_a_failed_special_session_read_does_not_close_a_sunday_session(statements, monkeypatch):
+    """The special session reader answers None on a failed read, which on a
+    Sunday is the answer for a closed exchange; the window must not keep it."""
+    failed = _fails_once(monkeypatch, reads="SPECIAL_SESSION")
+
+    assert mc.get_effective_session_window(MUHURAT_SUNDAY, "MCX") is None
+    assert failed
+
+    window = mc.get_effective_session_window(MUHURAT_SUNDAY, "MCX")
+    assert window is not None
+    assert window["is_special"] is True
+    assert datetime.fromtimestamp(window["end_ms"] / 1000, tz=IST).strftime("%H:%M") == "15:30"
+
+
+def test_a_failed_timings_read_does_not_keep_the_default_close(statements, monkeypatch):
+    """The timings reader answers the defaults on a failed read, 23:55 for MCX,
+    where the admin set 23:30; the window must not keep it."""
+    assert mc.update_market_timing("MCX", "09:00", "23:30")
+    failed = _fails_once(monkeypatch, reads="market_timings")
+
+    assert mc.get_effective_session_window(WEDNESDAY, "MCX") is None
+    assert failed
+
+    assert _close("MCX", WEDNESDAY).strftime("%H:%M") == "23:30"
+
+
+def test_with_no_stored_timings_the_window_takes_the_defaults(statements):
+    """An empty timings table is a read that worked, not a failed one."""
+    mc.MarketTiming.query.delete()
+    mc.db_session.commit()
+    mc.clear_market_calendar_cache()
+
+    assert _close("MCX", WEDNESDAY).strftime("%H:%M") == "23:55"
+
+
+def test_the_readers_still_answer_their_other_callers_on_a_failed_read(statements, monkeypatch):
+    _fails_once(monkeypatch, reads="SPECIAL_SESSION")
+    assert mc.get_special_session(MUHURAT_SUNDAY, "MCX") is None
+    assert mc.get_special_session(MUHURAT_SUNDAY, "MCX") is not None
+
+    _fails_once(monkeypatch, reads="market_timings")
+    assert mc._get_timing_offsets() is mc.DEFAULT_MARKET_TIMINGS
 
 
 def test_a_caller_cannot_change_the_cached_window(statements):

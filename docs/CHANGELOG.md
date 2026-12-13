@@ -23,7 +23,11 @@ fix, live in [docs/releases](releases/).
   calendar, read on every option symbol parsed: two or three database queries
   a leg, 81 for a 40-leg MCX chain. The session window is now cached per date
   and exchange for a minute, and an admin's edit of the market timings or
-  holidays clears it at once. A failed read is not cached.
+  holidays clears it at once. A failed read is not cached, including a failed
+  read of a special session or of the timings: those readers answer "no
+  special session" and the default hours to their other callers, which would
+  have kept a Sunday Muhurat closed, or an edited MCX close at 23:55, for the
+  minute.
 
 ### Option Greeks: the last hour before expiry, and what a leg is after its cut-off
 

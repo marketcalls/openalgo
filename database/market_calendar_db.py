@@ -646,16 +646,21 @@ def _get_timing_offsets() -> dict[str, dict[str, int]]:
     This ensures edited timings from admin page are used.
     """
     try:
-        timings = MarketTiming.query.all()
-        if timings:
-            return {
-                t.exchange_code: {"start_offset": t.start_offset, "end_offset": t.end_offset}
-                for t in timings
-            }
+        return _stored_timing_offsets()
     except Exception as e:
         logger.debug(f"Error fetching timing offsets from DB, using defaults: {e}")
+        return DEFAULT_MARKET_TIMINGS
 
-    return DEFAULT_MARKET_TIMINGS
+
+def _stored_timing_offsets() -> dict[str, dict[str, int]]:
+    """The admin page's timing offsets, or the defaults when none are stored. Raises when the database cannot be read."""
+    timings = MarketTiming.query.all()
+    if not timings:
+        return DEFAULT_MARKET_TIMINGS
+    return {
+        t.exchange_code: {"start_offset": t.start_offset, "end_offset": t.end_offset}
+        for t in timings
+    }
 
 
 def get_market_timings_for_date(query_date: date) -> list[dict[str, Any]]:
@@ -797,42 +802,47 @@ def get_special_session(query_date: date, exchange: str) -> Optional[Dict[str, A
     if exch in CRYPTO_EXCHANGES:
         return None  # Crypto has no special-session concept
 
+    try:
+        return _stored_special_session(query_date, exch)
+    except Exception as e:
+        logger.debug(f"get_special_session failed for {query_date} {exch}: {e}")
+        return None
+
+
+def _stored_special_session(query_date: date, exch: str) -> dict[str, Any] | None:
+    """get_special_session for an upper-case exchange other than crypto. Raises when the database cannot be read."""
     cache_key = f"special_{query_date.isoformat()}_{exch}"
     cached = _timings_cache.get(cache_key, MISSING)
     if cached is not MISSING:
         return cached if cached else None
     generation = _timings_cache.generation
 
-    try:
-        holiday = (
-            Holiday.query.filter(Holiday.holiday_date == query_date)
-            .filter(Holiday.holiday_type == "SPECIAL_SESSION")
-            .first()
-        )
-        if not holiday:
-            _timings_cache.fill(cache_key, None, generation)
-            return None
-
-        ex_row = HolidayExchange.query.filter(
-            HolidayExchange.holiday_id == holiday.id,
-            HolidayExchange.exchange_code == exch,
-            HolidayExchange.is_open == True,  # noqa: E712
-        ).first()
-
-        if not ex_row or ex_row.start_time is None or ex_row.end_time is None:
-            _timings_cache.fill(cache_key, None, generation)
-            return None
-
-        result = {
-            "start_ms": int(ex_row.start_time),
-            "end_ms": int(ex_row.end_time),
-            "description": holiday.description,
-        }
-        _timings_cache.fill(cache_key, result, generation)
-        return result
-    except Exception as e:
-        logger.debug(f"get_special_session failed for {query_date} {exch}: {e}")
+    holiday = (
+        Holiday.query.filter(Holiday.holiday_date == query_date)
+        .filter(Holiday.holiday_type == "SPECIAL_SESSION")
+        .first()
+    )
+    if not holiday:
+        _timings_cache.fill(cache_key, None, generation)
         return None
+
+    ex_row = HolidayExchange.query.filter(
+        HolidayExchange.holiday_id == holiday.id,
+        HolidayExchange.exchange_code == exch,
+        HolidayExchange.is_open == True,  # noqa: E712
+    ).first()
+
+    if not ex_row or ex_row.start_time is None or ex_row.end_time is None:
+        _timings_cache.fill(cache_key, None, generation)
+        return None
+
+    result = {
+        "start_ms": int(ex_row.start_time),
+        "end_ms": int(ex_row.end_time),
+        "description": holiday.description,
+    }
+    _timings_cache.fill(cache_key, result, generation)
+    return result
 
 
 def get_holiday_exchange_window(
@@ -950,7 +960,7 @@ def _session_window_from_db(
 ) -> dict[str, Any] | None:
     """Steps 2-6 of get_effective_session_window. Raises when the database cannot be read."""
     # 2. Special session
-    special = get_special_session(query_date, exch)
+    special = _stored_special_session(query_date, exch)
     if special:
         return {
             "start_ms": special["start_ms"],
@@ -985,7 +995,7 @@ def _session_window_from_db(
         return None
 
     # 6. Default timings
-    timings = _get_timing_offsets().get(exch, DEFAULT_MARKET_TIMINGS.get(exch, {}))
+    timings = _stored_timing_offsets().get(exch, DEFAULT_MARKET_TIMINGS.get(exch, {}))
     if not timings:
         return None
     return {
