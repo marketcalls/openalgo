@@ -18,13 +18,23 @@ fix, live in [docs/releases](releases/).
   multi-leg route (and through them GEX, IV Smile and Vol Surface), the IV
   chart and Gamma Density all did this. Now the IV is solved however high it
   is, and the Greeks are priced at it.
-- **A stale price near the cut-off shows how stale it is.** One second before
-  the cut-off, an at-the-money NIFTY call that last traded at 10 is worth 10
-  only at an IV of 586.52 percent, and a 24100 call at 10 only at 2491
-  percent. Both read 500 before. An IV that high on an expiry day means the
-  last price is old.
-- A price no volatility can give (at or above the forward for a call, or the
-  strike for a put) is answered as before.
+- **With under a day to expiry, an IV above 500 percent is not reported.**
+  It prices a move inside hours or seconds that no listed underlying is
+  priced for, so the price behind it is a last trade from earlier. One second
+  before the cut-off, a NIFTY 24000 call that last traded at 140 with the
+  forward at 24100 would read 4,699 percent, delta 0.69 and theta -3.07
+  million a day. The leg now shows no IV and no Greeks: the Greeks API and the
+  multi-leg route answer `implied_volatility` null, every Greek null and a
+  `note` saying why; an option chain leg carries a `greeks_note` and no Greek
+  fields, and the page shows a dash; the IV chart leaves that candle's IV and
+  Greeks empty; Gamma Density prices that strike at the ATM IV. With a day or
+  more left the IV is reported however high it is.
+- **A price no volatility can give has no IV.** A call priced at or above its
+  forward, or a put at or above its strike, answered an HTTP 500 above the
+  bound and an IV of thousands of percent exactly at it. The Greeks API now
+  answers `implied_volatility` null with a `note`, and the option chain gives
+  the leg the theoretical Greeks it gives any leg it cannot solve, as the page
+  already did.
 
 ### Option Greeks: the last hour before expiry, and what a leg is after its cut-off
 

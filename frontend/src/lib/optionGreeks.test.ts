@@ -463,12 +463,48 @@ describe('implied volatility above 500 percent', () => {
     expectClose(sigma ?? Number.NaN, 7.5, 1e-7, 'sigma')
   })
 
-  it('gives a stale price one second before the cut-off its own volatility', () => {
-    const atTheMoney = legGreeks('c', F, 24000, oneSecond, 0, 10)
-    const outOfTheMoney = legGreeks('c', F, 24100, oneSecond, 0, 10)
-    expectClose(atTheMoney?.iv ?? Number.NaN, 586.5189057812988, 1e-7, 'at the money iv')
-    expectClose(outOfTheMoney?.iv ?? Number.NaN, 2491.030045156195, 1e-7, 'out of the money iv')
-    expectClose(outOfTheMoney?.delta ?? Number.NaN, 0.17485561393760266, 1e-7, 'delta')
+  it('solves a stale price one second before the cut-off to its own volatility', () => {
+    expectClose(
+      impliedVolatility(10, 'c', F, 24000, oneSecond, 0) ?? Number.NaN,
+      5.865189057812988,
+      1e-7,
+      'at the money'
+    )
+    expectClose(
+      impliedVolatility(10, 'c', F, 24100, oneSecond, 0) ?? Number.NaN,
+      24.91030045156195,
+      1e-7,
+      'out of the money'
+    )
+  })
+
+  it('gives no Greeks to a leg that needs more than 500 percent with under a day left', () => {
+    expect(legGreeks('c', F, 24000, oneSecond, 0, 10)).toBeNull()
+    expect(legGreeks('c', F, 24100, oneSecond, 0, 10)).toBeNull()
+    expect(legGreeks('c', F, 24000, oneSecond, 0, 300)).toBeNull()
+    expect(legGreeks('c', 24100, 24000, oneSecond, 0, 140)).toBeNull()
+  })
+
+  it('draws the line at a day: 600 percent a minute inside it has no Greeks, a minute outside it does', () => {
+    expect(legGreeks('c', F, 24000, (86400 - 60) / (365 * 86400), 0, 2993.606214322437)).toBeNull()
+    const outside = legGreeks('c', F, 24000, (86400 + 60) / (365 * 86400), 0, 2995.6687874000218)
+    expectClose(outside?.iv ?? Number.NaN, 600, 1e-7, 'iv a minute outside a day')
+  })
+
+  it('draws the line at 500 percent inside the day', () => {
+    const oneHour = 3600 / (365 * 86400)
+    expectClose(
+      legGreeks('c', F, 24000, oneHour, 0, 460.29890233814695)?.iv ?? Number.NaN,
+      450,
+      1e-7,
+      'iv at 450 percent an hour out'
+    )
+    expect(legGreeks('c', F, 24000, oneHour, 0, 562.5607912082596)).toBeNull()
+  })
+
+  it('finds no volatility for a call at its forward or a put at its strike', () => {
+    expect(impliedVolatility(F, 'c', F, 24000, twoDays, 0)).toBeNull()
+    expect(impliedVolatility(21000, 'p', F, 21000, twoDays, 0)).toBeNull()
   })
 })
 

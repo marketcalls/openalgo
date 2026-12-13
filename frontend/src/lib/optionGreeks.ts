@@ -57,6 +57,15 @@ const MIN_VOL = 1e-4
  */
 const MAX_TOTAL_VOL = 50
 
+/**
+ * With under a day to expiry an IV above 500 percent prices a move within hours,
+ * or seconds, that no listed underlying is priced for: the price is a last trade
+ * from earlier. Such a leg gets no Greeks, as on the server
+ * (`iv_too_high_for_time_left`). More than a day out it is reported.
+ */
+const IV_CEILING_INSIDE_A_DAY = 5
+const ONE_DAY_IN_YEARS = 1 / 365
+
 const SQRT_2PI = Math.sqrt(2 * Math.PI)
 
 /**
@@ -242,7 +251,8 @@ export function black76Greeks(
  * delta of +/-1; an out-of-the-money one to 0.
  *
  * @param ratePct - Risk-free rate as an annualized percentage
- * @returns Greeks, or null when the leg has no usable price at all
+ * @returns Greeks, or null when the leg has no usable price at all, or its
+ *   price needs more volatility than the time left can carry
  */
 export function legGreeks(
   flag: OptionFlag,
@@ -270,6 +280,7 @@ export function legGreeks(
 
   const sigma = impliedVolatility(price, flag, F, K, t, r)
   if (sigma === null || !Number.isFinite(sigma) || sigma <= 0) return theoretical()
+  if (t < ONE_DAY_IN_YEARS && sigma > IV_CEILING_INSIDE_A_DAY) return null
 
   const g = black76Greeks(flag, F, K, t, r, sigma)
   if (!Number.isFinite(g.delta) || !Number.isFinite(g.gamma)) return theoretical()

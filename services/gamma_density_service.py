@@ -35,6 +35,7 @@ from services.option_greeks_service import (
     calculate_time_to_expiry,
     get_exchange_expiry_time,
     get_underlying_exchange,
+    iv_too_high_for_time_left,
 )
 from utils.logging import get_logger
 
@@ -93,12 +94,15 @@ def _expiry_datetime(expiry_date: str, exchange: str, underlying: str) -> dateti
 
 
 def _safe_iv(price: float, F: float, K: float, r: float, t: float, flag: str) -> float | None:
-    """Black-76 implied volatility (decimal), or None if it cannot be inverted."""
+    """
+    Black-76 implied volatility (decimal), or None if it cannot be inverted or
+    is more than the time left can carry (the strike then takes the ATM IV).
+    """
     if not price or price <= 0 or F <= 0 or K <= 0 or t <= 0:
         return None
     try:
         iv = black76_implied_volatility(price, F, K, r, t, flag)
-        if iv is None or not math.isfinite(iv) or iv <= 0:
+        if iv is None or not math.isfinite(iv) or iv <= 0 or iv_too_high_for_time_left(iv, t):
             return None
         return iv
     except Exception:

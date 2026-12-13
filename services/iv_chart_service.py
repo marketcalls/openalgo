@@ -410,6 +410,7 @@ def _calculate_iv_series(df_option, df_underlying, strike, expiry_dt, flag, inte
     from services.option_greeks_service import (
         black76_implied_volatility as black_iv,
     )
+    from services.option_greeks_service import iv_too_high_for_time_left
 
     iv_data = []
 
@@ -441,10 +442,12 @@ def _calculate_iv_series(df_option, df_underlying, strike, expiry_dt, flag, inte
                     years_to_expiry,
                     flag,
                 )
-                iv_value = round(iv_decimal * 100.0, 2)
+                reported = not iv_too_high_for_time_left(iv_decimal, years_to_expiry)
+                if reported:
+                    iv_value = round(iv_decimal * 100.0, 2)
 
                 # Calculate Greeks using the computed IV
-                if iv_decimal > 0:
+                if reported and iv_decimal > 0:
                     try:
                         delta_value = round(black_delta(flag, underlying_close, strike, years_to_expiry, interest_rate, iv_decimal), 4)
                         gamma_value = round(black_gamma(flag, underlying_close, strike, years_to_expiry, interest_rate, iv_decimal), 6)

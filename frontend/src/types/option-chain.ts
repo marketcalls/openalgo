@@ -71,7 +71,8 @@ export interface OptionData {
   tick_size: number
   /**
    * Greeks. Undefined when not computable for this leg (no quote, expired
-   * chain), which the UI renders as a dash rather than a zero. Recomputed
+   * chain, or a price that needs more than 500 percent volatility with under a
+   * day to expiry), which the UI renders as a dash rather than a zero. Recomputed
    * client-side on every tick; also returned by the API when with_greeks is set.
    * From the expiry cut-off to the close of that day's session the API sends no
    * implied volatility, a delta of 1 or -1 for an in-the-money leg that is

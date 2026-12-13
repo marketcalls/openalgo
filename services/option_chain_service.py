@@ -332,7 +332,8 @@ def _attach_chain_greeks(
 
     One vectorized Black-76 pass over the whole ladder. Legs whose Greeks are not
     computable are left without the fields rather than filled with zeros, so a
-    caller can tell "no data" from "genuinely zero". From the expiry cut-off to
+    caller can tell "no data" from "genuinely zero". A leg whose price needs more
+    volatility than the time left can carry gets a "greeks_note" instead. From the expiry cut-off to
     the close of that session the legs carry the settled Greeks of
     _attach_settled_greeks(); after it the chain has expired and carries none.
 
@@ -366,6 +367,9 @@ def _attach_chain_greeks(
         for leg_key, greeks in (("ce", ce_g), ("pe", pe_g)):
             leg = row.get(leg_key)
             if leg is None or greeks is None:
+                continue
+            if greeks["iv"] is None:
+                leg["greeks_note"] = greeks["note"]
                 continue
             leg["implied_volatility"] = greeks["iv"]
             leg["delta"] = greeks["delta"]

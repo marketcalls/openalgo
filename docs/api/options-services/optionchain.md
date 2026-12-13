@@ -273,6 +273,7 @@ Present on each leg only when `with_greeks` is set, and omitted for any leg whos
 | gamma | number | Change in delta per 1 point move in the underlying |
 | theta | number | Change in option price per calendar day |
 | vega | number | Change in option price per 1% change in implied volatility |
+| greeks_note | string | In place of the fields above, on a leg whose price needs more than 500 percent volatility with under a day to expiry: a last trade from earlier, whose IV and Greeks would mean nothing |
 
 ## Greeks
 
