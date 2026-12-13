@@ -93,6 +93,37 @@ describe('expiry cut-off without a server timestamp', () => {
     expect(daysToExpiry('29DEC26', new Date('2026-12-29T15:30:00+05:30'))).toBe(0)
     expect(daysToExpiry('29DEC26', new Date('2026-12-29T15:35:00+05:30'))).toBe(0)
   })
+
+  it('is the close of the session on MCX and NCO: 23:55 IST in the US winter, 23:30 in its summer', () => {
+    expect(parseExpiryDate('17DEC26', 'MCX')?.toISOString()).toBe('2026-12-17T18:25:00.000Z')
+    expect(parseExpiryDate('16JUN26', 'MCX')?.toISOString()).toBe('2026-06-16T18:00:00.000Z')
+    expect(parseExpiryDate('16JUN26', 'NCO')?.toISOString()).toBe('2026-06-16T18:00:00.000Z')
+    expect(parseExpiryDate('16JUN26', 'NFO')?.toISOString()).toBe('2026-06-16T10:00:00.000Z')
+  })
+
+  it('changes the MCX close on the US switch days: the second Sunday of March, the first of November', () => {
+    expect(parseExpiryDate('07MAR26', 'MCX')?.toISOString()).toBe('2026-03-07T18:25:00.000Z')
+    expect(parseExpiryDate('09MAR26', 'MCX')?.toISOString()).toBe('2026-03-09T18:00:00.000Z')
+    expect(parseExpiryDate('30OCT26', 'MCX')?.toISOString()).toBe('2026-10-30T18:00:00.000Z')
+    expect(parseExpiryDate('02NOV26', 'MCX')?.toISOString()).toBe('2026-11-02T18:25:00.000Z')
+  })
+
+  it('leaves an MCX option its evening on expiry day, where 15:30 left it none', () => {
+    const afternoon = new Date('2026-12-17T16:00:00+05:30')
+
+    expect(daysToExpiry('17DEC26', afternoon, 'MCX')).toBeCloseTo((7 * 60 + 55) / 1440, 12)
+    expect(daysToExpiry('17DEC26', new Date('2026-12-17T23:55:00+05:30'), 'MCX')).toBe(0)
+    expect(daysToExpiry('17DEC26', afternoon)).toBe(0)
+  })
+
+  it('values a commodity leg with no server timestamp to its exchange close', () => {
+    const leg = valuationOptionLeg({ expiry: '17DEC26', exchange: 'MCX', expiryTs: null })
+
+    expect(nearestLegDays([leg], new Date('2026-12-17T16:00:00+05:30'))).toBeCloseTo(
+      (7 * 60 + 55) / 1440,
+      12
+    )
+  })
 })
 
 describe('per-leg market valuation', () => {

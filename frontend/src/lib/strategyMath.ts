@@ -216,7 +216,7 @@ function remainingDays(leg: StrategyLeg, daysElapsed: number, now: ValuationTime
   if (isFiniteNumber(leg.expiryTs) && leg.expiryTs > 0) {
     return Math.max(0, leg.expiryTs * 1000 - valuationMs) / DAY_MS
   }
-  return Math.max(daysToExpiry(leg.expiry, currentNow) - daysElapsed, 0)
+  return Math.max(daysToExpiry(leg.expiry, currentNow, leg.exchange) - daysElapsed, 0)
 }
 
 function remainingYears(leg: StrategyLeg, daysElapsed: number, now: ValuationTime): number {
@@ -1002,8 +1002,25 @@ export function probabilityOfProfit(
   return Number.isFinite(clampedProbability) ? clampedProbability : null
 }
 
-/** Days to expiry (approximate, at 15:30 IST expiry close). */
-export function parseExpiryDate(expiry: string): Date | null {
+/**
+ * Exchanges whose options trade to the close of the expiry day's session, the
+ * close of the commodity future they are written on: 23:30 IST while the US is
+ * on daylight saving time and 23:55 IST otherwise.
+ */
+const SESSION_CLOSE_EXCHANGES = new Set(['MCX', 'NCO'])
+
+/** US daylight saving time: from the second Sunday of March to the first Sunday of November. */
+export function isUsDaylightSaving(year: number, month: number, day: number): boolean {
+  const nthSunday = (monthIndex: number, nth: number) => {
+    const first = new Date(Date.UTC(year, monthIndex, 1)).getUTCDay()
+    return 1 + ((7 - first) % 7) + 7 * (nth - 1)
+  }
+  const at = Date.UTC(year, month, day)
+  return at >= Date.UTC(year, 2, nthSunday(2, 2)) && at < Date.UTC(year, 10, nthSunday(10, 1))
+}
+
+/** The expiry instant of a DDMMMYY code, at the cut-off of the leg's exchange. */
+export function parseExpiryDate(expiry: string, exchange?: string): Date | null {
   // Format: DDMMMYY e.g. 28APR26
   const m = /^(\d{1,2})([A-Z]{3})(\d{2})$/.exec(expiry)
   if (!m) return null
@@ -1031,11 +1048,16 @@ export function parseExpiryDate(expiry: string): Date | null {
   // the VWAP of the last 30 minutes of continuous cash trading, which ends at
   // 15:30. A stock option trades on to 15:45 on its expiry day (para 4.2.5)
   // with its exercise already decided.
-  return new Date(Date.UTC(year, months[monthName], day, 10, 0, 0))
+  const month = months[monthName]
+  if (SESSION_CLOSE_EXCHANGES.has((exchange ?? '').toUpperCase())) {
+    const closeUtcMinutes = isUsDaylightSaving(year, month, day) ? 18 * 60 : 18 * 60 + 25
+    return new Date(Date.UTC(year, month, day, 0, closeUtcMinutes, 0))
+  }
+  return new Date(Date.UTC(year, month, day, 10, 0, 0))
 }
 
-export function daysToExpiry(expiry: string, now: Date = new Date()): number {
-  const d = parseExpiryDate(expiry)
+export function daysToExpiry(expiry: string, now: Date = new Date(), exchange?: string): number {
+  const d = parseExpiryDate(expiry, exchange)
   if (!d) return 0
   const ms = d.getTime() - now.getTime()
   return Math.max(0, ms / (1000 * 60 * 60 * 24))
@@ -1046,7 +1068,7 @@ function legExpiryIdentity(leg: StrategyLeg): string {
     const authoritative = new Date(leg.expiryTs * 1000)
     if (Number.isFinite(authoritative.getTime())) return authoritative.toISOString().slice(0, 10)
   }
-  const parsed = parseExpiryDate(leg.expiry)
+  const parsed = parseExpiryDate(leg.expiry, leg.exchange)
   if (parsed) return parsed.toISOString().slice(0, 10)
   return leg.expiry
     .trim()

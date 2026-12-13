@@ -1017,8 +1017,8 @@ export default function StrategyBuilder() {
       return Math.max(0, activeChain.expiry_ts * 1000 - marketClock) / 86_400_000
     }
     const expiryCode = normalizeExpiryCode(selectedExpiry)
-    return daysToExpiry(expiryCode, new Date(marketClock))
-  }, [selectedExpiry, activeChain?.expiry_ts, marketClock])
+    return daysToExpiry(expiryCode, new Date(marketClock), optionExchangeFor(selectedExchange))
+  }, [selectedExpiry, activeChain?.expiry_ts, marketClock, selectedExchange])
 
   // For the payoff curve: "At Expiry" uses the NEAREST leg's days-to-expiry
   // so calendar / diagonal spreads render correctly (the far leg retains
