@@ -26,6 +26,10 @@ fix, live in [docs/releases](releases/).
   in the calendar (NCO settled at 15:30 before).
 - **Greeks on an MCX expiry day** use the 23:30 cut-off in summer without
   setting it by hand under Admin, Market Timings.
+- **OpenScript.** An instrument's session stays the year-round 09:00 to 23:55,
+  which holds the bars of both seasons, with the summer window sent beside it.
+  A chart backtest whose bars all fall in summer reads 09:00 to 23:30, so its
+  last bar of the day is the one before 23:30.
 - **Strategies.** A new strategy on the MCX tab exits at 23:15 by default (it
   was 23:25, after a broker's summer square-off at 23:20). The python-strategy
   kit (1.0.2) treats an MCX daily bar as forming until 23:30 or 23:55 by the

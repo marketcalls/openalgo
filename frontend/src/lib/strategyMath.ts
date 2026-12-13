@@ -7,6 +7,7 @@
  */
 
 import { black76Price } from './optionGreeks'
+import { isUsDaylightSaving } from './seasons'
 
 export type OptionType = 'CE' | 'PE'
 export type Side = 'BUY' | 'SELL'
@@ -1008,16 +1009,6 @@ export function probabilityOfProfit(
  * on daylight saving time and 23:55 IST otherwise.
  */
 const SESSION_CLOSE_EXCHANGES = new Set(['MCX', 'NCO'])
-
-/** US daylight saving time: from the second Sunday of March to the first Sunday of November. */
-export function isUsDaylightSaving(year: number, month: number, day: number): boolean {
-  const nthSunday = (monthIndex: number, nth: number) => {
-    const first = new Date(Date.UTC(year, monthIndex, 1)).getUTCDay()
-    return 1 + ((7 - first) % 7) + 7 * (nth - 1)
-  }
-  const at = Date.UTC(year, month, day)
-  return at >= Date.UTC(year, 2, nthSunday(2, 2)) && at < Date.UTC(year, 10, nthSunday(10, 1))
-}
 
 /** The expiry instant of a DDMMMYY code, at the cut-off of the leg's exchange. */
 export function parseExpiryDate(expiry: string, exchange?: string): Date | null {

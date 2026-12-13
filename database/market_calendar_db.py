@@ -755,8 +755,12 @@ def _season_end(exchange: str, on_date: date, start_ms: int, end_ms: int, midnig
     close = _season_close(exchange, on_date)
     if close is None:
         return end_ms
-    cap = midnight_ms + close
-    return cap if start_ms < cap < end_ms else end_ms
+    return _earlier_close(midnight_ms + close, start_ms, end_ms)
+
+
+def _earlier_close(close_ms: int, start_ms: int, end_ms: int) -> int:
+    """close_ms where it falls inside the window, else the window's own end."""
+    return close_ms if start_ms < close_ms < end_ms else end_ms
 
 
 def _regular_window(
@@ -1852,6 +1856,25 @@ def get_market_timing_on(exchange: str, on_date: date) -> dict[str, Any] | None:
     )
     if end_offset == timing["end_offset"]:
         return timing
+    return {**timing, "end_time": _clock_text(end_offset), "end_offset": end_offset}
+
+
+def get_season_timing(exchange: str) -> dict[str, Any] | None:
+    """The exchange's regular timing while the US is on daylight saving time.
+
+    Returns:
+        The timing with the season's close, or None when the season leaves the
+        exchange's close as it is: no summer close stored for it, or a regular
+        close already at or before the summer one.
+    """
+    exch = exchange.upper()
+    timing = get_market_timing(exch) or _default_timing(exch)
+    close = _season_closes().get(exch)
+    if timing is None or close is None:
+        return None
+    end_offset = _earlier_close(close, timing["start_offset"], timing["end_offset"])
+    if end_offset == timing["end_offset"]:
+        return None
     return {**timing, "end_time": _clock_text(end_offset), "end_offset": end_offset}
 
 

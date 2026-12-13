@@ -352,15 +352,60 @@ def test_the_greeks_cut_off_on_a_summer_day_without_a_session_is_2330(calendar):
     )
 
 
-def test_an_openscript_instrument_states_the_close_in_force_that_day(calendar, monkeypatch):
+@pytest.fixture
+def no_contract(monkeypatch):
     monkeypatch.setattr(instrument_service, "_contract", lambda *_args: (None, False))
 
+
+SUMMER_WINDOW = {"start": "09:00", "end": "23:30", "days": [1, 2, 3, 4, 5]}
+YEAR_ROUND_WINDOW = {"start": "09:00", "end": "23:55", "days": [1, 2, 3, 4, 5]}
+
+
+@pytest.mark.parametrize("on_date", [SUMMER_TUESDAY, WINTER_FRIDAY])
+def test_an_openscript_instrument_states_a_window_that_holds_the_bars_of_both_seasons(
+    calendar, no_contract, on_date
+):
+    """History crosses seasons and the engine holds one window for a run, so a
+    summer request date must not put a winter evening's 23:30 to 23:55 bars
+    outside the session."""
+    facts = instrument_service.get_instrument_facts("CRUDEOIL", "MCX", on_date)
+
+    assert facts["instrument"]["session"] == YEAR_ROUND_WINDOW
+
+
+@pytest.mark.parametrize(("on_date", "in_force"), [(SUMMER_TUESDAY, True), (WINTER_FRIDAY, False)])
+@pytest.mark.parametrize("exchange", ["MCX", "NCO"])
+def test_an_openscript_instrument_states_the_summer_window_beside_it(
+    calendar, no_contract, on_date, in_force, exchange
+):
+    facts = instrument_service.get_instrument_facts("CRUDEOIL", exchange, on_date)
+
+    assert facts["seasons"] == [
+        {"season": mc.US_DAYLIGHT_SAVING, "session": SUMMER_WINDOW, "inForce": in_force}
+    ]
+
+
+def test_an_openscript_instrument_states_today_at_the_close_in_force_that_day(
+    calendar, no_contract
+):
     summer = instrument_service.get_instrument_facts("CRUDEOIL", "MCX", SUMMER_TUESDAY)
     winter = instrument_service.get_instrument_facts("CRUDEOIL", "MCX", WINTER_FRIDAY)
 
-    assert summer["instrument"]["session"]["end"] == "23:30"
     assert summer["today"]["session"]["end"] == "23:30"
-    assert winter["instrument"]["session"]["end"] == "23:55"
+    assert winter["today"]["session"]["end"] == "23:55"
+
+
+def test_an_exchange_whose_close_does_not_move_states_no_season(calendar, no_contract):
+    assert instrument_service.get_instrument_facts("BHEL", "NSE", SUMMER_TUESDAY)["seasons"] == []
+
+
+def test_a_close_set_by_hand_to_2330_states_no_season_since_none_moves_it(calendar, no_contract):
+    assert mc.update_market_timing("MCX", "09:00", "23:30")
+
+    facts = instrument_service.get_instrument_facts("CRUDEOIL", "MCX", WINTER_FRIDAY)
+
+    assert facts["instrument"]["session"] == SUMMER_WINDOW
+    assert facts["seasons"] == []
 
 
 @pytest.fixture

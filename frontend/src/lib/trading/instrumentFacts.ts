@@ -34,6 +34,12 @@
  * outside it. The record carries the regular window, which is what history is
  * read against; `cachedToday` carries the calendar's window for today, for a
  * caller running live that has reason to prefer it.
+ *
+ * **A season's window beside the regular one.** MCX and NCO close at 23:30
+ * while the US is on daylight saving time and at 23:55 otherwise. The record's
+ * window is the year-round one, which holds the bars of both seasons;
+ * `cachedSeasons` carries each season's own window, for a caller whose bars all
+ * fall in one season.
  */
 
 import type { Instrument } from 'openalgo-script'
@@ -53,6 +59,13 @@ export interface TodayWindow {
   readonly isSpecial: boolean
   /** That day's window, stated for that one weekday. Absent when the exchange is shut. */
   readonly session?: SessionHours
+}
+
+/** A season that moves the regular close, and the window it holds. */
+export interface SeasonWindow {
+  /** The calendar's name for the dates it holds on: `us_dst`, US daylight saving time. */
+  readonly season: string
+  readonly session: SessionHours
 }
 
 /** Told which instrument's facts have just arrived. */
@@ -83,7 +96,10 @@ const CLOCK = /^(?:[01]\d|2[0-3]):[0-5]\d$|^24:00$/
 interface Entry {
   readonly facts: InstrumentFacts
   readonly today: TodayWindow | undefined
+  readonly seasons: readonly SeasonWindow[]
 }
+
+const NO_SEASONS: readonly SeasonWindow[] = Object.freeze([])
 
 interface Identity {
   readonly key: string
@@ -148,6 +164,17 @@ function parseToday(value: unknown): TodayWindow | undefined {
   })
 }
 
+function parseSeasons(value: unknown): readonly SeasonWindow[] {
+  if (!Array.isArray(value)) return NO_SEASONS
+  const seasons: SeasonWindow[] = []
+  for (const one of value) {
+    if (!isRecord(one) || typeof one.season !== 'string' || !one.season) continue
+    const session = parseSession(one.session)
+    if (session) seasons.push(Object.freeze({ season: one.season, session }))
+  }
+  return seasons.length > 0 ? Object.freeze(seasons) : NO_SEASONS
+}
+
 /** The route's answer as an entry, or nothing when it is not one. */
 function parseEntry(body: unknown): Entry | undefined {
   if (!isRecord(body) || body.status !== 'success' || !isRecord(body.instrument)) return undefined
@@ -172,7 +199,11 @@ function parseEntry(body: unknown): Entry | undefined {
   const session = parseSession(raw.session)
   if (session && facts.timezone) facts.session = session
 
-  return { facts: Object.freeze(facts), today: parseToday(body.today) }
+  return {
+    facts: Object.freeze(facts),
+    today: parseToday(body.today),
+    seasons: facts.session ? parseSeasons(body.seasons) : NO_SEASONS,
+  }
 }
 
 /** Today's date in a zone, `YYYY-MM-DD`, or nothing for a zone this browser cannot read. */
@@ -320,6 +351,17 @@ export function cachedToday(symbol: string, exchange: string): TodayWindow | und
     return undefined
   }
   return entry.today
+}
+
+/**
+ * The seasons that move this instrument's regular close, from the facts already here.
+ *
+ * Empty before they arrive, and for an instrument whose close no season moves.
+ * Asks for nothing: a caller reads them after `factsFor` has answered.
+ */
+export function cachedSeasons(symbol: string, exchange: string): readonly SeasonWindow[] {
+  const id = identify(symbol, exchange)
+  return (id && entries.get(id.key)?.seasons) || NO_SEASONS
 }
 
 /** Hears about every instrument whose facts arrive. Returns the unsubscribe. */

@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   cachedFacts,
+  cachedSeasons,
   cachedToday,
   clearInstrumentFacts,
   factsFor,
@@ -271,6 +272,47 @@ describe("today's window", () => {
     await factsFor('US30', 'GLOBAL_INDEX')
 
     expect(cachedToday('US30', 'GLOBAL_INDEX')).toBeUndefined()
+  })
+})
+
+describe('a season that moves the close', () => {
+  const YEAR_ROUND = { start: '09:00', end: '23:55', days: [1, 2, 3, 4, 5] }
+  const SUMMER = { start: '09:00', end: '23:30', days: [1, 2, 3, 4, 5] }
+
+  it('is carried beside the record, which keeps the year-round window', async () => {
+    const body = answer({ exchange: 'MCX', session: YEAR_ROUND })
+    ;(body as Record<string, unknown>).seasons = [
+      { season: 'us_dst', session: SUMMER, inForce: true },
+    ]
+    respondWith(body)
+
+    const facts = await factsFor('CRUDEOIL', 'MCX')
+
+    expect(facts?.session).toEqual(YEAR_ROUND)
+    expect(cachedSeasons('CRUDEOIL', 'MCX')).toEqual([{ season: 'us_dst', session: SUMMER }])
+  })
+
+  it('drops a season with no name or a window the engine would refuse', async () => {
+    const body = answer({ exchange: 'MCX', session: YEAR_ROUND })
+    ;(body as Record<string, unknown>).seasons = [
+      { season: '', session: SUMMER },
+      { season: 'us_dst', session: { start: '9:00', end: '23:30' } },
+      { season: 'us_dst', session: SUMMER },
+    ]
+    respondWith(body)
+
+    await factsFor('CRUDEOIL', 'MCX')
+
+    expect(cachedSeasons('CRUDEOIL', 'MCX')).toEqual([{ season: 'us_dst', session: SUMMER }])
+  })
+
+  it('is empty for an instrument whose close does not move, and before the facts arrive', async () => {
+    respondWith(answer())
+    expect(cachedSeasons('BHEL', 'NSE')).toEqual([])
+
+    await factsFor('BHEL', 'NSE')
+
+    expect(cachedSeasons('BHEL', 'NSE')).toEqual([])
   })
 })
 

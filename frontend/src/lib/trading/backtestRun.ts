@@ -51,7 +51,14 @@ import type {
   RunStop,
   ServedBars,
 } from './backtestWorkerProtocol'
-import { factsFor, type InstrumentFacts } from './instrumentFacts'
+import { seasonHolds } from '@/lib/seasons'
+import {
+  cachedSeasons,
+  factsFor,
+  type InstrumentFacts,
+  type SeasonWindow,
+  type SessionHours,
+} from './instrumentFacts'
 import { compileSource, type EditorDiagnostic } from './openscriptFiles'
 import { finerThanChart, languageInterval } from './openscriptIntervals'
 
@@ -285,7 +292,8 @@ export function engineInterval(interval: string): string | undefined {
  *
  * **The regular session, never today's.** A backtest is history, and the
  * engine holds one window for the whole run, so a special day's window would
- * put every other day of the range outside the session.
+ * put every other day of the range outside the session. A season's window is
+ * stated instead only where every bar falls in that season (`sessionForBars`).
  *
  * **A session never goes without its zone.** A session is wall clock, and the
  * engine refuses one with no zone to read it in at load (OS6012), which would
@@ -293,11 +301,14 @@ export function engineInterval(interval: string): string | undefined {
  */
 export function runInstrumentFrom(
   interval: string,
-  facts: InstrumentFacts | undefined
+  facts: InstrumentFacts | undefined,
+  seasons: readonly SeasonWindow[] = [],
+  bars: readonly EngineBar[] = []
 ): RunInstrument {
   const code = engineInterval(interval)
   const zone = facts?.timezone
-  const session = zone ? facts?.session : undefined
+  const regular = zone ? facts?.session : undefined
+  const session = zone && regular ? sessionForBars(regular, seasons, bars, zone) : undefined
   return {
     ...(code === undefined ? {} : { interval: code }),
     ...(zone ? { timezone: zone } : {}),
@@ -316,6 +327,67 @@ export function runInstrumentFrom(
     ...(facts?.hasVolume === undefined ? {} : { hasVolume: facts.hasVolume }),
     ...(facts?.hasOpenInterest === undefined ? {} : { hasOpenInterest: facts.hasOpenInterest }),
   }
+}
+
+/**
+ * The window a run's bars are read against.
+ *
+ * A season can move the close: MCX and NCO close at 23:30 while the US is on
+ * daylight saving time and at 23:55 otherwise. A run whose every bar falls in
+ * one such season reads that season's window, so each day's last bar is the
+ * one before its close. Any other run reads the regular window, the year-round
+ * one, which holds the bars of every season: read against the summer window, a
+ * winter evening's bars after 23:30 would fall outside the session.
+ */
+export function sessionForBars(
+  regular: SessionHours,
+  seasons: readonly SeasonWindow[],
+  bars: readonly EngineBar[],
+  zone: string
+): SessionHours {
+  if (seasons.length === 0) return regular
+  const dates = barDates(bars, zone)
+  if (dates === undefined || dates.length === 0) return regular
+  const held = seasons.find((one) =>
+    dates.every(([year, month, day]) => seasonHolds(one.season, year, month, day) === true)
+  )
+  return held?.session ?? regular
+}
+
+const QUARTER_HOUR_MS = 15 * 60_000
+
+/** The calendar dates bars open on in a zone, or nothing for a zone this browser cannot read. */
+function barDates(
+  bars: readonly EngineBar[],
+  zone: string
+): Array<readonly [number, number, number]> | undefined {
+  let format: Intl.DateTimeFormat
+  try {
+    format = new Intl.DateTimeFormat('en-US', {
+      timeZone: zone,
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+    })
+  } catch {
+    return undefined
+  }
+  const dates = new Map<string, readonly [number, number, number]>()
+  let lastQuarter = Number.NaN
+  for (const bar of bars) {
+    if (bar.time === null) continue
+    // Every zone's offset from UTC since 1972 is a whole number of quarter
+    // hours, so one quarter hour of UTC falls on a single date in any zone.
+    const quarter = Math.floor(bar.time / QUARTER_HOUR_MS)
+    if (quarter === lastQuarter) continue
+    lastQuarter = quarter
+    const part: Record<string, number> = {}
+    for (const one of format.formatToParts(new Date(quarter * QUARTER_HOUR_MS))) {
+      part[one.type] = Number(one.value)
+    }
+    dates.set(`${part.year}-${part.month}-${part.day}`, [part.year, part.month - 1, part.day])
+  }
+  return [...dates.values()]
 }
 
 /**
@@ -404,7 +476,12 @@ export async function runBacktest(request: BacktestRequest): Promise<BacktestOut
   const contract = facts
     ? contractFromFacts(request.symbol, request.exchange, facts)
     : await contractFor(request.symbol, request.exchange, request.apiKey, request.signal)
-  const instrument = runInstrumentFrom(request.interval, facts)
+  const instrument = runInstrumentFrom(
+    request.interval,
+    facts,
+    cachedSeasons(request.symbol, request.exchange),
+    bars
+  )
 
   let program: unknown
   try {

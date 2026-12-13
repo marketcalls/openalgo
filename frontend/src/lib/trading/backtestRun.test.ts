@@ -31,8 +31,10 @@ vi.mock('openalgo-script', () => ({
 // The instrument facts route. Undefined is the route not answering, which is
 // what every test above the facts section runs under.
 const factsFor = vi.fn()
+const cachedSeasons = vi.fn((..._args: unknown[]): unknown[] => [])
 vi.mock('./instrumentFacts', () => ({
   factsFor: (...args: unknown[]) => factsFor(...args),
+  cachedSeasons: (...args: unknown[]) => cachedSeasons(...args),
 }))
 
 const {
@@ -361,6 +363,72 @@ describe('what the engine is told beside the contract', () => {
 
     expect(told.session).not.toBe(facts.session)
     expect(Object.isFrozen(told.session)).toBe(false)
+  })
+})
+
+describe('a season that moves the close', () => {
+  const YEAR_ROUND = Object.freeze({ start: '09:00', end: '23:55', days: [1, 2, 3, 4, 5] })
+  const SUMMER = {
+    season: 'us_dst',
+    session: { start: '09:00', end: '23:30', days: [1, 2, 3, 4, 5] },
+  }
+  const mcx = () => someFacts({ exchange: 'MCX', session: YEAR_ROUND })
+  /** A bar opening at a wall clock time in Mumbai. */
+  const barAt = (isoDate: string, clock: string) => ({
+    time: Date.parse(`${isoDate}T${clock}:00+05:30`),
+    open: 100,
+    high: 101,
+    low: 99,
+    close: 100,
+  })
+  // US daylight saving time starts on Sunday 14 March 2027.
+  const winterFriday = [barAt('2027-03-12', '09:00'), barAt('2027-03-12', '23:45')]
+  const summerTuesday = [barAt('2027-03-16', '09:00'), barAt('2027-03-16', '23:25')]
+
+  it('reads a run whose every bar is in US daylight saving time against the summer window', () => {
+    // Catches a summer run read against 23:55: its 23:25 bar would never be
+    // the last bar of the session, so a script closing out at the session's
+    // end would hold the position past the exchange's close.
+    const told = runInstrumentFrom('5m', mcx(), [SUMMER], summerTuesday)
+
+    expect(told.session).toEqual(SUMMER.session)
+  })
+
+  it('reads a run across both seasons against the year-round window, which holds every bar', () => {
+    // THE CODEX FINDING. Read against 23:30, the winter Friday's 23:45 bar
+    // would fall outside the session.
+    const told = runInstrumentFrom('5m', mcx(), [SUMMER], [...winterFriday, ...summerTuesday])
+
+    expect(told.session).toEqual(YEAR_ROUND)
+  })
+
+  it('reads a winter run against the year-round window', () => {
+    expect(runInstrumentFrom('5m', mcx(), [SUMMER], winterFriday).session).toEqual(YEAR_ROUND)
+  })
+
+  it('keeps the year-round window for a season it has no rule for', () => {
+    const told = runInstrumentFrom('5m', mcx(), [{ ...SUMMER, season: 'eu_dst' }], summerTuesday)
+
+    expect(told.session).toEqual(YEAR_ROUND)
+  })
+
+  it('reads the seasons of the instrument the run is on', async () => {
+    compiles()
+    const summerRows = summerTuesday.map((bar) => ({
+      ...bar,
+      timestamp: bar.time / 1000,
+      volume: 5,
+    }))
+    answering(summerRows)
+    ran()
+    factsFor.mockResolvedValue(mcx())
+    cachedSeasons.mockReturnValueOnce([SUMMER])
+
+    await runBacktest(aRequest({ symbol: 'CRUDEOIL', exchange: 'MCX', interval: '5m' }))
+
+    expect(cachedSeasons).toHaveBeenCalledWith('CRUDEOIL', 'MCX')
+    const options = backtest.mock.calls[0][3] as { instrument?: Record<string, unknown> }
+    expect(options.instrument?.session).toEqual(SUMMER.session)
   })
 })
 

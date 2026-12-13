@@ -30,6 +30,14 @@ read against, and today's effective window, an index contract's expiry day
 included, travels beside it under its own key.
 A caller running live today may prefer that one; a caller drawing history
 should not, because every other day on the chart would fall outside it.
+
+**A season that moves the close is stated beside the regular window too.** MCX
+and NCO close at 23:30 while the US is on daylight saving time and at 23:55
+otherwise, and history crosses seasons, so the record's window stays the
+year-round one, which holds every bar of either season, and ``seasons`` names
+each season with its own window and whether it holds on the date asked for. A
+reader whose bars all fall in one season reads that season's window; a run
+started live reads the one in force on its first day.
 """
 
 import copy
@@ -40,7 +48,13 @@ from typing import Any
 
 from cachetools import TTLCache
 
-from database.market_calendar_db import IST, get_market_timing_on
+from database.market_calendar_db import (
+    IST,
+    US_DAYLIGHT_SAVING,
+    get_market_timing,
+    get_season_timing,
+    us_daylight_saving,
+)
 from services.contract_session import ContractTerms, terms_session_window
 from services.strategy_module.symbol_resolver import CASH_EXCHANGE_FOR
 from services.symbol_service import get_symbol_info
@@ -132,23 +146,40 @@ def _midnight_ms(on_date: date) -> int:
     return int(IST.localize(datetime.combine(on_date, datetime.min.time())).timestamp() * 1000)
 
 
-def _regular_session(calendar_exchange: str, on_date: date) -> dict[str, Any] | None:
-    """The exchange's regular window from the calendar's timing table, as it stands on a date.
-
-    None when the calendar holds no timing for the exchange. That is stated as
-    no session rather than a borrowed one: host-interface.md 4.3 reads a missing
-    session as an instrument whose schedule the host does not hold, which is
-    true, and a wrong one would move every session fact on the chart.
-    """
-    timing = get_market_timing_on(calendar_exchange, on_date)
-    if not timing:
-        return None
+def _window(calendar_exchange: str, timing: dict[str, Any]) -> dict[str, Any]:
+    """A calendar timing as the record's session, with the calendar's weekday rule."""
     days = _EVERY_DAY if calendar_exchange in CRYPTO_EXCHANGES else _TRADING_WEEKDAYS
     return {
         "start": _clock(int(timing["start_offset"]), closing=False),
         "end": _clock(int(timing["end_offset"]), closing=True),
         "days": list(days),
     }
+
+
+def _regular_session(calendar_exchange: str) -> dict[str, Any] | None:
+    """The exchange's year-round window from the calendar's timing table.
+
+    None when the calendar holds no timing for the exchange. That is stated as
+    no session rather than a borrowed one: host-interface.md 4.3 reads a missing
+    session as an instrument whose schedule the host does not hold, which is
+    true, and a wrong one would move every session fact on the chart.
+    """
+    timing = get_market_timing(calendar_exchange)
+    return _window(calendar_exchange, timing) if timing else None
+
+
+def _seasons(calendar_exchange: str, on_date: date) -> list[dict[str, Any]]:
+    """Each season that moves the exchange's close: its name, its window, and whether it holds on a date."""
+    summer = get_season_timing(calendar_exchange)
+    if summer is None:
+        return []
+    return [
+        {
+            "season": US_DAYLIGHT_SAVING,
+            "session": _window(calendar_exchange, summer),
+            "inForce": us_daylight_saving(on_date),
+        }
+    ]
 
 
 def _today(calendar_exchange: str, terms: ContractTerms | None, on_date: date) -> dict[str, Any]:
@@ -271,11 +302,13 @@ def get_instrument_facts(symbol: str, exchange: str, on_date: date | None = None
             calendar's own zone.
 
     Returns:
-        ``{"symbol", "contractFound", "instrument", "today"}``. ``instrument``
-        uses the engine's field names and leaves out every fact the platform
-        does not hold, which the engine reads as absent. ``today`` is None when
-        the calendar does not know the exchange, since there is then no window
-        to state and "closed" would be a guess.
+        ``{"symbol", "contractFound", "instrument", "today", "seasons"}``.
+        ``instrument`` uses the engine's field names and leaves out every fact
+        the platform does not hold, which the engine reads as absent. ``today``
+        is None when the calendar does not know the exchange, since there is
+        then no window to state and "closed" would be a guess. ``seasons`` is
+        one ``{"season", "session", "inForce"}`` per season that moves the
+        regular close (``us_dst`` for MCX and NCO), empty for the rest.
     """
     symbol = (symbol or "").strip()
     exchange = (exchange or "").strip().upper()
@@ -315,7 +348,7 @@ def get_instrument_facts(symbol: str, exchange: str, on_date: date | None = None
     instrument["hasOpenInterest"] = _has_open_interest(exchange, code, kind)
 
     calendar_exchange = _calendar_exchange(exchange)
-    session = _regular_session(calendar_exchange, on_date)
+    session = _regular_session(calendar_exchange)
     if session is not None:
         instrument["session"] = session
 
@@ -324,6 +357,7 @@ def get_instrument_facts(symbol: str, exchange: str, on_date: date | None = None
         "contractFound": row is not None,
         "instrument": instrument,
         "today": _today(calendar_exchange, terms, on_date) if session is not None else None,
+        "seasons": _seasons(calendar_exchange, on_date) if session is not None else [],
     }
 
     if trusted:
