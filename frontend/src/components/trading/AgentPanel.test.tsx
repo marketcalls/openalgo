@@ -801,7 +801,9 @@ describe('AgentPanel draws and edits the built-in bot', () => {
     const picker = await screen.findByRole('button', { name: /gpt-5\.1/ })
     await user.type(box(), 'read this chart{Enter}')
     await waitFor(() => expect(streams).toHaveLength(1))
-    expect(streams[0].body.model_id).toBe(2)
+    // The server runs it on the bot's model as it stands then, so a model this
+    // page read earlier never becomes the chat's own.
+    expect(streams[0].body).not.toHaveProperty('model_id')
 
     await user.click(picker)
     expect(screen.getByRole('menuitemradio', { name: /Use Ava's model/ })).toBeChecked()
@@ -826,7 +828,7 @@ describe('AgentPanel draws and edits the built-in bot', () => {
     await screen.findByRole('button', { name: /Claude Code/ })
     await userEvent.type(box(), 'read this chart{Enter}')
     await waitFor(() => expect(streams).toHaveLength(1))
-    expect(streams[0].body.model_id).toBe(5)
+    expect(streams[0].body).not.toHaveProperty('model_id')
     expect(streams[0].body.surface).toBe('chart')
   })
 })

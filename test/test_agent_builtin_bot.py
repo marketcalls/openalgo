@@ -22,7 +22,7 @@ from sqlalchemy.exc import OperationalError
 
 import blueprints.agent as agent_routes
 from database import agent_db
-from services.agent import automation_switches, bot_file, bots, memory
+from services.agent import automation_switches, bot_file, bots, learned_skills, memory
 from services.agent.engines import bridge_host
 from services.agent.engines import chat as engine_chat
 from services.agent.engines.chat import TurnTools
@@ -44,6 +44,9 @@ new_bot = bot_tests.new_bot
 model_row = bot_tests.model_row
 
 GREEN_HEXAGON = {"color": "green", "face_color": None, "shape": "hexagon"}
+#: Every API model kind; an engine is the other kind a model row can be.
+API_KINDS = tuple(kind for kind in agent_db.PROVIDER_KINDS if kind != agent_db.ENGINE_PROVIDER_KIND)
+BASE_URL = "http://127.0.0.1:11434/v1"
 NARROW = {
     "toolkits": ["market"],
     "connectors": ["alpha"],
@@ -361,12 +364,43 @@ class TestEditing:
         assert {field: exported[field] for field in values} == values
         assert bot_file.file_name("Desk") in response.headers["Content-Disposition"]
 
-    def test_its_memory_and_journal_are_read_by_the_same_ref(self, routes: Any) -> None:
-        assert call(routes, "get", "/bots/builtin/memory")[0] == 200
-        assert call(routes, "get", "/bots/builtin/journal")[0] == 200
-        assert call(routes, "get", "/bots/builtin/skills")[0] == 200
+    def test_its_memory_journal_and_skills_are_kept_under_key_0(self, routes: Any) -> None:
+        assert memory.owner_bot(None) == agent_db.BUILTIN_BOT_KEY == 0
+        other = new_bot()
+        notes = "- 2026-12-14 \u00b7 trades NIFTY only"
+        status, body = call(routes, "put", "/bots/builtin/memory", {"notes": notes, "revision": 0})
+        assert status == 200, body
+        skill, failure = agent_db.write_learned_skill(
+            USER,
+            agent_db.BUILTIN_BOT_KEY,
+            "morning-scan",
+            learned_skills.checked("morning-scan", "Use when scanning", "- Gap first"),
+            expected_revision=0,
+            actor="person",
+            summary="Added by you",
+        )
+        assert skill, failure
+        result, failure = agent_db.add_message(
+            bot_tests.conversation(), "assistant", "Bought one lot of NIFTY"
+        )
+        assert result is not None, failure
+
+        kept = agent_db.read_memory(USER, agent_db.BUILTIN_BOT_KEY)
+        assert kept is not None and kept.notes == notes
+        assert call(routes, "get", "/bots/builtin/memory")[1]["data"]["notes"] == notes
+        listed = call(routes, "get", "/bots/builtin/skills")[1]["data"]
+        assert [found["name"] for found in listed] == ["morning-scan"]
+        replies = call(routes, "get", "/bots/builtin/journal")[1]["data"]["replies"]
+        assert [reply["text"] for reply in replies] == ["Bought one lot of NIFTY"]
+        exported = routes.client.get(f"{API}/bots/builtin/export?memory=1").get_json()["bot"]
+        assert [found["name"] for found in exported["skills"]] == ["morning-scan"]
+        assert exported["memory"] == notes
+
+        theirs = call(routes, "get", f"/bots/{other['id']}/memory")[1]["data"]["notes"]
+        assert theirs == "", "the built-in bot's notes reached another bot"
+        assert call(routes, "get", f"/bots/{other['id']}/skills")[1]["data"] == []
+        assert call(routes, "get", f"/bots/{other['id']}/journal")[1]["data"]["replies"] == []
         assert call(routes, "get", "/bots/nobot/memory")[0] == 404
-        assert memory.owner_bot(None) == agent_db.BUILTIN_BOT_KEY
 
 
 def engine_turn(routes: Any, monkeypatch: pytest.MonkeyPatch, kind: str, **body: Any) -> Any:
@@ -444,6 +478,62 @@ class TestTurns:
         assert "openscript" in asked.skills
         (section,) = [s for s in kwargs["extra_sections"] if s.key == bots.SECTION_KEY]
         assert section.body.endswith("Only NIFTY.")
+
+    @pytest.mark.parametrize("provider_kind", API_KINDS)
+    def test_a_spoken_question_runs_on_the_built_in_bots_api_model(
+        self, routes: Any, provider_kind: str
+    ) -> None:
+        own = model_row("its-model", provider_kind=provider_kind, base_url=BASE_URL)
+        stored(model_id=own)
+        chat_id = bot_tests.conversation()
+
+        bot_tests.chat(routes, conversation_id=chat_id, surface="chat")
+        bot_tests.chat(routes, conversation_id=chat_id, surface="voice")
+        bot_tests.chat(routes, surface="voice")
+
+        assert [kwargs["model_id"] for _asked, kwargs in routes.built] == [own, own, own]
+
+    @pytest.mark.parametrize("provider_kind", API_KINDS)
+    def test_a_spoken_question_runs_on_a_named_bots_api_model(
+        self, routes: Any, provider_kind: str
+    ) -> None:
+        own = model_row("its-model", provider_kind=provider_kind, base_url=BASE_URL)
+        bot = new_bot(model_id=own)
+
+        bot_tests.chat(
+            routes, conversation_id=bot_tests.conversation(bot_id=bot["id"]), surface="voice"
+        )
+
+        ((_, spoken),) = routes.built
+        assert spoken["model_id"] == own
+
+    def test_a_spoken_question_runs_on_the_chats_own_model_or_the_one_it_names(
+        self, routes: Any
+    ) -> None:
+        stored(model_id=model_row("its-model"))
+        chat_id = bot_tests.conversation()
+        moved_to = model_row("chat-model")
+        named = model_row("named-model")
+        assert agent_db.set_conversation_model(chat_id, USER, moved_to)[1] is None
+
+        bot_tests.chat(routes, conversation_id=chat_id, surface="voice")
+        bot_tests.chat(routes, conversation_id=chat_id, surface="voice", model_id=named)
+
+        assert [kwargs["model_id"] for _asked, kwargs in routes.built] == [moved_to, named]
+
+    @pytest.mark.parametrize("kind", ["claude_code", "codex"])
+    def test_a_spoken_question_to_a_bot_on_an_engine_is_refused_as_engines_refuse_it(
+        self, routes: Any, kind: str
+    ) -> None:
+        stored(model_id=engine_model(kind))
+
+        response = routes.client.post(
+            f"{API}/chat/stream", json={"message": "Hello", "surface": "voice"}
+        )
+
+        assert response.status_code == 400, response.get_data(as_text=True)
+        assert response.get_json()["message"] == engine_chat.CHAT_ONLY
+        assert routes.built == [], "it ran on the default model instead of its bot's"
 
     def test_a_trading_panel_turn_runs_on_the_built_in_bots_api_model(self, routes: Any) -> None:
         own = model_row("its-model")
