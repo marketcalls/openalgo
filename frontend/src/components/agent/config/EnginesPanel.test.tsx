@@ -255,6 +255,32 @@ describe('EnginesPanel', () => {
     expect(api.startEngineSignIn).not.toHaveBeenCalled()
   })
 
+  it('says the commands run on the machine that runs Docker, into the container', async () => {
+    const install =
+      "docker exec -it openalgo-web bash -c 'curl -fsSL https://claude.ai/install.sh | bash'"
+    served = listing(
+      [
+        claudeSnapshot({
+          installed: false,
+          path: null,
+          candidates: [],
+          version: null,
+          install_command: install,
+        }),
+      ],
+      { docker: { container: 'openalgo-web', volume: 'openalgo_home' } }
+    )
+    renderPanel()
+
+    const claude = await row('Claude Code')
+    expect(within(claude).getByText(install)).toBeInTheDocument()
+    const note = within(claude).getByText(/OpenAlgo runs in the Docker container/)
+    expect(note).toHaveTextContent('openalgo-web')
+    expect(note).toHaveTextContent('the machine that runs Docker')
+    expect(note).toHaveTextContent('openalgo_home volume')
+    expect(screen.queryByText(/OpenAlgo runs as the user/)).not.toBeInTheDocument()
+  })
+
   it('starts the vendor device login for Codex and shows its code and link', async () => {
     served = listing([codexSnapshot({ signed_in: false })])
     startsWith(signInFlow())

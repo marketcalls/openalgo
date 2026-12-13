@@ -82,6 +82,7 @@ export function listing(
     refreshing: false,
     run_as: null,
     command_shell: 'sh',
+    docker: null,
     ...overrides,
   }
 }

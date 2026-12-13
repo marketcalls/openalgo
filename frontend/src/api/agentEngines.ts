@@ -81,6 +81,16 @@ export interface EngineRunAs {
   home: string
 }
 
+/**
+ * OpenAlgo runs in its Docker image: the commands start with `docker exec -it <container>`
+ * and run on the machine that runs Docker; appuser's home, where the engines and their
+ * sign-ins live, is kept on `volume`.
+ */
+export interface EngineDocker {
+  container: string
+  volume: string
+}
+
 /** One model an engine can run. */
 export interface EngineModel {
   /** What the engine's program takes as its model. */
@@ -111,7 +121,7 @@ export interface EngineSnapshot {
   kind: EngineKind
   /** Plain-text name, shown as is. */
   title: string
-  /** False when the engine cannot run on this server at all (Grok Build on Windows, the Docker image). */
+  /** False when the engine cannot run on this server at all, as Grok Build on Windows. */
   available: boolean
   /** The sentence shown when `available` is false. */
   unavailable_reason: string | null
@@ -208,6 +218,7 @@ export interface EnginesListing {
   refreshing: boolean
   run_as: EngineRunAs | null
   command_shell: EngineCommandShell
+  docker: EngineDocker | null
 }
 
 /** How a safety test ended. Anything the server sends besides these reads as `fail`. */
@@ -298,7 +309,14 @@ export async function getEngines(): Promise<EnginesListing> {
     refreshing: listing?.refreshing === true,
     run_as: listing?.run_as ?? null,
     command_shell: listing?.command_shell === 'powershell' ? 'powershell' : 'sh',
+    docker: readDocker(listing?.docker),
   }
+}
+
+function readDocker(docker: unknown): EngineDocker | null {
+  if (typeof docker !== 'object' || docker === null) return null
+  const { container, volume } = docker as Record<string, unknown>
+  return typeof container === 'string' && typeof volume === 'string' ? { container, volume } : null
 }
 
 function readTestResult(result: unknown): EngineTestResult {

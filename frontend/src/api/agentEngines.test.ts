@@ -54,7 +54,26 @@ describe('engine routes', () => {
       refreshing: false,
       run_as: null,
       command_shell: 'sh',
+      docker: null,
     })
+  })
+
+  it('reads the container and its home volume, and a malformed one as no Docker', async () => {
+    client.get.mockResolvedValue({
+      data: {
+        status: 'success',
+        data: { engines: [], docker: { container: 'openalgo-web', volume: 'openalgo_home' } },
+      },
+    })
+    expect((await getEngines()).docker).toEqual({
+      container: 'openalgo-web',
+      volume: 'openalgo_home',
+    })
+
+    client.get.mockResolvedValue({
+      data: { status: 'success', data: { engines: [], docker: { container: 7 } } },
+    })
+    expect((await getEngines()).docker).toBeNull()
   })
 
   it('carries no preview switch, even from a server that still sends one', async () => {
