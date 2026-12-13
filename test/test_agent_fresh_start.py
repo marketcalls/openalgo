@@ -13,6 +13,7 @@ import pytest
 from test_agent_compaction import (
     API,
     SUMMARY,
+    USER,
     ask,
     chat_with,
     exchange,
@@ -203,6 +204,24 @@ class TestRoute:
         (built,) = routes.built
         assert built["num_history_runs"] == 0 and summaries_in(built) == []
         assert SUMMARY not in str(built["extra_sections"])
+
+    def test_the_trading_panels_chat_starts_fresh_the_same_way(self, routes):  # noqa: F811
+        row, error = agent_db.create_conversation(USER, surface="chart")
+        assert row is not None, error
+        conversation_id = int(row["id"])
+        for index in range(3):
+            exchange(conversation_id, index)
+
+        status, body = self.post(routes, conversation_id)
+        response = routes.client.post(
+            f"{API}/chat/stream",
+            json={"conversation_id": conversation_id, "message": "and now?", "surface": "chart"},
+        )
+
+        assert status == 200, body
+        assert response.status_code == 200, response.get_data(as_text=True)
+        (built,) = routes.built
+        assert built["num_history_runs"] == 0
 
     def test_not_while_the_bot_answers(self, routes, monkeypatch):  # noqa: F811
         conversation_id, _rows = chat_with(2)
