@@ -72,6 +72,8 @@ BT_NAMES = frozenset(
 )
 SIZE_NAMES = frozenset({"qty", "lots", "value", "percent", "fixed_risk", "atr_risk", "caps"})
 MATH_NAMES = frozenset(name for name in dir(math) if not name.startswith("_"))
+#: Where the functions of ``openalgo.ta`` are defined.
+INDICATOR_MODULES = ("openalgo.indicators",)
 
 BUILTINS = frozenset(
     {
@@ -438,19 +440,34 @@ REFUSED_NODES: dict[type[ast.AST], str] = {
 }
 
 
-def _indicator_names() -> frozenset[str]:
+def indicator_names(ta: object) -> frozenset[str]:
+    """The names a strategy may call on ``ta``: its public functions that OpenAlgo defines.
+
+    A callable another library lends the module, such as a function it imports
+    from ``os``, is not one of them, whatever its name.
+    """
+    names = set()
+    for name in dir(ta):
+        value = getattr(ta, name, None)
+        if (
+            not name.startswith("_")
+            and callable(value)
+            and not isinstance(value, type)
+            and str(getattr(value, "__module__", "") or "").startswith(INDICATOR_MODULES)
+        ):
+            names.add(name)
+    return frozenset(names)
+
+
+def _openalgo_indicator_names() -> frozenset[str]:
     from openalgo import ta
 
-    return frozenset(
-        name
-        for name in dir(ta)
-        if not name.startswith("_")
-        and callable(getattr(ta, name))
-        and not isinstance(getattr(ta, name), type)
-    )
+    return indicator_names(ta)
 
 
-_INDICATORS: LazyInit[frozenset[str]] = LazyInit(_indicator_names, "backtest-indicator-names")
+_INDICATORS: LazyInit[frozenset[str]] = LazyInit(
+    _openalgo_indicator_names, "backtest-indicator-names"
+)
 
 
 @dataclass(frozen=True)

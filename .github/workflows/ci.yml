@@ -267,6 +267,7 @@ jobs:
             test/test_agent_run_queue_resources.py \
             test/test_agent_backtest_check.py \
             test/test_agent_backtest_escapes.py \
+            test/test_agent_backtest_escape_kinds.py \
             test/test_agent_backtest_run.py \
             test/test_agent_backtest_models.py \
             test/test_agent_backtest_routes.py \
@@ -636,6 +637,7 @@ jobs:
           test/test_gthread_agent_run_queue.py
           test/test_agent_backtest_check.py
           test/test_agent_backtest_escapes.py
+          test/test_agent_backtest_escape_kinds.py
           test/test_agent_backtest_run.py
           test/test_agent_backtest_models.py
           test/test_agent_backtest_routes.py
