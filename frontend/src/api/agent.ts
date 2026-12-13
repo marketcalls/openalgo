@@ -305,6 +305,13 @@ export interface AgentSettings {
   /** Chats show each answer's tokens and cost, and the conversation's total. Off by default. */
   show_usage: boolean
   /**
+   * Chats show each answer's tool steps and reasoning. Off by default: a chat
+   * shows what the bot is doing in plain words, then the answer.
+   */
+  show_tool_calls: boolean
+  /** The trader's own messages wear the answering bot's colour. On by default. */
+  color_user_bubbles: boolean
+  /**
    * What Enter does with a message sent while a bot works: `steer` it into the
    * running turn (the default) or `queue` it for after. Ctrl or Cmd with Enter
    * does the other.
@@ -892,12 +899,36 @@ export interface ToolCall {
    * ran. `ok` is false; the step is neutral, not failed.
    */
   misnamed?: boolean
+  /**
+   * The trader declined the call's approval, it expired, or the turn moved on
+   * while it waited: nothing ran. `ok` is false; the step is neutral, not
+   * failed, as the card already says what happened.
+   */
+  declined?: boolean
   /** JSON safe and length capped by the server. */
   result?: unknown
+  /**
+   * The call changes something the trader owns (an order, a save, a routine, a
+   * connector's action), as the server classes it: a failed one always shows.
+   */
+  writes?: boolean
+  /**
+   * The call did not do what it was asked, as the server read it on every model
+   * kind: it raised, the engine reported an error, or the platform, the broker
+   * or a connector refused it. Never set on a `loaded`, `misnamed` or `declined` step.
+   */
+  failed?: boolean
+  /** Why a failed call did not go through, in its result's own words, when it gives them. */
+  reason?: string
   /** Wall clock seconds, or null when the call was not measured. */
   duration?: number | null
   /** The images and videos the call's answer carried, when it was a connector's. */
   media?: AgentMedia[]
+  /**
+   * How much of the answer's text came before the call, in UTF-16 code units:
+   * where the answer splits into the messages either side of the step.
+   */
+  at?: number
 }
 
 /**

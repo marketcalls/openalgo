@@ -600,7 +600,7 @@ def test_a_chat_app_message_sent_while_its_turn_runs_waits_and_is_answered_there
     response.get_data()
     response.close()
     assert wait_until(lambda: "Answering: And my positions?" in said.lines)
-    assert stored(chat)[-1] == ("assistant", "Answering: And my positions?")
+    assert wait_until(lambda: stored(chat)[-1] == ("assistant", "Answering: And my positions?"))
 
 
 @pytest.mark.parametrize(

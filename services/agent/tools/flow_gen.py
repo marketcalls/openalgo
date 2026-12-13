@@ -523,4 +523,4 @@ class FlowGenToolkit(OpenAlgoToolkit):
         Returns:
             A ``<tool_result>`` block wrapping the capped JSON.
         """
-        return wrap_tool_result(tool, self.to_json(payload))
+        return self.wrap_result(tool, payload)

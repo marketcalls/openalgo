@@ -177,6 +177,11 @@ DRAIN_POLL_SECONDS = 0.02
 #: model can easily be quiet for a minute before its first token.
 HEARTBEAT_SECONDS = 15.0
 
+#: One heartbeat this long after the last frame of a burst, so a frame that a
+#: reader of the stream held back for its pace (``live_status``) goes out
+#: while the model is quiet. Longer than ``live_status.FRAME_GAP_S``.
+SETTLE_SECONDS = 0.5
+
 #: How long the green side waits for the producer thread after the stream ends
 #: or the client disappears. A cancelled run usually stops within one event.
 JOIN_TIMEOUT_SECONDS = 5.0
@@ -1033,6 +1038,7 @@ class EventTranslator:
                 result=redact(result),
                 duration=self._tool_duration(call_id, execution),
                 loaded=failed and is_details_answer(result),
+                raw=result,
             )
         ]
         if not failed:
@@ -1750,6 +1756,7 @@ def _pump(
         # rather than after the first token.
         yield heartbeat()
         last_write = time.monotonic()
+        settled = True
 
         while True:
             ending = _ending_message(deadline) or watch.silenced(time.monotonic())
@@ -1773,8 +1780,10 @@ def _pump(
                 if not alive:
                     break
                 now = time.monotonic()
-                if now - last_write >= HEARTBEAT_SECONDS:
+                quiet = now - last_write
+                if quiet >= HEARTBEAT_SECONDS or (not settled and quiet >= SETTLE_SECONDS):
                     last_write = now
+                    settled = True
                     yield heartbeat()
                 time.sleep(DRAIN_POLL_SECONDS)
                 continue
@@ -1783,6 +1792,7 @@ def _pump(
                 break
 
             last_write = time.monotonic()
+            settled = False
             written += 1
             yield sse(item)
             repeated = watch.saw(item, last_write)

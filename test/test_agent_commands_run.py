@@ -407,6 +407,15 @@ class TestTheApiTool:
         assert "did not allow" in said
 
 
+def test_the_live_line_says_a_command_runs_without_showing_it() -> None:
+    from services.agent import tool_phrases
+    from services.agent.engines import bridge_calls
+
+    phrase, step = tool_phrases.tool_phrase(bridge_calls.RUN_COMMAND, {"command": "git pull"})
+
+    assert (phrase, step) == ("Running a command on this computer", "working")
+
+
 def test_stop_reaches_the_commands_of_a_steered_turn_s_later_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

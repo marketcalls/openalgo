@@ -1129,6 +1129,8 @@ class ClaudeStream:
                 self._unknown_refused.add(call_id)
             ok = block.get("is_error") is not True and call_id not in self._not_offered
             text = _result_text(block.get("content"))
+            bridged = call_id in self._arguments
+            arguments = self._arguments.pop(call_id, None)
             frames.append(
                 ToolEnd(
                     id=call_id,
@@ -1141,12 +1143,16 @@ class ClaudeStream:
                     and name not in self._looked_up
                     and is_details_answer(text),
                     misnamed=misnamed,
+                    declined=not ok
+                    and bridged
+                    and self._bridge is not None
+                    and self._bridge.take_declined(name, arguments),
+                    raw=None if misnamed else text,
                 )
             )
             if self._commands is not None and self._commands.owns(call_id):
                 self._commands.finished(call_id, ok=ok)
                 continue
-            arguments = self._arguments.pop(call_id, None)
             if call_id in self._web_ids:
                 self._note_web(call_id, ok, block.get("content"))
             elif ok and self._bridge is not None:

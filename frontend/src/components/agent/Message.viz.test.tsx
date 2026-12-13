@@ -147,14 +147,16 @@ describe('Message visualizations', () => {
     expect(text.indexOf('THE CHART')).toBeLessThan(text.indexOf('half a file'))
   })
 
-  it('shows the thinking indicator until something arrives, block or token', () => {
-    const empty = createAgentMessage('assistant', '', { streaming: true })
-    expect(render(<Message message={empty} />).container.textContent).toContain('Thinking')
-
+  it('keeps the status line under a chart while the turn runs, and drops it once it ends', () => {
     const drawing = createAgentMessage('assistant', '', {
       streaming: true,
       viz: [block('A CHART', 0)],
     })
-    expect(render(<Message message={drawing} />).container.textContent).not.toContain('Thinking')
+    const { container, rerender } = render(<Message message={drawing} />)
+    expect(container.textContent).toContain('A CHART')
+    expect(container.textContent).toContain('Thinking')
+
+    rerender(<Message message={{ ...drawing, streaming: false }} />)
+    expect(container.textContent).not.toContain('Thinking')
   })
 })
